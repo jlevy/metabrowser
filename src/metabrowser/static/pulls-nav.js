@@ -81,6 +81,7 @@
    *   container(): HTMLElement | null,
    *   toolbar?(): HTMLElement | null,
    *   metadata?(): HTMLElement | null,
+   *   operationalStatus?(): HTMLElement | null,
    *   refreshParts?(): MetabrowserRefreshParts | null,
    *   scrollRoot(): HTMLElement | null,
    *   openPull(route: {number: number, tab: string, file?: string, jumped?: boolean, reader?: unknown, replace?: boolean, stack?: boolean}): Promise<unknown>,
@@ -154,8 +155,9 @@
                 checkout,
                 // The tab's toolbar in the navigation's slot, which its filters fill.
                 toolbar: deps.toolbar?.() ?? null,
-                // The band under it, which the list's count and connection lines fill.
+                // The count band under it, separate from the bottom operational status.
                 metadata: deps.metadata?.() ?? null,
+                operationalStatus: deps.operationalStatus?.() ?? null,
                 // The navigation's one Refresh, to which the list lends its own refresh and
                 // the shown pull request page's (static/refresh-plan.js).
                 refreshParts: deps.refreshParts?.() ?? null,
@@ -378,6 +380,10 @@
       landingHref() {
         const top = /** @type {{topPull?: () => number | null} | null} */ (handle)?.topPull?.();
         return typeof top === "number" ? deps.routes.pullHref(top, "") : null;
+      },
+      /** Quick Search selected it: warm its page (pulls-panel.js, `pick`). @param {number} number */
+      pickPull(number) {
+        /** @type {{pick?: (number: number) => void} | null} */ (handle)?.pick?.(number);
       },
       /** Register the tab, show it where the address asks, and read ahead where it does not. */
       start() {
@@ -791,6 +797,7 @@
       container: () => document.getElementById("tab-pulls"),
       toolbar: () => document.getElementById("nav-toolbar-pulls"),
       metadata: () => document.getElementById("nav-metadata-pulls"),
+      operationalStatus: () => document.getElementById("nav-operational-status"),
       refreshParts: () => window.MetabrowserRefreshPlan?.plan() ?? null,
       scrollRoot: () => document.getElementById("tree-content"),
       openPull: (route) =>
@@ -869,6 +876,7 @@
     routeChanged: (/** @type {{preserveScroll?: boolean}} */ options) =>
       current?.routeChanged(options),
     landingHref: () => current?.landingHref() ?? null,
+    pickPull: (/** @type {number} */ number) => current?.pickPull(number),
     tabForAddress,
   });
 })();

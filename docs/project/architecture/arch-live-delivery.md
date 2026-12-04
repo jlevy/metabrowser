@@ -72,7 +72,12 @@ serving process. Its relay loop projects each `HostChange`:
 - When diagnostics are dirty, a `capability.update` carries the watcher’s mode and state
   and the index’s completeness.
 
-If the relay raises, it resumes from the last projected cursor after a backoff.
+A change whose rereads the inventory cannot answer, because the version moved past the
+read or the inventory is no longer served, resyncs the connections it reaches at once,
+with the outcome’s code as the reason (`inventory_outcome.py`), and the relay goes on to
+the next change
+(`tests/test_inventory_outcome.py::test_a_change_the_bus_cannot_read_again_resyncs_its_connections_at_once`).
+If the relay itself raises, it resumes from the last projected cursor after a backoff.
 `RingBuffer` assigns every event a process-wide id and keeps the last
 `SSE_RING_BUFFER_CAPACITY` for diagnostics; it is never replayed.
 
@@ -95,6 +100,13 @@ A Git pin has no watcher, so the route answers `unsupported_for_subject`.
    A change the snapshot already covers is suppressed for that connection, and every
    newer change queues after attachment, so neither a stale delta nor a gap can occur
    (`tests/test_browser_events_route.py::test_snapshot_handoff_drops_a_change_already_covered_by_the_snapshot`).
+   A snapshot the inventory cannot read attaches nothing: the route sends
+   `fs.resync_required` with the outcome’s code as the reason and ends, so the browser
+   reconnects with its backoff.
+   The reason is `inventory_version_moved` when the assembly cannot read one version
+   within its bounded attempts, and `inventory_unavailable` when the inventory is no
+   longer served
+   (`tests/test_inventory_outcome.py::test_an_unassemblable_snapshot_asks_the_stream_to_resync`).
 2. **Snapshot frame.** The snapshot is sent with id 0, outside the live id sequence,
    because it is a reset boundary rather than a ring event.
    `Last-Event-ID` is read only to log a resume from a previous process; nothing before
@@ -135,7 +147,7 @@ does through its `-wal`. So a view that shows a live file registers that file on
 page’s own connection, and hears of a change on the stream it already holds rather than
 on a second one: a browser opens six connections to a host, and a stream per view would
 spend them
-([Decision 4](../specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md#decision-4-how-an-open-file-learns-it-changed)).
+([Decision 4](../specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md#decision-4-how-an-open-file-learns-it-changed)).
 
 - **The connection.** `snapshot_and_attach` gives each connection an id, which its
   `fs.snapshot` carries as its first key; the browser compares two snapshots without it,
@@ -382,7 +394,7 @@ Each has a test that fails when it breaks.
   guarantees
 - [Server and Content](arch-server-and-content.md#validators-and-caching): validators
   and retained bodies
-- [Real-Time Debugging](../../realtime-debugging.md): observing this path
+- [Real-Time Debugging](../../dev-realtime-debugging.md): observing this path
 - [File Rollup Format](file-rollup-format/file-rollup-format.md): the aggregation
   contract
 

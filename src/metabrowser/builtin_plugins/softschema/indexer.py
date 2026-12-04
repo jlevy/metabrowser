@@ -20,6 +20,7 @@ from metabrowser.plugin_api import (
     plugin_cache_directory,
     register_root_callback,
 )
+from metabrowser.storage_lease import bound_cache_worker
 
 if TYPE_CHECKING:
     from softschema.collection import CollectionScan
@@ -66,7 +67,7 @@ class CollectionIndex:
                 self._ready.clear()
                 self._paths_checked = 0
                 self._view = replace(self._view, indexing=True, failed=False)
-                COLLECTION_WORKER.submit(self._refresh)
+                COLLECTION_WORKER.submit(bound_cache_worker(self._refresh, cancel=self.stop))
         if wait is not None:
             self._ready.wait(wait)
         with self._lock:

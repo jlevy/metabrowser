@@ -86,13 +86,14 @@ RUNS_PER_PAGE=30
 #             committed weights), 293 s of tests a part in 4, and four parts' jobs took
 #             up to 409 s on main and 426 s on a pull request run on main's path (run
 #             45978583219), against the job's 7 minutes. In 5 a part holds 235 s.
-#   admitted-git  2 on the one release: 146 to 163 s. Its 572 s of tests on four workers
-#             include tests/test_github_pulls.py at 108 s on its worker, so a third part
-#             would not shorten the longest.
+#   admitted-git  2 per release. Main run 47178249166 reached the 8-minute job
+#             limit at 94% on the lowest release, with its build and dependencies
+#             cached. The same release ran in parts of 146 and 163 s on the short
+#             PR path in run 45069289704. Use that partition on both paths.
 UNIT_SHARDS_MAIN=2 UNIT_SHARDS_PR=4
 GOLDENS_SHARDS_MAIN=3 GOLDENS_SHARDS_PR=3
 CHROME_SHARDS_MAIN=5 CHROME_SHARDS_PR=6
-ADMITTED_GIT_SHARDS_MAIN=1 ADMITTED_GIT_SHARDS_PR=2
+ADMITTED_GIT_SHARDS=2
 
 # Prints the parts 1/N through N/N as a JSON list.
 shards() {
@@ -268,6 +269,7 @@ if [ "$EVENT" = pull_request ] && { [ "$BASE" = main ] || [ "$contains_main" = y
   fi
 fi
 
+admitted_git_shards=$(shards "$ADMITTED_GIT_SHARDS")
 chrome_note=
 if [ "$EVENT" = pull_request ] && [ "$main_state" != red ]; then
   # The short path: one interpreter, the lowest admitted Git, more and shorter parts,
@@ -278,7 +280,6 @@ if [ "$EVENT" = pull_request ] && [ "$main_state" != red ]; then
   unit_shards=$(shards "$UNIT_SHARDS_PR")
   goldens_shards=$(shards "$GOLDENS_SHARDS_PR")
   chrome_shards=$(shards "$CHROME_SHARDS_PR")
-  admitted_git_shards=$(shards "$ADMITTED_GIT_SHARDS_PR")
   chrome=whole
   # What the pull request changes: the merge commit this run tests against its first
   # parent, the base branch. Anything that keeps that from being read runs Chrome.
@@ -317,7 +318,6 @@ else
   unit_shards=$(shards "$UNIT_SHARDS_MAIN")
   goldens_shards=$(shards "$GOLDENS_SHARDS_MAIN")
   chrome_shards=$(shards "$CHROME_SHARDS_MAIN")
-  admitted_git_shards=$(shards "$ADMITTED_GIT_SHARDS_MAIN")
   chrome=whole
   chrome_note="the main path"
 fi

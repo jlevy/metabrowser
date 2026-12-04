@@ -119,9 +119,9 @@ def test_discovery_completion_reconciles_the_mounted_tree_in_place() -> None:
         )
     ]
 
-    expected = "await loadTree({ reconcileMountedRoot: true });"
-    assert expected in progress
-    assert expected in diagnostic
+    assert "await reconcilePendingTree();" in progress
+    assert "await reconcilePendingTree();" in diagnostic
+    assert "await loadTree({ reconcileMountedRoot: true });" in diagnostic
 
 
 def test_collapsed_inline_descendants_stay_cached_out_of_the_dom() -> None:

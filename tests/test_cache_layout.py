@@ -2,7 +2,7 @@
 
 Every home here is temporary. The browsing tests point ``METABROWSER_CACHE_DIR`` at a missing,
 a permissive, and a symlinked directory, run ordinary local browsing both in process and
-as a real ``metab`` subprocess, and prove the application home was never resolved,
+as a real ``metab`` subprocess, and prove the cache root was never resolved,
 validated, or created.
 """
 
@@ -66,6 +66,7 @@ from tests.cache_home_fixture import (
     _stage_and_publish_source,
     _stage_and_publish_store,
 )
+from tests.golden_harness import run_metab
 from tests.held_port import listener_on
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="owner-only storage is POSIX-only")
@@ -203,7 +204,7 @@ def test_ensure_home_refuses_a_permissive_home_without_repairing_it(tmp_path: Pa
     assert list(home.iterdir()) == []
 
 
-# ── Local browsing never touches the application home ──────────────
+# ── Local browsing never touches the application cache ─────────────
 
 
 def _browsing_root(tmp_path: Path) -> Path:
@@ -231,9 +232,9 @@ def _home_variants(tmp_path: Path) -> dict[str, Path]:
 
 # Nothing a folder's server does may call these at all.
 _FORBIDDEN_CALLS = ("application_cache", "ensure_home", "validate_private_home")
-# These reach the cache and the configuration directory alike, and serving a folder uses
-# them for one thing: its entry in the recent targets list, in the configuration
-# directory. So each is refused only for the cache.
+# These reach the cache and the configuration directory alike. Serving a folder writes
+# only its recent target there; inventory construction may read its operator config.
+# Refuse every cache call and every configuration write outside the recent targets.
 # What a folder's serve may name in the configuration directory: the directory itself,
 # the list, its lock, and the temporary file an atomic write of the list renames.
 _RECENT_TARGET_ENTRY = re.compile(
@@ -291,10 +292,14 @@ def test_local_browsing_in_process_never_calls_the_application_cache(
             if home == chosen or chosen in home.parents:
                 calls.append(name)
                 raise AssertionError(f"local browsing called metabrowser.home.{name} on the cache")
-            # In the configuration directory, only the list's own files: a read of
-            # `config.yml` fails here as it did when every such call was refused.
             entry = args[0] if args else kwargs.get("relative_path", "")
-            if home == config and not _RECENT_TARGET_ENTRY.fullmatch(entry):
+            flags = args[1] if len(args) > 1 else kwargs.get("flags")
+            config_read = (
+                name == "open_private_file"
+                and entry == "config.yml"
+                and flags in (os.O_RDONLY, os.O_RDONLY | os.O_NONBLOCK)
+            )
+            if home == config and not _RECENT_TARGET_ENTRY.fullmatch(entry) and not config_read:
                 calls.append(f"{name}:{entry}")
                 raise AssertionError(
                     f"local browsing called metabrowser.home.{name} for {entry!r} in the "
@@ -341,7 +346,7 @@ def test_local_browsing_in_process_never_calls_the_application_cache(
 
 @posix_only
 @pytest.mark.parametrize("variant", ["missing", "permissive", "symlinked"])
-def test_metab_browsing_a_local_directory_never_creates_or_imports_the_home(
+def test_metab_browsing_a_local_directory_loads_only_the_cache_route_table(
     tmp_path: Path, variant: str
 ) -> None:
     root = _browsing_root(tmp_path)
@@ -376,13 +381,72 @@ def test_metab_browsing_a_local_directory_never_creates_or_imports_the_home(
     assert result.returncode == 0, result.stderr
     assert '"tree"' in result.stdout
     loaded = json.loads(result.stderr.rpartition("loaded-modules:")[2])
-    # The server registers the /api/cache/ route table, which imports the rest of the
-    # cache and the application home only inside a cache request. A folder's serve
-    # loads nothing else of the cache: not the lender a mirror borrows through, whose
-    # reads of a checkout's files have no business on a plain folder.
-    assert "metabrowser.cache.lender" not in loaded
-    assert loaded == ["metabrowser.cache", "metabrowser.cache.routes"]
+    # The inventory reads its optional setting through home.py. Only a cache request
+    # imports the cache beyond its route table, including contracts and the lender
+    # whose reads of checkout files have no business on a plain folder.
+    assert loaded == ["metabrowser.cache", "metabrowser.cache.routes", "metabrowser.home"]
     assert _snapshot(tmp_path) == before
+
+
+@posix_only
+@skip_as_root
+@pytest.mark.parametrize(
+    "variant",
+    ["missing", "private", "permissive", "symlinked", "unreadable", "shared-file", "linked-file"],
+)
+def test_local_browsing_uses_only_available_private_operator_settings_without_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
+) -> None:
+    from metabrowser.user_settings import INVENTORY_LIMIT, update_setting
+
+    root = _browsing_root(tmp_path)
+    # A served folder cannot supply the operator's setting, even with a matching name.
+    (root / "config.yml").write_text("config: {inventory_max_files: 1}\n")
+    (root / "another.txt").write_text("entry")
+    config = tmp_path / "operator-config"
+    if variant != "missing":
+        update_setting("inventory_max_files", "2", directory=config)
+    if variant == "permissive":
+        config.chmod(0o755)
+    elif variant == "symlinked":
+        target = tmp_path / "private-target"
+        config.rename(target)
+        config.symlink_to(target, target_is_directory=True)
+    elif variant == "shared-file":
+        (config / "config.yml").chmod(0o644)
+    elif variant == "linked-file":
+        target = tmp_path / "operator-setting.yml"
+        (config / "config.yml").rename(target)
+        (config / "config.yml").symlink_to(target)
+    monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(config))
+    cache = tmp_path / "missing-cache"
+    monkeypatch.setenv(METABROWSER_CACHE_DIR_ENV, str(cache))
+    # Snapshot the unreadable directory's content before denying access; its mode and
+    # contents must both survive browsing and explicit inspection.
+    before = _snapshot(tmp_path)
+    if variant == "unreadable":
+        config.chmod(0o000)
+    try:
+        result = run_metab([str(root), "--api", "/api/index/meta", "--format", "json"])
+        assert result.exit_code == 0, result.stderr
+        expected = 2 if variant == "private" else INVENTORY_LIMIT.default
+        metadata = json.loads(result.stdout)
+        assert metadata["max_files"] == expected
+        assert metadata["indexed_files"] == (2 if variant == "private" else 3)
+        assert metadata["truncated"] is (variant == "private")
+        inspection = run_metab(["--settings"])
+        if variant in ("missing", "private"):
+            assert inspection.exit_code == 0, inspection.stderr
+        else:
+            assert inspection.exit_code == 1
+            assert "Check your configuration directory" in inspection.stderr
+        if variant == "unreadable":
+            assert _mode(config) == 0o000
+    finally:
+        if variant == "unreadable":
+            config.chmod(0o700)
+    assert _snapshot(tmp_path) == before
+    assert not cache.exists()
 
 
 # ── Layout format, migration, and config ───────────────────────────
@@ -451,7 +515,7 @@ def _record_writes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def test_the_current_format_ends_the_history_and_every_older_format_migrates() -> None:
-    assert FORMAT_HISTORY[-1] == LAYOUT_FORMAT == "f03"
+    assert FORMAT_HISTORY[-1] == LAYOUT_FORMAT == "f04"
     assert set(MIGRATIONS) == set(FORMAT_HISTORY[:-1])
     assert [format_number(value) for value in FORMAT_HISTORY] == sorted(
         {format_number(value) for value in FORMAT_HISTORY}
@@ -467,7 +531,7 @@ def test_a_new_cache_initializes_separate_configuration_and_layout(
     outcome = migrate_layout(cache_home, version="0.11.0")
 
     assert writes == ["config.yml", "layout.yml"]
-    assert outcome.layout == CacheLayout(format="f03", created_by="0.11.0")
+    assert outcome.layout == CacheLayout(format=LAYOUT_FORMAT, created_by="0.11.0")
     assert outcome.config.model_dump(mode="json") == {
         "format": "f01",
         "written_by": "0.11.0",
@@ -490,7 +554,7 @@ def test_reopening_a_current_home_writes_nothing(
     outcome = migrate_layout(cache_home, version="0.12.0")
 
     assert writes == []
-    assert outcome.previous_format == "f03"
+    assert outcome.previous_format == LAYOUT_FORMAT
     assert _snapshot(cache_home) == before
 
 
@@ -498,11 +562,11 @@ def test_reopening_a_current_home_writes_nothing(
 @pytest.mark.parametrize(
     ("setup", "supported"),
     [
-        (lambda home: _write_layout(home, "f04"), "f03"),
-        (lambda home: _write_layout(home, "f07", version="v3", extra="  shards: 256\n"), "f03"),
+        (lambda home: _write_layout(home, "f05"), "f04"),
+        (lambda home: _write_layout(home, "f07", version="v3", extra="  shards: 256\n"), "f04"),
         (
             lambda home: (
-                _write_layout(home, "f03"),
+                _write_layout(home, LAYOUT_FORMAT),
                 _write_config(
                     home, "config:\n  format: f02\n  written_by: 0.13.0\n  upgrades: []\n"
                 ),
@@ -527,6 +591,7 @@ def test_an_older_client_refuses_a_future_home_before_writing(
         migrate_layout(cache_home, version="0.11.0")
 
     assert refused.value.supported == supported
+    assert "uv tool upgrade metabrowser" in str(refused.value)
     assert str(cache_home) not in str(refused.value)
     assert _snapshot(cache_home) == before
     assert all((cache_home / path).read_bytes() == data for path, data in contents.items())
@@ -547,7 +612,7 @@ def test_a_shared_future_home_is_refused_before_its_modes_are_tightened(
 ) -> None:
     """The future-format answer must precede every change, repairs included."""
 
-    _write_layout(cache_home, "f04")
+    _write_layout(cache_home, "f05")
     (cache_home / "locks").chmod(0o755)
     (cache_home / "layout.yml").chmod(0o644)
     before = _snapshot(cache_home)
@@ -580,7 +645,7 @@ def test_a_shared_but_readable_home_is_still_repaired_and_then_prepared(
 
     opened = open_cache(cache_home, version="0.11.0")
 
-    assert opened.layout.format == "f03"
+    assert opened.layout.format == LAYOUT_FORMAT
     assert {entry: _mode(cache_home / entry) for entry in shared} == {
         "locks": 0o700,
         "layout.yml": 0o600,
@@ -802,7 +867,7 @@ def test_open_cache_prepares_probes_migrates_and_sweeps(tmp_path: Path) -> None:
     opened = open_cache(home, version="0.11.0")
 
     assert opened.home == home
-    assert opened.layout.format == "f03"
+    assert opened.layout.format == LAYOUT_FORMAT
     assert opened.config.format == "f01"
     assert opened.sweep.removed == ("staging/crashed-clone",)
     assert not (home / "staging/crashed-clone").exists()
@@ -930,7 +995,7 @@ def _hard_linked_future_layout(home: Path) -> None:
     """A future ``layout.yml`` whose bytes are reachable from outside the home."""
 
     home_module.ensure_private_directory(home, "cache")
-    _write_layout(home, "f04")
+    _write_layout(home, "f05")
     os.link(home / "layout.yml", home.parent / "backup-of-layout.yml")
 
 
@@ -938,7 +1003,7 @@ def _unreadable_future_layout(home: Path) -> None:
     """A future ``layout.yml`` whose own permissions deny its owner a read."""
 
     home_module.ensure_private_directory(home, "cache")
-    _write_layout(home, "f04")
+    _write_layout(home, "f05")
     (home / "layout.yml").chmod(0o200)
 
 

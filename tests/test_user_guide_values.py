@@ -3,13 +3,13 @@
 Values live in code, and a document names the constant rather than restating it. A user
 guide is the exception for a value its reader needs as a fact (the file cap, the
 compressed-file suffixes, the default port, the exit statuses), because a reader of
-`docs/browsing-files.md` should not have to open `settings.py` to learn how large a tree
+`docs/reference-files.md` should not have to open `settings.py` to learn how large a tree
 Metabrowser indexes. This test is what lets a guide restate one: every value below is
 read from its source, each copy a guide states is compared with it, and a change to the
 source fails here until the guide says the new value.
 
 `tests/test_installation_requirements.py` does the same for the platform requirements in
-`docs/installation.md`, and `tests/test_keymap.py` for the keyboard table.
+`docs/guide-installation.md`, and `tests/test_keymap.py` for the keyboard table.
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ AGENT_NAMES = {
     "codex-rollout": "Codex",
 }
 
-# The examples docs/browsing-files.md gives of directories the watcher does not observe.
+# The examples docs/reference-files.md gives of directories the watcher does not observe.
 # They come from `watchfiles.DefaultFilter`, which `run_watcher` leaves in place; a
 # watchfiles release that drops one, or a filter of our own, fails here.
 UNWATCHED_EXAMPLES = ("node_modules", ".venv", "__pycache__")
@@ -155,138 +155,141 @@ def stated_values() -> list[Stated]:
     )
     cap = f"{INVENTORY_MAX_FILES:,}"
     return [
-        Stated("README.md", "the file cap", r"Indexing stops at ([\d,]+) files", (cap,)),
+        Stated("README.md", "the file cap", r"Indexing stops at ([\d,]+) files by default", (cap,)),
         Stated(
-            "docs/browsing-files.md", "the file cap", r"The index stops at ([\d,]+) files", (cap,)
+            "docs/reference-files.md",
+            "the file cap",
+            r"The index stops at ([\d,]+) files by default",
+            (cap,),
         ),
         Stated(
-            "docs/browsing-files.md",
+            "docs/reference-files.md",
             "the compressed-file suffixes",
             r"whose name ends in `([^`]+)` or `([^`]+)`",
             (GZIP_SUFFIX, ZLIB_SUFFIX),
         ),
         Stated(
-            "docs/browsing-files.md",
+            "docs/reference-files.md",
             "the Live window",
             r"Live means changed in the last (\d+) seconds",
             (str(int(LIVE_FILE_WINDOW_S)),),
         ),
         Stated(
-            "docs/browsing-files.md",
+            "docs/reference-files.md",
             "the Recent view's limit",
             r"The view holds at most ([\d,]+) files",
             (f"{RECENT_DEFAULT_LIMIT:,}",),
         ),
         Stated(
-            "docs/browsing-files.md",
+            "docs/reference-files.md",
             "the watched folders",
             r"in a folder named `([^`]+)` or `([^`]+)`",
             (LOGS_DIR, STATE_DIR),
         ),
         Stated(
-            "docs/browsing-files.md",
+            "docs/reference-files.md",
             "the watched extensions",
             r"whose names end in\s+((?:`\.\w+`(?:,?\s+(?:or\s+)?)?)+)",
             (_series([f"`{ext}`" for ext in sorted(BROWSER_TRACKABLE_EXTS)], "or"),),
         ),
         Stated(
-            "docs/browsing-files.md",
+            "docs/reference-files.md",
             "the directories the watcher skips",
             r"the file watcher skips, such as\s+`([^`]+)`, `([^`]+)`, or `([^`]+)`",
             tuple(name for name in UNWATCHED_EXAMPLES if name in DefaultFilter.ignore_dirs),
         ),
         Stated(
-            "docs/browsing-files.md",
+            "docs/reference-files.md",
             "the charted agents",
             r"the session logs of ([^,]+(?:, [^,]+)*?), Metabrowser shows",
             (_charted_agents(),),
         ),
         Stated(
-            "docs/browsing-history.md",
+            "docs/reference-git-history.md",
             "the trunk branches",
             r"the trunk\s+branches `(\w+)` and `(\w+)`, locally and on `(\w+)`",
             (*TRUNK_BRANCH_NAMES, *TRUNK_REMOTES),
         ),
         Stated(
-            "docs/browsing-history.md",
+            "docs/reference-git-history.md",
             "the short commit ID's length",
             r"the\s+short\s+ID,\s+its\s+first\s+(\w+)\s+characters,\s+as\s+GitHub",
             (_NUMBER_WORDS.get(SHORT_COMMIT_CHARS, str(SHORT_COMMIT_CHARS)),),
         ),
         Stated(
-            "docs/working-with-agents.md",
+            "docs/guide-working-with-agents.md",
             "the default port",
             r"the first free one from (\d+)",
             (str(DEFAULT_BROWSER_PORT),),
         ),
         Stated(
-            "docs/working-with-agents.md",
+            "docs/reference-plugin-agents.md",
             "the charted agents",
             r"the session logs of ([^,]+(?:, [^,]+)*?) open with",
             (_charted_agents(),),
         ),
         Stated(
-            "docs/reviewing-pull-requests.md",
+            "docs/reference-plugin-github.md",
             "the freshness window",
             r"current for (\d+) seconds after its fetch",
             (str(int(FRESHNESS_WINDOW_S)),),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the default port",
             r"the first port to try, (\d+) by default",
             (str(DEFAULT_BROWSER_PORT),),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the usage-error status",
             r"^\| (\d+) \| A usage error",
             (str(click.UsageError.exit_code),),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the hangup and interrupt statuses",
             r"^\| (\d+), (\d+) \| Stopped by a terminal hangup or Ctrl-C",
             (str(HANGUP_EXIT_STATUS), str(INTERRUPTED_EXIT_CODE)),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the --present refusal status",
             r"^\| (\d+) \| `--present`: ROOT cannot be presented",
             (str(PRESENT_REFUSED_EXIT_CODE),),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the --present status when no app takes the target",
             r"^\| (\d+) \| `--present`: no app takes the target",
             (str(PRESENT_NO_APP_EXIT_CODE),),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the --present status when LaunchServices is blocked",
             r"^\| (\d+) \| `--present`: LaunchServices could not be asked",
             (str(PRESENT_BLOCKED_EXIT_CODE),),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the variable that names the app --present looks for",
             r"^\| `(\w+)` \| The app `--present` hands a target to",
             (BUNDLE_ID_ENV,),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "where --present finds an installed app",
             r"it is at `([^`]+)` or\s+`([^`]+)`",
             APP_INSTALL_LOCATIONS,
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the name an installed app's Info.plist gives it",
             r"its `Info.plist` names it `(\w+)`",
             (APP_BUNDLE_NAME,),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the setting that lifts the install-location check",
             r"(?:^\| `|\bsets\s+`)(METABROWSER_ALLOW_\w+)",
             (ANY_APP_LOCATION_ENV,),
@@ -298,109 +301,109 @@ def stated_values() -> list[Stated]:
             (ANY_APP_LOCATION_ENV,),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the key an app that takes what --present sends declares",
             r"`Info.plist`\s+declares\s+`(\w+)`\s+true",
             (OPENS_URLS_KEY,),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the termination status",
             r"^\| (\d+) \| Stopped by `SIGTERM`",
             (str(TERMINATION_EXIT_STATUS),),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the default cache directory",
             r"^\| Cache: mirrors and pull-request records \| `([^`]+)`",
             (_home_relative(application_cache({})),),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the default configuration directory",
             r"^\| Configuration: `config.yml` \| `([^`]+)`",
             (_home_relative(configuration_directory({})),),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the keys a .env file supplies",
             r"takes only `(\w+)` and `(\w+)` from them",
             tuple(sorted(ALLOWED_KEYS)),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the slow-request threshold",
             r"logged as slow, ([\d,]+) by default",
             (f"{int(SLOW_OPERATION_LOG_SECONDS * 1000):,}",),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the inventory engines",
             r"this build ships `(\w+)` alone, the default",
             tuple(provider.value for provider in InventoryProvider),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the first-clone free-space reserve",
             r"^\| `(\w+)` \| The free space, in megabytes, a first clone leaves",
             (FREE_SPACE_RESERVE_ENV,),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the default first-clone free-space reserve",
             r"a first clone leaves on the cache volume, (\d+) by default",
             (str(FREE_SPACE_RESERVE_MB),),
         ),
         Stated(
-            "docs/installation.md",
+            "docs/guide-installation.md",
             "the Git security floor",
             r"a Git older than (\d+\.\d+\.\d+)",
             (".".join(str(part) for part in ACQUISITION_MINIMUM),),
         ),
         Stated(
-            "docs/browsing-files.md",
+            "docs/reference-files.md",
             "the Git release that reads file ages",
             r"which needs Git (\d+\.\d+) or newer",
             (file_ages_version_label(),),
         ),
         Stated(
-            "docs/command-line.md",
+            "docs/reference-cli.md",
             "the Git release that reads file ages",
             r"\(`git last-modified`, Git (\d+\.\d+)\)",
             (file_ages_version_label(),),
         ),
         Stated(
-            "docs/installation.md",
+            "docs/guide-installation.md",
             "the GitHub CLI minimum",
             r"the doctor.s GitHub check, need `gh` (\d+\.\d+\.\d+) or later",
             (GH_MINIMUM_LABEL,),
         ),
         Stated(
-            "docs/installation.md",
+            "docs/guide-installation.md",
             "the app's minimum metab",
             r"the app needs `metab` (\d+\.\d+\.\d+) or later",
             (".".join(app_minimum.groups()),),
         ),
         Stated(
-            "docs/browsing-files.md",
+            "docs/reference-files.md",
             "the legend's family limit",
             r"largest file-type families, such as Python, Markdown, and JSON, up to (\w+),",
             (_NUMBER_WORDS.get(LEGEND_TYPE_LIMIT, str(LEGEND_TYPE_LIMIT)),),
         ),
         Stated(
-            "docs/browsing-files.md",
+            "docs/reference-files.md",
             "the legend's share floor",
             r"each at least (\d+)% of what is shown",
             (str(LEGEND_MINIMUM_SHARE_PERCENT),),
         ),
         Stated(
-            "docs/macos-app.md",
+            "docs/guide-macos-app.md",
             "the live background folders",
             r"and so do the (\w+)\s+background folders shown most recently",
             (_NUMBER_WORDS.get(live_pages, str(live_pages)),),
         ),
         Stated(
-            "docs/macos-app.md",
+            "docs/guide-macos-app.md",
             "the restore budget",
             r"rebuilds at most the front (\d+) windows and (\d+)\s+pages",
             budget.groups(),
@@ -441,10 +444,10 @@ def test_every_jsonl_adapter_has_a_name_the_guides_can_use() -> None:
     assert _manifest_adapters() <= adapters
     unnamed = sorted(adapters - AGENT_NAMES.keys())
     assert not unnamed, f"name {unnamed} in AGENT_NAMES, then say which guides list it"
-    # docs/working-with-agents.md says every recognized agent's logs open with Charts.
+    # The agent sessions reference says every recognized agent's logs open with Charts.
     uncharted = sorted(adapters - _manifest_adapters())
     assert not uncharted, (
-        f"{uncharted} parse without Charts: say so in docs/working-with-agents.md and pin it"
+        f"{uncharted} parse without Charts: say so in docs/reference-plugin-agents.md and pin it"
     )
 
 
@@ -455,12 +458,12 @@ def test_the_watcher_keeps_the_filter_the_guide_describes() -> None:
     assert "awatch(" in source
     assert "watch_filter" not in source, (
         "run_watcher now passes its own watch_filter: update UNWATCHED_EXAMPLES and the "
-        "unwatched directories in docs/browsing-files.md"
+        "unwatched directories in docs/reference-files.md"
     )
 
 
 def test_cli_release_docs_keep_the_preview_runtime_guidance_conditional() -> None:
-    installation = (REPO_ROOT / "docs/installation.md").read_text(encoding="utf-8")
+    installation = (REPO_ROOT / "docs/guide-installation.md").read_text(encoding="utf-8")
     app_section = installation.split("## The macOS App\n", 1)[1].split("\n## ", 1)[0]
     app_section = " ".join(app_section.split())
     assert "If the published CLI meets the app’s minimum" in app_section
@@ -485,12 +488,12 @@ def _reason_codes(guide: str, heading: str) -> list[str]:
 
 
 def test_every_failure_reason_the_guide_names_is_one_the_code_reports() -> None:
-    guide = (REPO_ROOT / "docs/reviewing-pull-requests.md").read_text(encoding="utf-8")
+    guide = (REPO_ROOT / "docs/reference-plugin-github.md").read_text(encoding="utf-8")
     codes = _reason_codes(guide, "When Something Does Not Open")
     assert len(codes) > 20
     source = "\n".join(path.read_text(encoding="utf-8") for path in SRC.rglob("*.py"))
     missing = [code for code in codes if f'"{code}"' not in source]
-    assert not missing, f"docs/reviewing-pull-requests.md names reasons no code reports: {missing}"
+    assert not missing, f"docs/reference-plugin-github.md names reasons no code reports: {missing}"
 
 
 def test_the_values_check_sees_what_it_must() -> None:
@@ -513,7 +516,7 @@ _PRESENT_SECTION = "Presenting a Target: `--present`"
 
 
 def test_the_present_guide_names_every_delivery_code_and_kind() -> None:
-    guide = (REPO_ROOT / "docs/command-line.md").read_text(encoding="utf-8")
+    guide = (REPO_ROOT / "docs/reference-cli.md").read_text(encoding="utf-8")
     section = guide[guide.index(f"\n## {_PRESENT_SECTION}\n") :]
     section = section[: section.find("\n## ", 1)]
     table = [match.group(1) for match in re.finditer(r"^\| `([a-z_]+)` \| ", section, re.MULTILINE)]

@@ -1,5 +1,5 @@
 # Makefile for easy development workflows.
-# See docs/development.md for docs.
+# See docs/dev-workflow.md for docs.
 # GitHub Actions use these targets so local and CI gates stay aligned.
 
 .DEFAULT_GOAL := default
@@ -42,6 +42,8 @@ install:
 	# stale or locally contaminated lock fails here instead of shipping.
 	$(UV) sync --all-groups --locked
 	npm ci
+	# vidtk, when its submodule is checked out (the `vidtk` target below).
+	$(if $(wildcard $(VIDTK_DIR)/package.json),$(MAKE) vidtk)
 
 hooks-install: install
 	npx --no-install lefthook install
@@ -124,7 +126,7 @@ GOLDEN_JOBS ?= 4
 # devtools/run_goldens.py adds each golden's path to the command after its `--`.
 RUN_GOLDENS = $(UV_RUN) python -m devtools.run_goldens --jobs $(GOLDEN_JOBS)
 
-# In CI a skip has to belong to a tier docs/e2e-testing.md names, or the test fails:
+# In CI a skip has to belong to a tier docs/dev-e2e-testing.md names, or the test fails:
 # a reason outside them means a test the suite is believed to run did not. Locally a
 # platform or an old Git may skip more, so this is on only where CI is set, or where
 # the caller sets the variable; see tests/suite_gates.py.
@@ -188,7 +190,7 @@ test-goldens:
 # LOG the time each test file and golden took in that CI job log:
 #   make test-report
 #   make test-report REFS="origin/main ." LOG=run.log
-# docs/e2e-testing.md ("Measuring the Suite") says how each number is taken.
+# docs/dev-e2e-testing.md ("Measuring the Suite") says how each number is taken.
 .PHONY: test-report
 test-report:
 	$(UV_RUN) python -m devtools.suite_report $(REFS) $(if $(LOG),--log $(LOG))
@@ -198,7 +200,7 @@ test-report:
 # its options:
 #   make ci-report
 #   make ci-report CI_REPORT_FLAGS="--runs 300 --branch main --steps --save attic/ci-runs"
-# docs/e2e-testing.md ("Measuring CI") says how each number is taken.
+# docs/dev-e2e-testing.md ("Measuring CI") says how each number is taken.
 .PHONY: ci-report
 ci-report:
 	$(UV_RUN) python -m devtools.ci_report $(CI_REPORT_FLAGS)
@@ -208,12 +210,12 @@ ci-report:
 # devtools/refresh_shard_weights.py its options:
 #   make shard-weights
 #   make shard-weights SHARD_WEIGHTS_FLAGS="--run 45062416967"
-# docs/e2e-testing.md ("Time limits and shards") says when to.
+# docs/dev-e2e-testing.md ("Time limits and shards") says when to.
 .PHONY: shard-weights
 shard-weights:
 	$(UV_RUN) python -m devtools.refresh_shard_weights $(SHARD_WEIGHTS_FLAGS)
 
-# The baseline scale benchmark that docs/scale-benchmark.md records: one run of
+# The baseline scale benchmark that docs/benchmark-scale.md records: one run of
 # devtools/bench_serving.py per size on its synthetic corpus under .bench/, then one
 # Markdown table. Both sizes stay under the serving cap (INVENTORY_MAX_FILES in
 # settings.py). The cold scan is skipped because no figure in the table comes from it.
@@ -247,6 +249,7 @@ ADMITTED_GIT_TESTS := \
 	tests/test_cache_store_rename.py \
 	tests/test_cli_acquire.py \
 	tests/test_cli_cache_acquire_golden.py \
+	tests/test_cli_cache_maintenance_golden.py \
 	tests/test_cli_git_pin_golden.py \
 	tests/test_serve_pin.py \
 	tests/test_cache_update.py \
@@ -329,7 +332,7 @@ test-admitted-git:
 	$(STRICT_SKIPS) $(UV_RUN) pytest -rs --file-durations=25 -n $(PYTEST_WORKERS) --dist loadfile \
 		$(if $(SHARD),--shard=$(SHARD) --shard-by=file) $(ADMITTED_GIT_TESTS)
 
-# The outer tiers nothing in CI runs. docs/e2e-testing.md ("Test Tiers") says what each
+# The outer tiers nothing in CI runs. docs/dev-e2e-testing.md ("Test Tiers") says what each
 # covers and when to run it.
 .PHONY: test-macos test-live-github
 test-macos test-live-github: | install
@@ -387,8 +390,10 @@ GOLDEN_RECORDERS := \
 	tests/test_inert_html.py
 GOLDEN_DRIVERS := \
 	tests/test_cli_golden.py \
+	tests/test_cli_inventory_moved_golden.py \
 	tests/test_serve_pin.py \
 	tests/test_cli_cache_acquire_golden.py \
+	tests/test_cli_cache_maintenance_golden.py \
 	tests/test_cli_cache_recovery_golden.py \
 	tests/test_cli_live_acquire_golden.py \
 	tests/test_cli_git_pin_golden.py \
@@ -464,6 +469,57 @@ build:
 	$(UV_RUN) python -m devtools.check_distribution
 
 verify: install lint-check test audit build
+
+# Demo videos, made by vidtk from explorations/gui-demo's scenarios. vidtk is a submodule
+# at vendor/vidtk until it is on npm (docs/dev-workflow.md, "Demo Videos"). `vidtk` checks
+# it out if it is not, and builds it from its own committed lock with install scripts
+# off; it never moves a checkout that is there, so a fix made inside the submodule is
+# built as it stands. `install` runs it only when the submodule is checked out, so a CI
+# job or a worktree that never makes a demo fetches nothing. `demo-audit` audits the
+# packages vidtk runs, not its development tools (SUPPLY-CHAIN-SECURITY.md, "vidtk
+# Submodule").
+#   make demo-check
+#   make demo DEMO=quick-macos-frame
+#   make demo DEMO=quick-chrome DEMO_FLAGS=--setup DEMO_ARGS='--set pointer.seed=9'
+# `demo-prepare` readies a made demo for publishing: vidtk prepare, the README embed, and
+# the offline README check. vidtk runs no `gh`; it prints the steps that publish the set.
+#   make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'
+# The README demo's GitHub steps, which vidtk leaves to this repository, on the release
+# that demo.mjs's README_RELEASE names (docs/dev-workflow.md, "Publishing a Demo From a
+# Release"). `release-demo` uploads its prepared set and switches the README and its
+# declaration once vidtk reads every file back over HTTP. `demo-check-release` reads the
+# declared set from the release.
+#   make release-demo
+VIDTK_DIR := vendor/vidtk
+DEMO ?=
+DEMO_FLAGS ?=
+DEMO_ARGS ?=
+.PHONY: vidtk demo demo-check demo-audit demo-prepare release-demo demo-check-release
+vidtk:
+	$(if $(wildcard $(VIDTK_DIR)/package.json),,git submodule update --init $(VIDTK_DIR))
+	cd $(VIDTK_DIR) && npm ci --ignore-scripts && npm run build
+
+demo-check: vidtk
+	node explorations/gui-demo/demo.mjs --check
+
+.PHONY: demo-check-ui
+demo-check-ui: vidtk
+	node explorations/gui-demo/demo.mjs --check-ui $(DEMO) $(DEMO_FLAGS)
+
+demo-audit: vidtk
+	cd $(VIDTK_DIR) && NPM_AUDIT_SCOPE=runtime bash $(CURDIR)/devtools/npm_audit.sh
+
+demo: vidtk
+	node explorations/gui-demo/demo.mjs $(DEMO) $(DEMO_FLAGS) -- $(DEMO_ARGS)
+
+demo-prepare: vidtk
+	node explorations/gui-demo/demo.mjs --prepare $(DEMO) -- $(DEMO_ARGS)
+
+release-demo: vidtk
+	node explorations/gui-demo/demo.mjs --release
+
+demo-check-release: vidtk
+	node explorations/gui-demo/demo.mjs --check-release
 
 # The native macOS app in apps/macos (README.md there). It needs macOS and Swift, so
 # elsewhere these targets say so and succeed, and `verify` does not depend on them.

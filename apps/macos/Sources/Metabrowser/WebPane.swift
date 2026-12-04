@@ -15,10 +15,9 @@ import WebKit
 /// page's location, Copy Link, and Open in Browser (mb-730z, first built for View on GitHub
 /// in mb-4wqh).
 ///
-/// The web view keeps what its site stores in the one store every pane shares
-/// (`WebDataStore`), so signing in to a site once holds in every window and after a
-/// relaunch. Navigation follows the policy for the site it was opened on (`WebViewPolicy`):
-/// that site's own pages stay, and anything else opens in the default browser; opening it
+/// The web view for a known site uses `WebDataStore`, so sign-in holds across windows
+/// and relaunches. An ordinary external preview uses a temporary data store and its native
+/// Open in Browser button for navigation outside its origin (`WebViewPolicy`). Opening it
 /// on another site's page starts a new web view, with no history. A file dropped on it goes
 /// to the site, and its zoom is its own (`WebConfiguration.makeWebPaneView`).
 ///
@@ -27,8 +26,8 @@ import WebKit
 /// shows it at once, as it was left, and then lets it go with its WebContent process, unless
 /// the page holds text the user has not sent; `discard()` lets it go at once.
 ///
-/// The page's file panel and its `alert`, `confirm`, and `prompt` (`WebViewUI`) show as
-/// app-modal panels, while the host holds itself open behind them.
+/// File panels and known sites' JavaScript dialogs (`WebViewUI`) show as app-modal panels,
+/// while the host holds itself open behind them. Ordinary previews suppress JavaScript dialogs.
 ///
 /// While the pane has the keyboard, the main menu's actions reach this controller, in its
 /// host's responder chain, before the window behind it: Back, Forward, Reload Page, zoom,
@@ -146,6 +145,7 @@ final class WebPane: NSViewController, NSMenuItemValidation {
         let opening = state.open(page, hasPage: hasPage)
         if opening.replacesWebView { dropWebView() }
         let webView = webView ?? makeWebView()
+        showLocation()
         if let load = opening.load { webView.load(URLRequest(url: load)) }
     }
 
@@ -189,7 +189,8 @@ final class WebPane: NSViewController, NSMenuItemValidation {
     private var hasPage: Bool { webView?.backForwardList.currentItem != nil }
 
     private func makeWebView() -> WKWebView {
-        let webView = WebConfiguration.makeWebPaneView(isInspectable: isInspectable)
+        let webView = WebConfiguration.makeWebPaneView(
+            isInspectable: isInspectable, preview: state.site?.previewOrigin != nil)
         webView.navigationDelegate = self
         webView.uiDelegate = ui
         webView.frame = page.bounds
@@ -285,8 +286,9 @@ final class WebPane: NSViewController, NSMenuItemValidation {
     }
 
     private func showLocation() {
-        location.stringValue = WebLocation.text(webView?.url ?? state.openedFor)
-        location.toolTip = webView?.url?.absoluteString
+        location.stringValue = WebLocation.text(shownPage)
+        location.toolTip = shownPage?.absoluteString
+        openInBrowser.toolTip = browserDestination?.absoluteString
     }
 
     private func showHistory() {
@@ -314,10 +316,13 @@ final class WebPane: NSViewController, NSMenuItemValidation {
     @objc func printPage(_ sender: Any?) {}
     @objc func performFindAction(_ sender: Any?) {}
 
-    /// The header's Open in Browser, or File > Open in Default Browser: the page the pane
-    /// shows, in the default browser, and the host closes.
+    private var browserDestination: URL? {
+        state.site?.previewOrigin == nil ? shownPage : state.openedFor
+    }
+
+    /// Opens the clicked URL for an external preview, or the visible page for View on GitHub.
     @objc func openInDefaultBrowser(_ sender: Any?) {
-        guard let page = shownPage else { return NSSound.beep() }
+        guard let page = browserDestination else { return NSSound.beep() }
         NSWorkspace.shared.open(page)
         host?.closePane(sender)
     }

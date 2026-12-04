@@ -425,7 +425,7 @@ def test_the_keyboard_shortcuts_reference_documents_command_r() -> None:
     browser_keys = section[section.index("\n### Browser and App Keys\n") :]
     assert "Command-R always reloads, whatever has focus" in browser_keys
     assert "`tests/test_modified_keys.py`" in browser_keys
-    guide = (_REPO / "docs" / "keyboard-shortcuts.md").read_text(encoding="utf-8")
+    guide = (_REPO / "docs" / "reference-keyboard-shortcuts.md").read_text(encoding="utf-8")
     guide_keys = guide[guide.index("\n## Browser and App Keys\n") :]
     assert "Command-R (Control-R or F5 elsewhere) always reloads" in guide_keys
     app = (_REPO / "docs" / "project" / "architecture" / "arch-macos-app.md").read_text(

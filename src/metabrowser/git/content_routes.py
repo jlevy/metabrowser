@@ -118,7 +118,11 @@ from metabrowser.file_type_legend import build_file_type_legend
 from metabrowser.file_type_match import name_matches_types, semantic_extension_tokens, type_tally
 from metabrowser.file_type_registry import load_file_type_registry
 from metabrowser.folder_discovery import choose_readme_name
-from metabrowser.frontmatter_yaml import frontmatter_error_fields
+from metabrowser.frontmatter_yaml import (
+    FRONTMATTER_MAX_BYTES,
+    frontmatter_error_fields,
+    frontmatter_title,
+)
 from metabrowser.fs_paths import derive_ext
 from metabrowser.git.file_ages import (
     UNDATED,
@@ -153,7 +157,6 @@ from metabrowser.kpress_fences import read_fence_origin
 from metabrowser.plugin_loader.classify import CONTENT_PREDICATE_MAX_BYTES
 from metabrowser.settings import (
     FOLDER_DISCOVERY_MAX_ENTRIES,
-    INVENTORY_MAX_FILES,
     RECENT_WINDOW_SECONDS,
     SYNTAX_HIGHLIGHT_MAX_BYTES,
     TEXT_PREVIEW_CHUNK_BYTES,
@@ -1306,7 +1309,7 @@ async def git_revision_rollup(
                 "file_type_legend": None,
                 "index_status": "truncated",
                 "indexed_files": 0,
-                "max_files": INVENTORY_MAX_FILES,
+                "max_files": subject.tree_source.max_files,
                 "truncated": True,
             }
         )
@@ -1314,7 +1317,7 @@ async def git_revision_rollup(
     # response, not the per-blob entries it was reduced from.
     status_code, payload = await subject.tree_source.derived(
         ("rollup", wire, options),
-        lambda: _git_rollup_payload(index, path, children, options),
+        lambda: _git_rollup_payload(index, path, children, options, subject.tree_source.max_files),
     )
     return _json(payload, status_code=status_code)
 
@@ -1324,6 +1327,7 @@ def _git_rollup_payload(
     path: GitPath,
     children: tuple[GitTreeEntry, ...],
     options: RollupOptions,
+    max_files: int,
 ) -> tuple[int, dict[str, Any]]:
     wire = path.to_wire()
     entries = _rollup_entries_from_index(index, path)
@@ -1364,7 +1368,7 @@ def _git_rollup_payload(
         "file_type_legend": build_file_type_legend(built["file_type_breakdown"]),
         "index_status": "done",
         "indexed_files": node["total_files"],
-        "max_files": INVENTORY_MAX_FILES,
+        "max_files": max_files,
         "truncated": False,
     }
 
@@ -1446,7 +1450,7 @@ def _git_tree_summary(index: GitBlobIndex | None) -> dict[str, int] | None:
 
 
 def _git_tree_index_chrome(
-    index: GitBlobIndex | None, exts: tuple[str, ...] = ()
+    index: GitBlobIndex | None, exts: tuple[str, ...] = (), *, max_files: int
 ) -> dict[str, Any]:
     """Whole-tree filter tallies and summary. Ignore is absent, so ignored is 0.
 
@@ -1457,7 +1461,7 @@ def _git_tree_index_chrome(
     preset_rows = [[preset["id"], 0, 0] for preset in FILTER_TYPE_PRESETS]
     payload: dict[str, Any] = {
         "tally_cache_status": "truncated" if truncated else "done",
-        "tally_cache_max_files": INVENTORY_MAX_FILES,
+        "tally_cache_max_files": max_files,
     }
     summary = _git_tree_summary(index)
     if summary is not None:
@@ -1499,11 +1503,11 @@ def _git_index_facts_from(index: GitBlobIndex, exts: tuple[str, ...]) -> _GitInd
     return _GitIndexFacts(False, len(index.blobs), len(dirs), suffixes)
 
 
-def _git_index_common(facts: _GitIndexFacts) -> dict[str, Any]:
+def _git_index_common(facts: _GitIndexFacts, max_files: int) -> dict[str, Any]:
     return {
         "status": "truncated" if facts.truncated else "done",
         "indexed_files": facts.indexed_files,
-        "max_files": INVENTORY_MAX_FILES,
+        "max_files": max_files,
         "truncated": facts.truncated,
         "complete": True,
         "provider": _GIT_INDEX_PROVIDER,
@@ -1546,7 +1550,7 @@ async def git_revision_index_progress(
         facts = await _git_index_facts(subject)
     except GitObjectUnavailableError as exc:
         return _json(_object_unavailable_payload(exc), status_code=404)
-    payload = {**_git_index_common(facts), "active": False}
+    payload = {**_git_index_common(facts, subject.tree_source.max_files), "active": False}
     if ages:
         status = await _git_ages_status(subject)
         if status.state != "unavailable":
@@ -1564,7 +1568,7 @@ async def git_revision_index_meta(subject: GitRevisionSubject) -> JSONResponse:
         return _json(_object_unavailable_payload(exc), status_code=404)
     return _json(
         {
-            **_git_index_common(facts),
+            **_git_index_common(facts, subject.tree_source.max_files),
             "indexed_dirs": facts.indexed_dirs,
             "suffixes": [{"ext": ext, "count": count} for ext, count in facts.suffixes],
         }
@@ -1610,7 +1614,7 @@ async def git_revision_capabilities(subject: GitRevisionSubject) -> JSONResponse
             "index": {
                 "complete": True,
                 "indexed_files": facts.indexed_files,
-                "max_files": INVENTORY_MAX_FILES,
+                "max_files": subject.tree_source.max_files,
                 "truncated": facts.truncated,
                 "provider": _GIT_INDEX_PROVIDER,
                 "contract": _GIT_INDEX_CONTRACT,
@@ -1943,10 +1947,11 @@ async def _git_root_index_chrome(
     subject: GitRevisionSubject, root_index: GitBlobIndex | None
 ) -> dict[str, Any]:
     if root_index is None:
-        return _git_tree_index_chrome(None)
+        return _git_tree_index_chrome(None, max_files=subject.tree_source.max_files)
     exts = await _git_root_blob_exts(subject, root_index)
     return await subject.tree_source.derived(
-        ("index-chrome", subject.tree_oid), lambda: _git_tree_index_chrome(root_index, exts)
+        ("index-chrome", subject.tree_oid),
+        lambda: _git_tree_index_chrome(root_index, exts, max_files=subject.tree_source.max_files),
     )
 
 
@@ -2279,12 +2284,13 @@ async def _git_revision_file(
     # command that prints the time asks `?ages=1`, which makes `--api` wait for one).
     ages = file_ages_service().peek(subject.command_target, subject.commit_oid)
     wire = request.query_params.get("path", "")
+    metadata = request.query_params.get("metadata") == "1"
     try:
         path, inner = split_git_container_wire(wire)
     except GitPathError:
         return _json(_NOT_FOUND, status_code=404)
     if inner:
-        if inner.count("/") + 1 > MAX_CONTAINER_INNER_DEPTH:
+        if metadata or inner.count("/") + 1 > MAX_CONTAINER_INNER_DEPTH:
             return _json(_NOT_FOUND, status_code=404)
         try:
             entry = await resolve_git_blob_entry(subject.tree_source, path)
@@ -2309,6 +2315,8 @@ async def _git_revision_file(
             if followed is None:
                 return _json(_NOT_FOUND, status_code=404)
             entry = followed
+        if metadata and (entry.is_tree or entry.is_gitlink):
+            return _json(_NOT_FOUND, status_code=404)
         if entry.is_tree:
             children = await subject.tree_source.list_tree(entry.path)
             index = await subject.tree_source.blob_index(entry.path)
@@ -2326,6 +2334,19 @@ async def _git_revision_file(
             return _json(_NOT_FOUND, status_code=404)
         source = subject.tree_source
         size = entry.size if entry.size is not None else (await source.object_info(entry.oid)).size
+        if metadata:
+            facts: dict[str, int | str] = {"size": size}
+            if classify_by_ext(blob_logical_ext(entry.path)) == "markdown":
+                from metabrowser.plugin_loader.classify import frontmatter_from_bytes
+
+                head, _ = await source.read_blob_window(
+                    entry.oid, offset=0, max_bytes=FRONTMATTER_MAX_BYTES + 1
+                )
+                if title := frontmatter_title(
+                    await asyncio.to_thread(frontmatter_from_bytes, head)
+                ):
+                    facts["title"] = title
+            return _json(_with_requested_path(facts, entry, path, ages))
         if size > source.max_blob_bytes:
             return await _windowed_blob_file_response(
                 request, source, entry, size, requested=path, wire=wire, ages=ages

@@ -18,6 +18,7 @@
 // next to them, that no layout box moves, and that reduced motion keeps the highlight and
 // drops the motion.
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
 
@@ -141,6 +142,136 @@ const DETAILS_HEADINGS = `(() => {
     glyph: parseFloat(root.getPropertyValue("--icon-glyph")),
     gap: parseFloat(root.getPropertyValue("--category-icon-gap")),
   };
+})()`;
+
+// Concrete file identities use one resolver in navigation, inline links, and Details.
+// Read its actual SVG ink separately from the larger distribution marks' fill.
+const FILE_ICON_COLORS = `(() => {
+  const sdk = window.metabrowser;
+  const colors = window.METABROWSER_SETTINGS.DISTRIBUTION_COLORS;
+  const inlineRoot = document.createElement("div");
+  inlineRoot.style.position = "fixed";
+  inlineRoot.style.insetInlineStart = "-10000px";
+  document.body.append(inlineRoot);
+  const context = document.createElement("canvas").getContext("2d");
+  const rgb = (color) => {
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+  };
+  const luminance = (channels) => channels.map((channel) => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+  const surfaceProbe = document.createElement("span");
+  inlineRoot.append(surfaceProbe);
+  const surfaceColor = (value) => {
+    surfaceProbe.style.backgroundColor = value;
+    return getComputedStyle(surfaceProbe).backgroundColor;
+  };
+  const painted = (base, overlay) => {
+    const back = surfaceColor(base);
+    const front = surfaceColor(overlay);
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = back;
+    context.fillRect(0, 0, 1, 1);
+    context.fillStyle = front;
+    context.fillRect(0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+  };
+  const surfaces = {
+    page: painted("var(--bg)", "var(--bg)"),
+    navigation: painted("var(--bg)", "var(--sidebar-bg)"),
+    hover: painted("var(--sidebar-bg)", "var(--hover-bg)"),
+    selectedNavigation: painted("var(--sidebar-bg)", "var(--highlight-bg)"),
+    selectedPage: painted("var(--bg)", "var(--highlight-bg)"),
+    panel: painted("var(--bg)", "var(--viz-surface)"),
+    tooltip: painted("var(--bg)", "var(--viz-surface-raised)"),
+  };
+  const contrast = (color, background = surfaces.page) => {
+    const ground = luminance(background);
+    const value = luminance(rgb(color));
+    return (Math.max(value, ground) + 0.05) / (Math.min(value, ground) + 0.05);
+  };
+  const treemapSurface = document.createElement("div");
+  treemapSurface.className = "tm-cell tm-type-fill tm-file mb-distribution-mark";
+  inlineRoot.append(treemapSurface);
+  const markFilter = getComputedStyle(document.querySelector(".tm-marks")).filter;
+  const filtered = (color) => {
+    context.clearRect(0, 0, 1, 1);
+    context.filter = markFilter;
+    context.fillStyle = "rgb(" + color.join(",") + ")";
+    context.fillRect(0, 0, 1, 1);
+    context.filter = "none";
+    return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+  };
+  const ink = (element) => element ? getComputedStyle(element).color : null;
+  const inlineIcon = (path) => {
+    const link = document.createElement("a");
+    link.href = "/view/" + path;
+    link.textContent = path;
+    inlineRoot.append(link);
+    sdk.previewLink(inlineRoot, link, { kind: "view", target: { path }, localization: "revision" });
+    return link.querySelector(".file-identity-icon");
+  };
+  const carriesPalette = (icon, declared) => ["light", "dark"]
+    .every((theme) => icon.style.getPropertyValue("--mb-file-color-" + theme) === declared[theme]);
+  try {
+    return {
+      surfaces,
+      markFilter,
+      paletteInks: window.METABROWSER_SETTINGS.FILE_TYPE_REGISTRY.families.map((family) => {
+        const icon = inlineIcon("x" + family.extensions[0]);
+        const declared = colors.find((color) => color.key === "family:" + family.id);
+        for (const theme of ["light", "dark"]) {
+          treemapSurface.style.setProperty("--mb-distribution-color-" + theme, declared[theme]);
+        }
+        const treemap = rgb(getComputedStyle(treemapSurface).backgroundColor);
+        const contrasts = Object.fromEntries(
+          Object.entries({ ...surfaces, treemap }).map(([name, background]) => [name, contrast(ink(icon), background)]),
+        );
+        return {
+          family: family.id,
+          contrasts,
+          treemap,
+          filteredTreemapHover: contrast(ink(icon), filtered(treemap)),
+          carriesPalette: carriesPalette(icon, declared),
+        };
+      }),
+      families: [...document.querySelectorAll('tr[data-type-key^="family:"]:not(.file-type-summary-child-row)')].map((row) => {
+        const key = row.dataset.typeKey;
+        const family = key.slice("family:".length);
+        const declared = colors.find((color) => color.key === key);
+        const nav = [...document.querySelectorAll(".tree-file[data-path]")]
+          .find((item) => window.MetabrowserFileTypes.familyFor(item.dataset.path) === family);
+        const icon = row.querySelector(".file-identity-icon");
+        const navIcon = nav?.querySelector(".file-identity-icon");
+        const fill = getComputedStyle(row.querySelector(".file-type-summary-fill")).backgroundColor;
+        const color = ink(icon);
+        return {
+          family,
+          color,
+          rgb: rgb(color),
+          nav: ink(navIcon),
+          inline: nav ? ink(inlineIcon(nav.dataset.path)) : null,
+          svg: ink(icon.querySelector("svg")),
+          carriesPalette: carriesPalette(icon, declared),
+          fill,
+          fillRgb: rgb(fill),
+          contrast: contrast(color),
+          fillContrast: contrast(fill),
+        };
+      }),
+      categories: [...document.querySelectorAll(".file-type-summary-group-row th")].map((heading) => ({
+        name: heading.textContent.trim(),
+        neutral: ink(heading.querySelector(".category-icon")) === ink(heading),
+      })),
+    };
+  } finally {
+    sdk.disposePreviews(inlineRoot);
+    inlineRoot.remove();
+  }
 })()`;
 
 // The module the view loaded, whose inspectTreemap reads the map it mounted.
@@ -438,6 +569,24 @@ try {
       }
     })()`);
   const result = {};
+  const capture = async (name) => {
+    if (process.env.SCREENSHOTS) {
+      // Review captures omit the local filesystem address above the view's tabs.
+      const clip = await chrome.evaluate(`(() => {
+        const y = Math.ceil(document.querySelector(".tab-bar").getBoundingClientRect().bottom);
+        return { x: 0, y, width: innerWidth, height: innerHeight - y, scale: 1 };
+      })()`);
+      const { data } = await chrome.send("Page.captureScreenshot", { format: "png", clip });
+      fs.writeFileSync(
+        path.join(process.env.SCREENSHOTS, `${name}.png`),
+        Buffer.from(data, "base64"),
+      );
+      fs.writeFileSync(
+        path.join(process.env.SCREENSHOTS, "icon-colors.json"),
+        JSON.stringify(result.iconColors, null, 2),
+      );
+    }
+  };
   result.theme = await chrome.evaluate(
     `getComputedStyle(document.documentElement).getPropertyValue("--viz-data-mark-hover-filter").trim()`,
   );
@@ -459,6 +608,8 @@ try {
   await toggleDetails();
   result.detailsAtRest = await chrome.evaluate(READ);
   result.detailsHeadings = await chrome.evaluate(DETAILS_HEADINGS);
+  result.iconColors = { light: await chrome.evaluate(FILE_ICON_COLORS) };
+  await capture("overview-icons-light");
   await move(ENTRY("Python", "label"));
   result.detailsEntry = await chrome.evaluate(READ);
   await toggleDetails();
@@ -473,6 +624,11 @@ try {
   await move(ENTRY("Python", "label"));
   result.darkEntry = await chrome.evaluate(READ);
   await away();
+  await toggleDetails();
+  await chrome.evaluate(READ);
+  result.iconColors.dark = await chrome.evaluate(FILE_ICON_COLORS);
+  await capture("overview-icons-dark");
+  await toggleDetails();
   await chrome.evaluate(`document.documentElement.dataset.theme = "light"`);
   await chrome.send("Emulation.setEmulatedMedia", {
     features: [LIGHT, { name: "prefers-reduced-motion", value: "reduce" }],
@@ -509,7 +665,7 @@ try {
       const handle = view.mountDistributionView(host, model,
         { paint() {}, classFor() { return ""; }, styleFor() { return ""; } },
         { countClass() { return ""; }, sizeClass() { return ""; } },
-        () => ({ className: "", svg: "" }), createDistributionHover(), () => "");
+        () => ({ className: "", svg: "", style: "" }), createDistributionHover(), () => "");
       view.toggleDetails(handle);
       for (const animation of handle.detailsBody.getAnimations()) animation.finish();
       const button = () => handle.rows.get(family.key).disclosure;

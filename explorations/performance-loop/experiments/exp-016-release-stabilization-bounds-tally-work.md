@@ -188,7 +188,7 @@ initializes, then exposes the current snapshot to the probe.
 The broken adapter now fails with one rendered error and eight page exceptions.
 All eight admissible control and candidate profiles record zero for both metrics.
 This is test instrumentation, not a production compatibility layer, as required by the
-[Web Performance Framework](../../../docs/web-performance-framework.md).
+[Web Performance Framework](../../../docs/arch-web-performance.md).
 
 ## Backend result
 

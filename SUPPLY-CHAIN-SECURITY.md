@@ -254,6 +254,38 @@ The `yaml-accelerator` extra opts in on CPython.
 Free-threaded CPython 3.14 and Windows ARM64 have no wheel for this pin.
 These three packages are the entire lockfile package delta.
 
+## vidtk Submodule
+
+[vidtk](https://github.com/jlevy/vidtk), the demo video toolkit, is first-party: the
+project owner’s MIT repository, built from this repository’s gui-demo spike and fdu’s
+cli-animate. Until it is released on npm it is a Git submodule at `vendor/vidtk`, pinned
+to one commit by the gitlink (`git submodule status vendor/vidtk`), for the reasons
+[Demo Videos](docs/dev-workflow.md#demo-videos) gives.
+It is not a package of this repository’s lock, so the first-party table above has no row
+for it; the review below takes that row’s place, and the row replaces it when the
+submodule goes.
+
+- **Source.** `https://github.com/jlevy/vidtk`, over HTTPS with no credentials.
+  The pull request that moves the pointer names the vidtk commit and pull request it
+  moves to, and the change is reviewed as a source change.
+- **Install.** `make vidtk` runs `npm ci --ignore-scripts` in the submodule, so vidtk’s
+  own committed `package-lock.json` is installed exactly and no install script runs.
+  vidtk’s own `.npmrc` keeps npm’s 14-day release age, and its CI holds every
+  third-party release in that lock past the cool-off (`npm run check:package-age`).
+- **What runs.** vidtk’s runtime dependencies, its own compiled code, and the TypeScript
+  compiler, which builds it.
+  The lock also installs vidtk’s other development tools (its linters, formatter, and
+  test runner), which no target here runs.
+- **Audit.** `make demo-audit` audits the runtime dependencies alone
+  (`NPM_AUDIT_SCOPE=runtime`, `npm audit --omit=dev`), which is the gate vidtk’s own CI
+  and release apply, and CI’s `demo` job fails on an advisory there.
+  The development tools are audited by vidtk’s CI, which reports their advisories
+  without failing.
+- **Reach.** Only `make vidtk`, `make demo`, `make demo-check`, and `make demo-audit`
+  use the submodule, and only CI’s `demo` job checks it out.
+  The wheel and source distribution exclude `vendor/` (`pyproject.toml`), and nothing in
+  the published package, the other CI jobs, or the publish workflow runs vidtk.
+
 ## Admitted Git in CI
 
 Production refuses repository acquisition below the Git security floor in
@@ -463,8 +495,8 @@ range. Its registry artifact hashes in `uv.lock` are unchanged.
 ### Mermaid (November 18, 2026)
 
 `mermaid` 12.3.0 is a new development dependency, vendored by
-`devtools/vendor_assets.py` into `src/metabrowser/static/vendor/mermaid/` so Markdown
-documents draw their Mermaid diagrams as GitHub does.
+`devtools/vendor_assets.py` into the graph directory it declares so Markdown documents
+draw their Mermaid diagrams as GitHub does.
 12.3.0 is the release GitHub’s own renderer embeds, and nothing in this repository draws
 diagrams without it.
 Its source is [mermaid-js/mermaid](https://github.com/mermaid-js/mermaid), published by
@@ -481,6 +513,71 @@ The vendored tree is only the ESM entry and its chunks; source maps are left out
 `TOTAL_CAP_BYTES` in `devtools/vendor_assets.py` records the measured size.
 The browser imports the entry only for a document with a diagram, and Mermaid runs with
 `securityLevel: "strict"`, which sanitizes labels and disables `click` callbacks.
+
+### DOMPurify for Mermaid (December 3, 2026)
+
+The npm lock initially selected DOMPurify 3.4.18, the first release that addresses
+[GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q). The patched
+release was published November 14, 2026, and clears the unchanged 14-day cool-off.
+Its source is [cure53/DOMPurify](https://github.com/cure53/DOMPurify), its license is
+MPL-2.0 or Apache-2.0, and it has no install scripts.
+The explicit root pin matches Mermaid’s transitive selection and keeps vendor generation
+tied to that release without adding another dependency branch.
+
+Metabrowser also protects `dompurifyConfig` through KPress’s Mermaid host settings in
+`builtin_plugins/markdown/diagrams.js`, so diagram sources cannot select sanitizer
+options. The host retains the pinned Mermaid release’s protected defaults and adds this
+setting to them; the diagram session and its golden pin that configuration.
+
+Updating the lock does not replace the sanitizer embedded in Mermaid’s published ESM
+build.
+`_externalize_mermaid_sanitizer` in `devtools/vendor_assets.py` therefore replaces
+the reviewed closure with an import of the official `dist/purify.es.mjs`, copied
+byte-for-byte. `MERMAID_SANITIZER_INPUT_SHA256` and `MERMAID_SANITIZER_OUTPUT_SHA256`
+attest the exact upstream and transformed chunks; the manifest records both origins.
+The removed closure’s bindings have no consumers outside it except the sanitizer
+binding, whose existing export is preserved.
+The retained regenerator-runtime helpers keep their notice, and both packages’ license
+texts ship beside the graph.
+
+`MERMAID_DIR` names a new namespace for the entire import graph, so cached immutable
+chunks cannot mix old and new sanitizers.
+The standalone module lives beside those chunks within the isolated diagram frame’s
+allowed script directory.
+The entry retains its ordinary stamped URL and loads only with the first diagram.
+The trusted and isolated Chrome diagram checks exercise the real graph; plain Markdown
+fetches neither Mermaid nor its sanitizer.
+
+### DOMPurify 3.5.0 Age Exception (December 3, 2026)
+
+The project owner approved an exception for this exact release after an independent
+supply-chain review.
+DOMPurify 3.5.0 fixes
+[GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j), which blocks
+the locked npm audit on 3.4.18. npm published it on November 22, 2026. The maintainer,
+license, and optional `@types/trusted-types` dependency match 3.4.18. The tarball
+declares no install hooks.
+Its existing `prepare` script remains disabled by the repository’s install policy.
+
+The tarball digest matches the SHA-512 integrity value in `package-lock.json`, and both
+npm registry signatures verified.
+The npm publisher commit and the commit at the
+[signed upstream tag](https://github.com/cure53/DOMPurify/releases/tag/3.5.0) have
+different commit IDs and the same Git tree `5a2f6cc8ce1097dd96f1dc1a85dae210cccbd13b`.
+The tarball’s browser module matches the tagged source and the signed release asset
+byte-for-byte. We verified the asset’s Sigstore bundle against the tagged GitHub Actions
+workflow, including its certificate and transparency logs.
+We also verified the upstream
+[build attestation](https://github.com/cure53/DOMPurify/actions/runs/45028158733/attempts/1)
+against the tagged source commit and a GitHub-hosted runner.
+The vendoring manifest pins the SHA-256 of those exact bytes.
+
+The lock-only resolution used
+`npm install --package-lock-only --ignore-scripts --save-dev --save-exact dompurify@3.5.0 --min-release-age=0`.
+The resulting lock delta is the exact root pin and the DOMPurify entry.
+The 14-day gate stays enabled in `.npmrc`, and the npm audit still checks the entire
+lock. Mermaid remains on its reviewed version with the same protected sanitizer options.
+The generated graph imports the audited module from its new immutable namespace.
 
 ### Node Type Declarations (November 11, 2026)
 

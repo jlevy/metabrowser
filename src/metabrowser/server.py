@@ -43,7 +43,7 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, MutableMapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, MutableMapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from html import escape as html_escape
@@ -66,6 +66,7 @@ from starlette.responses import (
     JSONResponse as _StarletteJSONResponse,
 )
 from starlette.routing import Mount, Route
+from starlette.types import ASGIApp, Receive, Scope, Send
 from strif import file_mtime_hash
 
 from metabrowser import (
@@ -132,7 +133,11 @@ from metabrowser.file_kinds import (
 from metabrowser.file_type_filters import FILTER_TYPE_PRESETS, serialize_distribution_colors
 from metabrowser.file_type_legend import build_file_type_legend
 from metabrowser.folder_discovery import discover_folder
-from metabrowser.frontmatter_yaml import frontmatter_error_fields, shown_frontmatter_error
+from metabrowser.frontmatter_yaml import (
+    frontmatter_error_fields,
+    frontmatter_title,
+    shown_frontmatter_error,
+)
 from metabrowser.fs_paths import is_visible_segment
 from metabrowser.git.history import lifespan_history_sessions
 from metabrowser.git.routes import GIT_ROUTES, prepare_initial_history
@@ -165,6 +170,7 @@ from metabrowser.inventory_engine.contract import (
     FilteredTreeProjection,
     FilteredTreeQuery,
     GroupedTreeQuery,
+    InventoryContractError,
     InventoryEntry,
     InventoryFilter,
     LifecyclePhase,
@@ -192,6 +198,7 @@ from metabrowser.inventory_engine.tree_page_assembly import (
     assemble_grouped_tree,
     assemble_tree_pages,
 )
+from metabrowser.inventory_outcome import inventory_outcome
 from metabrowser.inventory_rollup import RollupEncoding, RollupIgnored, RollupOptions, RollupRank
 from metabrowser.jsonl_view import JsonlParseLimitError, _parse_jsonl_file
 from metabrowser.keymap import check_view_keys, live_view_keys
@@ -284,6 +291,7 @@ from metabrowser.source_routes import (
     source_status,
 )
 from metabrowser.sse import api_stream
+from metabrowser.storage_lease import CacheUseScope, bind_cache_use, cache_use_scope
 from metabrowser.table_source import TableSourceDeclaration, install_table_sources
 from metabrowser.tree import (
     _IGNORE_CACHE,
@@ -655,14 +663,16 @@ _sys.modules[__name__].__class__ = _ProcBrowserModule
 STATIC_DIR: Path = Path(__file__).parent / "static"
 # The stamp `?v=` names: each static file's own bytes (asset_stamps.StampedStaticFiles).
 _STATIC_TREE = StampedTree(STATIC_DIR, live=editable_install("metabrowser"))
-# Mermaid's chunks, which its build names `<name>-<hash>.mjs` by a hash of each one's
-# content and its entry imports by relative specifiers that drop the entry's `?v=`. The
-# name names the bytes, so a chunk the stamp holds is answered immutable at its plain
-# address. Before this, each chunk a page imported, of 105 (5,404,632 bytes), was
+# Mermaid's chunks live in a namespace naming the exact graph and sanitizer versions;
+# the reviewed sanitizer replacement changes that namespace for the whole graph, since
+# chunk imports themselves retain upstream names. Relative imports drop the entry's
+# `?v=`. The versioned path names the bytes, so a chunk the stamp holds is immutable
+# at its plain address. Before this, each chunk a page imported, of 105 (5,404,632 bytes), was
 # `no-cache` and asked for again on every load with a conditional request answered 304
 # (measured 2026-11-19). Its bytes change only with its name: `devtools/vendor_assets.py
 # --check` refuses vendored bytes its manifest does not pin.
-_SELF_NAMED_STATIC = ("vendor/mermaid/chunks/",)
+_MERMAID_VENDOR = "vendor/mermaid-12.3.0-dompurify-3.5.0"
+_SELF_NAMED_STATIC = (f"{_MERMAID_VENDOR}/chunks/",)
 # The reading-width state machine is first-paint configuration and only 1 KiB
 # compressed. Embed its exact tested source once instead of spending a startup
 # request on it; keeping the file authoritative preserves the browserless
@@ -743,7 +753,7 @@ def _sniff_text_body(target: Path) -> tuple[bool, bytes | None]:
 
 # Defaults live in settings.py, which is also what the client reads, so the
 # chunk size cannot drift between the two planes. See
-# docs/large-content-rendering.md for the measurements behind them.
+# docs/arch-large-content-rendering.md for the measurements behind them.
 _TEXT_PREVIEW_CHUNK_BYTES = int(
     os.environ.get("METABROWSER_TEXT_PREVIEW_BYTES", str(TEXT_PREVIEW_CHUNK_BYTES))
 )
@@ -1981,11 +1991,15 @@ async def index(
         )
         source_ref_selector = (
             f'<div class="source-ref-selector" id="source-ref-selector"{view_attrs}>'
-            '<span class="source-ref-selector-button">'
-            f'<span class="source-ref-selector-label">{label}</span>'
-            '<button type="button" class="icon-btn source-ref-selector-toggle disclosure-toggle"'
-            ' aria-label="Switch branch or tag" aria-haspopup="dialog" aria-expanded="false"'
-            ' data-tip-text="Switch branch or tag"></button></span></div>'
+            '<button type="button" id="source-ref-selector-toggle"'
+            ' class="icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle"'
+            ' aria-label="Switch branch or tag"'
+            ' aria-labelledby="source-ref-selector-toggle source-ref-selector-label"'
+            ' aria-haspopup="dialog" aria-expanded="false"'
+            ' data-tip-text="Switch branch or tag">'
+            f'<span class="source-ref-selector-label" id="source-ref-selector-label">{label}</span>'
+            '<span class="source-ref-selector-caret" aria-hidden="true"></span>'
+            "</button></div>"
         )
     # The Pulls tab follows a hosted mirror or a GitHub checkout, including a
     # checkout's revisions and subdirectories. It costs a plain folder nothing,
@@ -2042,8 +2056,8 @@ async def index(
     ) + (
         '\n      <div class="nav-toolbar" id="nav-toolbar-pulls" data-nav-toolbar="pulls"'
         f"{'' if pulls_in_front else ' hidden'}>{pending_tally}</div>"
-        # The band under the Pulls filters, which the list's count and connection lines
-        # fill (builtin_plugins/github/pulls-panel.js), as the Files totals fill theirs.
+        # The band under the Pulls filters holds its count, as the Files totals fill theirs
+        # (builtin_plugins/github/pulls-panel.js). Operations use the bottom status host.
         '\n      <div class="nav-metadata-band" id="nav-metadata-pulls"></div>'
         if pulls_tab
         else ""
@@ -2358,13 +2372,13 @@ async def index(
         # Not a startup script, nor a call in app.js: the startup budget had 99 bytes left
         # when it was written, and #622's changes left 2 after such a call (2026-11-19).
         "event-reports": [{"src": event_reports_url}],
-        # Mermaid 12.3.0's ESM entry (static/vendor/mermaid/), imported by the Markdown
+        # Mermaid's versioned ESM graph, imported by the Markdown
         # plugin's diagram renderer only when a mounted view holds a diagram. The entry
         # imports the chunks of each diagram type it draws by relative specifiers, so a
         # document fetches the 30,936-byte entry and its types' chunks, and a document
         # with no diagram fetches nothing (docs/project/specs/active/
         # plan-2026-08-21-mermaid-diagram-rendering.md has the measurement).
-        "mermaid": [{"module": _static_asset_url("vendor/mermaid/mermaid.esm.min.mjs")}],
+        "mermaid": [{"module": _static_asset_url(f"{_MERMAID_VENDOR}/mermaid.esm.min.mjs")}],
         # KPress's diagram renderer and its opt-in controls, at the stamped URLs a
         # render's asset manifest names, so they import the one KPress runtime the
         # document's other modules share. Fetched with the first diagram, beside Mermaid.
@@ -2639,7 +2653,14 @@ async def index(
     )
     tokens_url = kpress_adapter.kpress_static_url("css/style-tokens.css", prefix=kpress_prefix)
     sidebar_sans_faces = _json.dumps((("normal", sans_url), ("italic", italic_sans_url)))
-    kpress_font_head = f"""<link rel="preload" as="font" type="font/woff2" crossorigin href="{sans_url}">
+    # System mode never consumes this face, but a preload fetches it regardless of the
+    # CSS font stack. Keep the optional aliases registered for an in-page font switch.
+    sans_preload = (
+        f'<link rel="preload" as="font" type="font/woff2" crossorigin href="{sans_url}">'
+        if request.cookies.get("metabrowser.interfaceFont") != "system"
+        else ""
+    )
+    kpress_font_head = f"""{sans_preload}
   <link rel="stylesheet" href="{tokens_url}">
   <script>
     if (typeof FontFace === "function" && document.fonts) {{
@@ -2795,6 +2816,7 @@ async def index(
             class="sr-only">Loading files…</span></div>
         </div>{git_container}{pulls_container}
       </div>{source_freshness_row}
+      <div class="nav-operational-status" id="nav-operational-status" hidden></div>
       <!-- role="group" carries the accessible name: ARIA forbids naming a
            generic element, so a bare div would drop the label and announce
            the hints and their controls with no grouping context. Not a live
@@ -3506,7 +3528,7 @@ async def api_rollup(request: Request) -> Response:
     compact file's path as its folder's path, a `/`, and its name, which a Git
     pin's wire paths are not, so a pin always answers `json`. The shapes are
     `RollupDirNode` and `RollupCompactFile` in `wire_models.py`, and the folder
-    aggregate helpers in `docs/plugins.md` describe them. A Git pin answers from
+    aggregate helpers in `docs/plugin-sdk-reference.md` describe them. A Git pin answers from
     recursive blob names and sizes and omits mtime.
     """
 
@@ -3694,7 +3716,9 @@ async def api_rollup(request: Request) -> Response:
     except VersionUnavailableError:
         # Discovery can advance between the checkpoint and the pinned read.
         # Fall back to one unpinned coherent result rather than starving a
-        # request behind a continuously moving scan.
+        # request behind a continuously moving scan. A provider that cannot answer
+        # that read either raises the same error, which `_inventory_outcome_response`
+        # answers as a retryable 503.
         etag, body = await encode()
         _remember_rollup_body(etag, body)
         if matches_if_none_match(request, etag):
@@ -4053,6 +4077,10 @@ async def api_file(request: Request) -> JSONResponse | Response:
         return await _api_file_impl(request, session)
     except SourceChangedError as exc:
         return JSONResponse(content_error_wire(exc), status_code=exc.http_status)
+    except InventoryContractError:
+        # A folder's envelope reads the inventory; what it cannot read now is the typed
+        # 503 every route answers (`inventory_outcome.py`), not a degraded render.
+        raise
     except Exception as exc:
         LOG.exception("api_file failed while rendering %s", subpath)
         return _api_file_internal_error_response(subpath, exc)
@@ -4115,9 +4143,33 @@ def _file_unavailable_response(subpath: str, target: Path | None) -> JSONRespons
     )
 
 
+def _file_link_metadata(target: Path) -> dict[str, int | float | str] | None:
+    """Read filesystem facts and any bounded Markdown front matter for a link card."""
+    try:
+        stat = target.stat()
+    except OSError:
+        return None
+    if not S_ISREG(stat.st_mode):
+        return None
+    metadata: dict[str, int | float | str] = {"size": stat.st_size, "mtime": stat.st_mtime}
+    ext = ArtifactPath(target).logical_ext
+    if classify_by_ext(ext) == "markdown" and (
+        title := frontmatter_title(FileContext(target, ".md").frontmatter)
+    ):
+        metadata["title"] = title
+    return metadata
+
+
 async def _api_file_impl(request: Request, session: SourceSession) -> JSONResponse | Response:
     subpath = request.query_params.get("path", "")
     target = resolve_session_identity(subpath)
+    if request.query_params.get("metadata") == "1":
+        metadata = (
+            await asyncio.to_thread(_file_link_metadata, target) if target is not None else None
+        )
+        if metadata is not None:
+            return JSONResponse(metadata)
+        return JSONResponse({"error": "Not found"}, status_code=404)
     if target is None or (target.exists() and not target.is_dir() and not target.is_file()):
         # Before declaring the path unavailable: a missing path whose
         # nearest file ancestor is a container kind is that container's
@@ -6178,6 +6230,22 @@ routes = [
     *build_plugin_routes(_LOADED_PLUGINS, asset_trees=_PLUGIN_ASSET_TREES),
 ]
 
+
+class _CacheUseMiddleware:
+    """Request tasks join the lease scope owned by their application lifespan."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        cache_use = scope.get("state", {}).get("cache_use")
+        if isinstance(cache_use, CacheUseScope):
+            with bind_cache_use(cache_use):
+                await self.app(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
 # GZip every response above 1 KiB. This materially reduces tree and file
 # payloads over an SSH tunnel. The level and the floor are in
 # ``metabrowser.delivery``, which also decides who is sent gzip. A streamed
@@ -6189,6 +6257,7 @@ middleware = [
     # inner layer never got to shape — still leaves ``/raw`` sandboxed.
     Middleware(_RawTrustHeaderMiddleware),
     Middleware(_HostValidationMiddleware),
+    Middleware(_CacheUseMiddleware),
     # Inside the origin checks: a page showing a pin the server has since switched away
     # from is refused with a typed pin_changed rather than answered from the new pin.
     Middleware(SourcePinGuard),
@@ -6224,8 +6293,8 @@ def _inventory_root_provider() -> object:
     return root if str(root) and root != Path() else None
 
 
-@asynccontextmanager  # pyright: ignore[reportDeprecated]
-async def _lifespan(app: Starlette) -> AsyncIterator[None]:
+@asynccontextmanager
+async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, CacheUseScope]]:
     # A served pin attaches before the inventory opens, which reads the active
     # subject, and closes after it, so nothing still reads its Git processes. The
     # refresh jobs start once the pin is attached and are cancelled before it closes.
@@ -6236,6 +6305,7 @@ async def _lifespan(app: Starlette) -> AsyncIterator[None]:
     # A served process's event log pings this loop, so a turn that blocks it is on record.
     event_log.watch_loop(asyncio.get_running_loop())
     async with (
+        _runtime_cache_use() as cache_use,
         lifespan_subject(),
         build_lifespan(app=app, root_provider=_inventory_root_provider),
         lifespan_refresh(app),
@@ -6257,7 +6327,7 @@ async def _lifespan(app: Starlette) -> AsyncIterator[None]:
                 # its first document, which would wait for it; a one-shot command starts
                 # nothing it may not use. Inside the try, so the close below reaps it.
                 start_for_pages()
-            yield
+            yield {"cache_use": cache_use}
         finally:
             try:
                 if history_preparation is not None:
@@ -6267,6 +6337,13 @@ async def _lifespan(app: Starlette) -> AsyncIterator[None]:
             finally:
                 # The Markdown child belongs to this loop; a later one starts its own.
                 await shared_worker().aclose()
+
+
+@asynccontextmanager
+async def _runtime_cache_use() -> AsyncGenerator[CacheUseScope]:
+    # The CLI may have opened the served repository before the application starts.
+    with cache_use_scope(reuse=True) as scope:
+        yield scope
 
 
 async def _query_work_limit_response(
@@ -6290,6 +6367,40 @@ async def _query_work_limit_response(
     )
 
 
+async def _inventory_outcome_response(
+    request: Request,
+    error: Exception,
+) -> JSONResponse:
+    """Answer an inventory read that cannot be served now as a typed 503.
+
+    Registered for `InventoryContractError`, so every inventory error a route meets has
+    a typed answer, and one added later has one too: a moved version and an unavailable
+    inventory each answer their own code, with the retry hint `inventory_outcome.py` gives
+    it. `QueryWorkLimitError` has its own handler, which the application finds first
+    because its class is the more specific.
+
+    The error is consumed here, so the request's event-log record would end ``failed``
+    with no cause; it is given the cause an unhandled error would have left
+    (`_end_request_span`), and the server log gets what `InventoryOutcome.log` gives.
+    """
+
+    if not isinstance(error, InventoryContractError):  # pragma: no cover - Starlette dispatches
+        raise error
+    outcome = inventory_outcome(error)
+    if outcome is None:  # pragma: no cover - a query limit has its own handler
+        raise error
+    event_log.current().set(error=event_log.describe_error(error))
+    outcome.log(
+        LOG,
+        error,
+        "inventory read failed during %s; answering 503 %s: %s",
+        request.url.path,
+        outcome.value,
+        error,
+    )
+    return JSONResponse(outcome.payload(), status_code=503, headers=outcome.headers())
+
+
 async def _unsupported_source_response(
     _request: Request,
     error: Exception,
@@ -6305,6 +6416,7 @@ app = Starlette(
     lifespan=_lifespan,
     exception_handlers={
         QueryWorkLimitError: _query_work_limit_response,
+        InventoryContractError: _inventory_outcome_response,
         UnsupportedSourceCapabilityError: _unsupported_source_response,
     },
 )

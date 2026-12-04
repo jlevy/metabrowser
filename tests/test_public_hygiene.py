@@ -108,11 +108,19 @@ def test_implementation_plan_markers_are_rejected() -> None:
         "A follow-up spec can wire it.",
     )
 
-    for source in ("src/metabrowser/example.py", "tests/test_example.py"):
+    for source in ("src/metabrowser/example.py", "metabrowser/example.py", "tests/test_example.py"):
         for marker in markers:
             assert find_hygiene_findings(source, marker) == [
                 f"{source}:1: stale implementation-plan marker"
             ]
+
+
+def test_installed_manuals_keep_documentation_hygiene_rules() -> None:
+    source = "metabrowser/docs/reference-git-history.md"
+    assert find_hygiene_findings(source, "Branches include `origin/main`.") == []
+    assert find_hygiene_findings(source, "A checkout at /" + "Users/alice/project.") == [
+        f"{source}:1: private home path"
+    ]
 
 
 def test_public_hygiene_marker_fixtures_are_explicitly_excluded() -> None:
@@ -192,7 +200,16 @@ SKILL_PATH = "skills/metabrowser/SKILL.md"
 # next release and nothing in the build maintains it. Documents that teach the
 # pinning pattern use a `<version>` placeholder and point at the authoritative
 # source -- pyproject.toml, uv.lock, PyPI, or `metab --version`.
-VERSIONLESS_DOCS = ("README.md", "docs/installation.md", SKILL_PATH)
+VERSIONLESS_DOCS = (
+    "README.md",
+    "docs/README.md",
+    "docs/guide-installation.md",
+    SKILL_PATH,
+    "docs/agent-workflows.md",
+    "docs/agent-presenting-targets.md",
+    "docs/agent-inspecting-data.md",
+    "docs/agent-pull-request-workflows.md",
+)
 _METABROWSER_PIN = re.compile(r"metabrowser[@=]=?(\d+\.\d+\.\d+)")
 _KPRESS_PIN = re.compile(r"kpress[@=]=?(\d+\.\d+\.\d+)")
 

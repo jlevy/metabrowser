@@ -73,7 +73,7 @@ def test_every_menu_surface_is_wired_to_close_alike() -> None:
     unwired = sorted(set(surfaces) - set(WIRED))
     assert not unwired, (
         f"menus that do not close as every menu does: {unwired}; wire each through "
-        '`metabrowser.menus.dismissible({name: "<surface>", ...})` (docs/plugins.md, '
+        '`metabrowser.menus.dismissible({name: "<surface>", ...})` (docs/plugin-sdk-reference.md, '
         '"Menus") and add it to WIRED'
     )
     stale = sorted(set(WIRED) - set(surfaces))

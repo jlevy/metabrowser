@@ -89,7 +89,19 @@ status: 200
     "tag"
   ],
   "working_tree": null,
-  "origin": null,
+  "origin": {
+    "state": "ready",
+    "reason": null,
+    "detail": null,
+    "address": null,
+    "last_fetch_at": "2026-09-17T12:00:00Z",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "2026-09-17T12:00:00Z"
+    },
+    "refreshing": false
+  },
   "pull_requests": {
     "state": "absent",
     "complete": false,
@@ -131,7 +143,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "github-com-octo-demo-e7qjzskw2rq",
@@ -192,7 +204,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "github-com-octo-demo-e7qjzskw2rq",
@@ -673,7 +685,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "github-com-octo-demo-e7qjzskw2rq",

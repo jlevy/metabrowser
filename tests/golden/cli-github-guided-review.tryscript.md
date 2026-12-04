@@ -937,8 +937,9 @@ $ jq '{state, changed_steps: .stale.changed_steps, step_count, titles, outline, 
 ? 0
 ```
 
-An author who moves 7’s first step into a group and leaves its second outside one writes
-a mixed guide: the first step is in group 0, and the second in none.
+A published guide that mixes groups and standalone steps stays readable.
+The first step belongs to group 0 and the second stands alone.
+The guide response advises the author to use one outline style.
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config uv --config-file "$TRYSCRIPT_TEST_DIR/../../uv.toml" run --frozen --no-sync --project "$TRYSCRIPT_TEST_DIR/../.." python "$TRYSCRIPT_TEST_DIR/../github_pull_fixture.py" . --describe 7 mixed
@@ -954,8 +955,9 @@ pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 ```
 
 ```console
-$ jq -c '.state, .outline, .group' mixed.json
+$ jq -c '.state, .authoring_warnings, .outline, .group' mixed.json
 "ready"
+[{"code":"mixed_grouping","message":"Put every step in a group or use standalone steps throughout the guide."}]
 [{"kind":"group","title":"The count","note":"Read the value before its explanation.","children":[{"kind":"step","step":1,"title":"Start with the count"}]},{"kind":"step","step":2,"title":"Read the new guide"}]
 0
 ? 0
@@ -994,8 +996,9 @@ pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 ```
 
 ```console
-$ jq -c '.state, .step_count, .outline, .step, .group, .title' longer.json
+$ jq -c '.state, (.authoring_warnings // []), .step_count, .outline, .step, .group, .title' longer.json
 "ready"
+[]
 4
 [{"kind":"group","title":"The count","note":null,"children":[{"kind":"step","step":1,"title":"Start with the count"},{"kind":"step","step":2,"title":"Compare the old count"}]},{"kind":"group","title":"The docs","note":null,"children":[{"kind":"step","step":3,"title":"Read the new guide"},{"kind":"step","step":4,"title":"Read each file whole"}]}]
 3

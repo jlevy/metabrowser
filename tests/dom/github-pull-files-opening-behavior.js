@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // A pull request's tree of changed files opens once, at its height, and a drawn tree never
 // grows by itself later: the exact production controller waits briefly for the cached list it
 // reads at once, an expanded tree with no rows draws its first rows whenever they come, and a
@@ -188,7 +189,7 @@ function story(tree, answers, input, refresh = REFRESH_STARTED) {
 async function run() {
   const tree = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-files-tree.js")).href
-  );
+  ).then(withOperationalRequests);
   const facts = {};
   // Each hold's span, by story: how long it held and why it ended.
   const spans = {};

@@ -183,7 +183,7 @@ the v0.12 rehearsal, did not measure the 300,000-file flat corpus either.
   — the measurements
 - [exp-035](../../../../explorations/performance-loop/experiments/exp-035-scoping-the-first-row-gate-accepts-v0100.md)
   — the disposition
-- [Engine performance model](../../../engine-performance-model.md)
+- [Engine performance model](../../../arch-engine-performance-model.md)
 - [Load-time performance plan](plan-2026-08-21-load-time-performance.md)
 
 <!-- This document follows common-doc-guidelines.md.

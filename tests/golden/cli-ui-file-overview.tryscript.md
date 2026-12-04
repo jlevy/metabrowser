@@ -42,9 +42,9 @@ are of, Total with Show ignored on and Files with it off.
 Other draws nothing.
 Details opened or closed under a pointer still on an entry marks or unmarks its row.
 When the folder’s sums redraw the bars under the pointer, an entry keeps its hover.
-A rescan keeps the completed legend and its hover until the next completed rollup.
-Changing Show ignored, repainting the legend, or disposing the section puts the hover
-away. The browser’s entering a rebuilt entry brings it back.
+A rescan and a completed rollup with the same legend keep the entry and its tooltip
+under a stationary pointer.
+Changing Show ignored or disposing the section clears it.
 
 ```console
 $ node tests/dom/file-overview-session.js
@@ -105,7 +105,7 @@ $ node tests/dom/file-overview-session.js
   },
   "a capped index says its summary is partial": {
     "totals": "Files 2 files Ignored 1 files Total 3 files",
-    "distribution": "Python 100% Details Only the first 3 files were scanned; percentages cover those files.",
+    "distribution": "Python 100% Details Index coverage is incomplete (configured file limit: 3 files); percentages cover indexed files.",
     "caption": "Share of Total (3 files)",
     "retry": false,
     "map": "skeleton",
@@ -434,11 +434,6 @@ $ node tests/dom/file-overview-session.js
       "anchoredOn": "legend family:markdown"
     },
     "the rollup refreshed under the pointer": {
-      "marked": [],
-      "tooltip": null,
-      "anchoredOn": null
-    },
-    "the browser entered the rebuilt entry": {
       "marked": [
         "Files family:markdown",
         "Total family:markdown",
@@ -472,9 +467,9 @@ $ node tests/dom/file-overview-session.js
     }
   },
   "the file list's note on a capped index": {
-    "3 files": "File list incomplete. Metabrowser stopped after 3 files, so some files and folders are not shown.",
-    "1 file": "File list incomplete. Metabrowser stopped after 1 file, so some files and folders are not shown.",
-    "no limit named": "File list incomplete. Metabrowser reached its file limit, so some files and folders are not shown."
+    "3 files": "File list incomplete. Indexing reached a resource limit, so some files and folders are not shown. The configured file limit is 3 files.",
+    "1 file": "File list incomplete. Indexing reached a resource limit, so some files and folders are not shown. The configured file limit is 1 file.",
+    "no limit named": "File list incomplete. Indexing reached a resource limit, so some files and folders are not shown."
   }
 }
 ? 0

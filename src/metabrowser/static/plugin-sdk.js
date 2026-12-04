@@ -14,7 +14,7 @@
 //
 //   plugins.load(name)                   — a required plugin's index.js exports
 //
-//   View lifecycle ("Registration and Lifecycle" in docs/plugins.md):
+//   View lifecycle ("Registration and Lifecycle" in docs/plugin-sdk-reference.md):
 //     render(container, ctx)             — own container; may return a Promise, or a
 //                                          handle with ready and dispose()
 //     dispose(container)                 — the pane was replaced, never on a tab switch:
@@ -104,7 +104,7 @@
 //                                          selecting text, even on a double or triple
 //                                          click
 //
-//   Keyboard ("Keyboard Shortcuts" in docs/plugins.md):
+//   Keyboard ("Keyboard Shortcuts" in docs/plugin-sdk-reference.md):
 //     shortcuts.attach(element, spec)     — a letter key and badge for a view's control,
 //                                          or with `numbered: true` a positional
 //                                          number; returns {retarget, detach}
@@ -403,7 +403,7 @@
     }
   }
 
-  // "Declared Dependencies" in docs/plugins.md.
+  // "Declared Dependencies" in docs/plugin-sdk-reference.md.
   async function loadPluginExports(name) {
     const descriptor = _plugins.get(name);
     if (!descriptor) {
@@ -1060,22 +1060,12 @@
   }
 
   function fileTypeIcon(path) {
-    if (global.MetabrowserFileTypes && typeof global.MetabrowserFileTypes.iconFor === "function") {
-      const icon = global.MetabrowserFileTypes.iconFor(path);
-      if (icon && typeof icon === "object") {
-        return {
-          svg: typeof icon.svg === "string" ? icon.svg : "",
-          className: typeof icon.cls === "string" ? icon.cls : "",
-        };
-      }
-    }
-    return {
-      svg:
-        global.MetabrowserIcons && typeof global.MetabrowserIcons.file === "string"
-          ? global.MetabrowserIcons.file
-          : "",
-      className: "",
+    const icon = global.MetabrowserFileTypes?.iconFor(path) ?? {
+      svg: global.MetabrowserIcons?.file ?? "",
+      cls: "",
+      style: "",
     };
+    return { svg: icon.svg, className: icon.cls, style: icon.style };
   }
 
   function formatKpressError(payload) {
@@ -1777,7 +1767,41 @@
     subscribeActive: global.MetabrowserViewState.subscribeActive,
   });
 
+  const changeHighlights = new WeakMap();
+
+  /** Tint live changes. */
+  function highlightChange(element, options = {}) {
+    if (options.signal?.aborted) {
+      return;
+    }
+    element.classList.add("tree-item-flash-in");
+    const animation = element
+      .getAnimations?.()
+      .find((item) => item.animationName === "tree-row-flash-in");
+    if (!animation) {
+      clearChangeHighlight(element);
+      return;
+    }
+    animation.currentTime = 0;
+    changeHighlights.set(element, animation);
+    const clear = () => {
+      if (changeHighlights.get(element) === animation) {
+        clearChangeHighlight(element);
+      }
+      options.signal?.removeEventListener("abort", clear);
+    };
+    animation.finished.then(clear, clear);
+    options.signal?.addEventListener("abort", clear, { once: true });
+  }
+
+  function clearChangeHighlight(element) {
+    changeHighlights.delete(element);
+    element.classList.remove("tree-item-flash-in");
+  }
+
   global.metabrowser = {
+    highlightChange,
+    clearChangeHighlight,
     plugins: Object.freeze({ load: loadPluginExports }),
     async loadStructuredTree() {
       const [, , expansion] = await Promise.all([

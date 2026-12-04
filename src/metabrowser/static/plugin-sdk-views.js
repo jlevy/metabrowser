@@ -905,7 +905,8 @@
 
   /**
    * A merge, in the one notation every surface uses: the source branch, an arrow, then the
-   * target branch, left to right (docs/design-system.md, "Merge Direction"). For a pull
+   * target branch, left to right (docs/project/architecture/arch-interface-git-history.md,
+   * "Merge Direction"). For a pull
    * request the source is its head and the target its base. Each side is a `refChip`, and
    * `options` applies to both.
    *
@@ -1297,11 +1298,13 @@
     observer.observe(doc.body, { childList: true, subtree: true });
 
     const sourceChip = refMenuSourceChips.get(trigger);
+    // A chooser can close beneath these actions, leaving its visible button as the owner.
+    const owner = doc.getElementById(trigger.dataset.returnFocus ?? "") ?? trigger;
     // It closes as every menu does (docs/design-system.md, "Every Menu Closes Alike"); a
     // press on the source chip beneath its overlay is the trigger's.
     const dismissal = global.metabrowser.menus?.dismissible({
       name: "git-ref-menu",
-      trigger,
+      trigger: owner,
       inside: (node) => menu.contains(node) || Boolean(sourceChip?.contains(node)),
       isOpen: () => menu.isConnected,
       close: () => close(false),
@@ -1314,8 +1317,8 @@
       activeRefMenu = null;
       menu.remove();
       trigger.setAttribute("aria-expanded", "false");
-      if (focus && trigger.isConnected) {
-        trigger.focus({ preventScroll: true });
+      if (focus && owner.isConnected) {
+        owner.focus({ preventScroll: true });
       }
     }
     activeRefMenu = { trigger, menu, close };
@@ -2296,7 +2299,7 @@
     }
     let url;
     try {
-      url = new URL(href, global.location.origin);
+      url = new URL(href, global.location?.origin);
     } catch {
       return null;
     }
@@ -2369,8 +2372,12 @@
     arrowUpRight:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>',
   };
-  /** @type {WeakMap<HTMLElement, {node: HTMLElement, kind: string, supplied: Element | undefined}>} */
+  /** @typedef {"github" | "issue" | "pull" | "file"} LinkMarkKind */
+  /** @typedef {{node: HTMLElement, pair?: HTMLSpanElement, leading?: boolean, kind?: LinkMarkKind, svg?: string, supplied?: Element, href?: string | null}} LinkMark */
+  /** @type {WeakMap<HTMLElement, LinkMark>} */
   const linkMarks = new WeakMap();
+  /** @type {Intl.Segmenter | undefined} */
+  let linkLabelSegments;
   /** The class of the span an image the page does not load becomes (inert_html.py). */
   const IMAGE_FALLBACK_CLASS = "mb-image-fallback";
 
@@ -2404,50 +2411,132 @@
     return images > 0;
   }
 
-  /** Decorate a final external destination without changing authored content or navigation.
-   * The icon leads the label by default. Only the calling view may supply a state icon;
-   * document attributes are never read.
+  /** Unwrap the owned box, leaving its original label text in place. @param {LinkMark} mark */
+  function removeLinkMark(mark) {
+    mark.node.remove();
+    if (mark.pair) {
+      mark.pair.replaceWith(...mark.pair.childNodes);
+      mark.pair = undefined;
+    }
+  }
+
+  /** Bind an icon to the adjacent grapheme in an inline box. The label keeps its styling
+   * and can break at its usual places, including in long URLs in narrow panes.
+   * @param {HTMLElement} anchor @param {LinkMark} mark @param {boolean} leading
+   */
+  function placeLinkMark(anchor, mark, leading) {
+    if (mark.leading === leading && anchor.contains?.(mark.node)) {
+      return;
+    }
+    removeLinkMark(mark);
+    mark.leading = leading;
+    const document = anchor.ownerDocument;
+    const walker = document.createTreeWalker?.(anchor, NodeFilter.SHOW_TEXT);
+    let label = null;
+    for (let node = walker?.nextNode(); node; node = walker?.nextNode()) {
+      if (node.nodeValue?.trim()) {
+        label = node;
+        if (leading) {
+          break;
+        }
+      }
+    }
+    if (label) {
+      const text = label.nodeValue ?? "";
+      linkLabelSegments ??= new Intl.Segmenter();
+      const edge = linkLabelSegments
+        .segment(text)
+        .containing(leading ? text.search(/\S/u) : text.trimEnd().length - 1);
+      if (edge) {
+        const pair = document.createElement("span");
+        pair.className = "link-icon-and-label";
+        const range = document.createRange();
+        range.setStart(label, leading ? 0 : edge.index);
+        range.setEnd(label, leading ? edge.index + edge.segment.length : text.length);
+        range.surroundContents(pair);
+        if (leading) {
+          pair.prepend(mark.node);
+        } else {
+          pair.append(mark.node);
+        }
+        mark.pair = pair;
+        return;
+      }
+    }
+    if (leading) {
+      anchor.insertBefore(mark.node, anchor.firstChild);
+    } else {
+      anchor.append(mark.node);
+    }
+  }
+
+  /** @param {HTMLElement} anchor @param {LinkMarkKind | null} kind
+   * @param {{svg?: string, className?: string, style?: string, supplied?: Element, leading?: boolean}} [options]
+   */
+  function drawLinkMark(
+    anchor,
+    kind,
+    { svg, className = "", style, supplied, leading = true } = {},
+  ) {
+    let mark = linkMarks.get(anchor);
+    if (kind === null || holdsImagesOnly(anchor, mark?.node)) {
+      if (mark) {
+        removeLinkMark(mark);
+      }
+      linkMarks.delete(anchor);
+      return;
+    }
+    if (!mark) {
+      const node = anchor.ownerDocument.createElement("span");
+      node.setAttribute("aria-hidden", "true");
+      mark = { node };
+      linkMarks.set(anchor, mark);
+    }
+    if (mark.kind !== kind || mark.svg !== svg || mark.supplied !== supplied) {
+      if (supplied) {
+        mark.node.replaceChildren(supplied);
+      } else {
+        mark.node.innerHTML = kind === "file" ? (svg ?? "") : destinationGlyphs[kind];
+      }
+      if (kind === "file") {
+        mark.node.removeAttribute("data-external-kind");
+      } else {
+        mark.node.setAttribute("data-external-kind", kind);
+      }
+      mark.kind = kind;
+      mark.svg = svg;
+      mark.supplied = supplied;
+    }
+    mark.href = anchor.getAttribute("href");
+    const type = kind === "file" ? "file-identity-icon" : "external-link-icon";
+    mark.node.className = ["link-destination-icon", type, leading && "link-icon-leading", className]
+      .filter(Boolean)
+      .join(" ");
+    if (style) {
+      mark.node.setAttribute("style", style);
+    } else if (mark.node.getAttribute("style") !== null) {
+      mark.node.removeAttribute("style");
+    }
+    placeLinkMark(anchor, mark, leading);
+  }
+
+  /** Decorate a final external destination without changing the link's label or navigation.
+   * Only the calling view may supply a state icon; document attributes are never read.
    * @template {HTMLElement} T
    * @param {T} anchor
    * @param {{icon?: Element | "github", position?: "before" | "after"}} [options]
    * @returns {T}
    */
   function decorateExternalLink(anchor, options = {}) {
-    const destination =
-      anchor.tagName === "A" ? githubDestination(anchor.getAttribute("href")) : null;
-    const kind = destination === null ? null : options.icon === "github" ? "github" : destination;
-    let mark = linkMarks.get(anchor);
-    if (kind === null || holdsImagesOnly(anchor, mark?.node)) {
-      mark?.node.remove();
-      linkMarks.delete(anchor);
+    const href = anchor.getAttribute("href");
+    const existing = linkMarks.get(anchor);
+    if (existing?.kind === "file" && existing.href === href) {
       return anchor;
     }
+    const destination = anchor.tagName === "A" ? githubDestination(href) : null;
+    const kind = destination === null ? null : options.icon === "github" ? "github" : destination;
     const supplied = kind === "github" || options.icon === "github" ? undefined : options.icon;
-    if (!mark || mark.node.parentNode !== anchor) {
-      const node = anchor.ownerDocument.createElement("span");
-      node.setAttribute("aria-hidden", "true");
-      mark = { node, kind: "", supplied: undefined };
-      linkMarks.set(anchor, mark);
-    }
-    if (mark.kind !== kind || mark.supplied !== supplied) {
-      if (supplied) {
-        mark.node.replaceChildren(supplied);
-      } else {
-        mark.node.innerHTML = destinationGlyphs[kind];
-      }
-      mark.node.setAttribute("data-external-kind", kind);
-      mark.kind = kind;
-      mark.supplied = supplied;
-    }
-    const leading = options.position !== "after";
-    mark.node.className = leading
-      ? "external-link-icon external-link-icon-leading"
-      : "external-link-icon";
-    if (leading && anchor.firstChild !== mark.node) {
-      anchor.insertBefore(mark.node, anchor.firstChild);
-    } else if (!leading && anchor.lastChild !== mark.node) {
-      anchor.append(mark.node);
-    }
+    drawLinkMark(anchor, kind, { supplied, leading: options.position !== "after" });
     return anchor;
   }
 
@@ -2563,7 +2652,7 @@
     open.setAttribute("href", counterpart.url);
     open.setAttribute("target", "_blank");
     open.setAttribute("rel", "noopener");
-    open.dataset.tipText = counterpart.url.replace(/^https:\/\//, "");
+    open.dataset.tipText = outsideUrlLabel(counterpart.url) ?? counterpart.url;
     const mark = doc.createElement("span");
     mark.className = "counterpart-mark";
     mark.setAttribute("aria-hidden", "true");
@@ -3080,6 +3169,35 @@
    * @returns {boolean}
    */
   function previewLink(root, anchor, target, options = {}) {
+    if (anchor.tagName === "A") {
+      const link = /** @type {HTMLAnchorElement} */ (anchor);
+      const head = target?.kind === "view-head";
+      const path =
+        target?.kind === "view"
+          ? target.target?.path
+          : head && target.href.startsWith("/view/")
+            ? target.href.slice("/view/".length).split("#", 1)[0]
+            : "";
+      /** @type {ReturnType<MetabrowserPublicSdk["fileTypeIcon"]> | undefined} */
+      let file;
+      if (
+        typeof path === "string" &&
+        path &&
+        !path.endsWith("/") &&
+        anchor.getAttribute("download") === null
+      ) {
+        const displayPath =
+          head || mb.sourceKind?.() === "git_revision"
+            ? global.MetabrowserGitPath?.text(path)
+            : path.replaceAll("%25", "%");
+        file = displayPath ? mb.fileTypeIcon?.(displayPath) : undefined;
+      }
+      if (file?.svg) {
+        drawLinkMark(link, "file", file);
+      } else if (linkMarks.get(link)?.kind === "file") {
+        drawLinkMark(link, null);
+      }
+    }
     const registry = linkCardRegistry();
     if (registry !== null) {
       return registry.register(root, anchor, target, mb, options);
@@ -3187,7 +3305,50 @@
       return null;
     }
   }
-  global.MetabrowserOutsideLinks = Object.freeze({ address: outsideAddress });
+  /**
+   * A compact URL for a tooltip. Keep the host, optional port, and ends of a long
+   * destination. Decode readable escapes while keeping URL delimiters and unsafe
+   * Unicode characters escaped.
+   * @param {string} url The absolute destination.
+   * @returns {string | null}
+   */
+  function outsideUrlLabel(url) {
+    const address = outsideAddress(url);
+    if (!address) {
+      return null;
+    }
+    const path = address.pathname === "/" ? "" : address.pathname;
+    const suffix = path + address.search + address.hash;
+    let readable = suffix;
+    try {
+      const decoded = decodeURI(suffix);
+      if (!/\p{C}/u.test(decoded)) {
+        readable = decoded;
+      }
+    } catch (_error) {
+      // A URL may contain a percent escape that is not valid UTF-8.
+    }
+    const characters = Array.from(readable);
+    const compact =
+      characters.length > 100
+        ? `${characters.slice(0, 64).join("")}…${characters.slice(-35).join("")}`
+        : readable;
+    return address.host + compact;
+  }
+  /** @param {string} url @param {Element} [anchor] */
+  function outsideLinkGlyph(url, anchor) {
+    const mark = anchor && linkMarks.get(/** @type {HTMLElement} */ (anchor));
+    const kind = mark?.kind;
+    if (kind && kind !== "file") {
+      return mark.supplied?.outerHTML ?? destinationGlyphs[kind];
+    }
+    return destinationGlyphs[githubDestination(url) ?? "arrowUpRight"];
+  }
+  global.MetabrowserOutsideLinks = Object.freeze({
+    address: outsideAddress,
+    label: outsideUrlLabel,
+    glyph: outsideLinkGlyph,
+  });
 
   /** @param {Element} root @returns {PendingRoot} */
   function listenBeforeCards(root) {
@@ -3418,11 +3579,18 @@
   /**
    * Give *anchor*, a link with no card any more, back each title `takeAuthorTitles` took off
    * it and what it holds, and take off it what that added, unless something has changed it
-   * since. A link it took nothing from is left as it is.
+   * since. Release a file mark too when the link no longer opens that destination.
    *
    * @param {Element} anchor
    */
   function giveAuthorTitlesBack(anchor) {
+    // Both pending and loaded cards release links here. A pin change can remove
+    // or replace a diff link's href before disposal, leaving its old file mark.
+    const link = /** @type {HTMLElement} */ (anchor);
+    const mark = linkMarks.get(link);
+    if (mark?.kind === "file" && mark.href !== anchor.getAttribute("href")) {
+      drawLinkMark(link, null);
+    }
     const held = heldTitles.get(anchor);
     if (held === undefined) {
       return;
@@ -3524,6 +3692,126 @@
     container.replaceChildren(spinner, text);
   }
 
+  /** @type {WeakMap<HTMLElement, Map<string, HTMLElement>>} */
+  const operationalOwners = new WeakMap();
+
+  /**
+   * A scoped operational status, separate from notices about the content. A detached
+   * host stages the same component before a lazy view joins the shell.
+   * @type {MetabrowserPublicSdk["mountOperationalStatus"]}
+   */
+  function mountOperationalStatus(host, options) {
+    const document = global.document;
+    const element = document.createElement("div");
+    element.className = "operational-status";
+    element.dataset.scope = options.scope;
+    element.hidden = true;
+    const message = document.createElement("span");
+    message.className = "operational-status-message";
+    const spinner = document.createElement("span");
+    const glyph = document.createElement("span");
+    glyph.className = "spinner spinner-sm";
+    spinner.append(glyph);
+    spinner.setAttribute("aria-hidden", "true");
+    const text = document.createElement("span");
+    text.className = "mb-refreshing-muted";
+    message.append(spinner, text);
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "btn";
+    const link = document.createElement("a");
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    element.append(message, retry, link);
+    let disposed = false;
+    /** @type {MetabrowserOperationalStatus | null} */
+    let current = null;
+    if (host !== null) {
+      const owners = operationalOwners.get(host) ?? new Map();
+      owners.get(options.scope)?.remove();
+      owners.set(options.scope, element);
+      operationalOwners.set(host, owners);
+      host.append(element);
+    }
+    retry.addEventListener("click", () => {
+      if (!disposed && current?.action?.disabled === false && !current.action.href) {
+        options.activate();
+      }
+    });
+    /** @param {MetabrowserOperationalStatus | null} model */
+    function update(model) {
+      const owners = host === null ? null : operationalOwners.get(host);
+      if (disposed || (host !== null && owners?.get(options.scope) !== element)) {
+        return;
+      }
+      const focused = document.activeElement;
+      current = model;
+      element.hidden = model === null;
+      if (host !== null) {
+        if (model !== null) {
+          for (const other of owners?.values() ?? []) {
+            if (other !== element) {
+              other.hidden = true;
+            }
+          }
+        }
+        host.hidden = ![...(owners?.values() ?? [])].some((owner) => !owner.hidden);
+      }
+      const busy = model?.busy === true;
+      const working = model?.state === "working";
+      message.classList.toggle("mb-delayed-loading", working);
+      text.classList.toggle("mb-refreshing", busy && !working);
+      spinner.classList.toggle("mb-delayed-loading", model?.retrying === true);
+      spinner.hidden = !working && model?.retrying !== true;
+      const role = model?.state === "failed" ? "alert" : "status";
+      if (message.getAttribute("role") !== role) {
+        message.setAttribute("role", role);
+      }
+      if (busy) {
+        message.setAttribute("aria-busy", "true");
+      } else {
+        message.removeAttribute("aria-busy");
+      }
+      if (text.textContent !== (model?.text ?? "")) {
+        text.textContent = model?.text ?? "";
+      }
+      const action = model?.action;
+      retry.hidden = action == null || !!action.href;
+      link.hidden = action?.href === undefined;
+      if (retry.textContent !== (action?.label ?? "")) {
+        retry.textContent = action?.label ?? "";
+      }
+      retry.setAttribute("aria-disabled", String(action?.disabled !== false));
+      if (link.textContent !== (action?.label ?? "")) {
+        link.textContent = action?.label ?? "";
+      }
+      if (action?.href) {
+        link.href = action.href;
+      } else {
+        link.removeAttribute("href");
+      }
+      if ((focused === retry && retry.hidden) || (focused === link && link.hidden)) {
+        options.restoreFocus();
+      }
+    }
+    update(null);
+    return {
+      element,
+      update,
+      dispose() {
+        update(null);
+        disposed = true;
+        if (host !== null) {
+          const owners = operationalOwners.get(host);
+          if (owners?.get(options.scope) === element) {
+            owners.delete(options.scope);
+          }
+        }
+        element.remove();
+      },
+    };
+  }
+
   /** @type {Window["metabrowser"]["mountStructuredNodeTable"]} */
   const mountStructuredNodeTable = async (host, readPage, options) => {
     const { mountNodeTable } = await import("./structured-node-table.js");
@@ -3542,6 +3830,7 @@
   };
 
   Object.assign(mb, {
+    mountOperationalStatus,
     mountStructuredNodeTable,
     createStructuredPageReader,
     mountStructuredExcerpt,

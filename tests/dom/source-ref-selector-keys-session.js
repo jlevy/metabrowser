@@ -34,10 +34,12 @@ const document = new FakeDocument();
 const browserWindow = document.defaultView;
 const requests = [];
 let rejectNextHead = false;
+let stallRefs = false;
 const timeOrigin = Date.parse("2026-11-26T12:00:00Z");
 let now = timeOrigin;
 const context = {
   AbortController,
+  AbortSignal,
   performance: { now: () => now - timeOrigin },
   Date: class extends Date {
     static now() {
@@ -57,20 +59,33 @@ const context = {
   document,
   location: { pathname: "/view/", assign() {} },
   metabrowser: {
+    mountOperationalStatus:
+      require("./sdk-ref-fixture.js").refHelpers(document).mountOperationalStatus,
     formatTimestamp: (seconds) => new Date(seconds * 1000).toISOString(),
     mountRefMenus: () => () => {},
-    refChip: (name) => element(document, "span", { class: "ref-chip git-ref" }, name),
+    refChip: (name, options) =>
+      element(
+        document,
+        options.menu === false ? "span" : "button",
+        { class: "ref-chip git-ref" },
+        name,
+      ),
     escapeHtml: (text) =>
       String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
   },
   METABROWSER_SOURCE_PIN: { ref: recorded.branches.body.ref, ref_name: "topic" },
+  METABROWSER_SETTINGS: { STATUS_REQUEST_TIMEOUT_MS: 1000 },
   async fetch(route, init) {
     requests.push(init?.method === "POST" ? `POST ${route} ${init.body}` : route);
+    if (stallRefs && route.startsWith("/api/source/refs?")) {
+      return new Promise(() => {});
+    }
     if (rejectNextHead && route === "/api/source/refs?kind=working_tree") {
       rejectNextHead = false;
       throw new Error("Network unavailable");
     }
-    return { status: answer.status, json: async () => answer.body };
+    const response = route === "/api/source/refresh" ? recorded.refresh_started : answer;
+    return { status: response.status, json: async () => response.body };
   },
   setTimeout: () => 0,
   clearTimeout() {},
@@ -86,6 +101,7 @@ vm.createContext(context);
 // scripts do, and menus.js closes the list as every menu closes.
 for (const name of [
   "formatters.js",
+  "request-error.js",
   "filter-controls.js",
   "menus.js",
   "source-ref-selector.js",
@@ -106,6 +122,120 @@ async function settle() {
 const host = element(document, "div", { id: "source-ref-selector", class: "source-ref-selector" });
 const elsewhere = element(document, "button", { type: "button" }, "Elsewhere");
 document.body.append(host, elsewhere);
+
+async function combinedTrigger() {
+  const results = [];
+  for (const adopted of [false, true]) {
+    context.METABROWSER_SOURCE_CHECKOUT = { working_tree: adopted };
+    context.METABROWSER_SOURCE_PIN = adopted
+      ? null
+      : { pin: recorded.branches.body.pin, ref: recorded.branches.body.ref };
+    host.dataset.workingBranch = "topic";
+    host.dataset.workingCommit = recorded.branches.body.pin;
+    host.innerHTML = adopted
+      ? '<button class="source-ref-selector-toggle"><span class="source-ref-selector-label">topic</span></button>'
+      : "";
+    const drawn = host.querySelector("button");
+    const selector = context.MetabrowserSourceRefSelector.mount(host);
+    const label = host.querySelector(".source-ref-selector-label");
+    const panel = host.querySelector(".source-ref-selector-panel");
+    check(
+      "the entire label is within one button",
+      selector.button.contains(label) && selector.button.querySelector("button") === null,
+    );
+    check("mount adopts the first-paint button", !adopted || selector.button === drawn);
+    requests.length = 0;
+    label.click();
+    await settle();
+    const opened = !panel.hidden && selector.button.getAttribute("aria-expanded") === "true";
+    label.click();
+    const closed = panel.hidden && selector.button.getAttribute("aria-expanded") === "false";
+    check("the label opens and closes the chooser once", opened && closed && requests.length === 1);
+    results.push({
+      adopted,
+      opened,
+      closed,
+      summary: host.querySelector(".source-ref-selector-current").textContent,
+    });
+    selector.dispose();
+  }
+  return results;
+}
+
+async function retryFocus() {
+  const origin = JSON.parse(
+    fs.readFileSync(
+      path.join(repoRoot, "tests/fixtures/source-ref-selector-origin-responses.json"),
+      "utf8",
+    ),
+  );
+  answer = origin.remotes_failed;
+  context.METABROWSER_SOURCE_CHECKOUT = { working_tree: false };
+  context.METABROWSER_SOURCE_PIN = {
+    pin: answer.body.refs[0].commit,
+    ref: answer.body.refs[0].ref,
+  };
+  const selector = context.MetabrowserSourceRefSelector.mount(host);
+  selector.activate();
+  await settle();
+  const retry = host.querySelector(".operational-status button");
+  const row = host
+    .querySelectorAll(".source-ref-selector-row")
+    .find((button) => button.tabIndex === 0);
+  check(
+    "a failed origin exposes enabled Retry",
+    retry && !retry.hidden && retry.getAttribute("aria-disabled") === "false",
+  );
+  const press = (from, shiftKey = false) => {
+    from.focus();
+    const event = keyEvent("keydown", "Tab", { target: from, shiftKey });
+    from.dispatchEvent(event);
+    return document.activeElement;
+  };
+  const forward = press(row);
+  const backward = press(retry, true);
+  const first = press(retry);
+  const wrap = press(first, true);
+  check("Tab reaches Retry after the roving row", forward === retry);
+  check("Shift-Tab returns from Retry to the row", backward === row);
+  check("Retry wraps forward and backward inside the dialog", first !== retry && wrap === retry);
+  const focusNames = { forward: describe(forward), backward: describe(backward) };
+  requests.length = 0;
+  retry.click();
+  await settle();
+  const retried = [...requests];
+  check(
+    "Retry asks explicitly for origin refs",
+    retried.some((line) => line === 'POST /api/source/refresh {"for":"refs"}'),
+  );
+  answer = origin.remotes_refreshing;
+  await selector.reread();
+  await settle();
+  const hidden = retry.hidden;
+  check("a working operation removes Retry from the trap", hidden && press(row) !== retry);
+  answer = origin.remotes_failed;
+  await selector.reread();
+  context.METABROWSER_SETTINGS.STATUS_REQUEST_TIMEOUT_MS = 5;
+  stallRefs = true;
+  retry.click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settle();
+  const deadlineFailed =
+    !selector.snapshot().originRequesting &&
+    selector.snapshot().originError?.source === "status" &&
+    !retry.hidden;
+  check("an accepted refresh with a hung observation ends at Retry", deadlineFailed);
+  stallRefs = false;
+  context.METABROWSER_SETTINGS.STATUS_REQUEST_TIMEOUT_MS = 1000;
+  selector.dispose();
+  return {
+    ...focusNames,
+    wraps: wrap === retry,
+    retried,
+    hiddenWhileWorking: hidden,
+    hungObservationReachedRetry: deadlineFailed,
+  };
+}
 
 /** What a stop in the list is, as the transcript names it. */
 function describe(node) {
@@ -255,8 +385,10 @@ async function checkSourceTips() {
     "the tip uses the latest successful sync when it is next hovered",
     tip?.html.includes("Last synced 3m ago."),
   );
+  const currentRef = host.querySelector(".source-ref-selector-current button");
+  context.MetabrowserTooltip.show("Current ref", currentRef);
   selector.dispose();
-  check("disposal hides only the source tooltip", tip === null && hidden.at(-1) === mirrorLabel);
+  check("disposal hides the current-source action tooltip", tip === null && hidden.at(-1) === host);
   freshness.remove();
 
   context.METABROWSER_SOURCE_PIN = null;
@@ -281,7 +413,7 @@ async function checkSourceTips() {
   host.dataset.sourcePath = "/absolute/path/to/<checkout>&";
   host.dataset.workingCommit = recorded.branches.body.pin;
   const working = context.MetabrowserSourceRefSelector.mount(host);
-  const workingLabel = hover();
+  hover();
   const detached = context.MetabrowserFormatters.shortCommit(recorded.branches.body.pin);
   check(
     "the working tree tip shows a styled escaped path and its detached HEAD before observation",
@@ -313,10 +445,7 @@ async function checkSourceTips() {
     host.querySelector(".source-ref-selector-label .git-ref")?.textContent === "feature" &&
       fileRereads === 2,
   );
-  check(
-    "changing the branch hides its old tooltip",
-    tip === null && hidden.at(-1) === workingLabel,
-  );
+  check("changing the branch hides its old tooltip", tip === null && hidden.at(-1) === host);
   now += 120_000;
   hover();
   check(
@@ -425,9 +554,11 @@ async function main() {
   selector.dispose();
   const workingTreeTab = await pressAndArrow();
   await checkSourceTips();
+  const trigger = await combinedTrigger();
+  const originRetry = await retryFocus();
 
   process.stdout.write(
-    `${JSON.stringify({ opened, chords: Object.keys(chords), chorded, plain, workingTreeTab }, null, 2)}\n`,
+    `${JSON.stringify({ opened, chords: Object.keys(chords), chorded, plain, workingTreeTab, trigger, originRetry }, null, 2)}\n`,
   );
   if (failures.length > 0) {
     process.stderr.write(`${failures.join("\n")}\n`);

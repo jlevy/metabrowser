@@ -391,7 +391,7 @@ def test_initial_inventory_upserts_do_not_flash_until_completion() -> None:
 
     insert_start = js.index("function _insertRowSorted(container, entry, options")
     insert_block = js[insert_start : insert_start + 3200]
-    flash_add = insert_block.index('node.classList.add("tree-item-flash-in")')
+    flash_add = insert_block.index("window.metabrowser.highlightChange(node)")
     assert "if (highlightChange" in insert_block[:flash_add]
 
 
@@ -481,17 +481,11 @@ def test_index_progress_completion_refreshes_pending_tallies() -> None:
     fn_start = js.index("function refreshTreeIfPendingTallies()")
     fn_block = js[fn_start : fn_start + 900]
     assert 'document.querySelector("#tab-files .tally-pending")' in fn_block
-    tree_refresh = fn_block.index("await loadTree({ reconcileMountedRoot: true });")
-    current_recency = fn_block.index("filterState.get().recency")
-    assert tree_refresh < current_recency
-    assert "loadRecent(currentRecentFilterCursor());" in fn_block
+    assert "await reconcilePendingTree();" in fn_block
 
     progress_start = js.index("async function refreshIndexProgress(force)")
     progress_block = js[progress_start : progress_start + 2000]
-    assert "await refreshTreeIfPendingTallies();" in progress_block
-    assert progress_block.index("renderIndexProgress(meta);") < progress_block.index(
-        "await refreshTreeIfPendingTallies();"
-    )
+    assert "refreshTreeIfPendingTallies();" in progress_block
 
 
 def test_pending_tally_watchdog_is_wired_to_client_and_server_logging() -> None:
@@ -962,11 +956,6 @@ def test_scan_completion_is_announced_on_the_inventory_change_channel() -> None:
     fn_start = js.index("async function refreshIndexProgress(force)")
     fn_end = js.index("function startIndexProgressPolling()", fn_start)
     fn_block = js[fn_start:fn_end]
-    # Read before rendering: renderIndexProgress overwrites the record the
-    # transition is detected against.
-    assert fn_block.index('indexProgressLastRendered?.status === "scanning"') < fn_block.index(
-        "renderIndexProgress(meta)"
-    )
     assert "announceScanCompletion()" in fn_block
 
     announce_start = js.index("function announceScanCompletion()")

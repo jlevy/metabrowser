@@ -35,6 +35,8 @@ from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if
 from metabrowser.paths_safe import register_root_callback
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from starlette.requests import Request
 
 # Three routes, a handful of scopes, filters, and locations, and states that only move
@@ -142,6 +144,35 @@ def keep_body(request: Request, key: tuple[str, ...] | None, body: bytes) -> Res
     return Response(body, media_type="application/json", headers=headers)
 
 
+async def observed_answer[Observation](
+    request: Request,
+    *,
+    observe: Callable[[], Awaitable[Observation]],
+    key_for: Callable[[Observation], tuple[str, ...] | None],
+    read: Callable[[Observation], Awaitable[bytes | None]],
+) -> Response | None:
+    """Serve a known body or publish a read whose observation stayed stable.
+
+    A miss brackets the full read with the same observation. A crossing gets one
+    more attempt, without keeping either an inconsistent body or its tag. A read
+    may also reject its own observation by returning None. A missing key means
+    the caller cannot memoize, so an otherwise stable read still has a body.
+    """
+
+    before = await observe()
+    for _ in range(2):
+        key = key_for(before)
+        kept = kept_answer(request, key)
+        if kept is not None:
+            return kept
+        body = await read(before)
+        after = await observe()
+        if body is not None and before == after:
+            return keep_body(request, key, body)
+        before = after
+    return None
+
+
 # Another root is another repository; nothing kept for the previous one applies.
 register_root_callback(GIT_ANSWERS.clear)
 
@@ -156,4 +187,5 @@ __all__ = [
     "keep_answer",
     "keep_body",
     "kept_answer",
+    "observed_answer",
 ]

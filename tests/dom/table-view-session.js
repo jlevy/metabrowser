@@ -310,7 +310,10 @@ function keyOf(route, params) {
 const shellSdk = require("./sdk-sandbox.js").createSdkSandbox().metabrowser;
 const sdk = {
   menus: shellSdk.menus,
-  fileTypeIcon: shellSdk.fileTypeIcon,
+  fileTypeIcon: (path) => ({
+    ...shellSdk.fileTypeIcon(path),
+    style: `--fixture-file-color:${path}`,
+  }),
   escapeHtml: (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`),
   tooltip: {
     show: (html, anchor) => tooltips.push({ show: html, anchor: anchor.className }),
@@ -1854,6 +1857,10 @@ async function recordLinks() {
   await settle();
   assert.ok(catalogLink.parentNode.hidden);
   const source = find(view.container, hasClass("table-source-link"));
+  assert.equal(
+    find(source, hasClass("file-identity-icon")).getAttribute("style"),
+    sdk.fileTypeIcon(sourcePath).style,
+  );
   const href = rowLink.getAttribute("href");
   assert.equal(href, sdk.navigation.href(sdk.navigation.current()));
   assert.equal(new URLSearchParams(sdk.navigation.current().query).get("record"), row.key);

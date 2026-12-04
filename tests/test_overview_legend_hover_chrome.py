@@ -31,8 +31,11 @@ motion. This holds that:
   transition and no shimmer;
 - Other draws nothing;
 - each Details group's heading leads with its category's icon, the glyph size and in the
-  heading's ink, standing in its rows' icon box, so its icon and name start where its
-  family rows' do (docs/design-system.md, "File-Type Category Icons").
+  heading's ink, with its family rows' icons and names indented equally beneath it
+  (docs/design-system.md, "File-Type Category Icons").
+- in both themes every concrete family's Details icon carries the shared palette and
+  matches navigation and inline-link icon ink; the icon ink has stronger contrast than
+  the corresponding chart fill, while category-heading icons keep their neutral ink.
 
 What the shimmer costs on the main thread, which it does not, is measured beside the tokens
 in ``static/styles.css``.
@@ -88,6 +91,8 @@ _FAMILIES = {
     "toml": 1,
 }
 _IGNORED = {"py": 2, "json": 3, "md": 1}
+# WCAG AA contrast for a meaningful graphical mark against its painted background.
+_ICON_CONTRAST = 3
 
 
 def _served_folder(root: Path) -> None:
@@ -217,6 +222,25 @@ def test_a_legend_entry_hovers_its_familys_marks_in_chrome(
     print(result.stdout, result.stderr)
     measured: dict[str, Any] = json.loads(result.stdout.strip().splitlines()[-1])
 
+    for theme, reading in measured["iconColors"].items():
+        # The matrix covers normal Treemap fills. Filtered mark-layer hover can
+        # change the background independently of glyph ink; mb-zzu1 owns that gap.
+        for family in reading["paletteInks"]:
+            assert family["carriesPalette"], (theme, family)
+            for surface, ratio in family["contrasts"].items():
+                assert ratio >= _ICON_CONTRAST, (theme, family["family"], surface, ratio)
+        families = reading["families"]
+        assert len(families) == len(_FAMILIES), (theme, families)
+        assert any(family["family"] == "markdown" for family in families), (theme, families)
+        for family in families:
+            assert family["carriesPalette"], (theme, family)
+            assert family["color"] == family["nav"] == family["inline"] == family["svg"], (
+                theme,
+                family,
+            )
+            assert family["contrast"] > family["fillContrast"], (theme, family)
+        assert all(category["neutral"] for category in reading["categories"]), (theme, reading)
+
     # JSON and Python tie on files and bytes, TypeScript and YAML too, and the six families
     # of one file each, so the family ID orders each tie (file_type_legend.py): CSS, Go,
     # HTML, and Rust are named, which is nine, and Shell and TOML are in Other.
@@ -259,7 +283,7 @@ def test_a_legend_entry_hovers_its_familys_marks_in_chrome(
     _nothing(measured["segmentLeft"], "off the segment")
 
     # Each Details group's heading leads with its category's icon, in the heading's ink,
-    # its icon and name on its family rows' columns (docs/design-system.md, "File-Type
+    # its family rows' icons and names inset equally (docs/design-system.md, "File-Type
     # Category Icons").
     headings = measured["detailsHeadings"]
     assert [heading["name"] for heading in headings["headings"]] == [
@@ -272,7 +296,8 @@ def test_a_legend_entry_hovers_its_familys_marks_in_chrome(
         assert icon is not None, heading
         assert icon["width"] == icon["height"] == headings["glyph"], heading
         assert icon["inHeadingInk"], heading
-        assert icon["fromRowGlyph"] == 0 and icon["nameFromRowName"] == 0, heading
+        assert icon["fromRowGlyph"] < 0 and icon["nameFromRowName"] < 0, heading
+        assert abs(icon["fromRowGlyph"] - icon["nameFromRowName"]) <= 0.5, heading
 
     # Details open, then the entry: the family's own row is marked with the bars.
     details_rest = measured["detailsAtRest"]

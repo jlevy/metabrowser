@@ -11,6 +11,7 @@ so summing the two layers' own counts would say four files where the stack chang
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from typing import Any
 import pytest
 from starlette.testclient import TestClient
 
+from metabrowser import event_log
 from metabrowser.builtin_plugins.github import (
     pull_change_sums,
     pull_files_route,
@@ -424,6 +426,42 @@ def _recorded(response: Any) -> dict[str, Any]:
     scoped to the build."""
 
     return {"status": response.status_code, "body": response.json()}
+
+
+def test_stack_requests_log_pending_members_and_refresh_decisions(
+    stacked: tuple[_Stand, TestClient], tmp_path: Path
+) -> None:
+    _, client = stacked
+    log = event_log.open_log(
+        served="octo/demo",
+        version="test",
+        environ={"METABROWSER_STATE_DIR": str(tmp_path / "state")},
+    )
+    assert log is not None and log.path is not None
+    try:
+        stack = client.get("/api/plugin/github/stack", params={"number": 400})
+        tally = client.get(ROUTE, params={"number": 400})
+        refresh = client.post("/api/plugin/github/pull-refresh", json={"number": 12})
+        assert stack.json()["state"] == "pending"
+        assert tally.json()["pending"] == [12]
+        assert refresh.status_code == 200
+        assert refresh.json()["refresh"] == "not_cached"
+    finally:
+        event_log.close_log()
+
+    requests = {
+        entry["name"]: entry["attrs"]
+        for line in log.path.read_text(encoding="utf-8").splitlines()
+        if (entry := json.loads(line))["kind"] == "request" and entry["event"] == "end"
+    }
+    stack_attrs = requests["GET /api/plugin/github/stack"]
+    assert stack_attrs["stack_number"] == 400
+    assert stack_attrs["state"] == "pending"
+    assert (stack_attrs["pending"], stack_attrs["fetching"]) == (1, 0)
+    assert requests[f"GET {ROUTE}"]["pending"] == 1
+    refresh_attrs = requests["POST /api/plugin/github/pull-refresh"]
+    assert (refresh_attrs["pull_number"], refresh_attrs["retry"]) == (12, False)
+    assert refresh_attrs["refresh"] == "not_cached"
 
 
 def test_recording_stack_change_answers_real_routes(

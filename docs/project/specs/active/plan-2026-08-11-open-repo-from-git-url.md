@@ -104,7 +104,7 @@ It includes Phase 0, Phase 1A, generic acquisition, repository URL opening, immu
 revision subjects, the narrow provider job and selected-ref foundation in `mb-jlon`, the
 bounded `gh api` transport and auth work in `mb-p4sw`, the broker-pinned Git credential
 bridge in `mb-s123`, and the common hosted-review and GitHub work in the
-[provider plan](../done/plan-2026-08-27-github-provider-and-pull-requests.md).
+[provider plan](../archive/plan-2026-08-27-github-provider-and-pull-requests.md).
 
 Full generic cache management, the in-app chooser, GitHub issues, stacked pull requests,
 and very-large-repository acquisition remain in their existing later phases.
@@ -409,7 +409,7 @@ Otherwise it runs as host root through `sudo -n unshare --mount`, which runs thi
 project’s interpreter and every module it imports as root, so it takes that route only
 on a disposable machine: a GitHub-hosted runner, which is how CI runs it, or one whose
 owner sets `METABROWSER_TEST_PRIVILEGED_MOUNT=1`. Elsewhere it skips;
-[the test tiers](../../../e2e-testing.md#skips) say when.
+[the test tiers](../../../dev-e2e-testing.md#skips) say when.
 
 Nothing about privacy is remembered between calls, only descriptors.
 `_HELD_DIRECTORY_LIMIT` (`home.py` records the measurement behind it) bounds the
@@ -1450,7 +1450,7 @@ size, last open, last fetch, integrity, attachments, and any quarantine state.
 
 Provider-neutral hosted-review modeling, GitHub acquisition, snapshot storage, plugin
 views, virtual PR navigation, and stacked-change projections moved to
-[the hosted-review and GitHub provider plan](../done/plan-2026-08-27-github-provider-and-pull-requests.md).
+[the hosted-review and GitHub provider plan](../archive/plan-2026-08-27-github-provider-and-pull-requests.md).
 That document and the
 [hosted-review architecture](https://github.com/jlevy/metabrowser/blob/reference/v012-hosted-review-2026-09-30/docs/project/architecture/arch-hosted-review-model.md)
 own the record families, storage layout, provider port, activity projection, and view
@@ -2203,7 +2203,7 @@ is on `main`. URL serving in 2A and 2C must verify it on the new entry points; f
 acquisition, and immutable-source tests can proceed independently.
 
 **Outbound, depending on the extracted Phase 2B selected-ref foundation:**
-[the GitHub provider plan](../done/plan-2026-08-27-github-provider-and-pull-requests.md)
+[the GitHub provider plan](../archive/plan-2026-08-27-github-provider-and-pull-requests.md)
 needs a stable source attachment, shared repository-store service when content is
 requested, atomic publication, the documented lock hierarchy, owner-only storage, job
 progress and cancellation, and core-side ref fetching.
@@ -2320,8 +2320,8 @@ above.
   convergence, and recorded the evidence it could not supply and who owns it, in
   [Phase 0 decisions](#phase-0-decisions).
 - Snapshot sharding and transport selection moved with
-  [the provider plan](../done/plan-2026-08-27-github-provider-and-pull-requests.md) and
-  are deferred there rather than here.
+  [the provider plan](../archive/plan-2026-08-27-github-provider-and-pull-requests.md)
+  and are deferred there rather than here.
 - Automatic eviction waits for measured size data from later cache operations and
   remains absent unless a defensible default follows.
 - A live session retains its immutable subject until explicit navigation; background

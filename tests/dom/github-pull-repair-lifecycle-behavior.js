@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Real pull-page lifecycle: route changes and response order during explicit repair.
 const assert = require("node:assert/strict");
 const optionalStacks = require("../fixtures/github-stacks-responses.json");
@@ -28,7 +29,7 @@ async function story({ delaySecondMount = false, counts = undefined } = {}) {
   };
   const page = await import(
     pathToFileURL(`${root}/src/metabrowser/builtin_plugins/github/pull-page.js`).href
-  );
+  ).then(withOperationalRequests);
   const initial = { ...recorded.current, body: structuredClone(recorded.current.body) };
   let current = structuredClone(initial.body);
   let reply,

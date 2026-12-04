@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // A closed or hidden file tree cannot publish replies into its next visible visit.
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -176,7 +177,7 @@ function rig(create) {
 async function run() {
   const { createFileTreeController } = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-files-tree.js")).href
-  );
+  ).then(withOperationalRequests);
   let reads = 0;
   let refreshes = 0;
   for (const mode of ["collapse", "panel", "document"]) {

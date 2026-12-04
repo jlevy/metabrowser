@@ -1,8 +1,9 @@
 # Native macOS App Architecture
 
 **Status:** The AppKit and `WKWebView` shell runs from a source build.
-The CLI can hand a target to the app with `metab --present`. A reply identifying the
-window that opened it, host mode, and updates are [planned](#planned).
+The native alpha was qualified against CLI 0.16.0 in #1036. The CLI can hand a target to
+the app with `metab --present`. A reply identifying the window that opened it, host
+mode, and updates are [planned](#planned).
 App CI builds and tests the shell and rehearses packaging with an ad hoc signature.
 The [release runbook](../../../apps/macos/README.md#building-a-release) covers Developer
 ID signing and notarization.
@@ -18,7 +19,7 @@ A separate [View on GitHub web pane](#web-panes-and-view-on-github) loads GitHub
 The app adds what a browser tab cannot: a Dock icon, folders opened with Open With or
 dropped on it, native menus and windows, a session that comes back at the next launch,
 and server lifetimes it controls.
-[Using the app](../../macos-app.md) is a user guide, and building, testing, and
+[Using the app](../../guide-macos-app.md) is a user guide, and building, testing, and
 releasing it is [the app’s README](../../../apps/macos/README.md).
 
 ## Modules
@@ -275,7 +276,7 @@ and the server, which resolves the link against its mirror, announces the right 
   A network failure can come minutes into a first clone’s fetch (`timed_out`), which a
   retry would start again from zero while holding the repository launch gate; a rate
   limit asks for fewer requests; a server error is GitHub’s to fix; and without `gh`
-  nothing changes until Refresh in Settings > Runtime, which restarts nothing.
+  nothing changes until Refresh in Settings > Setup, which restarts nothing.
   The recheck runs the start again, since no route reports the sign-in yet, so each
   switch back to the app while a not-found failure stands costs GitHub that failure’s
   requests: the provider’s size check, when `gh` is found, and the probe of the origin,
@@ -392,7 +393,7 @@ orderly quit still ends with SIGKILL, and descendants in other process groups.
 
 ## Choosing a metab
 
-`RuntimeDiscovery.discover` runs on the first launch and from Settings > Runtime >
+`RuntimeDiscovery.discover` runs on the first launch and from Settings > Setup >
 Refresh. It tries, in order, the path a previous setup saved, `METABROWSER_METAB`,
 `~/.local/bin/metab`, uv’s tool bin directory, the Homebrew prefixes, and last the login
 shell’s `PATH`, which runs only when the earlier places miss `metab`, `git`, or `gh`,
@@ -441,7 +442,7 @@ doctor in a terminal can compare its `metab` with the app `--present` would open
 Check Setup… with the app that runs it.
 
 During alpha, each app release uses the latest published CLI as its floor, as described
-in [Choosing a Version](../../publishing.md#choosing-a-version).
+in [Choosing a Version](../../dev-publishing.md#choosing-a-version).
 `accepts` compares the release segments, so a development build can meet the floor.
 
 The app notices an upgrade by the executable’s fingerprint (`FileFingerprint`: device,
@@ -455,11 +456,11 @@ running servers’ environment before the app notices.
 
 ### First Run
 
-When a search finds no usable `metab`, Settings > Runtime shows the required version,
-any discovery issues, and a link to the README (`SetupGuide` and `ProjectLinks`). The
-app asks a uv that passes `ExecutableTrust` where `metab` will appear
-(`uv tool dir --bin`), watches there and every place discovery looks, and when `metab`
-appears searches again and opens the folders that were waiting.
+When a search finds no usable `metab`, Settings > Setup shows the required version, any
+discovery issues, and a link to the README (`SetupGuide` and `ProjectLinks`). The app
+asks a uv that passes `ExecutableTrust` where `metab` will appear (`uv tool dir --bin`),
+watches there and every place discovery looks, and when `metab` appears searches again
+and opens the folders that were waiting.
 
 ### Check Setup…
 
@@ -469,15 +470,11 @@ environment (`DoctorRun`, `ChildEnvironment`), bounded by
 `RuntimeDiscovery.doctorTimeout`. It reads the report as rows (`DoctorReport`): each
 entry of `checks`, the plugins and `open_in` among them, then the `github` object, whose
 shapes `cli/doctor.py` documents.
-The app decodes these objects and their `remedy` fields using `CodingKeys`. The runtime
-row uses the README link for setup.
-The tab also offers that link when a check cannot run or an older runtime provides no
-checks. It shows the rows as one block of plain text (`DoctorReport.text(after:)`, the
-text Copy Report copies), each row as `metab --doctor` prints a check, in a read-only,
-selectable `NSTextView` (`ReportTextView`), so the text wraps and scrolls as text does
-and any part of it copies as plain text.
-It was a grid of rows, in which a detail that wrapped drew taller than the space the
-grid gave it and ran over the next check; a text view lays out and draws the same lines.
+The app decodes these objects and their `remedy` fields using `CodingKeys`. The view
+shows the selected runtime and exact command and formats each row with its status,
+summary, details, and remedy.
+The user can copy the report for investigation, and the pane shows available process
+output when there is no usable report.
 `DoctorRun.spec` names the app’s own bundle in `METABROWSER_DOCTOR_APP`, so the `metab`
 row compares with this build’s floor rather than the app LaunchServices finds first.
 The doctor reads only that bundle’s `Info.plist`; the `open_in` row keeps a terminal’s
@@ -555,16 +552,25 @@ Applications.
 - **Size.** `NewWindowFrame` sizes new windows to 92% of the screen’s visible height and
   cascades the next window from the window placed last.
 - **Settings.** One window (`SettingsWindowController`) whose `NSTabViewController`
-  shows General, Runtime, Plugins, and Check Setup as toolbar tabs (`SettingsTab`), each
-  a SwiftUI pane in its own hosting controller.
-  A pane’s size sets the window’s, which AppKit changes from a fixed top edge; the
-  window is first placed for the tallest pane, Check Setup.
-  Settings… shows the tab it showed last; Help > Check Setup… and a status view’s
-  Runtime Settings… name theirs.
+  shows Setup, Plugins, and Check Setup as toolbar tabs (`SettingsTab`), each a SwiftUI
+  pane in its own hosting controller.
+  AppKit owns the resizable viewport; the hosting controllers do not propagate their
+  preferred content sizes.
+  `SettingsWindowController.initialContentSize` and `minimumContentSize` define the
+  first presentation and normal lower bounds, capped to the usable display.
+  Changing tabs, loading content, and reopening the window keep the chosen frame.
+  Each pane has one body scroller; Check Setup uses its structured body or its
+  selectable raw report, with actions below.
+  `PathText` keeps path values on one line with middle truncation while retaining the
+  full displayed value for native selection, copying, help tags, and accessibility.
+  It uses `DoctorRun.display` for invisible characters.
+  Settings… shows the tab it showed last; Help > Check Setup… and a status view’s Setup…
+  open their corresponding tabs.
   The Plugins pane runs `metab --plugins --json` (`PluginInventory`) when it first shows
   a runtime and on Refresh, and keeps the answer while other tabs show
   (`PluginListModel`). `SettingsWindowTests` opens the window, presses its tabs through
-  accessibility, and copies part of the setup report.
+  accessibility, checks actual frame and scroll behavior, and copies full paths and part
+  of the setup report.
 - **Navigation.** `NavigationPolicy` keeps the server’s origin in the window.
   A clicked link to another `http`, `https`, or `mailto` URL opens in the default
   browser; the same URL reached by script, redirect, or history is cancelled, and so are
@@ -686,22 +692,18 @@ pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
   always opens in the browser `data-web-view="external"`. The View on GitHub button
   marks its main link `open` and its menu’s Open in Browser `external`, and its root
   `data-view-on-github`, which names the button.
-  Only the `open` link is the app’s: Copy Link is the page’s own, and the `external`
-  link is a link to another site, which `NavigationPolicy` opens in the default browser.
-  The marker names no site; the link’s host chooses it.
-- **Only the marked link.** `WebViewRequests` installs a user script in the page’s main
-  frame, in the app’s own content world, that takes a trusted primary click with no
-  modifier key on an `open` link, cancels the link’s new window, and posts its `href`,
-  its client rectangle, and the viewport’s width to a handler in that world, which the
-  page’s scripts cannot reach.
-  It takes only an `href` the window opens as it is (`WebViewRequests.opensHere`, built
-  from every known site’s page hosts), and leaves any other, such as one longer than
-  `WebSite.maximumPageLength` or on a site the app does not know, to the link, which
-  opens in the default browser, rather than cancel a click the window would drop.
-  The window opens the pane only for the main frame of a document of the server’s own
-  origin (`WebViewRequests.allows`, the check the page’s Print button has) and only for
-  an `https` page on a known site’s page hosts (`WebSite.page`). A modified click on the
-  link, and any other link to a site in a page, opens in the default browser.
+  `NavigationPolicy` opens the `external` link in the default browser.
+  The `open` link’s host identifies its site.
+- **Web link clicks.** `WebViewRequests` installs a user script in the page’s main frame
+  in the app’s own content world.
+  A trusted primary click with no modifier key on an eligible link sends its URL and
+  client rectangle to the handler.
+  The window accepts requests from the main frame of the server’s origin
+  (`WebViewRequests.allows`). A marked `open` link to a known site opens its pane
+  (`WebSite.page`). For an ordinary HTTP or HTTPS link to another origin,
+  `WindowPreferences.previewsExternalLinks` determines whether the window opens a
+  preview or sends the link to the default browser.
+  Explicit browser links and modified clicks use the default browser.
 - **The inverse direction.** A github.com link handed to the app (`open -b`, File > Open
   URL…, `metab --present`) resolves to the Metabrowser view of its repository
   ([GitHub Links](#github-links)), never to the pane, and closes the popover of the page
@@ -718,13 +720,15 @@ pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
   the pane, and Print and Find are off rather than acting on the hidden page.
 - **The popover.** `WebPopover` hosts the pane in a transient `NSPopover`, which Escape,
   Command-W, or a click outside closes.
-  Each folder page (`FolderPage`) has its own, made at a marked link’s first use, which
-  closes when the page leaves its window, as a window switched to another folder does.
-  It points at the link: `WebPopoverLayout.anchor` scales the link’s CSS rectangle by
-  the web view’s width over the viewport’s, which takes in page zoom, and clips it to
-  the web view. It takes most of the window, and no less than
-  `WebPopoverLayout.minimumSize` where the screen allows (`contentSize`); `NSPopover`
-  has no resize handle, so the size follows the window’s each time it opens.
+  Each folder page (`FolderPage`) creates its popover on first use and closes it when
+  the page leaves its window.
+  **Open in Browser** in an external preview opens the original link with the system
+  browser. It points at the link: `WebPopoverLayout.anchor` scales the link’s CSS
+  rectangle by the web view’s width over the viewport’s, which takes in page zoom, and
+  clips it to the web view.
+  It takes most of the window, and no less than `WebPopoverLayout.minimumSize` where the
+  screen allows (`contentSize`); `NSPopover` has no resize handle, so the size follows
+  the window’s each time it opens.
   `NSPopover` keeps itself on the screen, not in its window, so a popover from the
   window’s upper right extends past the window’s right edge, with its arrow on the link.
 - **Its web view.** `WebConfiguration.makeWebPaneView` makes a plain `WKWebView`, not a
@@ -742,12 +746,15 @@ pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
   Pages (`github.io`) runs anyone’s script and is not one of them.
   A link clicked or a form sent to anything else opens in the default browser, and the
   same URL reached by script is cancelled.
-  A `target=_blank` link to the site loads in place, and a download opens in the default
-  browser rather than as a save panel over a popover.
-- **One store, as a browser profile.** Every pane’s web view, for every site, uses
-  `WebDataStore.shared`, one persistent `WKWebsiteDataStore` named by a fixed
-  identifier, the one GitHub’s popover had, so signing in to a site once holds in every
-  window and after a relaunch.
+  An ordinary external preview keeps main-frame navigation on its original origin.
+  `WebViewPolicy` cancels automatic handoffs to the browser, and `WebViewUI` dismisses
+  JavaScript dialogs in these previews.
+  The native **Open in Browser** control opens the original URL, including when the
+  preview encounters an off-origin redirect or a download.
+- **Website data.** Ordinary external previews use temporary website data.
+  Panes for known sites use `WebDataStore.shared`, a persistent `WKWebsiteDataStore`
+  with a fixed identifier.
+  A sign-in to a known site holds in every window and after a relaunch.
   WebKit keeps each site’s cookies and storage apart within it, as a browser does.
   The pages keep the default store, whose host-only cookies hold Metabrowser’s
   preferences across ports and whose local storage stays per origin, so a page a
@@ -794,7 +801,7 @@ pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
 
 A page can ask the app to open a file in the app macOS assigns to its type, as the `pdf`
 plugin’s Open does for a PDF, which opens in Preview unless the user chose another
-([the PDF plan](../specs/active/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)).
+([the PDF plan](../specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)).
 The page asks for a download, which a browser carries out by its own rule for the type,
 and never asks which host it is in.
 
@@ -1005,8 +1012,8 @@ The page is the one any browser opens, and the app handles what WebKit does diff
 
 The [packaging brief](../research/research-2026-11-08-macos-app-packaging.md) keeps the
 `WKWebView` shell only if WebKit holds the large-content bounds that
-[rendering large content](../../large-content-rendering.md) sets in Chrome, within 1.3
-times Chrome in every back-to-back pair on one machine.
+[rendering large content](../../arch-large-content-rendering.md) sets in Chrome, within
+1.3 times Chrome in every back-to-back pair on one machine.
 `make macos-webkit-gate` measures that.
 Its run of 2026-11-11 failed: layout is where WebKit falls behind, most in the source
 and binary views.

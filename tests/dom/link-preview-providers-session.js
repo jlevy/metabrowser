@@ -9,8 +9,8 @@
 // does once the pointer rests on a link. Every read replays the server's own answer:
 // tests/fixtures/link-preview-providers-responses.json, which
 // tests/test_link_preview_providers_session.py records from the real routes, and the stacks
-// snapshot the Pulls tab's session replays (github-stacks-responses.json). A read the
-// recordings hold no answer for fails the session, so it can make no other.
+// snapshot the Pulls tab's session replays (github-stacks-responses.json). The file
+// metadata fixtures cover an ordinary file, an unlisted file, and an undated Git blob.
 //
 // It prints each kind's summary, what its provider said as the pointer arrived (`known`),
 // and the reads each rest made, and what each prefetch loaded, then every request in order
@@ -92,6 +92,15 @@ const commitAnswers = new Map(
     answer,
   ]),
 );
+const fileSizes = new Map([
+  ["docs/guide.md", 48],
+  ["notes/100%25.md", 64],
+  [".github/CONTRIBUTING.md", 96],
+  ["build/report.md", 128],
+  ["alias.md", 48],
+  ["g1-ZG9jcw/g1-Z3VpZGUubWQ", 48],
+]);
+const modified = Date.parse("2026-11-25T12:00:00Z") / 1000;
 
 const sandbox = {
   console,
@@ -115,7 +124,26 @@ const sandbox = {
   async fetch(url, options = {}) {
     const answered = request(options.method ?? "GET", url, options.signal);
     failOnce(url);
-    const answer = commitAnswers.get(url);
+    let answer = commitAnswers.get(url);
+    if (url.startsWith("/api/file?")) {
+      const params = new URL(url, "https://localhost").searchParams;
+      assert(params.get("metadata") === "1", `a card requested file content: ${url}`);
+      const name = params.get("path");
+      const size = fileSizes.get(name);
+      answer =
+        size === undefined
+          ? { status: 404, body: { error: "Not found" } }
+          : {
+              status: 200,
+              body: {
+                size,
+                ...(name.startsWith("g1-") ? {} : { mtime: modified }),
+                ...(["docs/guide.md", "g1-ZG9jcw/g1-Z3VpZGUubWQ"].includes(name)
+                  ? { title: "Getting Started" }
+                  : {}),
+              },
+            };
+    }
     if (answer === undefined) {
       throw new Error(`no recorded answer for ${url}`);
     }
@@ -220,9 +248,7 @@ const mb = {
           };
     },
   },
-  formatAge: (seconds, options) => sandbox.MetabrowserFormatters.age(Number(seconds) || 0, options),
   formatFileCount: (count) => sandbox.MetabrowserFormatters.formatFileCount(count),
-  formatSize: (bytes) => sandbox.MetabrowserFormatters.formatBytes(bytes),
 };
 // The Commits panel reads the SDK from the page, as it does in the shell.
 sandbox.metabrowser = mb;

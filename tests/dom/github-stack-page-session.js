@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: a native stack's page, its front tab, its asks, and its body.
 //
 // The answers are the stack route's for the GitHub stand-in's stacks, recorded in
@@ -739,7 +740,7 @@ function guidedSession(page, pending, current, notLinear, left) {
 }
 
 async function main() {
-  const page = await import(pathToFileURL(pagePath).href);
+  const page = await import(pathToFileURL(pagePath).href).then(withOperationalRequests);
   const { pending, current, lacking } = recorded;
   const notLinear = recorded.not_linear;
 
@@ -988,10 +989,10 @@ async function main() {
   // stack's own, its comparison and Docs' word for none, is printed.
   const drawings = await import(
     pathToFileURL(path.join(path.dirname(pagePath), "diff-drawing.js")).href
-  );
+  ).then(withOperationalRequests);
   const { CHANGES_FIRST_SCREEN_MS } = await import(
     pathToFileURL(path.join(path.dirname(pagePath), "pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   const signal = new AbortController().signal;
   const opens = () => {};
   const raw = {};

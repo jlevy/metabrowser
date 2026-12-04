@@ -297,7 +297,7 @@ the authority for interaction semantics, and paint-only exceptions stay explicit
 ## References
 
 - [Views, Models, and Routes](../../architecture/arch-views-models-routes.md)
-- [End-to-End Testing](../../../e2e-testing.md)
+- [End-to-End Testing](../../../dev-e2e-testing.md)
 - [CLI parity and golden coverage](../done/plan-2026-08-21-cli-parity-and-golden-coverage.md)
 - `mb-b67v`: Recency filter hides collapsed folders with matching files
 - `mb-i22y`: Deep and capped Recent changes must converge through bounded repair

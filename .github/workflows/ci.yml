@@ -2,10 +2,10 @@ name: CI
 
 # The suite as parallel jobs with one verdict, ci-ok. The design, and why each check
 # runs where it does, is docs/project/specs/active/plan-2026-11-16-fast-ci.md, and the
-# testing guide (docs/e2e-testing.md, "CI Jobs") says how to add a shard. A job's
+# testing guide (docs/dev-e2e-testing.md, "CI Jobs") says how to add a shard. A job's
 # timeout-minutes is about 1.5 times its measured 90th percentile, with the measurement
-# beside it: one that trips means a tier grew by half, and the remedy is another shard or
-# a cheaper slow test. `make ci-report` takes the times again. devtools/check_ci.py, in
+# beside it. The testing guide covers time limits and shard balance. `make ci-report`
+# takes the times again. devtools/check_ci.py, in
 # `make lint-check`, holds this file to the jobs, targets, interpreters, shards,
 # triggers, and permissions its docstring lists, and tests/test_check_ci.py breaks each.
 
@@ -115,9 +115,11 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
-    # 90th percentile 1.7 minutes, longest 2.4, over 317 jobs
-    # (docs/project/research/research-2026-11-16-ci-speed.md).
-    timeout-minutes: 3
+    # 90th percentile 2.8 minutes, longest successful 2.9, over the 30 newest ci.yml
+    # runs on 2026-12-02; it was 1.7 minutes over 317 jobs on 2026-11-16
+    # (docs/project/research/research-2026-11-16-ci-speed.md), so lint has grown, and
+    # run 46951397850 was cancelled at the old 3-minute limit mid-run.
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -218,14 +220,11 @@ jobs:
         python-version: ${{ fromJSON(needs.plan.outputs.pythons) }}
         shard: ${{ fromJSON(needs.plan.outputs.unit-shards) }}
     runs-on: ubuntu-latest
-    # 3.2 to 5.0 minutes over the eight jobs of run 45066732637 (193 to 299 seconds, the
-    # longest on 3.14t), with the parts dealt by the measured time of 55 of the 465
-    # files; dealt by all of them the two parts hold the same seconds of tests
-    # (devtools/shard_weights.json). Before the parts were dealt by time the second set
-    # it: 90th percentile 4.2 minutes over 23 jobs in runs 44037230262 to 44046843606.
-    # The main path sets the limit: a pull request's parts took 2.5 to 3.2 minutes in
-    # three (run 45069289704).
-    timeout-minutes: 7
+    # The main matrix sets this limit. Eleven recent successful 3.14t second shards had
+    # a 403-second p90. Run 47009263980's second shard passed its tests in 383 seconds
+    # and then reached the former seven-minute job limit. Ten minutes restores roughly
+    # 1.5 times the measured p90, including setup and cleanup.
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -349,16 +348,13 @@ jobs:
         python-version: ${{ fromJSON(needs.plan.outputs.pythons) }}
         shard: ${{ fromJSON(needs.plan.outputs.chrome-shards) }}
     runs-on: ubuntu-latest
-    # 4.0 to 4.4 minutes over the sixteen jobs of run 45066732637 (238 to 263 seconds),
-    # every part alike, since the parts are dealt by measured time
-    # (devtools/shard_weights.json). Dealt by rank in node-ID order, the first part took
-    # 6.0 to 6.6 minutes on run 45062416967 and the others 2.7 to 4.7. The main path
-    # sets the limit: a pull request deals the same tests into more parts
-    # (CHROME_SHARDS_PR in devtools/ci_plan.sh, with the measurement). By 2026-11-27
-    # four parts took up to 6.8 minutes (409 s on run 45976882655, 426 s on a pull
-    # request run on main's path, 45978583219), so main deals the tier into five
-    # (CHROME_SHARDS_MAIN, with the measurement).
-    timeout-minutes: 7
+    # Whole-job p90 was 397.5 s over 16 comparable successful Chrome shards, and
+    # 399.4 s over the latest nine (2026-12-03, mb-uhtc). Run 47014204196 hit
+    # seven minutes after all 21 tests passed; run 47048312508 stopped at 95%
+    # after a 47.6 s Chrome warm-up. Ten minutes rounds 1.5 times that p90 up
+    # to whole minutes, including setup and cleanup. The main path sets the limit;
+    # its shard count and the PR's are measured in devtools/ci_plan.sh.
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -415,10 +411,9 @@ jobs:
     # skip into a failure and fails when a different Git answers, so the job cannot
     # pass by testing nothing. Pins and review: SUPPLY-CHAIN-SECURITY.md.
     #
-    # A push to main, and a pull request while main is red, build all three (the plan
-    # job's ADMITTED_GITS). A pull request while main is green builds the lowest alone,
-    # which is the floor, and runs its tests in two parts of whole files (admitted-gits
-    # and admitted-git-shards).
+    # A push to main and a pull request while main is red cover all admitted releases.
+    # A pull request while main is green covers the lowest alone. Both paths use
+    # the same whole-file partition for each release.
     needs: plan
     name: admitted-git (${{ matrix.git }}, ${{ matrix.shard }})
     strategy:
@@ -515,6 +510,39 @@ jobs:
         env:
           METABROWSER_REQUIRE_ADMITTED_GIT: ${{ matrix.git }}
         run: make test-admitted-git SHARD=${{ matrix.shard }}
+
+  demo:
+    # The demo scenarios checked offline through vidtk, and the packages vidtk runs
+    # audited (docs/dev-workflow.md, "Demo Videos"). The one job that checks out the vidtk
+    # submodule: no other job runs vidtk. It needs Node and no Python.
+    runs-on: ubuntu-latest
+    # 1.0 minutes on run 46954747926, with npm's cache cold: `npm ci` of vidtk's lock took
+    # 37 s of it, and the build, six dry runs, and audit 4 s. Take it again once warm runs
+    # give a 90th percentile.
+    timeout-minutes: 2
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: true
+          persist-credentials: false
+
+      # setup-node downloads a Node the runner image lacks and copies it into the tool cache
+      # file by file, and each has stalled for over a minute; it does neither when the
+      # pinned Node is already in the tool cache, where this step unpacks a checksum-pinned
+      # download fetched with retries (devtools/install_node.sh).
+      - name: Install Node
+        run: bash devtools/install_node.sh 24.18.0
+
+      - name: Set up Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24.18.0"
+          cache: "npm"
+          cache-dependency-path: vendor/vidtk/package-lock.json
+
+      - name: Check the demo scenarios and audit vidtk
+        run: make demo-check demo-audit
 
   stack-integration:
     # A pull request in an informal chain, its base another branch and no GitHub stack,
@@ -617,7 +645,7 @@ jobs:
     # (devtools/ci_verdict.sh). always() runs it when a job it needs failed or was
     # skipped, so that a missing job reads as a failure, not as a skipped check.
     if: always()
-    needs: [plan, lint, distribution, unit, goldens, chrome, admitted-git, stack-integration]
+    needs: [plan, lint, distribution, demo, unit, goldens, chrome, admitted-git, stack-integration]
     runs-on: ubuntu-latest
     # 0.1 minutes on runs 44037230262 and 44038762653.
     timeout-minutes: 2

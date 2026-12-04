@@ -239,6 +239,11 @@ def _rows_as_lines(recorded: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def test_operational_waits_release_their_owners() -> None:
+    """Production controllers assert timeout, cancellation, retained rows, and Retry invariants."""
+    run_session("github-operational-requests-session.js")
+
+
 def test_the_tree_holds_its_invariants() -> None:
     """What the golden shows, held as relations a reviewer can break the model against.
 
@@ -318,11 +323,11 @@ def test_a_tree_opens_once_and_never_grows_without_input() -> None:
             "readsBy10s": 2,
             "readsByTwoWindows": 4,
             "notice": {"text": "The server did not answer.", "action": "retry"},
+            # Retry reads directly: an immediate answer paints rows in the same turn.
             "painted": [
                 "closed",
                 "loading line",
                 "notice: The server did not answer.",
-                "loading line",
                 "4 rows",
             ],
             "drawnAt": 121_000,

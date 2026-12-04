@@ -160,15 +160,15 @@ of non-vendored JavaScript, still with no Node build step.
   built-ins, `metabrowser.plugins` entry points, and folders named by `--plugins-dir` or
   `METABROWSER_PLUGINS_DIRS`. Folder plugins are JavaScript-only, and the served root
   and home directory are deliberately never plugin sources
-  ([Plugin Authoring](../../plugins.md)). Python data hooks come only from installed
-  packages, which users add with `uv tool install --with`. Invalid plugins, SDK
-  mismatches, and data hooks that fail to import are logged and skipped, and the server
-  still starts; nothing reports the skipped plugins through a route.
+  ([Plugin Authoring](../../plugin-sdk-reference.md)). Python data hooks come only from
+  installed packages, which users add with `uv tool install --with`. Invalid plugins,
+  SDK mismatches, and data hooks that fail to import are logged and skipped, and the
+  server still starts; nothing reports the skipped plugins through a route.
 - **The CLI’s probes differ in cost.** `metab --plugins` and `metab --doctor --json` are
   rootless and already report plugin sources and errors.
   `metab --api` requires a root and runs startup work on it.
 - **Trust profiles.** `--untrusted` selects the conservative content profile, and
-  acquired Git sources always run under it ([command line](../../command-line.md)).
+  acquired Git sources always run under it ([command line](../../reference-cli.md)).
 - **External tools depend on `PATH`.** A Finder-launched app gets
   `PATH=/usr/bin:/bin:/usr/sbin:/sbin`. `git` then resolves to the `/usr/bin/git` shim,
   which either shows the Command Line Tools install dialog or runs Apple’s Git, possibly
@@ -184,9 +184,9 @@ of non-vendored JavaScript, still with no Node build step.
   window. The UI binds only plain keys, leaving ⌘1–⌘3, ⌘L, ⌘K, ⌘F, ⌘P, and ⌘[ ⌘] free for
   the shell.
 - **Engine evidence is Chromium-only.** Every large-content bound was measured in Chrome
-  151 and 152 over CDP ([rendering large content](../../large-content-rendering.md)).
-  Safari is covered only by manual QA, and Safari Back behavior is unmeasured (bead
-  `mb-etqi`).
+  151 and 152 over CDP
+  ([rendering large content](../../arch-large-content-rendering.md)). Safari is covered
+  only by manual QA, and Safari Back behavior is unmeasured (bead `mb-etqi`).
 
 ### macOS Platform Rules
 
@@ -551,7 +551,7 @@ repository mirrors; users who want one shared state use the CLI install kind.
 
 **The host protocol is a versioned boundary.** A CLI install updates independently of
 the app, which makes it the named consumer that
-[Compatibility and Legacy Code](../../development.md#compatibility-and-legacy-code)
+[Compatibility and Legacy Code](../../dev-workflow.md#compatibility-and-legacy-code)
 requires. Its answer for such a boundary is VERSION + FAIL FAST: the app accepts exactly
 one host-protocol version, and on a mismatch it says so and offers `uv tool upgrade` or
 the app-managed runtime.
@@ -1183,8 +1183,8 @@ parity with the measurement harness turns out to matter more than about 300 MB.
 3. **Build the runtime layer** (Layering items 2–4): the rootless runtime report, the
    plugin CLI mode for both install kinds, and the runtime builder.
 4. **Gate the engine before writing a shell.** Re-measure each bound in
-   [rendering large content](../../large-content-rendering.md) at its representative
-   case in WKWebView, in back-to-back pairs against Chrome.
+   [rendering large content](../../arch-large-content-rendering.md) at its
+   representative case in WKWebView, in back-to-back pairs against Chrome.
    Record this result separately from `mb-etqi`’s broader owner acceptance: its
    cross-browser behavior, private-auth and external-plugin checks remain required.
    WebKit passes if every pair is within 1.3x. If a bound fails, either make that bound
@@ -1220,7 +1220,7 @@ parity with the measurement harness turns out to matter more than about 300 MB.
 ## Next Steps
 
 - [ ] Extract the decisions above into a plan under `docs/project/specs/active/`, as
-  [Documentation](../../development.md#documentation) requires.
+  [Documentation](../../dev-workflow.md#documentation) requires.
 - [ ] Write the shared host and runtime architecture document, generalizing the VS Code
   draft’s server supervisor and uv resolver.
 - [ ] Track Layering items 1–7 and the reference host as beads.
@@ -1356,10 +1356,11 @@ The signed bundle would continue to hold no plugins.
 
 - Metabrowser: [Views, Models, and Routes](../architecture/arch-views-models-routes.md),
   [VS Code Extension Host](archive/research-2026-07-17-vscode-extension-host.md),
-  [Plugin Authoring](../../plugins.md), [command line](../../command-line.md),
-  [rendering large content](../../large-content-rendering.md),
-  [Installation](../../installation.md), [Publishing](../../publishing.md),
-  [Compatibility and Legacy Code](../../development.md#compatibility-and-legacy-code),
+  [Plugin Authoring](../../plugin-sdk-reference.md),
+  [command line](../../reference-cli.md),
+  [rendering large content](../../arch-large-content-rendering.md),
+  [Installation](../../guide-installation.md), [Publishing](../../dev-publishing.md),
+  [Compatibility and Legacy Code](../../dev-workflow.md#compatibility-and-legacy-code),
   [SECURITY.md](../../../SECURITY.md), and
   [supply-chain policy](../../../SUPPLY-CHAIN-SECURITY.md)
 - Prior research:

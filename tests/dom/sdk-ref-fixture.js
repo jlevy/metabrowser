@@ -72,7 +72,10 @@ function refHelpers(document) {
   sandbox.MetabrowserIcons = { copy: '<svg data-icon="copy"></svg>' };
   const tree = changedFilesTree();
   return {
+    highlightChange: sandbox.metabrowser.highlightChange,
+    clearChangeHighlight: sandbox.metabrowser.clearChangeHighlight,
     decorateExternalLink: sandbox.metabrowser.decorateExternalLink,
+    mountOperationalStatus: sandbox.metabrowser.mountOperationalStatus,
     refChip: sandbox.metabrowser.refChip,
     refChipHtml: sandbox.metabrowser.refChipHtml,
     mergeRefs: sandbox.metabrowser.mergeRefs,

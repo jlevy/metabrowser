@@ -37,7 +37,7 @@ from metabrowser.cache.records import (
     RepositoryStoreState,
     StoreLender,
 )
-from metabrowser.cache.repository_store import open_revision
+from metabrowser.cache.repository_store import open_revision, require_store_lease
 from metabrowser.cache.resolve import (
     ResolvedSelection,
     UnresolvedSelection,
@@ -202,6 +202,7 @@ class StoreMirror:
         return self.home / store_git_directory(self.store_key)
 
     def _target(self) -> RepositoryStoreTarget:
+        require_store_lease(self.home)
         return repository_store_target(git_dir=self._repository)
 
     @property
@@ -272,13 +273,14 @@ class StoreMirror:
 
     def _default_ref(self) -> str | None:
         try:
+            require_store_lease(self.home)
             state = read_record(
                 self.home,
                 store_record(self.store_key, "state.yml"),
                 REPOSITORY_STORE_STATE_CONTRACT_ID,
                 shared="keep",
             )
-        except (RecordError, PrivateStorageError, OSError):
+        except (GitError, RecordError, PrivateStorageError, OSError):
             return None
         return state.default_remote_ref if isinstance(state, RepositoryStoreState) else None
 
@@ -292,6 +294,7 @@ class StoreMirror:
             return False
 
     def _read_state(self) -> RecordedFreshness:
+        require_store_lease(self.home)
         # Stamped before the read: a rewrite between the two only makes the stamp older
         # than the content, which a later comparison still sees as a change.
         relative = store_record(self.store_key, "state.yml")
@@ -318,6 +321,7 @@ class StoreMirror:
             last_outcome_at=operation.at,
             record_stamp=stamp,
             shallow=self._has_boundary(),
+            default_ref=state.default_remote_ref,
         )
 
     async def ref_tip(self, ref: str) -> str | None:
@@ -371,6 +375,7 @@ class StoreMirror:
         # Taken and dropped at once: a refresh that starts in that instant elsewhere
         # reports this process as refreshing, which is harmless and rare.
         try:
+            require_store_lease(self.home)
             with store_fetch_lock(self.home, self.store_key):
                 return False
         except LockBusyError:

@@ -9,7 +9,7 @@
   `metab` server.
 * `metab --plugins`: list every discovered plugin.
 * `metab --plugin <name>`: full manifest for one plugin.
-* `metab --doctor`: sanity-check every discovered plugin.
+* `metab --doctor`: diagnose this installation and validate discovered plugins.
 
 The `metabrowser` compatibility alias uses the same entry point.
 See `metabrowser.cli.main` for mode resolution and option applicability.

@@ -42,15 +42,16 @@
 // - its origin's branches and tags from a store Metabrowser keeps beside the checkout
 //   (`origin` in the listing; metabrowser/checkout_store.py). Once that store exists, the
 //   Remotes list has the origin's branches as Metabrowser last fetched them, in place of
-//   the checkout's own `origin/*`, and the Tags list the origin's tags; a line under the
-//   list says so and when, or why the origin is not fetched. The origin's default branch
+//   the checkout's own `origin/*`, and the Tags list the origin's tags. Their compact
+//   age names the last successful fetch; shared status controls show work and failures.
+//   The origin's default branch
 //   is marked. A row there whose branch the reader's own checkout has
 //   at another commit, or not at all, says so (`ownDifference`): "yours differs" where
 //   the checkout's own `origin/<branch>` is not where the origin's is, which is a branch
-//   the reader has not fetched since it moved, or has pushed since. An open list of a
-//   checkout, once it shows Remotes or Tags, makes a visible page's own ask once
-//   (`{"for": "page"}`), which fetches a store older than the server's freshness window,
-//   and asks for the list again while that runs.
+//   the reader has not fetched since it moved, or has pushed since. Entering an
+//   origin-backed list asks for a real background fetch, sharing one already running.
+//   Filters and polls only read. Cached refs stay usable, with shared operational
+//   progress/failure UI and the last successful fetch's compact age.
 //
 // The selector chooses the revision the Files and Commits tabs both show: the server's
 // one source session, whose files the tree reads and whose history the graph walks
@@ -383,33 +384,20 @@
     if (pullsReady && listing?.pull_requests?.complete === false && state.query !== "") {
       note = note === "" ? PULLS_INCOMPLETE : `${note} ${PULLS_INCOMPLETE}`;
     }
-    // What the list says of the store its origin's refs are read from: only for the lists
-    // that read it, a checkout's remote-tracking branches and its tags.
+    // Local lists never inherit an origin operation. A successful fetch is an age;
+    // activity and failure use the same operational component as other navigation.
     /** @type {MetabrowserSourceRefSelectorModel["origin"]} */
     let origin = null;
     const store = listing?.origin ?? null;
-    if (checkout && store !== null && (state.kind === "remote" || state.kind === "tag")) {
-      const what = state.kind === "tag" ? "tags" : "branches";
-      if (store.state === "ready") {
-        origin = {
-          text: `The origin's ${what} are as Metabrowser last fetched them`,
-          fetchedAt: store.last_fetch_at,
-          tone: "quiet",
-        };
-      } else if (store.state === "acquiring") {
-        origin = {
-          text: `Fetching the origin's ${what}. Until then these are the checkout's own.`,
-          fetchedAt: null,
-          tone: "quiet",
-        };
-      } else {
-        // The store's reason (`store.detail`) is the answer's, for an agent.
-        origin = {
-          text: "Origin not fetched. These are the checkout's own.",
-          fetchedAt: null,
-          tone: "warning",
-        };
-      }
+    if (store !== null && originKind(state.kind, checkout)) {
+      origin = {
+        fetchedAt: store.last_fetch_at,
+        operation: originOperation(
+          store,
+          state.originRequesting === true,
+          state.originError?.text ?? null,
+        ),
+      };
     }
     return {
       button:
@@ -418,7 +406,7 @@
       viewTip,
       refText,
       // A pull request's number, which the button sets in its own weight
-      // (docs/design-system.md, "Pull Request Numbers").
+      // (docs/project/architecture/arch-plugin-github-interface.md, "Pull Request Numbers").
       pullNumber: label?.kind === "Pull request" ? label.name : null,
       // A bare commit's ID, which the button sets in the commit-ID face.
       commitId: label?.kind === "Commit" ? label.name : null,
@@ -464,6 +452,47 @@
           : state.stale === ""
             ? "The server now shows the working tree"
             : "The server now shows another revision",
+    };
+  }
+
+  /** Which lists read the origin, before the listing says whether a store exists.
+   * @param {MetabrowserSourceListKind} kind @param {boolean} checkout */
+  function originKind(kind, checkout) {
+    return kind === "tag" || kind === (checkout ? "remote" : "branch");
+  }
+
+  /** A successful fetch has no operational notice. Its timestamp stays the last
+   * successful fetch while another attempt runs or fails.
+   * @param {MetabrowserSourceRefOrigin} store
+   * @param {boolean} requesting
+   * @param {string | null} error
+   * @returns {MetabrowserOperationalStatus | null} */
+  function originOperation(store, requesting, error) {
+    if (requesting || (error === null && store.refreshing)) {
+      return { state: "working", text: "Fetching origin refs…", busy: true, action: null };
+    }
+    const outcome = store.last_outcome?.outcome;
+    const successful =
+      outcome === undefined || outcome === "succeeded" || outcome === "default_branch_unknown";
+    if (error === null && store.state === "ready" && successful) {
+      return null;
+    }
+    const paused =
+      error === null && (outcome === "cancelled" || outcome === "refreshing_elsewhere");
+    const text =
+      error ??
+      (outcome === "cancelled"
+        ? "Origin refresh stopped."
+        : outcome === "refreshing_elsewhere"
+          ? "Another Metabrowser is refreshing the origin."
+          : store.state === "ready"
+            ? "Could not refresh origin refs."
+            : "Origin unavailable. Showing checkout refs.");
+    return {
+      state: paused ? "paused" : "failed",
+      text,
+      busy: false,
+      action: { label: "Retry", disabled: false },
     };
   }
 
@@ -769,6 +798,8 @@
       loading: false,
       switching: false,
       error: null,
+      originRequesting: false,
+      originError: null,
       ...(checkout
         ? {
             checkout,
@@ -793,8 +824,16 @@
     /** The wait before the next ask for pull requests the server was still filling. */
     /** @type {unknown} */
     let pullsTimer = null;
-    // Whether the visible page's own ask went out since the list was opened.
-    let askedForOrigin = false;
+    // Each opening or tab choice owns its continuation. An old listing cannot ask
+    // for a fetch after the chooser closed and reopened on a different list.
+    let originVisit = 0;
+    // A visit consumes its fetch intent on its first authoritative listing, even
+    // when typing superseded the initial request. Later reads cannot consume it twice.
+    let originEntryPending = false;
+    /** @type {AbortController | null} */
+    let originInflight = null;
+    /** @type {Promise<void> | null} */
+    let originRequest = null;
     // An ask to read again while a list the reader waits on was loading. A watch
     // cannot rely on a manual plan's separate Files read, even when both ask again.
     /** @type {boolean | null} */
@@ -829,6 +868,14 @@
       headInflight = null;
     }
 
+    function abortOrigin() {
+      originInflight?.abort();
+      originInflight = null;
+      originRequest = null;
+      state.originRequesting = false;
+      state.originError = null;
+    }
+
     /**
      * Take where the working tree's `HEAD` is from a listing: the branch, or the commit a
      * detached `HEAD` is at. The server reads it when it answers, so a branch checked out
@@ -855,8 +902,36 @@
       }
     }
 
-    /** Ask again after PULLS_POLL_MS while the server fills its pull requests, or fetches
-     * the store a checkout's origin is listed from. */
+    /** @param {number} ticket @param {MetabrowserSourceListKind} kind @param {string} query */
+    function ownsRead(ticket, kind, query) {
+      return (
+        !disposed &&
+        state.open &&
+        ticket === requested &&
+        kind === state.kind &&
+        query === state.query
+      );
+    }
+
+    /**
+     * @param {boolean} quiet
+     * @param {boolean} filesCovered
+     * @param {number} delayMs
+     * @param {string | undefined} retryQuery A retry belongs to the query that requested it.
+     */
+    function scheduleRead(quiet, filesCovered, delayMs, retryQuery) {
+      const ticket = requested;
+      const { kind } = state;
+      pullsTimer = deps.schedule(() => {
+        if (!ownsRead(ticket, kind, retryQuery ?? state.query)) {
+          return;
+        }
+        pullsTimer = null;
+        void load(quiet, filesCovered);
+      }, delayMs);
+    }
+
+    /** Ask again after PULLS_POLL_MS while the server fills its pull requests or fetches refs. */
     function watchPulls() {
       clearPullsTimer();
       const filling =
@@ -865,10 +940,7 @@
       if (disposed || !state.open || !filling) {
         return;
       }
-      pullsTimer = deps.schedule(() => {
-        pullsTimer = null;
-        void load(true);
-      }, PULLS_POLL_MS);
+      scheduleRead(true, false, PULLS_POLL_MS, undefined);
     }
 
     /**
@@ -910,6 +982,8 @@
       /** @type {string | null} */
       let error = null;
       let gone = false;
+      /** @type {number | null} */
+      let retryMs = null;
       try {
         const response = await deps.request(
           "GET",
@@ -917,11 +991,17 @@
           undefined,
           controller.signal,
         );
-        const refusal = /** @type {{code?: unknown, error?: unknown} | null} */ (
+        const refusal = /** @type {{code?: unknown, retry_after_s?: unknown} | null} */ (
           response.body !== null && typeof response.body === "object" ? response.body : null
         );
         if (response.status === 200 && isListing(response.body)) {
           listing = response.body;
+        } else if (response.status === 503 && refusal?.code === "source_refs_moved") {
+          const seconds = refusal.retry_after_s;
+          retryMs =
+            typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
+              ? seconds * 1000
+              : PULLS_POLL_MS;
         } else if (checkout && refusal?.code === "unsupported_for_subject") {
           // The server drew the row for a folder holding a `.git`, and Git does not take
           // that folder for a repository's root: there is nothing to choose among, so
@@ -940,24 +1020,54 @@
       } catch {
         error = "The server did not answer.";
       }
-      if (disposed || ticket !== requested) {
+      if (!ownsRead(ticket, asked.kind, asked.query)) {
         return;
       }
       inflight = null;
+      if (retryMs !== null) {
+        // Keep the last complete observation. A read collision authorizes another
+        // read, never an origin fetch or a replacement for the rows and age.
+        scheduleRead(quiet, filesCovered, retryMs, asked.query);
+        return;
+      }
       if (quiet) {
-        // A refusal, or an answer for a list the reader has since left, leaves the rows.
-        if (listing === null || asked.kind !== state.kind || asked.query !== state.query) {
+        // A refusal leaves the rows.
+        if (listing === null) {
+          if (
+            error !== null &&
+            (state.originRequesting || state.listing?.origin?.refreshing) &&
+            state.originError?.source !== "request"
+          ) {
+            state.originError = {
+              source: "status",
+              text: "Origin refresh status is unavailable.",
+            };
+            render();
+          }
+          // A failed observation is terminal: keep cached rows and the shared Retry
+          // action instead of polling an unconfirmed operation indefinitely.
           return;
         }
         // Nothing moved, so nothing is drawn: the rows keep their focus, their tooltips,
         // and a press in progress (mb-tjbm review A2).
+        const recovered = state.originError?.source === "status";
+        if (recovered) {
+          state.originError = null;
+        }
         if (sameListing(state.listing, listing)) {
           takeHead(listing, filesCovered);
+          if (recovered) {
+            render();
+          }
+          consumeOriginEntry();
           watchPulls();
           return;
         }
       }
       state.loading = false;
+      if (listing !== null && state.originError?.source === "status") {
+        state.originError = null;
+      }
       state.listing = listing;
       state.error = error;
       takeHead(listing, filesCovered);
@@ -966,6 +1076,9 @@
         state.removed = true;
       }
       render();
+      if (listing !== null) {
+        consumeOriginEntry();
+      }
       if (queuedFilesCovered !== null) {
         const covered = queuedFilesCovered;
         queuedFilesCovered = null;
@@ -975,40 +1088,28 @@
       watchPulls();
     }
 
-    /**
-     * A visible page's own ask, for a checkout that keeps a store of its origin: the server
-     * fetches the store when it is older than its freshness window, and makes it when it
-     * has none. Sent once each time the list opens, with the first list that reads the
-     * store, the Remotes or the Tags, and never
-     * waited for: when the server says a fetch runs, the list is asked for again and then
-     * watched until it ends. The reader did not ask, so a refusal says nothing.
-     */
-    async function askForOrigin() {
-      // Only for a list that reads the store, the origin's branches or its tags: the
-      // checkout's own branches are read from the checkout, and a fetch moves none.
+    function consumeOriginEntry() {
+      if (originEntryPending) {
+        originEntryPending = false;
+        void askForOrigin();
+      }
+    }
+
+    /** Entering origin data asks for a real fetch, independently of the page's TTL.
+     * An existing request or fetch is shared across the origin-backed tabs. Only
+     * a visit consumes this once, so its later filters and polls never fetch. */
+    function askForOrigin() {
       if (
-        !checkout ||
         disposed ||
         !state.open ||
-        askedForOrigin ||
-        (state.kind !== "remote" && state.kind !== "tag") ||
+        !originKind(state.kind, checkout) ||
         (state.listing?.origin ?? null) === null
       ) {
-        return;
+        return Promise.resolve();
       }
-      askedForOrigin = true;
-      try {
-        const response = await deps.request("POST", REFRESH_ROUTE, { for: "page" });
-        const answer = /** @type {{refresh?: unknown} | null} */ (
-          response.body !== null && typeof response.body === "object" ? response.body : null
-        );
-        const started = answer?.refresh === "started" || answer?.refresh === "joined";
-        if (!disposed && state.open && response.status === 202 && started) {
-          await load(true);
-        }
-      } catch {
-        // The list is the server's as it was; the next opening asks again.
-      }
+      // Even an already-running fetch needs the explicit ask: the coordinator
+      // promotes quiet, preemptible work when a reader starts depending on it.
+      return fetchOrigin({ refs: true });
     }
 
     function open() {
@@ -1017,7 +1118,7 @@
       }
       state.open = true;
       state.error = null;
-      askedForOrigin = false;
+      originVisit += 1;
       // The list opens on the tab that holds what the page shows (`openKind`), whichever
       // one it was closed on.
       const kind = openKind(state.shown, checkout);
@@ -1026,9 +1127,8 @@
         state.listing = null;
         state.query = "";
       }
-      return load().then(() => {
-        void askForOrigin();
-      });
+      originEntryPending = originKind(state.kind, checkout);
+      return load();
     }
 
     function close() {
@@ -1039,6 +1139,9 @@
       clearPullsTimer();
       // An answer still on its way belongs to a list nobody is looking at.
       abortInflight();
+      abortOrigin();
+      originVisit += 1;
+      originEntryPending = false;
       requested += 1;
       queuedFilesCovered = null;
       state.open = false;
@@ -1068,9 +1171,12 @@
       }
       state.kind = kind;
       state.listing = null;
-      return load().then(() => {
-        void askForOrigin();
-      });
+      originVisit += 1;
+      originEntryPending = originKind(kind, checkout);
+      if (!originKind(kind, checkout)) {
+        abortOrigin();
+      }
+      return load();
     }
 
     /** @param {string} query */
@@ -1274,30 +1380,88 @@
 
     /**
      * Fetch the store Metabrowser keeps of the checkout's origin, as the reader's Refresh
-     * asks on a working tree's page (static/refresh-plan.js, `origin`): the fetch the
-     * list's own ask makes only for a store older than the server's window, made now
-     * whatever its age. It is not waited for. An open list is asked for again, sees the
+     * asks on a working tree's page (static/refresh-plan.js, `origin`), and entering an
+     * origin-backed list asks: a real background fetch whatever its age. An open list
+     * is asked for again, sees the
      * fetch running, and follows it to its end (`watchPulls`), so its Remotes and Tags
      * come to be the origin's as just fetched; a closed one reads them when it opens. A
-     * checkout that keeps no store is refused, and that says nothing: there is nothing to
-     * fetch.
+     * checkout that keeps no store is refused: there is nothing to fetch.
      */
-    async function fetchOrigin() {
-      if (disposed || !checkout) {
-        return;
+    /** @param {{refs?: boolean}} [options] */
+    function fetchOrigin({ refs = false } = {}) {
+      if (disposed) {
+        return Promise.resolve();
       }
-      try {
-        const response = await deps.request("POST", REFRESH_ROUTE, {});
-        const answer = /** @type {{refresh?: unknown} | null} */ (
-          response.body !== null && typeof response.body === "object" ? response.body : null
+      // Navigation Refresh keeps its existing companion-selection semantics. Chooser
+      // entry and Retry explicitly require a branches-and-tags fetch instead.
+      if (!refs) {
+        const visit = originVisit;
+        return deps.request("POST", REFRESH_ROUTE, {}).then(
+          async (response) => {
+            const body = /** @type {{refresh?: unknown} | null} */ (response.body);
+            if (
+              !disposed &&
+              visit === originVisit &&
+              response.status === 202 &&
+              (body?.refresh === "started" || body?.refresh === "joined")
+            ) {
+              await reread();
+            }
+          },
+          () => {},
         );
-        const started = answer?.refresh === "started" || answer?.refresh === "joined";
-        if (response.status === 202 && started) {
-          await reread();
-        }
-      } catch {
-        // The list is the server's as it was; the list's own ask is made when it opens.
       }
+      if (originRequest !== null) {
+        return originRequest;
+      }
+      const controller = new AbortController();
+      originInflight = controller;
+      state.originRequesting = true;
+      state.originError = null;
+      render();
+      originRequest = (async () => {
+        try {
+          const response = await deps.request(
+            "POST",
+            REFRESH_ROUTE,
+            { for: "refs" },
+            controller.signal,
+          );
+          if (disposed || originInflight !== controller) {
+            return;
+          }
+          const answer = /** @type {{refresh?: unknown, code?: unknown} | null} */ (
+            response.body !== null && typeof response.body === "object" ? response.body : null
+          );
+          const started = answer?.refresh === "started" || answer?.refresh === "joined";
+          if (response.status === 202 && started) {
+            await reread();
+          } else if (answer?.code !== "unsupported_for_subject") {
+            state.originError = {
+              source: "request",
+              text:
+                answer?.code === "too_many"
+                  ? "Other refreshes are running. Try again shortly."
+                  : "The origin refresh could not be started.",
+            };
+          }
+        } catch {
+          if (!disposed && originInflight === controller) {
+            state.originError = {
+              source: "request",
+              text: "The origin refresh request could not be confirmed.",
+            };
+          }
+        } finally {
+          if (originInflight === controller) {
+            originInflight = null;
+            originRequest = null;
+            state.originRequesting = false;
+            render();
+          }
+        }
+      })();
+      return originRequest;
     }
 
     /**
@@ -1320,6 +1484,7 @@
       clearFilterTimer();
       clearPullsTimer();
       abortInflight();
+      abortOrigin();
     }
 
     render();
@@ -1420,9 +1585,13 @@
       model.selectedRef,
     ]);
     if (parts.label.dataset.refKey !== refKey) {
-      window.MetabrowserTooltip?.hide(parts.label);
+      window.MetabrowserTooltip?.hide(parts.root);
       parts.label.dataset.refKey = refKey;
       parts.label.replaceChildren();
+      parts.currentSource.textContent = model.viewLabel ?? "Pinned revision";
+      if (model.refText !== "") {
+        parts.currentSource.append(" · ");
+      }
       // A checkout's row on its files on disk says so before the branch they are on:
       // "Working tree", a muted dot, then the branch or commit. Any other row is the ref.
       if (model.viewLabel !== null && model.refText === "") {
@@ -1440,24 +1609,37 @@
           window.metabrowser.refChip(model.selectedRef.name, {
             label: model.selectedRef.label,
             kind: model.selectedRef.kind,
-            ref: model.selectedRef.ref,
-            current: true,
+            menu: false,
           }),
         );
+        const actions = window.metabrowser.refChip(model.selectedRef.name, {
+          label: model.selectedRef.label,
+          kind: model.selectedRef.kind,
+          ref: model.selectedRef.ref,
+          current: true,
+        });
+        // Opening ref actions closes this chooser; Escape returns to its visible button.
+        actions.dataset.returnFocus = parts.toggle.id;
+        parts.currentSource.append(actions);
       } else if (model.pullNumber !== null) {
-        const number = document.createElement("span");
-        number.className = "source-ref-selector-pull-number";
-        number.textContent = model.pullNumber;
-        parts.label.append(model.refText.slice(0, -model.pullNumber.length), number);
+        for (const target of [parts.label, parts.currentSource]) {
+          const number = document.createElement("span");
+          number.className = "source-ref-selector-pull-number";
+          number.textContent = model.pullNumber;
+          target.append(model.refText.slice(0, -model.pullNumber.length), number);
+        }
       } else if (model.commitId !== null) {
         // A commit's ID is set in the commit-ID face wherever it appears
-        // (docs/design-system.md, "Short Commit IDs").
-        const id = document.createElement("span");
-        id.className = "git-commit-sha";
-        id.textContent = model.commitId;
-        parts.label.append(model.refText.slice(0, -model.commitId.length), id);
+        // (docs/project/architecture/arch-interface-git-history.md, "Short Commit IDs").
+        for (const target of [parts.label, parts.currentSource]) {
+          const id = document.createElement("span");
+          id.className = "git-commit-sha";
+          id.textContent = model.commitId;
+          target.append(model.refText.slice(0, -model.commitId.length), id);
+        }
       } else if (model.viewLabel === null) {
         parts.label.textContent = model.button;
+        parts.currentSource.append(model.button);
       }
       if (parts.root.dataset.sourceMode) {
         // The rich source tip owns this label and the chip within it.
@@ -1547,22 +1729,21 @@
     const origin = model.origin;
     if (origin === null) {
       parts.origin.hidden = true;
-      parts.origin.textContent = "";
+      parts.originStatus.update(null);
     } else {
-      // When the store was fetched, as a row says its commit's age, with the exact time
-      // as its tooltip (docs/design-system.md, "Age").
       const at = origin.fetchedAt === null ? Number.NaN : Date.parse(origin.fetchedAt) / 1000;
-      const fetched = Number.isFinite(at)
-        ? window.MetabrowserFormatters.age(at, { style: "relative" }).label
-        : "";
-      parts.origin.textContent = fetched === "" ? origin.text : `${origin.text}, ${fetched}.`;
+      parts.originAge.hidden = !Number.isFinite(at);
       if (Number.isFinite(at)) {
-        parts.origin.dataset.tipText = window.metabrowser.formatTimestamp(at);
-      } else {
-        delete parts.origin.dataset.tipText;
+        parts.originAge.replaceChildren(
+          "Fetched ",
+          window.MetabrowserFormatters.ageLabel(document, at, {
+            style: "relative",
+            tip: `Origin refs last fetched ${window.metabrowser.formatTimestamp(at)}`,
+          }),
+        );
       }
-      parts.origin.dataset.tone = origin.tone;
-      parts.origin.hidden = false;
+      parts.originStatus.update(origin.operation);
+      parts.origin.hidden = !Number.isFinite(at) && origin.operation === null;
     }
     parts.error.textContent = model.error ?? "";
     parts.error.hidden = model.error === null;
@@ -1571,7 +1752,8 @@
   /**
    * The state's icon, drawn by the GitHub plugin once it has loaded: the shapes and hues of
    * a pull request's state are the plugin's, in one place, so a row here and a row of the
-   * Pulls tab cannot disagree (docs/design-system.md, "A Pull Request's State"). Until it
+   * Pulls tab cannot disagree (docs/project/architecture/arch-plugin-github-interface.md,
+   * "A Pull Request's State"). Until it
    * has, the slot is as wide as the icon will be, so nothing moves when it arrives.
    * Browser only.
    *
@@ -1589,7 +1771,8 @@
 
   /**
    * A row's pull request line: the first pull request's state icon, its title, and its
-   * number, the order every row of a pull request's fields keeps (docs/design-system.md,
+   * number, the order every row of a pull request's fields keeps
+   * (docs/project/architecture/arch-plugin-github-interface.md,
    * "One Order for a Pull Request's Fields"), and a count of the others. Browser only.
    *
    * @param {MetabrowserSourceRefSelectorModel["rows"][number]} row
@@ -1604,7 +1787,7 @@
     number.className = "source-ref-selector-pull-number";
     number.textContent = `#${first.number}`;
     // A conventional-commit prefix is regular and the rest of the title bold
-    // (docs/design-system.md, "Titles").
+    // (docs/project/architecture/arch-plugin-github-interface.md, "Titles").
     const title = document.createElement("span");
     title.className = "source-ref-selector-pull-title";
     title.append(...window.MetabrowserFormatters.titleNodes(document, first.title));
@@ -1728,7 +1911,7 @@
     // trunk is the server's `is_trunk` on a Git ref, and the mirror's default need not
     // be the branch the history draws solid. The badge below says "default", or
     // "checked out" for the branch a checkout's HEAD is on, in words
-    // (docs/design-system.md, "Branch Chips").
+    // (docs/project/architecture/arch-interface-git-history.md, "Branch Chips").
     name.appendChild(
       window.metabrowser.refChip(row.ref, { label: row.name, kind: row.chip, menu: false }),
     );
@@ -2092,24 +2275,34 @@
    * @param {HTMLElement} element
    * @param {boolean} checkout Whether the page is a checkout's, with its four tabs.
    * @param {(ref: string) => void} choose What a press on a row does.
+   * @param {() => void} refreshOrigin Retry the origin operation.
    * @returns {MetabrowserSourceRefSelectorParts}
    */
-  function build(element, checkout, choose) {
+  function build(element, checkout, choose, refreshOrigin) {
     // Adopt the server's chooser so it keeps any focus it received before mounting.
     const drawn = /** @type {HTMLButtonElement | null} */ (
       element.querySelector("button.source-ref-selector-toggle")
     );
     const toggle = drawn ?? document.createElement("button");
     toggle.type = "button";
-    toggle.className = "icon-btn source-ref-selector-toggle disclosure-toggle";
+    toggle.id = "source-ref-selector-toggle";
+    toggle.className =
+      "icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle";
+    const caret = document.createElement("span");
+    caret.className = "source-ref-selector-caret";
+    caret.setAttribute("aria-hidden", "true");
+    caret.innerHTML = window.MetabrowserIcons?.toggle ?? "";
     toggle.setAttribute("aria-haspopup", "dialog");
     toggle.setAttribute("aria-label", "Switch branch or tag");
     toggle.dataset.tipText = "Switch branch or tag";
-    toggle.innerHTML = window.MetabrowserIcons?.toggle ?? "";
     const label =
       /** @type {HTMLElement | null} */ (element.querySelector(".source-ref-selector-label")) ??
       document.createElement("span");
     label.className = "source-ref-selector-label";
+    label.id = "source-ref-selector-label";
+    // The self-reference keeps the switch action; the live label adds the current source.
+    toggle.setAttribute("aria-labelledby", `${toggle.id} ${label.id}`);
+    toggle.replaceChildren(label, caret);
     // What a checkout's page says when the server comes to show something else, as a
     // freshness row: at the foot of the navigation pane, where a mirror's makes the same
     // offer, so every tab shows it. Every tab's requests are refused then, the Pulls
@@ -2132,6 +2325,10 @@
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-label", "Switch branch or tag");
     panel.hidden = true;
+    const currentSource = document.createElement("div");
+    currentSource.id = "source-ref-selector-current";
+    currentSource.className = "source-ref-selector-current";
+    panel.setAttribute("aria-describedby", currentSource.id);
     // One list of several, so an exclusive chip group: docs/design-system.md, "Choosing
     // Among Values". It says nothing until the first paint, which marks the kind shown.
     const kinds = document.createElement("div");
@@ -2178,9 +2375,16 @@
     note.setAttribute("role", "status");
     // What the list says of the store a checkout's origin is listed from, and when it
     // was fetched. Not a live region: its age is repainted with the list.
-    const origin = document.createElement("p");
+    const origin = document.createElement("div");
     origin.className = "source-ref-selector-note source-ref-selector-origin";
     origin.hidden = true;
+    const originAge = document.createElement("span");
+    const originStatus = window.metabrowser.mountOperationalStatus(null, {
+      scope: "source.refs",
+      activate: refreshOrigin,
+      restoreFocus: () => filter.focus({ preventScroll: true }),
+    });
+    origin.append(originAge, originStatus.element);
     const error = document.createElement("p");
     error.className = "source-ref-selector-error";
     error.setAttribute("role", "alert");
@@ -2210,12 +2414,9 @@
         delete workingTree.dataset.tipText;
       }
     });
-    panel.append(kinds, workingTree, filter, list, note, origin, error);
+    panel.append(currentSource, kinds, workingTree, filter, list, note, origin, error);
     if (drawn === null) {
-      const buttonHost = document.createElement("span");
-      buttonHost.className = "source-ref-selector-button";
-      buttonHost.append(label, toggle);
-      element.replaceChildren(buttonHost);
+      element.replaceChildren(toggle);
     }
     const foot = document.getElementById("index-progress");
     if (foot) {
@@ -2228,6 +2429,7 @@
       root: element,
       toggle,
       label,
+      currentSource,
       stale,
       staleText,
       reload,
@@ -2243,6 +2445,8 @@
       sizer,
       note,
       origin,
+      originAge,
+      originStatus,
       error,
       rows: {
         shown: [],
@@ -2313,28 +2517,45 @@
     const checkout = Boolean(window.METABROWSER_SOURCE_CHECKOUT);
     /** @type {ReturnType<typeof createSelector> | null} */
     let selector = null;
-    const parts = build(element, checkout, (ref) => void selector?.choose(ref));
+    const parts = build(
+      element,
+      checkout,
+      (ref) => void selector?.choose(ref),
+      () => void selector?.fetchOrigin({ refs: true }),
+    );
     let observedHeadAt = 0;
     /** @type {string | null} */
     let viewTip = null;
     const freshness = document.getElementById("source-freshness");
     selector = createSelector(
       {
-        async request(method, route, body, signal) {
-          const response = await fetch(route, {
-            method,
-            signal,
-            headers: method === "POST" ? { "content-type": "application/json" } : {},
-            cache: "no-store",
-            body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
-          });
-          let parsed = null;
-          try {
-            parsed = await response.json();
-          } catch {
-            parsed = null;
-          }
-          return { status: response.status, etag: null, body: parsed };
+        request(method, route, body, signal) {
+          /** @param {AbortSignal | undefined} requestSignal */
+          const send = async (requestSignal) => {
+            const response = await fetch(route, {
+              method,
+              signal: requestSignal,
+              headers: method === "POST" ? { "content-type": "application/json" } : {},
+              cache: "no-store",
+              body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+            });
+            let parsed = null;
+            try {
+              parsed = await response.json();
+            } catch {
+              parsed = null;
+            }
+            return { status: response.status, etag: null, body: parsed };
+          };
+          return (method === "POST" && route === REFRESH_ROUTE) ||
+            route.startsWith(`${REFS_ROUTE}?`)
+            ? window.MetabrowserRequestErrors.withRequestDeadline(send, {
+                owner: signal,
+                timeoutMs: /** @type {number} */ (
+                  window.METABROWSER_SETTINGS?.STATUS_REQUEST_TIMEOUT_MS
+                ),
+              })
+            : send(signal);
         },
         schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
         cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
@@ -2450,7 +2671,7 @@
     };
     const closeActionMenu = () => {
       /** @type {HTMLButtonElement | null} */ (
-        parts.label.querySelector('button[aria-expanded="true"]')
+        parts.currentSource.querySelector('button[aria-expanded="true"]')
       )?.click();
     };
     // The list closes as every menu does (docs/design-system.md, "Every Menu Closes
@@ -2525,12 +2746,21 @@
         }
         /** @type {HTMLElement[]} */
         const stops = [
+          ...parts.currentSource.querySelectorAll("button"),
           // One stop: the group's arrow keys move within it.
           ...Object.values(parts.tabs).filter((tab) => tab.tabIndex === 0),
           // The working tree's tab has its one entry, and every other its filter and rows.
           ...(parts.workingTree.hidden || parts.workingTree.disabled ? [] : [parts.workingTree]),
           ...(parts.filter.hidden ? [] : [parts.filter]),
           ...(parts.list.hidden ? [] : rows().filter((row) => row.tabIndex === 0 && !row.disabled)),
+          ...(parts.origin.hidden || parts.originStatus.element.hidden
+            ? []
+            : [...parts.originStatus.element.querySelectorAll("button")].filter(
+                (button) =>
+                  !button.hidden &&
+                  !button.disabled &&
+                  button.getAttribute("aria-disabled") !== "true",
+              )),
         ];
         const at = stops.indexOf(/** @type {HTMLElement} */ (document.activeElement));
         const next = event.shiftKey
@@ -2610,7 +2840,7 @@
         back.focus({ preventScroll: true });
       },
       dispose() {
-        window.MetabrowserTooltip?.hide(parts.label);
+        window.MetabrowserTooltip?.hide(parts.root);
         closeActionMenu();
         parts.disposed = true;
         dismissal.dispose();
@@ -2618,6 +2848,7 @@
         unwatchHead();
         unbindKinds();
         mounted.dispose();
+        parts.originStatus.dispose();
         parts.stale.remove();
         element.replaceChildren();
         element.hidden = true;

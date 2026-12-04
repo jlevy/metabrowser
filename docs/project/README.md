@@ -1,21 +1,23 @@
 # Project Design and Plans
 
-For a first look at Metabrowser, start with [Concepts](../concepts.md) or the
-[guide to browsing files](../browsing-files.md).
-For a change to the implementation, use the [architecture overview](../architecture.md)
-to find the layer that owns it.
+For a first look at Metabrowser, start with
+[Metabrowser Concepts](../metabrowser-concepts.md) or the
+[guide to browsing files](../reference-files.md).
+For a change to the implementation, use the
+[architecture overview](../metabrowser-architecture.md) to find the layer that owns it.
 
 | Question | Where to look |
 | --- | --- |
 | How does a subsystem work, and which code implements it? | [Architecture](#architecture) and the [file formats](#formats) |
-| What is being built? | The [roadmap](../../TODO.md) for priorities and [active plans](#active-plans) for the decisions and work remaining |
-| Why was a design chosen? | [Completed plans](#done-plans) and the [research](#research) behind them |
+| What is being built? | [Roadmap](../../TODO.md) and [active plans](#active-plans) |
+| Where is earlier work recorded? | [Done](#done-plans), [paused](#paused-plans), and [superseded](#superseded-plans) plans, plus [research](#research) |
 | What did reviewers or testers observe? | [Reviews](#reviews) and [QA runs](#qa-runs), dated to the code they examined |
 
 ## Architecture
 
-The [architecture overview](../architecture.md) follows a request from a target to a
-page. Each subsystem document below identifies the implementation and its status.
+The [architecture overview](../metabrowser-architecture.md) follows a request from a
+target to a page. Each subsystem document below identifies the implementation and its
+status.
 
 - [CLI](architecture/arch-cli.md): modes, the serve lifecycle, in-process `--api`
   dispatch, remote tunnels, and process exit
@@ -46,8 +48,6 @@ page. Each subsystem document below identifies the implementation and its status
   contracts, locks, and the sweep
 - [Mirror acquisition and refresh](architecture/arch-mirror-acquisition-and-refresh.md):
   transports, credentials, the lending checkout, and refresh cadence
-- [GitHub pull requests](architecture/arch-github-pull-requests.md): records, the
-  catalog, files, checks, stacks, and routes
 - [Plugin system](architecture/arch-plugin-system.md): manifests, discovery,
   classification, the SDK gate, containers, and how to add a file type
 - [Browser shell](architecture/arch-browser-shell.md): shell modules, stores, lifecycle,
@@ -59,6 +59,24 @@ page. Each subsystem document below identifies the implementation and its status
   that hold both sides to it
 - [Recent targets](architecture/arch-recent-targets.md): the list of folders and
   repositories opened lately, what records an open, and the shells that read it
+
+### Interface Implementation
+
+- [Files](architecture/arch-interface-files.md) covers grouping, rollups, and the folder
+  overview and treemap.
+- [Git History](architecture/arch-interface-git-history.md) covers the history list,
+  graph, and navigation.
+
+### Built-In Plugin Architecture
+
+- [Agents plugin](architecture/arch-plugin-agents.md) covers the session list and views
+  of session records.
+- [Diff plugin interface](architecture/arch-plugin-diff-interface.md) covers comparison
+  modes, file cards, and rendered diffs.
+- [GitHub plugin architecture](architecture/arch-plugin-github.md) covers records,
+  catalogs, files, checks, stacks, and routes.
+- [GitHub plugin interface](architecture/arch-plugin-github-interface.md) covers the PR
+  page, Pulls tab, and stack interface.
 
 ### Formats
 
@@ -74,20 +92,27 @@ page. Each subsystem document below identifies the implementation and its status
 
 ## Active Plans
 
+Implementation, review, and measurement work currently tracked.
+
+- [The demo video as a release artifact](specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md):
+  a draft for leading the README with the scripted demo video of the macOS app’s window,
+  a 60 fps animated WebP with a GIF fallback and a reduced-motion still, the MP4 linked
+  below it, published through vidtk as content-addressed sets on a `demos` release and
+  declared in the tree by digest, with no media committed
+- [vidtk, one toolkit for terminal and GUI demos](specs/active/plan-2026-12-01-shared-demo-toolkit.md):
+  a plan to move fdu’s cli-animate and Metabrowser’s GUI demo toolkit, with both
+  repositories’ demo release paths, into one standalone toolkit that keeps demo media
+  out of Git
+- [Rebuild the swappable inventory backend on fdu](specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md):
+  a draft for a second, native fdu provider built after fdu’s own fixes land, with no
+  compatibility layers and no workarounds for fdu gaps; Phase 0, which aligns the
+  contract on the Python provider, has started
 - [Prefetch what each view shows first](specs/active/plan-2026-11-30-prefetch-visible-first.md):
   no loading after a click on a tab or a visible pull request, through idempotent keeps
   prefetched in order of what each view shows at its top
-- [Directory content for plugins](specs/active/plan-2026-11-30-directory-content-for-plugins.md):
-  bounded reads for multi-file visualizations and shared folder view selection
-- [Link preview tooltips](specs/active/plan-2026-11-26-link-preview-tooltips.md): a plan
-  for a concise tooltip on a link that opens a page in Metabrowser, naming the object,
-  its title where known, and that it opens here, with prefetch on rest, and one
-  documented rule for tooltips on links
 - [SoftSchema collection tables](specs/active/plan-2026-11-26-softschema-collection-tables.md):
-  the built-in plugin now opens a filesystem collection as linked tables, one per
-  contract. Background indexing serves the folder preview.
-  Disk-backed paging for large collections and tables over cached Git revisions remain
-  planned
+  the built-in plugin opens linked tables in the working tree and at pinned Git
+  revisions. Schema-first discovery and disk-backed paging remain open.
 - [Shared Values, Tree, and Source views](specs/active/plan-2026-11-26-structured-data-views.md):
   the structured views for JSON, YAML, and Markdown frontmatter, with the plan for
   sharing navigation across excerpts, diffs, and collection values
@@ -95,58 +120,19 @@ page. Each subsystem document below identifies the implementation and its status
   a readiness verdict for every open pull request in GitHub’s colors, on its page and in
   the Pulls tab, with operational status (checks, conflicts, reviews, the merge queue)
   modeled apart from the core record, after the background of GitHub’s own model
-- [Lean language support](specs/active/plan-2026-11-25-lean-language-support.md): Lean
-  as a code family with GitHub’s color and a tested port of the official Lean 4 grammar,
-  and the [Adding a Language](../adding-a-language.md) recipe and the `mb-*` skills that
-  make the next language or plugin repeatable
-- [Diff presentation](specs/active/plan-2026-11-25-diff-presentation.md): shared
-  comparison controls, file formats, and guide reference blocks
-- [Whole-stack review](specs/active/plan-2026-11-24-stack-review.md): a page for a
-  stack’s whole change, one consolidated diff with Docs over it; collection references
-  to a pull request, a file as one changes it, and a commit; a stack’s guide in a
-  `stack-review` block; and concise guides with Markdown notes
-- [Guided review groups, rationale, rendered documents, and stack rollups](specs/active/plan-2026-11-24-guided-review-groups.md):
-  optional groups of steps, a rationale step, documents drawn rendered in steps, and a
-  design for a stack-wide rollup that whole-stack review supersedes
 - [Guided reviews in the agent skill](specs/active/plan-2026-11-24-guided-reviews-skill.md):
   the skill section that writes, publishes, and refreshes a pull request’s guided
   review, now shipped, and a `metab` check of a draft guide, still to build
-- [The Diff | Current chooser](specs/active/plan-2026-11-23-diff-current-chooser.md):
-  the original comparison-wide chooser, superseded by Diff presentation
-- [Pull request update cadence and GitHub budget](specs/active/plan-2026-11-22-pull-request-update-cadence.md):
-  a draft for free conditional probes every few seconds for what is on screen, full
-  reads once every minute or two, and a budget that leaves room for the account’s other
-  tools
-- [Treemap granularity: canvas cells and a denser rollup](specs/active/plan-2026-11-22-treemap-canvas-granularity.md):
-  a draft for painting every file down to a device pixel on a canvas, with DOM kept for
-  labels, focus, and hover, then sending the Treemap far more of the tree in a compact
-  encoding
-- [Tabular data browsing and live SQLite](specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md):
-  the shared grid and its adapters for delimited files, record lists, and SQLite,
-  including the design for reading a database while another application writes to it
 - [A structured event log](specs/active/plan-2026-11-19-structured-event-log.md): one
   JSON line for every request, background job, and `git` or `gh` process, with latency,
   outcome, and what started it; the causes of GitHub failures in the page; browser
   reports of waits that never ended; then views of the log in Metabrowser
-- [The app’s command-line dependencies and a complete doctor](specs/active/plan-2026-11-18-cli-dependencies-and-doctor.md):
-  where each tool’s minimum version lives, the app’s versioning contract with `metab`, a
-  doctor that checks everything a setup needs, and Check Setup… in the macOS app
-- [View on branch](specs/active/plan-2026-11-17-view-on-branch.md): one control on a
-  pull request’s Changes that opens a changed file at the pull request’s head in the
-  main UI, replacing the standalone revision page; approved 2026-11-17
 - [Object data model and views](specs/active/plan-2026-11-14-object-data-model-and-views.md):
   a draft for one modeled object per file, folder, commit, and pull request, drawn in
   several view shapes; its key decisions are open
-- [Documentation from first principles](specs/active/plan-2026-11-14-documentation-from-first-principles.md):
-  one owner per fact, task guides, architecture documents for every layer, a baseline
-  scale benchmark, and checks that keep the set linked
-- [Switching folders in the macOS app](specs/active/plan-2026-11-18-macos-folder-switching.md):
-  a window that can show any open folder, the title as a native chooser of open and
-  recent folders, a keyboard switcher, and marks shared with the page
 - [Operational views of Claude Code and Codex](specs/active/plan-2026-11-19-agent-operations-views.md):
-  one shared model, record kinds with one color each, and the home, session, timeline,
-  live, usage, and latency views for both agents, in six phases, with `urollup` as an
-  optional accelerator
+  agent homes, sessions, logs, and charts shipped; later usage and latency views remain
+  planned.
 - [Native macOS app](specs/active/plan-2026-11-10-native-macos-app.md): folder identity,
   the icon and release pipeline, warm folder switching, host mode and the agent front
   door, and the app-managed runtime
@@ -159,10 +145,8 @@ page. Each subsystem document below identifies the implementation and its status
   gate; and the macOS app’s plugin settings, with the key decisions awaiting the owner,
   tracked under epic `mb-xbw3`
 - [Fast CI](specs/active/plan-2026-11-16-fast-ci.md): bringing a pull request’s CI from
-  20 minutes to about 5 with the same checks, by running the suite on every processor,
-  splitting it into unit, golden, and browser jobs, and cutting what a flake costs; the
-  owner approved Phases 1 and 2 on 2026-11-16, and they are implemented by
-  jlevy/metabrowser#499 and jlevy/metabrowser#504
+  a long single run to measured unit, golden, and browser shards.
+  Sharding and path checks shipped; runtime tuning and branch protection remain tracked.
 - [Opening anything from the CLI and the app](specs/active/plan-2026-11-17-open-anything-from-cli-and-app.md):
   app and browser delivery through `metab TARGET --present`, the `open_in` preference,
   and the plan for GitHub sign-in checks and named UI commands
@@ -175,84 +159,193 @@ page. Each subsystem document below identifies the implementation and its status
 - [Instant transitions and stable layout](specs/active/plan-2026-11-11-ui-apparent-performance.md):
   retained surfaces, fixed boxes at first paint, and prediction behind admission
   control, each a measured performance-loop round
-- [Pull-request review from a mirror or an existing checkout](specs/active/plan-2026-11-02-pr-review-mirror-and-checkout.md):
-  object borrowing and explicit repair are shipped; store conversions and deepening
-  remain
+- [Performance campaigns](specs/active/plan-2026-11-14-performance-campaigns.md): the
+  order and evidence for measured performance work.
 - [Paying down the flat-tree delivery cost](specs/active/plan-2026-09-15-flat-tree-delivery-cost.md):
   per-page catalog hashing is shipped; larger batches and attached-walk costs remain
 - [Functional UI and CLI parity](specs/active/plan-2026-09-10-functional-ui-cli-parity.md):
   the parity boundary and checked registry are shipped; migrating the existing UI
   remains
-- [A machine-readable contract for the API envelopes](specs/active/plan-2026-08-30-api-schema-and-contract.md):
-  a draft for describing what each internal `/api` route answers, checked against its
-  responses
 - [Git status and working-tree diffs](specs/active/plan-2026-08-26-git-status-and-working-tree-diffs.md):
   a draft for read-only status groups and working-tree comparisons
-- [Inventory provider refactor and fdu adoption](specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md):
-  the Python reference provider is shipped; the fdu provider is planned
-- [Pluggable inventory engine](specs/active/plan-2026-08-23-pluggable-inventory-engine.md):
-  the semantic contract, test oracles, and adoption gates that every inventory engine
-  meets
-- [Mermaid diagram rendering](specs/active/plan-2026-08-21-mermaid-diagram-rendering.md):
-  a draft for rendering `mermaid` fences as diagrams
+- [Global CLI settings and inventory capacity](specs/active/plan-2026-11-30-global-cli-settings.md):
+  sparse operator settings, an adjustable file discovery budget, and how to verify it
 - [End-to-end load time, from the CLI to first paint](specs/active/plan-2026-08-21-load-time-performance.md):
   on-demand assets and progressive inventory are shipped; broader load-time goals remain
 - [General diff rendering](specs/active/plan-2026-08-17-general-diff-rendering.md): the
   comparison model, Git pipeline, and renderer are shipped; presets, context expansion,
   and multi-file review remain
-- [Markdown navigation extensions](specs/active/plan-2026-08-13-markdown-navigation-extensions.md):
-  static-site adapters, GitHub URL localization, and transclusion are shipped; line
-  targets and mounted roots remain
 - [Repository library and open from a Git URL](specs/active/plan-2026-08-11-open-repo-from-git-url.md):
   the cache and URL open shipped in 0.12.0; the catalog, chooser, and very large
   repositories remain
-- [Menu primitives and gated file actions](specs/active/plan-2026-08-06-menu-primitives-and-file-actions.md):
-  the shared modal foundation is shipped; action menus and file mutations remain
 - [Quick Search](specs/active/plan-2026-07-17-scalable-file-search.md): the file finder
   and pull-request completions are shipped; full-text search remains
-- [Editor plugin editing contract](specs/active/plan-2026-07-17-editor-plugin-editing-contract.md):
-  a draft for plugins that edit files without weakening the read-only view contract
-- [Opt-in trusted-local file editing](specs/active/plan-2026-07-16-trusted-local-file-editing.md):
-  the capability gate is shipped; rename, move, and trash workflows remain
-- [Scanning state and recent directories](specs/active/plan-2026-07-16-scanning-state-and-recent-directories.md):
-  scan status and pending aggregates are shipped; recent directories remain
 
 ## Done Plans
+
+Delivered work. A plan can name separate follow-up beads.
+
+- [Documentation refactor](specs/done/plan-2026-12-02-documentation-refactor.md):
+  reader-oriented manuals, installed help, and a single UI walkthrough.
+
+- [In-app link resolution](specs/done/plan-2026-11-26-in-app-link-resolution.md):
+  rendered links route in place across Metabrowser.
+
+- [PDF preview and native open](specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md):
+  the PDF plugin, native open action, and link policy shipped; manual verification
+  remains tracked.
+
+- [Repository cache cleanup](specs/done/plan-2026-12-01-cache-cleanup-cli.md): The cache
+  inventory, cleanup plan, and explicit apply landed in #1018 and shipped in CLI 0.16.0.
+
+- [Setup, Doctor, and agent troubleshooting](specs/done/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md):
+  Native Setup, actionable Doctor output, and log and plugin browsing landed in #1000
+  and #1029, then qualified with CLI 0.16.0 in #1036. `mb-v3ll` retains the remaining
+  manual troubleshooting walkthrough on a rebuilt app.
+
+- [Directory content for plugins](specs/done/plan-2026-11-30-directory-content-for-plugins.md):
+  Directory content for working trees and Git revisions shipped in #937.
+
+- [Link preview tooltips](specs/done/plan-2026-11-26-link-preview-tooltips.md): The link
+  preview card and its prefetch behavior shipped in #912.
+
+- [Lean language support](specs/done/plan-2026-11-25-lean-language-support.md): Lean
+  recognition, source and diff rendering, and the language recipe shipped in #860.
+
+- [Diff presentation](specs/done/plan-2026-11-25-diff-presentation.md): The shared
+  comparison and guided-review presentation shipped in #871.
+
+- [Whole-stack review](specs/done/plan-2026-11-24-stack-review.md): The stack page,
+  guide contract, and skill workflow landed in phases 0–3, including #838 and #848.
+
+- [Guided review groups, rationale, rendered documents, and stack rollups](specs/done/plan-2026-11-24-guided-review-groups.md):
+  Guide groups and rendered document steps shipped in #806 and #807.
+
+- [The Diff | Current chooser](specs/done/plan-2026-11-23-diff-current-chooser.md): The
+  current-file controls shipped in `6e0618a12` and `ea47ce06a`.
+
+- [Treemap granularity: canvas cells and a denser rollup](specs/done/plan-2026-11-22-treemap-canvas-granularity.md):
+  Canvas granularity and the denser rollup shipped.
+
+- [Pull request update cadence and GitHub budget](specs/done/plan-2026-11-22-pull-request-update-cadence.md):
+  The update cadence, budgeted refresh lanes, and store refresh are implemented,
+  including #761.
+
+- [Tabular data browsing and live SQLite](specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md):
+  The shared grid, CSV/TSV and SQLite sources, record-list tables, and live table
+  updates are on main.
+  #617, #649, #678, and #805 record the implementation and refinement.
+
+- [Switching folders in the macOS app](specs/done/plan-2026-11-18-macos-folder-switching.md):
+  The core folder switcher shipped in #578.
+
+- [The app’s command-line dependencies and a complete doctor](specs/done/plan-2026-11-18-cli-dependencies-and-doctor.md):
+  The versioning, dependency checks, and Doctor phases shipped in #590 and #596.
+
+- [View on branch](specs/done/plan-2026-11-17-view-on-branch.md): View on branch and its
+  revision behavior shipped in #511.
 
 - [Files grouping, a diff summary, pull stack groups, and the conversation timeline](specs/done/plan-2026-11-15-files-grouping-diff-summary-and-pull-stacks.md):
   the owner’s requests of 2026-11-15, as one stack of pull requests and three of their
   own on `main`, merged after 0.12.0
+
+- [Documentation from first principles](specs/done/plan-2026-11-14-documentation-from-first-principles.md):
+  The documentation reorganization and discipline checks shipped in #452. `mb-knrt` is
+  closed.
+
+- [Shift key reveal and a systematic keymap](specs/done/plan-2026-11-11-shift-key-reveal-and-keymap.md)
+
 - [Event-based pull-request freshness and budgeted prefetch](specs/done/plan-2026-11-11-pr-freshness-and-prefetch.md):
   merged after 0.12.0
-- [Shift key reveal and a systematic keymap](specs/done/plan-2026-11-11-shift-key-reveal-and-keymap.md)
+
 - [Watching GitHub pull requests](specs/done/plan-2026-11-06-pr-watch-and-reconnect.md)
+
+- [Pull-request review from a mirror or an existing checkout](specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md):
+  Overlay acquisition, checkout-backed pull-request comparisons, and bounded recovery
+  are on main.
+
 - [GitHub Pulls tab for mirrors and local checkouts](specs/done/plan-2026-10-01-github-pulls-tab.md)
+
 - [v0.12 thin mirror for Git and GitHub browsing](specs/done/plan-2026-09-23-v012-thin-mirror.md)
+
 - [v0.12 alpha testing and stack acceptance](specs/done/plan-2026-09-22-v012-alpha-testing.md)
+
 - [CLI-first delivery: v0.10 parity and the v0.12 slice](specs/done/plan-2026-08-28-cli-first-delivery-map.md)
-- [Hosted review model and GitHub provider](specs/done/plan-2026-08-27-github-provider-and-pull-requests.md):
-  superseded by the thin-mirror and Pulls tab plans
+
 - [Unbounded logical Git history with bounded rendering](specs/done/plan-2026-08-25-unbounded-virtualized-git-history.md)
+
 - [Git revision navigation performance](specs/done/plan-2026-08-25-git-revision-navigation-performance.md)
+
 - [Diff syntax highlighting and layouts](specs/done/plan-2026-08-24-diff-syntax-highlighting-and-layouts.md)
+
+- [Mermaid diagram rendering](specs/done/plan-2026-08-21-mermaid-diagram-rendering.md):
+  The original Markdown and standalone Mermaid scope shipped in #597 and #616. #719 pins
+  the released KPress runtime, and the Chrome tests cover trusted and untrusted folders.
+
 - [One file-type source of truth](specs/done/plan-2026-08-21-file-type-source-of-truth.md)
+
 - [CLI parity and golden coverage](specs/done/plan-2026-08-21-cli-parity-and-golden-coverage.md)
+
 - [Shared file type taxonomy and bounded breakdowns](specs/done/plan-2026-08-13-shared-file-type-taxonomy-and-breakdowns.md)
+
 - [Semantic file type families](specs/done/plan-2026-08-13-semantic-file-type-families.md)
+
 - [GitHub and Obsidian Markdown navigation](specs/done/plan-2026-08-13-markdown-link-navigation.md)
+
 - [Folder Overview panels and file-type summary](specs/done/plan-2026-08-12-directory-file-type-summary.md)
+
 - [Contextual keyboard help and tree navigation](specs/done/plan-2026-08-12-contextual-keyboard-help-and-tree-navigation.md)
+
 - [Bounded binary byte preview](specs/done/plan-2026-08-11-binary-byte-preview.md)
+
 - [Filter controls and fine-grained navigation filtering](specs/done/plan-2026-08-09-nav-filter-controls.md)
+
 - [Full-page HTML rendering and an explicit trust model](specs/done/plan-2026-08-06-html-rendering-and-trust-model.md)
+
 - [Git graph nav panel and Git API](specs/done/plan-2026-08-06-git-graph-view.md)
+
 - [Flat single-command `metab` CLI](specs/done/plan-2026-07-27-metab-flat-cli.md)
+
 - [Metabrowser v0.1.0 standalone package](specs/done/plan-2026-07-14-metabrowser-v0.1.0-standalone-package.md)
+
+## Paused Plans
+
+Unfinished work set aside.
+Its remaining scope and beads stay with the plan.
+
+- [A machine-readable contract for the API envelopes](specs/paused/plan-2026-08-30-api-schema-and-contract.md):
+  The internal-envelope decision is settled.
+- [Markdown navigation extensions](specs/paused/plan-2026-08-13-markdown-navigation-extensions.md):
+  Baseline link navigation and source-line fragments shipped.
+- [Menu primitives and gated file actions](specs/paused/plan-2026-08-06-menu-primitives-and-file-actions.md):
+  Shared overlay primitives and the startup edit gate are implemented.
+- [Editor plugin editing contract](specs/paused/plan-2026-07-17-editor-plugin-editing-contract.md):
+  The editor lifecycle and write contract remain unimplemented.
+- [Opt-in trusted-local file editing](specs/paused/plan-2026-07-16-trusted-local-file-editing.md):
+  The trusted-local startup gate is implemented.
+- [Scanning state and recent directories](specs/paused/plan-2026-07-16-scanning-state-and-recent-directories.md):
+  Scan progress, pending directory totals, and Recent file updates are implemented.
+
+## Superseded Plans
+
+Earlier designs kept with links to their successors.
+
+- [Inventory provider refactor and fdu adoption](specs/archive/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md):
+  Superseded by the December 1 Swappable Inventory Backend plan.
+- [Pluggable inventory engine](specs/archive/plan-2026-08-23-pluggable-inventory-engine.md):
+  Superseded by the December 1 Swappable Inventory Backend plan.
+- [Hosted review model and GitHub provider](specs/archive/plan-2026-08-27-github-provider-and-pull-requests.md):
+  Superseded by the Thin Mirror plan.
 
 ## Research
 
 A research record stays here while it informs open work, and moves to
 [`research/archive/`](research/archive/) once its questions are answered.
+
+- [Scripted demo videos of the Metabrowser GUI](research/research-2026-11-29-gui-demo-videos.md):
+  how others film macOS and web GUIs, ten design questions answered, code sharing with
+  fdu’s cli-animate, and a spike plan for one demo toolkit with terminal, web, and macOS
+  backends
 
 - [Tables over folders of SoftSchema records](research/research-2026-11-26-softschema-collection-tables.md):
   the SoftSchema format, how real knowledge bases lay out records and schemas, measured
@@ -301,7 +394,8 @@ A research record stays here while it informs open work, and moves to
   input to the Git status plan
 
 - [fdu and Metabrowser inventory-engine alignment](research/research-2026-08-23-fdu-metabrowser-inventory-engine.md):
-  the provider contract the fdu engine will implement
+  the provider contract the fdu engine will implement; its adoption plan is superseded
+  by the fdu rebuild plan
 
 - [Mermaid diagram support](research/research-2026-08-21-mermaid-diagram-support.md):
   input to the Mermaid plan

@@ -587,7 +587,9 @@ def test_a_pull_request_while_main_is_green_takes_the_short_path(
     assert len(result.parts("unit")) > len(main.parts("unit"))
     assert len(result.parts("chrome")) > len(main.parts("chrome"))
     assert result.outputs["chrome"] == main.outputs["chrome"] == "whole"
-    assert len(result.parts("admitted-git")) > len(main.parts("admitted-git"))
+    # Each release uses the same multi-part whole-file partition on both paths.
+    assert result.parts("admitted-git") == main.parts("admitted-git")
+    assert len(main.parts("admitted-git")) > 1
 
 
 BROWSER = "a browser path"
@@ -638,7 +640,7 @@ NOT_BROWSER = ""
             NOT_BROWSER,
         ),
         ({"tests/golden/cli-api-git.tryscript.md": "x"}, NOT_BROWSER),
-        ({"docs/e2e-testing.md": "x", "README.md": "x", "CHANGELOG.md": "x"}, NOT_BROWSER),
+        ({"docs/dev-e2e-testing.md": "x", "README.md": "x", "CHANGELOG.md": "x"}, NOT_BROWSER),
         ({"devtools/check_goldens.py": "x"}, NOT_BROWSER),
         ({"apps/macos/Sources/App.swift": "x"}, NOT_BROWSER),
     ],

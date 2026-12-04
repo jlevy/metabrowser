@@ -340,6 +340,8 @@ def test_a_kept_answer_is_the_bytes_of_a_computed_one(
             assert "content-encoding" not in plain.headers
             zipped = await client.get(_route(*two), headers={"accept-encoding": "gzip"})
             assert zipped.headers["content-encoding"] == "gzip"
+            assert zipped.headers["vary"] == "Accept-Encoding"
+            assert zipped.headers["x-content-type-options"] == "nosniff"
             assert zipped.content == plain.content, "httpx decodes it; the JSON must be the same"
             monkeypatch.setattr(sidekick, "comparison_cache_key", lambda *_args: None)
             computed = await client.get(_route(*two), headers={"accept-encoding": "identity"})

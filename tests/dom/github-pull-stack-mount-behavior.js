@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 const assert = require("node:assert/strict");
 const optionalStacks = require("../fixtures/github-stacks-responses.json");
 const path = require("node:path");
@@ -86,7 +87,7 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
   };
   const page = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   const avatar = "https://avatars.githubusercontent.com/u/123?s=40";
   // The shell's person glyph, Lucide's `circle-user-round`.
   const PERSON_GLYPH =
@@ -217,7 +218,7 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
   // draft, earlier than GitHub's last update of the record, which says open.
   const pullState = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-state.js")).href
-  );
+  ).then(withOperationalRequests);
   const source = current.body.source;
   pullState.noteListed(source, "all", [
     { number: 7, state: "draft", updatedAt: "2026-09-15T00:00:00Z", title: "Listed seven" },

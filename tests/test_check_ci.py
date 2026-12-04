@@ -446,9 +446,19 @@ DROPS = {
         ),
         "ci.yml has no stack-integration job",
     ),
+    "the demo job deleted": (
+        _without_job(CI_TEXT, "demo", "stack-integration").replace(
+            "distribution, demo, ", "distribution, "
+        ),
+        "ci.yml has no demo job",
+    ),
     "the audits dropped": (
         CI_TEXT.replace("run: make lint-check audit", "run: make lint-check"),
         "ci.yml job lint runs no `make audit`",
+    ),
+    "vidtk's audit dropped": (
+        CI_TEXT.replace("run: make demo-check demo-audit", "run: make demo-check"),
+        "ci.yml job demo runs no `make demo-audit`",
     ),
     "a stack that runs only lint": (
         CI_TEXT.replace("run: make ${{ matrix.part }}", "run: make lint-check"),

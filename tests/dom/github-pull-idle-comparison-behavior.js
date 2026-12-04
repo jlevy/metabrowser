@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Run the production page controller through idle and foreground Changes handoff.
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -9,7 +10,7 @@ async function main() {
     pathToFileURL(
       path.resolve(__dirname, "../../src/metabrowser/builtin_plugins/github/pull-page.js"),
     ).href
-  );
+  ).then(withOperationalRequests);
   // A server with a store answers a record written without one as stale, whatever its age:
   // the only place idle preparation runs. The same record on a checkout with no store is
   // current, and its page asks nothing.

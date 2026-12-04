@@ -279,6 +279,7 @@ const MEASURE = `async (name, change, tab, width) => {
     container,
     { number: body.number, tab, reader: { initial: { etag: null, body }, fetchAfterMs: 60000 } },
     {
+      errors: mb.errors,
       perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
       ensureAsset: async () => {},
       whenIdle: mb.whenIdle,
@@ -1094,6 +1095,7 @@ const SUMMARY_WAIT = `async (width, theme, outcome, change = null) => {
     container,
     { number: body.number, tab: "", reader: { initial: { etag: null, body }, fetchAfterMs: 60000 } },
     {
+      errors: mb.errors,
       perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
       ensureAsset: async () => {},
       whenIdle: (callback) => {
@@ -1283,6 +1285,7 @@ const COLD_LANDING = `async (width, labelled, outcome, seeded) => {
   pane.style.width = width + "px";
   const mb = window.metabrowser;
   const deps = {
+    errors: mb.errors,
     perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
     ensureAsset: async () => {},
     whenIdle: mb.whenIdle,
@@ -1493,6 +1496,7 @@ const CORNER = `async (width, theme, longTitle, maxChars) => {
     container,
     { number: body.number, tab: "", reader: { initial: { etag: null, body }, fetchAfterMs: 60000 } },
     {
+      errors: mb.errors,
       perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
       ensureAsset: async () => {},
       whenIdle: mb.whenIdle,
@@ -1939,6 +1943,156 @@ const nearColor = (value, wanted) =>
   channels(value)?.every(
     (channel, at) => Math.abs(channel - wanted[at]) <= (at === 3 ? 0.005 : 1),
   ) ?? false;
+// The selected page's actual refresh path and the shared Files/Pulls tint in a real
+// engine. Classification itself has a browserless golden; this measures the paint.
+const LIVE_CHANGES = `async () => {
+  const realFetch = window.__realFetch ?? window.fetch;
+  const fixtures = await realFetch("/fixtures.json").then((response) => response.json());
+  const { mountPullPage } = await import("/github/pull-page.js");
+  const mb = window.metabrowser;
+  let body = structuredClone(fixtures.current.body);
+  body.fresh_for_s = 1000000000;
+  const pane = document.getElementById("preview-pane");
+  pane.style.width = "980px";
+  pane.style.height = "600px";
+  pane.style.overflow = "auto";
+  const container = document.createElement("main");
+  pane.replaceChildren(container);
+  history.replaceState(null, "", "/pull/" + body.number);
+  let reads = 0;
+  window.fetch = async (route) => {
+    const url = new URL(route, location.href);
+    if (url.pathname === "/api/plugin/github/pull") {
+      reads++;
+      return Response.json(body);
+    }
+    return new Response(null, { status: 404 });
+  };
+  const handle = mountPullPage(container, {
+    number: body.number, tab: "",
+    reader: { initial: { etag: null, body: structuredClone(body) }, fetchAfterMs: 60000 },
+  }, {
+    ...mb,
+    ensureAsset: async () => {},
+    ensureKindAssets: async () => {},
+    sourceKind: () => "filesystem",
+    repository: null,
+    whenIdle: () => () => {},
+    navigation: { href: () => "/view/" },
+  });
+  const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const until = async (test) => {
+    const deadline = performance.now() + 5000;
+    while (!test() && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+    if (!test()) throw new Error("live-change paint did not arrive");
+  };
+  await handle.ready;
+  await document.fonts.ready;
+  handle.activate();
+  await frames();
+  const flashes = () => [...container.querySelectorAll(".tree-item-flash-in")];
+  const end = async () => {
+    await Promise.allSettled(flashes().flatMap((node) => node.getAnimations()).map((animation) => animation.finished));
+    await frames();
+  };
+  const refresh = async () => {
+    const before = reads;
+    window.dispatchEvent(new Event("online"));
+    await until(() => reads > before);
+    await frames();
+  };
+  const initialQuiet = flashes().length === 0;
+  await refresh();
+  const identicalQuiet = flashes().length === 0;
+  const kept = container.querySelector(".github-pull-branches");
+  const button = kept.querySelector("button");
+  button?.focus({ preventScroll: true });
+  const beforeBox = kept.getBoundingClientRect();
+  const beforeScroll = pane.scrollTop;
+  body = structuredClone(body);
+  body.record_revision = "d".repeat(64);
+  body.record.pull.title += " updated";
+  await refresh();
+  const title = container.querySelector(".github-pull-title");
+  const affectedOnly = flashes().length === 1 && flashes()[0] === title;
+  const retained = kept === container.querySelector(".github-pull-branches") && (!button || document.activeElement === button);
+  const afterBox = kept.getBoundingClientRect();
+  const stable = beforeBox.top === afterBox.top && beforeBox.height === afterBox.height && pane.scrollTop === beforeScroll;
+  const animation = title.getAnimations().find((item) => item.animationName === "tree-row-flash-in");
+  const ownedAnimation = animation !== undefined;
+  if (animation) {
+    animation.pause();
+    await animation.ready;
+    animation.currentTime = 0;
+  }
+  const atStart = animation?.currentTime === 0;
+  const actual = getComputedStyle(title).backgroundColor;
+  const probe = document.createElement("span");
+  probe.style.backgroundColor = "var(--row-flash-bg)";
+  container.append(probe);
+  const wanted = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  // Interpolation may serialize OKLCH as OKLab. Compare physical sRGB pixels, allowing
+  // one 8-bit rounding unit, while retaining the CSS strings for a failing CI log.
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  const pixel = (color) => {
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data];
+  };
+  const actualPixel = pixel(actual);
+  const wantedPixel = pixel(wanted);
+  const yellow = {
+    actual, wanted, actualPixel, wantedPixel,
+    matches: ownedAnimation && atStart && actualPixel[3] === 255 && wantedPixel[3] === 255 &&
+      wantedPixel[0] > wantedPixel[2] && wantedPixel[1] > wantedPixel[2] &&
+      actualPixel.every((channel, at) => Math.abs(channel - wantedPixel[at]) <= 1),
+  };
+  animation?.play();
+  await end();
+  const cleaned = flashes().length === 0;
+  await refresh();
+  const repeatedQuiet = flashes().length === 0;
+  body.record_revision = "e".repeat(64);
+  body.record.pull.title += " again";
+  await refresh();
+  const laterEdit = flashes().length === 1;
+  handle.dispose();
+  const disposed = flashes().length === 0;
+  const file = document.createElement("div");
+  file.className = "tree-item";
+  container.append(file);
+  mb.highlightChange(file);
+  await frames();
+  const fileMotion = getComputedStyle(file).animationName;
+  mb.clearChangeHighlight(file);
+  const hiddenParent = document.createElement("div");
+  hiddenParent.style.display = "none";
+  const hiddenFile = document.createElement("div");
+  hiddenFile.className = "tree-item";
+  hiddenParent.append(hiddenFile);
+  container.append(hiddenParent);
+  mb.highlightChange(hiddenFile);
+  const hiddenConsumed = !hiddenFile.classList.contains("tree-item-flash-in");
+  hiddenParent.style.display = "";
+  await frames();
+  const revealedQuiet = !hiddenFile.classList.contains("tree-item-flash-in") && hiddenFile.getAnimations().length === 0;
+  hiddenParent.style.display = "none";
+  await frames();
+  hiddenParent.style.display = "";
+  await frames();
+  const rerevealedQuiet = !hiddenFile.classList.contains("tree-item-flash-in") && hiddenFile.getAnimations().length === 0;
+  mb.highlightChange(hiddenFile);
+  const revealedNewChange = hiddenFile.getAnimations().some((item) => item.animationName === "tree-row-flash-in");
+  mb.clearChangeHighlight(hiddenFile);
+  hiddenParent.remove();
+  window.fetch = realFetch;
+  return { initialQuiet, identicalQuiet, affectedOnly, retained, stable, ownedAnimation, atStart, yellow, cleaned, repeatedQuiet, laterEdit, disposed, fileMotion, hiddenConsumed, revealedQuiet, rerevealedQuiet, revealedNewChange };
+}`;
+
 const PARTS = [
   "launch",
   ...Object.keys(HEADER_PARTS),
@@ -1950,6 +2104,7 @@ const PARTS = [
   "cold-landing",
   "corner",
   "readiness",
+  "live-changes",
 ];
 const PART = (() => {
   const at = process.argv.indexOf("--part");
@@ -2012,6 +2167,42 @@ async function main() {
       const summaryWaits = [];
       const revisits = [];
       const briefs = [];
+      if (runs("live-changes")) {
+        const live = await browser.evaluate(`(${LIVE_CHANGES})()`);
+        lap(`live-change paint ${JSON.stringify(live.yellow)}`);
+        for (const [name, passed] of Object.entries(live)) {
+          check(
+            `live changes: ${name}`,
+            name === "fileMotion"
+              ? passed === "tree-row-flash-in"
+              : name === "yellow"
+                ? passed.matches === true
+                : passed === true,
+            JSON.stringify(live),
+          );
+        }
+        await browser.send("Emulation.setEmulatedMedia", {
+          features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+        });
+        const reduced = await browser.evaluate(`(async () => {
+          const node = document.createElement("div");
+          document.body.append(node);
+          window.metabrowser.highlightChange(node);
+          const duration = getComputedStyle(node).animationDuration;
+          await Promise.allSettled(node.getAnimations().map((animation) => animation.finished));
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          const cleared = !node.classList.contains("tree-item-flash-in");
+          node.remove();
+          return { duration, cleared };
+        })()`);
+        check(
+          "live changes: reduced motion keeps the shared near-instant duration",
+          reduced.duration === "0.001s" && reduced.cleared,
+          JSON.stringify(reduced),
+        );
+        await browser.send("Emulation.setEmulatedMedia", { features: [] });
+        lap("live changes and reduced motion");
+      }
       const widths = PART === "all" ? WIDTHS : (HEADER_PARTS[PART] ?? []);
       for (const width of widths) {
         const seen = {};

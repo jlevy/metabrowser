@@ -687,7 +687,7 @@ const rollupError = (status) =>
     const shown = view.read();
     noSkeleton(shown, "a capped index");
     assert(
-      shown.distribution.includes("Only the first 3 files were scanned"),
+      shown.distribution.includes("Index coverage is incomplete (configured file limit: 3 files)"),
       `capped: ${shown.distribution}`,
     );
     transcript["a capped index says its summary is partial"] = shown;
@@ -1111,11 +1111,24 @@ const rollupError = (status) =>
     view.answers.next = MANY_TYPES_ROLLUP;
     await view.inventoryChanged();
     const repainted = view.hover();
-    assert(same(repainted, nothing), `a repaint kept the hover: ${JSON.stringify(repainted)}`);
-    // The browser enters the rebuilt entry under a pointer that has not moved.
-    markdown().listeners.mouseenter();
-    const reentered = view.hover();
-    assert(same(reentered, filesOnly), "entering the rebuilt entry drew nothing");
+    assert(
+      markdown() === entryBeforeScan && same(repainted, filesOnly),
+      `a completed refresh displaced the stationary legend hover: ${JSON.stringify(repainted)}`,
+    );
+
+    // Double every count and size without changing a family's share. The legend stays
+    // put while the bars replace their model and refresh the tooltip from its new values.
+    const amounts = new Set(["files", "bytes", "indexed_files", "total", "value", "other"]);
+    view.answers.next = JSON.parse(JSON.stringify(MANY_TYPES_ROLLUP), (key, value) =>
+      amounts.has(key) && typeof value === "number" ? 2 * value : value,
+    );
+    await view.inventoryChanged();
+    const recounted = view.hover();
+    assert(
+      markdown() === entryBeforeScan &&
+        same(recounted, { ...filesOnly, tooltip: "300 files · 600 B" }),
+      `new family counts failed to reach the stationary tooltip: ${JSON.stringify(recounted)}`,
+    );
 
     view.panel.dispose();
     const disposed = view.hover();
@@ -1134,7 +1147,6 @@ const rollupError = (status) =>
       "the folder's sums redrew the bars under the pointer": redrawn,
       "a rescan kept the legend under the pointer": rescanning,
       "the rollup refreshed under the pointer": repainted,
-      "the browser entered the rebuilt entry": reentered,
       "the section disposed under the pointer": disposed,
     };
   }
@@ -1212,11 +1224,14 @@ const rollupError = (status) =>
     const notes = { "3 files": note(3), "1 file": note(1), "no limit named": note(undefined) };
     assert(
       notes["3 files"] ===
-        "File list incomplete. Metabrowser stopped after 3 files, so some files and folders are not shown.",
+        "File list incomplete. Indexing reached a resource limit, so some files and folders are not shown. The configured file limit is 3 files.",
       `the capped note: ${notes["3 files"]}`,
     );
-    assert(notes["1 file"].includes("stopped after 1 file,"), `one file: ${notes["1 file"]}`);
-    assert(notes["no limit named"].includes("its file limit"), notes["no limit named"]);
+    assert(
+      notes["1 file"].includes("configured file limit is 1 file."),
+      `one file: ${notes["1 file"]}`,
+    );
+    assert(notes["no limit named"].includes("reached a resource limit"), notes["no limit named"]);
     transcript["the file list's note on a capped index"] = notes;
   }
 

@@ -69,6 +69,7 @@ export const FILE_ROWS_OVERSCAN = 40;
  *   chevron: () => Node | null,
  *   changeLineNodes: MetabrowserPublicSdk["changeLineNodes"],
  *   href: (path: string) => string | null,
+ *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request: import("./pull-files-tree.js").FileTreeDependencies["request"],
  *   formatTime: (iso: string) => string,
  *   decorateExternalLink: MetabrowserPublicSdk["decorateExternalLink"],
@@ -501,6 +502,7 @@ export function mountFileTree(host) {
   const controller = createFileTreeController(
     {
       request: host.request,
+      requests: host.requests,
       schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),

@@ -1,4 +1,4 @@
-Licenses of the production dependencies of mermaid 12.3.0, whose build bundles their code; type-only packages among them ship no code.
+Licenses of the production dependencies of mermaid 12.3.0, whose vendored graph embeds or imports their code; type-only packages among them ship no code.
 
 ------------------------------------------------------------------------
 
@@ -3249,7 +3249,7 @@ THIS SOFTWARE.
 
 ------------------------------------------------------------------------
 
-dompurify@3.4.17 (license: (MPL-2.0 OR Apache-2.0))
+dompurify@3.5.0 (license: (MPL-2.0 OR Apache-2.0))
 
 Apache License
                            Version 2.0, January 2004

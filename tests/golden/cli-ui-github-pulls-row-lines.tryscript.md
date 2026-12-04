@@ -1721,6 +1721,22 @@ $ node tests/dom/github-pulls-row-lines-session.js window
 ? 0
 ```
 
+A summary transport that never answers stops its placeholders at the metadata deadline.
+The existing retry delay still applies.
+
+```console
+$ node tests/dom/github-pulls-row-lines-session.js timeouts
+{
+  "timeouts": {
+    "deadlineMs": 10000,
+    "timedOutPlaceholdersCleared": 4,
+    "retryWaits": true
+  },
+  "invariants": true
+}
+? 0
+```
+
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
 -->

@@ -11,7 +11,7 @@ rests on it, and the rest starts loading what the link opens.
 `static/link-preview-providers.js` answers both for each kind of page: a pull request, a
 stack, a commit, a file or a folder, and the list of pull requests.
 The
-[link preview tooltips plan](../../docs/project/specs/active/plan-2026-11-26-link-preview-tooltips.md)
+[link preview tooltips plan](../../docs/project/specs/done/plan-2026-11-26-link-preview-tooltips.md)
 is the design, and its “Data and Prefetch” table is the reads each kind makes.
 
 This session runs the exact module whole, with the exact modules it reads: the Commits
@@ -40,11 +40,12 @@ A read with no recorded answer fails the session.
   the repository lacks, until the panel lets go of what it knew.
   A folder’s come from what the page holds when it is asked, with no read and nothing
   kept, and `listed` says whether the page’s whole Quick File catalog lists a file.
+  A file’s size and age come from a metadata-only read, independently of the catalog.
 - No summary says what its data does not give: a pull request the catalog does not hold,
-  a stack the snapshot does not, a folder the tree has not totaled, a file, and the list
-  have none. No file is called missing, whether its catalog lists it or not: a served
-  folder’s leaves out its hidden, gitignored, and symlinked files, and a pin’s lists no
-  folder, so a folder linked with no closing slash is one it lacks.
+  a stack the snapshot does not, a folder the tree has not totaled, and the list have
+  none. No file is called missing, whether its catalog lists it or not: a served folder’s
+  leaves out its hidden, gitignored, and symlinked files, and a pin’s lists no folder,
+  so a folder linked with no closing slash is one it lacks.
 - Each of `prefetches` is what one rest started: the reads it made, the plugin assets it
   loaded, and the pages whose View on GitHub answer it asked for.
   A pull request’s record is read with `warm=1`, once a page; a commit is prepared as a
@@ -322,7 +323,8 @@ $ node tests/dom/link-preview-providers-session.js
       "known": null,
       "summary": {
         "title": "docs: write the guide",
-        "detail": "Ada Author · 6d ago"
+        "detail": "Ada Author",
+        "timestamp": 1795176000
       },
       "asked": [
         "GET /api/git/commit/5ed518dc01e604da80e752ddd5ee4de4b6e14bd1"
@@ -335,11 +337,13 @@ $ node tests/dom/link-preview-providers-session.js
       },
       "known": {
         "title": "docs: write the guide",
-        "detail": "Ada Author · 6d ago"
+        "detail": "Ada Author",
+        "timestamp": 1795176000
       },
       "summary": {
         "title": "docs: write the guide",
-        "detail": "Ada Author · 6d ago"
+        "detail": "Ada Author",
+        "timestamp": 1795176000
       },
       "asked": []
     },
@@ -401,8 +405,14 @@ $ node tests/dom/link-preview-providers-session.js
         }
       },
       "known": null,
-      "summary": null,
-      "asked": [],
+      "summary": {
+        "title": "Getting Started",
+        "bytes": 48,
+        "timestamp": 1795608000
+      },
+      "asked": [
+        "GET /api/file?path=docs%2Fguide.md&metadata=1"
+      ],
       "listed": true
     },
     "the same file, opened in the served working tree": {
@@ -415,8 +425,14 @@ $ node tests/dom/link-preview-providers-session.js
         }
       },
       "known": null,
-      "summary": null,
-      "asked": [],
+      "summary": {
+        "title": "Getting Started",
+        "bytes": 48,
+        "timestamp": 1795608000
+      },
+      "asked": [
+        "GET /api/file?path=docs%2Fguide.md&metadata=1"
+      ],
       "listed": true
     },
     "a served file the catalog leaves out, .github/CONTRIBUTING.md": {
@@ -429,8 +445,13 @@ $ node tests/dom/link-preview-providers-session.js
         }
       },
       "known": null,
-      "summary": null,
-      "asked": [],
+      "summary": {
+        "bytes": 96,
+        "timestamp": 1795608000
+      },
+      "asked": [
+        "GET /api/file?path=.github%2FCONTRIBUTING.md&metadata=1"
+      ],
       "listed": false
     },
     "a served file the catalog leaves out, build/report.md": {
@@ -443,8 +464,13 @@ $ node tests/dom/link-preview-providers-session.js
         }
       },
       "known": null,
-      "summary": null,
-      "asked": [],
+      "summary": {
+        "bytes": 128,
+        "timestamp": 1795608000
+      },
+      "asked": [
+        "GET /api/file?path=build%2Freport.md&metadata=1"
+      ],
       "listed": false
     },
     "a served file the catalog leaves out, alias.md": {
@@ -457,8 +483,13 @@ $ node tests/dom/link-preview-providers-session.js
         }
       },
       "known": null,
-      "summary": null,
-      "asked": [],
+      "summary": {
+        "bytes": 48,
+        "timestamp": 1795608000
+      },
+      "asked": [
+        "GET /api/file?path=alias.md&metadata=1"
+      ],
       "listed": false
     },
     "a file the served folder lacks": {
@@ -472,7 +503,9 @@ $ node tests/dom/link-preview-providers-session.js
       },
       "known": null,
       "summary": null,
-      "asked": [],
+      "asked": [
+        "GET /api/file?path=docs%2Fold-guide.md&metadata=1"
+      ],
       "listed": false
     },
     "a name with a percent sign": {
@@ -485,8 +518,13 @@ $ node tests/dom/link-preview-providers-session.js
         }
       },
       "known": null,
-      "summary": null,
-      "asked": [],
+      "summary": {
+        "bytes": 64,
+        "timestamp": 1795608000
+      },
+      "asked": [
+        "GET /api/file?path=notes%2F100%2525.md&metadata=1"
+      ],
       "listed": true
     },
     "a folder the tree has totaled": {
@@ -499,10 +537,12 @@ $ node tests/dom/link-preview-providers-session.js
         }
       },
       "known": {
-        "detail": "1 file · 48 B"
+        "detail": "1 file",
+        "bytes": 48
       },
       "summary": {
-        "detail": "1 file · 48 B"
+        "detail": "1 file",
+        "bytes": 48
       },
       "asked": []
     },
@@ -516,10 +556,12 @@ $ node tests/dom/link-preview-providers-session.js
         }
       },
       "known": {
-        "detail": "3 files · 112 B"
+        "detail": "3 files",
+        "bytes": 112
       },
       "summary": {
-        "detail": "3 files · 112 B"
+        "detail": "3 files",
+        "bytes": 112
       },
       "asked": []
     },
@@ -546,8 +588,13 @@ $ node tests/dom/link-preview-providers-session.js
         }
       },
       "known": null,
-      "summary": null,
-      "asked": [],
+      "summary": {
+        "title": "Getting Started",
+        "bytes": 48
+      },
+      "asked": [
+        "GET /api/file?path=g1-ZG9jcw%2Fg1-Z3VpZGUubWQ&metadata=1"
+      ],
       "listed": true
     },
     "a pinned revision's folder, linked with no closing slash": {
@@ -561,7 +608,9 @@ $ node tests/dom/link-preview-providers-session.js
       },
       "known": null,
       "summary": null,
-      "asked": [],
+      "asked": [
+        "GET /api/file?path=g1-ZG9jcw&metadata=1"
+      ],
       "listed": false
     },
     "a file the pinned revision lacks": {
@@ -575,7 +624,9 @@ $ node tests/dom/link-preview-providers-session.js
       },
       "known": null,
       "summary": null,
-      "asked": [],
+      "asked": [
+        "GET /api/file?path=g1-ZG9jcw%2Fg1-b2xkLWd1aWRlLm1k&metadata=1"
+      ],
       "listed": false
     },
     "the pull request list": {
@@ -742,7 +793,8 @@ $ node tests/dom/link-preview-providers-session.js
     },
     "summary": {
       "title": "Start the demo",
-      "detail": "Ada Author · 6d ago"
+      "detail": "Ada Author",
+      "timestamp": 1795176000
     },
     "asked": [
       "GET /api/git/commit/837bda622f37d716397d71eac1ca8abb7263e01f",
@@ -769,6 +821,16 @@ $ node tests/dom/link-preview-providers-session.js
     "GET /api/git/commit/5ed518dc01e604da80e752ddd5ee4de4b6e14bd1",
     "GET /api/git/commit/0123456789abcdef0123456789abcdef01234567",
     "GET /api/git/commit/0123456789abcdef0123456789abcdef01234567",
+    "GET /api/file?path=docs%2Fguide.md&metadata=1",
+    "GET /api/file?path=docs%2Fguide.md&metadata=1",
+    "GET /api/file?path=.github%2FCONTRIBUTING.md&metadata=1",
+    "GET /api/file?path=build%2Freport.md&metadata=1",
+    "GET /api/file?path=alias.md&metadata=1",
+    "GET /api/file?path=docs%2Fold-guide.md&metadata=1",
+    "GET /api/file?path=notes%2F100%2525.md&metadata=1",
+    "GET /api/file?path=g1-ZG9jcw%2Fg1-Z3VpZGUubWQ&metadata=1",
+    "GET /api/file?path=g1-ZG9jcw&metadata=1",
+    "GET /api/file?path=g1-ZG9jcw%2Fg1-b2xkLWd1aWRlLm1k&metadata=1",
     "GET /api/plugin/github/pull?number=12&warm=1",
     "GET /api/git/commit/5ed518dc01e604da80e752ddd5ee4de4b6e14bd1",
     "GET /api/plugin/diff/comparison?revision=5ed518dc01e604da80e752ddd5ee4de4b6e14bd1",

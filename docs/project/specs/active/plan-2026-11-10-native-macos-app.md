@@ -315,8 +315,8 @@ The steps run in this order, which the beads record as dependencies:
 5. **Engine gate** (`mb-gvtw`): the WebKit measurement gate the packaging brief sets
    before the Swift shell grows further.
    The large-content cases measured in Chrome (see
-   [rendering large content](../../../large-content-rendering.md)) are run in the app’s
-   `WKWebView` and recorded beside the Chrome numbers with their method, and
+   [rendering large content](../../../arch-large-content-rendering.md)) are run in the
+   app’s `WKWebView` and recorded beside the Chrome numbers with their method, and
    `window.print()` and drag and drop are checked by hand.
    A failure goes back to the brief’s fallback, Electron, before steps 6 and 7.
 
@@ -326,13 +326,13 @@ The steps run in this order, which the beads record as dependencies:
    measured cause and a core fix (`mb-551q`, merged in jlevy/metabrowser#367). After it,
    the gate’s Load more row still measured 2.25 to 2.46 times Chrome (the
    jlevy/metabrowser#367 record), and the first-click probe 2.45 to 2.51 times
-   ([rendering large content](../../../large-content-rendering.md)), because the column
-   is laid out again when the gutter gains a digit (`mb-dl7d`). The gate reruns under
-   normal conditions (`mb-76nv`). The binary view’s forced layout is tracked separately
-   (`mb-pzy2`). The gate’s checks also found that the page’s Print button and a dropped
-   file did nothing; jlevy/metabrowser#359 fixed both (`mb-j3eu`, `mb-3h2m`). Steps 6
-   and 7 went ahead meanwhile; whether the failures that remain after the rerun call for
-   the fallback is the owner’s decision.
+   ([rendering large content](../../../arch-large-content-rendering.md)), because the
+   column is laid out again when the gutter gains a digit (`mb-dl7d`). The gate reruns
+   under normal conditions (`mb-76nv`). The binary view’s forced layout is tracked
+   separately (`mb-pzy2`). The gate’s checks also found that the page’s Print button and
+   a dropped file did nothing; jlevy/metabrowser#359 fixed both (`mb-j3eu`, `mb-3h2m`).
+   Steps 6 and 7 went ahead meanwhile; whether the failures that remain after the rerun
+   call for the fallback is the owner’s decision.
 
 6. **Setup:** the first run without `metab` (`mb-su30`), the version policy (`mb-895s`),
    and the disk-image notice (`mb-3n79`), as Phase 5 describes, and both flows in the
@@ -585,9 +585,9 @@ left of that bead is the route below and which roots skip Phase 3’s confirmati
   shell-only exemption.
   The app’s native switching (a window that shows any open folder, the title as a
   chooser, and a switcher panel) is
-  [its own plan](plan-2026-11-18-macos-folder-switching.md), which needs neither the
-  route nor the registry, and takes a shell-only exemption, `app.folder-chooser`, until
-  the registry exists.
+  [its own plan](../done/plan-2026-11-18-macos-folder-switching.md), which needs neither
+  the route nor the registry, and takes a shell-only exemption, `app.folder-chooser`,
+  until the registry exists.
 - [ ] An optional MCP stdio adapter over registered routes (`mb-5lgp`).
 
 ### Phase 5: Setup, Runtime, and Updates

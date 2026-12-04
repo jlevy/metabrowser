@@ -379,23 +379,30 @@ Which modes exist, what each shows, and why is [Open Modes](arch-open-modes.md).
   `working_tree` is null for a mirror and otherwise says whether the working tree is
   served, which branch `HEAD` is on and which commit it is at, and the folder’s `name`
   and `location`, as the page names the folder, and a row’s `checked_out` marks that
-  branch. `HEAD` is read from the checkout’s own files as each listing is made
-  (`checked_out_head`), not from the repository identity `repo_info` keeps for a few
-  seconds, and a kept identity those files contradict is dropped, so a listing asked for
-  the moment a page hears `HEAD` moved names the branch just checked out.
-  `kind=working_tree` answers `working_tree` alone and runs no Git: it is what the
-  chooser’s Working tree tab shows and what a page asks each time its watch on
-  `HEAD_WATCH_PATH` says `HEAD` moved
+  branch. `repo_info_for_refs` uses Git’s repository identity for the ref version the
+  listing captures, including `HEAD` as Git resolves it.
+  The chooser’s lightweight Working Tree tab uses `kind=working_tree`, which reads
+  `HEAD` directly without running Git.
+  The page makes that same read when `HEAD_WATCH_PATH` says `HEAD` moved
   ([File Watches](arch-live-delivery.md#file-watches)). The listing groups primary and
   known default branches first and sorts each group by committer date, newest first,
   then by name. Tags use the same date and name ordering.
-  The memo keys the answer on the checkout’s ref state and the branch `HEAD` is on, as a
-  mirror’s is on its store’s. Each row has its commit and `committed_at`, the committer
-  date a row’s age is read from: a tag’s is its commit’s, by `for-each-ref`’s
-  `*committerdate`, in the same one process.
+  Each row has its commit and `committed_at`. For a tag, `for-each-ref` reads the
+  committer date of the commit it names.
   The page shortens the commit as every line names one (`shortCommit` in
   `static/formatters.js`), and keeps the folder’s `name` whole at the end of its
   `location`.
+- **Consistent ref reads.** `observed_answer` in `git/route_memo.py` admits a listing to
+  the memo only after the read validates the same observation on both sides.
+  Checkout and mirror listings use that boundary to keep the rows, checked-out commit,
+  recorded default branch and fetch state together.
+  The Git ref fingerprints and the store record stamp identify changes independently of
+  the displayed fetch time.
+  A repository whose refs cannot be fingerprinted can still answer without a memo entry.
+  If the read crosses a change after the bounded retry, the route returns
+  `source_refs_moved` with a retry hint.
+  The chooser keeps its previous rows and age and issues another GET under the current
+  request owner.
 - **Showing one.** `POST /api/source/pin` resolves a selection in the checkout’s refs
   with the mirror’s resolver, a branch, then a tag, then a remote-tracking branch, then
   a commit ID, never revision syntax, and `replace_owned_subject` attaches a
@@ -499,7 +506,17 @@ Which modes exist, what each shows, and why is [Open Modes](arch-open-modes.md).
   the checkout’s objects, and such a pin is fetched and followed as a mirror’s is
   ([Origin Branches in a Repository Folder](arch-open-modes.md#origin-branches-in-a-repository-folder)).
   `CheckoutRevisions.serves` answers for a revision of either, so the page of one is
-  still the folder’s.
+  still the folder’s. The refs envelope’s `origin` also describes a mirror’s store.
+  Its refresh state is part of the refs memo key, so a chooser observes a fetch starting
+  and finishing even when no ref moves.
+  The listing uses the same observation for the recorded default branch and last
+  successful fetch. A read that crosses a change follows the retry contract above.
+  Entering either origin-backed list requests a background fetch with
+  `POST /api/source/refresh` and `{"for": "refs"}`; the controller shares a pending
+  request and explicitly joins running work on a later visit, promoting quiet work.
+  Its later polls read only.
+  Local checkout lists do not fetch.
+  See [The Ref Selector](../../design-system.md#the-ref-selector).
 - **Revision reads.** The checkout serves a pinned commit of its own directly from its
   own Git objects.
 - **Following a branch.** A revision served under one of the checkout’s own branches,

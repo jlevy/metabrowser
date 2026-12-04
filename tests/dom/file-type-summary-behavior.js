@@ -243,10 +243,11 @@ function familyRow() {
   };
   const fileTypeIcon = (name) =>
     name === "file" || name === "x.bin"
-      ? { className: "", svg: '<svg data-file-icon="generic"></svg>' }
+      ? { className: "", svg: '<svg data-file-icon="generic"></svg>', style: "" }
       : {
           className: name === "x.md" ? "ft-md" : "ft-code",
           svg: `<svg data-file-icon="${name}"></svg>`,
+          style: `--fixture-file-identity:${name}`,
         };
   const first = {
     state: "populated",
@@ -653,17 +654,32 @@ function familyRow() {
 
   hoverCalls.length = 0;
   view.updateDistributionView(hoverHandle, { ...hoverModel, showIgnored: false });
-  hoverHandle.legendView.list.children[0].listeners.mouseenter();
-  view.updateDistributionView(hoverHandle, { ...hoverModel, showIgnored: false });
+  const stationaryEntry = hoverHandle.legendView.list.children[0];
+  stationaryEntry.listeners.mouseenter();
+  const refreshed = {
+    ...hoverModel,
+    showIgnored: false,
+    legend: hoverModel.legend.map((e) => ({ ...e })),
+  };
+  view.updateDistributionView(hoverHandle, refreshed);
   check(
-    "without ignored files the entry names its Files segment, and a rebuild lets go of it",
+    "an equivalent rollup keeps the same entry and Files hover under a stationary pointer",
+    hoverHandle.legendView.list.children[0] === stationaryEntry &&
+      legendHover.current()?.anchor === stationaryEntry &&
+      JSON.stringify(hoverCalls) === JSON.stringify(["family files family:python"]),
+    JSON.stringify(hoverCalls),
+  );
+  const changed = { ...refreshed, legend: refreshed.legend.slice(1) };
+  view.updateDistributionView(hoverHandle, changed);
+  check(
+    "removing the hovered family releases its marks and tooltip",
     JSON.stringify(hoverCalls) === JSON.stringify(["family files family:python", "none"]) &&
       marked().length === 0,
     JSON.stringify(hoverCalls),
   );
   // A hover held from a segment outlives the legend, so the rebuilt entry is marked.
   legendHover.enter(fromSegment);
-  view.updateDistributionView(hoverHandle, { ...hoverModel, showIgnored: false });
+  view.updateDistributionView(hoverHandle, refreshed);
   const rebuiltUnderSegment = marked();
   legendHover.leave(fromSegment);
   check(
@@ -771,7 +787,7 @@ function familyRow() {
   check(
     "the family carries the icon and its extensions carry none",
     family.icon.hidden === false &&
-      family.icon.className.includes("file-identity-icon-family") &&
+      family.icon.attributes.style === fileTypeIcon("x.js").style &&
       jsChild.icon.hidden === true &&
       jsChild.icon.innerHTML === "",
   );

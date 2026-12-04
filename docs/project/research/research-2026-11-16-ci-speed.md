@@ -57,7 +57,8 @@ pytest configuration, `tests/conftest.py`, the tryscript goldens, and the rules 
 `macos-app.yml` is measured only for its wall clock.
 
 Excluded: `publish.yml`, the outer test tiers that no CI job runs
-([Test Tiers](../../e2e-testing.md#test-tiers)), and the speed of the product itself.
+([Test Tiers](../../dev-e2e-testing.md#test-tiers)), and the speed of the product
+itself.
 
 This brief changes no workflow, Makefile target, dependency, or repository setting.
 
@@ -162,7 +163,7 @@ minutes, and the goldens take 3.3 to 4.3 minutes.
 `test (3.13)` of run 43990430371 collected 6,507 passing tests in 387 modules and ran
 them in 886 seconds, then ran 453 tryscript commands in 80 goldens in 204 seconds.
 Per-module time is read from the log by `make test-report`
-([Measuring the Suite](../../e2e-testing.md#measuring-the-suite)).
+([Measuring the Suite](../../dev-e2e-testing.md#measuring-the-suite)).
 
 The time is concentrated: the five slowest modules take 36 percent of pytest, the
 slowest 20 take 65 percent, and the slowest 50 take 80 percent.
@@ -627,7 +628,7 @@ argument for each check’s coverage, and the order.
 - [pytest-xdist on PyPI](https://pypi.org/project/pytest-xdist/) and
   [execnet on PyPI](https://pypi.org/project/execnet/): release dates, requirements, and
   licenses
-- [End-to-End Testing](../../e2e-testing.md): the test tiers, skips, and
+- [End-to-End Testing](../../dev-e2e-testing.md): the test tiers, skips, and
   `make test-report`
 - [Supply-Chain Security](../../../SUPPLY-CHAIN-SECURITY.md): the rules for a new
   dependency or action

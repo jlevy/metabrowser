@@ -21,7 +21,7 @@ const FILE_PREFETCH_HOVER_DELAY_MS = 250;
 const FILE_PREFETCH_MAX_BYTES = 512 * 1024;
 const FILE_PREFETCH_MAX_CONCURRENT = 1;
 // Chunking comes from settings.py so the two planes cannot drift; see
-// docs/large-content-rendering.md for the measurements behind the sizes.
+// docs/arch-large-content-rendering.md for the measurements behind the sizes.
 const TEXT_PREVIEW_CHUNK_BYTES =
   window.METABROWSER_SETTINGS?.TEXT_PREVIEW_CHUNK_BYTES || 2 * 1024 * 1024;
 const TEXT_PREVIEW_MAX_CHUNK_BYTES =
@@ -2090,7 +2090,7 @@ function reconcileTreeContainer(container, nextNodes, work) {
     if (!reconciledRow) {
       continue;
     }
-    reconciledRow.classList.remove("tree-item-flash-in");
+    window.metabrowser.clearChangeHighlight(reconciledRow);
     reconciledRow.dataset.treeLevel = String(treeLevelForContainer(container));
     reconciledRow.dataset.treePosition = String(nextIndex + 1);
     reconciledRow.dataset.treeSetSize = String(nextNodes.length);
@@ -2162,14 +2162,11 @@ function reconcileMountedTree(nextTree, chromeHtml) {
 }
 
 function treeTruncationNoteHtml(maxFiles) {
-  var reason = maxFiles
-    ? `Metabrowser stopped after ${formatCount(maxFiles)}`
-    : "Metabrowser reached its file limit";
   return (
     '<div class="notice tree-truncation-note" data-severity="warning" role="status">' +
     "<strong>File list incomplete.</strong> " +
-    reason +
-    ", so some files and folders are not shown." +
+    "Indexing reached a resource limit, so some files and folders are not shown." +
+    (maxFiles ? ` The configured file limit is ${formatCount(maxFiles)}.` : "") +
     "</div>"
   );
 }
@@ -4308,6 +4305,7 @@ var recentEverLoaded = false;
 // envelope so it never scans known entries while the index is active.
 var indexProgressTimer = null;
 var indexProgressInFlight = false;
+var indexScanActive = false;
 var indexProgressLastRendered = null;
 var indexProgressCompletionRefreshInFlight = false;
 var pendingTallyDiagnosticSequence = 0;
@@ -4454,10 +4452,12 @@ async function refreshAfterPendingTallyDiagnostic(serverDiagnostic) {
   ) {
     return;
   }
+  await reconcilePendingTree();
+}
+
+async function reconcilePendingTree() {
   await loadTree({ reconcileMountedRoot: true });
-  // The user can change or clear the filter while the tree request is in
-  // flight. Re-read the current window after the await so recovery never
-  // restores an obsolete recency source over the user's newer selection.
+  // A filter change during the request wins.
   var recency = filterState ? filterState.get().recency : null;
   if (recency && recency !== "all") {
     loadRecent(currentRecentFilterCursor());
@@ -4516,45 +4516,27 @@ function renderIndexProgress(meta) {
   if (!el) {
     return;
   }
-  if (!indexProgressIsActive(meta)) {
-    indexProgressLastRendered = meta || null;
-    // While a grouping's sections are on their way the row says so (renderRegrouping),
-    // and shows the scan again when they come.
-    if (_regroupingBy === null) {
-      el.hidden = true;
-    }
+  var scanning = indexProgressIsActive(meta);
+  var rawFiles = meta?.indexed_files;
+  var files = typeof rawFiles === "number" && rawFiles > 0 ? rawFiles : null;
+  indexProgressLastRendered = scanning
+    ? { status: meta.status, indexed_files: files }
+    : meta || null;
+  if (_regroupingBy !== null) {
     return;
   }
-  // `meta.indexed_files` can be missing (server hasn't reported yet),
-  // a true zero (scan started but nothing finalized), or a positive
-  // count. Only show "~N files scanned" once we have a positive count;
-  // otherwise the spinner plus a generic "Scanning…" label is the
-  // right UX — a literal "~0 files scanned" reads as "scan stuck".
-  var rawFiles = meta.indexed_files;
-  var files = typeof rawFiles === "number" && rawFiles > 0 ? rawFiles : null;
-  if (_regroupingBy !== null) {
-    indexProgressLastRendered = { status: meta.status, indexed_files: files };
+  el.hidden = !scanning;
+  if (!scanning) {
     return;
   }
   var text = el.querySelector(".index-progress-text");
   if (text) {
     text.textContent = files == null ? "Scanning…" : `~${files.toLocaleString()} files scanned`;
   }
-  el.hidden = false;
-  indexProgressLastRendered = {
-    status: meta.status,
-    indexed_files: files,
-  };
 }
 
 function shouldRenderIndexProgress(meta, force) {
-  if (force || !indexProgressLastRendered) {
-    return true;
-  }
-  if (meta.status !== indexProgressLastRendered.status) {
-    return true;
-  }
-  if (!indexProgressIsActive(meta)) {
+  if (force || !indexProgressIsActive(meta) || !indexProgressIsActive(indexProgressLastRendered)) {
     return true;
   }
   return (
@@ -4571,14 +4553,8 @@ function stopIndexProgressPolling() {
   indexProgressTimer = null;
 }
 
-// Finishing a crawl changes no entry, so it produces no file-store op and
-// therefore no inventory-change event. Every rollup watch refreshes on that
-// event alone, so without this announcement the last rollup a folder fetched
-// keeps reporting index_status "scanning" for the rest of the session: the
-// counts were right and the label above them was not, and nothing short of a
-// reload cleared it. Announce the transition on the channel an entry change
-// already uses, with null paths — "anything may have changed" — so each watch
-// re-fetches once and reads the terminal status.
+// Finishing a crawl emits no file-store change. Wake every rollup watch once so it
+// can replace its last scanning status with the terminal result.
 function announceScanCompletion() {
   window.dispatchEvent(
     new CustomEvent("metabrowser:inventory-change", {
@@ -4610,22 +4586,12 @@ async function refreshTreeIfPendingTallies() {
   }
   indexProgressCompletionRefreshInFlight = true;
   try {
-    await loadTree({ reconcileMountedRoot: true });
-    // Match diagnostic recovery: the tree request updates the authoritative
-    // cache but deliberately does not paint over an active recency source.
-    // Re-read after the await so a filter change during the request wins.
-    var recency = filterState ? filterState.get().recency : null;
-    if (recency && recency !== "all") {
-      loadRecent(currentRecentFilterCursor());
-    }
+    await reconcilePendingTree();
     if (currentPath) {
       setSelectedPath(currentPath);
     }
   } catch (e) {
     console.warn("tree refresh after scan completion failed", e);
-    // Best-effort cleanup for stale startup placeholders. The next
-    // manual reload or tree fetch will still render from the final
-    // inventory state.
   } finally {
     indexProgressCompletionRefreshInFlight = false;
   }
@@ -4637,9 +4603,13 @@ async function refreshIndexProgress(force) {
   }
   indexProgressInFlight = true;
   try {
-    var resp = await fetch("/api/index/progress", {
-      cache: "no-store",
-    });
+    var { resp, meta } = await window.MetabrowserRequestErrors.withRequestDeadline(
+      async (signal) => {
+        var resp = await fetch("/api/index/progress", { cache: "no-store", signal });
+        return { resp, meta: resp.ok ? await resp.json() : null };
+      },
+      { timeoutMs: /** @type {number} */ (_METABROWSER_SETTINGS.STATUS_REQUEST_TIMEOUT_MS) },
+    );
     if (resp.status === 304) {
       return;
     }
@@ -4649,39 +4619,31 @@ async function refreshIndexProgress(force) {
       stopIndexProgressPolling();
       return;
     }
-    var meta = await resp.json();
-    // Read before rendering: renderIndexProgress overwrites the record of
-    // what the last poll saw, and the transition out of scanning is only
-    // visible by comparing against it.
-    var wasScanning = indexProgressLastRendered?.status === "scanning";
+    var wasScanning = indexScanActive;
+    indexScanActive = indexProgressIsActive(meta);
     if (shouldRenderIndexProgress(meta, force)) {
       renderIndexProgress(meta);
     }
-    if (!indexProgressIsActive(meta)) {
+    if (!indexScanActive) {
       if (meta?.truncated) {
         ensureTreeTruncationNote(meta.max_files);
       }
-      renderIndexProgress(meta);
-      // Queue overflow deliberately replaces the SSE connection. Its terminal
-      // capability event can therefore be the event that was dropped. The
-      // lightweight progress poll is an independent completion source: let a
-      // successfully completed (including capped) walk finish or repair the
-      // Quick File catalog before the reconnect backoff expires. A failed or
-      // idle provider is also inactive, but must not promote partial membership
-      // to complete coverage. CatalogFeed coalesces this with the normal SSE
-      // notification.
+      // A terminal SSE event can be lost on reconnect. Repair from a completed walk.
       if (meta?.complete === true) {
         quickFileCatalogFeed?.onIndexComplete(meta.truncated === true);
       }
       if (wasScanning) {
         announceScanCompletion();
       }
-      await refreshTreeIfPendingTallies();
+      stopIndexProgressPolling();
+      void refreshTreeIfPendingTallies();
+    }
+  } catch (error) {
+    // A missing sample hides stale progress. The next poll can still confirm completion.
+    renderIndexProgress(null);
+    if (!(error instanceof DOMException && error.name === "TimeoutError")) {
       stopIndexProgressPolling();
     }
-  } catch (_e) {
-    renderIndexProgress(null);
-    stopIndexProgressPolling();
   } finally {
     indexProgressInFlight = false;
   }
@@ -8349,20 +8311,8 @@ function _insertRowSorted(container, entry, options, highlightChange) {
   for (var j = 0; j < nodes.length; j++) {
     var node = nodes[j];
     container.insertBefore(node, anchor);
-    // Only flash the .tree-item itself; the sibling .tree-children
-    // for folders is empty on insert (lazy placeholder) and would
-    // visually double-flash if we styled it too.
     if (highlightChange && node.classList?.contains("tree-item")) {
-      node.classList.add("tree-item-flash-in");
-      node.addEventListener(
-        "animationend",
-        (ev) => {
-          if (ev.animationName === "tree-row-flash-in") {
-            ev.currentTarget.classList.remove("tree-item-flash-in");
-          }
-        },
-        { once: true },
-      );
+      window.metabrowser.highlightChange(node);
     }
   }
   var mounted = /** @type {HTMLElement[]} */ (

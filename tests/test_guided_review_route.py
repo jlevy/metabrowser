@@ -416,6 +416,7 @@ def test_a_guide_in_groups_numbers_its_steps_through_them(stand: _Stand) -> None
 def test_a_guide_without_groups_is_an_outline_of_its_steps(stand: _Stand) -> None:
     _cache(stand, guide_body(stand.origin))
     plain = _ask(stand, step=2)
+    assert "authoring_warnings" not in plain
     assert plain["outline"] == [
         {"kind": "step", "step": 1, "title": "Start with the count"},
         {"kind": "step", "step": 2, "title": "Read the new guide"},

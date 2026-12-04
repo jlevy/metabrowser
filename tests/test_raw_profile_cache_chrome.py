@@ -22,6 +22,7 @@ import os
 import socket
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -43,12 +44,6 @@ pytestmark = pytest.mark.timeout(LIFECYCLE_S + 10)
 _METAB = Path(sys.executable).with_name("metab")
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
-
-
 def test_a_trusted_answer_kept_by_chrome_runs_nothing_after_untrusted(
     tmp_path: Path, chrome_profile: Path
 ) -> None:
@@ -59,16 +54,23 @@ def test_a_trusted_answer_kept_by_chrome_runs_nothing_after_untrusted(
     state.mkdir()
     # The session leads a process group of its own, which Chrome and both servers join, and
     # the whole group is stopped however it ends; the profile is the fixture's to remove.
-    result = run_in_own_group(
-        [require_node(), str(SESSION), str(_METAB), str(root), str(_free_port()), str(state)],
-        timeout_s=SESSION_TIMEOUT_S,
-        env={**os.environ, "CHROME_BIN": chrome, "CHROME_PROFILES": str(chrome_profile)},
-    )
+    # Keep the requested port occupied: the CLI must choose another, and the session
+    # must follow that actual origin for both profiles rather than a stale free-port probe.
+    with socket.socket() as occupied:
+        occupied.bind(("127.0.0.1", 0))
+        occupied.listen()
+        requested_port = occupied.getsockname()[1]
+        result = run_in_own_group(
+            [require_node(), str(SESSION), str(_METAB), str(root), str(requested_port), str(state)],
+            timeout_s=SESSION_TIMEOUT_S,
+            env={**os.environ, "CHROME_BIN": chrome, "CHROME_PROFILES": str(chrome_profile)},
+        )
     assert not result.timed_out, (
         f"the session ran past {SESSION_TIMEOUT_S} s: {result.stderr or result.stdout}"
     )
     assert result.returncode == 0, result.stderr or result.stdout
     record = json.loads(result.stdout.strip().splitlines()[-1])
+    assert urlsplit(record["origin"]).port != requested_port, "the occupied port must be bypassed"
     # The untrusted document keeps the absolute link to the trusted profile's address.
     assert record["linksKept"] is True
     trusted, untrusted = record["trusted"], record["untrusted"]

@@ -105,6 +105,16 @@ def _contained(reading: dict[str, Any], label: str, *, small: bool) -> None:
     assert reading["escapes"] == 0, (label, reading)
     assert reading["iconsDrawn"] == reading["icons"], (label, reading)
     assert reading["iconEscapes"] == 0 and reading["iconElements"] == 0, (label, reading)
+    # Tiny antialiased glyphs may have no stroke opaque enough for a reliable RGB
+    # sample. Wide maps expose full strokes from multiple families in both themes.
+    if not small:
+        assert reading["iconColorsSampled"] > 0 and reading["iconTones"] >= 2, (label, reading)
+        for swatch in reading["iconSwatches"]:
+            assert swatch["svgPixel"] == swatch["bitmapPixel"] == [*swatch["direct"], 255], (
+                label,
+                swatch,
+            )
+    assert reading["wrongIconColors"] == [], (label, reading)
     assert reading["sampled"] >= 20, (label, reading)
     assert reading["wrongFill"] == 0, (label, reading)
     assert reading["distinct"] == reading["styles"] >= 2, (label, reading)

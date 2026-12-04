@@ -184,3 +184,21 @@ def test_the_audit_covers_dev_dependencies_whatever_the_environment_omits(
     result, calls = _run_wrapper(tmp_path, 1, ADVISORY, env=ambient)
     assert result.returncode == 1
     assert calls == [REQUEST]
+
+
+def test_the_runtime_scope_audits_runtime_dependencies_alone(tmp_path: Path) -> None:
+    # vendor/vidtk's lock holds the packages vidtk runs and the development tools that
+    # build and lint it; `make demo-audit` audits the first (SUPPLY-CHAIN-SECURITY.md,
+    # "vidtk Submodule"), and a finding there still fails.
+    result, calls = _run_wrapper(tmp_path, 1, ADVISORY, env={"NPM_AUDIT_SCOPE": "runtime"})
+    assert result.returncode == 1
+    assert "npm audit: advisories found at or above moderate; failing." in result.stderr
+    assert calls == ["audit --omit=dev --audit-level=moderate"]
+
+
+@pytest.mark.parametrize("scope", ["dev", "Runtime", "runtime "])
+def test_a_scope_that_is_not_all_or_runtime_fails(tmp_path: Path, scope: str) -> None:
+    result, calls = _run_wrapper(tmp_path, 0, CLEAN, env={"NPM_AUDIT_SCOPE": scope})
+    assert result.returncode != 0
+    assert "NPM_AUDIT_SCOPE must be all or runtime" in result.stderr
+    assert calls == []

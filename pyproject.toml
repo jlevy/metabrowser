@@ -110,7 +110,7 @@ vcs = "git"
 style = "pep440"
 # A build past the last tag reports the next minor release as a development build
 # (0.12.0 + commits -> 0.13.0.devN), not the next patch, so it meets the macOS app's
-# minimum metab, which is a minor release (docs/publishing.md#choosing-a-version).
+# minimum metab, which is a minor release (docs/dev-publishing.md#choosing-a-version).
 bump = { enable = true, index = 1 }
 # The commit in a development version, as in 0.13.0.dev5+abc1234, is cut to the length
 # every line shows a commit (SHORT_COMMIT_CHARS in src/metabrowser/commit_ids.py), not
@@ -143,6 +143,8 @@ exclude = [
     "/attic/",
     "/dist/",
     "/node_modules/",
+    # vidtk, a submodule for making demo videos (docs/dev-workflow.md, "Demo Videos").
+    "/vendor/",
     # The native macOS app (Swift) builds separately and never ships in the Python package.
     "/apps/",
 ]
@@ -150,6 +152,28 @@ exclude = [
 [tool.hatch.build.targets.wheel]
 # The source location for the package.
 packages = ["src/metabrowser"]
+
+[tool.hatch.build.targets.wheel.force-include]
+# The same Markdown serves the repository and the CLI's installed help topics.
+"docs/reference-plugin-agents.md" = "metabrowser/docs/reference-plugin-agents.md"
+"docs/agent-workflows.md" = "metabrowser/docs/agent-workflows.md"
+"docs/reference-files.md" = "metabrowser/docs/reference-files.md"
+"docs/reference-git-history.md" = "metabrowser/docs/reference-git-history.md"
+"docs/reference-cli.md" = "metabrowser/docs/reference-cli.md"
+"docs/metabrowser-concepts.md" = "metabrowser/docs/metabrowser-concepts.md"
+"docs/metabrowser-system-design.md" = "metabrowser/docs/metabrowser-system-design.md"
+"docs/spec-guided-pull-requests.md" = "metabrowser/docs/spec-guided-pull-requests.md"
+"docs/agent-inspecting-data.md" = "metabrowser/docs/agent-inspecting-data.md"
+"docs/guide-installation.md" = "metabrowser/docs/guide-installation.md"
+"docs/reference-keyboard-shortcuts.md" = "metabrowser/docs/reference-keyboard-shortcuts.md"
+"docs/guide-macos-app.md" = "metabrowser/docs/guide-macos-app.md"
+"docs/guide-ui-walkthrough.md" = "metabrowser/docs/guide-ui-walkthrough.md"
+"docs/plugin-quickstart.md" = "metabrowser/docs/plugin-quickstart.md"
+"docs/plugin-sdk-reference.md" = "metabrowser/docs/plugin-sdk-reference.md"
+"docs/agent-presenting-targets.md" = "metabrowser/docs/agent-presenting-targets.md"
+"docs/agent-pull-request-workflows.md" = "metabrowser/docs/agent-pull-request-workflows.md"
+"docs/reference-plugin-github.md" = "metabrowser/docs/reference-plugin-github.md"
+"docs/guide-working-with-agents.md" = "metabrowser/docs/guide-working-with-agents.md"
 
 
 [tool.ruff]
@@ -246,8 +270,9 @@ ignore-words-list = "browseable,fo,rouge,ue,unparseable"
 # their identifiers are not prose to spell-check. attic/ holds read-only
 # third-party checkouts kept for research (gitignored, never shipped); this
 # guard covers a direct codespell run, since devtools/lint.py already asks
-# git for the doc set and git honors .gitignore.
-skip = "*/static/vendor/*,./attic/*"
+# git for the doc set and git honors .gitignore. vendor/ holds the vidtk
+# submodule, a repository with its own checks.
+skip = "*/static/vendor/*,./attic/*,./vendor/*"
 
 [tool.pytest.ini_options]
 python_files = ["*.py"]

@@ -285,7 +285,9 @@ class _Sandbox:
         self.root = tmp_path
         self.monkeypatch = monkeypatch
         # Values the transcript writes as a label: a cursor is whatever the cache made it.
-        self.labels: dict[str, str] = {}
+        self.labels: dict[str, str] = {
+            str(Path(metabrowser.__file__).resolve().parent / "builtin_plugins"): "<BUILTIN>"
+        }
         # The whole answer of the last command that printed JSON.
         self.answer: object = None
         self.served = tmp_path / "served"

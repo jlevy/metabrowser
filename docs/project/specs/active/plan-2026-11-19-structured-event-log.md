@@ -4,9 +4,10 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Phase 1 in implementation as a stack of pull requests; bead `mb-wr5e`. The
-first pull request (the log, its server-side records, and `/api/event-log`) is written;
-the rest of Phase 1 and Phase 2 are planned here.
+**Status:** The structured event log, request reporting, and timeline foundations landed
+in #618, #629, #633, and #634. Event-loop telemetry, remaining UI behavior, and
+measurements remain active under `mb-i2i1`. Bead `mb-wr5e` tracked the original log,
+server-side records, and `/api/event-log`.
 
 ## Overview
 
@@ -37,6 +38,22 @@ A streaming `git` session (`spawn_git_process`) is not a span of its own in Phas
 request that reads it is.
 It is first an internal debugging log, read through a `metab` route, and then a log
 Metabrowser browses in its own views.
+
+## Operational Status
+
+The [reader message design](../../../design-system-messages.md#kinds-of-message) keeps
+content advisories attached to the document or pull request they describe.
+A failed refresh belongs to the operation that failed.
+The Pulls navigation footer is the first status surface.
+It keeps the last list visible, explains the failure in reader terms, and offers Retry
+when another request is available.
+
+Project the existing typed Pulls refresh outcome into the shared status surface
+(`mb-fos2`). Record the completed operation in the current JSON Lines log with its
+action, scope, and outcome code.
+Keep diagnostic fields bounded and use the log’s existing privacy and retention rules.
+Test a failed refresh with cached results, the reader’s recovery, and the retained
+failure after success.
 
 ## What Was Captured Before
 
@@ -318,7 +335,7 @@ One stack of pull requests.
   comparison listing, and every `git` and `gh` process, with the `gh` timeout’s stall
   point and stderr tail.
 - [x] `GET /api/event-log` with its golden, parity row, and route map row; the location
-  in `docs/realtime-debugging.md`; overhead and sizes measured beside the constants.
+  in `docs/dev-realtime-debugging.md`; overhead and sizes measured beside the constants.
 - [x] The shared cause classifier, the connectivity probe, cause-led messages with the
   recent count, `GET /api/event-log/failures` and the `cause` filter, with stand-in `gh`
   and `git` for each class and a golden of recent failures with their causes.
@@ -386,11 +403,11 @@ holds the routes to the same answer for a folder and a pin.
   itself, and never when the probe goes through a proxy, which a direct connection would
   bypass. A host named in `METABROWSER_NETWORK_PROBE_CONTROL` runs on any platform, never
   through a proxy. The host, its purpose, and both variables are named in the changelog
-  and in [GitHub Failures](../../../realtime-debugging.md#github-failures).
+  and in [GitHub Failures](../../../dev-realtime-debugging.md#github-failures).
 
 ## References
 
-- [Real-Time Debugging](../../../realtime-debugging.md#event-log)
+- [Real-Time Debugging](../../../dev-realtime-debugging.md#event-log)
 - [Parity Registry](../../architecture/arch-parity-registry.md)
 - [Views, Models, and Routes](../../architecture/arch-views-models-routes.md)
 

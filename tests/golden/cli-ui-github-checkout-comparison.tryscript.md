@@ -184,14 +184,14 @@ $ node tests/dom/github-checkout-comparison-session.js
     "comparison": null
   },
   {
-    "step": "a failed read before any attempt waits without a retry",
+    "step": "the failed record offers Retry while Changes waits",
     "requests": [
       "GET /api/plugin/github/pull?number=10"
     ],
     "changesPending": false,
     "canRetryChanges": false,
     "canFetchChanges": false,
-    "canRefresh": false,
+    "canRefresh": true,
     "files": "Changes have not been fetched.",
     "message": "The pull request could not be loaded.",
     "failure": null,

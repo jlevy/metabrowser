@@ -70,6 +70,7 @@ from metabrowser.git.wire import is_full_revision
 from metabrowser.http_caching import store_tag
 from metabrowser.inert_html import fragment_link
 from metabrowser.invisible_chars import display_segment
+from metabrowser.user_settings import inventory_max_files
 from metabrowser.view_routes import VIEW_ROUTE_PREFIX
 
 if TYPE_CHECKING:
@@ -343,7 +344,9 @@ async def _open_tree(published: PublishedSource, commit: str) -> GitTreeSource:
     if tree is not None:
         _TREES.move_to_end(key)
         return GitTreeSource(
-            target=repository_store_target(git_dir=published.git_dir), root_tree_oid=tree
+            target=repository_store_target(git_dir=published.git_dir),
+            root_tree_oid=tree,
+            max_files=await asyncio.to_thread(inventory_max_files),
         )
     subject = await open_revision(
         home=published.home,

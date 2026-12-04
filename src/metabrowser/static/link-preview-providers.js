@@ -1,5 +1,5 @@
 // What a link card says of the page an in-app link opens, and what resting on the link
-// starts loading (docs/project/specs/active/plan-2026-11-26-link-preview-tooltips.md,
+// starts loading (docs/project/specs/done/plan-2026-11-26-link-preview-tooltips.md,
 // "Data and Prefetch").
 //
 // One provider for each kind of in-app link registers with the card's registry,
@@ -9,8 +9,8 @@
 // what its data gives: a pull request's title and state from the catalog's exact-number
 // search, a stack's top member and size from the stacks snapshot, a commit's subject,
 // author, and age from the Commits panel's own detail cache, a folder's totals from what the
-// page already holds, and nothing for a file or the list. Only a commit's card says its
-// object is missing: nothing the page holds lists every file a link can open (`knownPath`).
+// page already holds, and a file's size and age from the metadata view of its envelope.
+// File cards omit missing notices because the page's catalog covers only some paths.
 // A prefetch starts what the click opens: the page's plugin assets, a pull request's record,
 // a commit prepared as a hover on its row prepares it, and a file's or folder's View on
 // GitHub answer.
@@ -21,20 +21,14 @@
 // commit's for as long as the Commits panel keeps it, and a folder's never, since the page's
 // own state answers at once. What is kept is bounded.
 //
-// Every read is one the app already makes for that object, from the cache alone: none asks
-// GitHub, fetches from origin, or counts a view, and none is aborted, since an aborted
-// request counts against the page's `fetch_aborts` budget. A file's body is not prefetched:
+// Reads use local metadata and repository caches. They do not contact GitHub, count a
+// view, or abort a request. A file's body is not prefetched:
 // the tree's hover prefetch has no seam a link can call within the startup scripts' budget
 // (the plan's Follow-ups).
 
 (() => {
   /** @typedef {"open" | "closed" | "merged" | "draft"} PullState */
-  /**
-   * What a card says of its object, each field plain text: a title, a pull request's state,
-   * a line of detail, and why the object is not there.
-   *
-   * @typedef {{title?: string, state?: PullState, detail?: string, missing?: string}} Summary
-   */
+  /** @typedef {MetabrowserLinkPreview} Summary */
   /**
    * The object an in-app link opens, as the card's registry names it.
    *
@@ -50,13 +44,14 @@
   /**
    * @typedef {Pick<MetabrowserPublicSdk,
    *   | "directoryTotals" | "ensureKindAssets" | "fetchPluginData"
-   *   | "formatAge" | "formatFileCount" | "formatSize" | "navigation"
+   *   | "formatFileCount" | "navigation"
    *   | "prefetchCounterpart" | "repository">} Sdk
    * @typedef {Awaited<ReturnType<Sdk["fetchPluginData"]>>} PluginData
    */
   /**
    * @template S
    * @typedef {{
+   *   showOnIntent?: boolean,
    *   summary(subject: S, how: {mb: Sdk}): Promise<Summary | null>,
    *   known(subject: S, how: {mb: Sdk}): Summary | null,
    *   prefetch(subject: S, how: {mb: Sdk}): Promise<void>,
@@ -392,49 +387,42 @@
    * `shell-tools`); a rest before then has no summary, and the card names the commit alone.
    *
    * @param {CommitSubject} subject
-   * @param {{mb: Sdk}} how
    * @returns {Promise<Summary | null>}
    */
-  async function summarizeCommit(subject, { mb }) {
+  async function summarizeCommit(subject) {
     const panel = window.MetabrowserGitPanel;
-    return panel === undefined ? null : commitCard(await panel.commitSummary(subject.revision), mb);
+    return panel === undefined ? null : commitCard(await panel.commitSummary(subject.revision));
   }
 
   /**
    * The commit's summary from what the panel holds now, with no read.
    *
    * @param {CommitSubject} subject
-   * @param {{mb: Sdk}} how
    * @returns {Summary | null}
    */
-  function knownCommit(subject, { mb }) {
+  function knownCommit(subject) {
     const panel = window.MetabrowserGitPanel;
-    return panel === undefined ? null : commitCard(panel.keptCommitSummary(subject.revision), mb);
+    return panel === undefined ? null : commitCard(panel.keptCommitSummary(subject.revision));
   }
 
   /**
    * @param {MetabrowserGitCommitSummary | null} commit
-   * @param {Sdk} mb
    * @returns {Summary | null}
    */
-  function commitCard(commit, mb) {
+  function commitCard(commit) {
     if (commit === null) {
       return null;
     }
     if (commit.missing) {
       return { missing: COMMIT_MISSING };
     }
-    const age =
-      commit.committedAt === null
-        ? ""
-        : mb.formatAge(commit.committedAt, { style: "relative" }).label;
-    const detail = [commit.author ?? "", age].filter(Boolean).join(" · ");
-    if (!commit.subject && !detail) {
+    if (!commit.subject && !commit.author && !commit.committedAt) {
       return null;
     }
     return {
       ...(commit.subject ? { title: commit.subject } : {}),
-      ...(detail ? { detail } : {}),
+      ...(commit.author ? { detail: commit.author } : {}),
+      ...(commit.committedAt ? { timestamp: commit.committedAt } : {}),
     };
   }
 
@@ -458,8 +446,7 @@
   /**
    * A folder's file count and size where the tree has totaled it, from the page's own state
    * at the moment it is asked, so nothing is read or kept and the card says what the tree
-   * holds now; nothing for a file, whose type is its mark's to say (`fileTypeIcon`) and its
-   * name's extension, so no line repeats it.
+   * holds now. A file's metadata is read when the pointer rests on its link.
    *
    * No card says a file or folder is missing, because nothing the page holds is every path
    * a link can open, so the absence of one from it proves nothing. A served folder's Quick
@@ -482,7 +469,8 @@
     const totals = mb.directoryTotals.get(servedPath(subject));
     return totals?.state === "complete"
       ? {
-          detail: `${mb.formatFileCount(totals.totalFiles)} · ${mb.formatSize(totals.totalBytes)}`,
+          detail: mb.formatFileCount(totals.totalFiles),
+          bytes: totals.totalBytes,
         }
       : null;
   }
@@ -492,8 +480,33 @@
    * @param {{mb: Sdk}} how
    * @returns {Promise<Summary | null>}
    */
-  function summarizePath(subject, how) {
-    return Promise.resolve(knownPath(subject, how));
+  async function summarizePath(subject, how) {
+    if (subject.kind === "folder") {
+      return knownPath(subject, how);
+    }
+    try {
+      const response = await window.fetch(
+        `/api/file?path=${encodeURIComponent(servedPath(subject))}&metadata=1`,
+        { cache: "no-store" },
+      );
+      if (!response.ok) {
+        return null;
+      }
+      const { size, mtime, title } =
+        /** @type {{size?: unknown, mtime?: unknown, title?: unknown}} */ (await response.json());
+      const documentTitle = typeof title === "string" ? title.trim() : "";
+      /** @type {{bytes?: number, timestamp?: number, title?: string}} */
+      const metadata = documentTitle ? { title: documentTitle } : {};
+      if (typeof size === "number" && Number.isFinite(size) && size >= 0) {
+        metadata.bytes = size;
+      }
+      if (typeof mtime === "number" && Number.isFinite(mtime) && mtime > 0) {
+        metadata.timestamp = mtime;
+      }
+      return Object.keys(metadata).length ? metadata : null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -626,7 +639,7 @@
     prefetch: prefetchCommitPage,
   });
   const path = { summary: summarizePath, known: knownPath, prefetch: prefetchPathPage };
-  registry.provide("file", path);
+  registry.provide("file", { ...path, showOnIntent: true });
   registry.provide("folder", path);
   registry.provide("pulls", {
     summary: summarizePulls,

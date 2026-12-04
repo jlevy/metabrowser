@@ -1,6 +1,6 @@
 // Generic JSONL draws with the agents plugin's agent-log renderers: the provider its
 // manifest requires, whose exports load them on demand ("Declared Dependencies" in
-// docs/plugins.md).
+// docs/plugin-sdk-reference.md).
 (() => {
   const mb = window.metabrowser;
   if (!mb) {

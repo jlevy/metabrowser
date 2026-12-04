@@ -135,12 +135,12 @@ def _stop_now(sig: int, _frame: FrameType | None) -> NoReturn:
     on. Anything still connected is a browser tab that sees its socket
     close, which is what stopping the server means.
 
-    A background refresh's Git runs in its own process group, which exiting
-    here would leave running, so those groups are killed first, including one
-    whose spawn has not returned, by :func:`stop_process_groups`, which needs
-    nothing from the event loop this handler interrupted. What a killed fetch
-    leaves in its store is removed by the next refresh. A terminal hangup that
-    lands here exits with the status a shell reports for it.
+    :func:`stop_process_groups` starts cleanup of Git and ``gh`` groups,
+    including any whose spawn has not returned. It needs nothing from the event
+    loop this handler interrupted, and macOS guardians can finish after the
+    server exits. The next refresh removes what an interrupted fetch leaves in
+    its store. A terminal hangup that lands here exits with the status a shell
+    reports for it.
     """
     _write_stopping_notice()
     # The event log says what was still running when the process stopped. A handler must

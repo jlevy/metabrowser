@@ -25,6 +25,11 @@ Space on it both are, asks the pin route for the working tree, once.
 beside the list that leaves it open, since Refresh reads it again, after which the row
 that had focus has it back, while a press anywhere else closes the list.
 
+`trigger` presses the label within the combined chooser button, both when the module
+builds it and when it adopts the first-paint button.
+Each press opens or closes the list once, and its compact summary distinguishes a pinned
+revision from the working tree.
+
 This browserless session loads the production `static/filter-controls.js` and
 `static/source-ref-selector.js` on the stand-in DOM of `tests/dom/key-reveal-dom.js`,
 mounts the selector as the shell does, and answers its listing with the recorded
@@ -37,6 +42,8 @@ $ node tests/dom/source-ref-selector-keys-session.js
     "open": true,
     "focus": "the filter",
     "requests": [
+      "/api/source/refs?kind=branch",
+      "POST /api/source/refresh {\"for\":\"refs\"}",
       "/api/source/refs?kind=branch"
     ],
     "rows": [
@@ -86,13 +93,13 @@ $ node tests/dom/source-ref-selector-keys-session.js
     {
       "key": "Tab from the row refs/remotes/origin/feature",
       "taken": true,
-      "focus": "Branches",
+      "focus": "topic",
       "listOpen": true
     },
     {
       "key": "Option-Tab from the row refs/remotes/origin/feature",
       "taken": true,
-      "focus": "Branches",
+      "focus": "topic",
       "listOpen": true
     },
     {
@@ -141,6 +148,31 @@ $ node tests/dom/source-ref-selector-keys-session.js
         "listOpen": false
       }
     }
+  },
+  "trigger": [
+    {
+      "adopted": false,
+      "opened": true,
+      "closed": true,
+      "summary": "Pinned revision · origin/topic"
+    },
+    {
+      "adopted": true,
+      "opened": true,
+      "closed": true,
+      "summary": "Working tree · 42382ea"
+    }
+  ],
+  "originRetry": {
+    "forward": "Retry",
+    "backward": "the row refs/remotes/origin/trunk",
+    "wraps": true,
+    "retried": [
+      "POST /api/source/refresh {\"for\":\"refs\"}",
+      "/api/source/refs?kind=remote"
+    ],
+    "hiddenWhileWorking": true,
+    "hungObservationReachedRetry": true
   }
 }
 ? 0

@@ -7192,6 +7192,7 @@ def test_a_catalog_scan_does_not_send_a_polled_record_again(
             if polled.status_code == 200:
                 etag = polled.headers["etag"]
             assert polled.headers["x-metabrowser-verified"] == f"catalog {scanned.strftime(stamp)}"
+            assert polled.headers["x-content-type-options"] == "nosniff"
     print(f"record {record_bytes} bytes; {(sent - record_bytes) / 3:.0f} bytes a minute polled")
     assert sent == record_bytes, "a scan sent the record again"
 
@@ -7643,3 +7644,29 @@ def test_a_checks_probe_seeds_its_baseline_and_then_sees_only_a_real_change(
     counts = {**status.checks.counts, "pass": 100}
     full = status.model_copy(update={"checks": status.checks.model_copy(update={"counts": counts})})
     assert pulls.checks_probe_paths(stand.published, record, full) is None
+
+
+def test_a_served_list_readies_the_page_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first GitHub list a serving process reads readies what a pull request's page
+    needs, once; a one-shot `--api` read readies nothing, since no page follows it."""
+    from metabrowser.builtin_plugins.github import sidekick
+    from metabrowser.diff import markdown_projection_worker
+
+    started: list[None] = []
+    imported: list[None] = []
+    monkeypatch.setattr(sidekick, "_page_modules", [])
+    monkeypatch.setattr(sidekick, "start_for_pages", lambda: started.append(None))
+    monkeypatch.setattr(sidekick, "_import_page_modules", lambda: imported.append(None))
+
+    async def list_twice() -> None:
+        sidekick._warm_page_modules()  # pyright: ignore[reportPrivateUsage]
+        sidekick._warm_page_modules()  # pyright: ignore[reportPrivateUsage]
+        await asyncio.gather(*sidekick._page_modules)  # pyright: ignore[reportPrivateUsage]
+
+    monkeypatch.setattr(markdown_projection_worker._SERVING, "pages", False)  # pyright: ignore[reportPrivateUsage]
+    asyncio.run(list_twice())
+    assert (started, imported) == ([], [])
+
+    monkeypatch.setattr(markdown_projection_worker._SERVING, "pages", True)  # pyright: ignore[reportPrivateUsage]
+    asyncio.run(list_twice())
+    assert (started, imported) == ([None], [None])

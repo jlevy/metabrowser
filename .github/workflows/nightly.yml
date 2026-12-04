@@ -93,7 +93,7 @@ jobs:
         shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     # As for ci.yml's chrome job; check_ci.py holds the two equal.
-    timeout-minutes: 7
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0

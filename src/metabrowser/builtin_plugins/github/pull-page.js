@@ -44,6 +44,7 @@ import {
   comparisonKey,
   createComparisonPrefetch,
   diffComparisonLoader,
+  documentComparisons,
 } from "./comparison-prefetch.js";
 import {
   rateLimitText,
@@ -59,6 +60,8 @@ import {
   guideAsks,
   guideReads,
 } from "./guide-reads.js";
+import { createOperationalRequests } from "./operational-requests.js";
+import { livePullChanges } from "./pull-live-changes.js";
 import {
   checkBadge,
   readinessBadge,
@@ -315,6 +318,10 @@ export function textRouteOpening(route) {
 
 const PULL_ROUTE = "/api/plugin/github/pull";
 const REFRESH_ROUTE = "/api/plugin/github/pull-refresh";
+// A 26 KiB local record took 7.8 ms; decoding a synthetic 16 MiB response took
+// 13–21 ms in Node. Both routes can answer with the capped record. Allow transfer
+// time and the server's intentional CORE_WAIT_TIMEOUT_S and FULL_WAIT_TIMEOUT_S.
+const RECORD_RESPONSE_TIMEOUT_MS = 30_000;
 // The repository's list of pull requests, whose scan says which records GitHub changed.
 const CATALOG_REFRESH_ROUTE = "/api/plugin/github/pulls-refresh";
 const LABELS_REFRESH_ROUTE = "/api/plugin/github/labels-refresh";
@@ -348,11 +355,14 @@ const PULL_TABS = Object.freeze([
 ]);
 // A cheap tab visibility hint, which does not parse: the server's Markdown parser decides if a
 // guide exists, and counts only a top-level fence, so a description that shows the format inside
-// another fence gets a tab that says there is no guide (arch-github-pull-requests.md, "Guided Review").
+// another fence gets a tab that says there is no guide (arch-plugin-github.md, "Guided Review").
 const GUIDED_FENCE = /^ {0,3}(?:`{3,}|~{3,})[ \t]*guided-review[ \t]*$/m;
 // The same hint for a native stack's guide, a `stack-review` block, which the stack's page
 // reads (`stack_guided_review` in guided_review.py) and Conversation names in its place.
 const STACK_GUIDE_FENCE = /^ {0,3}(?:`{3,}|~{3,})[ \t]*stack-review[ \t]*$/m;
+
+/** Description renders in flight for the Pulls tab's predicted pages. @type {Set<string>} */
+const warmingDescriptions = new Set();
 
 /**
  * Read the guide's first step of the pull request *envelope* holds the record of, when its
@@ -374,6 +384,30 @@ export function warmGuide(envelope) {
     revision,
     envelope.head_moved === true,
   );
+  // The overview waits for both the guide module and the rendered description. Start
+  // both beside its first step, while the landing or Quick Search pick is still hidden.
+  void import("./guided-review.js").catch(() => {});
+  const { source, number } = envelope;
+  const key = JSON.stringify([source, number, revision]);
+  if (
+    source === null ||
+    renderedText(source, number, "body", description) ||
+    warmingDescriptions.has(key)
+  ) {
+    return;
+  }
+  warmingDescriptions.add(key);
+  void fetch(`${MARKDOWN_ROUTE}?number=${number}&part=body`)
+    .then(async (response) => {
+      if (response.ok) {
+        const body = await response.json();
+        if (body.record_revision === revision) {
+          rememberRendered(source, number, "body", description, body);
+        }
+      }
+    })
+    .catch(() => {})
+    .finally(() => warmingDescriptions.delete(key));
 }
 
 /**
@@ -694,6 +728,7 @@ const TRUNCATED = Object.freeze({
  *   refreshing: boolean,
  *   revalidating: boolean,
  *   canRefresh: boolean,
+ *   retryRead?: true,
  *   canRetryComparison: boolean,
  *   canFetchComparison: boolean,
  *   freshness: string | null,
@@ -1658,7 +1693,7 @@ function notes(record) {
  * store's shallow history cannot settle is not a failure to read: the diff could be
  * computed and would be a guess, so the page shows none, and a refresh fetches the history
  * that settles it. The reason itself stays in the record's `unavailable.comparison`, which
- * docs/reviewing-pull-requests.md explains.
+ * docs/reference-plugin-github.md explains.
  *
  * @param {unknown} why The record's `unavailable.comparison`.
  * @returns {string}
@@ -2516,7 +2551,8 @@ export function renderedTextsHeld() {
 /**
  * @typedef {{status: number, etag: string | null, body: unknown, verified?: string | null}} PullResponse
  * @typedef {{
- *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown}): Promise<PullResponse>,
+ *   errors: Pick<MetabrowserPublicSdk["errors"], "withRequestDeadline" | "waitForSignal">,
+ *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown, signal?: AbortSignal}): Promise<PullResponse>,
  *   schedule(callback: () => void, delayMs: number, kind?: "ask"): unknown,
  *   cancel(handle: unknown): void,
  *   now(): number,
@@ -2559,6 +2595,15 @@ export function renderedTextsHeld() {
  */
 export function createPullController(deps, options) {
   const pullRoute = `${PULL_ROUTE}?number=${options.number}`;
+  const owner = new AbortController();
+  /** @param {string} route @param {Record<string, unknown>} body */
+  function acknowledge(route, body) {
+    const reply = deps.errors.withRequestDeadline(
+      (signal) => deps.request("POST", route, { body, signal }),
+      { timeoutMs: RECORD_RESPONSE_TIMEOUT_MS },
+    );
+    return deps.errors.waitForSignal(reply, owner.signal);
+  }
   /** @type {PullEnvelope | null} */
   let envelope = null;
   /** @type {string | null} */
@@ -2580,6 +2625,7 @@ export function createPullController(deps, options) {
   // (`pollNow`): the page reads again as soon as that read answers.
   let readAgain = false;
   let hasPolled = false;
+  let failedRead = 0;
   let inFlightRefreshes = 0;
   let disposed = false;
 
@@ -2655,8 +2701,7 @@ export function createPullController(deps, options) {
   // Refresh says the same words, and the header must say those (C3 of review C on #506).
   let errorFromComparison = false;
   // Whether `error` is a reader's refresh that was refused or failed, which the status row
-  // offers Retry for (mb-ablv): a failed read or a failed switch to the head says what failed
-  // with nothing for Retry to ask again.
+  // offers Retry for. A record read has its own retry and never starts a refresh.
   let errorFromRefresh = false;
   /** @type {string | null} */
   let painted = null;
@@ -2970,6 +3015,11 @@ export function createPullController(deps, options) {
 
   function model() {
     const next = describePull(envelope, pageState());
+    if (failedRead) {
+      next.canRefresh = !polling;
+      next.retryRead = true;
+      next.revalidating = polling;
+    }
     if (inFlightRefreshes > 0) {
       // A click waits for no refresh, so no button is shown until this one answers.
       next.canRetryComparison = false;
@@ -3234,14 +3284,15 @@ export function createPullController(deps, options) {
       return;
     }
     polling = true;
+    if (failedRead) {
+      render();
+    }
     if (!first && catalogScanDue()) {
       // Asked first, so the read below already sees the scan running and the record current.
       // The list is read for this page's record, not shown on it: the attended lane.
       catalogAskedAt = deps.now();
       try {
-        await deps.request("POST", CATALOG_REFRESH_ROUTE, {
-          body: { background: true, lane: "attended" },
-        });
+        await acknowledge(CATALOG_REFRESH_ROUTE, { background: true, lane: "attended" });
       } catch {
         // The read below still answers; the next window asks again.
       }
@@ -3259,16 +3310,22 @@ export function createPullController(deps, options) {
       coreRevision === undefined ? pullRoute : `${pullRoute}&wait_full_after=${coreRevision}`;
     const waitStarted = coreRevision === undefined ? null : deps.now();
     try {
-      const response = await deps.request("GET", route, { etag });
+      const response = await deps.errors.withRequestDeadline(
+        (signal) => deps.request("GET", route, { etag, signal }),
+        { owner: owner.signal, timeoutMs: RECORD_RESPONSE_TIMEOUT_MS },
+      );
       if (disposed) {
         return;
       }
       take(response, request);
     } catch {
-      catalogScanning = false;
-      error = "The server did not answer.";
-      errorFromComparison = false;
-      errorFromRefresh = false;
+      if (!disposed && request >= shownRequest) {
+        failedRead = request;
+        catalogScanning = false;
+        error = "The server did not answer.";
+        errorFromComparison = false;
+        errorFromRefresh = false;
+      }
     } finally {
       polling = false;
       hasPolled = true;
@@ -3280,12 +3337,13 @@ export function createPullController(deps, options) {
     readAgain = false;
     // A waiting read spent part (or all) of the interval already.
     afterRead(
-      again
-        ? 0
-        : waitStarted === null
-          ? FAST_POLL_MS
-          : Math.max(0, FAST_POLL_MS - Math.max(0, deps.now() - waitStarted)),
+      waitStarted === null
+        ? FAST_POLL_MS
+        : Math.max(0, FAST_POLL_MS - Math.max(0, deps.now() - waitStarted)),
     );
+    if (again) {
+      pollNow();
+    }
   }
 
   /**
@@ -3295,8 +3353,12 @@ export function createPullController(deps, options) {
    * @param {number} request
    */
   function take(response, request) {
+    if (request < shownRequest) {
+      return;
+    }
     catalogScanning = false;
     labelsComing = false;
+    failedRead = 0;
     if (response.status === 200 && isEnvelope(response.body)) {
       if (accept(response.body, request)) {
         etag = response.etag;
@@ -3314,6 +3376,7 @@ export function createPullController(deps, options) {
       errorFromComparison = false;
       errorFromRefresh = false;
     } else {
+      failedRead = request;
       error = unavailableText("The pull request");
       errorFromComparison = false;
       errorFromRefresh = false;
@@ -3340,8 +3403,15 @@ export function createPullController(deps, options) {
       /** @type {{etag: string | null, body: unknown, verified?: string | null, at?: number} | null} */
       let joined = null;
       try {
-        joined = await reader.pending;
+        const pending = reader.pending;
+        joined = await deps.errors.withRequestDeadline(() => pending, {
+          owner: owner.signal,
+          timeoutMs: RECORD_RESPONSE_TIMEOUT_MS,
+        });
       } catch {
+        if (!disposed) {
+          reader.abandon?.();
+        }
         joined = null;
       } finally {
         polling = false;
@@ -3500,10 +3570,15 @@ export function createPullController(deps, options) {
     // The answer left out a record the page no longer holds: the route is read at once.
     let reread = false;
     try {
-      const response = await deps.request("POST", REFRESH_ROUTE, { body: ask });
+      const response = await acknowledge(REFRESH_ROUTE, ask);
+      if (disposed) {
+        return;
+      }
       const body = /** @type {{pull?: unknown, code?: unknown} | null} */ (response.body);
       const pull = body === null ? null : withHeldRecord(body.pull);
-      if (
+      if (request < failedRead) {
+        reread = true;
+      } else if (
         (response.status === 202 || response.status === 200) &&
         body !== null &&
         pull === null &&
@@ -3522,6 +3597,7 @@ export function createPullController(deps, options) {
         isEnvelope(pull)
       ) {
         if (accept(pull, request)) {
+          failedRead = 0;
           readerRefresh = readerRefresh || (ask.retry === true && pull.refreshing);
           waitForFull =
             response.status === 202 &&
@@ -3548,7 +3624,17 @@ export function createPullController(deps, options) {
           comparisonRefusal = error;
         }
       }
-    } catch {
+    } catch (failure) {
+      if (disposed) {
+        return;
+      }
+      // A sent manual ask or expired reply can already have admitted a refresh.
+      // A fast failure of a background probe keeps the ordinary polling backoff.
+      if (ask.retry || (failure instanceof DOMException && failure.name === "TimeoutError")) {
+        shownRequest = Math.max(shownRequest, request);
+        etag = null;
+        reread = true;
+      }
       if (automatic) {
         // As a failed poll is: the server did not answer this page's own ask.
         error = "The server did not answer.";
@@ -3556,19 +3642,21 @@ export function createPullController(deps, options) {
         errorFromRefresh = false;
       }
       if (ask.retry) {
-        error = "The refresh request failed.";
+        readerRefresh = true;
+        error = "The refresh request could not be confirmed.";
         errorFromComparison = ask.comparison === true;
         errorFromRefresh = ask.comparison !== true;
         if (ask.comparison) {
           comparisonRefusal = error;
         }
       }
-    }
-    if (!idle) {
-      inFlightRefreshes -= 1;
-    }
-    if (ask.retry) {
-      refreshPending = false;
+    } finally {
+      if (!idle) {
+        inFlightRefreshes -= 1;
+      }
+      if (ask.retry) {
+        refreshPending = false;
+      }
     }
     if (!disposed) {
       fetchSelectedChanges();
@@ -3600,6 +3688,10 @@ export function createPullController(deps, options) {
    */
   async function requestRefresh(recovery) {
     if (!disposed && model().canRefresh) {
+      if (failedRead) {
+        await poll(true);
+        return;
+      }
       await askForRefresh({
         number: options.number,
         retry: true,
@@ -4010,7 +4102,7 @@ export function createPullController(deps, options) {
       }
       return;
     }
-    void poll();
+    return poll();
   }
 
   /** The browser's network came or went: online, read and ask if due; offline, say so. */
@@ -4027,6 +4119,7 @@ export function createPullController(deps, options) {
 
   function dispose() {
     disposed = true;
+    owner.abort();
     // The Pulls tab's read this page joined is its own now: a page that goes ends it.
     if (joining) {
       reader?.abandon?.();
@@ -5103,8 +5196,10 @@ export const statusLine = Object.freeze({
  * that stays; `release` takes the block away and shows the diff.
  *
  * @param {HTMLElement} body
+ * @param {{inHand?: boolean}} [options] *inHand*: every read the diff needs is in hand, so
+ *   the block shows only after `CHANGES_FIRST_SCREEN_MS` and then the usual quiet period.
  */
-export function holdDiff(body) {
+export function holdDiff(body, { inHand = false } = {}) {
   const host = h("div", { class: "github-pull-diff metabrowser-diff-host" });
   const loading = h(
     "div",
@@ -5115,6 +5210,19 @@ export function holdDiff(body) {
     },
     [h("span", { class: "spinner", "aria-hidden": "true" })],
   );
+  if (inHand) {
+    // Nothing is on its way: the comparison is read and the first screen's Markdown, if it is
+    // not, is bounded by `CHANGES_FIRST_SCREEN_MS`, so what remains is drawing, whose cost is
+    // the machine's. Measured 2026-12-01 in headless Chrome 152 on the GitHub stand-in, `g`
+    // from a settled pull request page with every read in hand: first paint 39 to 74 ms after
+    // the key, 93 to 290 ms at twice the CPU cost, where the usual 50 ms quiet period showed
+    // the block on 11 of 20 opens. Progress is for a wait on something; the same bound that
+    // ends the hold, then the usual quiet period, is what it waits.
+    loading.setAttribute(
+      "style",
+      `animation-delay: calc(${CHANGES_FIRST_SCREEN_MS}ms + var(--loading-state-delay))`,
+    );
+  }
   body.replaceChildren(host, loading);
   return {
     host,
@@ -5744,6 +5852,7 @@ const CHECKS_SEPARATOR = Object.freeze({ separator: "·", spoken: ", " });
  * @param {MetabrowserPublicSdk} mb
  */
 export function mountPullPage(container, ctx, mb) {
+  const requests = createOperationalRequests(mb.errors);
   const number = typeof ctx.number === "number" ? ctx.number : 0;
   const checkoutPin = window.METABROWSER_SOURCE_CHECKOUT?.working_tree === false;
   const open = typeof ctx.open === "function" ? ctx.open : () => {};
@@ -5861,6 +5970,7 @@ export function mountPullPage(container, ctx, mb) {
     typeof mb.whenIdle !== "function"
       ? null
       : createRowReadiness({
+          requests,
           async read(numbers, signal) {
             const response = await fetch(`${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
               signal,
@@ -5896,6 +6006,9 @@ export function mountPullPage(container, ctx, mb) {
 
   /** @type {PullModel | null} */
   let shown = null;
+  /** The conversation actually drawn, while a replacement may still await Markdown.
+   * @type {PullModel | null} */
+  let drawnConversation = null;
   let bodyKey = "";
   /** @type {() => void} */
   let resolveReady = () => {};
@@ -6570,7 +6683,7 @@ export function mountPullPage(container, ctx, mb) {
    *
    * The Markdown plugin owns the host for KPress's diagrams (markdown/diagrams.js) and
    * exports it as `drawDiagrams`, which this plugin, declaring markdown in `requires`,
-   * gets from `mb.plugins.load("markdown")` (docs/plugins.md, "Declared Dependencies"),
+   * gets from `mb.plugins.load("markdown")` (docs/plugin-sdk-reference.md, "Declared Dependencies"),
    * so it neither imports another plugin's files nor keeps a second copy of the adapter.
    * That plugin's static modules come with the first diagram, beside KPress's diagram
    * modules and Mermaid, which are far larger.
@@ -7305,8 +7418,24 @@ export function mountPullPage(container, ctx, mb) {
     }
   }
 
-  /** @param {PullModel} model */
-  function paintHeader(model) {
+  /** Mark after insertion, only while this page remains the reader's active page. */
+  /** @param {HTMLElement} node */
+  function highlightShownChange(node) {
+    queueMicrotask(() => {
+      if (
+        active &&
+        !listening.signal.aborted &&
+        node.isConnected &&
+        document.visibilityState === "visible" &&
+        addressShows(shown?.tab ?? "")
+      ) {
+        mb.highlightChange(node, { signal: listening.signal });
+      }
+    });
+  }
+
+  /** @param {PullModel} model @param {Set<string>} [changes] */
+  function paintHeader(model, changes = new Set()) {
     holdColdPage(model);
     /** @type {Element[]} */
     const children = [];
@@ -7344,6 +7473,9 @@ export function mountPullPage(container, ctx, mb) {
         });
         return heading;
       });
+      if (changes.has("title")) {
+        highlightShownChange(title);
+      }
       const root = mb.navigation.href({ path: "" });
       // The row's ages are told again below when it is kept; which of them it shows is
       // among its inputs.
@@ -7395,6 +7527,15 @@ export function mountPullPage(container, ctx, mb) {
         stackColumn,
       ]);
       children.push(title, counterpartCorner, openedRow, paintStateRow(pull), branchesRow);
+      for (const [name, node] of /** @type {[string, HTMLElement][]} */ ([
+        ["state", stateRow],
+        ["branches", branchesRow],
+        ["readiness", readinessSlot],
+      ])) {
+        if (changes.has(name)) {
+          highlightShownChange(node);
+        }
+      }
       // The labels follow the branches and take no row or gap if absent. They come
       // with its record or core, so the row is decided with the record's first paint; a
       // label's color and tooltip, which the repository's set may bring later, change no
@@ -7405,6 +7546,9 @@ export function mountPullPage(container, ctx, mb) {
           headerPart("labels", pull.labels, () => pull.labels.map(labelChip)),
         );
         children.push(labelsRow);
+        if (changes.has("labels")) {
+          highlightShownChange(labelsRow);
+        }
       }
     } else {
       if (coldSeed === undefined) {
@@ -7489,13 +7633,13 @@ export function mountPullPage(container, ctx, mb) {
     // record, after the word that the pull request has not been fetched. The Pulls tab's
     // Refresh does the same and refreshes the list too; this one is beside the sentence that
     // names its cause, so a reader with the navigation pane hidden, where the Pulls tab's keys
-    // do nothing, still has it. A failed read or a failed switch to the head has nothing for
-    // Retry to ask again.
+    // do nothing, still has it. A failed record read offers its own GET again.
     const asks =
-      pull === null
+      model.retryRead ||
+      (pull === null
         ? (failure !== null && model.failureHold !== true) || message !== null
-        : model.refreshFailed;
-    const remedyLabel = model.status === "absent" ? "Fetch" : "Retry";
+        : model.refreshFailed);
+    const remedyLabel = model.status === "absent" && !model.retryRead ? "Fetch" : "Retry";
     const remedy = headerPart("remedy", remedyLabel, () => {
       const button = statusLine.action(remedyLabel);
       // Held until a paint offers it, so a refresh already running as the page mounts shows
@@ -7798,8 +7942,9 @@ export function mountPullPage(container, ctx, mb) {
    * already shows. Commit rows the timeline placed stay among the cards they follow.
    *
    * @param {PullModel} model
+   * @param {ReturnType<typeof livePullChanges>} changes
    */
-  function paintConversation(model) {
+  function paintConversation(model, changes) {
     const pull = /** @type {NonNullable<PullModel["pull"]>} */ (model.pull);
     texts.clear();
     observer?.disconnect();
@@ -7846,6 +7991,9 @@ export function mountPullPage(container, ctx, mb) {
           ...(STACK_GUIDE_FENCE.test(pull.text) ? [stackGuideCard()] : []),
         ]),
     );
+    if (changes.description) {
+      highlightShownChange(description);
+    }
     /** @type {Map<string, {node: HTMLElement, pending: boolean}>} */
     const cards = new Map();
     if (model.corePreview) {
@@ -7888,10 +8036,13 @@ export function mountPullPage(container, ctx, mb) {
         node: card,
         pending: item.kind === "review" && (item.at === null || item.review?.state === "PENDING"),
       });
+      if (changes.events.has(`${item.kind}/${item.id}`)) {
+        highlightShownChange(card);
+      }
     }
     if (!model.corePreview && model.reviewComments.length > 0) {
       section(["threads", pull.state, model.reviewComments, model.browse], () =>
-        reviewThreads(model),
+        reviewThreads(model, changes),
       );
     }
     for (const [index, note] of (model.corePreview ? [] : model.notes).entries()) {
@@ -7960,8 +8111,8 @@ export function mountPullPage(container, ctx, mb) {
     askForTexts(textElements);
   }
 
-  /** @param {PullModel} model */
-  function reviewThreads(model) {
+  /** @param {PullModel} model @param {ReturnType<typeof livePullChanges>} changes */
+  function reviewThreads(model, changes) {
     // Review comments are spaced as the Conversation's events are (mb-w7rt). Its heading's
     // tally sits beside the name after the separator, as every heading's does (the shell's
     // `.heading-tally`, docs/design-system.md, "Heading Tallies").
@@ -8020,13 +8171,16 @@ export function mountPullPage(container, ctx, mb) {
       }
       card.append(textBlock(comment.part, comment.text, comment.truncated));
       threads.append(card);
+      if (changes.threads.has(comment.part)) {
+        highlightShownChange(card);
+      }
     }
     return threads;
   }
 
   /** @param {PullModel} model @param {NonNullable<PullModel["pull"]>} pull */
-  /** @param {PullModel} model */
-  function paintChecks(model) {
+  /** @param {PullModel} model @param {ReturnType<typeof livePullChanges>} changes */
+  function paintChecks(model, changes) {
     const summary = model.checks;
     const checksSection = h("section", { class: "github-pull-section" }, [
       h("h2", { class: "section-heading" }, ["Checks"]),
@@ -8074,6 +8228,12 @@ export function mountPullPage(container, ctx, mb) {
       );
       if (checkRows.length > 0) {
         checksSection.append(h("ul", { class: "github-pull-checks" }, checkRows));
+      }
+      for (const at of changes.checks) {
+        const row = checkRows[at];
+        if (row !== undefined) {
+          highlightShownChange(row);
+        }
       }
     } else if (summary !== null) {
       checksSection.append(
@@ -8216,11 +8376,26 @@ export function mountPullPage(container, ctx, mb) {
     // The diff plugin spells the address, so the request `mountDiff` would make is this
     // one, byte for byte, and the browser's cache answers a Back from it.
     load: diffComparisonLoader(mb),
-    warm() {
-      void mb.ensureKindAssets("diff").catch(() => {});
+    warm(comparison) {
       // The shared changed-files tree every diff draws its paths and summary with, so Changes
-      // never waits for it after its comparison (docs/development.md, Asset Loading Tiers).
+      // never waits for it after its comparison (docs/dev-workflow.md, Asset Loading Tiers).
       void mb.loadChangedFilesTree().catch(() => {});
+      // The diff's own on-demand modules too, the View file controls and the File type
+      // filter, which its render otherwise imports and awaits after the key opens Changes.
+      mb.ensureKindAssets("diff").then(
+        () => {
+          const view = /** @type {{preloadChanges?: (comparison: object) => void} | null} */ (
+            mb.getRegisteredView("diff", "diff")
+          );
+          view?.preloadChanges?.({
+            left: comparison.left,
+            right: comparison.right,
+            base_policy: "merge_base",
+            branch: /** @type {{branch?: object | null}} */ (comparison).branch ?? null,
+          });
+        },
+        () => {},
+      );
     },
     // What it read is the page's Diff summary too, on every tab (mb-pb35); a read on its way
     // holds the summary's placeholder, and one that failed leaves its row empty (mb-onr2). A
@@ -9076,15 +9251,22 @@ export function mountPullPage(container, ctx, mb) {
     disposeDiff();
     // The diff's host, with progress kept below it so it cannot move the diff's first row
     // (`holdDiff`, which a stack's page holds its diff with too).
-    const held = holdDiff(body);
+    // Docs is the comparison's documents alone, drawn whole: the whole comparison, which
+    // the page's Diff summary describes, is read apart from it, as on Conversation.
+    const docs = tab === "docs";
+    // A comparison the document keeps is in hand, and what the diff then waits on is the
+    // browser's own drawing, which the progress block waits longer for (`holdDiff`).
+    const held = holdDiff(body, {
+      inHand:
+        documentComparisons.held(
+          comparisonKey(docs ? { ...comparison, group: DOCS_GROUP } : comparison),
+        ) !== undefined,
+    });
     const { host, loading } = held;
     diffHost = host;
     diffFor = comparison;
     changesShown = shownComparison(comparison);
     rememberChanges();
-    // Docs is the comparison's documents alone, drawn whole: the whole comparison, which
-    // the page's Diff summary describes, is read apart from it, as on Conversation.
-    const docs = tab === "docs";
     diffShows = docs ? "docs" : "files";
     if (docs) {
       prefetch.want(comparison);
@@ -9805,6 +9987,10 @@ export function mountPullPage(container, ctx, mb) {
 
   /** @param {PullModel} model */
   function paint(model) {
+    const changes = livePullChanges(shown, model);
+    if (model.tab !== "" || model.pull === null) {
+      drawnConversation = null;
+    }
     container.dataset.corePreview = String(model.corePreview);
     shown = model;
     // The texts drawn read their links again if what they describe moved with the record.
@@ -9832,7 +10018,7 @@ export function mountPullPage(container, ctx, mb) {
     const hold = action === "repaint" ? holdFirstPaint(model) : null;
     // The header paints the record at once, held or not: only the body waits for its
     // Markdown, so the title shows as soon as the record is in hand (exp-099).
-    paintHeader(model);
+    paintHeader(model, changes.headers);
     askDocs(model);
     readGuideAhead(model);
     paintStacks(model);
@@ -9900,7 +10086,7 @@ export function mountPullPage(container, ctx, mb) {
         discussion = null;
         texts.clear();
         observer?.disconnect();
-        paintChecks(model);
+        paintChecks(model, changes);
       }
       return;
     }
@@ -9914,7 +10100,8 @@ export function mountPullPage(container, ctx, mb) {
         firstPaint.cover?.classList.add("github-pull-loading-cover");
       }
       bodyShows = "conversation";
-      paintConversation(model);
+      paintConversation(model, livePullChanges(drawnConversation, model));
+      drawnConversation = model;
     } else if (action === "reask") {
       askForTexts([...texts.values()]);
     }
@@ -10361,6 +10548,7 @@ export function mountPullPage(container, ctx, mb) {
   const refreshDetailListeners = new Set();
   const controller = createPullController(
     {
+      errors: mb.errors,
       async request(method, route, options) {
         /** @type {Record<string, string>} */
         const headers = {};
@@ -10375,7 +10563,7 @@ export function mountPullPage(container, ctx, mb) {
           headers,
           cache: "no-store",
           body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
-          signal: listening.signal,
+          signal: options.signal ?? listening.signal,
         });
         let decoded = null;
         if (response.status !== 304) {
@@ -10483,6 +10671,11 @@ export function mountPullPage(container, ctx, mb) {
     "visibilitychange",
     () => {
       controller.onVisibilityChange();
+      if (document.visibilityState !== "visible") {
+        for (const node of container.querySelectorAll(".tree-item-flash-in")) {
+          mb.clearChangeHighlight(/** @type {HTMLElement} */ (node));
+        }
+      }
       followTimeline();
       // A page opened behind another tab is not prefetched until it is looked at: the
       // wish is not recorded while hidden, so it is asked again when shown, on every tab
@@ -10499,12 +10692,17 @@ export function mountPullPage(container, ctx, mb) {
       signal: listening.signal,
     });
   }
-  const stacks = watchStacks((index) => {
-    stackIndex = index;
-    if (shown !== null && !listening.signal.aborted) {
-      paintStacks(shown);
-    }
-  });
+  const stacks = watchStacks(
+    (index) => {
+      stackIndex = index;
+      if (shown !== null && !listening.signal.aborted) {
+        paintStacks(shown);
+      }
+    },
+    true,
+    false,
+    requests,
+  );
   void controller.start();
   /** @type {ReturnType<typeof keepPlace> | null} */
   let place = null;

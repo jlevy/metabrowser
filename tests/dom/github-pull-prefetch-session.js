@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: a pull request's comparison read before Changes asks, through the
 // production module.
 //
@@ -35,7 +36,7 @@ async function main() {
     pathToFileURL(
       path.join(repoRoot, "src/metabrowser/builtin_plugins/github/comparison-prefetch.js"),
     ).href
-  );
+  ).then(withOperationalRequests);
   const { createComparisonKeep, createComparisonPrefetch, createComparisonWarmer } = prefetchModule;
 
   /** A keep whose answers are measured at once, so a step needs no task to pass. */
@@ -46,6 +47,7 @@ async function main() {
     const requests = [];
     const scheduled = [];
     let warmed = 0;
+    const warmedFor = [];
     const summarized = [];
     const failedTold = [];
     const readingTold = [];
@@ -66,8 +68,9 @@ async function main() {
           signal.addEventListener("abort", () => reject(new DOMException("gone", "AbortError")));
         });
       },
-      warm() {
+      warm(comparison) {
         warmed += 1;
+        warmedFor.push(comparison.right);
       },
       reading(comparison) {
         readingTold.push(comparison.right);
@@ -110,6 +113,7 @@ async function main() {
             (request) => `${request.comparison}${request.signal.aborted ? " (cancelled)" : ""}`,
           ),
           assetsWarmed: warmed,
+          warmedFor: [...warmedFor],
           summarized: [...summarized],
           failedTold: [...failedTold],
         };

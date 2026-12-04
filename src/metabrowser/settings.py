@@ -52,6 +52,16 @@ SLOW_OPERATION_LOG_SECONDS = 2.0
 # the server can check it without importing the CLI, and therefore typer.
 VALID_LOG_LEVELS: tuple[str, ...] = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
+# The ``extra`` key of a log record that records a condition the application gave a
+# typed answer of its own; its value is that answer's code, such as
+# ``inventory_unavailable`` (`InventoryOutcome.log`). A command that runs the application
+# in process reports the answer itself, so its console shows the record's line and not
+# its traceback (``command_console`` in ``cli/common.py``). A served server never enters
+# ``command_console``, so its log shows the record whole, traceback and all. Lives here
+# for the reason VALID_LOG_LEVELS does: the application sets it without importing the
+# CLI.
+ANSWERED_LOG_KEY = "answered"
+
 # ── Document reading width ──────────────────────────────────
 
 # New profiles read documents at this many logical characters per line. The
@@ -60,7 +70,7 @@ DOC_MAX_CHARS_DEFAULT = 102
 
 # ── Text preview chunking ────────────────────────────────────
 
-# See docs/large-content-rendering.md for the cost model these come from.
+# See docs/arch-large-content-rendering.md for the cost model these come from.
 #
 # The source view puts real text in a `white-space: pre` surface, so the
 # browser never searches for wrap opportunities and layout is proportional
@@ -88,6 +98,22 @@ DIFF_FOLD_VISIBLE = 20
 # interaction may take, and 4,000 570-618 ms, with a 46-68 ms lexer call and a 71 ms task.
 DIFF_GAP_LINES = 1000
 
+# Full view adds unchanged lines to the patch's excerpt. The same measured text
+# budgets as a gap read apply to that initial inline view. The two line limits
+# serve different interactions, so a smaller Full limit need not shrink gaps.
+DIFF_FULL_SOURCE_MAX_LINES = 1000
+# Measured in Chrome on 2026-11-25: drawing this much plain source took 42–74 ms
+# with no 50 ms task. Twice as much caused an 82–84 ms task. A gap still returns
+# at least one line, even if that line alone exceeds the budget.
+DIFF_LINE_ANSWER_MAX_BYTES = 512 * 1024
+# One patch file, one Git file's patch, or one Git hydration batch. At this
+# size, parsing a 442,000-line patch took 3.4 s and its result occupied 13.5 MB
+# of JSON (2026-11-02). A file that only exceeds the batch loads separately.
+DIFF_PATCH_MAX_BYTES = 8 * 1024 * 1024
+# One comparison's file manifest or one parsed patch's file sections. Both
+# report when entries were omitted.
+DIFF_CHANGE_LIST_MAX_FILES = 2000
+
 TEXT_PREVIEW_CHUNK_BYTES = 2 * 1024 * 1024
 # Each Load more asks for twice the last chunk, capped here, so reaching a
 # large file takes a handful of clicks while no single click stalls.
@@ -96,7 +122,7 @@ TEXT_PREVIEW_MAX_CHUNK_BYTES = 8 * 1024 * 1024
 # compressed artifact.
 TEXT_PREVIEW_REQUEST_MAX_BYTES = 16 * 1024 * 1024
 # Highlight.js tokenization plus attached-DOM layout creates one span per token.
-# Chromium 141 measurements in docs/large-content-rendering.md put representative
+# Chromium 141 measurements in docs/arch-large-content-rendering.md put representative
 # 512 KiB sources at 0.34–1.14 s and 29k–170k spans; 2 MiB reaches 1.48–4.45 s
 # and 117k–682k spans. The shell performs this work after first paint and keeps
 # the loaded syntax-highlighted prefix at or below this bound.
@@ -109,13 +135,14 @@ SYNTAX_HIGHLIGHT_MAX_BYTES = 512 * 1024
 # library when no depth is given. The opened provider itself discovers without a
 # depth limit.
 INVENTORY_MAX_DEPTH = 20
-# The discovery budget: the most regular files the inventory discovers for one served
+# The built-in default discovery budget, overridden only by the operator setting
+# ``inventory_max_files`` (``user_settings.py``): the most regular files discovered per served
 # root (``DiscoveryBudget.max_files``). It bounds the memory the retained index holds
 # and the time a first walk takes. Discovery streams entries as it finds them, so
 # routes answer from a partial index at once; this is where it stops. At the cap the
 # provider reports partial coverage with a resource-budget issue, keeps what it found
 # readable, and stops observing the tree; see "The Cap" in
-# docs/project/architecture/arch-inventory-provider.md. docs/scale-benchmark.md measures
+# docs/project/architecture/arch-inventory-provider.md. docs/benchmark-scale.md measures
 # walk times.
 INVENTORY_MAX_FILES = 500_000
 # One provider read may materialize this many tree rows. Complete route and event
@@ -250,6 +277,9 @@ RECENT_RECLUSTER_DEBOUNCE_MS = 100
 # while the eager inventory walk is active. Keep the cadence human-
 # visible but quiet; the server ETag buckets responses by the same
 # file-count stride so unchanged buckets return 304.
+# Four local reads of each status route took under 4 ms (163-byte index progress,
+# 497-byte source status). Allow a busy host and the 3 s server-held page probe.
+STATUS_REQUEST_TIMEOUT_MS = 10_000
 INDEX_PROGRESS_POLL_MS = 1_000
 INDEX_PROGRESS_UPDATE_FILES = 1_024
 
@@ -643,6 +673,7 @@ def client_settings_dict(
         "RECENT_WINDOW_SECONDS": RECENT_WINDOW_SECONDS,
         "RECENT_CLUSTER_PCT": RECENT_CLUSTER_PCT,
         "RECENT_RECLUSTER_DEBOUNCE_MS": RECENT_RECLUSTER_DEBOUNCE_MS,
+        "STATUS_REQUEST_TIMEOUT_MS": STATUS_REQUEST_TIMEOUT_MS,
         "INDEX_PROGRESS_POLL_MS": INDEX_PROGRESS_POLL_MS,
         "INDEX_PROGRESS_UPDATE_FILES": INDEX_PROGRESS_UPDATE_FILES,
         "PENDING_TALLY_DIAGNOSTIC_DELAY_MS": PENDING_TALLY_DIAGNOSTIC_DELAY_MS,
@@ -669,6 +700,7 @@ def client_settings_dict(
         "DIFF_FOLD_THRESHOLD": DIFF_FOLD_THRESHOLD,
         "DIFF_FOLD_VISIBLE": DIFF_FOLD_VISIBLE,
         "DIFF_GAP_LINES": DIFF_GAP_LINES,
+        "DIFF_FULL_SOURCE_MAX_LINES": DIFF_FULL_SOURCE_MAX_LINES,
         "SYNTAX_HIGHLIGHT_MAX_BYTES": syntax_highlight_max_bytes,
         "SYNTAX_LANGUAGE_BY_BASENAME": dict(SYNTAX_LANGUAGE_BY_BASENAME),
         "SYNTAX_LANGUAGE_BY_EXTENSION": dict(SYNTAX_LANGUAGE_BY_EXTENSION),
@@ -723,6 +755,7 @@ __all__ = [
     "GIT_SUBPROCESS_MAX_BYTES",
     "GIT_SUBPROCESS_TIMEOUT_S",
     "INDEX_PROGRESS_POLL_MS",
+    "STATUS_REQUEST_TIMEOUT_MS",
     "INDEX_PROGRESS_UPDATE_FILES",
     "INVENTORY_MAX_DEPTH",
     "INVENTORY_MAX_FILES",

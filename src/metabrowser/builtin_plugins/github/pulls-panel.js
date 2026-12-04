@@ -50,6 +50,11 @@ import {
   setupHelp,
   unavailableText,
 } from "./copy.js";
+import {
+  browserRequests,
+  VISIBLE_METADATA_TIMEOUT_MS as CORE_VISIBLE_TIMEOUT_MS,
+  createOperationalRequests,
+} from "./operational-requests.js";
 import { createRowExpansion } from "./pull-files-tree.js";
 import { mountFileTree } from "./pull-files-view.js";
 import {
@@ -144,14 +149,8 @@ export const PREFETCH_RESTED = 2;
 export const FILES_DWELL_MS = 500;
 // Existing measured GraphQL transport bound (exp-048); queues cover the whole viewport/catalog.
 const CORE_BATCH_SIZE = 8;
-// How long the panel waits for a batch's answer, a cache check unless it starts a read.
-// Measured 2026-11-13 on 5,000 cataloged PRs: 14-34 ms idle; about 0.47 s, at most
-// 0.73 s, beside eight 1000-row list reads. The slowest ever logged was 6.5 s, in a
-// window serving a large repository, before those checks cost 2.5 times less. Each
-// timeout is above all of these: an answer given up on is work thrown away and asked
-// for again. A reader's next viewport aborts a visible batch sooner. A background batch
-// is aborted by any visible one, so its timeout only ends a server that never answers.
-const CORE_VISIBLE_TIMEOUT_MS = 10000;
+// Visible cache reads use the shared measured metadata allowance. A background batch
+// yields to visible work; this separate allowance only ends a server that never answers.
 const CORE_BACKGROUND_TIMEOUT_MS = 30000;
 // A release clears ownership in memory, reading no disk.
 const CORE_RELEASE_TIMEOUT_MS = 2000;
@@ -216,6 +215,26 @@ export const MAX_PEEKED = 4;
 // for every comparison read on its way to end before it sends its own (`quiet` in
 // comparison-prefetch.js).
 const WARM_IDLE_TIMEOUT_MS = 1000;
+// How long a row's or a stack's change line read waits for the browser to be free: a frame.
+// A row drawn without its line shows a placeholder after the quiet period
+// (`--loading-state-delay`, 50 ms), and a line read is the cache's alone, 9 to 80 ms here.
+// Read when idle and behind the page's comparisons, as the warms are, the rows a `#974`
+// open revealed in the quick demo waited 0.9 s in placeholders while the page loaded, at a
+// load average of 38 (2026-12-01); within a frame, their read is sent as they are drawn.
+const LINE_IDLE_TIMEOUT_MS = 16;
+// The pull requests a pick reads the lines of on each side of the picked row, nearest first:
+// the rows a reveal of it draws. Headless Chrome 2026-12-01, a 1200 by 820 window: the
+// navigation pane is 526 px tall, which holds about 13 rows of 41.5 px, wherever the reveal
+// puts the picked row in it, so twelve each side covers the pane whatever side it scrolls
+// in from. The read is the cache's alone, one request for the picked window and the rows
+// drawn together, 3 to 4 ms for 25 rows against the stand-in and 9 to 80 ms for a drawn
+// window of cached lists (`LINE_IDLE_TIMEOUT_MS`), under one read's `MAX_SUMMARY_NUMBERS`.
+export const REVEAL_ROWS = 12;
+// How long a page of the list read ahead for a picked pull request (`warmReveal`) waits to be
+// used by the reveal that follows it: a reader who presses Enter on a selection does so within
+// seconds, and a page older than the list's own freshness window (`fresh_for_s`, 30 s) says
+// what the list said then. Its `contentOf` check still holds a list whose rows changed.
+const WARMED_READ_MS = 15_000;
 const FETCHING = "Fetching pull requests…";
 // Folders start open up to the measured file-list cap. Chrome 152, 2026-11-03: the
 // first 1,183 files of django/django#15387 made 1,503 rows; 3,000 stress files made
@@ -228,7 +247,7 @@ export const MAX_HELD_TREES = 8;
 
 // What the panel says of a way a refresh can end that it words itself, and of any outcome
 // neither it nor copy.js's shared words name, in one sentence each: a cached list shows
-// under any of them, and the connection row says so after it.
+// under any of them, and the operational status explains it separately.
 /** @type {Readonly<Record<string, string>>} */
 const FAILURES = Object.freeze({
   not_found_or_private: "GitHub could not find this repository or grant access to it.",
@@ -306,6 +325,8 @@ const CHECKOUT_NOT_LISTED =
  *   catalogReady: boolean,
  *   connection: {state: "working" | "connected" | "paused" | "unavailable", text: string,
  *     canRefresh: boolean, retrying?: true, refreshing?: true, help?: "install" | "update"} | null,
+ *   operation: MetabrowserOperationalStatus | null,
+ *   advisory: string | null,
  *   refreshingRows?: number[],
  *   empty: string | null,
  *   progress: string | null,
@@ -382,7 +403,7 @@ function pullsCount(count, formatCount) {
 
 /**
  * What a list's last refresh failure says to a reader. Paging checks the settled
- * state, while the connection row can keep showing it during a recovery attempt.
+ * state, while the operational status can keep showing it during a recovery attempt.
  * @param {PullsEnvelope} envelope
  * @param {(iso: string) => string} formatTime
  * @param {{includeWhileRefreshing?: boolean}} [options]
@@ -426,14 +447,55 @@ function watchPaused(envelope) {
 }
 
 /**
+ * Typed operational state for the shared navigation surface. Content advisories never
+ * enter it, and a healthy refresh clears it without clearing the list.
+ * @param {PullsModel["connection"]} connection
+ * @param {boolean} holding
+ * @returns {MetabrowserOperationalStatus | null}
+ */
+export function describeOperationalStatus(connection, holding) {
+  if (connection === null || connection.state === "connected" || connection.text === "") {
+    return null;
+  }
+  const working = connection.state === "working";
+  const busy = working || connection.retrying === true || connection.refreshing === true;
+  const help = connection.help;
+  return {
+    state: working
+      ? "working"
+      : holding
+        ? "degraded"
+        : connection.state === "paused" && !connection.canRefresh
+          ? "paused"
+          : "failed",
+    text: connection.text,
+    busy,
+    ...(connection.retrying ? { retrying: true } : {}),
+    action:
+      help !== undefined
+        ? {
+            label: help === "install" ? "Install GitHub CLI" : "Update GitHub CLI",
+            href: "https://cli.github.com/",
+            disabled: false,
+          }
+        : connection.canRefresh || (!working && busy)
+          ? {
+              label: "Retry",
+              disabled: !connection.canRefresh,
+            }
+          : null,
+  };
+}
+
+/**
  * What the panel shows for one list. Pure.
  *
  * *rows* are the rows held so far, already described; the envelope is the last answer, whose
  * own `rows` are only a window.
  *
  * Rows already shown are never covered by progress. The navigation's Refresh gives the
- * latest completed refresh in its tooltip. The connection row explains first load,
- * incomplete results, and failures. *refreshingRows* are the rows
+ * latest completed refresh in its tooltip. Operational status explains first load and
+ * failures; a content advisory describes incomplete results. *refreshingRows* are the rows
  * whose own data GitHub is being read for now, whose titles breathe too.
  *
  * The list never says how many rows it holds. Below the last row held, `progress` is the
@@ -475,6 +537,8 @@ export function describePulls(envelope, page) {
     countSummary: null,
     catalogReady: envelope?.complete === true && !envelope.refreshing,
     connection: null,
+    operation: null,
+    advisory: envelope?.truncated ? "Some pull requests are not listed." : null,
     empty: null,
     progress: null,
     github: null,
@@ -517,10 +581,16 @@ export function describePulls(envelope, page) {
       canRefresh: online && !working,
     };
     model.live = model.connection.text;
+    model.operation = describeOperationalStatus(model.connection, false);
     return model;
   }
   const failure = refreshFailure(envelope, page.formatTime, { includeWhileRefreshing: true });
-  const holding = envelope.fetched > 0 || page.rows.length > 0;
+  const holding =
+    envelope.fetched > 0 ||
+    page.rows.length > 0 ||
+    ((envelope.state === "current" || envelope.state === "stale") &&
+      envelope.complete &&
+      envelope.total === 0);
   const name = repository === null ? "Pull requests" : `Pull requests of ${repository}`;
   const known = envelope.state === "current" || envelope.state === "stale";
   model.listName = known
@@ -540,6 +610,7 @@ export function describePulls(envelope, page) {
       state: "unavailable",
       text: page.error + cached,
       canRefresh: !heldByRate && !asking,
+      ...(asking ? (holding ? { refreshing: true } : { retrying: true }) : {}),
     };
   } else if (failure !== null) {
     model.connection = {
@@ -554,7 +625,7 @@ export function describePulls(envelope, page) {
   } else {
     model.connection = {
       state: "connected",
-      text: envelope.truncated ? "Some pull requests are not listed." : "",
+      text: "",
       canRefresh: !working,
       ...(working ? { refreshing: true } : {}),
     };
@@ -563,6 +634,7 @@ export function describePulls(envelope, page) {
     model.refreshingRows = page.refreshingRows;
   }
   model.live = model.connection.state === "connected" ? model.listName : model.connection.text;
+  model.operation = describeOperationalStatus(model.connection, holding);
   const belowTotal = envelope.total === null || page.rows.length < envelope.total;
   const providerMayHaveMore =
     !envelope.complete &&
@@ -674,6 +746,7 @@ function pinChanged(response) {
  * A row's record as one read answered it, and when that answer landed, by `now()`.
  * @typedef {{etag: string | null, body: unknown, verified: string | null, at: number}} RecordAnswer
  * @typedef {{
+ *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request(
  *     method: "GET" | "POST",
  *     route: string,
@@ -713,6 +786,7 @@ function pinChanged(response) {
  *   warmComparisons?(numbers: number[]): void,
  *   stackFiles?(): number[],
  *   filesListed?(number: number): void,
+ *   readAhead?(rows: {number: number, head: string | null}[], stacks: import("./pull-stacks.js").NativeStack[], source: string | null): void,
  *   listingFiles?(numbers: number[]): void,
  *   listedFiles?(numbers: number[], idle: boolean): void,
  *   statusScan?(scan: unknown, endedAt: unknown): void,
@@ -789,6 +863,7 @@ function contentOf(envelope) {
  * @param {{filter?: string, current?: number | null, checkout?: boolean}} [options]
  */
 export function createPullsController(deps, options = {}) {
+  const requests = deps.requests ?? browserRequests;
   const checkout = options.checkout === true;
   /** @type {Map<string, HeldList>} */
   const lists = new Map(LISTS.map((name) => [name, emptyList()]));
@@ -967,6 +1042,30 @@ export function createPullsController(deps, options = {}) {
   // put, or at once for a row rested on, and sends nothing when it would repeat the last ask.
   /** @type {number[]} */
   let restedRows = [];
+  // The pull request Quick Search has selected, which Enter opens: warmed first after the
+  // open one, listed under the filter or not, since opening it moves the list to it (`pick`).
+  /** @type {number | null} */
+  let picked = null;
+  /**
+   * The pull requests a reveal of *picked* draws, nearest first, whose change lines are read
+   * ahead (`readRevealAhead`), and whose lists the prefetch names after the open row's.
+   * @type {number[]}
+   */
+  let revealRows = [];
+  /**
+   * Pages of the list read ahead for the picked pull request when the list did not hold it,
+   * by request path, each used once by the read that asks for the same path (`listRequest`).
+   * @type {Map<string, {at: number, response: {status: number, etag: string | null, body: unknown}}>}
+   */
+  const warmedReads = new Map();
+  /**
+   * The rows around the picked pull request read ahead, in the list's order: the window
+   * `readRevealAhead` reads the lines of while the list lacks the row.
+   * @type {{number: number, rows: {number: number, head: string | null}[], source: string | null, reader: string | null} | null}
+   */
+  let warmedWindow = null;
+  /** @type {AbortController | null} */
+  let revealRead = null;
   /** @type {number[]} */
   let viewRows = [];
   // The next rows in view were landed on, not scrolled to: the list was replaced by a
@@ -1230,11 +1329,9 @@ export function createPullsController(deps, options = {}) {
     warmRead = controller;
     try {
       const after = warmAfter === null ? "" : `&after=${warmAfter}`;
-      const response = await deps.request(
-        "GET",
-        `${PULLS_ROUTE}?state=all&limit=${CORE_BATCH_SIZE}${after}`,
-        { signal: controller.signal },
-      );
+      const response = await readList(`${PULLS_ROUTE}?state=all&limit=${CORE_BATCH_SIZE}${after}`, {
+        signal: controller.signal,
+      });
       if (controller.signal.aborted || warmRead !== controller || !coreLive()) {
         return;
       }
@@ -1630,6 +1727,14 @@ export function createPullsController(deps, options = {}) {
       // is not scrolling past, and for rows scrolled to once they stay put.
       const atOnce = landed || viewRows.length === 0;
       viewRows = numbers.slice();
+      if (
+        picked !== null &&
+        current === picked &&
+        revealRows[0] === picked &&
+        numbers.includes(picked)
+      ) {
+        readRevealAhead();
+      }
       if (numbers.length > 0) {
         landed = false;
         askFiles(atOnce ? 0 : FILES_DWELL_MS);
@@ -1709,6 +1814,10 @@ export function createPullsController(deps, options = {}) {
     }
     noteOutside();
     landOnTop();
+    if (!shown) {
+      // The landing may be another row now.
+      warmAhead();
+    }
   }
 
   /** The pull request a landing is opening (`landOnTop`), until the landing ends. */
@@ -2164,7 +2273,7 @@ export function createPullsController(deps, options = {}) {
     soughtRead = controller;
     try {
       const limit = DISPLAY_ROWS;
-      const at = await deps.request("GET", `${PULLS_ROUTE}?state=all&limit=${limit}&at=${number}`, {
+      const at = await listRequest(`${PULLS_ROUTE}?state=all&limit=${limit}&at=${number}`, {
         signal: controller.signal,
       });
       if (disposed || controller.signal.aborted || sought !== number) {
@@ -2285,8 +2394,7 @@ export function createPullsController(deps, options = {}) {
     let after = top.next_after;
     while (rows.length < desired && after !== null) {
       const limit = Math.min(WINDOW_ROWS, desired - rows.length);
-      const response = await deps.request(
-        "GET",
+      const response = await listRequest(
         `${PULLS_ROUTE}?state=${name}&limit=${limit}&after=${after}`,
         { signal: asked.signal },
       );
@@ -2414,11 +2522,10 @@ export function createPullsController(deps, options = {}) {
     /** @type {number[]} */
     let arrivals = [];
     try {
-      const response = await deps.request(
-        "GET",
-        `${PULLS_ROUTE}?state=${name}&limit=${WINDOW_ROWS}`,
-        { etag: list.etag, signal: controller.signal },
-      );
+      const response = await listRequest(`${PULLS_ROUTE}?state=${name}&limit=${WINDOW_ROWS}`, {
+        etag: list.etag,
+        signal: controller.signal,
+      });
       if (
         disposed ||
         request < shownRequest ||
@@ -2650,10 +2757,12 @@ export function createPullsController(deps, options = {}) {
     refreshReads.add(controller);
     render();
     try {
-      const response = await deps.request("POST", REFRESH_ROUTE, {
-        body,
-        signal: controller.signal,
-      });
+      const response = await requests.acknowledge((signal) =>
+        deps.request("POST", REFRESH_ROUTE, {
+          body,
+          signal,
+        }),
+      );
       const answer = /** @type {{pulls?: unknown, code?: unknown} | null} */ (response.body);
       if (disposed || epoch !== requestEpoch || controller.signal.aborted) {
         return;
@@ -2733,22 +2842,38 @@ export function createPullsController(deps, options = {}) {
    * so a warm of it already on its way is its page's rather than a second request, then the
    * rows the pointer or focus last rested on, newest first, the open pull request's
    * neighbours in each of its stacks, which Control-N and Control-P reach, and the anchored
-   * row's neighbours in the list. Only while shown, visible, and online (`stopWarming`);
+   * row's neighbours in the list. While hidden, only the landing and the picked pull
+   * request, as the tab reads ahead (`coreLive`); else only while shown, visible, and
+   * online (`stopWarming`);
    * each is local work, a record from the cache and a comparison from the repository store,
    * with no GitHub call, so the budget's floor and the lane's caps do not hold it, and the
    * warmer's own do. Its record reads are not views, so they add nothing to the records the
    * server's lane refreshes after a scan.
    */
   function warmAhead() {
+    readRevealAhead();
     const list = held();
     if (
       deps.warmComparisons === undefined ||
-      !live() ||
       !online() ||
       list.envelope === null ||
       list.envelope.reason === "not_github" ||
       list.rows.length === 0
     ) {
+      return;
+    }
+    if (!live()) {
+      // Hidden, the tab warms what a switch to it opens first: its landing (`topPull`), and
+      // a pull request picked in Quick Search. Only while it reads ahead (`coreLive`).
+      if (coreLive()) {
+        const landing = topPull();
+        deps.warmComparisons([
+          ...new Set([
+            ...(landing === null ? [] : [landing]),
+            ...(picked === null ? [] : [picked]),
+          ]),
+        ]);
+      }
       return;
     }
     const identity = { source: list.envelope.source, reader: list.envelope.reader };
@@ -2765,11 +2890,254 @@ export function createPullsController(deps, options = {}) {
     deps.warmComparisons([
       ...new Set([
         ...(current === null ? [] : [current]),
+        ...(picked === null ? [] : [picked]),
         ...restedRows.filter(listed),
         ...stacked,
         ...neighbours(),
       ]),
     ]);
+  }
+
+  /**
+   * A GET of the list's route: a page read ahead for the picked pull request, if one waits
+   * under the same path, or the server's answer. A read ahead is used once, and within
+   * `WARMED_READ_MS`.
+   *
+   * @param {string} path
+   * @param {{etag?: string | null, signal: AbortSignal}} options
+   */
+  async function listRequest(path, options) {
+    const kept = warmedReads.get(path);
+    if (kept !== undefined) {
+      warmedReads.delete(path);
+      if (deps.now() - kept.at <= WARMED_READ_MS) {
+        return kept.response;
+      }
+    }
+    return readList(path, options);
+  }
+
+  /**
+   * Ordinary catalog windows, including speculative reads, share one bounded policy.
+   * Detail reads that intentionally wait for server work have their own contract.
+   * @param {string} path
+   * @param {{etag?: string | null, signal: AbortSignal}} options
+   */
+  function readList(path, options) {
+    return requests.readMetadata(
+      (signal) => deps.request("GET", path, { ...options, signal }),
+      options.signal,
+    );
+  }
+
+  /**
+   * Read ahead the list a pick opens, when it does not hold the picked pull request: what a
+   * reveal of it reads on Enter, the catalog's place for it (`readSought`), then the list it
+   * moves to, a first window and each window after it up to the one that holds it
+   * (`poll`, `loadWindow`), so the reveal finds the reads made and the rows near it, with
+   * their change lines. In the quick demo, #974 opened from Quick Search read its place
+   * (24 ms), then five windows one after another (99 to 232 ms each) at a load average of
+   * 40, and showed "Fetching pull requests…" and a placeholder for each line meanwhile
+   * (2026-12-01). The pages are the server's own answers, kept under their paths and used by
+   * the read that asks for the same path (`listRequest`).
+   *
+   * @param {number} number
+   */
+  async function warmReveal(number) {
+    revealRead?.abort();
+    revealRead = null;
+    if (disposed || rowFor(number) !== undefined || number === current || !coreLive()) {
+      return;
+    }
+    const controller = new AbortController();
+    revealRead = controller;
+    const get = async (/** @type {string} */ path) => {
+      const response = await readList(path, { signal: controller.signal });
+      if (disposed || controller.signal.aborted) {
+        throw new Error("superseded");
+      }
+      if (response.status === 200) {
+        warmedReads.set(path, { at: deps.now(), response });
+      }
+      return response;
+    };
+    try {
+      const place = await get(`${PULLS_ROUTE}?state=all&limit=${DISPLAY_ROWS}&at=${number}`);
+      const from = place.status === 200 && isEnvelope(place.body) ? place.body : null;
+      const row = from?.rows[0];
+      if (from === null || row?.number !== number) {
+        return;
+      }
+      const state = row.state === "open" ? "open" : "closed";
+      const reach =
+        lists.get("all")?.keys.has(number) === true ||
+        (typeof from.position === "number" && from.position < DISPLAY_ROWS);
+      const name = filter === state || !reach ? state : "all";
+      const target = /** @type {HeldList} */ (lists.get(name));
+      /** @type {PullRow[]} */
+      const found = name === filter ? [...target.rows] : [];
+      let after = name === filter ? target.nextAfter : null;
+      let identity = from;
+      if (name !== filter) {
+        const top = await get(`${PULLS_ROUTE}?state=${name}&limit=${WINDOW_ROWS}`);
+        if (top.status !== 200 || !isEnvelope(top.body)) {
+          return;
+        }
+        identity = top.body;
+        found.push(...top.body.rows.map((entry) => describeRow(entry)));
+        after = top.body.next_after;
+      }
+      while (!found.some((entry) => entry.number === number) && after !== null) {
+        if (found.length >= target.displayLimit) {
+          break;
+        }
+        const limit = Math.min(WINDOW_ROWS, target.displayLimit - found.length);
+        const page = await get(`${PULLS_ROUTE}?state=${name}&limit=${limit}&after=${after}`);
+        if (page.status !== 200 || !isEnvelope(page.body)) {
+          return;
+        }
+        found.push(...page.body.rows.map((entry) => describeRow(entry)));
+        after = page.body.next_after;
+      }
+      if (found.some((entry) => entry.number === number)) {
+        warmedWindow = {
+          number,
+          rows: found.map((entry) => ({ number: entry.number, head: entry.head })),
+          source: identity.source,
+          reader: identity.reader,
+        };
+        readRevealAhead();
+      }
+    } catch {
+      // A read that failed or was superseded reads nothing ahead; the reveal reads its own.
+    } finally {
+      if (revealRead === controller) {
+        revealRead = null;
+      }
+    }
+  }
+
+  /**
+   * Read ahead what a reveal of the picked pull request draws: the change lines of its row
+   * and the rows around it, and of the stacks they are in, from the cache, so the list that
+   * moves to it paints them with its rows. A pick (`pick`) comes when Quick Search selects a
+   * pull request, before Enter opens it, and opening it moves the list to it, drawing rows
+   * the panel had not drawn, a window far from the top it kept hidden: their lines were
+   * read only once drawn, and their placeholders showed past the quiet period. A pull
+   * request the list does not hold is read ahead with the list it moves to (`warmReveal`),
+   * whose rows these are.
+   */
+  function readRevealAhead() {
+    // Opening a Quick Search result can change the list's filter and scroll position.
+    // Keep its neighbors in the prefetch queue until the measured viewport replaces them.
+    // Each files ask replaces the server's queue, even while the list is moving.
+    if (
+      picked !== null &&
+      current === picked &&
+      revealRows[0] === picked &&
+      coreLive() &&
+      !viewRows.includes(picked)
+    ) {
+      return;
+    }
+    const order = grouping();
+    const at = picked === null ? undefined : order.at.get(picked);
+    /** @type {{number: number, head: string | null}[]} */
+    let rows = [];
+    let source = held().envelope?.source ?? null;
+    let reader = held().envelope?.reader;
+    if (picked !== null && picked !== current && coreLive()) {
+      /** @type {number[]} */
+      let sequence = [];
+      /** @type {Map<number, string | null>} */
+      const heads = new Map();
+      if (at !== undefined) {
+        sequence = order.keys;
+        for (const key of order.keys) {
+          if (key > 0) {
+            heads.set(key, rowFor(key)?.head ?? null);
+          }
+        }
+      } else if (warmedWindow?.number === picked) {
+        sequence = warmedWindow.rows.map((row) => row.number);
+        for (const row of warmedWindow.rows) {
+          heads.set(row.number, row.head);
+        }
+        source = warmedWindow.source;
+        reader = warmedWindow.reader;
+      }
+      const place = sequence.indexOf(picked);
+      if (place >= 0) {
+        const side = (/** @type {number} */ step) => {
+          /** @type {number[]} */
+          const found = [];
+          for (
+            let i = place + step;
+            i >= 0 && i < sequence.length && found.length < REVEAL_ROWS;
+            i += step
+          ) {
+            if (sequence[i] > 0 && heads.has(sequence[i])) {
+              found.push(sequence[i]);
+            }
+          }
+          return found;
+        };
+        const before = side(-1);
+        const after = side(1);
+        const numbers = [picked];
+        for (let i = 0; i < REVEAL_ROWS; i += 1) {
+          numbers.push(...[after[i], before[i]].filter((number) => number !== undefined));
+        }
+        // The reveal draws a stack's members together, wherever the list's own order puts
+        // them (`groupByStack`), so each row's stack mates are read with it. In the quick
+        // demo, #994 was drawn beside its stack mate #993 above #974, though the list's own
+        // order put it outside these rows, and its tally showed a placeholder (2026-12-01).
+        const mates =
+          source === null
+            ? null
+            : { source, reader: /** @type {string | null} */ (reader ?? null) };
+        if (mates !== null) {
+          for (const number of [...numbers]) {
+            for (const stack of stackMembership(stackIndex, mates, number)) {
+              for (const member of stack.pulls) {
+                if (heads.has(member) && !numbers.includes(member)) {
+                  numbers.push(member);
+                }
+              }
+            }
+          }
+        }
+        rows = numbers.map((number) => ({ number, head: heads.get(number) ?? null }));
+      }
+    }
+    const numbers = rows.map((row) => row.number);
+    if (numbers.join(",") === revealRows.join(",")) {
+      return;
+    }
+    revealRows = numbers;
+    const identity =
+      source === null ? null : { source, reader: /** @type {string | null} */ (reader ?? null) };
+    deps.readAhead?.(
+      rows,
+      [
+        ...new Map(
+          numbers.flatMap((number) =>
+            identity === null
+              ? []
+              : stackMembership(stackIndex, identity, number).map((stack) => [stack.number, stack]),
+          ),
+        ).values(),
+      ],
+      source,
+    );
+    // The lists these rows' lines sum are asked of the lane, after the open row's.
+    if (numbers.length > 0) {
+      if (shown) {
+        askFiles(0);
+      } else {
+        askAhead();
+      }
+    }
   }
 
   /**
@@ -2833,11 +3201,12 @@ export function createPullsController(deps, options = {}) {
     const listed = (/** @type {number} */ number) => rowFor(number) !== undefined;
     // Read ahead, no row has been rested on or measured: the open row, then the tab's order.
     const own = ahead
-      ? [...new Set([...(current === null ? [] : [current]), ...pulls])]
+      ? [...new Set([...(current === null ? [] : [current]), ...revealRows, ...pulls])]
       : [
           ...new Set([
             ...restedRows.filter(listed),
             ...(current === null ? [] : [current]),
+            ...revealRows,
             ...near,
             ...viewRows.filter(listed),
           ]),
@@ -3094,8 +3463,7 @@ export function createPullsController(deps, options = {}) {
     const limit = Math.min(WINDOW_ROWS, list.displayLimit - list.rows.length);
     let advanced = false;
     try {
-      const response = await deps.request(
-        "GET",
+      const response = await listRequest(
         `${PULLS_ROUTE}?state=${name}&limit=${limit}&after=${after}`,
         { signal: controller.signal },
       );
@@ -3832,6 +4200,21 @@ export function createPullsController(deps, options = {}) {
         }
       }
     },
+    /**
+     * Quick Search selected a pull request, which Enter opens: warm its comparison and the
+     * first step of its guide, the page's front (`warmAhead`), so the page it opens draws
+     * them at once. In the quick demo, #974 opened through `#` drew its guide's skeleton for
+     * 350 ms at a load average of 47, though the cache held it (2026-12-01).
+     *
+     * @param {number} number
+     */
+    pick(number) {
+      if (!disposed && picked !== number) {
+        picked = number;
+        warmAhead();
+        void warmReveal(number);
+      }
+    },
     /** The reader neared the end of the displayed rows. */
     reachedEnd: () => extendDisplay(),
     /**
@@ -3984,6 +4367,8 @@ export function createPullsController(deps, options = {}) {
       clearProbeTimer();
       clearWalk();
       cancelReads();
+      revealRead?.abort();
+      warmedReads.clear();
       seek(null);
       peeked.clear();
     },
@@ -4004,6 +4389,8 @@ export function createPullsController(deps, options = {}) {
       }
       return Promise.resolve(null);
     },
+    /** A returning tab restores its status even when its unchanged model needs no paint. */
+    operation: () => (disposed ? null : model().operation),
     snapshot: () => ({
       filter,
       current,
@@ -4030,7 +4417,7 @@ export function createPullsController(deps, options = {}) {
  * @param {MetabrowserPublicSdk["perf"]} perf
  * @param {"GET" | "POST"} method
  * @param {string} route
- * @param {{etag?: string | null, body?: unknown, signal?: AbortSignal}} options
+ * @param {{etag?: string | null, body?: unknown, signal?: AbortSignal, reportFailure?: MetabrowserEventReports["failure"]}} options
  * @returns {Promise<PullsResponse>}
  */
 async function request(perf, method, route, options) {
@@ -4042,21 +4429,44 @@ async function request(perf, method, route, options) {
   if (method === "POST") {
     headers["content-type"] = "application/json";
   }
-  const response = await fetch(route, {
-    method,
-    headers,
-    cache: "no-store",
-    body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
-    signal: options.signal,
-  });
+  const listOperation = [PULLS_ROUTE, REFRESH_ROUTE].includes(route.split("?")[0]);
+  /** @param {unknown} subject @param {"transport_failed" | "invalid_response"} code */
+  const reportFailure = (subject, code) => {
+    if (listOperation && !options.signal?.aborted) {
+      options.reportFailure?.(subject, { action: "refresh", scope: "github.pulls", code });
+    }
+  };
+  let response;
+  try {
+    response = await fetch(route, {
+      method,
+      headers,
+      cache: "no-store",
+      body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
+      signal: options.signal,
+    });
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === "AbortError")) {
+      reportFailure(error, "transport_failed");
+    }
+    throw error;
+  }
   let decoded = null;
+  let invalidCode = /** @type {"transport_failed" | "invalid_response"} */ ("invalid_response");
   if (response.status !== 304) {
     try {
       decoded = await perf.measureAsync("githubPulls:decode", () => response.json(), {
         route: route.split("?")[0],
       });
-    } catch {
+    } catch (error) {
       decoded = null;
+      invalidCode = error instanceof SyntaxError ? "invalid_response" : "transport_failed";
+    }
+  }
+  if (response.status >= 200 && response.status < 300 && listOperation) {
+    const envelope = route.split("?")[0] === PULLS_ROUTE ? decoded : decoded?.pulls;
+    if (!isEnvelope(envelope)) {
+      reportFailure(response, invalidCode);
     }
   }
   return {
@@ -4076,6 +4486,7 @@ async function request(perf, method, route, options) {
  * @param {MetabrowserPublicSdk} mb
  */
 export function mountPullsPanel(container, ctx, mb) {
+  const requests = createOperationalRequests(mb.errors);
   const nav = ctx.pullsNav;
   if (nav === undefined) {
     throw new Error("metabrowser github plugin: the Pulls panel needs its host");
@@ -4110,27 +4521,35 @@ export function mountPullsPanel(container, ctx, mb) {
   });
   // The count and the connection are the shell's navigation metadata line (`.nav-metadata`,
   // docs/design-system.md, "Navigation Metadata Line"): two lines of one band under the
-  // toolbar, set as the Files and Commits tallies are. The connection is shown for
-  // first load, incomplete results, and failures.
+  // toolbar, set as the Files and Commits tallies are. Operational state is mounted
+  // separately in the shell's fixed status host; content advisories stay with the list.
   const status = h("p", { class: "github-pulls-status nav-metadata" });
   // A tree: a row's changed files hang off it as a group. Its keys are this view's, bound by
   // the tab's host; the Files tree's keyboard handler is scoped to the Files tab and never
   // sees these rows.
   const list = h("ul", { class: "github-pulls-list", role: "tree" });
   const empty = h("p", { class: "github-pulls-empty" });
-  const connectionMessage = h("span", { class: "mb-refreshing-muted" });
-  const spinner = h("span", { class: "github-pulls-connection-spinner", hidden: "" }, [
-    h("span", { class: "spinner spinner-sm", "aria-hidden": "true" }),
-  ]);
-  const connectionText = h("span", { class: "github-pulls-connection-text" }, [
-    spinner,
-    connectionMessage,
-  ]);
-  const connectionHelp = h("span", { hidden: "" });
-  const connection = h("div", { class: "github-pulls-connection nav-metadata nav-metadata-note" }, [
-    connectionText,
-    connectionHelp,
-  ]);
+  const advisory = h("div", {
+    class: "notice github-pulls-advisory",
+    "data-severity": "warning",
+    role: "status",
+  });
+  const operational = mb.mountOperationalStatus(nav.operationalStatus ?? null, {
+    scope: "github.pulls",
+    activate: () => {
+      void controller.refresh();
+    },
+    restoreFocus() {
+      if (!panelShown || windowDisposed) {
+        return;
+      }
+      const anchor = controller.snapshot().anchor;
+      const row = anchor === null ? null : rowElement(anchor);
+      (row ?? tallies.find(({ value }) => value === controller.snapshot().filter)?.chip)?.focus({
+        preventScroll: true,
+      });
+    },
+  });
   // A pull request the address names that the list does not hold: a line of the band, as
   // the Files tree's outside-filter note is, there only while it has something to say
   // (docs/design-system.md, "Navigation Reveals the Item").
@@ -4151,14 +4570,14 @@ export function mountPullsPanel(container, ctx, mb) {
   // The filters are the tab's toolbar: in the navigation's toolbar slot when the host has one,
   // at the slot's height, so the list starts where the Files tree does. There they are a
   // toolbar row, which wraps between its controls in a narrow pane (`.nav-toolbar-row` in
-  // the shell's styles.css). The count and connection lines go in the band under the slot
+  // the shell's styles.css). The count goes in the band under the slot
   // when the host has one (`.nav-metadata-band`), outside the scroller that holds the list,
   // so their rule runs the pane's width and they stay in view while the list scrolls, as
   // the Files totals do.
   const toolbar = nav.toolbar ?? null;
   const band = nav.metadata ?? null;
-  const lines = band ? [] : [status, connection];
-  band?.replaceChildren(status, connection);
+  const lines = band ? [] : [status];
+  band?.replaceChildren(status);
   if (toolbar) {
     filters.classList.add("nav-toolbar-row");
     toolbar.replaceChildren(filters);
@@ -4187,6 +4606,7 @@ export function mountPullsPanel(container, ctx, mb) {
    *   changeWords: HTMLElement,
    *   changePending: HTMLElement | null,
    *   changeKey: string,
+   *   changeValue: string | null,
    *   readinessKey: string,
    *   info: PullRow,
    *   key: string,
@@ -4518,6 +4938,7 @@ export function mountPullsPanel(container, ctx, mb) {
       const ask = (method, route, options) =>
         request(mb.perf, method, route, { ...options, signal: options.signal ?? signal });
       tree = mountFileTree({
+        requests,
         decorateExternalLink: mb.decorateExternalLink,
         number,
         autoExpandFiles: AUTO_EXPAND_FILES,
@@ -4538,7 +4959,12 @@ export function mountPullsPanel(container, ctx, mb) {
           : {
               id: `github-stack-files-${stack}`,
               list: createStackFileList(
-                { request: ask, rows: comparisonRows, now: () => Date.now() },
+                {
+                  requests,
+                  request: ask,
+                  rows: comparisonRows,
+                  now: () => Date.now(),
+                },
                 stack,
                 `Changed files of ${stackLabel(stack)}`,
               ),
@@ -4749,6 +5175,11 @@ export function mountPullsPanel(container, ctx, mb) {
   /** @param {PaintedRow} entry @param {PullRow} row @param {string} key */
   function patchRow(entry, row, key) {
     const before = entry.info;
+    const changed =
+      before.title !== row.title ||
+      before.state !== row.state ||
+      before.author !== row.author ||
+      before.avatar !== row.avatar;
     // The run changes only the fields that differ (stack-member-row.js).
     entry.line = runLine(row, entry.line);
     entry.run.show(entry.line);
@@ -4759,6 +5190,7 @@ export function mountPullsPanel(container, ctx, mb) {
     entry.said.textContent = rowSaid(row, entry.label);
     entry.info = row;
     entry.key = key;
+    return changed;
   }
 
   /**
@@ -4856,6 +5288,7 @@ export function mountPullsPanel(container, ctx, mb) {
       changeWords,
       changePending: null,
       changeKey: "",
+      changeValue: null,
       readinessKey: "",
       info: row,
       key,
@@ -4878,11 +5311,13 @@ export function mountPullsPanel(container, ctx, mb) {
     const key =
       readiness === null ? "none" : `${readiness.verdict}:${readiness.tone}:${readiness.label}`;
     if (entry.readinessKey === key) {
-      return;
+      return false;
     }
+    const changed = entry.readinessKey !== "" && entry.readinessKey !== "none" && key !== "none";
     entry.readinessKey = key;
     entry.line = { ...entry.line, readiness };
     entry.run.show(entry.line);
+    return changed;
   }
 
   /**
@@ -4910,12 +5345,15 @@ export function mountPullsPanel(container, ctx, mb) {
         ? `${line.summary.generation}:${line.summary.additions}:${line.summary.deletions}`
         : line.phase;
     if (entry.changeKey === shown) {
-      return;
+      return false;
     }
     entry.changeKey = shown;
+    let changed = false;
     let words = null;
     if (line.phase === "shown") {
       const said = mb.changeLine(rowLineInput(line.summary, null));
+      changed = entry.changeValue !== null && entry.changeValue !== said.label;
+      entry.changeValue = said.label;
       entry.changeLine.replaceChildren(...mb.changeLineNodes(said));
       words = said.label;
     } else if (line.phase === "waiting") {
@@ -4936,6 +5374,7 @@ export function mountPullsPanel(container, ctx, mb) {
       entry.changeLine.replaceChildren();
     }
     entry.changeWords.textContent = rowLineHint(words);
+    return changed;
   }
 
   /**
@@ -5206,22 +5645,22 @@ export function mountPullsPanel(container, ctx, mb) {
     if (entry.key !== key) {
       entry.key = key;
       let name = wholeStackHint(whole.stack);
+      entry.change.removeAttribute("data-tip-text");
       if (line.phase === "shown") {
         // Its line totals alone, with no file statuses, a total of zero left out, as a pull
         // request's row says its own (mb-lqkb, mb-efum).
         const said = mb.changeLine(stackLineInput(line.change));
         // "Stack Overview · +1,234 −567": the dot is a count summary's separator, which the
         // name, saying the line in words, needs no word for.
-        // Totals a member's list could not count, a binary file it listed, are not exact:
-        // the Diff summary's muted "(estimated)" follows them, and the name says so (B4 of
-        // review B on #484).
+        // Keep the estimate explanation off the compact line so it takes no room from
+        // the totals. The accessible name also identifies estimates.
         const estimated = line.change.exact === false;
+        if (estimated) {
+          entry.change.setAttribute("data-tip-text", `${said.text} (estimated across member PRs)`);
+        }
         entry.line.replaceChildren(
           ...mb.countPartsNodes([{ separator: "·" }]),
           ...mb.changeLineNodes(said),
-          ...(estimated
-            ? [h("span", { class: "github-pulls-stack-change-note" }, ["(estimated)"])]
-            : []),
         );
         name = wholeStackHint(whole.stack, estimated ? `${said.label}, estimated` : said.label);
       } else if (line.phase === "waiting") {
@@ -5422,7 +5861,7 @@ export function mountPullsPanel(container, ctx, mb) {
 
   function clearArrivalFlashes() {
     for (const { row } of painted.values()) {
-      row.classList.remove("tree-item-flash-in");
+      mb.clearChangeHighlight(row);
     }
   }
 
@@ -5452,6 +5891,7 @@ export function mountPullsPanel(container, ctx, mb) {
 
   /** @param {number[]} arrivals */
   function paintWindow(arrivals) {
+    const changes = new Set(arrivals);
     let builtRefreshing = false;
     const view = tab.scrollRoot?.getBoundingClientRect();
     const listTop = view === undefined ? 0 : list.getBoundingClientRect().top;
@@ -5474,6 +5914,7 @@ export function mountPullsPanel(container, ctx, mb) {
         continue;
       }
       rowSizes?.unobserve(entry.item);
+      mb.clearChangeHighlight(entry.row);
       trees.get(number)?.detach();
       entry.item.remove();
       painted.delete(number);
@@ -5532,7 +5973,9 @@ export function mountPullsPanel(container, ctx, mb) {
         rowSizes?.observe(entry.item);
         builtRefreshing ||= markRefreshing(entry);
       } else if (entry.key !== key) {
-        patchRow(entry, row, key);
+        if (patchRow(entry, row, key)) {
+          changes.add(row.number);
+        }
       }
       paintPlace(entry, row.number, placed.stack);
       // A pull request under a stack's row is a level in, and its changed files with it
@@ -5541,8 +5984,11 @@ export function mountPullsPanel(container, ctx, mb) {
       entry.item.dataset.level = String(placed.level);
       entry.row.setAttribute("aria-posinset", String(placed.posinset ?? part.index + 1));
       entry.row.setAttribute("aria-setsize", String(placed.setsize ?? placedSize));
-      paintChange(entry);
-      paintReadiness(entry);
+      const changedLine = paintChange(entry);
+      const changedReadiness = paintReadiness(entry);
+      if (changedLine || changedReadiness) {
+        changes.add(row.number);
+      }
       nodes.push(entry.item);
     }
     for (const [key, gap] of gaps) {
@@ -5561,31 +6007,29 @@ export function mountPullsPanel(container, ctx, mb) {
       }
     }
     // The stacks drawn, in the list's order, whose change lines are read, for their Stack
-    // Overview rows; a hidden panel reads none. A stack is drawn where its own row or its Stack
-    // Overview row is: a closed stack's line is read too, so the row has it when the stack
-    // opens, and so is one whose own row is scrolled out of the window above its Stack
-    // Overview row.
+    // Overview rows. A stack is drawn where its own row or its Stack Overview row is: a closed
+    // stack's line is read too, so the row has it when the stack opens, and so is one whose own
+    // row is scrolled out of the window above its Stack Overview row. A hidden panel reads the
+    // lines of the window it keeps too, the rows the tab shows first, so a switch to Pulls
+    // paints them with their lines rather than a placeholder for each line's first read: one
+    // stack's took 331 ms in a demo take at a load average of 36, past the quiet period, and
+    // showed pending through the take's hold (mb-8x43). Each read is the cache's alone, when
+    // the browser is idle, under its lane's hourly cap.
     stackLines?.want(
-      panelShown
-        ? [
-            ...new Map(
-              [...paintedStacks.entries(), ...paintedWholes.entries()]
-                .sort(
-                  ([left], [right]) => (rowIndices.get(left) ?? 0) - (rowIndices.get(right) ?? 0),
-                )
-                .map(([, entry]) => [entry.stack.number, entry.stack]),
-            ).values(),
-          ].map(stackMembers)
-        : [],
+      [
+        ...new Map(
+          [...paintedStacks.entries(), ...paintedWholes.entries()]
+            .sort(([left], [right]) => (rowIndices.get(left) ?? 0) - (rowIndices.get(right) ?? 0))
+            .map(([, entry]) => [entry.stack.number, entry.stack]),
+        ).values(),
+      ].map(stackMembers),
       stackIdentity?.source ?? null,
     );
     // The pull requests drawn, in the list's order, whose runs read their change lines and
-    // their readiness.
-    const drawnPulls = panelShown
-      ? [...painted.entries()].sort(
-          ([left], [right]) => (rowIndices.get(left) ?? 0) - (rowIndices.get(right) ?? 0),
-        )
-      : [];
+    // their readiness, shown or hidden, as the stacks' are.
+    const drawnPulls = [...painted.entries()].sort(
+      ([left], [right]) => (rowIndices.get(left) ?? 0) - (rowIndices.get(right) ?? 0),
+    );
     rowLines?.want(
       drawnPulls.map(([number, entry]) => ({ number, head: entry.info.head })),
       stackIdentity?.source ?? null,
@@ -5628,13 +6072,13 @@ export function mountPullsPanel(container, ctx, mb) {
     // An arrival only belongs to this paint. Overscan, protected offscreen rows,
     // and later virtualized remounts never get an animation.
     if (
-      arrivals.length > 0 &&
+      changes.size > 0 &&
       view !== undefined &&
       panelShown &&
       document.visibilityState === "visible"
     ) {
       const top = Math.max(view.top, filters.getBoundingClientRect().bottom);
-      for (const number of arrivals) {
+      for (const number of changes) {
         const entry = painted.get(number);
         const row = entry?.row;
         if (entry === undefined || !row?.isConnected) {
@@ -5643,7 +6087,7 @@ export function mountPullsPanel(container, ctx, mb) {
         const box = row.getBoundingClientRect();
         if (box.bottom > box.top && box.bottom > top && box.top < view.bottom) {
           // The row's lines arrive together: they are all its link's.
-          row.classList.add("tree-item-flash-in");
+          mb.highlightChange(row, { signal });
         }
       }
     }
@@ -5717,6 +6161,7 @@ export function mountPullsPanel(container, ctx, mb) {
       list.dataset.filter = model.filter;
       for (const [number, entry] of painted) {
         rowSizes?.unobserve(entry.item);
+        mb.clearChangeHighlight(entry.row);
         trees.get(number)?.detach();
       }
       painted.clear();
@@ -5785,8 +6230,7 @@ export function mountPullsPanel(container, ctx, mb) {
     tellAges();
     list.setAttribute("aria-label", model.listName);
     list.hidden = model.rows.length === 0;
-    // Keep the count's space while it loads. Add a connection line only when it has
-    // a status to show.
+    // Keep the count's space while it loads; operational status never enters this band.
     const summary = model.countSummary;
     status.replaceChildren(
       summary === null
@@ -5798,34 +6242,16 @@ export function mountPullsPanel(container, ctx, mb) {
               : h("span", { class: "github-pulls-total-scope" }, mb.countPartsNodes(summary.scope)),
           ]),
     );
-    const connected = model.connection;
-    const working = connected?.state === "working";
-    const retrying = connected?.retrying === true;
-    const refreshing = connected?.refreshing === true;
-    connectionText.classList.toggle("mb-delayed-loading", working);
-    spinner.classList.toggle("mb-delayed-loading", retrying);
-    spinner.hidden = !working && !retrying;
-    // An outage being retried keeps its text beside the cached rows.
-    connectionMessage.classList.toggle("mb-refreshing", refreshing);
-    // Busy is said of the status text, never of Refresh or the line's help link.
-    if (working || retrying || refreshing) {
-      connectionText.setAttribute("aria-busy", "true");
+    operational.update(panelShown ? model.operation : null);
+    if (model.advisory === null) {
+      advisory.remove();
     } else {
-      connectionText.removeAttribute("aria-busy");
-    }
-    const message = connected?.text ?? "";
-    if (refreshing && message === "") {
-      status.setAttribute("aria-busy", "true");
-    } else {
-      status.removeAttribute("aria-busy");
-    }
-    if (message === "") {
-      connection.remove();
-    } else if (connection.parentNode === null) {
-      status.parentNode?.insertBefore(connection, status.nextSibling);
-    }
-    if (connectionMessage.textContent !== message) {
-      connectionMessage.textContent = message;
+      if (advisory.textContent !== model.advisory) {
+        advisory.textContent = model.advisory;
+      }
+      if (advisory.parentNode === null) {
+        container.insertBefore(advisory, list);
+      }
     }
     const breathing = new Set(model.refreshingRows ?? []);
     if (
@@ -5840,24 +6266,6 @@ export function mountPullsPanel(container, ctx, mb) {
       if (any) {
         alignRefreshing(list);
       }
-    }
-    const help = connected?.help ?? "";
-    if (connectionHelp.dataset.help !== help) {
-      connectionHelp.dataset.help = help;
-      connectionHelp.hidden = help === "";
-      connectionHelp.replaceChildren(
-        ...(help === ""
-          ? []
-          : [
-              mb.decorateExternalLink(
-                h(
-                  "a",
-                  { href: "https://cli.github.com/", target: "_blank", rel: "noopener noreferrer" },
-                  [help === "install" ? "Install GitHub CLI" : "Update GitHub CLI"],
-                ),
-              ),
-            ]),
-      );
     }
     empty.textContent = model.empty ?? "";
     empty.hidden = model.empty === null;
@@ -5883,8 +6291,9 @@ export function mountPullsPanel(container, ctx, mb) {
     if (!sameFoot) {
       foot.replaceChildren(...footChildren);
     }
-    if (live.textContent !== model.live) {
-      live.textContent = model.live;
+    const announcement = model.operation === null ? model.live : "";
+    if (live.textContent !== announcement) {
+      live.textContent = announcement;
     }
     paintViewport(arrivals);
   }
@@ -5913,8 +6322,13 @@ export function mountPullsPanel(container, ctx, mb) {
 
   const controller = createPullsController(
     {
+      requests,
       request: (method, route, options) =>
-        request(mb.perf, method, route, { ...options, signal: options.signal ?? signal }),
+        request(mb.perf, method, route, {
+          ...options,
+          signal: options.signal ?? signal,
+          reportFailure: mb.eventReports?.failure,
+        }),
       schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       recheckTail() {
@@ -6003,8 +6417,7 @@ export function mountPullsPanel(container, ctx, mb) {
         }
         outsideNote.textContent = text;
         if (outsideNote.parentNode === null) {
-          const line = connection.parentNode === null ? status : connection;
-          line.parentNode?.insertBefore(outsideNote, line.nextSibling);
+          status.parentNode?.insertBefore(outsideNote, status.nextSibling);
         }
       },
       // A row, walked to by J and K or focused for Control-N, Control-P, or a keyboard Back,
@@ -6027,6 +6440,16 @@ export function mountPullsPanel(container, ctx, mb) {
       filesListed: (number) => stackLines?.listed(number),
       // The lists the prefetch was asked for and has listed, for the rows' change lines
       // (row-lines.js).
+      readAhead: (rows, stacks, source) => {
+        rowLines?.ahead(
+          rows.map((row) => ({
+            number: row.number,
+            head: row.head ?? rowHeads.get(row.number) ?? null,
+          })),
+          source,
+        );
+        stackLines?.ahead(stacks.map(stackMembers), source);
+      },
       listingFiles: (numbers) => rowLines?.listing(numbers),
       listedFiles: (numbers, idle) => rowLines?.listed(numbers, { idle }),
       // What the list's ask said of the scan of every open pull request's status, for the
@@ -6089,12 +6512,16 @@ export function mountPullsPanel(container, ctx, mb) {
       ? null
       : createStackLines({
           read: (number, readSignal) =>
-            request(mb.perf, "GET", `${STACK_CHANGE_ROUTE}?number=${number}`, {
-              signal: readSignal,
-            }),
-          schedule: (callback) => mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
+            requests.readMetadata(
+              (signal) =>
+                request(mb.perf, "GET", `${STACK_CHANGE_ROUTE}?number=${number}`, {
+                  signal,
+                }),
+              readSignal,
+            ),
+          schedule: (callback) => mb.whenIdle(callback, { timeout: LINE_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
-          isVisible: () => document.visibilityState === "visible" && panelShown,
+          isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
           changed: () => queueWindow(),
         });
@@ -6110,13 +6537,22 @@ export function mountPullsPanel(container, ctx, mb) {
       ? null
       : createRowLines({
           read: (numbers, readSignal) =>
-            request(mb.perf, "GET", `${PULL_FILES_SUMMARY_ROUTE}?numbers=${numbers.join(",")}`, {
-              signal: readSignal,
-            }),
-          schedule: (callback) => mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
+            requests.readMetadata(
+              (signal) =>
+                request(
+                  mb.perf,
+                  "GET",
+                  `${PULL_FILES_SUMMARY_ROUTE}?numbers=${numbers.join(",")}`,
+                  {
+                    signal,
+                  },
+                ),
+              readSignal,
+            ),
+          schedule: (callback) => mb.whenIdle(callback, { timeout: LINE_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           settle: settleWindow,
-          isVisible: () => document.visibilityState === "visible" && panelShown,
+          isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
           changed: () => queueWindow(),
         });
@@ -6131,6 +6567,7 @@ export function mountPullsPanel(container, ctx, mb) {
     typeof mb.whenIdle !== "function"
       ? null
       : createRowReadiness({
+          requests,
           read: (numbers, readSignal) =>
             request(mb.perf, "GET", `${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
               signal: readSignal,
@@ -6138,7 +6575,7 @@ export function mountPullsPanel(container, ctx, mb) {
           schedule: (callback) => mb.whenIdle(callback, { timeout: WARM_IDLE_TIMEOUT_MS }),
           cancel: (cancel) => /** @type {() => void} */ (cancel)(),
           settle: settleWindow,
-          isVisible: () => document.visibilityState === "visible" && panelShown,
+          isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
           changed: () => queueWindow(),
         });
@@ -6391,15 +6828,6 @@ export function mountPullsPanel(container, ctx, mb) {
     { signal },
   );
   list.addEventListener("pointerout", () => window.clearTimeout(peekTimer), { signal });
-  list.addEventListener(
-    "animationend",
-    (event) => {
-      if (event.animationName === "tree-row-flash-in" && event.target instanceof HTMLElement) {
-        event.target.classList.remove("tree-item-flash-in");
-      }
-    },
-    { signal },
-  );
   document.addEventListener(
     "visibilitychange",
     () => {
@@ -6481,6 +6909,7 @@ export function mountPullsPanel(container, ctx, mb) {
     },
     nav.shown,
     nav.refreshAhead === true,
+    requests,
   );
   void controller.start({ shown: nav.shown, refreshAhead: nav.refreshAhead });
   showFileOwner(nav.current, nav.file ?? null);
@@ -6489,9 +6918,14 @@ export function mountPullsPanel(container, ctx, mb) {
 
   return Object.freeze({
     topPull: () => controller.topPull(),
+    /** Quick Search selected this pull request (`pick`). @param {number} number */
+    pick: (number) => controller.pick(number),
     /** @param {boolean} visible */
     setShown(visible) {
       panelShown = visible;
+      if (!visible) {
+        operational.update(null);
+      }
       if (visible && revealedPlace !== null && tab.scrollRoot !== null) {
         // The scroll the tab is shown at is the shell's, its saved scroll put back
         // (main-tabs.js, `activateNavPanel`), not the reader's: the row a reveal placed is
@@ -6505,6 +6939,7 @@ export function mountPullsPanel(container, ctx, mb) {
       stacks.setShown(visible);
       controller.setShown(visible);
       if (visible) {
+        operational.update(controller.operation());
         queueWindow();
       } else {
         // The place a reveal put the list in stays (keptPlace).
@@ -6687,7 +7122,8 @@ export function mountPullsPanel(container, ctx, mb) {
       // What it put in the toolbar slot and the band under it, outside the container.
       filters.remove();
       status.remove();
-      connection.remove();
+      advisory.remove();
+      operational.dispose();
       outsideNote.remove();
     },
   });

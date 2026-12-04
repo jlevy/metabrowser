@@ -163,6 +163,17 @@ class FakeElement extends FakeNode {
   addEventListener(type, listener) {
     this.listeners.set(type, listener);
   }
+  getAnimations() {
+    if (!this.classList.contains("tree-item-flash-in")) {
+      return [];
+    }
+    this.flashAnimation ??= {
+      animationName: "tree-row-flash-in",
+      currentTime: 0,
+      finished: new Promise(() => {}),
+    };
+    return [this.flashAnimation];
+  }
   closest(selector) {
     const [tag, name] = selector.split(".");
     for (let node = this; node !== null; node = node.parentNode) {

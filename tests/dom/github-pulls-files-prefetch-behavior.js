@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Changed-files prefetch in the Pulls panel: the rows a reader is likely to expand, those in
 // view and the one the pointer or focus rests on, have their lists read behind the reader, so a
 // first expansion draws from the cache. The exact production panel and file-tree controllers
@@ -244,11 +245,14 @@ function rig({
   const listedForStacks = [];
   /** Each ask of the page's comparison warmer, the numbers it named. */
   const warmAsks = [];
+  /** Each read ahead of the rows a reveal draws: its rows, their stacks, and its source. */
+  const revealAsks = [];
   return {
     server,
     now: () => now,
     timers,
     warmAsks,
+    revealAsks,
     deps: {
       request,
       schedule,
@@ -268,6 +272,9 @@ function rig({
       filterChanged() {},
       warmComparisons(numbers) {
         warmAsks.push(numbers);
+      },
+      readAhead(numbers, stacks, source) {
+        revealAsks.push({ numbers, stacks: stacks.map((stack) => stack.number), source });
       },
       ...(stackFiles === undefined
         ? {}
@@ -404,6 +411,139 @@ const stories = {
       "the rested row is read as soon as the list being read ends",
     );
     assert.equal(seen.server.lane.running, null, "the lane ends with the rows asked for");
+    controller.dispose();
+  },
+
+  // ── A pick reads ahead the rows its reveal draws ──────────────
+  // Quick Search selects a pull request far down the list. Opening it moves the list there, to
+  // rows the panel had not drawn: their change lines and stacks' lines are read before Enter,
+  // nearest the picked row first, REVEAL_ROWS each side, and their lists are asked of the
+  // lane after the open row's, the picked row's first. A pick of a pull request the list does
+  // not hold reads nothing, and the pick of the open one clears the read.
+  async picked({ panel, numbers }, facts) {
+    const seen = rig();
+    const controller = panel.createPullsController(seen.deps, { filter: "open" });
+    await controller.start({ shown: true });
+    await seen.advance(0);
+    const far = numbers[40];
+    const mark = seen.mark();
+    controller.pick(far);
+    await seen.advance(0);
+    const reads = seen.revealAsks;
+    assert.equal(reads.length, 1, "one read ahead for the pick");
+    const read = { numbers: reads[0].numbers.map((row) => row.number) };
+    facts.revealAsk = {
+      first: read.numbers[0],
+      count: read.numbers.length,
+      aroundPicked: read.numbers.every(
+        (number) => Math.abs(numbers.indexOf(number) - 40) <= panel.REVEAL_ROWS,
+      ),
+    };
+    assert.equal(read.numbers[0], far, "the picked row is read first");
+    assert.deepEqual(read.numbers.slice(1, 3), [numbers[41], numbers[39]], "then its neighbours");
+    assert.equal(read.numbers.length, 2 * panel.REVEAL_ROWS + 1);
+    assert(facts.revealAsk.aroundPicked);
+    const lists = seen.asks(mark).flatMap((ask) => ask.files);
+    assert(lists.includes(far), "the picked row's list is asked of the lane");
+    assert(lists.indexOf(far) < lists.indexOf(numbers[39]), "nearest first");
+    controller.pick(far);
+    await seen.advance(0);
+    assert.equal(seen.revealAsks.length, 1, "the same pick reads nothing more");
+    controller.setCurrent(far);
+    await seen.advance(0);
+    assert.deepEqual(
+      seen.revealAsks.at(-1).numbers.map((row) => row.number),
+      read.numbers,
+      "opening the pick keeps its predicted rows while the old viewport is still measured",
+    );
+    controller.prepareVisible([numbers[39], far, numbers[41]]);
+    await seen.advance(0);
+    assert.deepEqual(
+      seen.revealAsks.at(-1).numbers,
+      [],
+      "the new measured viewport takes over the picked row's neighbors",
+    );
+    controller.pick(999999);
+    await seen.advance(0);
+    facts.revealUnknown = seen.revealAsks.at(-1).numbers;
+    assert.deepEqual(facts.revealUnknown, [], "a pull request the list lacks reads nothing");
+    controller.dispose();
+  },
+
+  // ── A pick the list lacks reads its list ahead ────────────────
+  // The pull request Quick Search selects is in no row the list holds: opening it reads its
+  // place in All, then All's first window and each window after it up to the one that holds
+  // it. Those reads are made at the pick, kept, and used once by the reveal's own, which
+  // finds them answered; the rows around it have their lines read ahead with their heads.
+  async pickedFar({ panel }, facts) {
+    const seen = rig();
+    const far = 700001;
+    const page = (from, count, after) => ({
+      ...panelAnswer,
+      total: 300,
+      next_after: after,
+      rows: Array.from({ length: count }, (_, i) => ({
+        ...rows[0],
+        number: from - i,
+        head_oid: String(from - i).padStart(40, "a"),
+      })),
+    });
+    const gets = [];
+    const request = seen.deps.request;
+    seen.deps.request = async (method, url, options) => {
+      const text = String(url);
+      if (method === "GET" && text.includes("/pulls?")) {
+        gets.push(text.replace(/.*\/pulls\?/, ""));
+        const query = new URL(text, "http://x").searchParams;
+        if (query.has("at")) {
+          return {
+            status: 200,
+            etag: null,
+            body: {
+              ...page(far, 1, null),
+              position: 150,
+              rows: [{ ...rows[0], number: far, state: "closed" }],
+            },
+          };
+        }
+        const after = query.get("after");
+        if (query.get("state") === "open") {
+          return { status: 200, etag: null, body: page(900000, 30, null) };
+        }
+        return {
+          status: 200,
+          etag: null,
+          body:
+            after === null
+              ? page(900000, 100, "c1")
+              : after === "c1"
+                ? page(880100, 100, "c2")
+                : page(700100, 100, "c3"),
+        };
+      }
+      return request(method, url, options);
+    };
+    const controller = panel.createPullsController(seen.deps, { filter: "open" });
+    await controller.start({ shown: true });
+    await seen.advance(0);
+    gets.length = 0;
+    controller.pick(far);
+    for (let turn = 0; turn < 8; turn += 1) {
+      await seen.advance(0);
+    }
+    facts.farReads = [...gets];
+    assert(
+      gets[0].startsWith("state=all&limit=500&at=700001"),
+      "the catalog's place is read first",
+    );
+    assert(
+      gets.some((read) => read.includes("state=all&limit=100&after=c1")),
+      `windows follow ${gets.join(" ")}`,
+    );
+    const [read] = seen.revealAsks.slice(-1);
+    assert.equal(read.numbers[0].number, far, "the rows around the picked row are read ahead");
+    assert.equal(read.numbers[0].head, String(far).padStart(40, "a"), "with their heads");
+    assert.equal(read.numbers.length, panel.REVEAL_ROWS + 1, "the pages end at the picked row");
     controller.dispose();
   },
 
@@ -696,11 +836,12 @@ const stories = {
   // rests ahead of the neighbours. Once the stacks are known, the open pull request's
   // neighbours in its stack follow the rests, base side last: the members a Control-N or
   // Control-P reaches. A panel hidden, parked, or offline asks for nothing, which empties the
-  // warmer's queue, and a hidden one names nothing more.
+  // warmer's queue, and a hidden one names nothing more, unless it reads ahead: then it
+  // names its landing and a picked pull request.
   async comparisons({ panel, inView }, facts) {
     const { createStackIndex } = await import(
       pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-stacks.js")).href
-    );
+    ).then(withOperationalRequests);
     const seen = rig();
     const controller = panel.createPullsController(seen.deps, { filter: "open" });
     await controller.start({ shown: true });
@@ -754,6 +895,20 @@ const stories = {
     facts.warmStops = stops;
     assert.deepEqual(facts.warmStops, { hidden: [[]], parked: [[]], offline: [[]] });
     controller.dispose();
+    // A tab hidden but reading ahead warms what a switch to it opens first: its landing,
+    // the list's top row, and then a pull request picked in Quick Search.
+    const ahead = rig();
+    const hidden = panel.createPullsController(ahead.deps, { filter: "open" });
+    await hidden.start({ refreshAhead: true });
+    await ahead.advance(0);
+    const landing = hidden.topPull();
+    facts.warmHidden = { landing, named: ahead.warmAsks.at(-1) ?? null };
+    assert.deepEqual(facts.warmHidden.named, [landing]);
+    hidden.pick(inView[5]);
+    await ahead.advance(0);
+    facts.warmHiddenPicked = ahead.warmAsks.at(-1);
+    assert.deepEqual(facts.warmHiddenPicked, [landing, inView[5]]);
+    hidden.dispose();
   },
 
   // ── A metadata admission still unanswered counts as reader work ──
@@ -791,10 +946,10 @@ const stories = {
 (async () => {
   const panel = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pulls-panel.js")).href
-  );
+  ).then(withOperationalRequests);
   const tree = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-files-tree.js")).href
-  );
+  ).then(withOperationalRequests);
   const numbers = rows.map((row) => row.number);
   // A list pane of twenty rows: the rows in view, top first.
   const context = { panel, tree, numbers, inView: numbers.slice(0, 20) };

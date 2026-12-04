@@ -635,6 +635,25 @@ def test_pulls_landing_leaves_connection_status_to_the_sidebar() -> None:
     assert paint["the list's part while the list loads"] == "asks nothing"
 
 
+def test_operational_status_keeps_one_scoped_owner_and_recovery_focus() -> None:
+    story = run_session("github-pulls-panel-session.js", "--part", "all")
+    assert all(story["operationalStatus"].values())
+    visibility = story["operationalVisibility"]
+    assert visibility["hiddenWhileAway"] and visibility["disposed"]
+    assert visibility["unchangedRead"] == 304
+    assert "Could not reach GitHub." in visibility["returned"]
+    recovery = story["paint"]["operational recovery"]
+    assert recovery["heldRows"] > 0
+    assert recovery["browserFailure"] == {
+        "action": "refresh",
+        "scope": "github.pulls",
+        "code": "invalid_response",
+    }
+    assert recovery["retryKeptFocus"] and recovery["retryWasInert"]
+    assert recovery["focusReturnedToList"] and recovery["statusCleared"]
+    assert recovery["contentAdvisorySeparate"]
+
+
 def test_catalog_windows_and_late_request_ownership() -> None:
     assert run_session("github-pulls-catalog-behavior.js") == {
         "defaultFilter": "open",
@@ -700,6 +719,7 @@ def test_viewport_resize_and_distant_focus_keep_the_mounted_window_complete() ->
         "gapStartsAt": None,
         "viewportHeight": 3000,
         "oneVisibleFlash": True,
+        "changedRowFlash": True,
         "retainedReadingPlace": True,
         # The titles of an admitted core batch breathe, with no row busy, until a settled
         # receipt, a new window, or going offline ends it; `beat` is alignRefreshing's one
@@ -1071,6 +1091,13 @@ def test_rows_likely_to_be_expanded_have_their_files_listed_behind_the_reader() 
         "refreshAsks": 1,
         "githubReads": ["reader"],
     }
+    # A pick reads ahead the rows its reveal draws, REVEAL_ROWS each side, picked row first.
+    assert facts["revealAsk"] == {
+        "first": facts["revealAsk"]["first"],
+        "count": 25,
+        "aroundPicked": True,
+    }
+    assert facts["revealUnknown"] == []
     assert facts["belowFloor"] == {"asks": 1, "githubReads": 0}
     assert facts["afterFloor"] == {"asks": 1, "firstRead": 97}
     behind = facts["behindMetadata"]
@@ -1125,4 +1152,7 @@ def test_a_warmed_pull_request_reads_its_guides_first_step() -> None:
     for the document, and only for a record whose description carries a guide."""
 
     facts = run_session("github-warm-guide-behavior.js")
-    assert facts["asked"] == ["/api/plugin/github/guided-review?number=7&step=1"]
+    assert facts["asked"] == [
+        "/api/plugin/github/guided-review?number=7&step=1",
+        "/api/plugin/github/pull-markdown?number=7&part=body",
+    ]

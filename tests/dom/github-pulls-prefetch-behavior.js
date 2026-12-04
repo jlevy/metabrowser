@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Background freshness in the browser: what the Pulls panel asks to prefetch and when, and what
 // the pull-request page asks of the catalog, says of a record the catalog checked, and shows
 // when the head moved. Both controllers load whole from the production modules; the clock,
@@ -239,10 +240,10 @@ function pageRig(page, envelope) {
 (async () => {
   const panel = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pulls-panel.js")).href
-  );
+  ).then(withOperationalRequests);
   const pageModule = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   const recorded = JSON.parse(
     fs.readFileSync(path.join(root, "tests/fixtures/github-pull-page-responses.json"), "utf8"),
   );
@@ -281,7 +282,7 @@ function pageRig(page, envelope) {
   // whose record it reads stays still: a read ahead nobody asked for runs without a word.
   const { PREFETCH_WATCH_MS } = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pulls-panel.js")).href
-  );
+  ).then(withOperationalRequests);
   shown.state.report = {
     running: { kind: "record", number: 111 },
     queued: [{ kind: "record", number: 109 }],
@@ -380,7 +381,7 @@ function pageRig(page, envelope) {
   // its end, so the rows the tab draws first are others, asked for again in the new order.
   const { createStackIndex } = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-stacks.js")).href
-  );
+  ).then(withOperationalRequests);
   ahead.controller.setStacks(
     createStackIndex({
       source: "https://github.com/octo/demo",

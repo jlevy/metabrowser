@@ -115,6 +115,11 @@ the application’s cookies, storage, or `/api`.
   The type comes from the host’s `mimetypes` database for a name that gives one; see
   [Known Gaps](#known-gaps).
 
+Data-hook responses also carry `nosniff`, including when a hook streams its answer.
+An installed hook that serves HTML owns that document’s policy.
+See [Data Hook HTTP Headers](../../plugin-sdk-reference.md#http-headers) and
+`tests/test_plugin_contract_e2e.py`.
+
 ### T3. A Browsed File Is Framed or Embedded in the Application Page
 
 A content author wants a viewer or a frame of their choosing to start inside the page,
@@ -305,7 +310,7 @@ These are decisions, not gaps:
 - **Plugins are trusted code.** A plugin runs JavaScript in the page and an installed
   plugin’s Python in the server, under either profile.
   The reader installs plugins; the served root and the home directory are never a plugin
-  source ([Plugins](../../plugins.md)).
+  source ([Plugins](../../plugin-sdk-reference.md)).
 - **`--remote` serves the far folder trusted.** It is the reader’s own folder on their
   own machine; pass `--untrusted` to the far side for one that is not.
 - **The trusted profile is richer.** A trusted folder’s Markdown and HTML preview run
@@ -337,8 +342,8 @@ Each has a bead, and the fix updates this list.
 - [Server and Content: Content Trust Model](arch-server-and-content.md#content-trust-model)
 - [Open Modes: Security Requirements](arch-open-modes.md#security-requirements)
 - [macOS App: The Trust Boundary](arch-macos-app.md#the-trust-boundary)
-- [Plugins: Trust Model and Discovery](../../plugins.md#trust-model-and-discovery)
-- [The PDF plan](../specs/active/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)
+- [Plugins: Trust Model and Discovery](../../plugin-sdk-reference.md#trust-model-and-discovery)
+- [The PDF plan](../specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)
 - [SUPPLY-CHAIN-SECURITY.md](../../../SUPPLY-CHAIN-SECURITY.md)
 
 <!-- This document follows common-doc-guidelines.md.

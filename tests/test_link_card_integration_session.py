@@ -110,5 +110,5 @@ def test_an_image_inside_a_link_shows_one_tooltip_the_link_card() -> None:
 def test_a_link_to_another_site_says_where_it_goes_and_reads_nothing() -> None:
     log = _session()["a link to another site"]
     [seen] = _seen(log)
-    assert seen["sees"].startswith("Opens example.com"), seen
+    assert seen["sees"] == "example.com/elsewhere", seen
     assert not any("read" in entry for entry in log)

@@ -4,7 +4,8 @@ Repository stores and provider records may contain private content. This module 
 independent cache and configuration roots using application overrides and XDG defaults,
 verifies owner-only access before reading or writing, creates the cache skeleton, and
 publishes files atomically. The helpers also protect the separate configuration root.
-Browsing an ordinary local path never initializes the cache and reads no configuration.
+Browsing an ordinary local path never initializes the cache. Its inventory reads only
+its bounded operator setting, without creating or repairing configuration.
 Serving one writes a single file below the configuration root: its entry in the recent
 targets list (:mod:`metabrowser.recent_targets`).
 
@@ -812,12 +813,31 @@ def state_directory(environ: Mapping[str, str] | None = None) -> Path:
     return _storage_directory("METABROWSER_STATE_DIR", "XDG_STATE_HOME", ".local/state", environ)
 
 
+def _contains_storage_path(root: Path, path: Path) -> bool:
+    if path.is_relative_to(root):
+        return True
+    try:
+        identity = root.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    for ancestor in (path, *path.parents):
+        try:
+            if os.path.samestat(identity, ancestor.stat()):
+                return True
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return False
+
+
+def storage_paths_overlap(first: Path, second: Path) -> bool:
+    """Compare resolved paths, including differently spelled filesystem aliases."""
+    return _contains_storage_path(first, second) or _contains_storage_path(second, first)
+
+
 @_without_file_names
 def validate_storage_separation(cache: Path) -> None:
     """Refuse overlapping roots so discarding cache cannot discard configuration."""
-    config = configuration_directory().resolve()
-    resolved_cache = cache.resolve()
-    if resolved_cache.is_relative_to(config) or config.is_relative_to(resolved_cache):
+    if storage_paths_overlap(cache.resolve(), configuration_directory().resolve()):
         raise StorageDirectoryError(
             "Cache and configuration directories must be separate, non-overlapping paths. "
             "Set METABROWSER_CACHE_DIR and METABROWSER_CONFIG_DIR to distinct directories."

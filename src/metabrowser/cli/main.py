@@ -17,7 +17,8 @@ macOS. Every other operation is a mode flag on the same command:
     metab ./notes --present            # open a folder, file, or GitHub URL in the app or a browser
     metab --plugins                    # what's discovered?
     metab --plugin example             # one plugin's manifest
-    metab --doctor                     # validate all plugins
+    metab --doctor                     # diagnose this installation
+    metab --help-topic index           # browse the installed manuals
 
 Exactly one mode applies per invocation. Options that do not apply to
 the selected mode are rejected with a usage error, using Click's
@@ -73,11 +74,13 @@ _PANEL_CHECK_API = "API check (--check-api)"
 _PANEL_REMOTE = "Remote (--remote)"
 _PANEL_PLUGINS = "Plugins (--plugins / --plugin / --doctor)"
 _PANEL_PRESENT = "Present (--present)"
+_PANEL_CACHE = "Repository cache (--cache-list / --cache-clean)"
 
 # Which explicitly-passed options each mode accepts, keyed by Click
 # parameter name. Options outside every set (ROOT, --version, the mode
 # selectors) are never applicability-checked.
 _MODE_OPTIONS: dict[str, frozenset[str]] = {
+    "help-topic": frozenset(),
     "serve": frozenset(
         {
             "path",
@@ -160,13 +163,28 @@ _MODE_OPTIONS: dict[str, frozenset[str]] = {
     "plugin": frozenset({"plugins_dir", "as_json"}),
     "doctor": frozenset({"plugins_dir", "as_json"}),
     "present": frozenset({"path", "fmt", "dry_run", "app_bundle_id", "open_in"}),
+    "settings": frozenset({"as_json", "set_setting", "reset_setting"}),
     "recent": frozenset({"as_json"}),
     "recent-add": frozenset(),
     "recent-forget": frozenset(),
     "recent-clear": frozenset(),
+    "cache-list": frozenset({"fmt", "cache_age", "filter_min_size"}),
+    "cache-clean": frozenset(
+        {
+            "fmt",
+            "cache_age",
+            "filter_min_size",
+            "cache_sources",
+            "cache_stores",
+            "cache_all",
+            "cache_apply",
+            "cache_admit_legacy",
+        }
+    ),
 }
 
 _MODE_LABELS: dict[str, str] = {
+    "help-topic": "--help-topic",
     "serve": "serve mode (the default)",
     "walk": "--walk",
     "diff": "--diff",
@@ -179,13 +197,18 @@ _MODE_LABELS: dict[str, str] = {
     "plugin": "--plugin",
     "doctor": "--doctor",
     "present": "--present",
+    "settings": "--settings",
     "recent": "--recent",
     "recent-add": "--recent-add",
     "recent-forget": "--recent-forget",
     "recent-clear": "--recent-clear",
+    "cache-list": "--cache-list",
+    "cache-clean": "--cache-clean",
 }
 
 _OPTION_LABELS: dict[str, str] = {
+    "set_setting": "--set",
+    "reset_setting": "--reset",
     "path": "--path",
     "port": "--port",
     "host": "--host",
@@ -221,6 +244,12 @@ _OPTION_LABELS: dict[str, str] = {
     "app_bundle_id": "--app-bundle-id",
     "open_in": "--open-in",
     "open_event_log": "--event-log",
+    "cache_age": "--older-than",
+    "cache_sources": "--source",
+    "cache_stores": "--store",
+    "cache_all": "--all",
+    "cache_apply": "--apply",
+    "cache_admit_legacy": "--admit-legacy",
 }
 
 
@@ -274,6 +303,10 @@ def _resolve_mode(
     recent_add: bool,
     recent_forget: bool,
     recent_clear: bool,
+    cache_list: bool,
+    cache_clean: bool,
+    settings: bool,
+    help_topic: str | None,
 ) -> str:
     """Pick the single mode for this invocation or reject conflicting flags."""
     selected = [
@@ -290,10 +323,14 @@ def _resolve_mode(
             ("--plugin", plugin is not None),
             ("--doctor", doctor),
             ("--present", present),
+            ("--settings", settings),
             ("--recent", recent),
             ("--recent-add", recent_add),
             ("--recent-forget", recent_forget),
             ("--recent-clear", recent_clear),
+            ("--cache-list", cache_list),
+            ("--cache-clean", cache_clean),
+            ("--help-topic", help_topic is not None),
         )
         if on
     ]
@@ -312,6 +349,8 @@ _MODE_FORMATS: dict[str, frozenset[str]] = {
     "api": frozenset({"json", "yaml"}),
     "show": frozenset({"text", "json"}),
     "present": frozenset({"text", "json"}),
+    "cache-list": frozenset({"text", "json"}),
+    "cache-clean": frozenset({"text", "json"}),
 }
 
 
@@ -551,7 +590,11 @@ _app = typer.Typer(add_completion=False)
         "metab ./notes/report.md --present\n\n"
         "metab --event-log\n\n"
         "metab --plugins\n\n"
-        "Guide: https://github.com/jlevy/metabrowser/blob/main/docs/command-line.md"
+        "Setup: metab --doctor; metab --help-topic installation\n\n"
+        "Git history and public clones need Git.\n\n"
+        "Private GitHub URLs and fresh PR data also need signed-in gh.\n\n"
+        "Manuals: metab --help-topic index\n\n"
+        "Guide: https://github.com/jlevy/metabrowser/blob/main/docs/reference-cli.md"
     ),
 )
 def _metab(
@@ -611,6 +654,26 @@ def _metab(
         rich_help_panel=_PANEL_SHARED,
     ),
     # ── Mode selectors ─────────────────────────────────────────────
+    settings: bool = typer.Option(
+        False,
+        "--settings",
+        help="List global settings and their defaults; use --set or --reset to change one.",
+        rich_help_panel=_PANEL_MODES,
+    ),
+    set_setting: tuple[str, str] | None = typer.Option(
+        None,
+        "--set",
+        metavar="NAME VALUE",
+        help="Save a global setting (--settings only). Saving its default removes the override.",
+        rich_help_panel="Settings (--settings)",
+    ),
+    reset_setting: str | None = typer.Option(
+        None,
+        "--reset",
+        metavar="NAME",
+        help="Remove one global setting override (--settings only).",
+        rich_help_panel="Settings (--settings)",
+    ),
     walk: bool = typer.Option(
         False,
         "--walk",
@@ -701,8 +764,8 @@ def _metab(
     doctor: bool = typer.Option(
         False,
         "--doctor",
-        help="Validate every discovered plugin, exiting non-zero on any problem, and report "
-        "GitHub CLI's path, version, account, and scopes.",
+        help="Diagnose the runtime, Git, GitHub CLI, paths, and plugins. Show remedies for setup "
+        "issues. Use --json for automation; blocking problems exit nonzero.",
         rich_help_panel=_PANEL_MODES,
     ),
     present: bool = typer.Option(
@@ -740,6 +803,57 @@ def _metab(
         "--recent-clear",
         help="Empty the list of recent targets.",
         rich_help_panel=_PANEL_MODES,
+    ),
+    cache_list: bool = typer.Option(
+        False,
+        "--cache-list",
+        help="Inspect repository cache entries, their allocated size, and recorded age.",
+        rich_help_panel=_PANEL_MODES,
+    ),
+    cache_clean: bool = typer.Option(
+        False,
+        "--cache-clean",
+        help="Preview selected repository cache removals. Add --apply to delete them.",
+        rich_help_panel=_PANEL_MODES,
+    ),
+    cache_age: str | None = typer.Option(
+        None,
+        "--older-than",
+        metavar="DAYS",
+        help="Select entries last used more than this many days ago (e.g. 30d).",
+        rich_help_panel=_PANEL_CACHE,
+    ),
+    cache_sources: list[str] = typer.Option(
+        [],
+        "--source",
+        metavar="SLUG",
+        help="Select this exact cache source. Repeatable.",
+        rich_help_panel=_PANEL_CACHE,
+    ),
+    cache_stores: list[str] = typer.Option(
+        [],
+        "--store",
+        metavar="KEY",
+        help="Select this exact Git store. Repeatable.",
+        rich_help_panel=_PANEL_CACHE,
+    ),
+    cache_all: bool = typer.Option(
+        False,
+        "--all",
+        help="Select every managed cache payload.",
+        rich_help_panel=_PANEL_CACHE,
+    ),
+    cache_apply: bool = typer.Option(
+        False,
+        "--apply",
+        help="Permanently remove the selected payloads from an idle cache.",
+        rich_help_panel=_PANEL_CACHE,
+    ),
+    cache_admit_legacy: bool = typer.Option(
+        False,
+        "--admit-legacy",
+        help="Allow whole-cache cleanup on a recognized older layout after stopping old clients.",
+        rich_help_panel=_PANEL_CACHE,
     ),
     # ── Shared options ─────────────────────────────────────────────
     path: str = typer.Option(
@@ -869,11 +983,11 @@ def _metab(
         help="Max walk depth.",
         rich_help_panel=_PANEL_WALK,
     ),
-    max_files: int = typer.Option(
-        500_000,
+    max_files: int | None = typer.Option(
+        None,
         "--max-files",
         min=1,
-        help="Max files before truncation.",
+        help="Max files before truncation for this walk; otherwise use the global inventory_max_files setting.",
         rich_help_panel=_PANEL_WALK,
     ),
     # ── Walk filter options ───────────────────────────────────────
@@ -901,8 +1015,8 @@ def _metab(
         "--min-size",
         callback=validate_min_size,
         metavar="SIZE",
-        help="Keep only files at least this large. Plain bytes or a k/m/g suffix (10m).",
-        rich_help_panel=_PANEL_WALK,
+        help="Walk and cache: select items at least this large. Bytes or a k/m/g suffix (10m).",
+        rich_help_panel=_PANEL_SHARED,
     ),
     filter_ignored: bool = typer.Option(
         True,
@@ -959,8 +1073,8 @@ def _metab(
     as_json: bool = typer.Option(
         False,
         "--json",
-        help="Emit structured JSON (plugin modes and --recent).",
-        rich_help_panel=_PANEL_PLUGINS,
+        help="Emit structured JSON (plugin modes, --recent, and --settings).",
+        rich_help_panel=_PANEL_SHARED,
     ),
     # ── Present options ────────────────────────────────────────────
     dry_run: bool = typer.Option(
@@ -992,6 +1106,13 @@ def _metab(
         show_default=False,
     ),
     # ── General ────────────────────────────────────────────────────
+    help_topic: str | None = typer.Option(
+        None,
+        "--help-topic",
+        metavar="TOPIC",
+        help="Read an installed manual. Use 'index' for the topic list.",
+        show_default=False,
+    ),
     show_version: bool = typer.Option(
         False,
         "--version",
@@ -1016,22 +1137,8 @@ def _metab(
     Remote serving: --remote. --present opens ROOT in the macOS app or a browser.
     --event-log opens Metabrowser's own event log.
     Recent targets: --recent, --recent-add, --recent-forget, --recent-clear.
+    Repository cache: --cache-list and --cache-clean.
     """
-    for variable, directory in (
-        ("METABROWSER_CACHE_DIR", cache_dir),
-        ("METABROWSER_CONFIG_DIR", config_dir),
-    ):
-        if directory is not None:
-            previous = os.environ.get(variable)
-
-            def restore(name: str = variable, value: str | None = previous) -> None:
-                if value is None:
-                    os.environ.pop(name, None)
-                else:
-                    os.environ[name] = value
-
-            ctx.call_on_close(restore)
-            os.environ[variable] = str(directory.absolute())
     mode = _resolve_mode(
         ctx,
         walk=walk,
@@ -1049,10 +1156,45 @@ def _metab(
         recent_add=recent_add,
         recent_forget=recent_forget,
         recent_clear=recent_clear,
+        cache_list=cache_list,
+        cache_clean=cache_clean,
+        settings=settings,
+        help_topic=help_topic,
     )
     explicit = _explicit_params(ctx)
     _check_option_applicability(ctx, mode, explicit)
     _check_format_applicability(ctx, mode, fmt, explicit)
+    if mode == "help-topic":
+        _reject_root(ctx, root, mode)
+        if cache_dir is not None or config_dir is not None:
+            ctx.fail("--cache-dir and --config-dir are not valid with --help-topic")
+        from metabrowser.cli.help_topics import print_topic
+
+        assert help_topic is not None
+        print_topic(help_topic)
+        return
+
+    for variable, directory in (
+        ("METABROWSER_CACHE_DIR", cache_dir),
+        ("METABROWSER_CONFIG_DIR", config_dir),
+    ):
+        if directory is not None:
+            previous = os.environ.get(variable)
+
+            def restore(name: str = variable, value: str | None = previous) -> None:
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+            ctx.call_on_close(restore)
+            os.environ[variable] = str(directory.absolute())
+    if mode in {"api", "check-api", "no-serve", "show", "cache-list", "cache-clean"} or (
+        mode == "serve" and (root is not None or open_event_log)
+    ):
+        from metabrowser.storage_lease import cache_use_scope
+
+        ctx.with_resource(cache_use_scope(reuse=True))
     if open_event_log:
         if root is not None:
             ctx.fail("--event-log names the folder to open; ROOT is not used with it")
@@ -1111,7 +1253,16 @@ def _metab(
                 allow_edits=allow_edits,
                 checkout=checkout,
             )
+    elif mode == "settings":
+        _reject_root(ctx, root, mode)
+        from metabrowser.cli.settings_cli import run_settings
+
+        run_settings(set_value=set_setting, reset=reset_setting, as_json=as_json)
     elif mode == "walk":
+        if max_files is None:
+            from metabrowser.user_settings import inventory_max_files
+
+            max_files = inventory_max_files()
         run_walk(
             _require_root(ctx, root, mode),
             fmt=fmt,
@@ -1311,6 +1462,22 @@ def _metab(
     elif mode == "plugins":
         _reject_root(ctx, root, mode)
         list_plugins(plugins_dir, as_json=as_json)
+    elif mode in {"cache-list", "cache-clean"}:
+        _reject_root(ctx, root, mode)
+        from metabrowser.cli.cache_cli import run_cache_command
+
+        run_cache_command(
+            ctx,
+            clean=cache_clean,
+            older_than=cache_age,
+            min_size=filter_min_size if "filter_min_size" in explicit else None,
+            sources=cache_sources,
+            stores=cache_stores,
+            all_entries=cache_all,
+            apply=cache_apply,
+            admit_legacy=cache_admit_legacy,
+            as_json=fmt == "json",
+        )
     elif mode in {"recent", "recent-add", "recent-forget", "recent-clear"}:
         # Imported in its branch, as the other modes' modules are: owner-only storage is
         # nothing `--version` or a data mode loads.

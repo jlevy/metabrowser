@@ -8,7 +8,7 @@ files (``pull-files``, ``pull-files-refresh``), stacks
 ``cache-clear``, which discards all of a repository's, and ``status``, the GitHub status
 check, and ``gh-requests``, the report of what the event log says the servers asked of
 GitHub, which any served root answers. The table in
-``docs/project/architecture/arch-github-pull-requests.md``, checked against the manifest
+``docs/project/architecture/arch-plugin-github.md``, checked against the manifest
 by ``tests/test_github_route_table.py``, names each one.
 
 :mod:`metabrowser.builtin_plugins.github.pull_route`,
@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib
 import json
 import re
 from functools import partial
@@ -40,7 +41,7 @@ from typing import TYPE_CHECKING, Any, Final
 from starlette.responses import JSONResponse, Response
 
 from metabrowser.client_disconnect import CLIENT_CLOSED, unless_disconnected
-from metabrowser.diff.markdown_projection_worker import start_for_pages
+from metabrowser.diff.markdown_projection_worker import serving_pages, start_for_pages
 from metabrowser.http_caching import matches_if_none_match
 from metabrowser.source import get_source_session
 from metabrowser.source_routes import PIN_HEADER, pin_changed_response
@@ -288,6 +289,47 @@ async def pull_markdown_handler(request: Request) -> Response:
         return Response(status_code=CLIENT_CLOSED, headers=_NO_STORE)
     status_code, body = answer
     return JSONResponse(body, status_code=status_code, headers=_NO_STORE)
+
+
+# What a pull request's page needs that the list does not, readied apart from any request
+# the first time a GitHub repository's list is read in a process that serves pages: these
+# modules imported and the guide's validator built (`guided_review.warm`) in a worker
+# thread, and the Markdown child started. Each handler still imports what it needs, which
+# then finds it loaded. Measured 2026-12-01 on a fresh server over the quick demo's cache,
+# at a load average of 20 to 59: the first `guided-review` read took 0.39 to 1.35 s and the
+# next ones 3 to 90 ms, and the guide showed its skeleton for 0.35 s in the demo though the
+# cache held it. With the modules warm it took 0.47 to 0.80 s; with the validator and the
+# child too, 0.12 to 0.14 s, the rest that pull's own parse, which the page's guide
+# read-ahead does (`warmGuide`).
+_PAGE_MODULES: Final = (
+    "metabrowser.builtin_plugins.github.guided_review",
+    "metabrowser.builtin_plugins.github.pull_markdown",
+    "metabrowser.builtin_plugins.github.pull_rendered_diff",
+    "metabrowser.builtin_plugins.github.pull_size",
+    "metabrowser.builtin_plugins.github.pull_timeline",
+)
+_page_modules: list[asyncio.Future[None]] = []
+
+
+def _import_page_modules() -> None:
+    for name in _PAGE_MODULES:
+        # A module that fails to import fails the request that needs it, which says why.
+        with contextlib.suppress(ImportError):
+            importlib.import_module(name)
+    from metabrowser.builtin_plugins.github.guided_review import warm
+
+    warm()
+
+
+def _warm_page_modules() -> None:
+    """Import `_PAGE_MODULES` in a worker thread and start the Markdown child, once per
+    process that serves pages: a one-shot `--api` read opens no page after it."""
+    if serving_pages() and not _page_modules:
+        _page_modules.append(asyncio.get_running_loop().run_in_executor(None, _import_page_modules))
+        # A guide's notes render in the Markdown child, as a page's texts do. A pull read
+        # starts it (`snapshot` above), but a page opened from the list may ask for its
+        # guide first.
+        start_for_pages()
 
 
 async def guided_review_handler(request: Request) -> Response:
@@ -539,6 +581,7 @@ async def pull_refresh_handler(request: Request) -> JSONResponse:
     adds ``preparing_comparison`` while it remains optional.
     """
 
+    from metabrowser import event_log
     from metabrowser.builtin_plugins.github.pull_list_route import (
         DEFAULT_LIST,
         attend_list,
@@ -564,9 +607,12 @@ async def pull_refresh_handler(request: Request) -> JSONResponse:
         ask = refresh_request(body)
     except PullRequestError as exc:
         return _invalid_request(str(exc))
+    span = event_log.current()
+    span.set(pull_number=ask.number, retry=ask.retry, comparison=ask.comparison)
     await _resolve(request)
     host = pull_host(request.app)
     if host is None:
+        span.set(refresh="not_github")
         return JSONResponse(
             {"error": "this server serves no GitHub repository", "code": "not_github"},
             status_code=409,
@@ -584,7 +630,9 @@ async def pull_refresh_handler(request: Request) -> JSONResponse:
     try:
         with _whose(ask.retry):
             started = await start_refresh(host, ask)
+        span.set(refresh=started)
     except PullRequestError as exc:
+        span.set(refresh="invalid_request")
         return _invalid_request(str(exc))
     finally:
         if attending is not None:
@@ -802,6 +850,8 @@ async def pulls_handler(request: Request) -> Response:
     await _resolve(request)
     view = list_view(request.app, window.name)
     envelope = await asyncio.to_thread(pull_list_envelope, view, window)
+    if envelope["reason"] != "not_github":
+        _warm_page_modules()
     etag = envelope_etag(envelope, window)
     headers = {**_NO_STORE, "etag": etag}
     if matches_if_none_match(request, etag):
@@ -988,6 +1038,7 @@ async def stack_change_handler(request: Request) -> Response:
     Its members' own changed files accumulated, each file once and their lines summed, from
     the cache alone (:mod:`.pull_stack_change`): no GitHub call, no fetch, and no Git.
     """
+    from metabrowser import event_log
     from metabrowser.builtin_plugins.github.pull_list_route import served_repository
     from metabrowser.builtin_plugins.github.pull_route import PullRequestError, requested_number
     from metabrowser.builtin_plugins.github.pull_stack_change import envelope_etag, stack_change
@@ -998,8 +1049,11 @@ async def stack_change_handler(request: Request) -> Response:
         number = requested_number(request.query_params)
     except PullRequestError:
         return _invalid_request('"number" is a native stack number')
+    span = event_log.current()
+    span.set(stack_number=number)
     await _resolve(request)
     envelope = await stack_change(served_repository(request.app), number)
+    span.set(state=envelope["state"], reason=envelope["reason"], pending=len(envelope["pending"]))
     etag = envelope_etag(envelope)
     headers = {**_NO_STORE, "etag": etag}
     if matches_if_none_match(request, etag):
@@ -1037,6 +1091,7 @@ async def stack_handler(request: Request) -> Response:
     how each member's head moved from it (``moved``). No GitHub call and no fetch; the
     first read after a member moves lists the comparison in the store.
     """
+    from metabrowser import event_log
     from metabrowser.builtin_plugins.github.pull_route import (
         PullRequestError,
         pull_host,
@@ -1053,6 +1108,8 @@ async def stack_handler(request: Request) -> Response:
     since = request.query_params.get("since")
     if since is not None and re.fullmatch(r"[0-9a-f]{32}", since) is None:
         return _invalid_request('"since" is a stack comparison\'s key')
+    span = event_log.current()
+    span.set(stack_number=number)
     repository, published, reader = await _stack_sources(request)
     host = pull_host(request.app)
     answer = await unless_disconnected(
@@ -1068,6 +1125,12 @@ async def stack_handler(request: Request) -> Response:
     )
     if answer is None:
         return Response(status_code=CLIENT_CLOSED, headers=_NO_STORE)
+    span.set(
+        state=answer["state"],
+        reason=answer["reason"],
+        pending=len(answer["pending"]),
+        fetching=sum(member["fetching"] for member in answer["members"]),
+    )
     etag = envelope_etag(answer)
     headers = {**_NO_STORE, "etag": etag}
     if matches_if_none_match(request, etag):
@@ -1083,8 +1146,8 @@ async def stack_comparison_handler(request: Request) -> Response:
     answered before and keeps (:mod:`.pull_stack_retained`), through the diff plugin's
     ``comparison_at`` with the stack's restricted manifest, so ``group=``, ``types=``,
     ``file=``, and ``view=types`` work as on a pull request. An address neither names
-    answers ``410 stack_moved``, and one whose retained pairs cannot be read now ``409
-    snapshot_unavailable``.
+    answers ``410 stack_moved``. An unavailable ancestry check or retained pair file answers
+    ``409 snapshot_unavailable``.
     """
 
     from metabrowser.builtin_plugins.diff.sidekick import comparison_at
@@ -1131,6 +1194,8 @@ async def stack_comparison_handler(request: Request) -> Response:
             headers=_NO_STORE,
         )
     read = await read_stack(repository, published, number, reader)
+    if read.reason == "commits_unavailable":
+        return JSONResponse({"code": "snapshot_unavailable"}, status_code=409, headers=_NO_STORE)
     current = read.pair
     pair = (
         current

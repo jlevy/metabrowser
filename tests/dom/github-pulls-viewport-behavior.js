@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Production mount with deterministic geometry; viewport growth must fill the newly visible area.
 const assert = require("node:assert/strict");
 const { pathToFileURL } = require("node:url");
@@ -34,6 +35,9 @@ let readyCore = false,
   finishAdmission;
 const windowEvents = new Map();
 let catalogTop = 500;
+let rowRevision = 0;
+let editedTitle = retitled;
+let editedAt = "2026-11-03T00:01:00Z";
 const created = new Map();
 const answer = (body, status = 200) => ({
   status,
@@ -258,7 +262,7 @@ Object.assign(globalThis, {
         total: catalogTop,
         repository_total: catalogTop,
         catalog_fetched: catalogTop,
-        generation: `epoch:${catalogTop}`,
+        generation: `epoch:${catalogTop + rowRevision}`,
         complete: true,
         truncated: false,
         limit,
@@ -268,13 +272,13 @@ Object.assign(globalThis, {
           const edited = number === 500 && catalogTop > 500;
           return {
             number,
-            title: edited ? retitled : `PR ${number}`,
+            title: edited ? editedTitle : `PR ${number}`,
             state: "open",
             draft: edited,
             merged_at: null,
             author: "reader",
             created_at: created.get(number) ?? observedAt,
-            updated_at: edited ? "2026-11-03T00:01:00Z" : observedAt,
+            updated_at: edited ? editedAt : observedAt,
             base_ref: "main",
             head_ref: "branch",
             head_repository: "octo/demo",
@@ -297,8 +301,9 @@ async function paint() {
 (async () => {
   const panel = await import(
     pathToFileURL(`${root}/src/metabrowser/builtin_plugins/github/pulls-panel.js`)
-  );
+  ).then(withOperationalRequests);
   rowHeight = panel.ROW_ESTIMATE_PX;
+  const refs = require("./sdk-ref-fixture.js").refHelpers(document);
   const handle = panel.mountPullsPanel(
     container,
     {
@@ -322,7 +327,7 @@ async function paint() {
     {
       perf,
       filterControls: { groupHtml: () => "", bind: () => () => {} },
-      ...require("./sdk-ref-fixture.js").refHelpers(document),
+      ...refs,
       ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
         label: "now",
         className: "",
@@ -435,7 +440,7 @@ async function paint() {
   assert.equal(opened[0].reader.initial.body.core_preview.observed_at, observedAt);
   const page = await import(
     pathToFileURL(`${root}/src/metabrowser/builtin_plugins/github/pull-page.js`)
-  );
+  ).then(withOperationalRequests);
   assert(page.isEnvelope(opened[0].reader.initial.body));
   const model = page.describePull(opened[0].reader.initial.body, {
     number: 500,
@@ -555,14 +560,34 @@ async function paint() {
   assert.equal(titleIn(retained).textContent, retitled);
   assert.equal(headingOf(retained).childNodes[0].dataset.state, "draft");
   const flash = "tree-item-flash-in";
-  assert.equal(retained.classList.contains(flash), false);
+  assert.equal(retained.classList.contains(flash), true, "retained visible data changes flash");
+  refs.clearChangeHighlight(retained);
   const arriving = rowFor(501);
   assert.equal(arriving.classList.contains(flash), true, "uses Files' arrival flash");
-  list.listeners.get("animationend")({
-    animationName: "tree-row-flash-in",
-    target: arriving,
-  });
+  refs.clearChangeHighlight(arriving);
   assert.equal(arriving.classList.contains(flash), false);
+  const refreshRows = async () => {
+    rowRevision += 1;
+    windowEvents.get("focus")();
+    await settle();
+    await paint();
+  };
+  await refreshRows();
+  assert.equal(
+    retained.classList.contains(flash),
+    false,
+    "a new generation with identical visible data is quiet",
+  );
+  editedAt = "2026-11-03T00:02:00Z";
+  await refreshRows();
+  assert.equal(retained.classList.contains(flash), false, "an age-only refresh is quiet");
+  editedTitle += " again";
+  await refreshRows();
+  assert.equal(retained.classList.contains(flash), true, "a later real edit flashes again");
+  assert.equal(rowFor(500), retained, "an update retains the selected link");
+  assert.equal(document.activeElement, retained);
+  assert.equal(scroll.scrollTop, 0);
+  refs.clearChangeHighlight(retained);
   await scrollTo(10_000);
   const reading = items().find((item) => item.getBoundingClientRect().bottom > 0);
   const offset = reading.getBoundingClientRect().top;
@@ -684,6 +709,7 @@ async function paint() {
     JSON.stringify({
       ...result,
       oneVisibleFlash: true,
+      changedRowFlash: true,
       retainedReadingPlace: true,
       titleBreathing,
     }),

@@ -149,9 +149,9 @@ case "$scenario" in
   no-metab)
     launch "$copy" "$folder"
     step "No uv and no metab" \
-      "Settings opens on Runtime and shows the minimum metab version, with a notice when that version is pending on PyPI." \
+      "Settings opens on Setup and shows the minimum metab version, with a notice when that version is pending on PyPI." \
       "It shows \"Watching for metab in ~/.local/bin.\" and offers \"Refresh\" and \"Choose metab…\"." \
-      "Places looked lists the places searched, scrolling within the tab when it is long; Reveal Logs Folder stays in the window." \
+      "Places looked lists the places searched, scrolling within the tab when it is long; Open Logs Folder stays reachable and offers Setup or Finder without a runtime." \
       "Open \"Installation and troubleshooting on GitHub\" and check the README's Installation section." \
       "If the minimum is on PyPI, the README gives the uv tool install and upgrade steps." \
       "If pending, the Developer preview section explains how to build and select the checkout's .venv/bin/metab." \
@@ -170,7 +170,7 @@ case "$scenario" in
     install_stand_in metab-0.12.0 "$home/.local/bin/metab"
     launch "$copy" "$folder"
     step "An older metab (a stand-in that reports 0.12.0)" \
-      "Settings opens on Runtime and shows the minimum metab version." \
+      "Settings opens on Setup and shows the minimum metab version." \
       "It names ~/.local/bin/metab, reports version 0.12.0 as incompatible, and explains why." \
       "The README's Installation section leads to the upgrade steps for a released minimum or the source" \
       "checkout instructions when the minimum is pending on PyPI." \

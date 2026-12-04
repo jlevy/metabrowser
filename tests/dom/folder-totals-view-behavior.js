@@ -127,8 +127,8 @@ document.body = new Element("body");
     // The icon registry by path, as the Details table's rows look a family's up.
     fileTypeIcon: (iconPath) =>
       iconPath === "x.py"
-        ? { className: "ft-python", svg: "<svg>py</svg>" }
-        : { className: "", svg: "" },
+        ? { className: "ft-python", svg: "<svg>py</svg>", style: "--fixture-file-color:python" }
+        : { className: "", svg: "", style: "" },
     sizeClass: () => "",
     tooltip: {
       hide: (within) => tooltipCalls.push({ action: "hide", within }),
@@ -267,7 +267,7 @@ document.body = new Element("body");
     tooltipCalls[0]?.action === "show" &&
       tooltipCalls[0]?.html ===
         '<div class="data-label">Code</div>' +
-          '<div class="tip-name tm-tip-name"><span class="file-identity-icon tm-tip-icon ft-python" aria-hidden="true"><svg>py</svg></span><span>Python</span></div>' +
+          '<div class="tip-name tm-tip-name"><span class="file-identity-icon tm-tip-icon ft-python" style="--fixture-file-color:python" aria-hidden="true"><svg>py</svg></span><span>Python</span></div>' +
           '<div class="tip-detail">18 files · 180 B</div>' &&
       tooltipCalls[1]?.action === "hide",
     JSON.stringify(tooltipCalls.map((c) => c.action)),

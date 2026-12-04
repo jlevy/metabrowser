@@ -6,8 +6,8 @@
 `AppContractTests` in the app’s Swift tests reads it back, and
 `tests/test_check_app_contract.py` checks the checker.
 The release rule that [Versioning](#versioning) enforces is written in
-[Choosing a Version](../../publishing.md#choosing-a-version), which marks the points the
-owner has not yet decided.
+[Choosing a Version](../../dev-publishing.md#choosing-a-version), which marks the points
+the owner has not yet decided.
 
 The [macOS app](arch-macos-app.md) runs the `metab` a user installed, as a subprocess,
 and talks to the server it starts.
@@ -163,9 +163,9 @@ What no search here finds, so review declares it:
 
 ## Versioning
 
-[Choosing a Version](../../publishing.md#choosing-a-version) holds the rule: a change to
-what the app reads from `metab` ships in a minor or major release, and a bug fix that
-keeps what the app reads may ship in a patch.
+[Choosing a Version](../../dev-publishing.md#choosing-a-version) holds the rule: a
+change to what the app reads from `metab` ships in a minor or major release, and a bug
+fix that keeps what the app reads may ship in a patch.
 Two checks hold a release to it, and a tool asks any `metab`.
 
 - **A change to the contract is named.** A branch whose declared surface or golden

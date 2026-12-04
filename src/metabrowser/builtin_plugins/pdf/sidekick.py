@@ -43,8 +43,8 @@ from metabrowser.builtin_plugins.pdf.preview import (
     PreviewRefusedError,
     PreviewSource,
     content_hashes,
-    opened_store,
     preview_for,
+    read_cached_preview,
 )
 from metabrowser.builtin_plugins.pdf.preview_store import KEY_PATTERN
 from metabrowser.capabilities import capabilities_for
@@ -277,8 +277,7 @@ async def preview_image_handler(request: Request) -> Response:
 async def _image(key: str) -> Response:
     if not KEY_PATTERN.fullmatch(key):
         return Response("This preview address is invalid.", 400, media_type="text/plain")
-    store = await opened_store()
-    data = None if store is None else await asyncio.to_thread(store.read, key)
+    _, data = await read_cached_preview(key)
     if data is None:
         return Response("No preview is kept under this key.", 404, media_type="text/plain")
     return Response(data, media_type="image/png", headers={"Cache-Control": _IMMUTABLE})

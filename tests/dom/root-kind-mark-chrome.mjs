@@ -197,8 +197,11 @@ const INFO_ICON = `(() => {
 })()`;
 
 async function checkCheckoutDetails() {
-  const chip = "#nav-source-ref .git-ref-action";
   const chooser = "#nav-source-ref .source-ref-selector-toggle";
+  const chip = `${chooser} .git-ref`;
+  const currentChip = "#source-ref-selector-current .git-ref-action";
+  const chooserOpen = `document.querySelector(${JSON.stringify(chooser)})
+    .getAttribute("aria-expanded") === "true"`;
   const revisionCopy = "#root-details .git-commit-revision-copy";
   const menu = "[data-ref-action-menu]";
   await browser.waitFor(`document.querySelector(${JSON.stringify(chip)}) !== null`, STEP_MS);
@@ -240,13 +243,18 @@ async function checkCheckoutDetails() {
     const label = chip.querySelector(".git-ref-label");
     const toggle = document.querySelector(${JSON.stringify(chooser)});
     const toggleRect = toggle.getBoundingClientRect();
-    const fits = chip.getBoundingClientRect().right < toggleRect.left &&
+    const caret = toggle.querySelector(".source-ref-selector-caret").getBoundingClientRect();
+    const fits = chip.getBoundingClientRect().left >= toggleRect.left &&
+      label.getBoundingClientRect().right <= caret.left &&
+      caret.right <= toggleRect.right &&
       toggleRect.right <= chip.closest("#nav-source-ref").getBoundingClientRect().right;
     const clipped = label.scrollWidth > label.clientWidth;
+    const singleTarget = toggle.contains(chip) &&
+      toggle.querySelector("button, a, [tabindex]") === null;
     pane.style.width = width;
-    return fits && clipped;
+    return fits && clipped && singleTarget;
   })()`);
-  check("the branch truncates before the chooser in a narrow sidebar", narrow);
+  check("the branch truncates before the caret inside one narrow chooser button", narrow);
   await hover("#root-details .git-commit-sha");
   await browser.waitFor(
     `getComputedStyle(document.querySelector(${JSON.stringify(revisionCopy)})).opacity === "1"`,
@@ -264,6 +272,22 @@ async function checkCheckoutDetails() {
   );
   await click(TRIGGER);
   await click(chip);
+  await browser.waitFor(
+    `${chooserOpen} && document.querySelector(${JSON.stringify(currentChip)}) !== null`,
+    STEP_MS,
+  );
+  check(
+    "clicking the branch opens the chooser with current-source actions in its summary",
+    await browser.evaluate(`(() => {
+      const current = document.getElementById("source-ref-selector-current");
+      const chip = current.querySelector(".git-ref-action");
+      return current.textContent === ${JSON.stringify(`Working tree · ${state.branch}`)} &&
+        chip.textContent === ${JSON.stringify(state.branch)} &&
+        chip.matches(".git-ref-local") &&
+        current.closest(".source-ref-selector-panel").hidden === false;
+    })()`),
+  );
+  await click(currentChip);
   await browser.waitFor(`document.querySelector(${JSON.stringify(menu)}) !== null`, STEP_MS);
   const menuState = await browser.evaluate(`(() => {
     const menu = document.querySelector(${JSON.stringify(menu)});
@@ -294,31 +318,33 @@ async function checkCheckoutDetails() {
     document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
       key: "Escape", bubbles: true, cancelable: true,
     }));
-    return document.activeElement.matches(${JSON.stringify(chip)}) &&
+    return document.activeElement.matches(${JSON.stringify(chooser)}) &&
       document.querySelector(${JSON.stringify(menu)}) === null;
   })()`);
-  check("Escape closes the branch menu and restores chip focus", escaped);
-  await click(chip);
+  check("Escape closes the branch menu and restores the visible chooser's focus", escaped);
   await click(chooser);
-  await browser.waitFor(`document.querySelector(${JSON.stringify(menu)}) === null`, STEP_MS);
-  check(
-    "the adjacent chevron opens the chooser separately from the branch menu",
-    await browser.evaluate(`document.querySelector(${JSON.stringify(chooser)})
-      .getAttribute("aria-expanded") === "true"`),
-  );
+  await browser.waitFor(chooserOpen, STEP_MS);
   const closedWithoutFocus = await browser.evaluate(`(() => {
-    const chip = document.querySelector(${JSON.stringify(chip)});
     const chooser = document.querySelector(${JSON.stringify(chooser)});
-    chip.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    document.querySelector(${JSON.stringify(TRIGGER)})
+      .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     return chooser.getAttribute("aria-expanded") === "false";
   })()`);
   check(
-    "pressing the chip dismisses the chooser without relying on focus transfer",
+    "pressing outside dismisses the chooser without relying on focus transfer",
     closedWithoutFocus,
   );
-  await click(chip);
+  await click(chooser);
+  await click(currentChip);
   await browser.waitFor(`document.querySelector(${JSON.stringify(menu)}) !== null`, STEP_MS);
-  await click(chip);
+  await click(chooser);
+  check(
+    "the source button replaces ref actions with the chooser",
+    (await browser.evaluate(chooserOpen)) &&
+      (await browser.evaluate(`document.querySelector(${JSON.stringify(menu)}) === null`)),
+  );
+  await click(chooser);
+  check("a second source-button click closes the chooser", !(await browser.evaluate(chooserOpen)));
   await browser.evaluate("delete navigator.clipboard");
   await click(TRIGGER);
 }
@@ -440,7 +466,7 @@ for (const theme of ["light", "dark"]) {
       check("the Info button opens the menu", await browser.evaluate(MENU_OPEN));
       await click(TRIGGER);
       check("clicking the same Info button closes the menu", !(await browser.evaluate(MENU_OPEN)));
-      const clickOnly = 'document.querySelector("#root-details > button").click(); ' + MENU_OPEN;
+      const clickOnly = `document.querySelector("#root-details > button").click(); ${MENU_OPEN}`;
       check("a click-only activation opens Info", await browser.evaluate(clickOnly));
       check("a second click-only activation closes Info", !(await browser.evaluate(clickOnly)));
       await browser.evaluate(clickOnly);

@@ -8,6 +8,7 @@ env:
   METABROWSER_PLUGINS_DIRS: ""
 patterns:
   ROOT_ARG: '\[ROOT\]'
+  WORDS: '~\d+(?:\.\d+k)? words'
   # A checkout appends how far past the tag it is and whether it is dirty,
   # which changes on every commit; the elision covers both forms.
   VERSION: '\d+[^\s]*( \([^)]*\))?'
@@ -41,6 +42,7 @@ $ metab --help
  Remote serving: --remote. --present opens ROOT in the macOS app or a browser.
  --event-log opens Metabrowser's own event log.
  Recent targets: --recent, --recent-add, --recent-forget, --recent-clear.
+ Repository cache: --cache-list and --cache-clean.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────╮
 │   [root]      TEXT  Root directory to serve, check, or walk; a file may be   │
@@ -52,8 +54,10 @@ $ metab --help
 │                     ssh stays closed. With no ROOT and no mode, prints help. │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
-│ --version          Show the installed version and exit.                      │
-│ --help             Show this message and exit.                               │
+│ --help-topic        TOPIC  Read an installed manual. Use 'index' for the     │
+│                            topic list.                                       │
+│ --version                  Show the installed version and exit.              │
+│ --help                     Show this message and exit.                       │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Shared by multiple modes (each option names its modes) ─────────────────────╮
 │ --cache-dir                PATH              Exact cache directory;          │
@@ -160,12 +164,20 @@ $ metab --help
 │                                              prints the route and status     │
 │                                              above it, as JSON.              │
 │                                              [default: text]                 │
+│ --min-size                 SIZE              Walk and cache: select items at │
+│                                              least this large. Bytes or a    │
+│                                              k/m/g suffix (10m).             │
 │ --index-timeout            SECONDS [x>=0.1]  Maximum time to wait for the    │
 │                                              inventory to finish. Applies to │
 │                                              --api, --show, and --check-api. │
 │                                              [default: 60.0]                 │
+│ --json                                       Emit structured JSON (plugin    │
+│                                              modes, --recent, and            │
+│                                              --settings).                    │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Modes (default: serve ROOT) ────────────────────────────────────────────────╮
+│ --settings                    List global settings and their defaults; use   │
+│                               --set or --reset to change one.                │
 │ --walk                        Walk ROOT with the inventory walker and dump   │
 │                               the result (no server).                        │
 │ --diff                 SPEC   Show a change set: BASE..TARGET, one revision  │
@@ -186,9 +198,10 @@ $ metab --help
 │ --plugins                     List every discovered plugin.                  │
 │ --plugin               NAME   Print the full resolved manifest for one       │
 │                               plugin.                                        │
-│ --doctor                      Validate every discovered plugin, exiting      │
-│                               non-zero on any problem, and report GitHub     │
-│                               CLI's path, version, account, and scopes.      │
+│ --doctor                      Diagnose the runtime, Git, GitHub CLI, paths,  │
+│                               and plugins. Show remedies for setup issues.   │
+│                               Use --json for automation; blocking problems   │
+│                               exit nonzero.                                  │
 │ --present                     Hand ROOT, a folder, a file, or a GitHub URL,  │
 │                               to the Metabrowser macOS app through           │
 │                               LaunchServices and report what was sent.       │
@@ -204,6 +217,16 @@ $ metab --help
 │                               would, without serving.                        │
 │ --recent-forget               Remove ROOT from the recent targets.           │
 │ --recent-clear                Empty the list of recent targets.              │
+│ --cache-list                  Inspect repository cache entries, their        │
+│                               allocated size, and recorded age.              │
+│ --cache-clean                 Preview selected repository cache removals.    │
+│                               Add --apply to delete them.                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Settings (--settings) ──────────────────────────────────────────────────────╮
+│ --set          NAME VALUE  Save a global setting (--settings only). Saving   │
+│                            its default removes the override.                 │
+│ --reset        NAME        Remove one global setting override (--settings    │
+│                            only).                                            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Diff (--diff SPEC) ─────────────────────────────────────────────────────────╮
 │ --diff-patch        PATH  Print one changed file's hunks from the comparison │
@@ -214,6 +237,17 @@ $ metab --help
 ╭─ API (--api ROUTE) ──────────────────────────────────────────────────────────╮
 │ --data        FILE  Send FILE as the request body, making the request a POST │
 │                     (--api only). - reads it from standard input.            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Repository cache (--cache-list / --cache-clean) ────────────────────────────╮
+│ --older-than          DAYS  Select entries last used more than this many     │
+│                             days ago (e.g. 30d).                             │
+│ --source              SLUG  Select this exact cache source. Repeatable.      │
+│ --store               KEY   Select this exact Git store. Repeatable.         │
+│ --all                       Select every managed cache payload.              │
+│ --apply                     Permanently remove the selected payloads from an │
+│                             idle cache.                                      │
+│ --admit-legacy              Allow whole-cache cleanup on a recognized older  │
+│                             layout after stopping old clients.               │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Serve ──────────────────────────────────────────────────────────────────────╮
 │ --port               INTEGER RANGE               Server port.                │
@@ -262,8 +296,11 @@ $ metab --help
 │ --max-depth                     INTEGER RANGE [x>=0]  Max walk depth.        │
 │                                                       [default: 20]          │
 │ --max-files                     INTEGER RANGE [x>=1]  Max files before       │
-│                                                       truncation.            │
-│                                                       [default: 500000]      │
+│                                                       truncation for this    │
+│                                                       walk; otherwise use    │
+│                                                       the global             │
+│                                                       inventory_max_files    │
+│                                                       setting.               │
 │ --type                          TOKEN                 Keep only files of     │
 │                                                       this type: an          │
 │                                                       extension (.md,        │
@@ -275,10 +312,6 @@ $ metab --help
 │                                                       modified within a      │
 │                                                       window: live, 1h, 24h, │
 │                                                       7d, 30d.               │
-│ --min-size                      SIZE                  Keep only files at     │
-│                                                       least this large.      │
-│                                                       Plain bytes or a k/m/g │
-│                                                       suffix (10m).          │
 │ --ignored      --no-ignored                           Include gitignored     │
 │                                                       entries in the         │
 │                                                       filtered result.       │
@@ -297,9 +330,6 @@ $ metab --help
 │                                                  [default: us-central1-b]    │
 │ --project            TEXT                        GCP project (only with      │
 │                                                  --gcp).                     │
-╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Plugins (--plugins / --plugin / --doctor) ──────────────────────────────────╮
-│ --json          Emit structured JSON (plugin modes and --recent).            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Present (--present) ────────────────────────────────────────────────────────╮
 │ --dry-run                     Resolve ROOT and print where --present would   │
@@ -330,7 +360,11 @@ $ metab --help
  metab ./notes/report.md --present
  metab --event-log
  metab --plugins
- Guide: https://github.com/jlevy/metabrowser/blob/main/docs/command-line.md
+ Setup: metab --doctor; metab --help-topic installation
+ Git history and public clones need Git.
+ Private GitHub URLs and fresh PR data also need signed-in gh.
+ Manuals: metab --help-topic index
+ Guide: https://github.com/jlevy/metabrowser/blob/main/docs/reference-cli.md
 ? 0
 ```
 
@@ -354,5 +388,48 @@ identical
 ```console
 $ metab --version
 metab [VERSION]
+? 0
+```
+
+## Test: discover and read installed manuals
+
+```console
+$ metab --help-topic index > manual-topics.txt
+? 0
+```
+
+```console
+$ awk '{$1 = $1; print}' manual-topics.txt
+Manuals (metab --help-topic TOPIC)
+installation [WORDS] Install the CLI, the Mac app, or the skill
+concepts [WORDS] Roots, sources, addresses, models, and views
+design [WORDS] Metabrowser system design and principles
+cli [WORDS] Command-line modes, configuration, and exit status
+agent-workflows [WORDS] Choose an agent workflow
+present [WORDS] Open a page for someone in the app or a browser
+inspect [WORDS] Inspect files, logs, and comparisons from the CLI
+review-workflow [WORDS] Read changes and publish a review guide
+pull-requests [WORDS] Pull-request and stack comparisons
+interface [WORDS] Walk through Files, Commits, and Pulls
+guided-review [WORDS] Use and write pull-request and stack guides
+files [WORDS] File, folder, search, and live-update views
+history [WORDS] Git revisions, history, and diffs
+sessions [WORDS] Agent session and log views
+working-with-agents [WORDS] Ask an agent to show or inspect content
+macos [WORDS] Use the native Mac app and choose its runtime
+keyboard [WORDS] Navigate and act with keyboard controls
+plugin-quickstart [WORDS] Build and validate a first plugin
+plugins [WORDS] Plugin manifests, browser SDK, and data hooks
+? 0
+```
+
+```console
+$ metab --help-topic concepts > concepts.md
+? 0
+```
+
+```console
+$ head -1 concepts.md
+# Metabrowser Concepts
 ? 0
 ```

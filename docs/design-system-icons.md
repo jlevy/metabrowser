@@ -61,8 +61,8 @@ break this rule ([Known Departures](#known-departures)).
   and add its row in the same change.
 - **Never choose a file’s icon by name.** Resolve it with
   `window.metabrowser.fileTypeIcon(path)`, which returns the type registry’s shape and
-  the family’s color class; the tree, plugin views, the Treemap, and the File types
-  table change together when a type is added.
+  the family’s complete color descriptor; the tree, plugin views, the Treemap, and the
+  File types table change together when a type is added.
 - **A disclosure is the chevron.** A row-like target leads with the registry’s `toggle`;
   a heading-like title ends with the section-disclosure mask.
   Both point right when closed and rotate down when open
@@ -103,7 +103,34 @@ shape otherwise. The shape is the broad type and the family’s hue is the subty
 `.file-identity-icon`, in `--muted` or in the family’s color from its
 `.file-identity-color` class, at `--icon-glyph` in an `--icon-box`, or in a tree row’s
 `--tree-icon-slot`, and at `1em` of the page’s title beside a file’s name in its view
-header ([View Headers](design-system.md#view-headers)).
+header ([View Headers](design-system.md#view-headers)). Inline file links use the same
+ordinary glyph height, with natural SVG widths rather than a navigation slot.
+The row and inline layouts apply their optical alignment through the shared slots
+described in [One Glyph Size](design-system.md#one-glyph-size).
+
+`fileTypeIcon` returns one `MetabrowserFileTypeIcon` with required `svg`, `className`,
+and `style` fields. `style` carries the family’s light and dark color properties and is
+empty for an unclaimed file type.
+Renderers carry the complete descriptor into the shared `.file-identity-icon` primitive.
+The descriptor also distinguishes cached canvas glyph colors; a class alone does not
+identify a family’s tone.
+
+The palette has two roles.
+Distribution bars and Treemap fills use the server’s family palette, from `LIGHT_THEME`
+and `DARK_THEME` in `color_oklch.py`, with the Treemap’s existing surface tint.
+Compact file glyphs use a stronger ink tone of the same family color:
+`--mb-file-ink-share` in `static/styles.css` mixes the resolved fill toward `--text` in
+OKLab, deepening it in light mode and lifting it in dark mode.
+The measurement beside that token sets the share for every family and caller.
+`tests/test_overview_legend_hover_chrome.py` checks every registered family’s ink
+against a graphical mark’s contrast floor in both themes on navigation, interaction,
+panel, tooltip, and normal tinted Treemap backgrounds, and compares navigation,
+inline-link, and Details icon ink.
+Hovered Treemap cells use a separate mark filter that changes the background
+independently of the glyph ink.
+`tests/test_treemap_containment_chrome.py` compares canvas glyph pixels with the shared
+file identity. Category-heading icons, such as Documentation, keep their heading’s
+neutral ink.
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
@@ -275,7 +302,7 @@ in `/`, so neither draws a folder icon.
 | `issue`, Lucide `circle-dot` | View bundle | A link to a GitHub issue | `static/plugin-sdk-views.js` | The link’s | `--icon-glyph`; smaller in a rendered document (`.kpress .external-link-icon`) |
 | `github`, Octicons `mark-github-16` | View bundle | GitHub: the View on GitHub button’s mark, and a link to any other GitHub page | `static/plugin-sdk-views.js` | The link’s | `--icon-glyph`; smaller in a rendered document (`.kpress .external-link-icon`) |
 | `arrowRight`, Lucide `arrow-right` | View bundle | Navigate within Metabrowser from a menu, including View This Branch, View This Tag, and View PR Head in Metabrowser | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` in `.menu-item-icon` |
-| `arrowUpRight`, Lucide `arrow-up-right` | View bundle | Open in Browser and Open on GitHub menu actions | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` in `.menu-item-icon` |
+| `arrowUpRight`, Lucide `arrow-up-right` | View bundle | Browser and GitHub menu actions and external-link tooltips | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `layers`, Lucide `layers` | Registry | A stack of pull requests: a stack’s row, the page’s stack button, another stack a member is in, and a link card’s stack | `static/icons.js` | `--muted` on a row, the button’s text ink on the stack button, the tooltip’s muted ink in a link card | `--icon-glyph`; the text’s `1em` in a member’s place |
 | `PERSON_GLYPH`, Lucide `circle-user-round` | View bundle | A person with no avatar, in an actor identity’s box | `static/plugin-sdk-views.js` | `--muted` | `--actor-avatar-size`, the avatar it stands in for |
 
@@ -322,22 +349,23 @@ heading with Apple’s warning triangle.
 | --- | --- | --- | --- | --- | --- |
 | `exclamationmark.triangle.fill` | SF Symbol | The server could not serve the folder: the heading of the app’s failure screen | `apps/macos/Sources/Metabrowser/StatusView.swift` | Its own colors, as a multicolor symbol | The heading’s `.title3` font |
 
-Settings > Check Setup leads its verdict with a mark for the whole report.
-The verdict’s sentence carries the meaning without the color, and the report below it
-names each check’s state in words.
+Settings > Check Setup uses native status symbols for its overall result and the
+individual checks. The result and each row also name the state in words.
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
-| `checkmark.circle.fill` | SF Symbol | No problems: `metab` can serve a folder with this setup, in Settings > Check Setup | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.green` | The verdict’s `.headline` font |
-| `xmark.octagon.fill` | SF Symbol | A problem: `metab` cannot serve a folder until it is fixed, in Settings > Check Setup | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.red` | The verdict’s `.headline` font |
+| `checkmark.circle.fill` | SF Symbol | A successful check or a report with no problems | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.green` | The check row’s font or the verdict’s `.headline` |
+| `exclamationmark.triangle.fill` | SF Symbol | A warning about a setup capability | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.orange` | The check row’s font |
+| `xmark.octagon.fill` | SF Symbol | A reported setup problem or unreadable report | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.red` | The check row’s font or the verdict’s `.headline` |
+| `questionmark.circle` | SF Symbol | A check’s state is unfamiliar to this app | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.secondary` | The check row’s font |
+| `info.circle` | SF Symbol | No usable CLI is selected to run Doctor | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s label ink | The label’s font |
 
 Each Settings tab shows a symbol above its title in the window’s toolbar.
 The title carries the meaning; the symbol only marks the tab.
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
-| `gearshape` | SF Symbol | Settings > General | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
-| `terminal` | SF Symbol | Settings > Runtime: the `metab` command the app runs | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
+| `gearshape` | SF Symbol | Settings > Setup | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 | `puzzlepiece.extension` | SF Symbol | Settings > Plugins | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 | `stethoscope` | SF Symbol | Settings > Check Setup: the setup report | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 

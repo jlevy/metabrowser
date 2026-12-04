@@ -8,6 +8,7 @@ public nonisolated struct PluginInventory: Decodable, Equatable, Sendable {
         public var displayName: String
         public var version: String
         public var source: String
+        public var staticRoot: String
         public var requires: [String]?
         public var id: String { name }
 
@@ -16,12 +17,29 @@ public nonisolated struct PluginInventory: Decodable, Equatable, Sendable {
             case displayName = "display_name"
             case version = "version"
             case source = "source"
+            case staticRoot = "static_root"
             case requires = "requires"
         }
     }
 
     public var plugins: [Plugin]
     public var errors: [String]
+
+    /// The selected runtime's built-in plugin folder, only when its built-in entries
+    /// all name absolute paths with the same parent. Installed plugins live elsewhere.
+    public var builtinPluginsDirectory: URL? {
+        let builtins = plugins.filter { $0.source == "builtin" }
+        guard !builtins.isEmpty else { return nil }
+        var directory: URL?
+        for plugin in builtins {
+            guard plugin.staticRoot.hasPrefix("/") else { return nil }
+            let parent = URL(filePath: plugin.staticRoot, directoryHint: .isDirectory)
+                .deletingLastPathComponent().standardizedFileURL
+            if let directory, directory != parent { return nil }
+            directory = parent
+        }
+        return directory
+    }
 
     enum CodingKeys: String, CodingKey {
         case plugins = "plugins"

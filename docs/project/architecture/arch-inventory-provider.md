@@ -4,8 +4,7 @@
 one provider, the Python reference engine
 ([Python Inventory Engine](arch-inventory-engine-python.md)). Planned: a native fdu
 provider behind this same contract
-([provider plan](../specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md),
-Phase 2).
+([rebuild plan](../specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md)).
 
 Metabrowser owns a sealed interface between application behavior and the engine that
 walks, retains, aggregates, and watches one served root.
@@ -127,7 +126,13 @@ If the provider stops retaining the pinned version, the whole bounded assembly r
 cursors must advance and the final page must omit its continuation.
 Exhausted retries fail the request with `VersionUnavailableError`; a complete consumer
 never substitutes a partial first page.
-The protocol does not promise indefinite retention: a provider states its own eviction
+The host answers that error, and the same error from an unpinned read such as the
+rollup’s fallback, as the retryable outcome `inventory_version_moved` that
+`inventory_outcome.py` defines: a route answers 503 with `Retry-After`, the event stream
+asks for a resync, and `metab --walk` and `metab --show` stop with a typed error.
+Every other inventory error is `inventory_unavailable`, with no retry hint
+(`tests/test_inventory_outcome.py`, `tests/golden/cli-api-inventory-moved.txt`). The
+protocol does not promise indefinite retention: a provider states its own eviction
 policy, and an unrelated old version-pinned request may expire.
 
 A provider may answer a repeated root-summary read from an earlier coherent boundary
@@ -140,9 +145,22 @@ boundary.
 
 `DiscoveryBudget.max_files` limits how many regular files a provider discovers;
 directory rows do not count against it.
-The application sets it from `INVENTORY_MAX_FILES` in `settings.py`
-(`default_inventory_config` in `inventory_engine/runtime.py`), and that comment is where
-the value and its reason live.
+The application sets it from the effective `inventory_max_files` operator setting
+(`default_inventory_config` in `inventory_engine/runtime.py`). `INVENTORY_LIMIT` in
+`user_settings.py` declares its default, validation, help, and scope, referencing the
+built-in `INVENTORY_MAX_FILES` in `settings.py`, whose comment records its reason.
+The independent `DEFAULT_DISCOVERY_MAX_FILES` in the provider contract applies only to
+standalone provider configurations, which do not read operator configuration.
+
+The [settings CLI](../../reference-cli.md#global-settings) saves only explicit
+nondefault overrides in the existing operator config.
+Inventories snapshot the value when constructed; changing it requires a new inventory or
+server restart. Git revision sources snapshot the same setting for their blob index,
+cached projections, and coverage envelopes.
+Per-read page/work budgets and browser view limits remain independent.
+A higher coverage budget permits more discovery, with increased retained memory and
+startup work; it does not promise that every projection or browser view can materialize
+the full index at once.
 
 When discovery reaches the budget, a provider guarantees:
 
@@ -362,8 +380,8 @@ gap. A provider never drops one failed chunk and continues while claiming freshn
 
 This contract is crossed by queries, which are few, not by every discovered entry, so an
 engine follows the
-[per-entry rule](../../engine-performance-model.md#the-per-entry-rule): nothing goes on
-the per-entry path without a measured reason.
+[per-entry rule](../../arch-engine-performance-model.md#the-per-entry-rule): nothing
+goes on the per-entry path without a measured reason.
 That is why the contract’s entry type is not what a walker yields, and why a provider
 keys its store by the canonical identity rather than escaping on every row of every
 read. Each engine states its unit costs against the rule in its own document.
@@ -380,10 +398,11 @@ mapping, and `/_debug/inventory` reports it when `METABROWSER_DEBUG` is set.
 
 The serving benchmark records the same identities, so runs on two providers differ by a
 declared provider axis rather than by separate harnesses;
-[Scale Benchmark](../../scale-benchmark.md) says what it measures and how to run it.
+[Scale Benchmark](../../benchmark-scale.md) says what it measures and how to run it.
 The performance gate shared by every provider is in the
-[load-time plan](../specs/active/plan-2026-08-21-load-time-performance.md) and the
-[provider plan](../specs/active/plan-2026-08-23-inventory-provider-refactor-and-fdu-adoption.md).
+[load-time plan](../specs/active/plan-2026-08-21-load-time-performance.md) and in Phase
+3 of the
+[rebuild plan](../specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md#phase-3-decide-the-default).
 
 ## Consumer Mapping
 
@@ -398,6 +417,10 @@ The performance gate shared by every provider is in the
 | Live browser stream | `changes()` plus coherent rereads |
 | Activity discovery | Provider-filtered catalog reads by terminal extension, ancestor name, and size, repeated only when the engine version moves; each tick probes a bounded part of the result (`ACTIVE_TRACKER_SWEEP_FILES` in `settings.py`) and updates the host overlay |
 | Index metadata and capabilities | `NavigationQuery`, lifecycle state, engine identity, and `DiagnosticsQuery` |
+| `/api/diagnostics/pending-tallies` | One read of `DiagnosticsQuery` and, for each sampled path (`PENDING_TALLY_DIAGNOSTIC_SAMPLE_LIMIT` in `settings.py`), an `EntryQuery` and a one-level `DirectoryQuery` of `budget.max_files` rows |
+| The shell page’s first tree | One read of one-level `DirectoryQuery` listings of the root and of a landing’s folders (`_INLINE_LANDING_DEPTH` in `server.py`), with an `EntryQuery` for the root’s totals |
+| `metab --walk` | JSON, YAML, and text with a filter (`--type`, `--age`, `--min-size`, or `--no-ignored`): the `/api/tree` queries, through the coordinator; text with no filter, and `--stream`: the Python walker directly, not the provider (`mb-iyu7`) |
+| `/_debug/inventory` | `DiagnosticsQuery` |
 
 Safe-path validation and file-content reads remain above the engine.
 No inventory-serving route performs a second filesystem walk or reads a concrete
@@ -425,11 +448,15 @@ A new provider:
    [Python Inventory Engine](arch-inventory-engine-python.md) with its walker,
    concurrency, observer, retained state, and unit costs; and
 4. reruns the serving benchmark with `--provider` and records the result in
-   [Scale Benchmark](../../scale-benchmark.md).
+   [Scale Benchmark](../../benchmark-scale.md).
 
-Nothing above this contract changes, with one exception: `metab --walk` (`walk.py`)
-calls the Python walker’s `walk_tree` directly, to show what the walker yields, so it
-walks with the Python engine whichever provider serves.
+Nothing above this contract changes, with one exception: `metab --walk` (`walk.py`), in
+text with no filter and with `--stream`, calls the Python walker’s `walk_tree` directly,
+so those two modes walk with the Python engine whichever provider serves, as the
+`metab --walk` row of the [Consumer Mapping](#consumer-mapping) says.
+Step 0.7 of the
+[rebuild plan](../specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md)
+moves both onto the provider.
 
 ## Provider Conformance Registry
 
@@ -474,8 +501,9 @@ one change takes, or what a query is charged.
 
 - [Python Inventory Engine](arch-inventory-engine-python.md): the reference engine
 - [Live Delivery](arch-live-delivery.md): what the application does with `changes()`
-- [Engine Performance Model](../../engine-performance-model.md): measurement discipline
-- [Pluggable inventory engine](../specs/active/plan-2026-08-23-pluggable-inventory-engine.md)
+- [Engine Performance Model](../../arch-engine-performance-model.md): measurement
+  discipline
+- [Pluggable inventory engine](../specs/archive/plan-2026-08-23-pluggable-inventory-engine.md)
 - [fdu and Metabrowser inventory-engine alignment](../research/research-2026-08-23-fdu-metabrowser-inventory-engine.md)
 
 <!-- This document follows common-doc-guidelines.md.

@@ -51,9 +51,8 @@ from metabrowser import event_log, network_cause
 from metabrowser.builtin_plugins.github import gh_budget, gh_lanes
 from metabrowser.builtin_plugins.github.refresh_metrics import record_answer
 from metabrowser.git.process import (
-    forget_process_group,
-    kill_when_spawned,
-    start_process_group,
+    complete_process_group,
+    spawn_tool,
     terminate_git_process,
 )
 
@@ -560,39 +559,29 @@ async def _run_in(
 ) -> _Completed:
     env = gh_environment()
 
-    own_group = os.name == "posix"
-
-    async def spawn() -> asyncio.subprocess.Process:
-        return await asyncio.create_subprocess_exec(
-            exe,
-            *args,
-            stdin=subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-            cwd=cwd,
-            start_new_session=own_group,
-        )
-
-    # A Ctrl-C, hangup, or closed stdin that cannot unwind kills Git's groups; gh's too,
-    # including one whose spawn is under way when the stop begins.
-    spawning = asyncio.create_task(
-        start_process_group(spawn, program=exe, cwd=cwd, env=env) if own_group else spawn()
-    )
     try:
-        proc = await asyncio.shield(spawning)
-    except asyncio.CancelledError:
-        await kill_when_spawned(spawning)
-        raise
+        proc = await spawn_tool(
+            (exe, *args),
+            own_group=os.name == "posix",
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
     except OSError as exc:
         # The system's reason goes to the gh span, and the error keeps it as its cause: the
         # message is what an answer's reader field may show.
         event_log.current().set(spawn_error=exc.strerror or type(exc).__name__)
         raise GhError("could not run gh") from exc
     try:
-        return await _finish(proc, args, timeout_s=timeout_s, max_bytes=max_bytes)
-    finally:
-        forget_process_group(proc)
+        result = await _finish(proc, args, timeout_s=timeout_s, max_bytes=max_bytes)
+    except BaseException:
+        await terminate_git_process(proc, preserve_error=True)
+        raise
+    try:
+        await complete_process_group(proc)
+    except OSError as failure:
+        raise GhError("could not confirm gh process cleanup") from failure
+    return result
 
 
 async def _finish(
@@ -611,7 +600,6 @@ async def _finish(
     except TimeoutError:
         stdout_task.cancel()
         stderr_task.cancel()
-        await terminate_git_process(proc)
         # Where it stalled, as far as its output says: before a byte of an answer, or
         # partway through one.
         received = sum(len(chunk) for chunk in printed)
@@ -632,7 +620,6 @@ async def _finish(
     except asyncio.CancelledError:
         stdout_task.cancel()
         stderr_task.cancel()
-        await terminate_git_process(proc)
         raise
     if overflowed:
         raise GhOutputTooLargeError(f"gh wrote more than {max_bytes} bytes")
@@ -1246,7 +1233,7 @@ async def gh_account() -> str:
     conditional ``gh api user`` answered ``304`` in 4 of 4 trials and moved the account's
     ``used`` by 0 in 3 of them, the fourth by 1 with another client spending beside it,
     and ``gh auth status`` moved it by 1 in 3 of 3
-    (docs/project/specs/active/plan-2026-11-22-pull-request-update-cadence.md). Every
+    (docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md). Every
     job's account check is this one; :func:`gh_active_account` is the status check's,
     since only ``gh auth status`` reports the token's source and scopes.
 

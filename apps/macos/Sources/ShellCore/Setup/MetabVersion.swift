@@ -45,10 +45,10 @@ public nonisolated struct MetabVersion: Equatable, Sendable, CustomStringConvert
 /// App release preparation selects the latest published CLI, including a patch release.
 /// Below this recorded minimum the app starts no server and shows the upgrade requirement.
 /// `isReleased` stays false while a required development version is pending on PyPI.
-/// "Choosing a Version" in `docs/publishing.md` describes the release process, and
+/// "Choosing a Version" in `docs/dev-publishing.md` describes the release process, and
 /// `tests/test_macos_app_pins.py` checks the declared values.
 public nonisolated enum MetabRequirement {
-    public static let minimumRelease = [0, 15, 0]
+    public static let minimumRelease = [0, 16, 0]
 
     /// The flags a `metab` must take that its number cannot show (`flagShortfall`), oldest
     /// first: `RuntimeDiscovery.validate` passes them all with `--version`. `--exit-on-eof`

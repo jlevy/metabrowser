@@ -131,10 +131,11 @@ type MetabrowserPullsNavHost = Readonly<{
   /** The tab's toolbar in the navigation's slot, which the list's filters fill; or null. */
   toolbar?: HTMLElement | null;
   /**
-   * The band under the toolbar, outside the panel's scroller, which the list's count and
-   * connection lines fill; or null.
+   * The band under the toolbar, outside the panel's scroller, which the count fills; or null.
    */
   metadata?: HTMLElement | null;
+  /** The shell's fixed operational status host, outside the list's scroller. */
+  operationalStatus?: HTMLElement | null;
   /**
    * The navigation's one Refresh (static/refresh-plan.js), to which the list provides its
    * own refresh and the shown pull request page's; or null on a page with no Refresh.
@@ -257,6 +258,20 @@ type MetabrowserViewSpec = {
     /** The view the tab opens a document in: Changes' `concise`, or Docs' `prefer-full`. */
     view?: "concise" | "prefer-full",
   ) => Promise<void>;
+  /**
+   * Load the modules this comparison's diff mounts with, which `render` otherwise imports on
+   * demand and awaits before it draws: the View file controls and the File type filter. For
+   * a page whose reader is about to open the diff, as a pull request's page is before
+   * Changes. Nothing is read from the server, and a module that fails to load is `render`'s
+   * to report. The diff view has one.
+   */
+  preloadChanges?: (comparison: {
+    left: string;
+    right: string;
+    base_policy: "direct" | "merge_base";
+    route?: string;
+    branch?: { ref: string | null } | null;
+  }) => void;
   /**
    * A comparison's Diff summary on its own, drawn in *slot* from what `prefetch` or `render`
    * read, for a page that keeps it at its top while the view comes and goes, as a pull
@@ -741,6 +756,11 @@ type DisposableHandle = {
 };
 
 type MetabrowserRequestErrorRuntime = Readonly<{
+  waitForSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T>;
+  withRequestDeadline<T>(
+    start: (signal: AbortSignal) => Promise<T>,
+    options: { owner?: AbortSignal; timeoutMs: number },
+  ): Promise<T>;
   RequestError: new (
     message: string,
     options?: { cause?: unknown; operation?: string; status?: number },
@@ -1866,6 +1886,15 @@ type MetabrowserDirectoryTotals = Readonly<{
   unignoredBytes: number;
 }>;
 
+/** One scoped operation's reader-facing state and available recovery action. */
+type OperationalStatus = Readonly<{
+  state: "working" | "degraded" | "failed" | "paused";
+  text: string;
+  busy: boolean;
+  retrying?: boolean;
+  action: Readonly<{ label: string; disabled: boolean; href?: string }> | null;
+}>;
+
 type MetabrowserDirectoryTotalsStore = Readonly<{
   get(path: string): MetabrowserDirectoryTotals | null;
   subscribe(path: string, listener: (value: MetabrowserDirectoryTotals | null) => void): () => void;
@@ -1880,6 +1909,8 @@ type MetabrowserDirectoryTotalsHostStore = MetabrowserDirectoryTotalsStore &
 type MetabrowserFileTypeIcon = Readonly<{
   className: string;
   svg: string;
+  /** The shared file family's light and dark color properties. */
+  style: string;
 }>;
 
 type MetabrowserTreemapCell = {
@@ -1918,6 +1949,9 @@ type MetabrowserTreemapLayoutApi = {
 };
 
 type MetabrowserSdk = {
+  /** Tint a visible live change with the shared row flash, ending on animation or disposal. */
+  highlightChange(element: HTMLElement, options?: { signal?: AbortSignal }): void;
+  clearChangeHighlight(element: HTMLElement): void;
   ageBucket(mtimeSeconds: number | null | undefined): MetabrowserAgeBucket | null;
   /** An age as every surface draws one (`MetabrowserFormatters.ageLabel`): its label in its
    *  freshness class, after `options.className`, which places it. */
@@ -2089,7 +2123,7 @@ type MetabrowserSdk = {
     options?: { signal?: AbortSignal },
   ): Promise<MetabrowserPluginData>;
   filterControls?: MetabrowserFilterControls;
-  /** How every menu closes (docs/plugins.md, "Menus"); feature-detect `menus?.dismissible`.
+  /** How every menu closes (docs/plugin-sdk-reference.md, "Menus"); feature-detect `menus?.dismissible`.
    *  static/filter-controls.js sets it, so a load where that script failed has none, and
    *  the shell's own callers feature-detect it too (tests/test_menu_dismissal.py). */
   menus?: MetabrowserMenus;
@@ -2206,6 +2240,14 @@ type MetabrowserSdk = {
       signal?: AbortSignal;
     },
   ): void;
+  mountOperationalStatus(
+    host: HTMLElement | null,
+    options: { scope: string; activate(): void; restoreFocus(): void },
+  ): {
+    element: HTMLElement;
+    update(model: MetabrowserOperationalStatus | null): void;
+    dispose(): void;
+  };
   partialNoticeHtml(
     progress: { loaded: string; total: string } | { readout: string },
     position: "top" | "bottom",
@@ -3400,7 +3442,7 @@ type MetabrowserShellKeymapRuntime = Readonly<{
 }>;
 
 /**
- * What a plugin passes `metabrowser.shortcuts.attach()`; see docs/plugins.md. A letter
+ * What a plugin passes `metabrowser.shortcuts.attach()`; see docs/plugin-sdk-reference.md. A letter
  * key names a known meaning; a situational control asks for `numbered: true` instead and
  * takes its number from its place on screen, with no letter, group, order, or copy.
  */
@@ -3631,6 +3673,14 @@ declare global {
 
   type MetabrowserEventOutcome = "ok" | "failed" | "cancelled" | "never_completed";
 
+  /** Explicit browser-only failure; HTTP and semantic failures are recorded by the server. */
+  type MetabrowserEventFailureOptions = {
+    action: "refresh";
+    /** A fixed machine scope, never a URL, response body, or exception message. */
+    scope: string;
+    code: "transport_failed" | "invalid_response";
+  };
+
   /** One report, as POST /api/event-log/client takes it. */
   type MetabrowserEventReport = {
     type: "fetch" | "render" | "wait";
@@ -3687,8 +3737,14 @@ declare global {
     started(request: { id: string; name: string }): void;
     settled(
       request: { id: string; name: string },
-      result: { status?: number; serverTiming?: string | null; error?: { name?: string } | null },
+      result: {
+        status?: number;
+        serverTiming?: string | null;
+        error?: { name?: string } | null;
+        subject?: unknown;
+      },
     ): void;
+    failure(subject: unknown, options: MetabrowserEventFailureOptions): boolean;
     wait(name: string, options?: MetabrowserEventWaitOptions): MetabrowserEventWait;
     blocked(entry: {
       duration: number;
@@ -3773,6 +3829,8 @@ declare global {
     lateMs: number;
     /** The window, in seconds, a failure's recent count covers. */
     failureWindowS: number;
+    /** Original Response/Error identity preserves request correlation and deduplicates reports. */
+    failure(subject: unknown, options: MetabrowserEventFailureOptions): boolean;
     wait(name: string, options?: MetabrowserEventWaitOptions): MetabrowserEventWait;
     showDetails(
       panel: HTMLElement,
@@ -4180,12 +4238,15 @@ declare global {
     /** A page on another site: its `http` or `https` address, and the host it goes to. */
     | Readonly<{ kind: "external"; url: string; host: string }>;
 
-  /** A provider's answer for a subject: plain text only, never markup. */
+  /** A provider's answer for a subject: text and measurements, never markup. */
   type MetabrowserLinkPreview = Readonly<{
     title?: string;
     /** A pull request's state, which only its metadata can say. */
     state?: "open" | "closed" | "merged" | "draft";
     detail?: string;
+    bytes?: number;
+    /** Last modification or commit time, in epoch seconds. */
+    timestamp?: number;
     /** Said in place of where the link opens, as "Not in this repository". */
     missing?: string;
   }>;
@@ -4197,6 +4258,8 @@ declare global {
    * answers what it keeps now with no read, or null.
    */
   type MetabrowserLinkPreviewProvider = Readonly<{
+    /** Start the tooltip's appear delay when the pointer rest reaches intent. */
+    showOnIntent?: boolean;
     summary(
       subject: MetabrowserLinkPreviewSubject,
       context: { mb: MetabrowserLinkCardSdk },
@@ -4248,7 +4311,7 @@ declare global {
       options?: {
         linkText?: string | null;
         authorTitle?: string | null;
-        newTab?: boolean;
+        anchor?: Element;
         /** The addresses of images inside the link the page did not load. */
         images?: ReadonlyArray<string>;
       },
@@ -4349,10 +4412,12 @@ declare global {
   type MetabrowserSourceResponse = { status: number; etag: string | null; body: unknown };
 
   type MetabrowserSourceFreshnessDependencies = {
+    operations: Pick<MetabrowserRequestErrorRuntime, "waitForSignal" | "withRequestDeadline">;
+    timeoutMs: number;
     request(
       method: "GET" | "POST",
       route: string,
-      options: { etag?: string | null; body?: unknown },
+      options: { etag?: string | null; body?: unknown; signal?: AbortSignal },
     ): Promise<MetabrowserSourceResponse>;
     schedule(callback: () => void, delayMs: number): unknown;
     cancel(handle: unknown): void;
@@ -4493,21 +4558,20 @@ declare global {
     } | null;
     /** Null where no provider has pull requests for the subject, and for tags. */
     pull_requests: MetabrowserSourceRefPullRequests | null;
-    /** The store Metabrowser keeps of a checkout's origin, which its origin's branches and
-     * tags are listed from once it is ready. Null or absent on a mirror, and for a checkout
-     * that keeps none. */
-    origin?: MetabrowserSourceRefOrigin | null;
+    /** The store these origin refs are listed from: a mirror's, or the store beside a
+     * checkout. Null for a checkout that keeps none. Local checkout lists do not fetch it. */
+    origin: MetabrowserSourceRefOrigin | null;
     refs: MetabrowserSourceRef[];
   };
 
-  /** What a listing says of the store of a checkout's origin (`OriginStore` in
+  /** What a listing says of the origin store (`OriginStore` in
    * metabrowser/checkout_store.py). */
   type MetabrowserSourceRefOrigin = {
     state: "ready" | "acquiring" | "absent";
     /** Why there is no store, as a code, and as a sentence for the page. */
     reason: string | null;
     detail: string | null;
-    /** The origin as a page shows it. */
+    /** Checkout origin display address; mirrors expose theirs only through source status. */
     address: string | null;
     last_fetch_at: string | null;
     last_outcome: { operation: string; outcome: string; at: string } | null;
@@ -4525,6 +4589,10 @@ declare global {
     loading: boolean;
     switching: boolean;
     error: string | null;
+    /** A forced origin fetch request awaiting acknowledgment; shared across list tabs. */
+    originRequesting: boolean;
+    /** A failed request or observation, without changing the last successful fetch time. */
+    originError: { source: "request" | "status"; text: string } | null;
     /** Whether the page is a checkout's; absent on a mirror's. */
     checkout?: boolean;
     /** The branch the checkout's HEAD is on, when it names one: as the page was drawn
@@ -4605,9 +4673,9 @@ declare global {
       pullsTotal: number;
     }>;
     note: string;
-    /** What the list says of the store a checkout's origin is listed from, and when that
-     * store was fetched, which the line shows as an age; null where no list reads one. */
-    origin: { text: string; fetchedAt: string | null; tone: "quiet" | "warning" } | null;
+    /** Origin-backed lists show last-success age and a shared operational status only
+     * while fetching, paused, or failed. Local lists have neither. */
+    origin: { fetchedAt: string | null; operation: MetabrowserOperationalStatus | null } | null;
     error: string | null;
     /** What a checkout's page says once the server shows something else; else null. */
     stale: string | null;
@@ -4645,6 +4713,7 @@ declare global {
     root: HTMLElement;
     toggle: HTMLButtonElement;
     label: HTMLElement;
+    currentSource: HTMLElement;
     stale: HTMLElement;
     staleText: HTMLElement;
     reload: HTMLButtonElement;
@@ -4663,6 +4732,8 @@ declare global {
     sizer: HTMLElement;
     note: HTMLElement;
     origin: HTMLElement;
+    originAge: HTMLElement;
+    originStatus: ReturnType<MetabrowserPublicSdk["mountOperationalStatus"]>;
     error: HTMLElement;
     /** The rows the list shows now and which of them are drawn; see `drawWindow`. */
     rows: MetabrowserSourceRefSelectorRows;
@@ -4707,9 +4778,9 @@ declare global {
     headChanged(filesCovered?: boolean): Promise<void>;
     /** Read an open list again, in place; a closed one reads when it next opens. */
     reread(options?: { filesCovered?: boolean }): Promise<void>;
-    /** Fetch the store of a checkout's origin, as the reader's Refresh asks; an open list
-     * follows the fetch to its end. Does nothing on a mirror. */
-    fetchOrigin(): Promise<void>;
+    /** Force a fetch of the origin store, joining this chooser's in-flight request;
+     * an open origin-backed list follows it to its end. */
+    fetchOrigin(options?: { refs?: boolean }): Promise<void>;
     /** The server serves *served*, a commit or "" for the working tree, not this page. */
     servedChanged(served: string): void;
     dispose(): void;
@@ -5381,6 +5452,7 @@ declare global {
   }>;
 
   type MetabrowserPublicSdk = MetabrowserSdk;
+  type MetabrowserOperationalStatus = OperationalStatus;
   type KpressStructuredFence = Readonly<{
     id: string;
     opening_line: number;
@@ -5544,6 +5616,8 @@ declare global {
       routeChanged(options?: { preserveScroll?: boolean }): void;
       /** The top pull request's page a switch to Pulls lands on, or null (main-tabs.js). */
       landingHref?(): string | null;
+      /** Quick Search selected this pull request, which Enter opens: warm its page. */
+      pickPull?(number: number): void;
     }>;
     MetabrowserSourceFreshness?: MetabrowserSourceFreshnessRuntime;
     /** static/event-reports.js, the `event-reports` on-demand bundle. */
@@ -5580,7 +5654,11 @@ declare global {
      * names no site for (`outsideAddress` in static/plugin-sdk-views.js): the one reading
      * the SDK answers `previewLink` with before the card loads and the card reads after.
      */
-    MetabrowserOutsideLinks?: Readonly<{ address(url: unknown): URL | null }>;
+    MetabrowserOutsideLinks?: Readonly<{
+      address(url: unknown): URL | null;
+      label(url: string): string | null;
+      glyph(url: string, anchor?: Element): string;
+    }>;
     /** static/changed-files-tree.js, the `changed-files-tree` on-demand bundle. */
     MetabrowserChangedFilesTree?: MetabrowserChangedFilesTree;
     MetabrowserSourcePinGuard?: Readonly<{
@@ -5758,6 +5836,7 @@ declare global {
       /** How long a page keeps asking for a read before it gives up, in milliseconds. */
       GIT_AGES_WATCH_GIVE_UP_MS?: number;
       GIT_LOG_LIMIT?: number;
+      STATUS_REQUEST_TIMEOUT_MS?: number;
       INDEX_PROGRESS_POLL_MS?: number;
       INDEX_PROGRESS_UPDATE_FILES?: number;
       PENDING_TALLY_DIAGNOSTIC_DELAY_MS?: number;

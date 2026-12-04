@@ -3,7 +3,7 @@
 Runs fresh baseline/candidate/candidate/baseline processes. Measures file reads,
 validators, and concurrent inventory requests with and without Recent. Output includes
 raw samples, response checks, runtimes, dependency versions and host/process load.
-The root is read-only; put output and logs outside it. See docs/development.md,
+The root is read-only; put output and logs outside it. See docs/dev-workflow.md,
 "Comparing File Navigation Without a Browser".
 
 Install both checkouts with their committed locks and the same explicit Python
@@ -13,9 +13,9 @@ interpreter, patch release and free-threading mode included::
       --python "$PWD/.venv/bin/python" --all-extras --all-groups --locked
     uv --config-file uv.toml run --frozen python -m devtools.bench_navigation \
       --root . --baseline-metab "$BASELINE/.venv/bin/metab" \
-      --file docs/engine-performance-model.md \
+      --file docs/arch-engine-performance-model.md \
       --file tests/test_active_tracker_event_loop_stall.py \
-      --render-file docs/engine-performance-model.md \
+      --render-file docs/arch-engine-performance-model.md \
       --rounds 20 --json "$RESULTS/navigation-comparison.json"
 
 ``$BASELINE`` is an independently checked-out baseline, ``$RESULTS`` a directory

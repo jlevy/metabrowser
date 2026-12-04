@@ -68,6 +68,8 @@ final class FolderSession: ManagedServer {
     var onLayoutChange: (() -> Void)?
     /// A start or restart is waiting for a runtime the app accepts.
     var onWaitingForRuntime: (() -> Void)?
+    /// Opens the current server log through the app's own folder/file open flow.
+    var onOpenLog: ((URL) -> Void)?
     /// A page of the folder's needs a window of its own (`FolderWindows.place`): a folder in
     /// the background was opened again, a link brought it forward, or a page opened a link
     /// in a new window.
@@ -89,13 +91,13 @@ final class FolderSession: ManagedServer {
     ///   the entry page.
     init(
         root served: SessionRoot, link: URL? = nil, setup: RuntimeSetup, gate: LaunchGate,
-        accepted: @escaping () -> RuntimeSetup?
+        accepted: @escaping () -> RuntimeSetup?, logDirectory: URL = appIdentity.logsDirectory()
     ) {
         self.served = served
         let root = served.url
         title = WindowTitle(served.identity())
         windowTitle = title.text
-        let log = FolderLog(root: root, directory: appIdentity.logsDirectory())
+        let log = FolderLog(root: root, directory: logDirectory)
         self.log = log
         let launch = CLIServeLaunch(basePort: served.lane.basePort)
         links = RepositoryLinks(waiting: link.flatMap { $0.absoluteString == root.absoluteString ? nil : $0 })
@@ -177,6 +179,12 @@ final class FolderSession: ManagedServer {
 
     /// Whether a runtime is accepted now.
     var isRuntimeAccepted: Bool { server.isRuntimeAccepted }
+
+    /// Whether this session can show an app-owned diagnostic without a new runtime.
+    var isServing: Bool {
+        if case .ready = supervisor.state { return true }
+        return false
+    }
 
     /// A folder the user opened: starts its server from the runtime accepted when it
     /// spawns, unless one is starting, running, or stopping, and returns once that start
@@ -278,8 +286,9 @@ final class FolderSession: ManagedServer {
     /// Brings the folder's front window forward, showing `page` in it if one is given,
     /// and checks that its server still answers: a hung one is stopped, and its windows
     /// say so and offer Retry.
-    func showFrontWindow(page address: PageAddress? = nil) {
+    func showFrontWindow(page address: PageAddress? = nil, finderRecovery: URL? = nil) {
         let front = frontPage
+        if let finderRecovery { front?.offerFinderRecovery(for: finderRecovery) }
         if let address, let front {
             front.show(address)  // which checks before it loads
         } else {
@@ -370,8 +379,8 @@ final class FolderSession: ManagedServer {
         await supervisor.checkHealth()
     }
 
-    func revealLog() {
-        NSWorkspace.shared.activateFileViewerSelecting([logURL])
+    func openLog() {
+        onOpenLog?(logURL)
     }
 
     /// Command-click on a link to this folder's server: a new window of this folder, which
@@ -414,16 +423,22 @@ final class FolderSession: ManagedServer {
     /// the entry page, once the server is ready, and a `discarded` one only once it is
     /// shown.
     func makeWindow(
-        configuration: WKWebViewConfiguration? = nil, page address: PageAddress? = nil, discarded: Bool = false
+        configuration: WKWebViewConfiguration? = nil, page address: PageAddress? = nil, discarded: Bool = false,
+        finderRecovery: URL? = nil
     ) -> BrowserWindowController {
-        BrowserWindowController(page: makePage(configuration: configuration, page: address, discarded: discarded))
+        BrowserWindowController(page: makePage(
+            configuration: configuration, page: address, discarded: discarded, finderRecovery: finderRecovery))
     }
 
     /// A page of the folder's, which no window shows yet.
     func makePage(
-        configuration: WKWebViewConfiguration? = nil, page address: PageAddress? = nil, discarded: Bool = false
+        configuration: WKWebViewConfiguration? = nil, page address: PageAddress? = nil, discarded: Bool = false,
+        finderRecovery: URL? = nil,
+        revealInFinder: @escaping (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     ) -> FolderPage {
-        let page = FolderPage(session: self, configuration: configuration, page: address, discarded: discarded)
+        let page = FolderPage(
+            session: self, configuration: configuration, page: address, discarded: discarded,
+            finderRecovery: finderRecovery, revealInFinder: revealInFinder)
         pages.append(page)
         defer { onLayoutChange?() }
         page.adoptServer(endpoint)

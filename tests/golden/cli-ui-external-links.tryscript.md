@@ -192,6 +192,21 @@ $ node tests/dom/external-links-session.js
     "View on GitHub",
     "pull"
   ],
+  "resolvedFile": {
+    "path": "guide.md",
+    "usesSharedIcon": true,
+    "usesSharedColor": true
+  },
+  "resolvedHeadFile": {
+    "path": "docs/guide#section%.md",
+    "usesSharedIcon": true,
+    "usesSharedColor": true,
+    "afterDisposal": [
+      "The head's guide"
+    ],
+    "externalReplacement": "github"
+  },
+  "outsideLabel": "example.com/docs/read me?q=1#part",
   "providerCalls": 0,
   "sanitizedConversation": [
     {

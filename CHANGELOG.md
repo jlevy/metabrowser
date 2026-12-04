@@ -6,6 +6,252 @@ All notable changes to Metabrowser are documented here.
 
 New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds them.
 
+## 0.17.0
+
+### Features
+
+- Use `metab --settings` to inspect global settings and set or reset
+  `inventory_max_files`. The setting applies to new folder inventories, walks, and Git
+  revision sources. Restart running servers after changing it.
+- Read manuals for the installed build with `metab --help-topic index` and
+  `metab --help-topic TOPIC`. Piped output is Markdown.
+- Doctor explains which capabilities a setup issue affects, how to restore them, and how
+  to rerun the same check from the selected CLI.
+- **App contract:** The macOS app uses the existing installed-plugin paths in
+  `metab --plugins --json` for its built-in plugin folder action.
+- Pull request lists, headers, discussions, and checks briefly highlight changed content
+  after a refresh, using the same treatment as live Files updates.
+
+### Fixes
+
+- Diff notices distinguish a Full source excerpt from omitted changes.
+  Open the updated file or copy a Git command to inspect a comparison beyond the inline
+  limits.
+- Stack Overview explains why a comparison can omit member changes after branches
+  advance independently.
+- Guided reviews warm rendered descriptions before opening, and navigating to a Quick
+  Search result keeps nearby pull requests in the changed-files queue.
+- Open the Files revision menu by clicking the current source or its chevron.
+  The menu shows the active branch, tag, or working tree with the available actions.
+- Origin-backed revision lists refresh branches and tags in the background.
+  The chooser keeps cached results visible, shows progress and Retry in the shared
+  status area, and displays the age of the last successful fetch.
+- Long branch and tag names stay inside the Files navigation pane.
+  Menu actions still use the full name.
+- File icons use consistent colors and alignment across navigation, inline links, and
+  File Overview. Details indents file types beneath their categories, and a stationary
+  pointer keeps its tooltip when a refresh leaves the legend unchanged.
+  Inventory responses expose a new file-type registry revision and fingerprint for the
+  Markdown palette change.
+  The file rows and counts are unchanged.
+- Offline Mermaid diagrams use DOMPurify 3.5.0 and host-controlled sanitizer options.
+  This includes the fixes for
+  [GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q) and
+  [GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j).
+- Plugin data hooks send `X-Content-Type-Options: nosniff`. Hooks that serve JavaScript
+  or CSS must send the matching media type.
+  See [Python Data Hooks](docs/plugin-sdk-reference.md#http-headers).
+
+### Guidelines and Content
+
+- The Metabrowser agent skill points to the installed manuals for workflows such as
+  presenting files, reading logs, and preparing guided reviews.
+- The README, CLI help, and agent manuals explain how to verify a CLI install with
+  Doctor, when GitHub CLI is needed, and how to check repository access after sign-in.
+
+### Documentation
+
+- The [documentation index](docs/README.md) separates installation and everyday
+  workflows from CLI references, plugin authoring, and development guides.
+
+[Full commit history](https://github.com/jlevy/metabrowser/compare/v0.16.0...v0.17.0)
+
+## 0.16.0
+
+- Guided review authoring checks flag mixed outlines in pull request and stack guides.
+  Published mixed guides keep their order and remain readable.
+
+- Skip the unused Source Sans font preload when the saved font set is System.
+
+- Keep estimated line counts compact in the Stack Overview row and explain why a
+  comparison omits member pull requests.
+  If Git cannot verify a member’s commits, report that separately from a confirmed
+  omission.
+
+- GitHub catalogs, file lists, stack metadata, and readiness reads recover from stalled
+  requests without blocking later work.
+  Retry repeats the failed operation, drawn files stay visible, and closing a view
+  releases its metadata waits without interrupting shared comparison downloads or work
+  already admitted by the server.
+
+- A pull-request page offers Retry when its record read stalls.
+  It keeps the displayed record and checks the server again if a refresh acknowledgement
+  is lost.
+
+- A stalled scan-progress or source-status request releases the next poll.
+  A page that misses the acknowledgement of a source refresh checks its status before
+  asking again.
+
+- Inline code backgrounds sit closer to the center of the surrounding text.
+
+- Markdown’s inline code reads slightly smaller beside the regular text in headings,
+  prose, and tables.
+
+- Show Pulls refresh failures and Retry in the shared navigation footer while keeping
+  the last list available.
+  Record typed refresh outcomes in Metabrowser’s event log.
+
+- Opening a GitHub stack’s changed files fetches missing pull requests as capacity
+  becomes available and offers Retry if the list cannot be loaded.
+  Retry immediately repeats a failed comparison read, including after a late refresh
+  reply.
+
+- Pull request and stack change summaries stop waiting when a metadata request times
+  out, allowing other summaries to load while retaining the normal retry delay.
+
+- A stalled request can no longer keep a stack’s changed files loading indefinitely.
+  Slow comparison downloads retain their normal lifetime.
+
+- The event log shows how many pull requests a GitHub stack is waiting for and whether
+  each requested refresh started work.
+
+- Show a readable destination URL when hovering over an external link, including the
+  domain and the part of the URL that identifies the page.
+
+- File link tooltips always show the full path within the served root.
+  They show a document title from front matter and use the file header’s size and age
+  styling.
+
+- Resolved file links use the navigation row’s file icon and color.
+  In prose, a thin space separates destination icons from their labels as links wrap.
+
+- Open matching GitHub links such as `//github.com/owner/repo/blob/main/README.md` in
+  Metabrowser even when their Markdown source omits the URL scheme.
+
+- Explain how to upgrade `metab` when an existing cache or configuration uses a newer
+  format. Report newer cache formats from `metab --doctor`.
+
+- Inspect repository cache size and recorded age with `metab --cache-list`. Preview or
+  apply selected cleanup with `metab --cache-clean`, while preserving configuration and
+  Open Recent.
+
+- Opening a pull request’s Changes from its page no longer flashes a loading spinner.
+  The page now loads the diff’s remaining modules along with its comparison, and the
+  spinner waits longer when everything Changes needs is already read, since what is left
+  is drawing.
+
+- Switching to Pulls, or opening a pull request that moves the list, now shows each
+  row’s and each stack’s change line with the row, instead of a placeholder for each
+  while the lines are read: the tab reads them ahead while it is hidden, and reads a
+  newly drawn row’s line at once rather than after the page’s own reads.
+
+- A pull request selected in Quick Search now opens with its guide and changes already
+  drawn: the selection warms its page before Enter.
+
+- Quick Search on a pull request far down the Pulls list now also reads ahead the change
+  lines of the rows around it, and of their stacks, so the list that moves to the pull
+  request on Enter paints them with its rows instead of a placeholder for each.
+
+- The first pull request opened after the server starts no longer shows its guide
+  loading: listing a GitHub repository’s pull requests now readies what a pull request’s
+  page needs (the code that reads guides and the Markdown renderer) in the background.
+
+- Switching to Pulls now opens its top pull request with its diff summary already drawn:
+  the hidden tab warms the pull request it lands on, and one picked in Quick Search,
+  from the cache, with no GitHub request.
+
+- On macOS, quitting Metabrowser or closing its CLI input now stops Git and GitHub CLI
+  helpers that start during shutdown and releases the fetch locks they hold.
+
+- A tree or catalog the inventory could not read at one version, because the files kept
+  changing through every bounded attempt, now answers HTTP 503 with a `Retry-After`
+  header and the body `{"error", "code": "inventory_version_moved", "retry_after_s"}`,
+  instead of an internal server error.
+  Any other inventory error a route meets, such as a request still running when the
+  server shuts the inventory down, answers 503 with the code `inventory_unavailable` and
+  no retry hint; a folder’s file view answers the same instead of a degraded preview.
+  `metab --walk` stops with an error naming the code, `metab --show` of a folder stops
+  with the code and its sentence and exits 1, instead of showing an error envelope and
+  exiting 0, and `metab --api` prints the 503 body and exits non-zero.
+
+- The event stream no longer fails when its first snapshot cannot be read, and no longer
+  pauses for up to 30 seconds after a change it could not read again.
+  Either way it asks the browser to resynchronize, with the outcome’s code as the
+  reason, and the browser reconnects after its own backoff.
+
+- Quick Search no longer flashes “Searching…” for an instant when you type `#`, or shows
+  it while you are still typing a pull request’s number.
+  It now says it is searching only when the search is actually slow.
+
+- Switching to Pulls before its list has loaded now opens the top pull request as soon
+  as the list arrives, instead of staying on the empty pane that asks you to choose one.
+
+- Inline Markdown code uses a slightly smaller optical size derived from the surrounding
+  text. The same sizing applies in documents and pull request comparisons.
+
+- Switching to the Pulls tab for the first time opens the top pull request in the main
+  pane, as Commits opens the newest commit, instead of an empty pane that asked you to
+  choose one.
+
+- A file or page you open now starts at its top.
+  It used to open at the scroll position the previous page was read to, so a long README
+  read halfway down left the next file showing its middle.
+
+- A pull request with a guide opens on its guide at once from the Pulls tab: the tab
+  reads the guide’s first step ahead, with the comparison, for the pull requests you are
+  likely to open next.
+
+- The Pulls tab draws a merged or closed pull request’s change line from the local
+  checkout, as it does an open one’s, instead of waiting for GitHub to list its files.
+
+- The Pulls tab asks for its first rows’ changed files while it is read ahead in the
+  background, so opening it finds their change lines already drawn.
+
+- A Pulls row no longer breathes while the background prefetch reads its pull request
+  ahead of you; titles breathe only for the rows in view that are being refreshed.
+
+- The rows a Pulls tab opens on, or that opening a pull request by number scrolls to,
+  have their change lines asked for at once rather than after a half-second pause, and a
+  Pulls tab read ahead in the background groups its rows by stack before it asks.
+
+- The Pulls tab draws its rows’ change lines sooner: the server lists the pull requests
+  its store can compare four at a time, and checks which heads it already has in one
+  step instead of one per row.
+
+- Quick Search no longer shows its spinner over results already shown while it is still
+  checking pull requests; the pull requests that match join the list when they arrive.
+
+- A pull request’s Docs tab is read ahead with the rest of the page: once the page knows
+  the pull request changes a document, its Docs comparison is read while the reader is
+  on another tab and kept for the document, so Docs opens without reading it again, and
+  a second visit draws it with no request.
+
+- A pull request page says “Refreshing…” only when the refresh is news: GitHub changed
+  the pull request since it was cached, or you asked for the refresh.
+  A routine check of a pull request nothing says changed, such as one merged a day
+  earlier, runs quietly.
+
+- A pull request’s Docs and Changes tabs open on their first screen of rendered
+  documents without reading them again: the page reads them ahead, in the view each tab
+  opens a document in, and keeps them for the document, so neither tab shows its spinner
+  for them.
+
+- Show stack status and failures in consistent notice boxes, link omitted pull requests
+  to their changes, and show an accessible progress bar while stack members load.
+
+- The Markdown table of contents docks at 70 rem of preview width.
+  Wide tables use the space beside the rail and scroll within their own area when
+  needed. The docked rail fades in, and the drawer uses the app’s disclosure motion.
+  Widening the pane closes an open drawer so it stays closed if the pane narrows again.
+
+- Inline code matches the apparent size of surrounding text in rendered Markdown,
+  including pull request descriptions, headings, and table cells.
+
+- Folder plugins can discover related files through the same bounded content API in a
+  working tree and a cached Git revision.
+  SoftSchema collections now open their Table view at a selected revision and keep row
+  links on that revision.
+
 ## 0.15.0
 
 - Skip work on closed Folder Overview Details during indexing.
@@ -203,8 +449,8 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   given as the link’s root, for a target the resolver opens here, a rendered diff’s link
   to a file of its head (`view-head`), or a page on another site
   (`{kind: "external", url}`); its unreleased `WORKING_TREE_TITLE` is gone
-  ([Data and Navigation](docs/plugins.md#data-and-navigation)). The runtime has not been
-  released, so `PLUGIN_SDK_VERSION` is unchanged.
+  ([Data and Navigation](docs/plugin-sdk-reference.md#data-and-navigation)). The runtime
+  has not been released, so `PLUGIN_SDK_VERSION` is unchanged.
 
 - **A screen reader still reads a link’s title.** A title that moves into the link card
   stays with assistive technology, as the link’s description, or as its name where
@@ -212,7 +458,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   author wrote it again once its card goes.
   A plugin hands a link’s titles to its card with
   `metabrowser.takeAuthorTitles(anchor, authorTitle)`
-  ([Data and Navigation](docs/plugins.md#data-and-navigation)).
+  ([Data and Navigation](docs/plugin-sdk-reference.md#data-and-navigation)).
 
 - **Link cards on every page.** A Markdown document’s links to files and folders, and
   its links to other sites, now have their link cards in a folder with no GitHub
@@ -228,7 +474,8 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - **For plugin authors:**
   `metabrowser.previewLink(root, anchor, target, { authorTitle })` gives a link in
   authored text its link card on any page, and `forgetPreview` and `disposePreviews`
-  take cards away ([Data and Navigation](docs/plugins.md#data-and-navigation)).
+  take cards away
+  ([Data and Navigation](docs/plugin-sdk-reference.md#data-and-navigation)).
 
 - **A link to the served folder’s root names it as its view header does.** Its link card
   names the folder by its own name, on a plain folder too and on a checkout cloned under
@@ -269,8 +516,8 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   than a file’s in place by the address a link to it carries, `/pull/…`, `/stack/…`,
   `/pulls`, or `/commit/…`, and answers whether it did, so a plugin leaves the click to
   the browser when it answers `false`
-  ([Data and Navigation](docs/plugins.md#data-and-navigation)). The method is additive,
-  so `PLUGIN_SDK_VERSION` is unchanged.
+  ([Data and Navigation](docs/plugin-sdk-reference.md#data-and-navigation)). The method
+  is additive, so `PLUGIN_SDK_VERSION` is unchanged.
 
 - **A rendered document in Changes and Docs opens a GitHub link to the branch in
   place.** In a pull request’s Changes or Docs, a link in a Markdown file to a file or
@@ -279,7 +526,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   shows the pull request’s head, as it does when you open the Markdown file itself.
   Away from the head, beside a checkout, or once another tab serves something else, it
   stays the GitHub link the document wrote, so a link never opens another commit’s files
-  ([Links in a Pull Request’s Text](docs/reviewing-pull-requests.md#links-in-a-pull-requests-text)).
+  ([Links in a Pull Request’s Text](docs/reference-plugin-github.md#links-in-a-pull-requests-text)).
   A relative link to another file of the head, such as `[setup](setup.md)`, now opens in
   place on a plain click at the head too, where it loaded the page again and lost the
   app’s state.
@@ -308,7 +555,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   its backfill, the scan of every open pull request’s status, and the cores walk
   (`background`). `GET /api/plugin/github/gh-requests` adds up the calls for each lane
   as well, and no longer lists the lane among what the log does not hold
-  ([The Request Report](docs/project/architecture/arch-github-pull-requests.md#the-request-report)).
+  ([The Request Report](docs/project/architecture/arch-plugin-github.md#the-request-report)).
 
 - `POST /api/plugin/github/pulls-refresh` takes an optional `"lane"`, `"visible"` (the
   Pulls tab’s ask, and the default) or `"attended"` (a pull request page’s ask for the
@@ -322,7 +569,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   `in_flight`, the most spans with a call in flight at once and the most of them holding
   a network slot. Each `gh` call’s record says how long its span had waited for slots as
   it started (`parent_queued_ms`)
-  ([The Request Report](docs/project/architecture/arch-github-pull-requests.md#the-request-report)).
+  ([The Request Report](docs/project/architecture/arch-plugin-github.md#the-request-report)).
 
 - A scripted session of browsing pull requests,
   `explorations/performance-loop/github_browsing.py`, runs against the in-process
@@ -372,7 +619,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   over time, and how long their jobs waited for a network slot; and what the log does
   not hold, such as when a page first showed GitHub’s answer.
   `metab <folder> --api '/api/plugin/github/gh-requests?since=...&pid=...'` prints it
-  ([GitHub Requests](docs/realtime-debugging.md#github-requests)).
+  ([GitHub Requests](docs/dev-realtime-debugging.md#github-requests)).
 
 - Each `gh` call’s record in the event log now says the HTTP status GitHub answered and
   what the answer cost, the budget the call was charged to, and a fingerprint that is
@@ -380,7 +627,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   alone, without reading the answer.
   A job’s `queued_ms` now counts every wait for a network slot, including those of a
   scan that takes a slot for each page
-  ([The Request Report](docs/project/architecture/arch-github-pull-requests.md#the-request-report)).
+  ([The Request Report](docs/project/architecture/arch-plugin-github.md#the-request-report)).
 
 - The Pulls heading shows the repository’s total pull requests and the open or closed
   tally.
@@ -399,7 +646,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   request’s status and verdict from the cache, or why it has none, and how the last scan
   ended; `metab <repository> --api '/api/plugin/github/pull-statuses?numbers=...'`
   prints it
-  ([Operational Status](docs/project/architecture/arch-github-pull-requests.md#operational-status)).
+  ([Operational Status](docs/project/architecture/arch-plugin-github.md#operational-status)).
   A pull request the last scan did not read, one past the last updated it reads or no
   longer open, has no verdict from an older scan: it is answered `not_scanned`; one
   whose status was observed against another base than its row’s, before a retarget was
@@ -428,7 +675,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   `truncated` and `unavailable` parts, and `metab <pull request> --show /pull/<n>`
   prints `checks=pass:2,pending:1` by GitHub’s buckets in place of `check_runs=` and
   `statuses=`
-  ([Operational Status](docs/project/architecture/arch-github-pull-requests.md#operational-status)).
+  ([Operational Status](docs/project/architecture/arch-plugin-github.md#operational-status)).
 
 - **Each open pull request’s readiness in the Pulls tab and on stacks.** A Pulls row’s
   last line has a column between its lines and its age with the verdict’s icon in its
@@ -445,7 +692,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   surface that shows a pull request holds one answer of it, so a Pulls tab mounted again
   or a stack menu draws the icon at once, and none of them reads it in turn; the column
   takes a little of the narrowest tab’s room, where a row’s lines may give way to an
-  ellipsis ([The Pulls Tab](docs/reviewing-pull-requests.md#the-pulls-tab),
+  ellipsis ([The Pulls Tab](docs/reference-plugin-github.md#the-pulls-tab),
   [A Pull Request’s Readiness](docs/design-system.md#in-the-pulls-tab-and-on-stacks)).
 
 - A pull request’s refresh now also reads its operational status from GitHub with one
@@ -470,7 +717,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   A renamed repository’s status is read under its new name.
   A status read that fails leaves the record and the status read before it, and the
   envelope names why as `status_unavailable`, unless a read that began later succeeded
-  ([Operational Status](docs/project/architecture/arch-github-pull-requests.md#operational-status)).
+  ([Operational Status](docs/project/architecture/arch-plugin-github.md#operational-status)).
 
 - The repository’s pull-request catalog gains a table for those statuses, which the
   first write after an upgrade adds to a catalog an older Metabrowser wrote, keeping its
@@ -493,7 +740,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   and the merge queue, each met, waiting, unmet, or unknown and linked to where to act
   on it, and a row while auto-merge is on.
   It replaces the conflicts sentence that ended the tab
-  ([Reviewing Pull Requests](docs/reviewing-pull-requests.md#tabs)).
+  ([Reviewing Pull Requests](docs/reference-plugin-github.md#tabs)).
 
 - A check a rule on the base branch requires is marked **Required**, and pending checks
   are the same yellow as everything else that waits.
@@ -545,7 +792,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   otherwise. A link in a rendered document in Changes or Docs to another file of the head
   opens it on GitHub when Metabrowser serves another revision, where it was plain text.
   A link to another branch, a tag, an issue, or a comment stays a GitHub link
-  ([Links in a Pull Request’s Text](docs/reviewing-pull-requests.md#links-in-a-pull-requests-text)).
+  ([Links in a Pull Request’s Text](docs/reference-plugin-github.md#links-in-a-pull-requests-text)).
 
 - On a mirrored repository, a `github.com` link into the branch being browsed opens in
   the same tab, as a relative link does, rather than in a new one.
@@ -580,7 +827,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 - **Plugin SDK:** `filterControls.bind` answers for every dropdown inside the element it
   is given, so bind each control’s own element and not a region that holds another bound
-  control ([Menus](docs/plugins.md#menus)).
+  control ([Menus](docs/plugin-sdk-reference.md#menus)).
 
 - **A file folded in a guided review stays folded.** A file’s card you fold in a step is
   still folded when you come back to the step, with Next and Back or from another tab,
@@ -597,7 +844,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - **Plugin authors:** the diff plugin’s `guidePatchDrawer().disclose(section, folded)`
   makes the bar and chevron that fold a file’s card in Changes and returns them, for a
   page that draws its own card; it no longer takes a bar and a trigger the page built
-  ([Declared Dependencies](docs/plugins.md#declared-dependencies)).
+  ([Declared Dependencies](docs/plugin-sdk-reference.md#declared-dependencies)).
 
 - Use **Diff**, **Excerpt**, and **Full** across comparisons and guided review file
   blocks. Rendered files keep a per-file **Rendered** | **Source** choice.
@@ -656,7 +903,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   Their Source views and diffs highlight Lean 4 through a port of the official Lean 4
   grammar from `leanprover/vscode-lean4`, with `sorry` and `admit` marked as warnings,
   and Markdown fences tagged `lean4` highlight as before.
-  [Adding a Language](docs/adding-a-language.md) is the recipe for the next one.
+  [Adding a Language](docs/plugin-adding-a-language.md) is the recipe for the next one.
 
 - A stack’s page in a narrow pane now tells its state badges apart by their words: a
   tally of all four states leaves out each badge’s “Pulls”, “12 Merged”, where every
@@ -764,7 +1011,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   is `HEAD`, its upstream, and the trunks, as before.
   A revision chosen on the Commits tab reloads the page on Commits at its newest commit,
   and a page left on a revision no longer served offers to reload on either tab
-  ([Browsing History](docs/browsing-history.md#the-commits-tab)).
+  ([Browsing History](docs/reference-git-history.md#the-commits-tab)).
 
 - A stack’s page no longer says “This stack has changed since its comparison was drawn”
   a few seconds after it opens, with a Show the new comparison that seemed to do
@@ -781,7 +1028,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   before, keeps that comparison while a page asks, and answers `moved`: for each member
   whose head moved since, the commits its new head adds that the comparison did not
   show, or `null` when its branch was rewritten
-  ([The Stack Page](docs/project/architecture/arch-github-pull-requests.md#the-stack-page)).
+  ([The Stack Page](docs/project/architecture/arch-plugin-github.md#the-stack-page)).
 
 - **A stack’s Whole stack row comes first in the Pulls tab, as in the stack menu.** Each
   open stack lists its Whole stack row directly under the stack’s row, above its pull
@@ -795,7 +1042,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   is missing, says which layers change each file so a step cites the right one, picks
   and tests ranges from the comparison’s own lines without a checkout, and hands the
   user the stack’s page, which `--present` cannot name.
-  It and [Working With Agents](docs/working-with-agents.md) list the `/stack/<s>`
+  It and [Working With Agents](docs/guide-working-with-agents.md) list the `/stack/<s>`
   addresses.
 
 - **Every age draws in its freshness ink again.** A Pulls row’s age had turned gray; it
@@ -811,7 +1058,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   for its exact time; `metabrowser.retellAge(element, epochSeconds, options)` tells a
   drawn age again as time passes.
   `formatAge` and the builders take `{now}` to tell an age as of a given time, and
-  `ageLabelHtml` takes these options too ([Plugin SDK](docs/plugins.md)).
+  `ageLabelHtml` takes these options too ([Plugin SDK](docs/plugin-sdk-reference.md)).
 
 - A guide’s row for another pull request reads as a stack’s member does wherever it
   appears: its title, its place in a stack, its number, and its author, such as “Fix the
@@ -923,7 +1170,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   row of its subject, when it was made, and its short ID, linked when the checkout being
   browsed has it. Each is read from what is already cached, and none makes a guide out of
   date, except a file of the guide’s own pull request cited with its number, which is a
-  file of the guide ([Guided Review](docs/reviewing-pull-requests.md#guided-review)).
+  file of the guide ([Guided Review](docs/reference-plugin-github.md#guided-review)).
 
 - **Plugin routes:** each reference in a `GET /api/plugin/github/guided-review` answer
   names its `kind`, `file`, `pull_file`, `pull`, or `commit`, and carries `pull`,
@@ -944,7 +1191,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   A note whose render takes too long or fails shows as typed, with the line a
   description’s refusal says under it, and one the renderer was too busy for renders
   when the step is read again
-  ([Guided Review](docs/reviewing-pull-requests.md#guided-review)). The format stays
+  ([Guided Review](docs/reference-plugin-github.md#guided-review)). The format stays
   `Collection/v1`.
 
 - The `guided-review` route answers each step’s rendered note as `note_html` beside
@@ -971,7 +1218,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   step re-pinned for the new comparison says the stack has moved.
   The agent skill’s **Write a Stack Guide** says what each step says and how to publish,
   confirm, and refresh one
-  ([A Stack’s Guide](docs/reviewing-pull-requests.md#a-stacks-guide)).
+  ([A Stack’s Guide](docs/reference-plugin-github.md#a-stacks-guide)).
 
 - **Plugin routes:** `GET /api/plugin/github/guided-review?stack=<n>&step=<k>` answers a
   stack’s guide in the envelope a pull request’s guide has, naming its `stack`, its
@@ -1000,7 +1247,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   A pull request it could not fetch is named, with a **Retry**; Retry and **Show the new
   comparison** take number keys, as a pull request’s status line’s controls do.
   Each stack menu opens it from a first row, **Whole stack**
-  ([The Stack Page](docs/project/architecture/arch-github-pull-requests.md#the-stack-page)).
+  ([The Stack Page](docs/project/architecture/arch-plugin-github.md#the-stack-page)).
 
 - **Plugin routes:** `GET /api/plugin/github/stack` answers a stack’s members, each with
   its `author` and `avatar`, the members its top lacks, its top member’s head branch
@@ -1099,7 +1346,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   Before, the row named only the branch, so the working tree and the checked-out
   branch’s last commit looked the same, and choosing **Working tree** seemed to do
   nothing. The list also marks the one you are on with the highlight a Pulls row uses
-  ([browsing history](docs/browsing-history.md#branches-and-tags-of-a-local-checkout)).
+  ([browsing history](docs/reference-git-history.md#branches-and-tags-of-a-local-checkout)).
 
 - **Every menu closes alike.** Group by, Modified within, File type, the branch chooser,
   the gear, the root details, a branch or tag name’s menu, View on GitHub, the pull
@@ -1114,7 +1361,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 - **Plugin SDK:** `metabrowser.menus.dismissible(menu)` gives a plugin’s own menu the
   same closing; feature-detect it with `mb.menus?.dismissible`
-  ([Menus](docs/plugins.md#menus)). `PLUGIN_SDK_VERSION` is unchanged.
+  ([Menus](docs/plugin-sdk-reference.md#menus)). `PLUGIN_SDK_VERSION` is unchanged.
 
 - Folded lines and blocks, in a diff and in a review comment’s earlier lines, show the
   expand and contract icons from a rendered document’s table of contents instead of the
@@ -1136,7 +1383,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   top as well, and an open is listed even when its server then fails.
   `METABROWSER_RECORD_RECENT=0` still turns recording off, and `--recent-add` still
   records unless it is `0`. A script that should record what it serves sets the variable
-  to `1` ([Recent Targets](docs/command-line.md#recent-targets)).
+  to `1` ([Recent Targets](docs/reference-cli.md#recent-targets)).
 
 - **App contract:** the macOS app starts every server with `METABROWSER_RECORD_RECENT=0`
   and records each open itself with `metab ROOT --recent-add`, a folder named by a path
@@ -1154,7 +1401,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   A repository’s mirror opens in its own window too, rather than as a tab of an open
   checkout’s window. A window that an earlier version saved with several folder tabs
   comes back at the next launch as a window per folder
-  ([Windows](docs/macos-app.md#windows)).
+  ([Windows](docs/guide-macos-app.md#windows)).
 
 - **App contract:** the macOS app no longer reads `repository` from `/api/identity`,
   which it used only to put a mirror’s window in a tab beside an open checkout.
@@ -1168,7 +1415,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   groups, a step’s card names its group before its place, as “Decisions · Step 2 of 12”,
   and a group’s note shows above its first step.
   A guide without groups reads as before, and the format stays `Collection/v1`
-  ([Guided Review](docs/reviewing-pull-requests.md#guided-review)). An earlier `metab`
+  ([Guided Review](docs/reference-plugin-github.md#guided-review)). An earlier `metab`
   refuses a guide with groups, so a reviewer reading one needs this release or later.
 
 - The `guided-review` route answers each step with the guide’s `outline`, its groups and
@@ -1188,7 +1435,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   Such a file no longer counts against the step’s budget for whole files, so a large
   document shows in its step.
   A line range, and a whole file of any other format, still shows the diff’s rows
-  ([Guided Review](docs/reviewing-pull-requests.md#guided-review)).
+  ([Guided Review](docs/reference-plugin-github.md#guided-review)).
 
 - **Guided-review route:** each reference answers `rendered`, the format the page draws
   a whole file in (`markdown`, `yaml`, or `json`), or null; a reference with a format
@@ -1196,7 +1443,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 - **Plugin SDK:** the diff plugin exports `mountRenderedFile`, which draws one file of a
   comparison as the diff view does, rendered layer included
-  ([Declared Dependencies](docs/plugins.md#declared-dependencies)).
+  ([Declared Dependencies](docs/plugin-sdk-reference.md#declared-dependencies)).
 
 - **A changed Markdown file chooses Full, Concise, or Source.** On a pull request’s
   Changes and Docs, the file’s chooser offers **Full**, every block, and **Concise**,
@@ -1205,7 +1452,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   document. Where a file can only show Source, both rendered views stay in place,
   unavailable, and say why.
   YAML and JSON keep **Rendered** | **Source**
-  ([Rendered Markdown in Changes](docs/reviewing-pull-requests.md#rendered-markdown-in-changes)).
+  ([Rendered Markdown in Changes](docs/reference-plugin-github.md#rendered-markdown-in-changes)).
 
 - **A Markdown fold is the diff’s fold bar.** A run of unchanged blocks folds behind the
   same blue bar a code file’s long run of changed lines does, and opens and closes as it
@@ -1264,7 +1511,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   Refresh and Reveal Logs is now Reveal Logs Folder, which is the Help menu’s name for
   it. In Settings > Check Setup, Check Again is now Refresh.
   When a folder’s server fails, the window offers Reveal Server Log, the File menu’s
-  name for it, in place of Reveal Logs ([Settings](docs/macos-app.md#settings)).
+  name for it, in place of Reveal Logs ([Settings](docs/guide-macos-app.md#settings)).
 
 - On a pull request’s page, each pull request in the stack button’s menu is now one
   line: its state icon and its title, cut short with the whole title in its tooltip,
@@ -1315,14 +1562,14 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   nothing, since a disclosure on macOS opens only from its arrow.
   It is Settings > Plugins now: each plugin’s name, ID, version, source, and the plugins
   it requires, then any discovery errors, read when the tab first shows and again on
-  Refresh ([Settings](docs/macos-app.md#settings)).
+  Refresh ([Settings](docs/guide-macos-app.md#settings)).
 
 - **The macOS app’s Settings has tabs.** General holds whether the last session reopens;
   Runtime holds the selected `metab`, Refresh, Choose metab…, and the places discovery
   looked; Plugins lists the runtime’s plugins; and Check Setup shows the setup report.
   Help > Check Setup… opens Settings at Check Setup, which runs the report each time it
   comes on screen, in place of a window of its own
-  ([Settings](docs/macos-app.md#settings)).
+  ([Settings](docs/guide-macos-app.md#settings)).
 
 - **The macOS app’s setup report is plain text that copies in part.** Check Setup drew
   each check’s details in a grid, where a value that wrapped ran over the next check.
@@ -1330,14 +1577,15 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   `metab --doctor` prints one, which wraps under its own indent and scrolls; any part of
   it can be selected and copied, a selection stays on its text when Refresh runs the
   report again, and Copy Report still copies all of it
-  ([Checking the Setup](docs/macos-app.md#checking-the-setup)).
+  ([Checking the Setup](docs/guide-macos-app.md#checking-the-setup)).
 
 - **JSON and YAML record lists use the shared grid in Values.** Other structures open in
   the nested Values view.
 
 - **Plugins:** a text file kind’s `[[view]]` may now set `offer`, a predicate given the
   file’s leading bytes and its extension, to serve the view only on the files it suits,
-  as a folder view’s `offer` already could ([Views](docs/plugins.md#views)).
+  as a folder view’s `offer` already could
+  ([Views](docs/plugin-sdk-reference.md#views)).
 
 - Make every notice, empty state, and error the app shows say what happened in one
   statement, with at most one remedy.
@@ -1463,7 +1711,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 - **Plugin manifests:** a `magic` rule with `ext` or `exts` beside it now also claims a
   file with one of those extensions that reads as text, when its leading bytes hold the
-  magic ([Plugins](docs/plugins.md)).
+  magic ([Plugins](docs/plugin-sdk-reference.md)).
 
 - **PDFs open in the browser’s own viewer.** A new built-in `pdf` plugin claims any file
   that starts with `%PDF-`, whatever its name, and any `.pdf`, which until now opened in
@@ -1474,7 +1722,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   another. A pinned revision, a GitHub repository, or a folder served `--untrusted` shows
   a note and the same actions in place of the inline viewer, which its content policy
   blocks
-  ([the PDF plan](docs/project/specs/active/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)).
+  ([the PDF plan](docs/project/specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)).
 
 - **Raw files without an extension:** `/raw` answers a file whose name gives no type by
   its leading bytes where they name one, so a PDF without a `.pdf` extension opens in
@@ -1484,7 +1732,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   served under, and `metabrowser.host.supports(action)` reports what the page’s host
   does beyond a browser, by action name.
   The macOS app supports `open-file`, which opens an `<a data-metabrowser-open-file>`
-  link’s file in its default app ([Plugins](docs/plugins.md)).
+  link’s file in its default app ([Plugins](docs/plugin-sdk-reference.md)).
 
 - **App contract:** the macOS app takes a plain click on an
   `a[data-metabrowser-open-file]` link to `/raw?path=…`, whose value is `filesystem` or
@@ -1499,7 +1747,8 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   Python distributions a plugin’s own code imports, by distribution name.
   It installs nothing; it records which of Metabrowser’s dependencies only a plugin
   needs. `metab --plugins --json` and `metab --plugin NAME` show it, and every built-in
-  plugin declares its list ([Python Dependencies](docs/plugins.md#python-dependencies)).
+  plugin declares its list
+  ([Python Dependencies](docs/plugin-sdk-reference.md#python-dependencies)).
 
 - **Dependencies:** `psutil` is no longer installed with Metabrowser; only development
   tools use it.
@@ -1510,7 +1759,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   A step that cites a file changed since is marked “changed” in the step list and on the
   step. When none of the files it cites changed, as after merging the base branch in, a
   quiet line says so instead, and the `guided-review` route keeps the commits, pins, and
-  paths for agents ([Guided Review](docs/reviewing-pull-requests.md#guided-review)).
+  paths for agents ([Guided Review](docs/reference-plugin-github.md#guided-review)).
 
 - The `metabrowser` agent skill now has an agent add or refresh a guided review whenever
   it opens or updates a pull request, with steps ordered by review concern
@@ -1522,7 +1771,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   choice or its `L` key, which a rendered document has no use for: a document’s text
   diff there is always Unified.
   **Changes** keeps the choice
-  ([Reviewing Pull Requests](docs/reviewing-pull-requests.md)).
+  ([Reviewing Pull Requests](docs/reference-plugin-github.md)).
 
 - A Markdown file in a diff with raw HTML, a task list, footnotes, or a private-use
   character such as U+E000 renders in Rendered, where it showed only Source before.
@@ -1548,7 +1797,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   toolbar again to hold it, opens on **Current** and remembers its own choice as
   `github.docs.show`, so neither moves the other.
   `N` switches between the two
-  ([Comparison view](docs/reviewing-pull-requests.md#comparison-view)), and the line or
+  ([Comparison view](docs/reference-plugin-github.md#comparison-view)), and the line or
   block you are reading stays where it was on the screen.
   While Current is shown, the layout control stays in place with its choices
   unavailable. In a narrow pane the two choosers move to the toolbar’s next line
@@ -1588,7 +1837,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   `metabrowser.collection:Collection/v1`, a general ordered list of annotated items not
   tied to pull requests, versioned by its contract ID, and a guide goes out of date when
   the pull request’s head or merge base changes
-  ([Guided Review](docs/reviewing-pull-requests.md#guided-review)). First contributed in
+  ([Guided Review](docs/reference-plugin-github.md#guided-review)). First contributed in
   #599.
 
 - **App contract:** `metab --plugins --json` lists `diff` among the github plugin’s
@@ -1669,7 +1918,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   The refusal names the volume’s free space, the reserve, and the repository’s size
   where GitHub reports one, and `metab --doctor` warns when the volume has less free
   than the reserve. See
-  [large repositories](docs/reviewing-pull-requests.md#large-repositories).
+  [large repositories](docs/reference-plugin-github.md#large-repositories).
 
 - The Treemap’s tooltip names a cell as the navigation does: its icon, its path, then
   its size, file count, and age in the navigation’s formatting and colors.
@@ -1687,12 +1936,12 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   one flat folder no longer takes the budget: at the default budget, that repository’s
   map left 19% of its area in unexpanded folders, where it left 52%, and a response
   whose budget binds emits a different set of nodes than before
-  ([Plugin SDK](docs/plugins.md)).
+  ([Plugin SDK](docs/plugin-sdk-reference.md)).
 
 - **Plugin SDK:** `fetchRollup` and `watchRollup` pass `nodes` (a positive integer or
   `"max"`), `ignored` (`"include"` or `"exclude"`), and `encoding` (`"json"` or
   `"compact"`) through to `/api/rollup`, and return a compact body undecoded
-  ([Plugin SDK](docs/plugins.md)).
+  ([Plugin SDK](docs/plugin-sdk-reference.md)).
 
 - The Treemap view draws much more of a large folder: it asks for the route’s largest
   node budget in the compact encoding, so on a repository of 38,000 entries the area
@@ -1819,13 +2068,13 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 - A remote whose userinfo holds a raw `@`, as in `http://a@b@host/x.git`, now has its
   userinfo removed whole, not only up to the first `@`, in the list of remotes a refused
-  `--checkout` prints and in the [event log](docs/realtime-debugging.md#event-log).
+  `--checkout` prints and in the [event log](docs/dev-realtime-debugging.md#event-log).
 
 - `METABROWSER_ORIGIN_STORE=0` keeps a repository folder, served or opened with `--api`,
   `--show`, or `--ref`, from keeping a store of its origin, so the folder lists its own
   remote-tracking branches and nothing is fetched for it unless a reader asks for a pull
   request’s comparison, which still makes the store
-  ([environment variables](docs/command-line.md#environment-variables)).
+  ([environment variables](docs/reference-cli.md#environment-variables)).
 
 - In a repository folder, the comparison a Conversation page starts for its pull request
   is no longer ended by a request for another pull request once the reader has opened
@@ -1839,7 +2088,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   **Back** to an earlier address left it with what Changes showed there before.
   So the reload a push makes on a repository URL dropped the line, and replaced an
   earlier diff you had gone back to with the newest one.
-  See [Staying Current](docs/reviewing-pull-requests.md#staying-current).
+  See [Staying Current](docs/reference-plugin-github.md#staying-current).
 
 - **Docs keeps a followed head’s line and your choice through a reload, as Changes
   does.** Docs follows new pushes with the same line over the new diff, but a reload,
@@ -1847,7 +2096,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   replaced an earlier diff you had gone back to with the newer one.
   The line now outlasts the reload, and so does your choice, with **Show the newer
   changes** offered. See
-  [Staying Current](docs/reviewing-pull-requests.md#staying-current).
+  [Staying Current](docs/reference-plugin-github.md#staying-current).
 
 - The macOS title menu brings a folder’s existing window forward or opens a separate
   window for it. A background folder keeps its page and server.
@@ -1857,7 +2106,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 - A pull request’s **Docs** tab, and its `D` key, are hidden when the pull request
   changes no document, as its File type counts say; an address on Docs still opens it
-  ([Reviewing Pull Requests](docs/reviewing-pull-requests.md)).
+  ([Reviewing Pull Requests](docs/reference-plugin-github.md)).
 
 - In a repository folder, a branch or tag chosen in the Files chooser now follows it:
   when you commit on the branch shown, or your own `git fetch` moves `origin/main`, the
@@ -1870,7 +2119,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   at the foot of the navigation pane says the branch no longer exists.
   A commit opened by its ID stays that commit, even while it is the tip of the branch
   you came from, and **Working tree** is always the files on disk
-  ([browsing history](docs/browsing-history.md#branches-and-tags-of-a-local-checkout)).
+  ([browsing history](docs/reference-git-history.md#branches-and-tags-of-a-local-checkout)).
   `GET /api/source/status` reports such a revision with `follows` true, `latest`, and
   `probe_every_s`, and `POST /api/source/refresh` with `{"for": "page"}` answers
   `probed` on a folder that shows one, where a folder with no store of its origin
@@ -1881,7 +2130,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   `gh auth status` that cost one call; it is now a conditional `gh api user`, which
   GitHub answers without counting it while the account is the same.
   See
-  [The Provider Boundary](docs/project/architecture/arch-github-pull-requests.md#the-provider-boundary).
+  [The Provider Boundary](docs/project/architecture/arch-plugin-github.md#the-provider-boundary).
 
 - An open pull request page’s change checks no longer spend rate limit when something
   else in the repository changes.
@@ -1894,7 +2143,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   Once GitHub has answered, a later change of that answer with nothing else changed, as
   when the base branch moves, shows at the next full read, within a minute or two.
   See
-  [Serving Pull Requests](docs/project/architecture/arch-github-pull-requests.md#serving-pull-requests).
+  [Serving Pull Requests](docs/project/architecture/arch-plugin-github.md#serving-pull-requests).
 
 - **A pull request’s page follows new pushes.** Code served on a pull request’s head now
   moves to the new head when commits are pushed, as a page on a branch does, so **Switch
@@ -1906,7 +2155,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   **Changes** shows the new head’s diff by itself, with a line naming the head it showed
   and the head it shows, and **Show the earlier changes** to go back.
   It keeps your file, and your place in it, where the new diff still has the file.
-  See [Staying Current](docs/reviewing-pull-requests.md#staying-current).
+  See [Staying Current](docs/reference-plugin-github.md#staying-current).
 
 - A page of a mirror on a branch now shows a push within seconds.
   While the page is visible, the server asks the origin every few seconds
@@ -1930,17 +2179,17 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   Every page of such a folder, its working tree’s too, has the freshness row, which says
   when the origin was fetched and refreshes the store.
   The checkout is never fetched into or written
-  ([browsing history](docs/browsing-history.md)). `GET /api/source/refs` answers the
-  store’s state as `origin`, and `POST /api/source/refresh` on such a folder fetches the
-  store, and `POST /api/source/pin` says in `read_from` whether a revision was read from
-  that store or the checkout.
+  ([browsing history](docs/reference-git-history.md)). `GET /api/source/refs` answers
+  the store’s state as `origin`, and `POST /api/source/refresh` on such a folder fetches
+  the store, and `POST /api/source/pin` says in `read_from` whether a revision was read
+  from that store or the checkout.
 
 - In a repository folder, the **Remotes** list now marks an origin branch where your
   checkout’s own `origin/<branch>` is not where the origin is as Metabrowser last
   fetched it: “yours differs” for a branch you have not fetched since it moved, or have
   pushed since, and “not in checkout” for one you have never fetched, with your commit
   in the row’s tooltip
-  ([browsing history](docs/browsing-history.md#branches-and-tags-of-a-local-checkout)).
+  ([browsing history](docs/reference-git-history.md#branches-and-tags-of-a-local-checkout)).
   `GET /api/source/refs?kind=remote` carries it as `checkout` on such a row: the commit
   and commit date of the checkout’s own ref, or nulls when it has none.
 
@@ -1958,7 +2207,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   `POST /api/plugin/github/pull-refresh` accepts `"held"`, a `record_revision`, and then
   answers `record_held` in place of `record` for that record.
   See
-  [Serving Pull Requests](docs/project/architecture/arch-github-pull-requests.md#serving-pull-requests).
+  [Serving Pull Requests](docs/project/architecture/arch-plugin-github.md#serving-pull-requests).
 
 - A server left running with no page visible now fetches its mirror every few minutes
   (`STORE_IDLE_REFRESH_S`), so a page opened later is at most that far behind and its
@@ -1996,7 +2245,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   `GET /api/plugin/github/pulls-prefetch` reports the ceiling, that share, what the
   descriptions leave the prefetch, and the hour’s use of each under `governor.ceiling`.
   See
-  [The Provider Boundary](docs/project/architecture/arch-github-pull-requests.md#the-provider-boundary).
+  [The Provider Boundary](docs/project/architecture/arch-plugin-github.md#the-provider-boundary).
 
 - Native stacks are read again a minute and a half after they were last read while a
   view shows them, where they waited five minutes, so a stack made or changed on GitHub
@@ -2009,7 +2258,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   against the rate limit when nothing changed, and scans the list only when something
   did, and every minute or two regardless.
   The list’s envelope gains `probe_every_s` and `checked_at`. See
-  [The Catalog](docs/project/architecture/arch-github-pull-requests.md#the-catalog).
+  [The Catalog](docs/project/architecture/arch-plugin-github.md#the-catalog).
 
 - When the account’s GitHub rate limit runs low, an open pull request page stops
   re-reading the whole pull request every minute or two and keeps only its change
@@ -2017,7 +2266,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   A change those checks find still shows within seconds, and Refresh still reads at
   once. Prefetching already stopped there.
   See
-  [Serving Pull Requests](docs/project/architecture/arch-github-pull-requests.md#serving-pull-requests).
+  [Serving Pull Requests](docs/project/architecture/arch-plugin-github.md#serving-pull-requests).
 
 - A pull request open in a visible tab now shows a change on GitHub within seconds,
   where it took up to a minute and a half.
@@ -2027,7 +2276,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   something did, and every minute or two regardless.
   Pending checks are checked the same way.
   The page’s envelope gains `probe_every_s`, and `verified_by` can be `probe`. See
-  [Serving Pull Requests](docs/project/architecture/arch-github-pull-requests.md#serving-pull-requests).
+  [Serving Pull Requests](docs/project/architecture/arch-plugin-github.md#serving-pull-requests).
 
 - A diff of more than one file has the Files tab’s **File type** menu in its toolbar,
   beside Split and Unified, on a commit’s page, a pull request’s Changes, and any other
@@ -2036,15 +2285,15 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   the comparison’s files it keeps, with **Clear**, and the Diff summary still describes
   the whole change set.
   The menu lists the Groups, families, and extensions with the number of changed files
-  of each, and `Y` opens it ([Keyboard Shortcuts](docs/keyboard-shortcuts.md)). `metab`
-  answers both: a comparison route’s `types=` narrows it, and `view=types` counts its
-  files by type.
+  of each, and `Y` opens it
+  ([Keyboard Shortcuts](docs/reference-keyboard-shortcuts.md)). `metab` answers both: a
+  comparison route’s `types=` narrows it, and `view=types` counts its files by type.
 
 - A pull request’s page has a **Docs** tab (`D`), between Conversation and Changes, that
   shows only the documents the pull request changes, each rendered with its changes
   marked, a short document whole and a long one with its unchanged runs folded, so its
   docs can be read on their own
-  ([Reviewing Pull Requests](docs/reviewing-pull-requests.md)).
+  ([Reviewing Pull Requests](docs/reference-plugin-github.md)).
   `/api/plugin/diff/comparison` and the pull request comparison take `group=type:<id>`
   to keep one File type group’s changed files.
 
@@ -2285,15 +2534,16 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - **Plugin SDK:** a plugin can serve its own kind as tables through the built-in `table`
   plugin’s routes by declaring `[[table_source]]` with a Python adapter and
   `requires = ["table"]`; `metabrowser.plugin_api` exports the protocol, its cell and
-  token helpers, and its bounds ([Table Sources](docs/plugins.md#table-sources)).
-  `metab --plugin NAME` lists a plugin’s table sources, and `metab --doctor` reports one
-  whose adapter does not import.
+  token helpers, and its bounds
+  ([Table Sources](docs/plugin-sdk-reference.md#table-sources)). `metab --plugin NAME`
+  lists a plugin’s table sources, and `metab --doctor` reports one whose adapter does
+  not import.
 
 - **Breaking (Plugin SDK):** `PLUGIN_SDK_VERSION` is now `0.8`. A plugin shares helpers
   by exporting them from its `index.js` module, and a plugin that uses another’s names
   it in its manifest, `[plugin] requires = ["markdown"]`, and gets its exports with
   `await metabrowser.plugins.load("markdown")`, which loads the provider on demand
-  ([Declared Dependencies](docs/plugins.md#declared-dependencies)).
+  ([Declared Dependencies](docs/plugin-sdk-reference.md#declared-dependencies)).
   `metabrowser.builtins` and the render-time-only rule for reading it are gone: the
   Markdown plugin’s `mountRendered`, `renderSource`, and `drawDiagrams`, the structured
   plugin’s `renderInlineTree` and tree helpers, and the GitHub plugin’s `pullStateIcon`
@@ -2303,7 +2553,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   dependencies and use their module exports.
   Set `sdk_version = "0.8"` after updating the plugin.
   The manifest must match the runtime’s SDK version.
-  See [plugin diagnostics](docs/command-line.md#diagnostics-and-plugins).
+  See [plugin diagnostics](docs/reference-cli.md#diagnostics-and-plugins).
 
 - Discovery refuses a plugin that requires one that was not discovered or was refused,
   and every plugin on a cycle of requirements, naming the cause.
@@ -2346,7 +2596,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   A database named `History`, or with an extension no rule lists, is recognized too; a
   `.db` file that is not SQLite stays binary, and so does a compressed database.
   The file-type registry counts `.db`, `.sqlite3`, `.db3`, and `.s3db` as SQLite
-  (revision 4). See [Reading Files](docs/browsing-files.md#reading-files).
+  (revision 4). See [Reading Files](docs/reference-files.md#reading-files).
 
 - **Another application’s database is read without changing it.** Every connection runs
   in a separate reader process, never in the server, and opens the database by what it
@@ -2364,7 +2614,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - **Plugins can claim a binary format by its magic number.** A `[[kind]]` match may name
   `magic = { offset, hex }`, checked on every file that would otherwise be `binary`,
   whatever its name; `ext` or `exts` beside it decide only the tree’s chevron.
-  See [Kind Rules](docs/plugins.md#kind-rules).
+  See [Kind Rules](docs/plugin-sdk-reference.md#kind-rules).
 
 - **The pull request catalog no longer drops its own locks.** A read of the catalog in
   one thread of the server could release the lock another thread’s write held, so a
@@ -2413,9 +2663,10 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 - **Plugin SDK:** the `table` plugin exports `mountTable(container, {path})`, the table
   view, so a plugin that serves its kind as tables gives the kind a Table view with
-  `mb.plugins.load("table")` ([Table Sources](docs/plugins.md#table-sources)). Its
-  handle’s `refresh()` asks the table again and redraws it in place, keeping the
-  reader’s row, scroll, and selection.
+  `mb.plugins.load("table")`
+  ([Table Sources](docs/plugin-sdk-reference.md#table-sources)). Its handle’s
+  `refresh()` asks the table again and redraws it in place, keeping the reader’s row,
+  scroll, and selection.
   `navigation.open(target, {replace: true})`, which replaces the history entry rather
   than pushing one, is now documented.
   `fetchPluginData` sends an array value as its parameter repeated, one value each, as
@@ -2432,7 +2683,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   position, focused row, open menus, and unsent filter text.
   A **Live** button pauses it and counts the changes held back, also from an open
   record, and a read that fails keeps the rows last read and says so
-  ([Live Updates](docs/browsing-files.md#live-updates)). A table in a hidden tab reads
+  ([Live Updates](docs/reference-files.md#live-updates)). A table in a hidden tab reads
   nothing until it is shown, and a file that is slow to read is read less often.
 
 - A container in the tree, such as a patch file, reads its entries again when its file
@@ -2445,7 +2696,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   connection, and `POST /api/events/watch` registers a path on it, answers the
   generation a watch compares, and reports changes as `file.changed`
   ([File Watches](docs/project/architecture/arch-live-delivery.md#file-watches),
-  [Plugin Authoring](docs/plugins.md)).
+  [Plugin Authoring](docs/plugin-sdk-reference.md)).
 
 - In the macOS app’s folder chooser, the check mark on the window’s own folder now
   stands on the line of the folder’s name, beside its mark, rather than centered between
@@ -2570,7 +2821,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   a progress line while a large history is summarized.
   A **Sessions** list beside it filters by agent, origin, status, project, model, and
   start, sorts by any column, pages, and hides automatic reviews until asked
-  ([Browsing Agent History](docs/working-with-agents.md#browsing-agent-history)).
+  ([Browsing Agent History](docs/guide-working-with-agents.md#browsing-agent-history)).
 
 - A Claude Code transcript or a Codex rollout now opens on a **Session** view, a header
   with the session’s agent, status, origin, project, models, times, and its parent and
@@ -2754,7 +3005,8 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   `--show`, `--walk`, and `--check-api` read it as a folder.
   A pull request page’s Details names the menu item for a server the app started, from
   `METABROWSER_SETTINGS.EVENT_REPORTS.open_menu`, and the command otherwise, from
-  `open_command`. See [Browsing the Log](docs/realtime-debugging.md#browsing-the-log).
+  `open_command`. See
+  [Browsing the Log](docs/dev-realtime-debugging.md#browsing-the-log).
 
 - Metabrowser’s own event log opens in Metabrowser.
   A file named `events-*.jsonl`, such as a segment of the log a served `metab` writes to
@@ -2770,7 +3022,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   A server whose folder holds the log, such as `metab ~`, writes its log as usual and
   leaves out the requests for the log itself; one whose folder is the log’s own writes
   none, and says so in its Details and in `metab --doctor`, which now checks the event
-  log too. See [Browsing the Log](docs/realtime-debugging.md#browsing-the-log).
+  log too. See [Browsing the Log](docs/dev-realtime-debugging.md#browsing-the-log).
 
 - **App contract:** `metab --doctor --json` lists one more check, `event_log`, in
   `checks` (whether a server writes the event log, where, and what it leaves out), which
@@ -2850,12 +3102,12 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   They are laid out in a hidden frame that can load nothing, so a diagram that names an
   image cannot fetch it; one drawn around an image, Mermaid’s image shape, shows its
   source with a message that its image is not loaded
-  ([Trust](docs/reviewing-pull-requests.md#trust)).
+  ([Trust](docs/reference-plugin-github.md#trust)).
 
 - Plugin SDK: `metabrowser.moduleUrl(name)` returns an on-demand module bundle’s
   absolute URL, for a frame that imports it in its own realm, and the Markdown plugin’s
   `drawDiagrams(root, {isolated: true})` lays untrusted diagrams out in that frame
-  ([Browser SDK](docs/plugins.md#browser-sdk)).
+  ([Browser SDK](docs/plugin-sdk-reference.md#browser-sdk)).
 
 - A pull request’s Diff summary that has not arrived at the late threshold now says so
   in place of its placeholder, and a failed refresh’s line ends the same way, each with
@@ -2873,7 +3125,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   saw. `POST /api/event-log/client` is new.
   `/api/event-log/failures` lists the page’s reports under `page_reports`, apart from
   the causes it ranks.
-  See [What the Page Reports](docs/realtime-debugging.md#what-the-page-reports).
+  See [What the Page Reports](docs/dev-realtime-debugging.md#what-the-page-reports).
 
 - For plugin authors: `mb.eventReports`, present once the shell has loaded the
   `event-reports` bundle (`mb.ensureAsset("event-reports")`), names a wait the event log
@@ -2902,7 +3154,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   github.com, even where a narrow pane caps its width and its height stays; before, it
   kept its file’s proportions.
   A wiki embed sized as `![[image.png|640x480]]` keeps its file’s proportions, as
-  before. See [Markdown](docs/browsing-files.md#markdown).
+  before. See [Markdown](docs/reference-files.md#markdown).
 
 - An open branch and tag list keeps its place when the Files toolbar is drawn again, as
   it is when files in the folder change and while the index warms up.
@@ -2937,7 +3189,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   `METABROWSER_NETWORK_PROBE=0` the whole check.
   A repeated failure says how many calls to GitHub failed in the last hour, and
   `metab . --api /api/event-log/failures` lists recent failures by cause; see
-  [GitHub Failures](docs/realtime-debugging.md#github-failures).
+  [GitHub Failures](docs/dev-realtime-debugging.md#github-failures).
 
 - A served Metabrowser writes a structured event log, one JSON line for every request,
   for the background jobs that refresh and prepare what a page shows (pull request and
@@ -2950,7 +3202,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   is on record within seconds, and a `gh` timeout says where it stalled.
   The log lives under `~/.local/state/metabrowser/events/` (or `METABROWSER_STATE_DIR`),
   bounded in size, and `metab . --api '/api/event-log?outcome=timeout,failed'` reads it;
-  see [Event Log](docs/realtime-debugging.md#event-log).
+  see [Event Log](docs/dev-realtime-debugging.md#event-log).
 
 - **App contract:** The macOS app passes `METABROWSER_STATE_DIR`, `XDG_STATE_HOME`, and
   `METABROWSER_EVENT_LOG` from its own environment to the servers it starts, so their
@@ -2988,7 +3240,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   run. With active content off, diagrams are drawn as pictures, and a label keeps its
   bold and line breaks but drops any image or link.
   `.mmd` and `.mermaid` files open as one diagram, with a Diagram view and a Source
-  view. See [Browsing Files](docs/browsing-files.md#markdown).
+  view. See [Browsing Files](docs/reference-files.md#markdown).
 
 - A pull request’s description and comments draw their `mermaid` blocks as pictures too,
   as GitHub draws them there, when Metabrowser serves a repository or pull-request URL.
@@ -3035,8 +3287,8 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   `https://github.com/owner/repo` when nothing on disk has that name; a folder that does
   is still served, so write the `https://` to open the repository whatever is on disk.
   `owner/repo` alone is still a path.
-  See [the app’s guide](docs/macos-app.md#opening-github-links) and
-  [What ROOT Names](docs/command-line.md#what-root-names).
+  See [the app’s guide](docs/guide-macos-app.md#opening-github-links) and
+  [What ROOT Names](docs/reference-cli.md#what-root-names).
 
 - The main page’s blue focus ring is no longer covered at its top by a pull request’s
   tabs, or by any page drawn over the pane with a background of its own.
@@ -3093,7 +3345,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   opens as a new tab of the checkout’s window rather than in a window of its own.
   A checkout is matched by the GitHub repository its `origin` names, not by its folder’s
   name, and of several such windows the one you used most recently takes it
-  ([Opening GitHub Links](docs/macos-app.md#opening-github-links)).
+  ([Opening GitHub Links](docs/guide-macos-app.md#opening-github-links)).
 
 - **App contract:** `GET /api/identity` now reports `repository`, the lowercase
   `https://github.com/<owner>/<repo>` a served checkout’s `origin` names or a mirror
@@ -3112,7 +3364,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   shows its description, through the same renderer and allowlist: lines wrapped at 72
   columns join into paragraphs, `-` and `*` lines are lists, indented and fenced code
   stays code, and an absolute link opens in a new tab
-  ([Browsing History](docs/browsing-history.md)). Git’s trailers, such as
+  ([Browsing History](docs/reference-git-history.md)). Git’s trailers, such as
   `Signed-off-by:` and `Co-Authored-By:`, follow the text as written, one per line.
   `#123` and a bare URL stay text, as in a description, and HTML is reduced to the same
   plain markup. A body longer than a description may be
@@ -3190,7 +3442,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - `metab --api '/api/counterpart?page=<page>'` answers a page’s github.com counterpart,
   or why it has none, and plugins can draw the same button with `mountCounterpart` and
   `counterpartButton`
-  ([Rendering and Formatting](docs/plugins.md#rendering-and-formatting)).
+  ([Rendering and Formatting](docs/plugin-sdk-reference.md#rendering-and-formatting)).
 
 - The navigation pane can be hidden: a chevron at the start of the main page’s foot, on
   the row of the navigation’s shortcut hints, slides the page over the pane to fill the
@@ -3289,7 +3541,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   `GET /api/plugin/github/pull-rendered-diff` answers a YAML or JSON file as
   `structured-diff-v1`, a refusal of such a file included, and a Markdown answer carries
   `frontmatter`. See
-  [Reviewing Pull Requests](docs/reviewing-pull-requests.md#rendered-yaml-and-json-in-changes).
+  [Reviewing Pull Requests](docs/reference-plugin-github.md#rendered-yaml-and-json-in-changes).
 
 - For plugin authors: the structured plugin’s `materializeRows` and
   `calculateOptimalExpansion` now write a row’s path by position (`$/3/0`) instead of by
@@ -3301,9 +3553,9 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 
 - The macOS app needs `metab` 0.13.0 or later; 0.12.0 is too old.
   A `metab` change the app depends on ships in a new minor or major release, never a
-  patch ([Choosing a Version](docs/publishing.md#choosing-a-version)). A source checkout
-  reports the next minor release as its development version, and `make install` or any
-  `uv run` rebuilds that version after each new commit or tag.
+  patch ([Choosing a Version](docs/dev-publishing.md#choosing-a-version)). A source
+  checkout reports the next minor release as its development version, and `make install`
+  or any `uv run` rebuilds that version after each new commit or tag.
 
 - `metab --doctor` checks the setup as well as the plugins: `metab` itself (version,
   Python, how it was installed, and whether the macOS app `--present` would open runs
@@ -3313,9 +3565,9 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   directory override the macOS app’s servers do not get, are warnings.
   Each check has a state, details, and the step that fixes it, and `--doctor --json`
   lists them, the plugins and `open_in` first, under `checks`
-  ([Diagnostics](docs/command-line.md#diagnostics-and-plugins)). A warning never changes
-  the exit status; a broken configuration or cache directory exits 1. A configuration
-  directory with a problem is listed once, not also under `open_in`.
+  ([Diagnostics](docs/reference-cli.md#diagnostics-and-plugins)). A warning never
+  changes the exit status; a broken configuration or cache directory exits 1. A
+  configuration directory with a problem is listed once, not also under `open_in`.
 
 - Opening a pull request that is not cached needs `gh` 2.81.0 or later, the release that
   added `gh auth status --json`; an older `gh` already stopped there in this release,
@@ -3329,8 +3581,8 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - The macOS app has Help > Check Setup…, which runs `metab --doctor --json` as the app’s
   servers run it and shows each check with its fix, Check Again, and Copy Report;
   Settings’ Run Doctor button is now Check Setup… and opens it
-  ([Checking the Setup](docs/macos-app.md#checking-the-setup)). The step that upgrades
-  an older `metab` uses the tool that installed it: uv, pipx, or
+  ([Checking the Setup](docs/guide-macos-app.md#checking-the-setup)). The step that
+  upgrades an older `metab` uses the tool that installed it: uv, pipx, or
   `git pull && make install` in a source checkout.
 
 - **App contract:** Help > Check Setup… reads `metab --doctor --json`: `ok`, `problems`,
@@ -3411,7 +3663,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   the user is done, adds `--open-in app` to every rerun outside the sandbox, and never
   reruns a delivery to a browser there.
   See
-  [choosing the app or a browser](docs/command-line.md#choosing-the-app-or-a-browser).
+  [choosing the app or a browser](docs/reference-cli.md#choosing-the-app-or-a-browser).
 
 - Each file-type category has one icon, its most important format’s, drawn in the
   heading’s gray: Documentation leads with Markdown’s icon.
@@ -3458,7 +3710,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   with Copy, a Copy Message button that copies all of it, and Retry.
   The app tries a repository that was not found again when you switch back to it, so a
   sign-in in Terminal clears the failure; other failures wait for Retry.
-  See [the app’s guide](docs/macos-app.md#opening-github-links).
+  See [the app’s guide](docs/guide-macos-app.md#opening-github-links).
 
 - A link to one file of a pull request’s **Changes** on GitHub, such as
   `https://github.com/o/r/pull/7/changes#diff-<hash>R12` or its older `/files` spelling,
@@ -3536,7 +3788,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   or your own Git configuration sets `log.showSignature`, Git verified each commit it
   listed, and Metabrowser shows no signature state.
   See
-  [Branches and Tags of a Local Checkout](docs/browsing-history.md#branches-and-tags-of-a-local-checkout).
+  [Branches and Tags of a Local Checkout](docs/reference-git-history.md#branches-and-tags-of-a-local-checkout).
 
 - Metabrowser now keeps a list of recent targets, the folders and repositories opened
   lately, and the macOS app’s File > Open Recent shows it.
@@ -3556,7 +3808,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   The menu starts empty the first time this build of the app runs: what macOS listed
   before is not carried over, and the windows it restores are not opens.
   The app now needs a `metab` with `--recent`, and names the upgrade for one without.
-  See [Recent Targets](docs/command-line.md#recent-targets).
+  See [Recent Targets](docs/reference-cli.md#recent-targets).
 
 - A pull request’s page shows its changes’ counts at once, “36 files changed · 2 A, 3 D,
   31 M · +2,076 −224”, from the changed-files list the Pulls tab keeps, while it reads
@@ -3621,7 +3873,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   The strip stays one row: in a navigation pane too narrow for all of it, it drops Quick
   Search, then Help, and always shows Shift; their keys still work, and Help and holding
   Shift still list them.
-  See [Keyboard Shortcuts](docs/keyboard-shortcuts.md).
+  See [Keyboard Shortcuts](docs/reference-keyboard-shortcuts.md).
 
 - Security: a Markdown file’s front matter can no longer stall the server.
   YAML aliases let a few hundred bytes of front matter stand for millions of values: 310
@@ -3661,7 +3913,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   A `.yaml` prefix no longer matches when it is not UTF-8, declares another YAML version
   (`%YAML 1.1`), nests past `YAML_MAX_DEPTH`, or holds aliases that write out past
   `_YAML_PREFIX_MAX_EXPANDED_SIZE`. A key that appears twice in it keeps its last value,
-  as it did before. See [Kind Rules](docs/plugins.md#kind-rules).
+  as it did before. See [Kind Rules](docs/plugin-sdk-reference.md#kind-rules).
 
 - The file and folder headers no longer have a print button.
   A rendered Markdown document has one instead, at the top right of its page: opened as
@@ -3702,7 +3954,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   command outside its sandbox, or serves instead, when LaunchServices is blocked (5). It
   writes `--present` first, and runs the command alone, so that one sandbox rule for the
   prefix `metab --present` matches it.
-  [Working with agents](docs/working-with-agents.md#let-an-agent-reach-the-app-from-a-sandbox)
+  [Working with agents](docs/guide-working-with-agents.md#let-an-agent-reach-the-app-from-a-sandbox)
   gives that rule for Claude Code (`sandbox.excludedCommands`) and Codex (a prefix
   rule), and warns that it runs `metab` with your full access: it is safe only for a
   `metab` the agent cannot write, never a source checkout the agent works in, whose
@@ -3735,7 +3987,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   The app now requires a `metab` with `--present`, which setup checks, and its
   `Info.plist` declares `MetabrowserOpensURLs`, which `--present` reads before it sends
   anything. A repository’s window does not come back with the last session.
-  See [the app’s guide](docs/macos-app.md#opening-github-links).
+  See [the app’s guide](docs/guide-macos-app.md#opening-github-links).
 
 - The macOS app’s File menu has Open URL… (Command-L), which opens a full GitHub URL you
   paste or type, a repository, a pull request, a commit, or a file or folder, as a link
@@ -3745,7 +3997,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   The panel stays open while Metabrowser checks its runtime or resolves the URL, and
   shows errors below the field.
   File > Open… is now Open Folder…. See
-  [the app’s guide](docs/macos-app.md#opening-github-links).
+  [the app’s guide](docs/guide-macos-app.md#opening-github-links).
 
 - The Treemap tab shows File Overview’s file-type legend under its bars.
   Pointing at an entry highlights every cell of that family, its segments in the bars,
@@ -4132,7 +4384,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   the one component the Diff summary’s header and the hover card share, with
   `metabrowser.changeLine(change)` and `metabrowser.changeLineNodes(line)`. See
   [Count Summaries Bold Their Numbers](docs/design-system.md#count-summaries-bold-their-numbers)
-  and [Plugins](docs/plugins.md).
+  and [Plugins](docs/plugin-sdk-reference.md).
 
 - A diff’s toolbar no longer draws a rule under the Split | Unified chooser, on a
   commit’s page, on a pull request’s Changes, and in a patch: the first file’s own
@@ -4669,7 +4921,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   anything may have changed, as on every reconnect.
   A reconnect whose snapshot equals the last one now tells listeners too, as one whose
   snapshot changed does, so folder rollups also refresh after it.
-  See [the plugin guide](docs/plugins.md).
+  See [the plugin guide](docs/plugin-sdk-reference.md).
 
 - Shutting down no longer logs a file watcher traceback.
   A change the watcher picked up just as the server stopped used to be refused by the
@@ -4687,7 +4939,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   The background fetch of older pull requests now waits while GitHub’s GraphQL budget is
   below the quarter Metabrowser leaves to you, as other background work already did; the
   pages you scroll to are still fetched.
-  See [Reviewing Pull Requests](docs/reviewing-pull-requests.md).
+  See [Reviewing Pull Requests](docs/reference-plugin-github.md).
 
 - The Pulls tab’s background preparation of pull requests keeps up on a busy server.
   Checking which pull requests in a batch of eight were already prepared opened the
@@ -4893,7 +5145,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   The watch begins before startup reads the disk or acquires a Git source, so a server
   still starting stops too.
   See
-  [Stopping When the Parent Exits](docs/command-line.md#stopping-when-the-parent-exits).
+  [Stopping When the Parent Exits](docs/reference-cli.md#stopping-when-the-parent-exits).
 
 - Stopping a server, by Ctrl-C, a hangup, or `--exit-on-eof`, no longer waits on a
   stderr that is full because nothing reads it: the stop notice is dropped and the
@@ -5124,7 +5376,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   A file whose rendering fails shows Source without a notice and keeps the chooser, so
   choosing **Rendered** tries again; the failure is logged to the browser console.
   The first screen is rendered in the background while you read **Conversation**. See
-  [Rendered Markdown in Changes](docs/reviewing-pull-requests.md#rendered-markdown-in-changes).
+  [Rendered Markdown in Changes](docs/reference-plugin-github.md#rendered-markdown-in-changes).
 
 - Each browser tab is titled by what it serves, so windows can be told apart: the
   folder’s name, or a cached mirror’s repository name (`tbd #123` on a pull request’s
@@ -5380,7 +5632,7 @@ Reviewing beside a checkout:
 
   The store is the same store, read and served the same way, and it is remembered from
   then on. Nothing is written to the checkout, and no Git runs in it.
-  See [Beside a checkout](docs/command-line.md#beside-a-checkout).
+  See [Beside a checkout](docs/reference-cli.md#beside-a-checkout).
 
 - Only a checkout you name lends.
   `metab <url>` inside a checkout clones as before, and prints the `--checkout` command
@@ -5734,9 +5986,9 @@ GitHub URLs and HTTPS:
 
 - GitHub CLI setup messages provide installation and sign-in steps, with official
   download links when `gh` is missing or needs updating.
-  The [installation guide](docs/installation.md#git-and-github-setup) explains which
-  features need Git or `gh`; local files and cached PR metadata remain readable without
-  `gh`.
+  The [installation guide](docs/guide-installation.md#git-and-github-setup) explains
+  which features need Git or `gh`; local files and cached PR metadata remain readable
+  without `gh`.
 
 - Pull-request profiles include JSON decoding, rendering, and DOM-readiness stages
   through the existing performance recorder.
@@ -6819,7 +7071,8 @@ Plugin SDK:
 - API paths are escaped inventory identities.
   Plugin readers, activity probes, Markdown links, browser URLs, and filename search now
   handle literal percent signs consistently.
-  See [plugin path identity](docs/plugins.md#path-identity) for the conversion helpers.
+  See [plugin path identity](docs/plugin-sdk-reference.md#path-identity) for the
+  conversion helpers.
 
 - `mb.builtins.markdown.analyzeGraph()` is removed with no replacement in this release.
   It parsed Markdown separately from KPress and could disagree with the rendered
@@ -6830,7 +7083,7 @@ Plugin SDK:
   walk finished at its file cap.
   `complete` still means every file under the root is listed, and the two are never both
   true. A plugin waiting for a final catalog should stop on either flag.
-  See [Data and Navigation](docs/plugins.md#data-and-navigation).
+  See [Data and Navigation](docs/plugin-sdk-reference.md#data-and-navigation).
 
 Markdown fixes:
 
@@ -7115,7 +7368,7 @@ CLI and validation:
   through the printable inventory identity rather than raising on its surrogateescaped
   byte. Slash-bearing Git refs are encoded as one revision segment and decoded without
   allowing slash, backslash, or NUL inside the selected inner path.
-  See the [command-line guide](docs/command-line.md).
+  See the [command-line guide](docs/reference-cli.md).
   The bundled `metabrowser` agent skill now points agents at both modes for reading view
   data without a browser.
 
@@ -7978,7 +8231,7 @@ Document navigation and URL scheme:
   Metabrowser now reserves query keys beginning with `_mb_` for future presentation
   parameters such as a pinned view or line range; every other key belongs to the
   document. Plugin authors should not introduce `_mb_` keys of their own.
-  See the browser URL grammar in `docs/architecture.md`.
+  See the browser URL grammar in `docs/metabrowser-architecture.md`.
 
 Keyboard discovery and navigation:
 

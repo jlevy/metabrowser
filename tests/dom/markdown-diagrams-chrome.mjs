@@ -1,5 +1,5 @@
 // Mermaid diagrams drawn in headless Chrome against a live `metab` (the Mermaid plan,
-// docs/project/specs/active/plan-2026-08-21-mermaid-diagram-rendering.md).
+// docs/project/specs/done/plan-2026-08-21-mermaid-diagram-rendering.md).
 //
 // Usage: node markdown-diagrams-chrome.mjs METAB ROOT PORT STATE_DIR, with CHROME_BIN set,
 // and CHROME_PROFILES naming where Chrome's profile goes (tests/dom/chrome-session.mjs).
@@ -55,7 +55,7 @@ const phase = (name) => process.stderr.write(`phase ${name} ${Date.now() - start
 // What a page fetches only when it draws a diagram: the vendored library, KPress's
 // diagram modules, and the Markdown plugin's adapter.
 const DIAGRAM_FILES = [
-  "/static/vendor/mermaid/",
+  "/static/vendor/mermaid-",
   "/js/diagrams.js",
   "/js/diagram-controls.js",
   "/markdown/diagrams.js",
@@ -326,6 +326,10 @@ async function checkProfile(profile) {
     // Untrusted text's diagrams, drawn isolated, load nothing they name.
     pixelHits.length = 0;
     const isolated = await page.evaluate(DRAW_TEXT({ isolated: true }));
+    check(
+      `${profile} isolated diagrams fetched the standalone sanitizer`,
+      requested.some((url) => /\/purify-[\d.]+\.es\.mjs$/.test(new URL(url).pathname)),
+    );
     const isolatedHits = pixelHits.splice(0);
     const names = Object.keys(HOSTILE);
     const drawnFigures = isolated.figures.filter((_, index) => names[index] !== "shape");
@@ -448,7 +452,8 @@ async function checkProfile(profile) {
     );
     check(
       `${profile} the document fetched Mermaid`,
-      requested.some((url) => url.includes(MERMAID_FILES)),
+      requested.some((url) => url.includes(MERMAID_FILES)) &&
+        requested.some((url) => /\/purify-[\d.]+\.es\.mjs$/.test(new URL(url).pathname)),
     );
     await page
       .waitFor(`${GLYPHS(`${FIGURES}[0]`)}.every((glyph) => glyph.found)`, 10000)
