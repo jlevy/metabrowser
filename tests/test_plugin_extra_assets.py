@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
@@ -23,6 +24,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from metabrowser import server
+from metabrowser.asset_stamps import StampedTree
 from metabrowser.plugin_loader.discovery import LoadedPlugin
 from metabrowser.plugin_loader.manifest import PLUGIN_SDK_VERSION, PluginManifest
 
@@ -137,14 +139,14 @@ def test_asset_config_deduplicates_the_default_stylesheet(tmp_path: Path) -> Non
     )
 
     with patch.object(server, "_LOADED_PLUGINS", [fake]):
-        config = server._build_plugin_asset_config_block(server._plugin_asset_prefixes())
+        config = server._build_plugin_asset_config_block()
 
     assert config.count("/plugin-static/fixture/styles.css") == 1
     assert config.count("/plugin-static/fixture/theme.css") == 1
 
 
 def test_image_asset_config_includes_its_on_demand_stylesheet() -> None:
-    config = server._build_plugin_asset_config_block(server._plugin_asset_prefixes())
+    config = server._build_plugin_asset_config_block()
     prefix = "<script>window.MetabrowserPluginHost.configureAssets("
     assets = json.loads(config.removeprefix(prefix).removesuffix(");</script>"))
 
@@ -165,7 +167,7 @@ def test_asset_config_names_every_plugin_once_and_each_kind_by_plugin() -> None:
     """A plugin is described once, whatever number of kinds it serves, so a plugin with
     no kind of its own is still configured, and ``metabrowser.plugins.load`` reaches it
     by name; each kind lists the plugins its views come from, in discovery order."""
-    config = server._build_plugin_asset_config_block(server._plugin_asset_prefixes())
+    config = server._build_plugin_asset_config_block()
     prefix = "<script>window.MetabrowserPluginHost.configureAssets("
     assets = json.loads(config.removeprefix(prefix).removesuffix(");</script>"))
 
@@ -173,6 +175,56 @@ def test_asset_config_names_every_plugin_once_and_each_kind_by_plugin() -> None:
     assert assets["kinds"]["markdown"] == ["markdown"]
     assert assets["kinds"]["structured"] == ["structured"]
     assert all(name in assets["plugins"] for names in assets["kinds"].values() for name in names)
+
+
+@pytest.mark.parametrize("regime", ["installed", "live", "unstamped"])
+def test_stylesheet_membership_follows_the_asset_tree(tmp_path: Path, regime: str) -> None:
+    plugin = LoadedPlugin(
+        name="fixture",
+        static_root=tmp_path,
+        manifest=PluginManifest.model_validate(_build_manifest()),
+        source="builtin",
+    )
+    (tmp_path / "index.js").touch()
+    (tmp_path / "helper.js").touch()
+    stylesheet = tmp_path / "styles.css"
+    stylesheet.touch()
+    tree = StampedTree(
+        tmp_path, live=regime != "installed", max_files=1 if regime == "unstamped" else 3
+    )
+    tree.stamp()
+    is_file = Path.is_file
+    stylesheet_probes: list[int] = []
+
+    def record_probe(path: Path) -> bool:
+        if path == stylesheet:
+            stylesheet_probes.append(threading.get_ident())
+        return is_file(path)
+
+    def read_asset_config() -> dict[str, Any]:
+        block, _ = asyncio.run(server._shell_asset_config())
+        config = block.removeprefix("<script>window.MetabrowserPluginHost.configureAssets(")
+        return json.loads(config.removesuffix(");</script>"))["plugins"][plugin.name]
+
+    with (
+        patch.object(server, "_LOADED_PLUGINS", [plugin]),
+        patch.object(server, "_PLUGIN_ASSET_TREES", {plugin.name: tree}),
+        patch.object(Path, "is_file", record_probe),
+    ):
+        before = read_asset_config()
+        assert before["styles"] == [before["module"].removesuffix("index.js") + "styles.css"]
+        if regime != "installed":
+            stylesheet.unlink()
+            after = read_asset_config()
+            assert after["styles"] == []
+            assert (after["module"] == before["module"]) == (regime == "unstamped")
+            stylesheet.touch()
+            assert read_asset_config() == before
+
+    if regime == "unstamped":
+        assert stylesheet_probes and threading.get_ident() not in stylesheet_probes
+    else:
+        assert stylesheet_probes == []
 
 
 def test_file_render_waits_for_the_selected_kind_plugin() -> None:
