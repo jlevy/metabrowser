@@ -9,7 +9,7 @@ export TMPDIR="$support/tmp" UV_CACHE_DIR="$support/uv" CARGO_TARGET_DIR="$suppo
 export PYTHONDONTWRITEBYTECODE=1
 
 bash "$diag/install-chrome.sh" "$support/chrome" "$evidence"
-chrome="$support/chrome/chrome-linux64/chrome"
+chrome="$(cat "$support/chrome/browser.path")"
 node "$diag/prepare.cjs"
 node "$diag/smoke.cjs"
 uv run --no-project --offline --python 3.13.14 python "$diag/smoke_replay.py"

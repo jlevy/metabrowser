@@ -2,24 +2,27 @@
 
 This workflow runs one synthetic browser check on an ephemeral Linux runner. It checks
 whether Chrome exposes the native input and presentation timing needed by the separate
-experiment. `PROTOCOL.md` describes that later experiment and its launcher inputs.
-The commands in that document assume an already prepared environment.
+experiment. `PROTOCOL.md` describes that experiment and its launcher inputs.
 
-This workflow downloads Chrome for Testing 158.0.8127.88 from Google and verifies the
-pinned archive hash before extraction. Google lists revision position 1727472 and the
-Linux x64 archive. The initial verification fetched generation 1795320956174850 over
-HTTPS directly from Google. Its SHA-256 is
-`59e3b43f8b3aaa292238fbdcfb36a93127debd53e212510dcdc2cc8812b4b57e`.
-The capability capture records the full browser revision returned by the browser.
+The initial Chrome for Testing archive passed integrity checks, but the browser failed
+to open a DevTools endpoint. The calibration now uses the same Google Chrome stable
+build as the archived benchmark. It uses the runner installation if the version is
+158.0.8127.88. Otherwise it verifies and installs Google's pinned stable Linux amd64
+package through the runner's package manager. The package SHA-256 established directly
+from Google's distribution server is
+`a656b2db00a8cb7f13a1d754f6aad91f84014906452c6dfb7f3ead93035da03b`.
+The browser sandbox stays enabled. The runner records the browser version, executable
+hashes, and bounded startup diagnostics. The synthetic capture records the full
+revision returned by the browser.
 
-The browser opens only the synthetic loopback page with a fresh profile. The workflow
-runs with read-only repository access and uploads evidence even if the check fails.
-The gate requires 12 trusted click receipts, a native timing endpoint, and a native
-event absent from the thresholded observer stream. There are no product or corpus
-captures in this workflow.
+The browser opens one synthetic loopback page with a fresh profile. The workflow runs
+with read-only repository access and uploads evidence even if calibration fails. The
+check requires 12 trusted click receipts, a native timing endpoint, and a native event
+absent from the thresholded observer stream. This workflow contains no product or
+corpus captures.
 
-- [Google's version metadata](https://googlechromelabs.github.io/chrome-for-testing/158.0.8127.88.json)
-- [Pinned Google archive](https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.88/linux64/chrome-linux64.zip?generation=1795320956174850)
+- [Google's stable release announcement](https://chromereleases.googleblog.com/2026/11/stable-channel-update-for-desktop_01734282054.html)
+- [Pinned Google stable package](https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_158.0.8127.88-1_amd64.deb)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
