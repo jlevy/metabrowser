@@ -1,0 +1,6 @@
+backend_status=1
+candidate_hard_failure=0
+compare_status=0
+complete_pairs=5
+rejected_captures=1
+retry_source_pair=0
