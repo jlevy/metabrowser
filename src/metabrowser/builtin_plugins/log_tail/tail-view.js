@@ -146,14 +146,15 @@ export async function mount(mb, container, context, signal) {
       chars = 0;
     }
     clipped ||= page.earlier;
+    if (page.omitted) {
+      // A suffix began inside a record whose terminator precedes the returned rows.
+      rows.push(OMITTED_RECORD);
+      chars += OMITTED_RECORD.length;
+    }
     for (const row of page.lines) {
       const text = row.text ?? OMITTED_RECORD;
       rows.push(text);
       chars += text.length;
-    }
-    if (page.omitted) {
-      rows.push(OMITTED_RECORD);
-      chars += OMITTED_RECORD.length;
     }
     while (rows.length > RETAINED_LINES || chars > RETAINED_CHARS) {
       chars -= rows.shift()?.length ?? 0;
