@@ -1557,7 +1557,7 @@ def _display_root_str() -> str:
 def _static_asset_url(rel_path: str) -> str:
     """A local static URL stamped with the digest of the file's bytes.
 
-    The digest is from the stamp :func:`_shell_asset_prefixes` took for this page, or, in a
+    The digest is from the stamp :func:`_shell_asset_config` took for this page, or, in a
     process that has not rendered one, a stamp taken now. A file the stamp does not name
     gets the unstamped address, which is revalidated.
     """

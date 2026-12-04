@@ -177,8 +177,14 @@ def test_asset_config_names_every_plugin_once_and_each_kind_by_plugin() -> None:
     assert all(name in assets["plugins"] for names in assets["kinds"].values() for name in names)
 
 
-@pytest.mark.parametrize("regime", ["installed", "live", "unstamped"])
-def test_stylesheet_membership_follows_the_asset_tree(tmp_path: Path, regime: str) -> None:
+@pytest.mark.parametrize(
+    ("live", "stamped"),
+    [(False, True), (True, True), (False, False), (True, False)],
+    ids=["installed", "live", "unstamped-installed", "unstamped-live"],
+)
+def test_stylesheet_membership_follows_the_asset_tree(
+    tmp_path: Path, live: bool, stamped: bool
+) -> None:
     plugin = LoadedPlugin(
         name="fixture",
         static_root=tmp_path,
@@ -189,10 +195,11 @@ def test_stylesheet_membership_follows_the_asset_tree(tmp_path: Path, regime: st
     (tmp_path / "helper.js").touch()
     stylesheet = tmp_path / "styles.css"
     stylesheet.touch()
-    tree = StampedTree(
-        tmp_path, live=regime != "installed", max_files=1 if regime == "unstamped" else 3
-    )
+    tree = StampedTree(tmp_path, live=live, max_files=3 if stamped else 1)
     tree.stamp()
+    # Model an installed core and KPress so only the plugin can require a worker.
+    settled_tree = StampedTree(tmp_path, live=False)
+    settled_tree.stamp()
     is_file = Path.is_file
     stylesheet_probes: list[int] = []
 
@@ -207,21 +214,23 @@ def test_stylesheet_membership_follows_the_asset_tree(tmp_path: Path, regime: st
         return json.loads(config.removesuffix(");</script>"))["plugins"][plugin.name]
 
     with (
+        patch.object(server, "_STATIC_TREE", settled_tree),
+        patch.object(server.kpress_adapter, "_kpress_tree", return_value=settled_tree),
         patch.object(server, "_LOADED_PLUGINS", [plugin]),
         patch.object(server, "_PLUGIN_ASSET_TREES", {plugin.name: tree}),
         patch.object(Path, "is_file", record_probe),
     ):
         before = read_asset_config()
         assert before["styles"] == [before["module"].removesuffix("index.js") + "styles.css"]
-        if regime != "installed":
+        if live or not stamped:
             stylesheet.unlink()
             after = read_asset_config()
             assert after["styles"] == []
-            assert (after["module"] == before["module"]) == (regime == "unstamped")
+            assert (after["module"] != before["module"]) == stamped
             stylesheet.touch()
             assert read_asset_config() == before
 
-    if regime == "unstamped":
+    if not stamped:
         assert stylesheet_probes and threading.get_ident() not in stylesheet_probes
     else:
         assert stylesheet_probes == []
