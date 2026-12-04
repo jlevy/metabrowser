@@ -5,8 +5,12 @@ title: Follow ordinary text, JSONL, and rewritten structured files
 kind: feature
 status: in_progress
 priority: 2
-version: 6
+version: 7
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1063
+    at: 2026-12-04T00:03:42.507Z
 delegate: claude-code@spud10.local
 labels:
   - streaming
@@ -18,7 +22,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-03T20:05:23.074Z
-updated_at: 2026-12-03T23:16:17.672Z
+updated_at: 2026-12-04T00:03:42.508Z
 started_at: 2026-12-03T22:23:50.558Z
 ---
 Expose local file and folder following for plain text, structured records, and YAML or JSON snapshots. Keep following independent of rendering and show append, replacement and recovery explicitly.

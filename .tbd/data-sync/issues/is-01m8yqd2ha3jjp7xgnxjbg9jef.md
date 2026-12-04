@@ -5,8 +5,12 @@ title: Connect the live sessions spike to Metabrowser plugin delivery
 kind: task
 status: in_progress
 priority: 2
-version: 7
+version: 9
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1061
+    at: 2026-12-04T00:03:40.710Z
 delegate: claude-code@spud10.local
 labels:
   - streaming
@@ -18,11 +22,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-03T19:51:48.521Z
-updated_at: 2026-12-03T23:16:18.042Z
+updated_at: 2026-12-04T00:03:43.157Z
 started_at: 2026-12-03T22:23:50.545Z
 ---
 Reuse the Agents catalog and Structured plugin. Test a cursor-based data hook and identify the public multi-source subscription SDK needed for sustained full-record streaming.
 
 ## Notes
 
-Moved the plan and native work to an attached checkout on current main. Native Log Tail works for one file. Live Agents Usage and Conversation, folder following, and full visual and performance qualification remain open.
+Formal GitHub stack 1064. The plan is PR #1061 on codex/live-agents-plan. Live Agents Usage and Conversation remain open.

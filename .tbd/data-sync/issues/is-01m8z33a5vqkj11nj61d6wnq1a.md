@@ -5,8 +5,12 @@ title: Implement the native single-file Tail preview
 kind: task
 status: in_progress
 priority: 2
-version: 5
+version: 7
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1063
+    at: 2026-12-04T00:03:42.835Z
 delegate: codex@spud10
 labels:
   - streaming
@@ -16,7 +20,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-03T23:16:11.578Z
-updated_at: 2026-12-04T00:03:35.215Z
+updated_at: 2026-12-04T00:03:44.128Z
 started_at: 2026-12-03T23:16:12.273Z
 closed_at: null
 close_reason: null
@@ -27,4 +31,4 @@ Mount Tail for an uncompressed text or JSONL file inside Metabrowser. Page recen
 
 ## Notes
 
-Reopened: The initial preview is working and is in draft stack 1064. Keep the implementation bead active until the layer lands.
+PR #1063 on codex/native-log-tail adds the initial single-file native Tail view. The Codex and Claude fixture preview and focused tests passed. Draft stack 1064 awaits full CI.
