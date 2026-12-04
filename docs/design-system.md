@@ -1723,6 +1723,10 @@ support.
 The tag notch has extra leading room.
 A ref chip shows its full name in a tooltip when its label is cut off horizontally.
 
+A status chip beside running text shares the text’s alphabetic baseline
+([Row Text Shares a Baseline](#row-text-shares-a-baseline)). Its own size and the
+centering of its label inside its box stay the same.
+
 ### Badges
 
 A status or file-type badge takes its fill and ink from a `--badge-<tone>-bg` and
@@ -1996,6 +2000,24 @@ Baseline alignment places the text group at the top of the row’s content box, 
 group reads as centered only while that box is no taller than the group.
 A tree row’s `--ui-row-height` is the name’s line box plus the row’s 2px pads, so change
 the row height and the name’s line height together.
+
+A chip has a text baseline too.
+A centered flex or grid row that puts chip labels beside text uses `.inline-text-row` in
+`static/styles.css`: its children share that baseline, while `.inline-text-box` leaves a
+sizing strut or an independent menu control centered.
+In a `.page-header-line`, `.inline-text-anchor` centers the text group’s body line with
+equal block margins in the shared envelope.
+Only the anchor takes these margins, so a badge enlarged by a minimum-font preference
+still fits the envelope.
+The pull request and stack ages and a guided review’s chip beside its step label use
+this rule. Inline prose already shares a baseline, and Checks and requirement rows use
+baseline flex or grid alignment.
+Standalone chips keep their own capital centering.
+`tests/dom/github-pull-header-chrome.mjs` and
+`tests/dom/github-stack-page-layout-chrome.mjs` put zero-height inline markers beside
+the actual label and adjacent text to measure their baselines, including the Merged
+state, stack tallies, guide steps, and Checks rows in both themes at wide and narrow
+widths. The existing page-header checks hold the row envelope and gaps.
 
 A header badge whose label changes in place sits in a slot as wide as its widest label
 from first paint, so the change moves nothing after it: a one-column grid of the badge,

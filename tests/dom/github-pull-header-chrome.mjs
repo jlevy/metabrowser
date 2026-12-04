@@ -47,6 +47,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
+import { textBaseline } from "./text-baseline.mjs";
 
 // The SDK's age builder over the ages a fake plays (sdk-ref-fixture.js), its source
 // interpolated into a page script, so a page draws the labels the session chose.
@@ -826,6 +827,36 @@ const MEASURE = `async (name, change, tab, width) => {
     readinessSweep = { widths, verdicts };
   }
   const result = {
+    baselines: (() => {
+      const baseline = ${textBaseline.toString()};
+      const row = header.querySelector(".github-pull-opened");
+      const state = row.querySelector(".github-pull-state-slot > .github-pull-badge");
+      const ages = row.querySelector(".github-pull-ages");
+      if (state === null || ages === null) return null;
+      // Compare with box centering to hold the surrounding text and row rhythm
+      // still, independently of any copied height or font-size value.
+      let centered = null;
+      if (change.baselineControl) {
+        row.classList.remove("inline-text-row");
+        centered = { chip: baseline(state), text: baseline(ages), rowHeight: box(row).height, badgeHeight: box(state).height };
+        row.classList.add("inline-text-row");
+      }
+      const pairs = [{ where: "state and ages", chip: baseline(state), text: baseline(ages) }];
+      const ready = row.querySelector(".github-pull-readiness-link > .github-pull-badge");
+      if (ready && box(ready).height > 0) {
+        pairs.push({ where: "readiness and ages", chip: baseline(ready), text: baseline(ages) });
+      }
+      for (const line of container.querySelectorAll(".github-pull-checks li, .github-pull-verdict, .github-pull-requirements > li")) {
+        const chip = line.querySelector(".github-pull-badge");
+        const words = [...line.children].find((child) => child !== chip && !child.classList.contains("github-pull-required"));
+        // A wrapped flex line puts its sentence below the chip. Only runs sharing
+        // a line have a common baseline; a multiline sentence uses its first one.
+        if (chip && words && box(chip).top < box(words).bottom && box(words).top < box(chip).bottom) {
+          pairs.push({ where: line.className || line.parentElement.className, chip: baseline(chip), text: baseline(words) });
+        }
+      }
+      return { pairs, centered, rowHeight: box(row).height, badgeHeight: box(state).height };
+    })(),
     edges,
     agesRow,
     readiness,
@@ -861,7 +892,6 @@ const MEASURE = `async (name, change, tab, width) => {
     metaLead: lead ? Math.round(box(lead).height * 100) / 100 : null,
     agesRowHeight: opened ? Math.round(box(opened).height * 100) / 100 : null,
     strut: strutHeight,
-    badgeOffset: badge ? Math.round((centre(box(badge)) - centre(box(opened))) * 100) / 100 : null,
     // The offers drawn where a reader sees them: laid out, with some of each in view.
     offers: [...header.querySelectorAll(".github-pull-offer")].filter(
       (offer) => box(offer).height > 0 && shown(offer) > 0,
@@ -2105,6 +2135,7 @@ const PARTS = [
   "corner",
   "readiness",
   "live-changes",
+  "baselines",
 ];
 const PART = (() => {
   const at = process.argv.indexOf("--part");
@@ -2164,6 +2195,36 @@ async function main() {
         lap(`${faces.length} faces loaded`);
       }
       const offersDrawn = new Set();
+      if (runs("baselines")) {
+        for (const theme of ["light", "dark"]) {
+          for (const width of [980, 560, 360]) {
+            for (const name of ["current", "merged", "closed"]) {
+              const shape = await browser.evaluate(
+                `(${MEASURE})(${JSON.stringify(name)}, ${JSON.stringify({ theme, baselineControl: true })}, "checks", ${width})`,
+              );
+              const measured = shape.baselines;
+              check(
+                `${theme}, ${width} px, ${name}: chips and adjacent text share an alphabetic baseline`,
+                measured !== null &&
+                  measured.pairs.length > 0 &&
+                  measured.pairs.every((pair) => Math.abs(pair.chip - pair.text) <= 0.1),
+                JSON.stringify(measured),
+              );
+              check(
+                `${theme}, ${width} px, ${name}: aligning labels preserves the adjacent text baseline and the row and chip sizes`,
+                measured !== null &&
+                  measured.rowHeight === measured.centered.rowHeight &&
+                  measured.badgeHeight === measured.centered.badgeHeight &&
+                  Math.abs(measured.pairs[0].text - measured.centered.text) <= 0.1,
+                JSON.stringify(measured),
+              );
+              if (process.env.METABROWSER_CHIP_BASELINE_MEASURE) {
+                console.error(JSON.stringify({ theme, width, name, ...measured }));
+              }
+            }
+          }
+        }
+      }
       const summaryWaits = [];
       const revisits = [];
       const briefs = [];
@@ -2425,11 +2486,11 @@ async function main() {
                 JSON.stringify(lead),
               );
             }
-            if (shape.badgeOffset !== null) {
+            if (shape.baselines !== null) {
               check(
-                `${where}: the state badge is centred on its row`,
-                Math.abs(shape.badgeOffset) <= 1,
-                String(shape.badgeOffset),
+                `${where}: the state label shares the ages' baseline`,
+                shape.baselines.pairs.every((pair) => Math.abs(pair.chip - pair.text) <= 0.1),
+                JSON.stringify(shape.baselines),
               );
             }
             if (shape.edges !== null) {

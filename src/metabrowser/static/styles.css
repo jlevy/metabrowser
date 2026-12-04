@@ -5894,6 +5894,17 @@ a.tab-btn {
   align-content: center;
   font-size: var(--body-font-size);
 }
+/* Mixed text and chips share the labels' baseline, not the boxes' centers. A
+   nontext control or sizing strut opts out with `.inline-text-box`. Keep the
+   group's body line centered in a page header's larger row envelope; only that
+   anchor takes margins, so a badge enlarged by a minimum-font preference still
+   fits inside the envelope. */
+.inline-text-row > :not(.inline-text-box) {
+  align-self: baseline;
+}
+.page-header-line.inline-text-row > .inline-text-anchor {
+  margin-block: max(0px, calc((var(--page-header-row-height) - 1lh) / 2));
+}
 
 /* Reading width: the one bridge from --doc-measure (the app's resolved reading
    width, converted from characters at :root) onto KPress's token.

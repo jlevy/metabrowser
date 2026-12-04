@@ -25,6 +25,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
+import { textBaseline } from "./text-baseline.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const STATIC = path.join(root, "src/metabrowser/static");
@@ -275,13 +276,14 @@ const MEASURE = `async (which, width, wrapped = false) => {
   // view and the pull request's by itself.
   const read = () => lines.slice(1).map((line) => {
     const box = line.getBoundingClientRect();
+    const anchor = line.querySelector(":scope > .inline-text-anchor") ?? line.firstElementChild;
     // The Diff summary's line is its header, which the diff plugin draws in the line's place.
     const text = line.querySelector(":scope > .diff-summary") ?? line;
     return {
       cls: line.className,
       top: round(box.top - title.getBoundingClientRect().top),
       height: round(box.height),
-      contentCenter: line.firstElementChild ? round((line.firstElementChild.getBoundingClientRect().top + line.firstElementChild.getBoundingClientRect().bottom - box.top - box.bottom) / 2) : null,
+      contentCenter: anchor ? round((anchor.getBoundingClientRect().top + anchor.getBoundingClientRect().bottom - box.top - box.bottom) / 2) : null,
       ...type(text),
       runs: runs(text),
     };
@@ -308,6 +310,10 @@ const MEASURE = `async (which, width, wrapped = false) => {
     contentPadding: parseFloat(getComputedStyle(header).getPropertyValue("--content-padding-y")),
   };
   const out = {
+    baselines: which === "commit" ? null : (() => {
+      const baseline = ${textBaseline.toString()};
+      return { chip: baseline(header.querySelector(".github-pull-state-slot > .github-pull-badge:not([aria-hidden])")), text: baseline(header.querySelector(".github-pull-ages")) };
+    })(),
     lineSpace,
     bounds: { left: contentLeft, right: headerBox.right - parseFloat(getComputedStyle(header).paddingRight) },
     title: { cls: title.className, height: round(title.getBoundingClientRect().height), ...type(title) },
@@ -513,6 +519,11 @@ async function main() {
           `${where}: both headers set their lines 6 px apart`,
           commit.gap === "6px" && pull.gap === "6px",
           JSON.stringify([commit.gap, pull.gap]),
+        );
+        check(
+          `${where}: the pull state label shares the ages' baseline with the browser's minimum font preference`,
+          Math.abs(pull.baselines.chip - pull.baselines.text) <= 0.1,
+          JSON.stringify(pull.baselines),
         );
         // One size: every line under the title computes to the body size, and every run of
         // text in it, the Diff summary's included; a chip keeps its own size, and a revision

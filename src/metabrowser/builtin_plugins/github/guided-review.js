@@ -1533,7 +1533,11 @@ export function mountGuidedReview(host, introduction, subject, deps) {
     }
     // A step is a card, as Conversation draws a comment, headed as the author's guided
     // review so it reads apart from the discussion.
-    const head = element("div", "", "github-pull-card-head github-pull-guide-card-head");
+    const head = element(
+      "div",
+      "",
+      "github-pull-card-head github-pull-guide-card-head inline-text-row",
+    );
     // The badge leads its label as a page header's state badge leads its line, a gap
     // apart (`.github-pull-guide-card-head`), never a space's width.
     const entry = answered.group === null ? undefined : answered.outline[answered.group];

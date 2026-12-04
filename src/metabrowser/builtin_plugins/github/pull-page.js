@@ -4977,7 +4977,7 @@ export function pageHeaderParts() {
   const list = h("div", { class: "github-pull-label-list" });
   return {
     header: h("div", { class: "github-pull-header page-header page-reading-column" }),
-    opened: h("div", { class: "github-pull-opened page-header-line" }),
+    opened: h("div", { class: "github-pull-opened page-header-line inline-text-row" }),
     meta: {
       row: h("div", { class: "github-pull-meta page-header-line" }, [lead]),
       lead,
@@ -5044,7 +5044,7 @@ export function stateBadge(state, label, kind = "state") {
  * @param {Array<Node | string>} [links]
  */
 export function agesLine(ages, links = []) {
-  return h("div", { class: "github-pull-quiet" }, [
+  return h("div", { class: "github-pull-quiet inline-text-anchor" }, [
     h("span", { class: "github-pull-ages" }, ages),
     ...(links.length === 0 ? [] : [h("span", { class: "github-pull-ages-links" }, links)]),
   ]);
@@ -5058,7 +5058,10 @@ export function agesLine(ages, links = []) {
 export function rowStrut() {
   return h(
     "span",
-    { class: "btn github-pull-stack-trigger github-pull-stack-strut", "aria-hidden": "true" },
+    {
+      class: "btn github-pull-stack-trigger github-pull-stack-strut inline-text-box",
+      "aria-hidden": "true",
+    },
     [h("span", { class: "github-pull-stack-icon" }), " "],
   );
 }
@@ -5891,7 +5894,7 @@ export function mountPullPage(container, ctx, mb) {
   // held the branches, a chip took its width from the sentence and the merge, which slid up
   // to 35 px.
   const stackStrut = rowStrut();
-  const stackColumn = h("div", { class: "github-pull-stacks" }, [stackStrut]);
+  const stackColumn = h("div", { class: "github-pull-stacks inline-text-box" }, [stackStrut]);
   const stateSlot = h("span", { class: "github-pull-state-slot" });
   // An open pull request's readiness follows its state's badge (`paintReadiness`): a slot of
   // its own, as wide as its widest label, so a verdict that changes as checks finish moves
@@ -7581,7 +7584,7 @@ export function mountPullPage(container, ctx, mb) {
         placeChildren(openedRow, [
           stateSlot,
           headerPart("opened placeholder", null, () =>
-            h("div", { class: "github-pull-quiet" }, ["\u00a0"]),
+            h("div", { class: "github-pull-quiet inline-text-anchor" }, ["\u00a0"]),
           ),
           stackColumn,
         ]);
