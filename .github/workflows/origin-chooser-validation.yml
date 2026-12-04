@@ -29,6 +29,7 @@ jobs:
         with:
           node-version: "24.18.0"
       - name: Prepare real recordings and validate immutable source
+        id: prepare
         shell: bash
         run: |
           set -euo pipefail
@@ -52,7 +53,6 @@ jobs:
           uv --config-file uv.toml run --frozen pytest tests/test_source_refs.py tests/test_source_ref_selector_session.py tests/test_source_ref_selector_origin_session.py tests/test_modified_keys.py tests/test_mirror_companion.py -q || tests_status=$?
           test "$golden_status" = 0
           test "$tests_status" = 0
-          if [[ "$MODE" = verify ]]; then make verify; fi
       - name: Retain generated source delta
         if: always()
         shell: bash
@@ -71,6 +71,41 @@ jobs:
         if: always()
         with:
           name: origin-chooser-validation
+          path: .bench/origin-validation
+          retention-days: 30
+          if-no-files-found: error
+      - name: Verify the regenerated source tree
+        id: verify
+        if: success() && env.MODE == 'verify'
+        shell: bash
+        run: |
+          set -euo pipefail
+          task="$RUNNER_TEMP/origin-chooser"
+          export TMPDIR="/tmp/origin-chooser-$GITHUB_RUN_ID" UV_CACHE_DIR="$task/uv" CARGO_TARGET_DIR="$task/cargo"
+          export NPM_CONFIG_CACHE="$task/npm" XDG_CACHE_HOME="$task/cache"
+          export PYTEST_ADDOPTS='-o tmp_path_retention_policy=failed -o tmp_path_retention_count=1'
+          cd "$task/source"
+          make verify
+          git add -u
+          git write-tree > "$GITHUB_WORKSPACE/.bench/origin-validation/verified-tree.txt"
+          cmp "$GITHUB_WORKSPACE/.bench/origin-validation/tested-tree.txt" "$GITHUB_WORKSPACE/.bench/origin-validation/verified-tree.txt"
+      - name: Retain full-gate outcome
+        if: always()
+        env:
+          PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/.bench/origin-validation"
+          printf 'prepare=%s\nverify=%s\n' "$PREPARE_OUTCOME" "$VERIFY_OUTCOME" > "$evidence/full-gate.txt"
+          cd "$evidence"
+          sha256sum full-gate.txt tested-tree.txt source.txt > VERIFY-SHA256SUMS
+          if [[ -f verified-tree.txt ]]; then sha256sum verified-tree.txt >> VERIFY-SHA256SUMS; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: origin-chooser-full-gate
           path: .bench/origin-validation
           retention-days: 30
           if-no-files-found: error
