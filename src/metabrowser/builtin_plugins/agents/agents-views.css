@@ -552,9 +552,9 @@ th[aria-sort="descending"] .agents-sort::after {
   flex-wrap: wrap;
   margin-block-end: 0;
 }
-.agents-meter-live-controls {
+.agents-meter-history-controls {
   display: flex;
-  align-items: center;
+  align-items: start;
   gap: 8px;
   min-inline-size: 0;
   max-inline-size: 100%;
@@ -569,40 +569,34 @@ th[aria-sort="descending"] .agents-sort::after {
 }
 .agents-meter-lanes {
   --agents-meter-bin-gap: 1px;
+  --agents-meter-plot-band: calc(2 * var(--icon-btn-size));
+  --agents-meter-token-break: 6px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  border: 1px solid var(--border);
-  background: var(--agent-log-surface);
-  border-radius: var(--radius-document);
+  grid-template-columns: 6ch minmax(0, 1fr) clamp(14ch, 24cqi, 22ch);
+  column-gap: 6px;
+  row-gap: 8px;
 }
 .agents-meter-lane {
   --meter-ink: var(--mb-distribution-other);
   display: grid;
-  grid-row: span 4;
-  grid-template-rows: subgrid;
-  padding: 9px clamp(6px, 1.5cqi, 16px) 7px;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  row-gap: 4px;
   min-inline-size: 0;
 }
-.agents-meter-lane[data-metric="tokens"] {
-  --agents-meter-token-break: 6px;
-}
-.agents-meter-lane + .agents-meter-lane {
-  border-inline-start: 1px solid var(--border);
-}
 .agents-meter-lane .section-heading {
+  grid-column: 1 / -1;
   margin: 0;
   padding: 0;
   border: 0;
 }
 .agents-meter-reading {
-  margin-block: 4px 8px;
-  font-variant-numeric: var(--tabular-numerals);
-}
-.agents-meter-lane > .agents-meter-reading {
   display: flex;
-  align-items: baseline;
-  align-self: end;
-  gap: 4px;
+  flex-direction: column;
+  justify-content: center;
+  min-inline-size: 0;
+  min-block-size: 0;
+  font-variant-numeric: var(--tabular-numerals);
 }
 .agents-meter-reading strong {
   min-inline-size: 0;
@@ -619,29 +613,13 @@ th[aria-sort="descending"] .agents-sort::after {
   color: var(--muted);
 }
 .agents-meter-reading span {
-  white-space: nowrap;
+  line-height: 1.25;
 }
 .agents-meter-token-readings {
   display: grid;
   grid-template-rows: repeat(2, minmax(0, 1fr));
   row-gap: var(--agents-meter-token-break);
   min-inline-size: 0;
-}
-.agents-meter-token-readings .agents-meter-reading {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-block-size: 0;
-  margin: 0;
-}
-.agents-meter-chart {
-  display: grid;
-  grid-template-columns: 6ch minmax(0, 1fr);
-  gap: 6px;
-  min-inline-size: 0;
-}
-.agents-meter-token-chart {
-  grid-template-columns: 6ch minmax(0, 1fr) calc(4 * var(--page-title-font-size));
 }
 .agents-meter-ruler {
   position: relative;
@@ -678,22 +656,14 @@ th[aria-sort="descending"] .agents-sort::after {
   border-block-end: 1px solid var(--border);
 }
 .agents-meter-lanes .agents-meter-plot {
-  /* Requests retain the full-height plot. Token directions split that fixed space. */
-  block-size: calc(4 * var(--icon-btn-size));
+  block-size: var(--agents-meter-plot-band);
   gap: var(--agents-meter-bin-gap);
+  background: none;
 }
-.agents-meter-token-plot {
+.agents-meter-lanes .agents-meter-token-plot {
   position: relative;
-}
-.agents-meter-break {
-  position: absolute;
-  z-index: 1;
-  inset-inline: 0;
-  inset-block-start: 50%;
-  block-size: var(--agents-meter-token-break);
-  translate: 0 -50%;
-  background: var(--agent-log-surface);
-  pointer-events: none;
+  block-size: calc(2 * var(--agents-meter-plot-band) + var(--agents-meter-token-break));
+  border-block-end: 0;
 }
 .agents-meter-zero {
   position: absolute;
@@ -716,7 +686,9 @@ th[aria-sort="descending"] .agents-sort::after {
   overflow: hidden;
 }
 .agents-meter-half[data-metric="output"] {
+  --agents-meter-output-inset: 12.5%;
   align-items: start;
+  justify-content: center;
 }
 /* The fractional fill retains its measured extent. A separate neutral hairline only
    signals a nonzero amount below one display pixel; its tooltip names that distinction. */
@@ -730,6 +702,7 @@ th[aria-sort="descending"] .agents-sort::after {
   pointer-events: none;
 }
 .agents-meter-half[data-metric="output"][data-subpixel]::after {
+  inset-inline: var(--agents-meter-output-inset);
   inset-block-start: 2px;
   inset-block-end: auto;
 }
@@ -756,6 +729,7 @@ th[aria-sort="descending"] .agents-sort::after {
 }
 .agents-meter-fill:where([data-metric="output"]) {
   flex-direction: column;
+  inline-size: calc(100% - 2 * var(--agents-meter-output-inset));
 }
 .agents-meter-segment {
   flex-basis: 0;
@@ -786,6 +760,8 @@ th[aria-sort="descending"] .agents-sort::after {
   font-variant-numeric: var(--tabular-numerals);
 }
 .agents-meter-lanes .agents-meter-scale {
+  grid-column: 2 / -1;
+  margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -956,17 +932,6 @@ th[aria-sort="descending"] .agents-sort::after {
   grid-column: 1 / -1;
 }
 @container (max-width: 560px) {
-  .agents-meter-lanes {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .agents-meter-lane {
-    grid-row: auto;
-    grid-template-rows: auto auto auto auto;
-  }
-  .agents-meter-lane + .agents-meter-lane {
-    border-inline-start: 0;
-    border-block-start: 1px solid var(--border);
-  }
   .agents-meter-latest {
     grid-template-columns: max-content minmax(0, 1fr);
   }
@@ -989,10 +954,11 @@ th[aria-sort="descending"] .agents-sort::after {
   }
 }
 @container (max-width: 400px) {
-  .agents-meter-token-chart {
-    grid-template-columns: 6ch minmax(0, 1fr) calc(6 * var(--body-font-size));
+  .agents-meter-lanes {
+    /* Reserve room for rate labels when the right column wraps. */
+    --agents-meter-plot-band: calc(2.5 * var(--icon-btn-size));
   }
-  .agents-meter-token-readings strong {
+  .agents-meter-reading strong {
     font-size: var(--body-font-size);
   }
   /* A 233px reading pane fits the rate summary on three lines and its three

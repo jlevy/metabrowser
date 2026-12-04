@@ -63,8 +63,8 @@ def test_indexed_nested_spawns_stay_on_observed_rows_and_page_backward(
     assert any(row["text"] == "child reply" for row in _rows(child))
     nested = ok(routes.conversation_handler, agent="codex", home=".codex", id=syn.T3)
     [reply] = _rows(nested)
-    assert reply["text"] == "nested Codex reply"
-    assert reply["raw"] == {"type": "agentMessage", "text": "nested Codex reply"}
+    assert reply["text"] == "**nested Codex reply**"
+    assert reply["raw"] == {"type": "agentMessage", "text": "**nested Codex reply**"}
     assert reply["locator"] == {
         "source": "indexed",
         "path": ".codex/thread_history_1.sqlite",
@@ -118,3 +118,20 @@ def test_rollout_after_holds_an_incomplete_record_and_resets_after_rewrite(
     reset = ok(routes.conversation_handler, path=relative, after=appended["after"])
     assert reset["reset"] is True
     assert [row["text"] for row in _rows(reset)] == ["Rewritten"]
+
+
+def test_codex_recorded_messages_keep_readable_text_and_duplicate_sources(
+    served: syn.SyntheticHomes,
+) -> None:
+    path = f".codex/sessions/2026/11/18/rollout-2026-11-18T04-00-00-{syn.T8}.jsonl"
+    records = fixture.codex_messages()
+    rows = _rows(ok(routes.conversation_handler, path=path, limit=len(records)))
+    assert [row["text"] for row in rows if row["role"] == "assistant"] == ["A recorded reply"]
+    assert [row["raw"] for row in rows] == records
+    assert rows[0]["message_id"] == rows[1]["message_id"] == "reply-1"
+    assert rows[2]["kind"] == "agent-message"
+    assert rows[2]["text"] == "The child finished its review"
+    assert rows[3]["text"] is None
+    assert rows[3]["title"] == "Reasoning (no readable content)"
+    assert rows[4]["text"] == "A readable summary"
+    assert rows[5]["text"] == "Recorded thinking"

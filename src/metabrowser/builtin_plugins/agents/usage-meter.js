@@ -1,5 +1,4 @@
-// Mounted only in a folder offering the Agents home. A stopped meter holds its last
-// observation, including when asking for another history range at that observation time.
+// The Agents home's speedometer follows the live clock. Model history can hold its own time.
 
 import { paintIndexStatus } from "./support.js";
 import { mountTurnActivity } from "./turn-activity.js";
@@ -54,16 +53,19 @@ export function mountMeter(root, mb, folder, clock) {
   root.setAttribute("aria-label", "Token speedometer");
   root.innerHTML =
     '<div class="agents-heading-row agents-meter-head"><h3 class="section-heading agents-heading">Token speedometer</h3>' +
-    '<div class="agents-meter-live-controls"><div class="agents-meter-bucket" data-fit-joined></div></div></div>' +
+    '<div class="agents-meter-bucket" data-fit-joined></div></div>' +
     '<div class="agents-meter-latest"></div>' +
     '<div class="agents-meter-lanes"></div>' +
     '<div class="agents-meter-coverage agents-muted"></div>' +
-    '<div class="agents-meter-history-head"><h3 class="section-heading agents-heading">Model history</h3><div class="agents-meter-range" data-fit-joined></div></div>' +
+    '<div class="agents-meter-history-head"><h3 class="section-heading agents-heading">Model history</h3>' +
+    '<div class="agents-meter-history-controls"><div class="agents-meter-range" data-fit-joined></div></div></div>' +
     '<div class="agents-meter-history"></div>';
   const el = (/** @type {string} */ selector) =>
     /** @type {HTMLElement} */ (root.querySelector(selector));
   const liveButton = fc.liveToggle(doc, true);
-  el(".agents-meter-live-controls").append(liveButton);
+  liveButton.setAttribute("aria-label", "Follow model history live");
+  liveButton.dataset.tipText = "Follow model history live";
+  el(".agents-meter-history-controls").append(liveButton);
   const bucketChooser = el(".agents-meter-bucket");
   const modelTones = createModelTones();
   const history = mountHistory(el(".agents-meter-history"), mb, modelTones);
@@ -125,7 +127,7 @@ export function mountMeter(root, mb, folder, clock) {
   scope.className = "agents-meter-scope agents-muted";
   scope.textContent = "Live window";
   latest.append(scope, flow, last);
-  let following = true;
+  let followingHistory = true;
   let previousPacket = "";
   let coverageKey = "";
 
@@ -133,30 +135,32 @@ export function mountMeter(root, mb, folder, clock) {
   let hadLiveData = false;
   let ceilings = { ...METER_CEILINGS };
   const recorded = "A request counts when its response is recorded in the session log.";
+  const rateReading = (/** @type {string} */ key, /** @type {string} */ label) =>
+    `<div class="agents-meter-reading" data-metric="${key}"><span>${label} per minute</span><strong>—</strong></div>`;
   lanes.innerHTML =
     '<section class="agents-meter-lane" data-metric="responses">' +
     `<h4 class="section-heading agents-heading" data-tip-text="${recorded}">Completed requests</h4>` +
-    '<div class="agents-meter-reading"><strong>—</strong><span> / min</span></div>' +
-    '<div class="agents-meter-chart"><div class="agents-meter-ruler" aria-hidden="true">' +
+    '<div class="agents-meter-ruler" aria-hidden="true">' +
     `<span>${mb.escapeHtml(formatNumber(ceilings.responses, "compact"))}</span><span>0</span></div>` +
-    `<div class="agents-meter-plot" data-ceiling="${ceilings.responses}" role="list"></div></div>` +
-    '<div class="agents-meter-scale">Per time bin</div></section>' +
+    `<div class="agents-meter-plot" data-ceiling="${ceilings.responses}" role="list"></div>` +
+    rateReading("responses", "Requests") +
+    "</section>" +
     '<section class="agents-meter-lane" data-metric="tokens">' +
     '<h4 class="section-heading agents-heading">Tokens</h4>' +
-    '<div class="agents-meter-rate-spacer" aria-hidden="true"></div>' +
-    '<div class="agents-meter-chart agents-meter-token-chart"><div class="agents-meter-ruler" aria-hidden="true">' +
+    '<div class="agents-meter-ruler" aria-hidden="true">' +
     `<span data-metric="input" data-axis="limit">↑ ${mb.escapeHtml(formatNumber(ceilings.input, "compact"))}</span>` +
     '<span class="agents-meter-ruler-zero" data-metric="input" data-axis="zero">0</span>' +
     '<span class="agents-meter-ruler-zero" data-metric="output" data-axis="zero">0</span>' +
     `<span data-metric="output" data-axis="limit">↓ ${mb.escapeHtml(formatNumber(ceilings.output, "compact"))}</span></div>` +
     `<div class="agents-meter-plot agents-meter-token-plot" data-input-ceiling="${ceilings.input}" data-output-ceiling="${ceilings.output}" role="list">` +
-    '<span class="agents-meter-break" aria-hidden="true"></span>' +
     '<span class="agents-meter-zero" data-metric="input" aria-hidden="true"></span>' +
     '<span class="agents-meter-zero" data-metric="output" aria-hidden="true"></span></div>' +
     '<div class="agents-meter-token-readings">' +
-    '<div class="agents-meter-reading" data-metric="input"><span>Input ↑ / min</span><strong>—</strong></div>' +
-    '<div class="agents-meter-reading" data-metric="output"><span>Output ↓ / min</span><strong>—</strong></div></div></div>' +
-    '<div class="agents-meter-scale">Separate token scales</div></section>';
+    rateReading("input", "Input tokens") +
+    rateReading("output", "Output tokens") +
+    "</div></section>" +
+    '<div class="agents-meter-scale">Per time bin · Separate token scales</div>';
+  const scale = el(".agents-meter-lanes > .agents-meter-scale");
   const plotViews = /** @type {const} */ ([
     { metric: "responses", keys: ["responses"] },
     { metric: "tokens", keys: ["input", "output"] },
@@ -167,13 +171,12 @@ export function mountMeter(root, mb, folder, clock) {
       node,
       plot: /** @type {HTMLElement} */ (node.querySelector(".agents-meter-plot")),
       ruler: /** @type {HTMLElement} */ (node.querySelector(".agents-meter-ruler")),
-      scale: /** @type {HTMLElement} */ (node.querySelector(".agents-meter-scale")),
       bins: /** @type {Map<number, HTMLElement>} */ (new Map()),
     };
   });
   const readings = /** @type {const} */ (["responses", "input", "output"]).map((key) => ({
     key,
-    value: el(`.agents-meter-lanes [data-metric="${key}"] strong`),
+    value: el(`.agents-meter-reading[data-metric="${key}"] strong`),
   }));
 
   /** @param {HTMLElement} fill @param {import('./usage-model.js').Bucket} bin
@@ -243,10 +246,7 @@ export function mountMeter(root, mb, folder, clock) {
   function paintLive(answer) {
     const pending = discovering(answer);
     const motion =
-      hadLiveData &&
-      !pending &&
-      following &&
-      !matchMedia("(prefers-reduced-motion: reduce)").matches;
+      hadLiveData && !pending && !matchMedia("(prefers-reduced-motion: reduce)").matches;
     hadLiveData = !pending;
     const bins = clockBins(answer);
     if (plottedSeconds !== answer.bucket_seconds) {
@@ -283,8 +283,10 @@ export function mountMeter(root, mb, folder, clock) {
         ? "Checking activity…"
         : `${average} ${label} per minute. ${count(answer.totals[key])} in the last ${duration} min.`;
     }
+    const intervalText = `${intervalLabel(answer.bucket_seconds)} per bar`;
+    scale.textContent = `${intervalText} · Separate token scales`;
     for (const view of plotViews) {
-      const { metric, plot, ruler, scale, bins: nodes } = view;
+      const { metric, plot, ruler, bins: nodes } = view;
       const tokens = metric === "tokens";
       if (tokens) {
         for (const key of view.keys) {
@@ -301,14 +303,9 @@ export function mountMeter(root, mb, folder, clock) {
         }
         plot.dataset.ceiling = String(ceilings.responses);
       }
-      const intervalText = `${intervalLabel(answer.bucket_seconds)} per bar`;
-      scale.textContent = tokens
-        ? `${intervalText} · Separate token scales`
-        : `${intervalText} · 0–${count(ceilings.responses)} requests`;
       const axis = tokens
         ? `Separate scales run from 0 to ${count(ceilings.input)} tokens upward for input and from 0 to ${count(ceilings.output)} tokens downward for output.`
         : `0 to ${count(ceilings.responses)} completed requests. ${recorded}`;
-      scale.setAttribute("aria-label", `${intervalText}. ${axis}`);
       plot.setAttribute(
         "aria-label",
         `${tokens ? "Input and output tokens" : "Completed requests"} per ${answer.bucket_seconds} seconds. ${axis}`,
@@ -440,7 +437,7 @@ export function mountMeter(root, mb, folder, clock) {
     if (packet) {
       const identity = JSON.stringify(packet);
       if (identity !== previousPacket) {
-        if (previousPacket && following && motion) {
+        if (previousPacket && motion) {
           for (const [index, dot] of [
             ...flow.querySelectorAll(".agents-flow-arrows i"),
           ].entries()) {
@@ -542,7 +539,7 @@ export function mountMeter(root, mb, folder, clock) {
     live: paintLive,
     async history(answer) {
       latestHistory = answer;
-      activity.show(answer, following);
+      activity.show(answer, followingHistory);
       await history.paint(answer);
     },
     historyStatus: history.status,
@@ -566,10 +563,10 @@ export function mountMeter(root, mb, folder, clock) {
       scope.classList.remove("mb-delayed-loading");
     },
     following: (pressed) => {
-      following = pressed;
+      followingHistory = pressed;
       fc.setTogglePressed(liveButton, pressed);
-      if (!pressed && model.classList.contains("index-progress")) {
-        paintIndexStatus(model, mb, "Activity paused.", false);
+      if (!pressed && latestHistory) {
+        activity.show(latestHistory, false);
       }
     },
   });
@@ -601,7 +598,7 @@ export function mountMeter(root, mb, folder, clock) {
   }
   lanes.addEventListener("mouseover", hover);
   lanes.addEventListener("mouseout", hover);
-  liveButton.addEventListener("click", state.toggle);
+  liveButton.addEventListener("click", state.toggleHistory);
   paintIndexStatus(model, mb, "Checking activity…", true);
   history.status(`Reading ${historyRangeLabel(DEFAULT_HISTORY_RANGE)} history…`, true, true);
   void state.start();
@@ -610,7 +607,7 @@ export function mountMeter(root, mb, folder, clock) {
     showTurnActivity(enabled) {
       activity.enable(enabled);
       if (latestHistory) {
-        activity.show(latestHistory, following);
+        activity.show(latestHistory, followingHistory);
       }
     },
     dispose() {
@@ -623,7 +620,7 @@ export function mountMeter(root, mb, folder, clock) {
       history.dispose();
       modelTones.clear();
       mb.tooltip.hide(root);
-      liveButton.removeEventListener("click", state.toggle);
+      liveButton.removeEventListener("click", state.toggleHistory);
     },
   };
 }

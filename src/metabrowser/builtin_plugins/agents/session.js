@@ -249,8 +249,8 @@ export function mountSession(container, ctx, mb, withHeader) {
     '<div class="agents-session-header"></div>' +
     (withHeader
       ? '<div class="tab-bar agents-session-mode" role="tablist" aria-label="Session presentation" hidden>' +
-        `<button id="${modeId}-events-tab" aria-controls="${modeId}-events" class="tab-btn active" type="button" role="tab" aria-selected="true" data-agents-mode="events">Events</button>` +
         `<button id="${modeId}-conversation-tab" aria-controls="${modeId}-conversation" class="tab-btn" type="button" role="tab" aria-selected="false" tabindex="-1" data-agents-mode="conversation">Conversation</button>` +
+        `<button id="${modeId}-events-tab" aria-controls="${modeId}-events" class="tab-btn active" type="button" role="tab" aria-selected="true" data-agents-mode="events">Events</button>` +
         "</div>"
       : "") +
     `<div class="agents-session-conversation page-reading-region" id="${modeId}-conversation" role="tabpanel" aria-labelledby="${modeId}-conversation-tab" hidden></div>` +
@@ -563,7 +563,7 @@ export function mountSession(container, ctx, mb, withHeader) {
     }
     event.preventDefault();
     event.stopPropagation();
-    void selectMode(key === "End" || (key !== "Home" && !showConversation));
+    void selectMode(key === "Home" || (key !== "End" && !showConversation));
     const selected = modes.querySelector("button.active");
     if (selected instanceof HTMLButtonElement) {
       selected.focus();

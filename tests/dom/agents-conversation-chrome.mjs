@@ -16,6 +16,16 @@ const click = (css) => chrome.evaluate(`document.querySelector(${selector(css)})
 const text = (css) => chrome.evaluate(`document.querySelector(${selector(css)}).textContent`);
 const visibleFrame = ".agents-conversation-frame:not([hidden])";
 
+async function revealActivity(css) {
+  await chrome.evaluate(`(() => {
+    let node = document.querySelector(${selector(css)})?.parentElement;
+    while (node) {
+      if (node instanceof HTMLDetailsElement) node.open = true;
+      node = node.parentElement;
+    }
+  })()`);
+}
+
 async function open(path, checkAutomaticConversation) {
   await chrome.send("Page.navigate", { url: `${base}/view/${path}` });
   // The shell mounts a focus-inert copy while it reads the session's initial events.
@@ -28,6 +38,12 @@ async function open(path, checkAutomaticConversation) {
     await chrome.waitFor(
       `document.querySelector(${selector(mode)})?.getAttribute("aria-selected") === "true"`,
     );
+    assert.deepEqual(
+      await chrome.evaluate(
+        `[...document.querySelector(${selector(mode)}).parentElement.children].map(tab => tab.textContent)`,
+      ),
+      ["Conversation", "Events"],
+    );
     assert.equal(
       await chrome.evaluate(
         `performance.getEntriesByType("resource").some(entry => entry.name.includes("/api/plugin/agents/records?"))`,
@@ -36,12 +52,10 @@ async function open(path, checkAutomaticConversation) {
       "a readable session opens on Conversation before fetching Events",
     );
     await checkAutomaticConversation?.(mode);
-    await chrome.evaluate(
-      `document.querySelector(${selector(mode)}).previousElementSibling.click()`,
-    );
+    await chrome.evaluate(`document.querySelector(${selector(mode)}).nextElementSibling.click()`);
     const untouched = await chrome.evaluate(`(() => {
       const tab = document.querySelector(${selector(mode)});
-      const events = tab.previousElementSibling;
+      const events = tab.nextElementSibling;
       events.focus();
       const modified = ["altKey", "ctrlKey", "metaKey", "shiftKey"].every(modifier => {
         const key = new KeyboardEvent("keydown", {
@@ -68,6 +82,15 @@ async function open(path, checkAutomaticConversation) {
       true,
       "keyboard tab switch selects and focuses Conversation",
     );
+    for (const [key, code, expected] of [
+      ["End", 35, "Events"],
+      ["Home", 36, "Conversation"],
+    ]) {
+      const input = { key, code: key, windowsVirtualKeyCode: code };
+      await chrome.send("Input.dispatchKeyEvent", { type: "keyDown", ...input });
+      await chrome.send("Input.dispatchKeyEvent", { type: "keyUp", ...input });
+      assert.equal(await chrome.evaluate("document.activeElement.textContent"), expected);
+    }
   } catch (error) {
     const state = await chrome.evaluate(`({
       focused: document.activeElement?.outerHTML.slice(0, 160),
@@ -85,6 +108,12 @@ async function open(path, checkAutomaticConversation) {
 async function checkUnavailableChild(mode) {
   const details = ".agents-conversation-child > details";
   await wait(`${details}:not([open])`);
+  assert.equal(
+    await chrome.evaluate(`document.querySelector('.agents-conversation-activity > details').open`),
+    false,
+    "initial work is collapsed around the messages",
+  );
+  await revealActivity(details);
   assert.equal(
     await chrome.evaluate(`document.querySelectorAll(".agents-conversation-branch").length`),
     1,
@@ -180,14 +209,33 @@ try {
   await wait(".agents-conversation-nested .agents-conversation-events > li");
   const grandchild = `.agents-conversation-nested ${inline}`;
   await wait(`${grandchild}:not([open])`);
+  await revealActivity(grandchild);
   await click(`${grandchild} > summary`);
   const grandchildRows =
     ".agents-conversation-nested .agents-conversation-nested .agents-conversation-events";
   await wait(`${grandchildRows} > li`);
   assert.match(await text(grandchildRows), /nested Codex reply/);
+  assert.equal(
+    await text(`${grandchildRows} .agents-conversation-text`),
+    "**nested Codex reply**",
+    "a binary-only source keeps its readable plaintext fallback",
+  );
   await click(`${grandchildRows} button.agents-conversation-json`);
   await wait(".agents-conversation-source-dialog[open] .structured-tree");
   assert.match(await text(".agents-conversation-source-location"), /thread_history_1\.sqlite/);
+  const sourceDisclosure = ".agents-conversation-source-dialog .modal-body > details";
+  assert.equal(
+    await chrome.evaluate(`document.querySelector(${selector(sourceDisclosure)}).open`),
+    false,
+    "source syntax highlighting is deferred until the reader expands it",
+  );
+  await click(`${sourceDisclosure} > summary`);
+  await wait(".agents-conversation-source-dialog pre code");
+  assert.deepEqual(
+    JSON.parse(await text(".agents-conversation-source-dialog pre code")),
+    { type: "agentMessage", text: "**nested Codex reply**" },
+    "Source and the YAML-styled Tree inspect the same retained original record",
+  );
   await click(
     ".agents-conversation-source-dialog .modal-close, .agents-conversation-source-dialog .modal-header button",
   );
@@ -204,6 +252,7 @@ try {
 
   await open(claude);
   await wait(`${inline}:not([open])`);
+  await revealActivity(inline);
   await click(`${inline} > summary`);
   const nestedBranch = ".agents-conversation-nested .agents-conversation-branch";
   await wait(`${nestedBranch} .agents-conversation-events > li`);
@@ -217,7 +266,7 @@ try {
       type: "assistant",
       timestamp: current,
       isSidechain: true,
-      message: { role: "assistant", content: [{ type: "text", text: newText }] },
+      message: { role: "assistant", content: [{ type: "text", text: `**${newText}**` }] },
     })}\n`,
   );
   assert.equal(
@@ -233,6 +282,34 @@ try {
     (await text(nestedBranch)).split(newText).length,
     2,
     "the new child message appears once after resume",
+  );
+  const latestMessage = `${nestedBranch} .agents-conversation-events > li:last-child`;
+  await chrome.evaluate(
+    `document.querySelector(${selector(latestMessage)}).scrollIntoView({block: 'center'})`,
+  );
+  const emphasis = `${latestMessage} .agents-conversation-markdown strong`;
+  await wait(emphasis);
+  assert.equal(
+    await text(emphasis),
+    newText,
+    "visible assistant Markdown uses the shared inert fragment renderer",
+  );
+  await chrome.evaluate(
+    `window.conversationFragmentProbe = document.querySelector(${selector(emphasis)})`,
+  );
+  await click('#preview-pane > [data-active-view="true"] [data-agents-mode="events"]');
+  assert.equal(
+    await chrome.evaluate("window.conversationFragmentProbe.isConnected"),
+    true,
+    "a hidden conversation retains its finalized inert fragment",
+  );
+  await click('#preview-pane > [data-active-view="true"] [data-agents-mode="conversation"]');
+  assert.equal(
+    await chrome.evaluate(
+      `window.conversationFragmentProbe === document.querySelector(${selector(emphasis)})`,
+    ),
+    true,
+    "returning to Conversation preserves the rendered message node",
   );
   console.log("Nested Codex and Claude conversations, JSON Tree, focus and live resume passed");
 } finally {

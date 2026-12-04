@@ -16,12 +16,10 @@ export const DEFAULT_HISTORY_RANGE = "15m";
  * @param {{fetch:(params:{folder:string,range:string,bucket?:LiveBucket,now?:number},signal:AbortSignal)=>Promise<Usage>, history:(usage:Usage)=>Promise<void>,live:(usage:Usage)=>void, following:(pressed:boolean)=>void,chosen:(range:string)=>void,bucketChosen:(bucket:LiveBucket)=>void,error:(message:string)=>void,historyStatus:(message:string,preserveCharts?:boolean,reading?:boolean)=>void}} handlers
  */
 export function createUsageState(folder, clock, handlers) {
-  let following = true;
   let disposed = false;
   let range = DEFAULT_HISTORY_RANGE;
   /** @type {LiveBucket} */
   let bucket = DEFAULT_LIVE_BUCKET;
-  let replacingBucket = false;
   /** @type {number|null} */
   let heldAt = null;
   /** @type {Usage|null} */
@@ -72,7 +70,7 @@ export function createUsageState(folder, clock, handlers) {
       }
     }
   }
-  // History discovery advances independently of the held live clock. Use the same
+  // History discovery can finish while its time is held. Use the same
   // visibility, disposal and backoff rules as the catalog progress poll.
   const historyPoll = createPoller({ ...clock, intervalMs: PROGRESS_POLL_MS, run: loadHistory });
   function requestHistory() {
@@ -83,19 +81,16 @@ export function createUsageState(folder, clock, handlers) {
   /** @param {AbortSignal} signal @param {boolean} [refreshHistory] */
   async function read(signal, refreshHistory = true) {
     try {
-      const result = await handlers.fetch(
-        { folder, range: "live", bucket, ...(heldAt === null ? {} : { now: heldAt }) },
-        signal,
-      );
+      const result = await handlers.fetch({ folder, range: "live", bucket }, signal);
       if (signal.aborted || disposed) {
         return;
       }
       const previous = current;
       current = result;
-      replacingBucket = false;
       handlers.live(current);
       if (
         refreshHistory &&
+        heldAt === null &&
         !historical &&
         !historyPoll.state().running &&
         (!previousHistory ||
@@ -126,7 +121,7 @@ export function createUsageState(folder, clock, handlers) {
     } catch {
       // The meter shows the route error. Its poll backs off on continued failures.
     } finally {
-      if (!controller.signal.aborted && !disposed && following) {
+      if (!controller.signal.aborted && !disposed) {
         poll.start();
       }
       if (initial === controller) {
@@ -134,14 +129,17 @@ export function createUsageState(folder, clock, handlers) {
       }
     }
   }
+  function stopHistoryRead() {
+    historyPoll.stop();
+    historical?.abort();
+    historical = null;
+  }
   /** @param {string} selected */
   function choose(selected) {
     if (disposed || selected === range || !RANGES.includes(selected)) {
       return;
     }
-    historyPoll.stop();
-    historical?.abort();
-    historical = null;
+    stopHistoryRead();
     previousHistory = null;
     range = selected;
     handlers.chosen(range);
@@ -159,30 +157,27 @@ export function createUsageState(folder, clock, handlers) {
     initial?.abort();
     poll.stop();
     bucket = next;
-    replacingBucket = true;
     handlers.bucketChosen(bucket);
-    // A held meter makes exactly this replacement read, without a new timer or history read.
     void start(false);
   }
 
-  function toggle() {
-    following = !following;
-    heldAt = following ? null : (current?.now ?? clock.now() / 1000);
-    handlers.following(following);
-    if (following) {
-      void start();
-    } else {
-      initial?.abort();
-      poll.stop();
-      if (replacingBucket) {
-        void start(false);
-      }
+  function toggleHistory() {
+    const resume = heldAt !== null;
+    heldAt = resume ? null : (previousHistory?.now ?? current?.now ?? clock.now() / 1000);
+    stopHistoryRead();
+    handlers.following(resume);
+    if (
+      resume ||
+      previousHistory?.range !== range ||
+      previousHistory.coverage.history_state === "indexing"
+    ) {
+      requestHistory();
     }
   }
 
   return {
     start,
-    toggle,
+    toggleHistory,
     choose,
     chooseBucket,
     dispose() {

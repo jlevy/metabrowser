@@ -4,16 +4,13 @@ sandbox: false
 ---
 # Golden test for the token speedometer
 
-Pausing holds the observation time across history range changes.
-History indexing continues while the meter is paused, holds while the view is hidden,
-and stops on completion, terminal failure or disposal.
-A replaced or disposed request cannot paint.
+The visible speedometer keeps polling on its own live clock.
+Pausing Model history holds the last observed history time across range changes without
+stopping or replacing a meter read.
 The one-minute history requests its own range without the live interval parameter.
-Changing live intervals while paused replaces the meter request at the held time and
-leaves polling paused.
-Resuming during that read cancels it, so its older reply cannot paint over the live
-result. Pausing during an interval change completes the selection at the held time.
-History progress names the chosen range.
+Replacing a live interval cancels the previous read and keeps polling.
+History indexing can finish while held.
+Both requests pause polling while hidden and ignore replies after disposal.
 Five-second bins preserve empty intervals and count the combined remainder when packet
 detail is capped.
 
@@ -21,18 +18,14 @@ detail is capped.
 $ node tests/dom/agents-usage-session.js
 {
   "states": [
-    "paused",
+    "history paused",
     "7d",
     "5m",
-    "following",
+    "history following",
     "live",
-    "paused",
     "bar interval 30s",
     "bar interval 10s",
-    "bar interval 1m",
-    "following",
-    "bar interval 30s",
-    "paused",
+    "history paused",
     "6h",
     "24h",
     "15m",
@@ -48,7 +41,13 @@ $ node tests/dom/agents-usage-session.js
     {
       "folder": "both",
       "range": "15m",
-      "cancelled": true
+      "cancelled": false
+    },
+    {
+      "folder": "both",
+      "range": "live",
+      "bucket": "5s",
+      "cancelled": false
     },
     {
       "folder": "both",
@@ -64,12 +63,6 @@ $ node tests/dom/agents-usage-session.js
     },
     {
       "folder": "both",
-      "range": "live",
-      "bucket": "5s",
-      "cancelled": false
-    },
-    {
-      "folder": "both",
       "range": "5m",
       "cancelled": false
     },
@@ -82,106 +75,96 @@ $ node tests/dom/agents-usage-session.js
       "folder": "both",
       "range": "live",
       "bucket": "30s",
-      "now": 107,
       "cancelled": true
     },
     {
       "folder": "both",
       "range": "live",
       "bucket": "10s",
-      "now": 107,
       "cancelled": false
     },
     {
       "folder": "both",
       "range": "live",
-      "bucket": "1m",
-      "now": 107,
-      "cancelled": true
-    },
-    {
-      "folder": "both",
-      "range": "live",
-      "bucket": "1m",
-      "cancelled": false
-    },
-    {
-      "folder": "both",
-      "range": "live",
-      "bucket": "30s",
-      "cancelled": true
-    },
-    {
-      "folder": "both",
-      "range": "live",
-      "bucket": "30s",
-      "now": 110,
+      "bucket": "10s",
       "cancelled": false
     },
     {
       "folder": "both",
       "range": "6h",
-      "now": 110,
+      "now": 109,
+      "cancelled": false
+    },
+    {
+      "folder": "both",
+      "range": "live",
+      "bucket": "10s",
       "cancelled": false
     },
     {
       "folder": "both",
       "range": "6h",
-      "now": 110,
+      "now": 109,
       "cancelled": false
     },
     {
       "folder": "both",
       "range": "6h",
-      "now": 110,
+      "now": 109,
       "cancelled": false
     },
     {
       "folder": "both",
       "range": "24h",
-      "now": 110,
+      "now": 109,
       "cancelled": false
     },
     {
       "folder": "both",
       "range": "24h",
-      "now": 110,
+      "now": 109,
       "cancelled": true
     },
     {
       "folder": "both",
       "range": "15m",
-      "now": 110,
+      "now": 109,
       "cancelled": false
     },
     {
       "folder": "both",
       "range": "30d",
-      "now": 110,
+      "now": 109,
       "cancelled": false
     },
     {
       "folder": "both",
       "range": "30d",
-      "now": 110,
+      "now": 109,
+      "cancelled": true
+    },
+    {
+      "folder": "both",
+      "range": "live",
+      "bucket": "10s",
       "cancelled": true
     }
   ],
   "painted": [
     "meter 101",
     "history 15m at 101",
+    "meter 107",
     "history 5m at 101",
-    "meter 107",
     "history 5m at 107",
-    "history live at 107",
-    "meter 107",
-    "meter 110",
-    "meter 110",
-    "history 6h at 110",
-    "history 6h at 110",
-    "history 24h at 110",
-    "history 15m at 110",
-    "history 30d at 110"
+    "history live at 109",
+    "meter 114",
+    "meter 118",
+    "history 6h at 109",
+    "meter 119",
+    "history 6h at 109",
+    "history 24h at 109",
+    "history 15m at 109",
+    "history 30d at 109"
   ],
   "historyFailures": [
     {
