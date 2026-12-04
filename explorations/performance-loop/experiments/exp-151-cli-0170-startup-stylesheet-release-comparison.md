@@ -252,7 +252,7 @@ Full retained tally payloads match except for exactly these three fields:
 | --- | --- | --- |
 | `file_type_registry.revision` | 5 → 6 | Accept the documented Markdown color change. Registry schema version remains 5; classifications are unchanged. |
 | `file_type_registry.fingerprint` | Exact registry identities below | Accept the fingerprint of that same color/revision change. Both objects match experiment 150 exactly. |
-| `tally_cache_max_files` | 500,000 → 1,000,000 | Accept the configurable inventory default increase in [pull request #1080](https://github.com/jlevy/metabrowser/pull/1080), documented by [its changelog fragment](../../../changelog.d/mb-6ai1.md). |
+| `tally_cache_max_files` | 500,000 → 1,000,000 | Accept the configurable inventory default increase in [pull request #1080](https://github.com/jlevy/metabrowser/pull/1080), documented in the [0.17.0 changelog](../../../CHANGELOG.md#0170). |
 
 The registry fingerprints are
 `526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c16708c` for the control and
