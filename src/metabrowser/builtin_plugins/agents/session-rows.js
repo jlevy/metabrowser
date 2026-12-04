@@ -92,10 +92,12 @@ function cellHtml(mb, column, row, now) {
       return row.models.length > 0
         ? `<span data-tip-text="${text(row.models.join(", "))}">${text(row.models.join(", "))}</span>`
         : "-";
-    case "activity":
+    case "activity": {
       // The shell's one age builder, in its freshness ink, as of the answer's time
       // (docs/design-system.md, "Age").
-      return mb.ageLabelHtml(row.last_activity, { style: "relative", now }) || "-";
+      const age = mb.ageLabelHtml(row.last_activity, { style: "relative", now });
+      return age ? `<span class="compact-timestamp">${age}</span>` : "-";
+    }
     case "start":
       return row.started_at === null ? "-" : text(mb.formatTimestamp(row.started_at));
     case "duration":
@@ -203,15 +205,12 @@ export function sessionRowsHtml(mb, items, options) {
         : "";
       const meta =
         badge + (project && model ? `${project}${separatorHtml(mb)}${model}` : project + model);
+      const age = mb.ageLabelHtml(item.at, { style: "relative", now: options.now });
       const content =
         '<div class="agents-row-line">' +
         `<span class="agents-row-title">${text(item.title)}</span>` +
         `<span class="agents-row-provider agents-muted">${text(agentLabel(item.agent))}</span>` +
-        mb.ageLabelHtml(item.at, {
-          style: "relative",
-          now: options.now,
-          className: "agents-row-age",
-        }) +
+        (age ? `<span class="agents-row-age compact-timestamp">${age}</span>` : "") +
         "</div>" +
         `<div class="agents-row-meta agents-muted">${meta}</div>`;
       const itemHtml = item.path

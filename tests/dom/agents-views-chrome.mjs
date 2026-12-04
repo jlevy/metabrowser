@@ -316,7 +316,7 @@ try {
     "Live and All sessions stay separate from section collapse controls",
     await chrome.evaluate(`(() => {
       const view = ${SHOWN}.view;
-      return ['.agents-meter-head button[aria-pressed]', '[data-agents-all-sessions]'].every(selector => {
+      return ['.agents-meter-history-head button[aria-pressed]', '[data-agents-all-sessions]'].every(selector => {
         const control = view.querySelector(selector);
         return control && !control.closest('.agents-section-body, .agents-section-toggle');
       });
@@ -340,14 +340,17 @@ try {
     return [...view.querySelectorAll(".agents-session-row")].map((row) => {
       const line = row.querySelector(".agents-row-line").getBoundingClientRect();
       const meta = row.querySelector(".agents-row-meta").getBoundingClientRect();
-      const age = row.querySelector(".agents-row-age").getBoundingClientRect();
-      const title = row.querySelector(".agents-row-title").getBoundingClientRect();
+      const ageLabel = row.querySelector(".agents-row-age > span");
+      const titleLabel = row.querySelector(".agents-row-title");
+      const age = ageLabel.getBoundingClientRect();
+      const title = titleLabel.getBoundingClientRect();
       const provider = row.querySelector(".agents-row-provider").getBoundingClientRect();
       const box = row.getBoundingClientRect();
       return {
         height: Math.round(box.height),
         ageOnFirstLine: age.top >= line.top - 1 && age.bottom <= line.bottom + 1,
         ageAtEnd: Math.abs(age.right - line.right) < 1,
+        compactAge: parseFloat(getComputedStyle(ageLabel).fontSize) < parseFloat(getComputedStyle(titleLabel).fontSize),
         metaBelow: meta.top >= line.bottom - 1,
         metaInside: meta.right <= box.right + 1,
         titleBeforeAge: title.right <= provider.left + 1 && provider.right <= age.left + 1,
@@ -356,6 +359,10 @@ try {
   })()`;
   const rowsBefore = await chrome.evaluate(ROW_LAYOUT);
   check("the home lists its recent sessions as rows", rowsBefore.length >= 8, rowsBefore.length);
+  check(
+    "repeated session ages are smaller than their titles",
+    rowsBefore.every((row) => row.compactAge),
+  );
   await chrome.evaluate(`(() => {
     const view = ${SHOWN}.view;
     for (const project of view.querySelectorAll(".agents-row-project")) {

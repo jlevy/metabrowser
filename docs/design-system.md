@@ -165,6 +165,9 @@ at the size of the text it sits in, a navigation row’s or a header line’s
 ([Type Scale](#type-scale)). Dense navigation uses the compact style (`<1m`, `5m`, `2h`,
 `3d`, `2w`). Full metadata and conversation cards use the relative style: `2h ago`,
 `just now`, or `in 2h` for a future timestamp.
+Repeated timestamps in dense transcripts and session lists sit in a `.compact-timestamp`
+container. It uses the shared small sans-serif size.
+The nested age label inherits that size and still draws its own freshness ink.
 Unknown times have no age label.
 The Pulls sidebar, file tree, compact Git history, and the ref selector’s list remain
 condensed navigation; PR headers, comments, reviews, full commit summaries and file and

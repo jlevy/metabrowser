@@ -1,4 +1,4 @@
-// Range changes, the held clock, stale replies and disposal use the real meter state.
+// Range changes, the independent clocks, stale replies and disposal use the real meter state.
 // Only its I/O, page visibility and timer are replaced.
 const assert = require("node:assert/strict");
 
@@ -62,8 +62,11 @@ async function checkUsagePalette() {
 
 async function run() {
   await checkUsagePalette();
-  const { createUsageState, DEFAULT_HISTORY_RANGE } = await import(
+  const { createUsageState, DEFAULT_HISTORY_RANGE, USAGE_POLL_MS } = await import(
     "../../src/metabrowser/builtin_plugins/agents/usage-state.js"
+  );
+  const { PROGRESS_POLL_MS } = await import(
+    "../../src/metabrowser/builtin_plugins/agents/poller.js"
   );
   const {
     clockBins,
@@ -194,14 +197,15 @@ async function run() {
   const requests = [];
   const painted = [];
   const states = [];
-  const timers = new Set();
+  const timers = new Map();
   let visible = true;
   const listeners = new Set();
   const historyFailures = [];
   const historyLoading = [];
-  async function tick() {
-    assert.equal(timers.size, 1);
-    const [timer] = timers;
+  async function tick(delay) {
+    const scheduled = [...timers].filter(([, ms]) => ms === delay);
+    assert.equal(scheduled.length, 1);
+    const [[timer]] = scheduled;
     timers.delete(timer);
     timer();
     await new Promise(setImmediate);
@@ -215,8 +219,8 @@ async function run() {
         listeners.add(fn);
         return () => listeners.delete(fn);
       },
-      setTimer: (callback) => {
-        timers.add(callback);
+      setTimer: (callback, delay) => {
+        timers.set(callback, delay);
         return callback;
       },
       clearTimer: (callback) => timers.delete(callback),
@@ -226,7 +230,7 @@ async function run() {
         new Promise((resolve, reject) => requests.push({ params, signal, resolve, reject })),
       live: (usage) => painted.push(`meter ${usage.now}`),
       history: async (usage) => painted.push(`history ${usage.range} at ${usage.now}`),
-      following: (on) => states.push(on ? "following" : "paused"),
+      following: (on) => states.push(on ? "history following" : "history paused"),
       chosen: (range) => states.push(range),
       bucketChosen: (bucket) => states.push(`bar interval ${bucket}`),
       error: () => assert.fail("unexpected route failure"),
@@ -256,27 +260,29 @@ async function run() {
   assert.equal(requests[1].params.range, DEFAULT_HISTORY_RANGE);
   answer(1, 101);
   await first;
-  state.toggle();
-  assert.equal(timers.size, 0);
+  await new Promise(setImmediate);
+  state.toggleHistory();
+  await tick(USAGE_POLL_MS);
+  assert.deepEqual(requests.at(-1).params, { folder: "both", range: "live", bucket: "5s" });
+  answer(latestRequest(), 107);
+  await new Promise(setImmediate);
+  assert.equal(requests.length, 3, "the meter keeps moving without refreshing paused history");
   state.choose("7d");
   state.choose("5m");
-  assert.ok(requests[2].signal.aborted);
-  answer(2, 999);
-  answer(3, 101);
+  assert.ok(requests[3].signal.aborted);
+  answer(3, 999);
+  answer(4, 101);
   await new Promise(setImmediate);
-  assert.equal(requests[3].params.now, 101, "a paused range holds the observation clock");
-  state.toggle();
-  answer(4, 107);
-  await new Promise(setImmediate);
-  assert.ok(!("now" in requests[5].params), "following requests reuse a moving-range index job");
-  answer(5, 107);
+  assert.equal(requests[4].params.now, 101, "a paused range holds the last history clock");
+  state.toggleHistory();
+  assert.deepEqual(requests.at(-1).params, { folder: "both", range: "5m" });
+  answer(latestRequest(), 107);
   await new Promise(setImmediate);
   state.choose("live");
   state.choose("live");
   assert.deepEqual(requests.at(-1).params, { folder: "both", range: "live" });
-  answer(latestRequest(), 107);
+  answer(latestRequest(), 109);
   await new Promise(setImmediate);
-  state.toggle();
   state.chooseBucket("30s");
   const replacedInterval = requests.at(-1);
   state.chooseBucket("10s");
@@ -285,7 +291,6 @@ async function run() {
     folder: "both",
     range: "live",
     bucket: "10s",
-    now: 107,
   });
   const selected = latestRequest();
   state.chooseBucket("10s");
@@ -295,63 +300,47 @@ async function run() {
     selected,
     "an unchanged or unsupported choice leaves the read alone",
   );
+  state.toggleHistory();
+  assert.equal(requests[selected].signal.aborted, false, "history cannot cancel a meter read");
   answer(selected - 1, 999);
-  answer(selected, 107);
+  answer(selected, 114);
   await new Promise(setImmediate);
-  assert.equal(timers.size, 0, "changing a paused interval does not restart polling");
-  assert.equal(painted.at(-1), "meter 107");
-  state.chooseBucket("1m");
-  const heldRead = latestRequest();
-  state.toggle();
-  assert.ok(requests[heldRead].signal.aborted, "resuming cancels the held interval read");
-  assert.deepEqual(requests.at(-1).params, { folder: "both", range: "live", bucket: "1m" });
-  answer(latestRequest(), 110);
+  assert.equal(painted.at(-1), "meter 114");
+  await tick(USAGE_POLL_MS);
+  assert.deepEqual(requests.at(-1).params, { folder: "both", range: "live", bucket: "10s" });
+  answer(latestRequest(), 118);
   await new Promise(setImmediate);
-  answer(heldRead, 107);
-  await new Promise(setImmediate);
-  assert.equal(painted.at(-1), "meter 110", "an older held reply cannot repaint the live meter");
-  state.chooseBucket("30s");
-  const advancingRead = latestRequest();
-  state.toggle();
-  assert.ok(requests[advancingRead].signal.aborted, "pausing cancels the advancing clock");
-  assert.deepEqual(
-    requests.at(-1).params,
-    {
-      folder: "both",
-      range: "live",
-      bucket: "30s",
-      now: 110,
-    },
-    "pausing while an interval loads finishes that selection using the held clock",
-  );
-  answer(latestRequest(), 110);
-  answer(advancingRead, 114);
-  await new Promise(setImmediate);
-  assert.equal(painted.at(-1), "meter 110");
   state.choose("6h");
-  answer(latestRequest(), 110, "indexing");
+  assert.equal(requests.at(-1).params.now, 109, "range changes use history's held clock");
+  answer(latestRequest(), 109, "indexing");
   await new Promise(setImmediate);
   visible = false;
   const beforeHidden = requests.length;
-  await tick();
-  assert.equal(requests.length, beforeHidden, "hidden history makes no request");
+  await tick(USAGE_POLL_MS);
+  await tick(PROGRESS_POLL_MS);
+  assert.equal(requests.length, beforeHidden, "the hidden page makes neither request");
   visible = true;
   for (const listener of listeners) {
     listener();
   }
-  assert.equal(requests.at(-1).params.now, 110, "indexing continues at the held clock");
-  requests.at(-1).reject(new Error("network down"));
+  const shown = requests.slice(beforeHidden);
+  const historyRead = shown.find(({ params }) => params.range === "6h");
+  const meterRead = shown.findIndex(({ params }) => params.bucket === "10s");
+  assert.equal(shown.length, 2);
+  assert.equal(historyRead.params.now, 109, "indexing continues at the held clock");
+  historyRead.reject(new Error("network down"));
+  answer(beforeHidden + meterRead, 119);
   await new Promise(setImmediate);
   assert.equal(historyFailures.at(-1).preserveCharts, true);
-  await tick();
-  answer(latestRequest(), 110, "ready");
+  await tick(2 * PROGRESS_POLL_MS);
+  answer(latestRequest(), 109, "ready");
   await new Promise(setImmediate);
-  assert.equal(timers.size, 0, "completed history leaves no timer while the meter is held");
+  assert.deepEqual([...timers.values()], [USAGE_POLL_MS], "only the meter timer keeps running");
 
   state.choose("24h");
-  answer(latestRequest(), 110, "indexing");
+  answer(latestRequest(), 109, "indexing");
   await new Promise(setImmediate);
-  await tick();
+  await tick(PROGRESS_POLL_MS);
   const replacedHistory = latestRequest();
   state.choose("15m");
   assert.ok(
@@ -359,17 +348,25 @@ async function run() {
     "replacing a range cancels its progress read",
   );
   answer(replacedHistory, 999, "indexing");
-  answer(latestRequest(), 110, "error");
+  answer(latestRequest(), 109, "error");
   await new Promise(setImmediate);
-  assert.equal(timers.size, 0, "a terminal index error ends the heartbeat");
+  assert.deepEqual([...timers.values()], [USAGE_POLL_MS], "terminal history stops its timer");
   state.choose("30d");
-  answer(latestRequest(), 110, "indexing");
+  answer(latestRequest(), 109, "indexing");
   await new Promise(setImmediate);
-  await tick();
+  await tick(PROGRESS_POLL_MS);
+  const lastHistoryRead = latestRequest();
+  await tick(USAGE_POLL_MS);
+  const lastLiveRead = latestRequest();
   const paintedBeforeDispose = [...painted];
   state.dispose();
-  assert.ok(requests.at(-1).signal.aborted, "disposing cancels the index progress request");
-  answer(latestRequest(), 111);
+  assert.ok(
+    requests[lastHistoryRead].signal.aborted,
+    "disposing cancels the index progress request",
+  );
+  assert.ok(requests[lastLiveRead].signal.aborted, "disposing cancels the live meter request");
+  answer(lastHistoryRead, 111);
+  answer(lastLiveRead, 125);
   await new Promise(setImmediate);
   assert.deepEqual(painted, paintedBeforeDispose);
   assert.ok(!painted.some((line) => line.includes("999")));

@@ -4,6 +4,9 @@ async function main() {
   const { childSubject, createConversationState, sessionKey } = await import(
     "../../src/metabrowser/builtin_plugins/agents/conversation-state.js"
   );
+  const { conversationGroups } = await import(
+    "../../src/metabrowser/builtin_plugins/agents/conversation.js"
+  );
   const identity = { agent: "codex", session_id: "child", home: ".codex" };
   const read = [];
   const painted = [];
@@ -56,12 +59,98 @@ async function main() {
   assert.equal(read.length, 6);
   assert.notEqual(sessionKey(identity), sessionKey({ ...identity, home: "other/.codex" }));
 
+  const openingRequests = [];
+  const openingPaint = [];
+  const report = { id: "report", kind: "text", role: "assistant", message_id: "same-report" };
+  const duplicate = { ...report, id: "report-source", raw: { type: "response_item" } };
+  const prompt = { id: "question", kind: "prompt", role: "user" };
+  const tool = { id: "tool", kind: "tool-call" };
+  const reading = createConversationState(
+    { path: "session.jsonl" },
+    (query, signal) => new Promise((resolve) => openingRequests.push({ query, signal, resolve })),
+    (_, rows, direction, openingOlder) => openingPaint.push({ direction, openingOlder, rows }),
+  );
+  const opening = reading.load("latest");
+  openingRequests[0].resolve({
+    before: "back-one",
+    after: "tail",
+    session: { origin: "subagent" },
+    rows: [tool, report],
+  });
+  await new Promise(setImmediate);
+  assert.equal(openingPaint[0].rows.at(-1), report, "tail paints before looking for a prompt");
+  assert.equal(reading.state().findingPrompt, true);
+  openingRequests[1].resolve({ before: "back-two", rows: [duplicate] });
+  await new Promise(setImmediate);
+  assert.equal(openingPaint[1].rows[0].role, null, "the duplicate gets no second chat bubble");
+  assert.equal(openingPaint[1].rows[0].raw, duplicate.raw, "its original record stays addressable");
+  openingRequests[2].resolve({ before: "further-back", rows: [prompt] });
+  await opening;
+  assert.equal(openingRequests.length, 3, "finding a prompt ends the automatic walk");
+  assert.equal(reading.state().findingPrompt, false);
+  assert.equal(reading.state().after, "tail", "new records still follow the most recent cursor");
+  const openingTranscript = {
+    requests: openingRequests.map(({ query }) => query),
+    painted: openingPaint.map(({ direction, openingOlder, rows }) => ({
+      direction,
+      openingOlder,
+      rows: rows.map(({ id, kind }) => [id, kind]),
+    })),
+  };
+
+  const canceledRequests = [];
+  const canceledPaint = [];
+  const canceled = createConversationState(
+    { path: "session.jsonl" },
+    (_, signal) => new Promise((resolve) => canceledRequests.push({ signal, resolve })),
+    (_, rows) => canceledPaint.push(...rows.map(({ id }) => id)),
+  );
+  const canceledOpening = canceled.load("latest");
+  canceledRequests[0].resolve({ before: "resume-here", rows: [report] });
+  await new Promise(setImmediate);
+  canceled.cancel();
+  assert.equal(canceledRequests[1].signal.aborted, true);
+  canceledRequests[1].resolve({ before: "too-late", rows: [prompt] });
+  await canceledOpening;
+  assert.deepEqual(canceledPaint, ["report"], "hidden branches ignore their earlier reply");
+  assert.equal(canceled.state().before, "resume-here", "reader can still load that page later");
+  assert.equal(canceled.state().findingPrompt, false);
+
+  const reviewReads = [];
+  const review = createConversationState(
+    { path: "review.jsonl" },
+    async (query) => {
+      reviewReads.push(query);
+      return { before: "still-available", session: { origin: "review" }, rows: [report] };
+    },
+    () => {},
+  );
+  await review.load("latest");
+  assert.equal(reviewReads.length, 1, "a review does not search for a human prompt");
+
+  const transcript = [prompt, report, tool, duplicate, { ...report, id: "conclusion" }];
+  // The browser's grouping acts on the projected rows, including the retained source-only row.
+  transcript[3] = openingPaint[1].rows[0];
+  const groups = conversationGroups(transcript);
+  assert.deepEqual(
+    groups.flatMap(({ rows }) => rows),
+    transcript,
+  );
+  assert.deepEqual(
+    groups.map(({ kind }) => kind),
+    ["message", "message", "activity", "message"],
+  );
+
   console.log(
     JSON.stringify(
       {
         requests: read.map(({ query, signal }) => ({ ...query, cancelled: signal.aborted })),
         painted,
         final: branch.state(),
+        opening: openingTranscript,
+        canceledOpening: canceledPaint,
+        automatedOpening: reviewReads,
+        groups: groups.map(({ kind, rows }) => [kind, rows.map(({ id }) => id)]),
       },
       null,
       2,

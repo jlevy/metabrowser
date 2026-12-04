@@ -422,12 +422,20 @@ def _item(item: dict[str, object], reported_type: str | None) -> Presentation:
         role = "user" if item_type == "usermessage" else "assistant"
         return _message(role, _text_blocks(item.get("content")) or as_str(item.get("text")) or "")
     if item_type == "reasoning":
+        summary = _text_blocks(
+            item.get("summary_text") or item.get("summaryText") or item.get("summary")
+        )
+        content = _text_blocks(
+            item.get("raw_content") or item.get("rawContent") or item.get("content")
+        )
         return Presentation(
             "thinking",
-            heading="Reasoning summary",
-            text=_text_blocks(
-                item.get("summary_text") or item.get("summaryText") or item.get("summary")
-            ),
+            heading="Reasoning summary"
+            if summary
+            else "Reasoning"
+            if content
+            else "Reasoning (no readable content)",
+            text=summary or content or None,
         )
     if item_type in ("contextcompaction", "compaction"):
         return Presentation("context", heading="Context compacted")
@@ -495,6 +503,14 @@ def _codex(record: dict[str, object], item_type: str | None) -> tuple[Presentati
     payload = as_dict(record.get("payload")) or {}
     subtype = as_str(payload.get("type")) or ""
     if raw_type == "response_item":
+        if subtype == "agent_message":
+            return (
+                Presentation(
+                    "agent-message",
+                    heading="Agent message",
+                    text=_text_blocks(payload.get("content")),
+                ),
+            )
         role = as_str(payload.get("role"))
         if subtype == "message" and role in ("user", "assistant"):
             assert role is not None
@@ -596,7 +612,7 @@ def project_rows(
     page: Page, session: SessionSummary, child: Callable[[str, bool], dict[str, object] | None]
 ) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
-    messages: dict[tuple[str, str | None, float], str] = {}
+    messages: dict[tuple[str, str | None, float | None], str] = {}
     raw_budget = FOLLOW_PAGE_BYTES
     for record in page.records:
         raw, omitted = _decode(record)
@@ -612,17 +628,30 @@ def project_rows(
         else:
             views = _claude(raw, session.session_id, session.origin == "subagent")
         source = (raw or {}).get("type")
+        payload = as_dict((raw or {}).get("payload")) or raw or {}
+        item = as_dict(payload.get("item")) or payload
         timestamp = (
             record.timestamp
             if record.timestamp is not None
             else parse_timestamp((raw or {}).get("timestamp"))
         )
         for index, view in enumerate(views):
-            if view.role and timestamp is not None and source in ("response_item", "event_msg"):
-                key = (view.role, view.text, timestamp)
+            message_id = as_str(item.get("id")) if view.role else None
+            if (
+                view.role
+                and (message_id is not None or timestamp is not None)
+                and source in ("response_item", "event_msg")
+            ):
+                # Codex's completion and response records share an item ID, but
+                # their timestamps differ. Keep both sources without repeating prose.
+                key = (
+                    (view.role, message_id, None)
+                    if message_id is not None
+                    else (view.role, view.text, timestamp)
+                )
                 prior = messages.get(key)
                 if prior is not None and prior != source:
-                    continue
+                    view = Presentation("context", heading="Additional message source")
                 messages[key] = str(source)
             children = [
                 descriptor
@@ -637,6 +666,7 @@ def project_rows(
                     "id": f"{page.kind}:{page.path or session.session_id}:{record.position}:{index}",
                     "kind": view.kind,
                     "role": view.role,
+                    "message_id": message_id,
                     "timestamp": timestamp,
                     "title": view.heading,
                     "text": view.text,
