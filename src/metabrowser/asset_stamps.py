@@ -82,8 +82,10 @@ MAX_TREE_BYTES = 64 * 1024 * 1024
 
 # The shell's stylesheet measured 369 KB identity and 111 KB gzipped. Its cold
 # responses took up to 119 ms during the project-10 inventory (run 46202199649).
-# Keep this read below half a MiB even if the installed file grows after stamping.
-_MAX_PREPARED_STYLESHEET_BYTES = 512 * 1024
+# KPress's shell token stylesheet measured 40,514 bytes identity and 12,685 gzipped;
+# exp-150 recorded 77.3 ms to its response headers while inventory was running.
+# Bound both prepared stylesheets here, including an installed file that grows.
+MAX_PREPARED_STYLESHEET_BYTES = 512 * 1024
 
 _STAMP_SEGMENT = re.compile(r"@([0-9a-f]{16})/(.*)", re.DOTALL)
 
@@ -258,10 +260,10 @@ class StampedTree:
             return
         try:
             with (self.root / rel).open("rb") as stream:
-                content = stream.read(_MAX_PREPARED_STYLESHEET_BYTES + 1)
+                content = stream.read(MAX_PREPARED_STYLESHEET_BYTES + 1)
         except OSError:
             return
-        if len(content) <= _MAX_PREPARED_STYLESHEET_BYTES and content_digest(content) == digest:
+        if len(content) <= MAX_PREPARED_STYLESHEET_BYTES and content_digest(content) == digest:
             encoded_assets.ENCODED_ASSETS.prepare(digest, content, precompress=precompress)
 
 
@@ -336,6 +338,7 @@ class StampedStaticFiles(StaticFiles):
 
 
 __all__ = [
+    "MAX_PREPARED_STYLESHEET_BYTES",
     "MAX_TREE_BYTES",
     "MAX_TREE_FILES",
     "StampedStaticFiles",

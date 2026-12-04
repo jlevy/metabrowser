@@ -13,10 +13,12 @@ import gzip
 import threading
 import time
 from collections.abc import Callable, Iterator
+from importlib import resources
 from pathlib import Path
 from typing import cast
 
 import pytest
+from kpress.models import KPressAsset
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
@@ -256,6 +258,181 @@ def test_prepared_stylesheet_uses_the_cache_and_still_checks_the_stamp(
     assert after_edit.content == edited
     assert after_edit.headers["cache-control"] == "no-cache"
     assert compressions == [len(content)]
+
+
+@pytest.mark.parametrize("precompress", [False, True], ids=["local", "compressed"])
+def test_prepared_kpress_stylesheet_needs_no_worker(
+    precompress: bool,
+    store: EncodedAssets,
+    compressions: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    expected = kpress_adapter.get_kpress_static_asset("css/style-tokens.css")
+    address = kpress_adapter.kpress_static_url("css/style-tokens.css")
+    monkeypatch.setattr(kpress_adapter, "_prepared_stylesheet", None)
+    kpress_adapter.prepare_browser_assets(precompress=precompress)
+    assert compressions == ([len(expected.content)] if precompress else [])
+    assert store.holds(f"kpress:{expected.etag}", "gzip") is precompress
+
+    def unexpected_work(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("the prepared KPress stylesheet started filesystem or worker work")
+
+    monkeypatch.setattr(kpress_adapter, "get_kpress_static_asset", unexpected_work)
+    monkeypatch.setattr(asyncio, "to_thread", unexpected_work)
+    monkeypatch.setattr(Path, "open", unexpected_work)
+
+    async def run() -> None:
+        sent: list[Message] = []
+
+        async def receive() -> Message:
+            return {"type": "http.disconnect"}
+
+        async def send(message: Message) -> None:
+            sent.append(message)
+
+        for encoding in ("gzip", "identity") if precompress else ("identity",):
+            for conditional in (False, True):
+                sent.clear()
+                headers = [(b"accept-encoding", encoding.encode())]
+                if conditional:
+                    headers.append((b"if-none-match", expected.etag.encode()))
+                scope: Scope = {
+                    "type": "http",
+                    "method": "GET",
+                    "scheme": "https",
+                    "path": address,
+                    "path_params": {"path": address.removeprefix("/kpress-static/")},
+                    "headers": headers,
+                    "client": ("203.0.113.10", 5000),
+                }
+                response = await server.kpress_static_asset(Request(scope))
+                await response(scope, receive, send)
+                body = b"".join(message.get("body", b"") for message in sent)
+                assert response.headers["etag"] == expected.etag
+                assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+                if conditional:
+                    assert response.status_code == 304 and body == b""
+                else:
+                    assert response.status_code == 200
+                    assert response.headers["content-type"].startswith(expected.media_type)
+                    assert int(response.headers["content-length"]) == len(body)
+                    if encoding == "gzip":
+                        assert response.headers["content-encoding"] == "gzip"
+                        assert gzip.decompress(body) == expected.content
+                    else:
+                        assert "content-encoding" not in response.headers
+                        assert body == expected.content
+
+    asyncio.run(run())
+
+
+@pytest.fixture
+def kpress_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StampedTree:
+    """KPress's real package reader over a small, independently editable package."""
+    static = tmp_path / "format" / "static"
+    (static / "css").mkdir(parents=True)
+    (static / "fonts").mkdir()
+    (static / "css" / "style-tokens.css").write_text("body { color: red; }\n" * 90)
+    (static / "fonts" / "source-sans-3-latin-wght-normal.woff2").write_bytes(b"font fixture")
+    tree = StampedTree(tmp_path, live=False)
+    monkeypatch.setattr(resources, "files", lambda _name: tmp_path)
+    monkeypatch.setattr(kpress_adapter, "_kpress_tree", lambda: tree)
+    monkeypatch.setattr(kpress_adapter, "_prepared_stylesheet", None)
+    return tree
+
+
+def test_only_the_exact_prepared_kpress_address_avoids_the_reader(
+    kpress_package: StampedTree, store: EncodedAssets, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kpress_adapter.prepare_browser_assets(precompress=True)
+    address = kpress_adapter.kpress_static_url("css/style-tokens.css")
+    current_prefix = kpress_adapter.kpress_asset_url_prefix()
+    expected = kpress_adapter.get_kpress_static_asset("css/style-tokens.css")
+    read = kpress_adapter.get_kpress_static_asset
+    paths: list[str] = []
+
+    def counted(path: str) -> KPressAsset:
+        paths.append(path)
+        return read(path)
+
+    monkeypatch.setattr(kpress_adapter, "get_kpress_static_asset", counted)
+    app = Starlette(routes=[Route("/kpress-static/{path:path}", server.kpress_static_asset)])
+    client = TestClient(app)
+    for path, immutable in (
+        (address.replace(current_prefix, "/kpress-static/"), False),
+        (address.replace(current_prefix, "/kpress-static/@0000000000000000/"), False),
+        (current_prefix + "v0.0.0/css/style-tokens.css", True),
+    ):
+        response = client.get(path)
+        assert response.content == expected.content
+        assert response.headers["etag"] == expected.etag
+        assert ("immutable" in response.headers["cache-control"]) is immutable
+        assert len(paths) == 1
+        paths.clear()
+    assert client.get(address).content == expected.content
+    assert not paths, "the current stamped and versioned stylesheet uses its prepared bytes"
+
+
+@pytest.mark.parametrize("reason", ["live", "unstamped", "oversized", "stamp-replaced"])
+def test_kpress_preparation_does_not_hide_uncacheable_or_changed_content(
+    reason: str,
+    kpress_package: StampedTree,
+    store: EncodedAssets,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stylesheet = kpress_package.root / "format" / "static" / "css" / "style-tokens.css"
+    if reason == "live":
+        kpress_package.live = True
+    elif reason == "unstamped":
+        unstamped = StampedTree(kpress_package.root, live=False, max_files=0)
+        monkeypatch.setattr(kpress_adapter, "_kpress_tree", lambda: unstamped)
+    elif reason == "oversized":
+        monkeypatch.setattr(
+            kpress_adapter, "MAX_PREPARED_STYLESHEET_BYTES", stylesheet.stat().st_size - 1
+        )
+    kpress_adapter.prepare_browser_assets(precompress=True)
+    address = kpress_adapter.kpress_static_url("css/style-tokens.css")
+    edited = b"body { color: blue; }\n" * 90
+    stylesheet.write_bytes(edited)
+    if reason == "stamp-replaced":
+        fresh = StampedTree(kpress_package.root, live=False)
+        fresh.stamp()
+        monkeypatch.setattr(kpress_adapter, "_kpress_tree", lambda: fresh)
+    app = Starlette(routes=[Route("/kpress-static/{path:path}", server.kpress_static_asset)])
+    answer = TestClient(app).get(address)
+    assert answer.content == edited
+    assert answer.headers["cache-control"] == "no-cache"
+
+
+def test_a_kpress_test_override_invalidates_and_disables_preparation(
+    kpress_package: StampedTree, store: EncodedAssets, tmp_path: Path
+) -> None:
+    kpress_adapter.prepare_browser_assets(precompress=True)
+    address = kpress_adapter.kpress_static_url("css/style-tokens.css")
+    override = tmp_path / "override"
+    (override / "css").mkdir(parents=True)
+    (override / "fonts").mkdir()
+    original = kpress_package.root / "format" / "static"
+    (override / "css" / "style-tokens.css").write_bytes(
+        (original / "css" / "style-tokens.css").read_bytes()
+    )
+    (override / "fonts" / "source-sans-3-latin-wght-normal.woff2").write_bytes(b"font fixture")
+    try:
+        kpress_adapter.set_kpress_static_root_for_tests(override)
+        assert (
+            kpress_adapter.prepared_browser_stylesheet(address.removeprefix("/kpress-static/"))
+            is None
+        )
+        # Matching initial bytes must not make an override look like an installed package.
+        kpress_adapter.prepare_browser_assets(precompress=True)
+        edited = b"body { color: green; }\n" * 90
+        (override / "css" / "style-tokens.css").write_bytes(edited)
+        app = Starlette(routes=[Route("/kpress-static/{path:path}", server.kpress_static_asset)])
+        answer = TestClient(app).get(address)
+        assert answer.content == edited
+        assert answer.headers["cache-control"] == "no-cache"
+    finally:
+        kpress_adapter.set_kpress_static_root_for_tests(None)
 
 
 def test_an_edit_in_a_live_tree_is_a_new_key_and_the_old_bytes_are_never_sent_for_it(

@@ -379,14 +379,14 @@ def serve_until_interrupted(
     # The shell requests these assets on every load. Resolve them before the
     # inventory lifespan starts so a render-blocking request never owns the
     # deferred KPress import while the initial walk is competing for the CPU.
-    try:
-        kpress_adapter.prepare_browser_assets()
-    except (ImportError, kpress_adapter.KPressAssetNotFoundError) as exc:
-        raise CLIError(f"KPress cannot provide the browser shell's assets: {exc}") from exc
-    # Prepare the fixed palette and stylesheet before the inventory can contend for CPU.
     local_delivery = (
         local_client and delivery.loopback_host(host) and not delivery.remote_session(os.environ)
     )
+    try:
+        kpress_adapter.prepare_browser_assets(precompress=not local_delivery)
+    except (ImportError, kpress_adapter.KPressAssetNotFoundError) as exc:
+        raise CLIError(f"KPress cannot provide the browser shell's assets: {exc}") from exc
+    # Prepare the fixed palette and stylesheet before the inventory can contend for CPU.
     server.prepare_browser_shell(precompress=not local_delivery)
 
     # The port is held from here on, so the `Serving` line names a port only this
