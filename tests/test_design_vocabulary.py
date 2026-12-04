@@ -1689,6 +1689,7 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ): "a chart axis, the full extent of a five-second bar",
     ("agents/agents-views.css", ".agents-meter-packet-values dt"): "a metric label",
     ("agents/agents-views.css", ".agents-meter-ruler"): "labels for the live chart axes",
+    ("styles.css", ".compact-timestamp"): "repeated timestamps in a dense list or transcript",
 }
 # Who may set the micro size, a step under the controls': a mark, never running text.
 _MICRO_SIZE_ROLES: dict[tuple[str, str], str] = {

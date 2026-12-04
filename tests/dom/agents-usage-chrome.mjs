@@ -98,8 +98,6 @@ async function inspectInitialLayout() {
     const probe = document.createElement("div");
     probe.className = view.className;
     probe.dataset.activeView = "true";
-    const live = view.querySelector('.agents-meter-head button[aria-pressed="true"]');
-    live?.click();
     view.hidden = true;
     view.dataset.activeView = "false";
     view.after(probe);
@@ -178,6 +176,15 @@ async function inspectRangeLayout(width) {
 }
 
 async function inspectWidths() {
+  const recentAges = `${meter}.closest('.agents-home').querySelectorAll('.agents-row-age > span')`;
+  await chrome.waitFor(`${recentAges}.length > 0`, 60000);
+  assert.ok(
+    await chrome.evaluate(`[...${recentAges}].every(age => {
+    const title = age.closest('.agents-row-line').querySelector('.agents-row-title');
+    return parseFloat(getComputedStyle(age).fontSize) < parseFloat(getComputedStyle(title).fontSize);
+  })`),
+    "the shared compact timestamp is smaller than the session title",
+  );
   for (const width of [1280, 640]) {
     await chrome.send("Emulation.setDeviceMetricsOverride", {
       width,
@@ -212,6 +219,51 @@ async function inspectWidths() {
           r.top < plot.bottom && r.bottom > plot.top);
       }).map(reading => reading.textContent)`);
       assert.deepEqual(obscured, [], `rate obscured by plot at ${width}px`);
+      const grid = await chrome.evaluate(`(() => {
+        const layout = ${meter}.querySelector(".agents-meter-lanes");
+        const [requests, tokens] = layout.querySelectorAll(".agents-meter-plot");
+        const edges = plot => {
+          const {left, right, top, bottom} = plot.getBoundingClientRect();
+          return {left, right, top, bottom};
+        };
+        const readings = [...layout.querySelectorAll(".agents-meter-reading")].map(reading => ({
+          ...edges(reading), label: reading.firstElementChild.textContent,
+        }));
+        const rulers = [...layout.querySelectorAll(".agents-meter-ruler")].map(edges);
+        const slots = plot => [...plot.querySelectorAll(".agents-meter-bin")].map(bin => {
+          const {left, right} = edges(bin);
+          return [bin.dataset.start, left, right];
+        });
+        return {layout: edges(layout), requests: edges(requests), tokens: edges(tokens), readings, rulers,
+          requestSlots: slots(requests), tokenSlots: slots(tokens),
+          surrounding: [layout, requests, tokens].map(element => getComputedStyle(element).backgroundColor)};
+      })()`);
+      assert.ok(grid.requests.bottom < grid.tokens.top, "requests are above tokens");
+      assert.deepEqual(
+        grid.requestSlots,
+        grid.tokenSlots,
+        "all three charts share their time slots",
+      );
+      assert.deepEqual(
+        grid.readings.map(({ label }) => label),
+        ["Requests per minute", "Input tokens per minute", "Output tokens per minute"],
+      );
+      assert.ok(
+        grid.readings.every(
+          ({ left, right }) => left > grid.tokens.right && right === grid.layout.right,
+        ),
+      );
+      const [requests, input, output] = grid.readings;
+      const near = (a, b) => Math.abs(a - b) < 1;
+      assert.ok(
+        near(requests.top, grid.requests.top) && near(requests.bottom, grid.requests.bottom),
+      );
+      assert.ok(near(input.top, grid.tokens.top) && near(output.bottom, grid.tokens.bottom));
+      assert.ok(
+        near(grid.rulers[0].bottom, grid.requests.bottom) &&
+          near(grid.rulers[1].bottom, grid.tokens.bottom),
+      );
+      assert.ok(grid.surrounding.every((color) => color === "rgba(0, 0, 0, 0)"));
     }
   }
   const widths = await chrome.evaluate(`(() => {
@@ -280,9 +332,12 @@ async function inspectLiveBin() {
     const output = node.querySelector('.agents-meter-fill[data-metric="output"]');
     const inputZero = ${lane}.querySelector('.agents-meter-zero[data-metric="input"]').getBoundingClientRect().top;
     const outputZero = ${lane}.querySelector('.agents-meter-zero[data-metric="output"]').getBoundingClientRect().bottom;
-    const gap = ${lane}.querySelector(".agents-meter-break").getBoundingClientRect().height;
+    const gap = output.parentElement.getBoundingClientRect().top - fill.parentElement.getBoundingClientRect().bottom;
+    const inputBox = fill.getBoundingClientRect();
+    const outputBox = output.getBoundingClientRect();
     return {x:b.left + b.width / 2, y:b.top + b.height / 2, description:node.getAttribute("aria-label"),
-      top:b.top, bottom:b.bottom, width:fill.getBoundingClientRect().width,
+      top:b.top, bottom:b.bottom, width:inputBox.width, outputWidth:outputBox.width,
+      centers:[inputBox, outputBox].map(box => box.left + box.width / 2),
       inputZero, outputZero, gap, inputEnd:fill.getBoundingClientRect().bottom,
       outputStart:output.getBoundingClientRect().top,
       inputCeiling:Number(fill.dataset.ceiling), outputCeiling:Number(output.dataset.ceiling),
@@ -291,6 +346,11 @@ async function inspectLiveBin() {
   assert.ok(Math.abs(bar.inputEnd - bar.inputZero) < 2, "input ends on its own zero rule");
   assert.ok(Math.abs(bar.outputStart - bar.outputZero) < 2, "output starts on its own zero rule");
   assert.ok(bar.gap > 0 && Math.abs(bar.outputZero - bar.inputZero - bar.gap) < 2);
+  assert.ok(bar.outputWidth > 0 && bar.outputWidth < bar.width);
+  assert.ok(
+    Math.abs(bar.centers[0] - bar.centers[1]) < 0.1,
+    "width does not shift the output's slot",
+  );
   assert.ok(bar.inputCeiling > bar.outputCeiling && bar.outputCeiling > 0);
   await hover(bar.x, bar.y);
   await chrome.waitFor(`${tip}?.textContent.includes("output tokens")`);
@@ -303,7 +363,7 @@ async function inspectLiveBin() {
   assert.equal(shown.width, bar.width, "hover keeps the fill within its bin");
   assert.notEqual(shown.filter, bar.filter, "hover still changes the fill's shade");
   assert.match(
-    await chrome.evaluate(`${lane}.querySelector(".agents-meter-scale").textContent`),
+    await chrome.evaluate(`${meter}.querySelector(".agents-meter-scale").textContent`),
     /per bar.*separate token scales/i,
   );
   for (const fact of bar.description.split(", ")) {
@@ -315,7 +375,7 @@ async function inspectLiveBin() {
 }
 
 async function inspectLiveIntervals() {
-  const follow = `${meter}.querySelector('button[aria-label="Follow live"]')`;
+  const follow = `${meter}.querySelector('.agents-meter-history-controls button[aria-label="Follow model history live"]')`;
   const plot = `${meter}.querySelector(".agents-meter-token-plot")`;
   const measure = `(() => {
     const plot = ${plot};

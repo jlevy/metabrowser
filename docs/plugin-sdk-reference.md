@@ -1090,6 +1090,12 @@ This is trusted host chrome, so never pass user-provided markup through it.
   navigation target, forwarding an optional abort signal.
 - `fetchKpressRender(ctx, view, options)` requests a KPress-rendered view, and
   `loadKpressAssets()` loads the KPress browser assets once.
+- `mountMarkdownFragment(element, {path, sourceText, signal})` renders bounded Markdown
+  in the context of a served text file.
+  It mounts KPress prose through the shared inert HTML allowlist and shows image links
+  without fetching images.
+  Abort when the fragment leaves the view and dispose the returned handle when removing
+  it.
 - `loadChangedFilesTree()` loads the shell’s tree of a change set’s files once, on
   demand: folders built from paths with their line counts rolled up, the visible rows,
   which folders are open, a change set’s header text, and `displayPath`. A diff’s Diff

@@ -533,7 +533,7 @@ async function main() {
   const markup = {
     "no value a session holds reaches the row as markup": !hostile.includes("<i>"),
     "a linked row starts with the title, then its muted provider, then its age":
-      /agents-session-item"[^>]+data-agents-open="[^"]+"><div class="agents-row-line"><span class="agents-row-title">A &lt;b&gt;title&lt;\/b&gt;<\/span><span class="agents-row-provider agents-muted">Claude Code<\/span><span class="agents-row-age [^"]*">just now<\/span>/.test(
+      /agents-session-item"[^>]+data-agents-open="[^"]+"><div class="agents-row-line"><span class="agents-row-title">A &lt;b&gt;title&lt;\/b&gt;<\/span><span class="agents-row-provider agents-muted">Claude Code<\/span><span class="agents-row-age compact-timestamp"><span class="[^"]*">just now<\/span><\/span>/.test(
         items,
       ),
     "its second line is the status, the project, and the model, parted by the design's separator":

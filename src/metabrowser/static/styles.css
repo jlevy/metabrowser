@@ -4071,6 +4071,10 @@ svg.category-icon {
 .age-old {
   --file-age-current: var(--file-age-old);
 }
+.compact-timestamp {
+  font-family: var(--font-sans);
+  font-size: var(--ui-small-font-size);
+}
 /* Every age anywhere — file rows, commit rows, commit detail — uses
    the same tier hue, shared weight, and tabular numerals, and no size of
    its own: an age is secondary metadata, which reads at the size of the

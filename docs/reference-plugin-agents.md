@@ -49,8 +49,13 @@ beside it. Any other folder keeps its Overview.
   until you choose their origin.
 - **A session:** choose a title and its file opens on **Session**: a header with the
   agent, status, origin, project, models, times, size, and its parent and children (a
-  subagent’s file links to its parent, and the parent’s lists them), above its events.
-  Every event carries one of ten kinds, which keep the same color wherever they appear:
+  subagent’s file links to its parent, and the parent’s lists them).
+  Conversation is first, followed by Events.
+  Conversation shows prompts and replies with collapsible activity.
+  Assistant Markdown uses Metabrowser’s KPress formatting.
+  Use the braces on a row to inspect its recorded value in the shared structured Tree or
+  open its JSON source.
+  Events shows the full sequence, with one of ten kinds per event and consistent colors:
   prompt, text, thinking, tool call, tool result, metering, control, context, error, and
   unknown. A tool call also names its tool, in the color of its family: shell, read,
   edit, search, web, MCP, subagent, or other.
@@ -70,12 +75,17 @@ Session tab with the Log it always had.
 ### Token Speedometer
 
 The Agents page counts completed requests when their responses are recorded.
-The live token chart stacks model colors in aligned time bins.
+The live charts share one time axis.
+The gray completed-request bars sit above the model-colored token bars, with per-minute
+readings on the right.
 Input rises from its zero line and output falls from its own zero line, with a small
-break between them. Each scale grows independently to fit new peaks and stays steady as
-activity slows. The bar interval chooser sets the duration of each bar and the length of
-the live window. The readings alongside the chart are per-minute averages over that
-window. The Model history range chooser controls the charts below independently.
+break and narrower output bars.
+Each scale grows independently to fit new peaks and stays steady as activity slows.
+The bar interval chooser sets the duration of each bar and the length of the live
+window. The readings alongside the chart are per-minute averages over that window.
+The Live button beside the Model history range controls whether history and turn
+activity keep updating.
+The speedometer stays live.
 Models share their colors between the live chart, the transfer diagram, and model
 history. A named model appears by itself unless two providers report the same name.
 The completed-requests total uses a single color.
