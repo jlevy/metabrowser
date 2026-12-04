@@ -630,11 +630,14 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
     json: async () => differentOwner,
   });
   await settle();
-  assert.deepEqual(
-    warm.querySelector(".github-pull-stacks").children.map((node) => node.getAttribute("class")),
-    ["btn github-pull-stack-trigger github-pull-stack-strut"],
-    "identical visible data under another source hides old badges, and keeps their slot",
+  const remaining = warm.querySelector(".github-pull-stacks").children;
+  assert.equal(remaining.length, 1, "another source hides the old stack badges");
+  assert.equal(
+    remaining[0],
+    warm.querySelector(".github-pull-stack-strut"),
+    "identical visible data under another source keeps the sizing strut",
   );
+  assert.equal(remaining[0].getAttribute("aria-hidden"), "true");
   next.dispose();
   assert.equal(timers.size, 0);
   following.events.get("click")({ preventDefault() {} });
