@@ -148,6 +148,7 @@ export function mountHome(container, ctx, mb) {
       return;
     }
     const answer = catalog;
+    meter?.showTurnActivity(answer.homes.some((home) => home.agent === "codex"));
     const esc = (/** @type {string} */ value) => mb.escapeHtml(value);
     const totals = answer.totals;
     // The served folder's own home has the path "", which names nothing to show.

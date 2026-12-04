@@ -7,7 +7,8 @@
 /** @typedef {Counts & {agent:string, model:string|null,details:Record<Subclass,{tokens:number,reported:number}>}} Group */
 /** @typedef {{at:number, agent:string, model:string|null, input:number, output:number, cached_input:number|null, cache_write_input:number|null, reasoning_output:number|null}} Packet */
 /** @typedef {Counts & {start:number, groups:Group[], segments:Packet[], segments_omitted:number}} Bucket */
-/** @typedef {{range:string, start:number, now:number, bucket_seconds:number, totals:Counts, groups:Group[], buckets:Bucket[], latest:Packet|null, coverage:{partial:boolean,notes:string[],sampled_files:number,pending_homes:number,sources:string[]}}} Usage */
+/** @typedef {{partial:boolean,notes:string[],sampled_files:number,pending_homes:number,sources:string[],history_state?:"indexing"|"ready"|"error",history_files_done?:number,history_files_total?:number,oldest_response_at?:number|null}} Coverage */
+/** @typedef {{range:string, start:number, now:number, bucket_seconds:number, totals:Counts, groups:Group[], buckets:Bucket[], latest:Packet|null, coverage:Coverage}} Usage */
 
 /** @param {Usage} usage */
 export function discovering(usage) {

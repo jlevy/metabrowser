@@ -7,7 +7,7 @@ import os
 import sqlite3
 import threading
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import closing
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -128,13 +128,11 @@ def _indexed_models(
             return
 
 
-def _read_tail(fd: int, size: int, agent: Agent, database: Path | None) -> Tail:
-    start = max(0, size - TAIL_BYTES)
-    lines = os.pread(fd, size - start, start).split(b"\n")[:-1]
-    if start and os.pread(fd, 1, start - 1) != b"\n":
-        lines = lines[1:]
+def parse_meter_lines(
+    lines: Iterable[bytes], agent: Agent, models: dict[str, str]
+) -> tuple[list[Observation], bool, int]:
+    """Read provider response IDs and exact turn contexts, without retaining event bodies."""
     facts: list[Observation] = []
-    models: dict[str, str] = {}
     legacy = False
     invalid = 0
     for line in lines:
@@ -166,6 +164,16 @@ def _read_tail(fd: int, size: int, agent: Agent, database: Path | None) -> Tail:
             and "usage" in (as_dict(record.get("message")) or {})
         ):
             invalid += 1
+    return facts, legacy, invalid
+
+
+def _read_tail(fd: int, size: int, agent: Agent, database: Path | None) -> Tail:
+    start = max(0, size - TAIL_BYTES)
+    lines = os.pread(fd, size - start, start).split(b"\n")[:-1]
+    if start and os.pread(fd, 1, start - 1) != b"\n":
+        lines = lines[1:]
+    models: dict[str, str] = {}
+    facts, legacy, invalid = parse_meter_lines(lines, agent, models)
     if agent == "codex":
         missing: dict[str, str] = {}
         for fact in reversed(facts):
