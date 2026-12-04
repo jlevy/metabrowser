@@ -42,8 +42,6 @@ import { mountMeter } from "./usage-meter.js";
 
 /** The most recent sessions the home lists before the full list. */
 export const RECENT_ROWS = 8;
-// Keep active sessions visible as they change, with a short scrollable list.
-const ACTIVE_VISIBLE_ROWS = 3;
 
 /** @typedef {import("./session-rows.js").SessionRow} SessionRow */
 
@@ -251,11 +249,9 @@ export function mountHome(container, ctx, mb) {
 
   /** @param {HTMLElement} list @param {string} rows */
   function updateSessionRows(list, rows) {
-    const offset = list.scrollTop;
     const focused = list.ownerDocument.activeElement;
     const path = list.contains(focused) ? focused?.getAttribute("data-agents-open") : null;
     list.innerHTML = rows;
-    list.scrollTop = offset;
     if (path) {
       const match = Array.from(list.querySelectorAll("a[data-agents-open]")).find(
         (anchor) => anchor.getAttribute("data-agents-open") === path,
@@ -302,8 +298,7 @@ export function mountHome(container, ctx, mb) {
       element.innerHTML =
         '<h3 class="section-heading agents-heading">Active sessions</h3>' +
         '<p class="agents-muted agents-live-note">Claude Code processes and recent Codex activity.</p>' +
-        '<div class="agents-live-rows" role="region" aria-label="Active sessions"></div>';
-      element.style.setProperty("--agents-visible-rows", String(ACTIVE_VISIBLE_ROWS));
+        '<div class="agents-live-rows"></div>';
     }
     const list = /** @type {HTMLElement} */ (element.querySelector(".agents-live-rows"));
     const rows = sessionRowsHtml(
@@ -327,11 +322,6 @@ export function mountHome(container, ctx, mb) {
           ? "Activity unavailable."
           : "Checking…";
     updateSessionRows(list, live.length === 0 ? `<p class="agents-empty">${emptyText}</p>` : rows);
-    if (live.length > ACTIVE_VISIBLE_ROWS) {
-      list.tabIndex = 0;
-    } else {
-      list.removeAttribute("tabindex");
-    }
   }
 
   /** The sections' order is fixed, whichever answer arrived first. */
@@ -342,10 +332,10 @@ export function mountHome(container, ctx, mb) {
       "meter",
       "totals",
       "progress",
-      "live",
       "activity",
       "sizes",
-      // New catalog rows grow at the end of the document.
+      // Session lists grow below the charts as their rows arrive and change.
+      "live",
       "recent",
     ]) {
       const element = slots.get(name);

@@ -177,8 +177,9 @@ function makeSourceDialog(host, mb) {
 
 /** @param {HTMLElement} host @param {HTMLElement} viewHost @param {MetabrowserPublicSdk} mb
  * @param {string} path
+ * @param {() => void} onUnavailable Called if the root session has no readable conversation source.
  */
-export async function mountConversation(host, viewHost, mb, path) {
+export async function mountConversation(host, viewHost, mb, path, onUnavailable) {
   await ensureConversationStyles(host.ownerDocument);
   const doc = host.ownerDocument;
   const panel = element(doc, "div", "agents-conversation");
@@ -584,6 +585,7 @@ export async function mountConversation(host, viewHost, mb, path) {
     /** @param {Page} page @param {Row[]} rows
      * @param {import("./conversation-state.js").ConversationDirection} direction */
     function paint(page, rows, direction) {
+      const unavailable = depth === 0 && !ready && page.source.kind === "unavailable";
       const ancestry = new Set(parents).add(sessionKey(page.session));
       if (page.reset) {
         for (const child of inline) {
@@ -649,6 +651,9 @@ export async function mountConversation(host, viewHost, mb, path) {
       drawFamily(page, ancestry);
       watch();
       drawStatus();
+      if (unavailable) {
+        onUnavailable();
+      }
     }
 
     live?.addEventListener("click", () => {

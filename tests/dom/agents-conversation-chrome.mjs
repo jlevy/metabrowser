@@ -25,6 +25,19 @@ async function open(path) {
     '[data-active-view="true"] .agents-session-mode:not([hidden]) [data-agents-mode=conversation]';
   try {
     await wait(mode);
+    await chrome.waitFor(
+      `document.querySelector(${selector(mode)})?.getAttribute("aria-selected") === "true"`,
+    );
+    assert.equal(
+      await chrome.evaluate(
+        `performance.getEntriesByType("resource").some(entry => entry.name.includes("/api/plugin/agents/records?"))`,
+      ),
+      false,
+      "a readable session opens on Conversation before fetching Events",
+    );
+    await chrome.evaluate(
+      `document.querySelector(${selector(mode)}).previousElementSibling.click()`,
+    );
     const untouched = await chrome.evaluate(`(() => {
       const tab = document.querySelector(${selector(mode)});
       const events = tab.previousElementSibling;
