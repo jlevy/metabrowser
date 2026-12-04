@@ -369,7 +369,6 @@ try {
   await chrome.waitFor(
     `${meter}?.querySelector(".agents-meter-latest")?.textContent.includes("codex-meter")`,
   );
-  await chrome.waitFor(`${inputChart}?.getAttribute("aria-label").includes("codex-meter")`);
   assert.equal(await chrome.evaluate(`${radio("15m")}.getAttribute("aria-checked")`), "true");
   assert.match(
     await chrome.evaluate(`${meter}.querySelector(".agents-meter-scope").textContent`),

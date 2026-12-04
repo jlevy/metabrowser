@@ -134,8 +134,11 @@ export function mountHistory(host, mb) {
     const incomplete = coverage.history_state === "error";
     const detail = [];
     if (indexing) {
+      const total = coverage.history_files_total ?? 0;
       detail.push(
-        `Indexing history… ${count(coverage.history_files_done ?? 0)} / ${count(coverage.history_files_total ?? 0)} files.`,
+        total
+          ? `Indexing history… ${count(coverage.history_files_done ?? 0)} / ${count(total)} files.`
+          : "Finding history sources…",
       );
     } else if (incomplete) {
       detail.push("History indexing stopped before completion.");
