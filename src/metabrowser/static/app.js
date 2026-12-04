@@ -7397,7 +7397,7 @@ function maybeOpenLiveStream(path, data) {
   // file's writer is still alive per the activity poll. Anything else
   // is wasted overhead — and the server would close immediately on a
   // dead writer anyway.
-  if (data?.type !== "jsonl") {
+  if (data?.type !== "jsonl" || data.projection_limited) {
     return;
   }
   if (currentLiveStream) {
