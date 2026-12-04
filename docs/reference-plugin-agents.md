@@ -62,6 +62,22 @@ Claude Code and Codex reads like a page of one.
 A session file that is in no home, such as an exported transcript, opens on the same
 Session tab with the Log it always had.
 
+### Token Speedometer
+
+The Agents page counts completed requests when their responses are recorded.
+The live token chart plots input above zero and output below it, using one token scale.
+Models share their colors between the live chart, the transfer diagram, and model
+history. The completed-requests total uses a single color.
+The laptop and server diagram compares the two directions for the latest recorded
+completion. Circle areas are proportional to the counts within that response, with a
+minimum size for small positive values.
+The diagram’s tooltip gives the exact token counts.
+Input includes any reported reused input in the total.
+The detailed counts for reused input, stored input, and reasoning are shown when the log
+reports them. Model history uses [model colors](design-system.md#model-colors) to
+distinguish the series in the charts and legend.
+Use the history range chooser for older activity.
+
 Each of these is a route, so an agent reads the same data without a browser:
 
 ```shell
@@ -70,6 +86,7 @@ metab ~ --api '/api/plugin/agents/sessions?agent=claude&sort=size&limit=10' --fo
 metab ~ --api '/api/plugin/agents/session?path=.claude/projects/PROJECT/ID.jsonl' --format json
 metab ~ --api '/api/plugin/agents/records?path=.claude/projects/PROJECT/ID.jsonl&kind=error' --format json
 metab ~ --api '/api/plugin/agents/live' --format json
+metab ~ --api '/api/plugin/agents/usage?range=15m' --format json
 ```
 
 Add `sync=1` to wait until every session is summarized, which the page does not.

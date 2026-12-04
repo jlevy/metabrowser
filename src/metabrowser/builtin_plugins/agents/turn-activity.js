@@ -1,7 +1,7 @@
 // Turn occupancy uses observed start/finish intervals, independently of metered responses.
 
 import { createPoller, LIVE_POLL_MS } from "./poller.js";
-import { refusal } from "./support.js";
+import { paintIndexStatus, refusal } from "./support.js";
 import { intervalLabel, timeInterval } from "./usage-history.js";
 import { expandedCeiling } from "./usage-model.js";
 
@@ -49,7 +49,12 @@ export function mountTurnActivity(host, mb, folder, clock) {
     }
     signature = key;
     painted = true;
-    detail.textContent = `Peak ${mb.formatInteger(peak)} · Recorded turns in flight${answer.coverage.partial ? " · Partial coverage" : ""}`;
+    paintIndexStatus(
+      detail,
+      mb,
+      `Peak ${mb.formatInteger(peak)} · Recorded turns in flight${answer.coverage.partial ? " · Partial coverage" : ""}`,
+      false,
+    );
     scale.textContent = `${intervalLabel(answer.bucket_seconds)} per bar · 0–${mb.formatInteger(ceiling)} sessions`;
     mb.tooltip.hide(plot);
     plot.replaceChildren(
@@ -91,6 +96,9 @@ export function mountTurnActivity(host, mb, folder, clock) {
     if (!enabled || !query || disposed) {
       return;
     }
+    if (!painted) {
+      paintIndexStatus(detail, mb, "Reading recorded turn activity…", true);
+    }
     try {
       const result = /** @type {ActivityAnswer} */ (
         /** @type {unknown} */ (
@@ -101,15 +109,17 @@ export function mountTurnActivity(host, mb, folder, clock) {
         return;
       }
       if (result.coverage.state === "indexing") {
-        if (!painted) {
-          detail.textContent = "Reading recorded turn activity…";
-        }
         poll.start();
         return;
       }
       poll.stop();
       if (result.coverage.state === "unavailable") {
-        detail.textContent = result.coverage.notes[0] ?? "Turn activity is unavailable.";
+        paintIndexStatus(
+          detail,
+          mb,
+          result.coverage.notes[0] ?? "Turn activity is unavailable.",
+          false,
+        );
         return;
       }
       paint(result);
@@ -118,7 +128,7 @@ export function mountTurnActivity(host, mb, folder, clock) {
         return;
       }
       if (!painted) {
-        detail.textContent = refusal(error).message;
+        paintIndexStatus(detail, mb, refusal(error).message, false);
       }
       poll.start();
     }
