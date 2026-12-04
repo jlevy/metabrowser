@@ -5,8 +5,12 @@ title: Keep meter hover geometry fixed and label stable adaptive scales
 kind: task
 status: in_progress
 priority: 2
-version: 2
+version: 3
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1073
+    at: 2026-12-04T10:23:25.045Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -14,7 +18,7 @@ parent_id: is-01m905kb03zgwrd2yav19gvf07
 hold: null
 hold_until: null
 created_at: 2026-12-04T09:41:34.082Z
-updated_at: 2026-12-04T09:47:15.255Z
+updated_at: 2026-12-04T10:23:25.045Z
 started_at: 2026-12-04T09:47:15.253Z
 ---
 Chart bars darken in their own hue. Widening remains an opt-in for Files Overview. Start live plots at reasonable ceilings, raise as needed without shrinking, and show bucket length and axis range.
