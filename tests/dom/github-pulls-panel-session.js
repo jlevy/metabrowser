@@ -638,15 +638,31 @@ async function revealRecoveryStory(panel) {
     etag: `"reveal-${answer.body.list}-${revision}"`,
     body: { ...answer.body, generation: `reveal:${revision}` },
   });
-  const located = (revision) => ({
-    ...revised(recorded.more_window, revision),
+  const located = (
+    revision,
+    answer = recorded.more_window,
+    position = recorded.current.body.rows.length,
+  ) => ({
+    ...revised(answer, revision),
     body: {
-      ...revised(recorded.more_window, revision).body,
-      rows: recorded.more_window.body.rows.filter((row) => row.number === 8),
-      position: recorded.current.body.rows.length,
+      ...revised(answer, revision).body,
+      rows: answer.body.rows.slice(0, 1),
+      position,
     },
   });
-  for (const mode of ["stable", "changing", "polling", "newSeek", "focusMoved", "noSeek"]) {
+  for (const mode of [
+    "stable",
+    "changing",
+    "polling",
+    "newSeek",
+    "focusMoved",
+    "noSeek",
+    "probe304",
+    "probe200",
+    "probe202",
+    "staging",
+    "awaitedWindow",
+  ]) {
     const page = createPage();
     let focus = "list";
     let filter = "open";
@@ -668,19 +684,107 @@ async function revealRecoveryStory(panel) {
     page.deps.focusPlace = () => (focus === "list" || focus === "body" ? focus : "elsewhere");
     const seeking = mode !== "noSeek";
     const controller = panel.createPullsController(page.deps, {
-      filter: seeking ? "open" : "all",
-      current: seeking ? 106 : null,
+      filter: seeking && mode !== "awaitedWindow" ? "open" : "all",
+      current: mode === "awaitedWindow" ? 8 : seeking ? 106 : null,
     });
     void controller.start({ shown: true });
+    if (mode === "awaitedWindow") {
+      await page.answer(revised(recorded.current, 1));
+      // The row's location read is still held, so the top poll itself awaits this window.
+      await page.answer(revised(recorded.more_window, 2), 1);
+      assert(page.timerDelays().length === 0, "the outer poll waits behind the replay");
+      await page.answer(revised(recorded.current, 2), 1);
+      await page.answer(revised(recorded.more_window, 2), 1);
+      await page.answer(located(2));
+      assert(page.holds(8) && page.waitingCount() === 0, "the awaited window recovers once");
+      const reads = page.requests();
+      story[mode] = {
+        topReads: reads.filter(
+          (request) => request.startsWith("GET ") && !/[?&](at|after)=/.test(request),
+        ).length,
+        windowReads: reads.filter((request) => request.includes("&after=")).length,
+        refreshAsks: reads.filter((request) =>
+          request.startsWith("POST /api/plugin/github/pulls-refresh"),
+        ).length,
+        timers: page.timerDelays(),
+      };
+      controller.dispose();
+      continue;
+    }
+    if (mode === "staging") {
+      // This recorded catalog contains only closed rows; its completed backfill is All.
+      const pages = Array.from({ length: 5 }, (_, at) => {
+        const answer = recorded[`large_${at}`];
+        return { ...answer, body: { ...answer.body, list: "all", complete: true } };
+      });
+      const target = pages[2].body.rows[0].number;
+      await page.answer(revised(recorded.open_current, 0));
+      controller.setCurrent(target);
+      await page.answer(located(1, pages[2], 200));
+      await page.answer(revised(pages[0], 1));
+      await page.answer(revised(pages[1], 1));
+      controller.onFocus();
+      await settle();
+      // Two held pages make the changed top stage its second page before committing.
+      await page.answer(revised(pages[0], 2), 1);
+      await page.fireProbe();
+      const post = recorded.probe_unchanged;
+      assert(page.waitingCount() === 3, "a probe overlaps the continuation and staged prefix");
+      await page.answer(
+        { ...post, body: { ...post.body, pulls: { ...revised(pages[0], 3).body, rows: [] } } },
+        2,
+      );
+      await page.answer(revised(pages[2], 3));
+      assert(!page.holds(target), "the changed continuation is still rejected while staging");
+      await page.answer(revised(pages[1], 2));
+      assert(page.waitingCount() === 1, "superseded staging hands off the pending mismatch");
+      const requests = page.requests();
+      assert(
+        requests.at(-1) === "GET /api/plugin/github/pulls?state=all&limit=100",
+        "superseded staging replays the top without a conditional tag",
+      );
+      await page.answer(revised(pages[0], 3));
+      for (const answer of pages.slice(1)) {
+        await page.answer(revised(answer, 3));
+      }
+      assert(page.waitingCount() === 0, "a staged handoff does not duplicate continuation reads");
+      assert(page.holds(target) && focus === `row ${target}`, "staged recovery restores focus");
+      const reads = [...requests, ...page.requests()].filter((request) =>
+        request.startsWith("GET "),
+      );
+      story[mode] = {
+        topReads: reads.filter((request) => !/[?&](at|after)=/.test(request)).length,
+        windowReads: reads.filter((request) => request.includes("&after=")).length,
+        current: target,
+        focus,
+        timers: page.timerDelays(),
+      };
+      controller.dispose();
+      continue;
+    }
     if (seeking) {
       await page.answer(revised(recorded.open_current, 1));
       controller.setCurrent(8);
       await page.answer(located(1));
     }
-    await page.answer(revised(recorded.current, 1));
+    const probe = mode.startsWith("probe");
+    const top = revised(recorded.current, 1);
+    if (probe) {
+      top.body.probe_every_s = recorded.probe_unchanged.body.pulls.probe_every_s;
+    }
+    await page.answer(top);
     if (mode === "polling") {
       // The top read is already in flight when the older cached window mismatches.
       await page.fire(30_000);
+    } else if (probe) {
+      controller.onFocus();
+      await settle();
+      await page.fireProbe();
+      const post = recorded[mode === "probe202" ? "probe_changed" : "probe_unchanged"];
+      await page.answer(
+        { ...post, body: { ...post.body, pulls: { ...post.body.pulls, generation: "reveal:2" } } },
+        2,
+      );
     }
     await page.answer(revised(recorded.more_window, 2));
     assert(!page.holds(8), "a mismatched page must not mix generations");
@@ -692,6 +796,14 @@ async function revealRecoveryStory(panel) {
         await page.answer(revised(recorded.current, 1));
         await page.answer(revised(recorded.more_window, 2));
         assert(page.waitingCount() === 1, "an overlapping poll does not spend the retry");
+      } else if (probe) {
+        // A probe's receipt superseded this top read before it could chase the sought row.
+        if (mode === "probe200") {
+          await page.answer(top);
+        } else {
+          await page.notModified();
+        }
+        assert(page.waitingCount() === 1, "a superseded top read hands off the mismatch");
       }
       await page.answer(revised(recorded.current, 2));
       if (mode === "focusMoved") {

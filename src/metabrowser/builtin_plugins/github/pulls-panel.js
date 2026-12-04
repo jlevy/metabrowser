@@ -915,6 +915,8 @@ export function createPullsController(deps, options = {}) {
   let revealPending = sought !== null;
   // One immediate top read per navigation recovers a reveal whose cached window changed.
   let revealRetried = false;
+  /** A mismatch awaiting an available top read. @type {{epoch: number, filter: string, number: number} | null} */
+  let revealMismatch = null;
   /** Whether focus was in the list when it moved for *sought*, so its row takes focus. */
   let refocus = false;
   /**
@@ -2168,10 +2170,36 @@ export function createPullsController(deps, options = {}) {
     placing = number !== null;
     revealPending = number !== null;
     revealRetried = false;
+    revealMismatch = null;
     soughtFound = null;
     soughtRead?.abort();
     soughtRead = null;
     refocus = false;
+  }
+
+  /** Replay a mismatched reveal once, after any top and window reads release ownership. */
+  function retryReveal() {
+    const mismatch = revealMismatch;
+    if (
+      mismatch === null ||
+      revealRetried ||
+      polling ||
+      windowRead !== null ||
+      !live() ||
+      !online() ||
+      !revealPending ||
+      mismatch.epoch !== requestEpoch ||
+      mismatch.filter !== filter ||
+      mismatch.number !== sought ||
+      mismatch.number !== current ||
+      rowFor(mismatch.number) !== undefined
+    ) {
+      return null;
+    }
+    revealMismatch = null;
+    revealRetried = true;
+    held().etag = null;
+    return poll();
   }
 
   /**
@@ -2554,6 +2582,7 @@ export function createPullsController(deps, options = {}) {
             epoch === requestEpoch &&
             !controller.signal.aborted
           ) {
+            revealMismatch = null;
             holdEnvelope(list, response.body, request);
             list.lastTop = response.body;
             arrivals = arrivalsFromTop(response.body, previous);
@@ -2570,6 +2599,7 @@ export function createPullsController(deps, options = {}) {
           }
         }
       } else if (response.status === 304) {
+        revealMismatch = null;
         list.error = null;
         if (list.lastTop !== null) {
           // The conditional response confirms the exact GET, even after a POST header.
@@ -2592,9 +2622,12 @@ export function createPullsController(deps, options = {}) {
       if (inflight === controller) {
         inflight = null;
         polling = false;
+        if (request < shownRequest) {
+          await retryReveal();
+        }
       }
     }
-    if (disposed || name !== filter || epoch !== requestEpoch) {
+    if (disposed || request < shownRequest || name !== filter || epoch !== requestEpoch) {
       return;
     }
     settleAnchor();
@@ -2627,7 +2660,7 @@ export function createPullsController(deps, options = {}) {
     if (list.nextAfter !== null && list.rows.length < list.displayLimit) {
       await loadWindow();
     }
-    if (disposed || name !== filter || epoch !== requestEpoch) {
+    if (disposed || request < shownRequest || name !== filter || epoch !== requestEpoch) {
       return;
     }
     scheduleNext();
@@ -3490,15 +3523,11 @@ export function createPullsController(deps, options = {}) {
             sought === current &&
             current !== null &&
             !revealRetried &&
-            !polling &&
             live() &&
             online()
           ) {
-            // Release this window before the top read chases the row again. An active top
-            // poll already drives the next window, so only an actual retry spends the seek.
-            revealRetried = true;
-            windowRead = null;
-            await poll();
+            // An active top read may chase this row, or hand off if a newer receipt wins.
+            revealMismatch = { epoch, filter: name, number: current };
           }
           return;
         }
@@ -3539,6 +3568,10 @@ export function createPullsController(deps, options = {}) {
     } finally {
       if (windowRead === controller) {
         windowRead = null;
+        const replay = retryReveal();
+        if (replay !== null) {
+          await replay;
+        }
         recheckTail();
       }
     }
@@ -3800,6 +3833,7 @@ export function createPullsController(deps, options = {}) {
 
   function cancelReads() {
     arrivalBaseline = null;
+    revealMismatch = null;
     // The next poll asks again for a navigation's pull request still to be placed.
     soughtRead?.abort();
     soughtRead = null;

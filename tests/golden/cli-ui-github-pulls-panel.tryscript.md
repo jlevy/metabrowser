@@ -987,6 +987,55 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "timers": [
         30000
       ]
+    },
+    "probe304": {
+      "topReads": 4,
+      "windowReads": 2,
+      "row8": true,
+      "focus": "row 8",
+      "timers": [
+        1000,
+        30000
+      ]
+    },
+    "probe200": {
+      "topReads": 4,
+      "windowReads": 2,
+      "row8": true,
+      "focus": "row 8",
+      "timers": [
+        1000,
+        30000
+      ]
+    },
+    "probe202": {
+      "topReads": 4,
+      "windowReads": 2,
+      "row8": true,
+      "focus": "row 8",
+      "timers": [
+        1000,
+        30000
+      ]
+    },
+    "staging": {
+      "topReads": 4,
+      "windowReads": 7,
+      "current": 5800,
+      "focus": "row 5800",
+      "timers": [
+        1000,
+        30000
+      ]
+    },
+    "awaitedWindow": {
+      "topReads": 2,
+      "windowReads": 2,
+      "refreshAsks": 0,
+      "timers": [
+        30000,
+        1000
+      ]
     }
   },
   "probes": [
