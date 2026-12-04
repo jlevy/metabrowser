@@ -6,10 +6,51 @@ async function run() {
   const { createUsageState, DEFAULT_HISTORY_RANGE } = await import(
     "../../src/metabrowser/builtin_plugins/agents/usage-state.js"
   );
-  const { clockBins, expandedCeiling, groupKey, meterCeilings, packetFlowScales, packetParts } =
-    await import("../../src/metabrowser/builtin_plugins/agents/usage-model.js");
-  const { createModelTones, modelTone } = await import(
+  const {
+    clockBins,
+    DEFAULT_LIVE_BUCKET,
+    expandedCeiling,
+    groupKey,
+    meterCeilings,
+    meterStartCeilings,
+    packetFlowScales,
+    packetParts,
+    perMinute,
+  } = await import("../../src/metabrowser/builtin_plugins/agents/usage-model.js");
+  const { createModelTones, modelTone, usageModelLabel } = await import(
     "../../src/metabrowser/builtin_plugins/agents/usage-colors.js"
+  );
+  const namedModels = [
+    { agent: "codex", model: "codex-auto-review" },
+    { agent: "codex", model: "gpt-6.2-astra" },
+    { agent: "claude", model: "anthropic/CLAUDE-4.6-SONNET" },
+  ];
+  const identities = namedModels.map(groupKey);
+  assert.deepEqual(
+    namedModels.map((group) => usageModelLabel(group, namedModels)),
+    namedModels.map((group) => group.model),
+    "unambiguous model IDs stand alone, verbatim",
+  );
+  const shared = { agent: "claude", model: namedModels[1].model };
+  const ambiguous = [...namedModels, shared];
+  assert.equal(usageModelLabel(namedModels[1], ambiguous), "gpt-6.2-astra (Codex)");
+  assert.equal(usageModelLabel(shared, ambiguous), "gpt-6.2-astra (Claude Code)");
+  assert.equal(usageModelLabel(namedModels[0], ambiguous), "codex-auto-review");
+  assert.equal(
+    usageModelLabel(namedModels[1], [...namedModels, namedModels[1]]),
+    namedModels[1].model,
+  );
+  assert.equal(
+    usageModelLabel(namedModels[1], [...namedModels, { agent: "claude", model: "GPT-6.2-ASTRA" }]),
+    namedModels[1].model,
+    "only identical display names need provider disambiguation",
+  );
+  assert.equal(usageModelLabel({ agent: "codex", model: null }), "Codex");
+  assert.equal(usageModelLabel({ agent: "claude", model: "" }), "Claude Code");
+  assert.deepEqual(
+    namedModels.map(groupKey),
+    identities,
+    "labels preserve canonical series identity",
   );
   const gpt = modelTone({ agent: "codex", model: "gpt-5" });
   const mini = modelTone({ agent: "codex", model: "gpt-5-mini" });
@@ -26,6 +67,23 @@ async function run() {
   assert.ok(modelTone({ agent: "codex", model: "gpt-99-luna" }).strength < future.strength);
   assert.ok(modelTone({ agent: "codex", model: "gpt-99-astra" }).strength > future.strength);
   assert.equal(modelTone({ agent: "codex", model: "gpt-99-new-tier" }).strength, future.strength);
+  for (const [agent, prefix, lineage, count] of [
+    ["codex", "gpt-6", "sol", 6],
+    ["claude", "claude-4", "sonnet", 5],
+  ]) {
+    const related = [2, 4, 6, 8, 20, 22]
+      .slice(0, count)
+      .map((release) => ({ agent, model: `${prefix}.${release}-${lineage}` }));
+    const palette = createModelTones();
+    const first = palette.assign(related);
+    assert.equal(
+      new Set([...first.values()].map((tone) => tone.family)).size,
+      related.length,
+      "the first related releases use distinct hues before subdividing their shades",
+    );
+    assert.deepEqual(palette.assign(related.slice(1)), new Map([...first].slice(1)));
+    assert.deepEqual(palette.assign([...related].reverse()), first);
+  }
   const groups = [
     "gpt-5-sol",
     "gpt-5.1-sol",
@@ -110,6 +168,7 @@ async function run() {
       history: async (usage) => painted.push(`history ${usage.range} at ${usage.now}`),
       following: (on) => states.push(on ? "following" : "paused"),
       chosen: (range) => states.push(range),
+      bucketChosen: (bucket) => states.push(`bar interval ${bucket}`),
       error: () => assert.fail("unexpected route failure"),
       historyStatus: (message, preserveCharts = false) => {
         if (message !== "Reading model history…") {
@@ -127,7 +186,9 @@ async function run() {
       coverage: range === "live" ? {} : { history_state: historyState },
     });
   };
+  const latestRequest = () => requests.length - 1;
   const first = state.start();
+  assert.equal(requests[0].params.bucket, DEFAULT_LIVE_BUCKET);
   answer(0, 101);
   await new Promise(setImmediate);
   assert.equal(requests[1].params.range, DEFAULT_HISTORY_RANGE);
@@ -150,45 +211,86 @@ async function run() {
   await new Promise(setImmediate);
   state.choose("live");
   state.choose("live");
+  assert.deepEqual(requests.at(-1).params, { folder: "both", range: "live" });
+  answer(latestRequest(), 107);
   await new Promise(setImmediate);
   state.toggle();
+  state.chooseBucket("30s");
+  const replacedInterval = requests.at(-1);
+  state.chooseBucket("10s");
+  assert.ok(replacedInterval.signal.aborted, "replacing a live interval cancels its read");
+  assert.deepEqual(requests.at(-1).params, {
+    folder: "both",
+    range: "live",
+    bucket: "10s",
+    now: 107,
+  });
+  const selected = latestRequest();
+  state.chooseBucket("10s");
+  state.chooseBucket("2s");
+  assert.equal(
+    latestRequest(),
+    selected,
+    "an unchanged or unsupported choice leaves the read alone",
+  );
+  answer(selected - 1, 999);
+  answer(selected, 107);
+  await new Promise(setImmediate);
+  assert.equal(timers.size, 0, "changing a paused interval does not restart polling");
+  assert.equal(painted.at(-1), "meter 107");
+  state.chooseBucket("1m");
+  const heldRead = latestRequest();
+  state.toggle();
+  assert.ok(requests[heldRead].signal.aborted, "resuming cancels the held interval read");
+  assert.deepEqual(requests.at(-1).params, { folder: "both", range: "live", bucket: "1m" });
+  answer(latestRequest(), 110);
+  await new Promise(setImmediate);
+  answer(heldRead, 107);
+  await new Promise(setImmediate);
+  assert.equal(painted.at(-1), "meter 110", "an older held reply cannot repaint the live meter");
+  state.toggle();
   state.choose("6h");
-  answer(6, 107, "indexing");
+  answer(latestRequest(), 110, "indexing");
   await new Promise(setImmediate);
   visible = false;
+  const beforeHidden = requests.length;
   await tick();
-  assert.equal(requests.length, 7, "hidden history makes no request");
+  assert.equal(requests.length, beforeHidden, "hidden history makes no request");
   visible = true;
   for (const listener of listeners) {
     listener();
   }
-  assert.equal(requests[7].params.now, 107, "indexing continues at the held clock");
-  requests[7].reject(new Error("network down"));
+  assert.equal(requests.at(-1).params.now, 110, "indexing continues at the held clock");
+  requests.at(-1).reject(new Error("network down"));
   await new Promise(setImmediate);
   assert.equal(historyFailures.at(-1).preserveCharts, true);
   await tick();
-  answer(8, 107, "ready");
+  answer(latestRequest(), 110, "ready");
   await new Promise(setImmediate);
   assert.equal(timers.size, 0, "completed history leaves no timer while the meter is held");
 
   state.choose("24h");
-  answer(9, 107, "indexing");
+  answer(latestRequest(), 110, "indexing");
   await new Promise(setImmediate);
   await tick();
+  const replacedHistory = latestRequest();
   state.choose("15m");
-  assert.ok(requests[10].signal.aborted, "replacing a range cancels its progress read");
-  answer(10, 999, "indexing");
-  answer(11, 107, "error");
+  assert.ok(
+    requests[replacedHistory].signal.aborted,
+    "replacing a range cancels its progress read",
+  );
+  answer(replacedHistory, 999, "indexing");
+  answer(latestRequest(), 110, "error");
   await new Promise(setImmediate);
   assert.equal(timers.size, 0, "a terminal index error ends the heartbeat");
   state.choose("30d");
-  answer(12, 107, "indexing");
+  answer(latestRequest(), 110, "indexing");
   await new Promise(setImmediate);
   await tick();
   const paintedBeforeDispose = [...painted];
   state.dispose();
-  assert.ok(requests[13].signal.aborted, "disposing cancels the index progress request");
-  answer(13, 111);
+  assert.ok(requests.at(-1).signal.aborted, "disposing cancels the index progress request");
+  answer(latestRequest(), 111);
   await new Promise(setImmediate);
   assert.deepEqual(painted, paintedBeforeDispose);
   assert.ok(!painted.some((line) => line.includes("999")));
@@ -217,16 +319,30 @@ async function run() {
     ],
   };
   const bins = clockBins(sample);
+  assert.equal(perMinute(3, sample), 3);
+  assert.equal(perMinute(3, { start: 1, now: 121 }), 1.5);
+  assert.equal(perMinute(7, { start: 1, now: 241 }), 1.75);
+  assert.deepEqual(
+    meterStartCeilings(10),
+    Object.fromEntries(
+      Object.entries(meterStartCeilings(5)).map(([key, value]) => [key, value * 2]),
+    ),
+  );
   const ceilings = [10];
   for (const peak of [7, 23, 2, 101, 0]) {
     ceilings.push(expandedCeiling(ceilings.at(-1), peak));
   }
   assert.deepEqual(ceilings, [10, 10, 40, 40, 160, 160]);
-  const expanded = meterCeilings({ responses: 10, tokens: 100 }, [
+  const expanded = meterCeilings({ responses: 10, input: 100, output: 100 }, [
     { responses: 2, input: 30, output: 201 },
   ]);
-  assert.deepEqual(expanded, { responses: 10, tokens: 400 });
-  assert.deepEqual(meterCeilings(expanded, [{ responses: 1, input: 1, output: 1 }]), expanded);
+  assert.deepEqual(expanded, { responses: 10, input: 100, output: 400 });
+  const expandedBoth = meterCeilings(expanded, [{ responses: 2, input: 301, output: 1 }]);
+  assert.deepEqual(expandedBoth, { responses: 10, input: 400, output: 400 });
+  assert.deepEqual(
+    meterCeilings(expandedBoth, [{ responses: 1, input: 1, output: 1 }]),
+    expandedBoth,
+  );
   assert.equal(bins.length, 13);
   assert.deepEqual(packetFlowScales(null), { input: 0, output: 0 });
   assert.deepEqual(packetFlowScales({ input: 400, output: 100 }), { input: 1, output: 0.5 });

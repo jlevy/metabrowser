@@ -51,15 +51,20 @@ Recent sessions uses the same catalog snapshot and excludes Active sessions by p
 session ID, and home.
 Both sections show Human-started and Automated columns, which stack in a narrow pane.
 Automation includes subagents, reviews, and scheduled work.
-A separate group holds rows whose origin is unavailable or still being read.
+The right column also holds a labeled subsection for rows whose origin is unavailable or
+still being read. The display leaves their catalog origin unconfirmed.
 Codex’s historical rows without a source keep their catalog classification of human.
-An unfamiliar, nonempty source appears in the unknown group.
+An unfamiliar, nonempty source appears in that subsection.
+Overview sections start open and use the Files Overview disclosure treatment.
 The [session state badges](../../design-system.md#session-state-badges) in the Sessions
 table and transcript give the recorded status.
 
 Recognized session links choose Session at the source file’s address.
 Session opens Conversation when its underlying log or history index is readable and
 loads normalized Events when requested or when the conversation source is unavailable.
+A local recognized log whose full-file projection reaches its budget still offers
+Session and Tail. The Session view mounts from the file’s metadata and reads bounded
+Conversation and Events pages from its own routes.
 A Conversation record’s source action opens its retained object in the shared structured
 Tree.
 

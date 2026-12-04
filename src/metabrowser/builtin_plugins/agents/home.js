@@ -70,6 +70,43 @@ import { mountMeter } from "./usage-meter.js";
  * @property {number | null} updated_at
  */
 
+let sectionSequence = 0;
+
+/**
+ * The Files Overview disclosure vocabulary, applied to already mounted content.
+ * Collapsing changes visibility only: pollers, chart instances and control state survive.
+ * This helper ships with the on-demand Agents home, not the eager SDK.
+ * @param {HTMLElement} section
+ * @param {HTMLElement} heading
+ * @param {HTMLElement} body
+ */
+export function bindSectionDisclosure(section, heading, body) {
+  const sequence = ++sectionSequence;
+  const toggle = heading.ownerDocument.createElement("button");
+  toggle.type = "button";
+  toggle.className = "agents-section-toggle section-disclosure-trigger disclosure-toggle";
+  toggle.textContent = heading.textContent;
+  toggle.id = `agents-section-toggle-${sequence}`;
+  body.id = `agents-section-body-${sequence}`;
+  toggle.setAttribute("aria-controls", body.id);
+  section.setAttribute("aria-labelledby", toggle.id);
+  let expanded = true;
+  const apply = () => {
+    toggle.setAttribute("aria-expanded", String(expanded));
+    section.classList.toggle("agents-section-collapsed", !expanded);
+    body.classList.toggle("agents-section-body-collapsed", !expanded);
+    body.inert = !expanded;
+  };
+  const click = () => {
+    expanded = !expanded;
+    apply();
+  };
+  heading.replaceChildren(toggle);
+  toggle.addEventListener("click", click);
+  apply();
+  return () => toggle.removeEventListener("click", click);
+}
+
 /** @param {MetabrowserPublicSdk} mb */
 export function createHomeView(mb) {
   return Object.freeze({
@@ -120,6 +157,8 @@ export function mountHome(container, ctx, mb) {
 
   /** One section's slot, created on first paint so a repaint replaces its content only. */
   const slots = new Map();
+  /** @type {Array<() => void>} */
+  const disclosures = [];
   /** @type {ReturnType<typeof mountMeter> | undefined} */
   let meter;
   /** @param {string} name @param {string} className */
@@ -132,6 +171,54 @@ export function mountHome(container, ctx, mb) {
       slots.set(name, element);
     }
     return element;
+  }
+
+  /** A stable heading and body: data refreshes replace only the body's contents.
+   * @param {string} name @param {string} className @param {string} label
+   * @param {string} [controls]
+   */
+  function sectionBody(name, className, label, controls = "") {
+    const section = slot(name, className);
+    if (!section.firstChild) {
+      section.innerHTML =
+        `<div class="agents-heading-row agents-disclosure-head"><h3 class="section-heading agents-heading">${mb.escapeHtml(label)}</h3>${controls}</div>` +
+        '<div class="agents-section-body"></div>';
+      const heading = /** @type {HTMLElement} */ (section.querySelector(".agents-heading"));
+      const body = /** @type {HTMLElement} */ (section.querySelector(".agents-section-body"));
+      disclosures.push(bindSectionDisclosure(section, heading, body));
+    }
+    return /** @type {HTMLElement} */ (section.querySelector(".agents-section-body"));
+  }
+
+  /** Meter renderers keep their mounted elements while the home supplies disclosures. */
+  function discloseMeter() {
+    const root = slots.get("meter");
+    if (!root || root.hidden) {
+      return;
+    }
+    /** @type {Array<[string, string[]]>} */
+    const meterSections = [
+      ["agents-meter-head", ["agents-meter-latest", "agents-meter-lanes", "agents-meter-coverage"]],
+      ["agents-meter-history-head", ["agents-meter-history", "agents-turn-activity"]],
+    ];
+    for (const [headerClass, contentClasses] of meterSections) {
+      const header = /** @type {HTMLElement} */ (root.querySelector(`.${headerClass}`));
+      const section = document.createElement("section");
+      section.className = "agents-disclosure-section";
+      const body = document.createElement("div");
+      body.className = "agents-section-body";
+      header.before(section);
+      header.classList.add("agents-heading-row", "agents-disclosure-head");
+      section.append(header, body);
+      for (const className of contentClasses) {
+        const element = root.querySelector(`.${className}`);
+        if (element) {
+          body.append(element);
+        }
+      }
+      const heading = /** @type {HTMLElement} */ (header.querySelector(".agents-heading"));
+      disclosures.push(bindSectionDisclosure(section, heading, body));
+    }
   }
 
   function paintCatalog() {
@@ -201,17 +288,15 @@ export function mountHome(container, ctx, mb) {
           `data-tip-text="${esc(bar.day)}: ${esc(mb.formatInteger(bar.sessions))} sessions"></li>`,
       )
       .join("");
-    slot("activity", "agents-activity").innerHTML =
-      '<h3 class="section-heading agents-heading">Sessions per day</h3>' +
+    sectionBody("activity", "agents-activity", "Sessions per day").innerHTML =
       `<ol class="agents-bars" aria-label="Sessions started per day, oldest first">${bars}</ol>` +
       (activity.total === 0
         ? '<p class="agents-muted agents-activity-description">No sessions started in this window.</p>'
         : `<p class="agents-muted agents-activity-description">${esc(activity.bars[0].day)} to ${esc(activity.bars[activity.bars.length - 1].day)} · Peak ${esc(mb.formatInteger(activity.peak))}</p>`);
 
     const sizes = sizeBars(answer.size_histogram.buckets, mb.formatSize);
-    slot("sizes", "agents-sizes").innerHTML =
-      '<h3 class="section-heading agents-heading">Session sizes</h3>' +
-      (sizes.bars.length === 0
+    sectionBody("sizes", "agents-sizes", "Session sizes").innerHTML =
+      sizes.bars.length === 0
         ? '<p class="agents-empty">No sessions yet.</p>'
         : '<ol class="agents-histogram" aria-label="Sessions by size on disk">' +
           sizes.bars
@@ -223,7 +308,7 @@ export function mountHome(container, ctx, mb) {
                 `<span class="agents-histogram-count">${esc(mb.formatInteger(bar.count))}</span></li>`,
             )
             .join("") +
-          "</ol>");
+          "</ol>";
     paintRecent();
     reveal();
   }
@@ -263,14 +348,13 @@ export function mountHome(container, ctx, mb) {
   }
 
   function paintRecent() {
-    const element = slot("recent", "agents-recent");
-    if (!element.firstChild) {
-      element.innerHTML =
-        '<div class="agents-heading-row"><h3 class="section-heading agents-heading">Recent sessions</h3>' +
-        '<button type="button" class="btn" data-agents-all-sessions>All sessions</button></div>' +
-        '<div class="agents-recent-rows"></div>';
-    }
-    const list = /** @type {HTMLElement} */ (element.querySelector(".agents-recent-rows"));
+    const list = sectionBody(
+      "recent",
+      "agents-recent",
+      "Recent sessions",
+      '<button type="button" class="btn" data-agents-all-sessions>All sessions</button>',
+    );
+    list.classList.add("agents-recent-rows");
     const now = liveNow;
     const rows =
       liveTotal === null
@@ -295,14 +379,13 @@ export function mountHome(container, ctx, mb) {
   }
 
   function paintLive() {
-    const element = slot("live", "agents-live");
-    if (!element.firstChild) {
-      element.innerHTML =
-        '<h3 class="section-heading agents-heading">Active sessions</h3>' +
+    const body = sectionBody("live", "agents-live", "Active sessions");
+    if (!body.firstChild) {
+      body.innerHTML =
         '<p class="agents-muted agents-live-note">Claude Code processes and recent Codex activity.</p>' +
         '<div class="agents-live-rows"></div>';
     }
-    const list = /** @type {HTMLElement} */ (element.querySelector(".agents-live-rows"));
+    const list = /** @type {HTMLElement} */ (body.querySelector(".agents-live-rows"));
     const rows = sessionGroupsHtml(
       mb,
       live.map((row) => ({
@@ -466,6 +549,7 @@ export function mountHome(container, ctx, mb) {
       isVisible: visible,
       subscribeVisibility: subscribe,
     });
+    discloseMeter();
     paintLive();
     try {
       const answer = await loadCatalog(controller.signal);
@@ -505,6 +589,9 @@ export function mountHome(container, ctx, mb) {
       progressPoll.dispose();
       livePoll.dispose();
       meter?.dispose();
+      for (const dispose of disclosures) {
+        dispose();
+      }
       container.removeEventListener("click", onClick);
       slots.clear();
       container.replaceChildren();

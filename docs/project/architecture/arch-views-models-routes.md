@@ -292,12 +292,16 @@ current on a worker thread, `store.py` caches each summary, and `routes.py` serv
 | `sessions` | `folder`; filters `agent`, `origin`, `status`, `project`, `model`, `since`, `until`; `sort`, `order`, `limit`, `offset` | Matching rows, `total`, `next_offset`, and facets over the whole folder |
 | `session` | `agent` and `id`, or `path`, the session’s source file | One row, its parent, its children, and its drift |
 | `records` | the session as above; `kind`, `tool`, `locator`, `limit`, `cursor` | One page of the session’s normalized events, with `next_cursor`, which is null at the end and where the scan bound stopped (`truncated`) |
-| `usage` | `folder`, `range`, optional `now` | Trailing interval, clock-aligned buckets, latest metered response, agent and model subtotals, optional token breakdowns with reporting counts, and sampling coverage |
+| `usage` | `folder`, `range`, optional live `bucket` and `now` | Trailing interval, clock-aligned buckets, latest metered response, agent and model subtotals, optional token breakdowns with reporting counts, and sampling coverage |
 | `turn-activity` | `folder`, `range`, optional `now` and `sync` | Peak distinct Codex sessions with a recorded turn underway, agent-seconds per bucket, and coverage of the turn stores |
 | `live` | `folder` | Active sessions from process and native activity signals, and a bounded recent roster from the same catalog snapshot. Each row names its overview group. Recent excludes Active identities in the same agent home. |
 
 The live Usage hook samples the most recently active plain transcripts and rollouts in
-each home. Historical ranges index complete source generations on a background worker.
+each home. Without `bucket`, the live response covers the trailing minute for Model
+history’s shortest range.
+Explicit widths in `LIVE_BUCKETS` use `LIVE_INTERVALS` to set the trailing window while
+holding the same source and per-file limits.
+Historical ranges index complete source generations on a background worker.
 It selects sessions whose catalog activity overlaps the start of the requested window,
 then places each response by its recorded completion time.
 Gzip is supported on every interpreter and Zstandard uses Python’s native decoder when

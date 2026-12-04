@@ -116,6 +116,17 @@ $ jq '{totals, groups:[.groups[] | {agent,model,responses}], bucket_seconds}' hi
 ? 0
 ```
 
+## Test: the wider live window keeps the same bounded sources and clock-aligned bins
+
+```console
+$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/usage?range=live&bucket=10s&sync=1&now=1800000000' --format json > wide-live.json
+```
+
+```console
+$ jq -n -c --slurpfile before live.json --slurpfile after wide-live.json '$after[0] | {duration:(.now-.start), bucket_seconds, responses:.totals.responses, models:[.buckets[].segments[].model], same_sources:(.coverage.sources==$before[0].coverage.sources)}'
+{"duration":240,"bucket_seconds":10,"responses":3,"models":["old-model","claude-synthetic","codex-synthetic"],"same_sources":true}
+```
+
 ## Test: six hours includes a completion beyond the live tail
 
 ```console

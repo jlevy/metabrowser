@@ -39,7 +39,11 @@ $ jq '{total, statuses: [.sessions[].status], terminal: [.sessions[] | .ended_at
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&status=interrupted' | sed '1,2d' | jq '{total, statuses: [.sessions[].status], cache_only: (.progress.read == 0), complete: .progress.complete}'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&status=interrupted' --format json > interrupted-cached.json
+```
+
+```console
+$ jq '{total, statuses: [.sessions[].status], cache_only: (.progress.read == 0), complete: .progress.complete}' interrupted-cached.json
 {
   "total": 1,
   "statuses": [
@@ -52,7 +56,11 @@ $ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&status=unknown' | sed '1,2d' | jq '{total, statuses: [.sessions[].status], orphan_turns: ([.sessions[] | select(.turns == 1)] | length)}'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&status=unknown' --format json > unknown-status.json
+```
+
+```console
+$ jq '{total, statuses: [.sessions[].status], orphan_turns: ([.sessions[] | select(.turns == 1)] | length)}' unknown-status.json
 {
   "total": 5,
   "statuses": [
@@ -70,7 +78,11 @@ $ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions
 ## Test: Unrecognized Sources Remain Filterable
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&origin=unknown' | sed '1,2d' | jq '{total, origins: [.sessions[].origin]}'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&origin=unknown' --format json > unknown-origin.json
+```
+
+```console
+$ jq '{total, origins: [.sessions[].origin]}' unknown-origin.json
 {
   "total": 1,
   "origins": [

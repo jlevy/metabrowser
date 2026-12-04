@@ -1,7 +1,7 @@
 // The model history uses the shell's Chart.js renderer and tooltip. A chart's invisible
 // anchor spans its plot height so either placement chosen by the shell clears the bars.
-import { agentLabel, paintIndexStatus } from "./support.js";
-import { paintUsageTone } from "./usage-colors.js";
+import { paintIndexStatus } from "./support.js";
+import { paintUsageTone, usageModelLabel } from "./usage-colors.js";
 import { clockBins, discovering, expandedCeiling, groupKey, LANES } from "./usage-model.js";
 
 /** @typedef {import('./usage-model.js').Usage} Usage */
@@ -16,11 +16,6 @@ const second = new Intl.DateTimeFormat(undefined, {
 });
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric" });
 const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-
-/** @param {Group} group */
-function label(group) {
-  return `${agentLabel(group.agent)} · ${group.model ?? "Unknown model"}`;
-}
 
 /** @param {number} seconds */
 export function intervalLabel(seconds) {
@@ -163,6 +158,8 @@ export function mountHistory(host, mb, modelTones) {
     }
     clearPlots();
     const groups = usage.groups;
+    /** @param {Group} group */
+    const label = (group) => usageModelLabel(group, groups);
     const tones = modelTones.assign(groups);
     /** @type {Map<string, HTMLElement>} */
     const marks = new Map();
@@ -222,7 +219,7 @@ export function mountHistory(host, mb, modelTones) {
       box.append(canvas, anchor);
       const labels = timeline
         ? bins.map((b) => formatter.format(b.start * 1000))
-        : ordered.map((group) => group.model ?? "Unknown model");
+        : ordered.map(label);
       const datasets = timeline
         ? groups.map((group) => ({
             label: label(group),

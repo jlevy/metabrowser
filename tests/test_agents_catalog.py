@@ -7,6 +7,7 @@ command line does; one that exercises the background worker calls the catalog di
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import os
@@ -23,7 +24,7 @@ import pytest
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from metabrowser import server
+from metabrowser import jsonl_view, server
 from metabrowser.builtin_plugins.agents import catalog, claude, codex, routes, store
 from metabrowser.builtin_plugins.agents.model import (
     DriftCollector,
@@ -662,6 +663,47 @@ def test_records_bad_parameters(served: syn.SyntheticHomes) -> None:
 
 
 # -- live ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("catalogued", [True, False])
+def test_large_agent_logs_keep_session_and_tail_without_a_projection(
+    served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch, catalogued: bool
+) -> None:
+    if catalogued:
+        target = next((served.codex.path / "sessions").rglob(f"*-{syn.T8}.jsonl"))
+    else:
+        target = served.root / "export.jsonl"
+        target.write_text('{"type":"session_meta","payload":{}}\n')
+    # Cross the production branch with a small file. Its bounded adapter sniff and
+    # native session/conversation routes do not depend on the full-preview ceiling.
+    monkeypatch.setattr(jsonl_view, "_JSONL_PARSE_MAX_BYTES", 1)
+    path = target.relative_to(served.root).as_posix()
+    request = Request(
+        {"type": "http", "query_string": urlencode({"path": path}).encode(), "headers": []}
+    )
+    response = asyncio.run(server.api_file(request))
+    body = json.loads(bytes(response.body))
+    assert body["kind"] == "agent-log"
+    assert body["projection_limited"] is True and body["events"] == []
+    assert [(view["id"], view.get("default", False)) for view in body["views"]] == [
+        ("session", True),
+        ("tail", False),
+    ]
+    if catalogued:
+        assert ok(routes.session_handler, path=path)["session"]
+        assert ok(routes.conversation_handler, path=path)["source"]
+
+
+def test_large_unknown_jsonl_still_offers_only_tail(
+    served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (served.root / "unknown.jsonl").write_text('{"event":"ordinary log"}\n')
+    monkeypatch.setattr(jsonl_view, "_JSONL_PARSE_MAX_BYTES", 1)
+    request = Request({"type": "http", "query_string": b"path=unknown.jsonl", "headers": []})
+    response = asyncio.run(server.api_file(request))
+    body = json.loads(bytes(response.body))
+    assert body["kind"] == "unknown-jsonl" and body["projection_limited"] is True
+    assert [view["id"] for view in body["views"]] == ["tail"]
 
 
 def test_live_lists_what_a_probe_or_a_recent_update_vouches_for(served: syn.SyntheticHomes) -> None:
