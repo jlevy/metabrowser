@@ -5,7 +5,7 @@ title: Qualify Metabrowser CLI 0.17.0 against 0.16.0
 kind: task
 status: in_progress
 priority: 2
-version: 27
+version: 28
 refs:
   - kind: other
     url: https://pypi.org/project/metabrowser/0.16.0/
@@ -95,10 +95,11 @@ child_order_hints:
   - is-01m8zsactbkjvg3e7ggpsnd8b3
   - is-01m901qceq9fr3stwf9tnzwqy5
   - is-01m906m4reqxnkkzg17r956gcz
+  - is-01m906zvq9gy8cdtya9745jvwj
 hold: blocked
 hold_until: null
 created_at: 2026-12-03T21:29:02.330Z
-updated_at: 2026-12-04T09:37:03.235Z
+updated_at: 2026-12-04T09:43:27.208Z
 started_at: 2026-12-03T22:15:03.848Z
 ---
 After the intended changes land, run and record the required candidate vs published CLI 0.16.0 performance comparison and regenerate the report. Assemble the release changelog and confirm the exact candidate passes make verify and CI before obtaining release commit and notes approval. The first macOS alpha follows qualification against the latest published CLI.
