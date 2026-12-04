@@ -1191,7 +1191,7 @@ def test_git_commit_summary_is_one_component() -> None:
         'class="git-commit-change-line"',
         'class="git-commit-change-stats"',
         'class="git-commit-refs"',
-        'class="git-commit-body page-card chrome-prose"',
+        'class="git-commit-body page-card chrome-prose page-reading-region"',
     ):
         assert panel.count(component_part) == 1, f"summary part drifted: {component_part}"
     change_stats = _rule(styles, ".git-commit-change-stats")
@@ -1318,7 +1318,7 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
     ):
         assert written in panel, written
     page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
-    assert 'class: "github-pull-header page-header page-reading-column"' in page
+    assert 'class: "github-pull-header page-header"' in page
     for row in (
         "github-pull-meta",
         "github-pull-branches",
@@ -1911,31 +1911,16 @@ def test_every_prose_surface_reads_the_measure() -> None:
     assert fallback == ["var(--doc-measure)"]
     overview = (REPO_ROOT / BUILTIN_PLUGINS / "folder/overview.css").read_text(encoding="utf-8")
     assert "var(--doc-measure)" in overview
-    # Commit and PR pages start at the pane gutter and share the README's measure.
+    # The reading constraint belongs to prose within a work-width commit or review.
     rules = _rules_of(STATIC / "styles.css")
-    columns = [
-        declarations for selector, declarations in rules if selector == ".page-reading-column"
-    ]
-    assert len(columns) == 1
-    column = columns[0]
-    assert "var(--doc-measure)" in column["max-width"]
-    assert column["margin-inline-end"] == "auto"
-    placeholder_columns = [
-        declarations
-        for selector, declarations in rules
-        if selector == ".pull-request-placeholder" and "max-width" in declarations
-    ]
-    assert placeholder_columns == [column]
+    region = dict(rules)[".page-reading-region"]
+    assert "var(--doc-measure)" in region["max-inline-size"]
+    assert region["box-sizing"] == "content-box"
+    assert "max-width" not in dict(rules)[".pull-request-placeholder"]
     assert dict(rules)[".page-heading"]["font-size"] == "var(--page-title-font-size)"
     github_css = REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"
     page = dict(_rules_of(github_css))[".github-pull"]
-    assert "--doc-measure" not in page
-    assert (
-        page["--page-reading-gutter"]
-        == dict(_rules_of(STATIC / "styles.css"))[".pull-request-placeholder"][
-            "--page-reading-gutter"
-        ]
-    )
+    assert "var(--doc-measure)" in page["--github-pull-reading-width"]
     for selector, declarations in _rules_of(github_css):
         width = declarations.get("max-width", "")
         assert re.search(r"\d(?:px|rem|em|ch)", width) is None, (

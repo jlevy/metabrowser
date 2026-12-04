@@ -19,7 +19,7 @@ const { withOperationalRequests } = require("./operational-requests-fixture.js")
 // a read asked for while one is on its way, over a fetch that ends once the stack is no
 // longer linear, and over an answer read as a fetch ended before its record. Then the
 // body's state machine (`bodyPlan` and its events), the column it is set in
-// (`bodyInColumn`), and the notices above it (`statusNotices`) over a reader who opens a
+// and the notices above it (`statusNotices`) over a reader who opens a
 // file while the stack moves, over a reader who has not yet done anything on the page and
 // then does, and over a reader on whose page a member's record catches up and another member
 // then gains commits. What is left to
@@ -502,9 +502,6 @@ function bodySession(page, pending, current, notLinear, left) {
       ...(action.file ? { file: action.file } : {}),
       ...(action.notices ? { messages: action.notices } : {}),
       drawn: body.drawn === current.comparison ? "current" : body.drawn ? "other" : null,
-      // The body's column, a pull request's (`bodyInColumn`): the reading column but for a
-      // drawn Docs or Changes.
-      column: page.bodyInColumn(body, tab) ? "reading" : "full pane",
       notices: page
         .statusNotices(envelope, body, null, failed, true)
         .map((notice) => `${notice.text}${notice.action ? ` [${notice.action}]` : ""}`),
@@ -726,7 +723,6 @@ function guidedSession(page, pending, current, notLinear, left) {
       tab,
       do: planned.action.do === "mount" ? `mount ${planned.action.tab}` : planned.action.do,
       drawn: body.drawn === current.comparison ? "current" : body.drawn ? "other" : null,
-      column: page.bodyInColumn(body, tab) ? "reading" : "full pane",
     });
   };
   step("before any answer", null);

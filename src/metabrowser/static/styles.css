@@ -767,6 +767,7 @@
      2026-11-19 in headless Chrome on a public pull request: an h2 17px inside the box's edge.
      16px is `--content-padding-y`, the text's block padding, too. */
   --boxed-prose-padding-inline: 16px;
+  --page-card-border-width: 1px;
   --preview-message-max-width: 42rem;
   --embedded-document-padding-top: 8px;
   /* The navigation column has one left inset, and everything in it
@@ -5840,18 +5841,6 @@ a.tab-btn {
   --kpress-code-radius: var(--radius-document);
 }
 
-/* A preview's reading column starts at the pane gutter. The cap includes the
-   card's text inset and any outer gutter the caller keeps inside the column. */
-.page-reading-column,
-.pull-request-placeholder {
-  width: 100%;
-  max-width: calc(
-    var(--doc-measure) +
-    2 *
-    (var(--pane-header-padding-x) + var(--page-reading-gutter, 0px))
-  );
-  margin-inline-end: auto;
-}
 .page-heading {
   font-size: var(--page-title-font-size);
   font-weight: var(--weight-bold);
@@ -6267,7 +6256,7 @@ a.tab-btn {
    no host CSS override is needed. */
 /* Shared content frame; consumers own their padding and prose or code type. */
 .page-card {
-  border: 1px solid var(--border);
+  border: var(--page-card-border-width) solid var(--border);
   border-radius: var(--radius-chrome);
   background: var(--bg);
   color: var(--text);
@@ -7497,9 +7486,10 @@ pre.metabrowser-source-lines.source-excerpt > code {
   animation: tally-pending-pulse 1.6s ease-in-out infinite;
 }
 
-/* A cold pull-request route uses the same reading column before plugin styles load. */
+/* A cold review route uses its work area's gutter before plugin styles load. */
 .pull-request-placeholder {
-  --page-reading-gutter: var(--content-padding-x);
+  --reading-inset: 0px;
+  min-inline-size: 0;
   padding: var(--content-padding-y) var(--content-padding-x);
 }
 .pull-request-placeholder > .recent-loading {
@@ -8780,6 +8770,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 /* ── Commit detail view ─────────────────────────────────────── */
 
 .git-commit-view {
+  --reading-inset: 0px;
   /* The box the header's corner is placed in (below). Its top pad is a view header's, the
      corner's inset, so the subject's first line is the corner's line. */
   position: relative;

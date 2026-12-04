@@ -507,7 +507,7 @@ function summary(revision, body) {
     return root;
   }
   const box = new HTMLElement("div", document);
-  box.className = "git-commit-body page-card chrome-prose";
+  box.className = "git-commit-body page-card chrome-prose page-reading-region";
   const plain = new HTMLElement("div", document);
   plain.className = "git-commit-body-plain";
   plain.textContent = body;
@@ -515,7 +515,7 @@ function summary(revision, body) {
   root.append(box);
   assert(
     html.includes(
-      '<div class="git-commit-body page-card chrome-prose"><div class="git-commit-body-plain">',
+      '<div class="git-commit-body page-card chrome-prose page-reading-region"><div class="git-commit-body-plain">',
     ),
     "renderCommitSummary writes the body's box and the message as written in it",
   );
@@ -596,7 +596,9 @@ async function step(label, revision, body, before = null) {
   assert(
     JSON.stringify(transcript["stylesheets that fail leave the body as written"].box) ===
       JSON.stringify({
-        "div.git-commit-body.page-card.chrome-prose": [{ "div.git-commit-body-plain": "styled" }],
+        "div.git-commit-body.page-card.chrome-prose.page-reading-region": [
+          { "div.git-commit-body-plain": "styled" },
+        ],
       }),
     "a body whose stylesheets did not load shows as written",
   );

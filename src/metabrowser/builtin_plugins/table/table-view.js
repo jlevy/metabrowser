@@ -2714,7 +2714,7 @@ export function mountTable(container, ctx, host = {}) {
       }
       dd.append(value);
       if (field.description) {
-        dd.append(el("p", { class: "table-record-note" }, field.description));
+        dd.append(el("p", { class: "table-record-note page-reading-region" }, field.description));
       }
       if (view.cut !== null && view.kind === "text") {
         dd.append(

@@ -932,14 +932,13 @@ Changes to those existing views remain in the width plan until implemented and m
 | Window and navigation | The shell divides the window between navigation and `.preview-frame`. Resizing or hiding navigation changes the main pane’s available width. | [Panels and Tabs](#panels-and-tabs), [Hiding the Navigation Pane](#hiding-the-navigation-pane) |
 | Main pane | `.preview-pane` owns the ordinary page scroll, a stable scrollbar gutter, and the named `kpress-doc` size container. | [Responsive Layout and Scrolling](#responsive-layout-and-scrolling) |
 | Outer page edge | `.content-body`, headers, and tabs consume `--content-padding-x`. The block counterpart is `--content-padding-y`. | [Main View Gutter](#main-view-gutter), [View Headers](#view-headers) |
-| Reading column | `--doc-measure` is the app’s resolved text length. KPress, `.page-reading-column`, and the fallback Markdown styles consume it in their own boxes. | [Reading Width](#reading-width) |
+| Reading column | `--doc-measure` is the app’s resolved text length. KPress, `.page-reading-region`, and the fallback Markdown styles consume it in their own boxes. | [Reading Width](#reading-width) |
 | Content inside a region | KPress owns its card inset and ToC. Boxed PR and commit prose uses the shared prose inset. Tables, source, figures, and viewers own their local sizing and overflow. | [Rendered Markdown Layout](#rendered-markdown-layout), [Boxed Prose](#boxed-prose), [Responsive Layout and Scrolling](#responsive-layout-and-scrolling) |
 
 The pane gutter and a card’s internal padding have different purposes.
 Measure the text content box after subtracting actual padding and borders when checking
-the reading width. The current `.page-reading-column` cap includes
-`--pane-header-padding-x` and an optional `--page-reading-gutter`, while PR and commit
-cards pad with `--boxed-prose-padding-inline`.
+the reading width. Boxed commit and PR prose uses `--boxed-prose-padding-inline`, with
+the card border outside that inset.
 
 ### Alignment Within the Pane
 
@@ -968,9 +967,9 @@ Width and alignment can differ within one page:
 | Current surface | Width and alignment | Source and detailed contract |
 | --- | --- | --- |
 | Markdown Document and folder Overview | A measured reading column and, where present, a rail. The shell places the group as described above. | [Rendered Markdown Layout](#rendered-markdown-layout), [Overview panel stack](project/architecture/arch-interface-files.md#folder-overview-is-a-panel-stack) |
-| Commit, pull request, and stack | Reading columns start at the gutter. A commit’s diff and PR/stack Changes and Docs use the full body width. PR Conversation, Checks, and Guided Review and stack Guided Review currently keep the reading-column cap. Their headers do not opt into document centering. | [Git commit summary](project/architecture/arch-interface-git-history.md#git-commit-summary), [PR layout](project/architecture/arch-plugin-github-interface.md#layout), [stack page](project/architecture/arch-plugin-github-interface.md#the-stack-page) |
-| Source, raw text, structured values, table grids, logs, and dashboards | Use their host’s available work area and start edge. Catalog, record, and SQLite detail wrappers have their own caps, inventoried in the width plan. | [Data Tables](#data-tables), [Source](#source-and-syntax-colors), [table styles](../src/metabrowser/builtin_plugins/table/styles.css), [SQLite styles](../src/metabrowser/builtin_plugins/sqlite/styles.css) |
-| Rendered diff content | File frames and change bands fill the work area. Rendered Markdown and structured content currently share symmetric `--diff-rendered-inset` around an inner column. | [Diff styles](../src/metabrowser/builtin_plugins/diff/styles.css), [Rendered Diff Spacing](#rendered-diff-spacing) |
+| Commit, pull request, and stack | The header, tabs, Checks, and comparison frames use the work area. Commit messages and Conversation cards use a reading measure from the shared start edge. Guided Review gives its notes a reading measure and the excerpts the available width. | [Git commit summary](project/architecture/arch-interface-git-history.md#git-commit-summary), [PR layout](project/architecture/arch-plugin-github-interface.md#layout), [stack page](project/architecture/arch-plugin-github-interface.md#the-stack-page) |
+| Source, raw text, structured values, tables, logs, and dashboards | Use their host’s available work area and start edge. Catalog and database tables size their columns from their contents. Record fields stack inside narrow record panes. | [Data Tables](#data-tables), [Source](#source-and-syntax-colors), [table styles](../src/metabrowser/builtin_plugins/table/styles.css), [SQLite styles](../src/metabrowser/builtin_plugins/sqlite/styles.css) |
+| Rendered diff content | File frames and change bands fill the work area. Structured changes use the available space inside the change gutter. Markdown caps the inner prose column at the reading measure. | [Diff styles](../src/metabrowser/builtin_plugins/diff/styles.css), [Rendered Diff Spacing](#rendered-diff-spacing) |
 | Figures and viewers | Images fit within their host and keep their aspect ratio. Standalone Treemap uses its visual cap, `--tm-max-width`. HTML and PDF viewers fill a padding-free viewport below their action bar. | [Image styles](../src/metabrowser/builtin_plugins/image/styles.css), [Treemap styles](../src/metabrowser/builtin_plugins/folder/styles.css), [HTML styles](../src/metabrowser/builtin_plugins/html/styles.css), [PDF styles](../src/metabrowser/builtin_plugins/pdf/styles.css) |
 
 Full width means the space the host makes available.
