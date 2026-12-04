@@ -94,6 +94,9 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Consistent view widths](specs/active/plan-2026-12-04-view-widths.md): an inventory of
+  registered views and shell surfaces, shared rules for reading measure and wide work
+  areas, and a migration and browser measurement plan.
 - [The demo video as a release artifact](specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md):
   a draft for leading the README with the scripted demo video of the macOS app’s window,
   a 60 fps animated WebP with a GIF fallback and a reduced-motion still, the MP4 linked
