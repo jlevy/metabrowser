@@ -5,7 +5,7 @@ title: Release Metabrowser CLI 0.17.0
 kind: epic
 status: in_progress
 priority: 1
-version: 14
+version: 15
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1057
@@ -40,6 +40,12 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1079
     at: 2026-12-04T18:29:13.633Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1082
+    at: 2026-12-04T18:57:26.297Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1083
+    at: 2026-12-04T18:57:26.299Z
 delegate: codex@spud10
 labels:
   - release
@@ -52,7 +58,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-03T22:19:04.842Z
-updated_at: 2026-12-04T18:29:13.635Z
+updated_at: 2026-12-04T18:57:26.299Z
 started_at: 2026-12-04T10:58:35.934Z
 extensions:
   linear:
