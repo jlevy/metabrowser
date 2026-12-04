@@ -210,6 +210,7 @@ def _read_page(fd: int, scope: str, cursor: _Cursor | None) -> FollowPage:
         verified.st_size <= size
         or os.pread(fd, len(read_block), read_start) != read_block
         or _anchor(fd, offset) != key
+        or (not recent and cursor is not None and _anchor(fd, cursor.offset) != cursor.anchor)
     ):
         raise FollowChangedError
     next_cursor = _Cursor(scope, incarnation, size, sample.st_mtime_ns, offset, key, skipping_start)

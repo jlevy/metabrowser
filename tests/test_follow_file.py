@@ -137,3 +137,22 @@ def test_dense_continuations_stop_reading_when_the_page_is_full(
     assert len(page.lines) == follow_file.PAGE_LINES
     assert page.more
     assert bytes_read < follow_file.PAGE_BYTES // 10
+
+
+def test_growth_rechecks_the_boundary_of_an_existing_continuation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    file = memory_file(monkeypatch, b"old\n")
+    initial = file.read()
+    file.put(b"old\nsame\n")
+
+    def rewrite_before_read(fd: int, count: int, offset: int) -> bytes:
+        if offset == 4 and count == 5:
+            file.put(b"new\nsame\nlate\n")
+        return file.pread(fd, count, offset)
+
+    monkeypatch.setattr(
+        follow_file, "os", SimpleNamespace(fstat=file.stat, pread=rewrite_before_read)
+    )
+    with pytest.raises(follow_file.FollowChangedError):
+        file.read(initial.resume)
