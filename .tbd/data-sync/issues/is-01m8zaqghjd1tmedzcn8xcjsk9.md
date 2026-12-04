@@ -3,9 +3,9 @@ type: is
 id: is-01m8zaqghjd1tmedzcn8xcjsk9
 title: Clear the DOMPurify advisory before Metabrowser 0.17.0
 kind: bug
-status: in_progress
+status: closed
 priority: 1
-version: 13
+version: 16
 refs:
   - kind: other
     url: https://github.com/advisories/GHSA-hrxw-jjj6-2g2j
@@ -34,6 +34,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47257415963
     at: 2026-12-04T03:16:14.565Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/commit/966b2f4ee4bb3a49e19ce1c7d3e135160b540321
+    at: 2026-12-04T03:52:02.666Z
 delegate: codex@spud10
 labels:
   - release
@@ -51,9 +54,14 @@ parent_id: is-01m8yztqrq5p96cqbd8e4pjz1v
 deferred_until: 2026-12-06T14:32:05.000Z
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-04T01:29:33.489Z
-updated_at: 2026-12-04T03:16:14.911Z
+updated_at: 2026-12-04T03:52:02.667Z
 started_at: 2026-12-04T01:30:52.784Z
+closed_at: 2026-12-04T03:52:02.315Z
+close_reason: "Audited exact version and merged #1067 with passing normal CI and full verification"
+resolution: null
+duplicate_of: null
 ---
 Live locked npm audit rejects DOMPurify 3.4.18 for GHSA-hrxw-jjj6-2g2j. The 0.17.0 candidate and both Files branches use the identical npm lock. Earliest fixed release 3.5.0 was published 2026-11-22T14:32:04.961Z and clears the required 14-day cool-off 2026-12-06T14:32:04.961Z. Prepare and independently review a minimal audited vendor-bundle upgrade, retain provenance and sanitization contracts, keep the global age rule and audit gate, then qualify the replacement release source and notes. No tag for the old candidate.
 
@@ -66,3 +74,5 @@ Shipped ESM SHA-256 5e8c53cd086a012531fc754ee6a7ad7a02e8a06fc4dadd805b912e128c3f
 Remediation PR https://github.com/jlevy/metabrowser/pull/1067, head 75a63287b2024828818de0389764cafcf135e746, Git tree c3a35b3fa249680dd7daf384b70863a9c145a9ea. The generated graph has two changed byte payloads: official DOMPurify and the import filename. The old graph is excluded. Exact-head Astra integration https://github.com/jlevy/metabrowser/pull/1067#pullrequestreview-6182554559 and upstream/security https://github.com/jlevy/metabrowser/pull/1067#pullrequestreview-6182555560 reviews found no unresolved findings. Guide validated through real Metabrowser, three steps and six anchors. Local locked npm audit reported zero vulnerabilities. The unchanged age policy accepted the lock in npm ci dry-run. The vendor check, 42 focused tests, and real Chrome Mermaid smoke passed. Normal hooks passed.
 
 Hosted PR CI 47257236195, full make verify 47257415963. The combined validation tree bb187a5d0fe50cfb6980d75890aad96c4333d7c2, commit af2091667fa169ca7526c20cf70e81647bc97eef, also has independent parallel full make verify 47257640270. Its exact checked tree can qualify #1066 after the sanitizer merge once the normal PR CI has actually tested the new main and all gates are green.
+
+Landed in main at 966b2f4ee4bb3a49e19ce1c7d3e135160b540321 via #1067. Exact-host CI 47257236195, full-gate 47257415963 (artifact 15806442589, ZIP SHA-256 e8bc65f7ee080879f1c1a6378714a84a02a97801c82cd5c93cd1bec61125152b), and combined full-gate 47257640270 (artifact 15807540926, ZIP SHA-256 261d09bece1009fcff0b3fe926d078f418ba65861b09e393db8495bb3b453c52) passed. Both gate archives checked out and verified the expected byte-identical Git trees. The approved age exception is limited to lock resolution for exactly this release. The audit and global policy are unchanged.
