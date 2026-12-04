@@ -108,10 +108,7 @@ async function inspectInitialLayout() {
   // so the assertion measures the layout, independent of navigation and font loading.
   const requested = await chrome.evaluate(`(async () => {
     const view = document.querySelector("${committedPane}");
-    const asset = performance.getEntriesByType("resource").find(
-      entry => new URL(entry.name).pathname.endsWith("/agents/home.js"),
-    );
-    const { mountHome } = await import(asset.name);
+    const { mountHome } = await import("/plugin-static/agents/home.js");
     const sdk = window.metabrowser;
     const probe = document.createElement("div");
     probe.className = view.className;
