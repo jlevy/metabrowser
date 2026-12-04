@@ -620,6 +620,7 @@ async function run() {
     provider_calls: recorded.provider_calls,
     failures,
     hostile,
+    revealRecovery: await revealRecoveryStory(panel),
     probes: await probeStory(panel),
     reader: await readerStory(),
     operationalStatus: operationalStory(),
@@ -627,6 +628,108 @@ async function run() {
     paint: await paintStory(panel),
     numbers: await numberStory(panel),
   };
+}
+
+/** A revision changes between the top and the page holding a navigation's row. */
+async function revealRecoveryStory(panel) {
+  const story = {};
+  const revised = (answer, revision) => ({
+    ...answer,
+    etag: `"reveal-${answer.body.list}-${revision}"`,
+    body: { ...answer.body, generation: `reveal:${revision}` },
+  });
+  const located = (revision) => ({
+    ...revised(recorded.more_window, revision),
+    body: {
+      ...revised(recorded.more_window, revision).body,
+      rows: recorded.more_window.body.rows.filter((row) => row.number === 8),
+      position: recorded.current.body.rows.length,
+    },
+  });
+  for (const mode of ["stable", "changing", "polling", "newSeek", "focusMoved", "noSeek"]) {
+    const page = createPage();
+    let focus = "list";
+    let filter = "open";
+    const render = page.deps.render;
+    page.deps.render = (model) => {
+      if (model.filter !== filter) {
+        filter = model.filter;
+        focus = "body";
+      }
+      render(model);
+    };
+    const markAnchor = page.deps.markAnchor;
+    page.deps.markAnchor = (previous, next, focused) => {
+      markAnchor(previous, next, focused);
+      if (focused) {
+        focus = `row ${next}`;
+      }
+    };
+    page.deps.focusPlace = () => (focus === "list" || focus === "body" ? focus : "elsewhere");
+    const seeking = mode !== "noSeek";
+    const controller = panel.createPullsController(page.deps, {
+      filter: seeking ? "open" : "all",
+      current: seeking ? 106 : null,
+    });
+    void controller.start({ shown: true });
+    if (seeking) {
+      await page.answer(revised(recorded.open_current, 1));
+      controller.setCurrent(8);
+      await page.answer(located(1));
+    }
+    await page.answer(revised(recorded.current, 1));
+    if (mode === "polling") {
+      // The top read is already in flight when the older cached window mismatches.
+      await page.fire(30_000);
+    }
+    await page.answer(revised(recorded.more_window, 2));
+    assert(!page.holds(8), "a mismatched page must not mix generations");
+    if (!seeking) {
+      assert(page.waitingCount() === 0, "ordinary cache filling adds no immediate retry");
+    } else {
+      assert(page.waitingCount() === 1, "a pending reveal has an immediate top read");
+      if (mode === "polling") {
+        await page.answer(revised(recorded.current, 1));
+        await page.answer(revised(recorded.more_window, 2));
+        assert(page.waitingCount() === 1, "an overlapping poll does not spend the retry");
+      }
+      await page.answer(revised(recorded.current, 2));
+      if (mode === "focusMoved") {
+        focus = "elsewhere";
+      }
+      const changing = mode === "changing" || mode === "newSeek";
+      await page.answer(revised(recorded.more_window, changing ? 3 : 2));
+      assert(page.waitingCount() === 0, "repeated mismatches cannot loop immediate reads");
+      assert(page.holds(8) !== changing, "a coherent retry alone restores the current row");
+      if (mode === "newSeek") {
+        controller.setCurrent(106);
+        controller.setCurrent(8);
+        await page.answer(located(3));
+        await page.answer(revised(recorded.more_window, 3)); // Its held prefix is older.
+        assert(page.waitingCount() === 1, "a new seek gets its own recovery attempt");
+        await page.answer(revised(recorded.current, 3));
+        await page.answer(revised(recorded.more_window, 3));
+        assert(page.holds(8), "a new seek recovers without waiting for a timer");
+      } else if (!changing) {
+        assert(
+          focus === (mode === "focusMoved" ? "elsewhere" : "row 8"),
+          "the reveal restores only focus the reader has not moved",
+        );
+      }
+    }
+    const reads = page.requests().filter((request) => request.startsWith("GET "));
+    const tops = reads.filter((request) => !/[?&](at|after)=/.test(request));
+    assert(!tops.at(-1).includes("if-none-match"), "retry clears the tag");
+    story[mode] = {
+      topReads: tops.length,
+      windowReads: reads.filter((request) => request.includes("&after=")).length,
+      row8: page.holds(8),
+      focus,
+      timers: page.timerDelays(),
+    };
+    controller.dispose();
+  }
+  return story;
 }
 
 /**

@@ -913,6 +913,8 @@ export function createPullsController(deps, options = {}) {
    * it reveals it, though the list has moved for it and its first read there failed.
    */
   let revealPending = sought !== null;
+  // One immediate top read per navigation recovers a reveal whose cached window changed.
+  let revealRetried = false;
   /** Whether focus was in the list when it moved for *sought*, so its row takes focus. */
   let refocus = false;
   /**
@@ -2165,6 +2167,7 @@ export function createPullsController(deps, options = {}) {
     sought = number;
     placing = number !== null;
     revealPending = number !== null;
+    revealRetried = false;
     soughtFound = null;
     soughtRead?.abort();
     soughtRead = null;
@@ -3482,6 +3485,21 @@ export function createPullsController(deps, options = {}) {
       if (response.status === 200 && isEnvelope(response.body)) {
         if (contentOf(response.body) !== content) {
           list.etag = null;
+          if (
+            revealPending &&
+            sought === current &&
+            current !== null &&
+            !revealRetried &&
+            !polling &&
+            live() &&
+            online()
+          ) {
+            // Release this window before the top read chases the row again. An active top
+            // poll already drives the next window, so only an actual retry spends the seek.
+            revealRetried = true;
+            windowRead = null;
+            await poll();
+          }
           return;
         }
         const fresh = response.body.rows
