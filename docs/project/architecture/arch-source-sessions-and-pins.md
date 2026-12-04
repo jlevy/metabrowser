@@ -379,13 +379,11 @@ Which modes exist, what each shows, and why is [Open Modes](arch-open-modes.md).
   `working_tree` is null for a mirror and otherwise says whether the working tree is
   served, which branch `HEAD` is on and which commit it is at, and the folder’s `name`
   and `location`, as the page names the folder, and a row’s `checked_out` marks that
-  branch. `HEAD` is read from the checkout’s own files as each listing is made
-  (`checked_out_head`), not from the repository identity `repo_info` keeps for a few
-  seconds, and a kept identity those files contradict is dropped, so a listing asked for
-  the moment a page hears `HEAD` moved names the branch just checked out.
-  `kind=working_tree` answers `working_tree` alone and runs no Git: it is what the
-  chooser’s Working tree tab shows and what a page asks each time its watch on
-  `HEAD_WATCH_PATH` says `HEAD` moved
+  branch. `repo_info_for_refs` uses Git’s repository identity for the ref version the
+  listing captures, including `HEAD` as Git resolves it.
+  The chooser’s lightweight Working Tree tab uses `kind=working_tree`, which reads
+  `HEAD` directly without running Git.
+  The page makes that same read when `HEAD_WATCH_PATH` says `HEAD` moved
   ([File Watches](arch-live-delivery.md#file-watches)). The listing groups primary and
   known default branches first and sorts each group by committer date, newest first,
   then by name. Tags use the same date and name ordering.

@@ -74,8 +74,8 @@ from metabrowser.checkout_revisions import (
 from metabrowser.checkout_store import CheckoutStore, OriginStore, checkout_store
 from metabrowser.content_errors import ContentReadError, content_error_wire
 from metabrowser.git.process import GitError, GitLocation
-from metabrowser.git.ref_state import ref_state
-from metabrowser.git.repo import forget_repo_info, repo_info
+from metabrowser.git.ref_state import owned_ref_state, ref_state
+from metabrowser.git.repo import repo_info, repo_info_for_refs
 from metabrowser.git.route_memo import observed_answer
 from metabrowser.home import PrivateStorageError
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
@@ -669,7 +669,7 @@ async def _observe_checkout_refs(
     pulls: RefPulls | None,
 ) -> _RefObservation:
     location = GitLocation.filesystem(source.root)
-    local_version = await ref_state(location)
+    local_version = await owned_ref_state(location)
     session = source.origin
     store_location = store.refs_location() if store is not None and kind != "branch" else None
     origin_version = await ref_state(store_location) if store_location is not None else None
@@ -680,11 +680,7 @@ async def _observe_checkout_refs(
         else None
     )
     marked_ref = record.default_ref if kind == "branch" and record is not None else None
-    context, _info = await repo_info(source.root)
-    tip = await asyncio.to_thread(checked_out_head, source.root)
-    if context is not None and tip is not None and _moved(tip, context.head):
-        forget_repo_info(source.root)
-        context, _info = await repo_info(source.root)
+    context, _info = await repo_info_for_refs(location, local_version)
     head_ref = context.head["ref"] if context is not None else None
     key = _refs_answer_key(
         location,
@@ -702,7 +698,7 @@ async def _observe_checkout_refs(
             key = None
         else:
             key = (*key, marked_ref or "", origin_version or "")
-    tree = _working_tree(source, subject, context.head, tip) if context is not None else None
+    tree = _working_tree(source, subject, context.head, None) if context is not None else None
     return _RefObservation(
         key,
         marked_ref,
@@ -737,13 +733,6 @@ async def _observe_mirror_refs(
         pulls=pulls,
     )
     return _RefObservation(key, marked_ref, None, origin, record, source.mirror.key, (version,))
-
-
-def _moved(tip: CheckedOutHead, head: GitHead) -> bool:
-    """Whether ``HEAD`` as the checkout's files spell it now is not where *head* has it."""
-
-    ref = f"refs/heads/{tip.branch}" if tip.branch is not None else None
-    return ref != head["ref"] or tip.revision != (head["revision"] or "").lower()
 
 
 def _working_tree(

@@ -26,9 +26,9 @@ from metabrowser.cache.acquire import acquire_source
 from metabrowser.cache.paths import store_directory
 from metabrowser.cache.providers import RefPull
 from metabrowser.cache.repository_store import open_revision
+from metabrowser.git.process import GitLocation
 from metabrowser.git.tree_source import GitPath, GitRevisionSubject
 from metabrowser.mirror_refresh import RecordedFreshness, mirror_session, serve_mirror
-from metabrowser.repository_context import CheckedOutHead
 from metabrowser.source import serve_subject_opener
 from metabrowser.source_routes import REFS_MAX_QUERY_CHARS
 from tests.required_tools import needs_git
@@ -323,18 +323,18 @@ def test_checkout_listing_and_memo_keep_head_with_its_rows(
 ) -> None:
     checkout = tmp_path / "work"
     server._set_root_dir(checkout)  # pyright: ignore[reportPrivateUsage]
-    checked_out_head = source_routes.checked_out_head
+    owned_ref_state = source_routes.owned_ref_state
     crossed = False
 
-    def move_after_read(root: Path) -> CheckedOutHead | None:
+    async def move_after_read(location: GitLocation) -> str | None:
         nonlocal crossed
-        old = checked_out_head(root)
+        old = await owned_ref_state(location)
         if not crossed:
             crossed = True
-            _git(checkout, "update-ref", "HEAD", origin.first)
+            await asyncio.to_thread(_git, checkout, "update-ref", "HEAD", origin.first)
         return old
 
-    monkeypatch.setattr(source_routes, "checked_out_head", move_after_read)
+    monkeypatch.setattr(source_routes, "owned_ref_state", move_after_read)
     with TestClient(server.app) as client:
         fresh = client.get("/api/source/refs")
         assert crossed and fresh.status_code == 200
