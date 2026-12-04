@@ -11,8 +11,9 @@ The Mermaid layer preserves complete diagram input and mounts the shared isolate
 renderer in Diff, Excerpt, and Full.
 Its browserless session covers visibility and disposal, and its Chrome harness compares
 the same bytes with standalone rendering.
-These layers still need their full integration handoff gate.
-Side-bound images, complete Full Documents, math, and commit parity remain follow-ups.
+The image layer binds embedded raster assets to their original comparison side.
+Its API tests compare distinct old and new bytes and exercise renamed and deleted
+documents. Complete Full Documents, math, and commit parity remain follow-ups.
 
 **Date:** 2026-12-04
 
@@ -39,8 +40,8 @@ first implementation starts from `5c450ac3585754cbfd111983e6e95999c396bb16`.
 
 | Surface | Current controls and behavior | Missing work |
 | --- | --- | --- |
-| PR Changes and stack Changes | Presentation chooser; Split/Unified in Diff; Rendered/Source for Markdown, YAML, JSON when a rendered route is supplied | Rich Markdown objects in rendered comparisons; complete Document rendering in Full |
-| PR Docs and stack Docs | Same presentation and format choices; Unified fixed; Full preferred, with bounded excerpt fallback; own `github.docs.show` preference | Same rendering gaps; shared `DOCS_DRAWING` already owns defaults |
+| PR Changes and stack Changes | Presentation chooser; Split/Unified in Diff; Rendered/Source for Markdown, YAML, JSON when a rendered route is supplied; isolated Mermaid and revision-bound embedded raster images | Rich math; complete Document rendering in Full |
+| PR Docs and stack Docs | Same presentation and format choices; Unified fixed; Full preferred, with bounded excerpt fallback; own `github.docs.show` preference | Rich math and complete Documents share the Changes path |
 | Commit comparison | Shared presentation and source-layout controls; Full source reads the comparison revision | No `rendered_route` supplied, so eligible documents have no Rendered/Source chooser |
 | Standalone Document | Document/Source views; shared KPress renderer; Mermaid enhancement | Inert math and code are less rich than trusted rendering; inert Mermaid layout isolation remains tracked separately |
 | Standalone patch | Diff/Excerpt source, no Full | Render complete objects only when their complete source is available; never invent missing context |
@@ -107,28 +108,19 @@ Resolve the blob, document path, relative links, and assets from that side toget
 The browser must not submit an arbitrary repository path or substitute the current
 working tree.
 
-Current restrictions are explicit:
-
 - [`Snapshot.reference`](../../../../src/metabrowser/builtin_plugins/github/pull_snapshot.py)
-  rewrites new-side images to `pull-image`, whose handler reads only `snapshot.head`.
-  Raster image types are bounded by `_IMAGE_TYPES`; SVG is intentionally excluded.
+  rewrites each local raster image to `pull-image` with its original side and path.
+  The handler reads the admitted base or head tree, with type, byte, and path checks.
 - [`markdown_projection._html`](../../../../src/metabrowser/diff/markdown_projection.py)
-  replaces removed images with alt text and removed links with spans.
-  Local references have no old/new discriminator.
-  Restoring removed images without changing this contract would show the wrong revision,
-  or fail when an asset was deleted.
+  preserves embedded images from both sides and renders removed links as spans.
+  The side is recorded before edited blocks combine content, so an old relative image
+  uses the old document directory after a rename.
 - [`markdownTargets`](../../../../src/metabrowser/builtin_plugins/diff/diff-markdown.js)
-  admits only the comparison’s exact image route plus its encoded path.
+  admits only the comparison’s exact image route with its side and encoded path.
   New document links open locally only while the server shows that head; otherwise they
   use an exact external head link when available.
   Content must not switch the server’s pin.
 
-Add an explicit side to the existing reference binding and image route, validated
-against an already admitted pair.
-Removed blocks use the old document path and base tree; added and context blocks use the
-new path and head tree.
-Preserve admission, byte limits, path-codec checks, no symlink traversal, image types,
-and no-store response behavior.
 Remote Markdown images continue to follow the shared remote-image preference.
 
 Treat Mermaid and math as whole rendered objects.
