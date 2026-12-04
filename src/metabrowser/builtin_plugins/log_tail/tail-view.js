@@ -6,6 +6,8 @@
 const RETAINED_LINES = 200;
 const RETAINED_CHARS = 256 * 1024;
 const OMITTED_RECORD = "… oversize record omitted …";
+const FIRST_RETRY_MS = 250;
+const MAX_RETRY_MS = 5000;
 
 /** @type {Promise<void> | undefined} */
 let styles;
@@ -66,6 +68,10 @@ export async function mount(mb, container, context, signal) {
   scroller.append(output);
   container.replaceChildren(toolbar, scroller);
 
+  const doc = container.ownerDocument;
+  let active = false;
+  /** @type {string | null} */
+  let generation = null;
   /** @type {string | null} */
   let cursor = null;
   /** @type {MetabrowserFileWatchState} */
@@ -74,7 +80,8 @@ export async function mount(mb, container, context, signal) {
   let error = null;
   /** @type {string[]} */
   let rows = [];
-  let running = false;
+  /** @type {AbortController | undefined} */
+  let pending;
   let wanted = false;
   let paused = false;
   let clipped = false;
@@ -84,22 +91,47 @@ export async function mount(mb, container, context, signal) {
   let unwatch = null;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let retry;
+  let retryDelay = FIRST_RETRY_MS;
+
+  function visible() {
+    return active && !doc.hidden;
+  }
+
+  function readingOlderRecords() {
+    const selection = doc.getSelection();
+    return (
+      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 4 ||
+      (selection !== null &&
+        !selection.isCollapsed &&
+        (output.contains(selection.anchorNode) || output.contains(selection.focusNode)))
+    );
+  }
+
+  function canRead() {
+    return visible() && !signal.aborted && !paused && !readingOlderRecords();
+  }
 
   function drawStatus() {
+    const readingOlder = readingOlderRecords();
     const state = paused
       ? "Paused"
-      : connection === "live"
-        ? "Following file"
-        : connection === "refused"
-          ? "Watch unavailable"
-          : "Connecting to file";
-    status.textContent = [
-      error ?? state,
+      : readingOlder
+        ? "Reading older records"
+        : connection === "live"
+          ? "Following file"
+          : connection === "refused"
+            ? "Watch unavailable"
+            : "Connecting to file";
+    const message = [
+      paused || readingOlder ? state : (error ?? state),
       reset ? "File replaced or rewritten" : "",
       clipped ? "Showing recent records" : "",
     ]
       .filter(Boolean)
       .join(" · ");
+    if (status.textContent !== message) {
+      status.textContent = message;
+    }
     if (toggle) {
       controls?.setTogglePressed(toggle, !paused);
       toggle.dataset.tipText = paused ? "Resume live follow" : "Pause live follow";
@@ -108,7 +140,6 @@ export async function mount(mb, container, context, signal) {
 
   /** @param {FollowPage} page */
   function append(page) {
-    const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 4;
     if (page.reset) {
       reset = true;
       rows = [];
@@ -130,21 +161,18 @@ export async function mount(mb, container, context, signal) {
     }
     if (page.reset || page.omitted || page.lines.length) {
       output.textContent = rows.length ? rows.join("\n") : "Waiting for a complete record.";
-      if (atEnd) {
-        scroller.scrollTop = scroller.scrollHeight;
-      }
+      scroller.scrollTop = scroller.scrollHeight;
     }
   }
 
   function requestPage() {
     wanted = true;
-    if (!paused && !running && !retry && !signal.aborted) {
+    if (canRead() && !pending && retry === undefined) {
       void read();
     }
   }
 
-  /** @param {string | null} generation */
-  function watch(generation) {
+  function watch() {
     unwatch ??= mb.watchFile(path, {
       generation,
       onChange: requestPage,
@@ -155,17 +183,34 @@ export async function mount(mb, container, context, signal) {
     });
   }
 
+  function clearRetry() {
+    clearTimeout(retry);
+    retry = undefined;
+  }
+
+  function scheduleRetry() {
+    wanted = true;
+    if (canRead()) {
+      retry = setTimeout(() => {
+        retry = undefined;
+        requestPage();
+      }, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS);
+    }
+  }
+
   async function read() {
-    running = true;
+    const controller = new AbortController();
+    pending = controller;
     wanted = false;
     try {
       const answer = await mb.fetchPluginData(
         "log-tail",
         "records",
         { path, after: cursor ?? undefined },
-        { signal },
+        { signal: controller.signal },
       );
-      if (signal.aborted) {
+      if (controller.signal.aborted) {
         return;
       }
       if (answer.type !== "follow_page") {
@@ -173,33 +218,28 @@ export async function mount(mb, container, context, signal) {
         return;
       }
       const page = /** @type {FollowPage} */ (/** @type {unknown} */ (answer));
-      if (paused) {
+      if (!canRead()) {
         wanted = true;
         return;
       }
       cursor = page.resume;
+      generation = page.generation;
+      retryDelay = FIRST_RETRY_MS;
       error = null;
       append(page);
       wanted ||= page.more;
-      watch(page.generation);
+      watch();
     } catch (failure) {
-      if (signal.aborted) {
+      if (controller.signal.aborted) {
         return;
       }
       const failed = /** @type {{status?: number}} */ (failure);
-      if (failed.status === 409) {
-        retry = setTimeout(() => {
-          retry = undefined;
-          requestPage();
-        }, 250);
-      } else {
-        error = "Could not read the file.";
-        if (failed.status === 404) {
-          watch(null);
-        }
+      error = "Could not read the file.";
+      if ([404, 409, 429].includes(failed.status ?? 0) || !failed.status || failed.status >= 500) {
+        scheduleRetry();
       }
     } finally {
-      running = false;
+      pending = undefined;
       if (!signal.aborted) {
         drawStatus();
         if (wanted) {
@@ -209,22 +249,58 @@ export async function mount(mb, container, context, signal) {
     }
   }
 
-  toggle.addEventListener("click", () => {
-    paused = !paused;
-    drawStatus();
-    if (!paused) {
+  function detachWatch() {
+    clearRetry();
+    pending?.abort();
+    unwatch?.();
+    unwatch = null;
+    connection = "waiting";
+  }
+
+  function updateVisibility() {
+    if (visible()) {
+      requestPage();
+    } else {
+      detachWatch();
+    }
+  }
+
+  function readingPositionChanged() {
+    if (wanted && canRead()) {
       requestPage();
     }
+    drawStatus();
+  }
+
+  toggle.addEventListener("click", () => {
+    paused = !paused;
+    if (paused) {
+      clearRetry();
+      pending?.abort();
+    } else {
+      scroller.scrollTop = scroller.scrollHeight;
+      requestPage();
+    }
+    drawStatus();
+  });
+  scroller.addEventListener("scroll", readingPositionChanged);
+  doc.addEventListener("selectionchange", readingPositionChanged);
+  doc.addEventListener("visibilitychange", updateVisibility);
+  output.textContent = "Waiting for a complete record.";
+  const stopActive = mb.viewState.subscribeActive(container, (value) => {
+    active = value;
+    updateVisibility();
   });
   signal.addEventListener(
     "abort",
     () => {
-      clearTimeout(retry);
-      unwatch?.();
+      detachWatch();
+      stopActive();
+      scroller.removeEventListener("scroll", readingPositionChanged);
+      doc.removeEventListener("selectionchange", readingPositionChanged);
+      doc.removeEventListener("visibilitychange", updateVisibility);
     },
     { once: true },
   );
-  output.textContent = "Waiting for a complete record.";
   drawStatus();
-  requestPage();
 }
