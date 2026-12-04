@@ -1,0 +1,732 @@
+// File and indexed sessions share one transcript renderer, including descendants.
+import { childSubject, createConversationState, sessionKey } from "./conversation-state.js";
+import { browserClock, createPoller, LIVE_POLL_MS } from "./poller.js";
+import { ensureConversationStyles, refusal } from "./support.js";
+
+/** @typedef {import("./conversation-state.js").ConversationSubject} Subject */
+/** @typedef {import("./conversation-state.js").ConversationSession} Session */
+/** @typedef {import("./conversation-state.js").ConversationRow} Row */
+/** @typedef {import("./conversation-state.js").ConversationPage} Page */
+
+/** The CSS depth that stays readable in the view pane. Open deeper branches as a
+ * conversation to give them the full width. The ancestry guard follows them there. */
+const INLINE_DEPTH = 3;
+
+const statusClass = {
+  running: "badge-running",
+  finished: "badge-completed",
+  failed: "badge-failed",
+};
+
+/** @template {keyof HTMLElementTagNameMap} Tag
+ * @param {Document} doc @param {Tag} tag @param {string} [classes] @param {string} [text]
+ * @returns {HTMLElementTagNameMap[Tag]}
+ */
+function element(doc, tag, classes = "", text = "") {
+  const node = doc.createElement(tag);
+  node.className = classes;
+  node.textContent = text;
+  return node;
+}
+
+/** @param {Document} doc @param {string} label @param {() => void} onClick */
+function button(doc, label, onClick) {
+  const btn = element(doc, "button", "btn", label);
+  btn.type = "button";
+  btn.addEventListener("click", onClick);
+  return btn;
+}
+
+/** @param {Document} doc @param {string} label */
+function disclosure(doc, label) {
+  const details = element(doc, "details", "agents-conversation-details");
+  const summary = element(doc, "summary", "section-disclosure-trigger disclosure-toggle", label);
+  summary.setAttribute("aria-expanded", "false");
+  details.append(summary);
+  details.addEventListener("toggle", () => {
+    summary.setAttribute("aria-expanded", String(details.open));
+  });
+  return { details, summary };
+}
+
+/** @param {HTMLElement} node */
+function scrollingParent(node) {
+  const view = node.ownerDocument.defaultView;
+  let parent = node.parentElement;
+  while (parent && view) {
+    if (["auto", "scroll"].includes(view.getComputedStyle(parent).overflowY)) {
+      return parent;
+    }
+    parent = parent.parentElement;
+  }
+  return node.ownerDocument.scrollingElement;
+}
+
+/** @param {MetabrowserPublicSdk} mb @param {HTMLElement} host @param {number | null} timestamp */
+function age(mb, host, timestamp) {
+  host.innerHTML = mb.ageLabelHtml(timestamp, { style: "relative", now: Date.now() / 1000 });
+  host.hidden = !host.firstElementChild;
+}
+
+/** @param {Session} session */
+function nameOf(session) {
+  return session.title || session.session_id;
+}
+
+/** @param {HTMLElement} host @param {MetabrowserPublicSdk} mb */
+function makeSourceDialog(host, mb) {
+  const doc = host.ownerDocument;
+  const dialog = element(doc, "dialog", "modal-dialog agents-conversation-source-dialog");
+  const head = element(doc, "header", "modal-header");
+  head.append(
+    element(doc, "span", "modal-title", "JSON source"),
+    button(doc, "Close", () => close(true)),
+  );
+  const body = element(doc, "div", "modal-body");
+  dialog.setAttribute("aria-label", "JSON source");
+  dialog.append(head, body);
+  host.append(dialog);
+  /** @type {{dispose?: () => void} | undefined} */
+  let tree;
+  let request = 0;
+  /** @type {HTMLButtonElement | null} */
+  let invoker = null;
+  /** @param {boolean} restoreFocus */
+  function clear(restoreFocus) {
+    request += 1;
+    tree?.dispose?.();
+    tree = undefined;
+    body.replaceChildren();
+    const focus = invoker;
+    invoker = null;
+    if (restoreFocus && focus?.isConnected && !focus.closest("[hidden]")) {
+      focus.focus({ preventScroll: true });
+    }
+  }
+  /** @param {boolean} restoreFocus */
+  function close(restoreFocus) {
+    if (dialog.open) {
+      dialog.close();
+    }
+    clear(restoreFocus);
+  }
+  dialog.addEventListener("close", () => {
+    if (!dialog.open && invoker) {
+      clear(true);
+    }
+  });
+  /** @param {Row} row @param {HTMLButtonElement} from */
+  async function open(row, from) {
+    const token = ++request;
+    invoker = from;
+    const loc = row.locator;
+    const source = loc.path ?? "Indexed history";
+    const absence =
+      row.raw_omitted === "page_raw_budget"
+        ? "The JSON payload exceeds this page’s source budget."
+        : "This source record is unavailable.";
+    const address =
+      loc.offset !== null
+        ? `Byte ${mb.formatInteger(loc.offset)}`
+        : loc.ordinal === null
+          ? ""
+          : `Record ${mb.formatInteger(loc.ordinal)}`;
+    body.replaceChildren(
+      element(
+        doc,
+        "p",
+        "agents-conversation-source-location",
+        [source, address].filter(Boolean).join(" · "),
+      ),
+      element(doc, "div", "", row.raw == null ? absence : "Loading JSON…"),
+    );
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+    if (row.raw == null) {
+      return;
+    }
+    const outlet = /** @type {HTMLElement} */ (body.lastElementChild);
+    try {
+      const structured = await mb.plugins.load("structured");
+      if (token === request && dialog.open) {
+        outlet.replaceChildren();
+        tree = structured.renderInlineTree(outlet, row.raw, { initialExpansion: "embedded" });
+      }
+    } catch {
+      if (token === request) {
+        outlet.textContent = "The JSON Tree could not be loaded.";
+      }
+    }
+  }
+  return {
+    open,
+    close: () => close(false),
+    dispose() {
+      request += 1;
+      tree?.dispose?.();
+      dialog.remove();
+    },
+  };
+}
+
+/** @param {HTMLElement} host @param {HTMLElement} viewHost @param {MetabrowserPublicSdk} mb
+ * @param {string} path
+ */
+export async function mountConversation(host, viewHost, mb, path) {
+  await ensureConversationStyles(host.ownerDocument);
+  const doc = host.ownerDocument;
+  const panel = element(doc, "div", "agents-conversation");
+  const dialog = makeSourceDialog(host, mb);
+  host.prepend(panel);
+  /** @typedef {(child: Session, ancestry: ReadonlySet<string>, from: HTMLButtonElement) => void} OpenChild */
+  /** @typedef {ReturnType<typeof branch>} Branch */
+  /** @type {{panel: HTMLElement, branch: Branch, focus?: HTMLButtonElement, scroll?: number}[]} */
+  const frames = [];
+  let shown = !host.hidden;
+  let viewActive = mb.viewState.isActive(viewHost);
+  /** @type {OpenChild} */
+  function openChild(child, ancestry, from) {
+    const previous = frames.at(-1);
+    if (!previous) {
+      return;
+    }
+    dialog.close();
+    previous.focus = from;
+    previous.scroll = scrollingParent(previous.panel)?.scrollTop;
+    previous.branch.setActive(false);
+    previous.panel.hidden = true;
+    const page = element(doc, "section", "agents-conversation-frame");
+    page.append(button(doc, "Back to parent", back));
+    const title = element(doc, "h3", "section-heading", nameOf(child));
+    title.tabIndex = -1;
+    page.append(title);
+    const next = branch(page, childSubject(child), ancestry, 0);
+    frames.push({ panel: page, branch: next });
+    panel.append(page);
+    next.setActive(viewActive && shown);
+    const scroller = scrollingParent(page);
+    if (scroller) {
+      scroller.scrollTop = 0;
+    }
+    title.focus({ preventScroll: true });
+  }
+
+  function back() {
+    if (frames.length < 2) {
+      return;
+    }
+    dialog.close();
+    const current = frames.pop();
+    current?.branch.dispose();
+    current?.panel.remove();
+    const previous = frames.at(-1);
+    if (!previous) {
+      return;
+    }
+    previous.panel.hidden = false;
+    const scroll = scrollingParent(previous.panel);
+    if (scroll && previous.scroll !== undefined) {
+      scroll.scrollTop = previous.scroll;
+    }
+    previous.focus?.focus({ preventScroll: true });
+    previous.branch.setActive(viewActive && shown);
+  }
+
+  /** @param {HTMLElement} host @param {Subject} subject @param {ReadonlySet<string>} parents
+   * @param {number} depth
+   */
+  function branch(host, subject, parents, depth) {
+    const content = element(doc, "section", "agents-conversation-branch");
+    const toolbar = element(doc, "div", "agents-conversation-toolbar");
+    const status = element(doc, "p", "agents-conversation-status", "Loading conversation…");
+    status.setAttribute("role", "status");
+    const controls = mb.filterControls;
+    if (controls) {
+      toolbar.innerHTML = controls.toggleHtml({
+        key: "follow",
+        icon: mb.icons.activity,
+        label: "Live",
+        ariaLabel: "Follow live",
+        pressed: true,
+      });
+    }
+    const live = toolbar.querySelector("button");
+    toolbar.append(status);
+    const family = disclosure(doc, "Subagents");
+    family.details.hidden = true;
+    const entries = element(doc, "ul", "agents-conversation-family");
+    family.details.append(entries);
+    const source = disclosure(doc, "Sources");
+    source.details.hidden = true;
+    const sources = element(doc, "div", "agents-conversation-sources");
+    source.details.append(sources);
+    const earlier = button(doc, "Load earlier messages", () => void load("before"));
+    earlier.hidden = true;
+    const retry = button(doc, "Retry", () => void load("latest"));
+    retry.hidden = true;
+    const list = element(doc, "ol", "agents-conversation-events");
+    const jump = button(doc, "Jump to latest", () => {
+      list.lastElementChild?.scrollIntoView({ block: "end" });
+      fresh = 0;
+      drawStatus();
+    });
+    jump.hidden = true;
+    toolbar.append(jump);
+    const notices = element(doc, "p", "agents-conversation-status");
+    content.append(toolbar, source.details, family.details, retry, earlier, list, notices);
+    host.append(content);
+    /** @type {Map<string, HTMLElement>} */
+    const anchors = new Map();
+    /** @type {Set<{setActive(active: boolean): void, dispose(): void}>} */
+    const inline = new Set();
+    /** @type {Map<HTMLElement, number | null>} */
+    const ages = new Map();
+    let active = false;
+    let paused = false;
+    let ready = false;
+    let alive = true;
+    let started = false;
+    let drawKey = "";
+    /** @type {import("./conversation-state.js").ConversationPage["source"] | null} */
+    let origin = null;
+    /** @type {(() => void) | null} */
+    let unwatch = null;
+    let watched = "";
+    let filesLive = false;
+    let needsFollow = false;
+    let agedAt = 0;
+    let fresh = 0;
+    /** @type {string | null} */
+    let failure = null;
+    let catalogWaiting = false;
+    /** @type {number | undefined} */
+    let timer;
+
+    const clock = browserClock();
+    const poll = createPoller({
+      ...clock,
+      intervalMs: LIVE_POLL_MS,
+      isVisible: () => active && clock.isVisible(),
+      run: async () => {
+        if (catalogWaiting) {
+          await load("latest");
+        } else if (!paused && (!filesLive || needsFollow)) {
+          await load("after");
+        }
+        if (Date.now() - agedAt >= 30_000) {
+          for (const [time, timestamp] of ages) {
+            age(mb, time, timestamp);
+          }
+          agedAt = Date.now();
+        }
+      },
+    });
+    const state = createConversationState(subject, read, paint);
+
+    /** @param {Record<string, string>} query @param {AbortSignal} signal */
+    async function read(query, signal) {
+      return /** @type {Page} */ (
+        /** @type {unknown} */ (
+          await mb.fetchPluginData("agents", "conversation", query, { signal })
+        )
+      );
+    }
+
+    function drawStatus() {
+      const stateText = paused
+        ? "Paused"
+        : filesLive
+          ? "Following file"
+          : "Checking for new records";
+      const text =
+        failure ??
+        (ready
+          ? origin?.kind === "unavailable"
+            ? "Source unavailable"
+            : stateText
+          : "Loading conversation…");
+      if (status.textContent !== text) {
+        status.textContent = text;
+      }
+      if (live && controls) {
+        controls.setTogglePressed(live, !paused);
+        live.dataset.tipText = paused ? "Resume live follow" : "Pause live follow";
+      }
+      jump.hidden = fresh === 0;
+      jump.textContent =
+        fresh === 0 ? "Jump to latest" : `Jump to latest (${mb.formatInteger(fresh)})`;
+    }
+
+    /** @param {import("./conversation-state.js").ConversationDirection} direction */
+    async function load(direction) {
+      const { pending } = state.state();
+      if (pending || !active || (direction === "after" && paused)) {
+        return;
+      }
+      if (direction === "after") {
+        needsFollow = false;
+      }
+      try {
+        failure = null;
+        await state.load(direction);
+      } catch (error) {
+        if (alive && active) {
+          const failed = refusal(error);
+          catalogWaiting = failed.code === "catalog_incomplete";
+          failure = failed.message;
+          retry.hidden = ready;
+        }
+      } finally {
+        if (alive && active) {
+          drawStatus();
+          // An earlier-page click can overlap a file notification. Resume from the high
+          // watermark once that read finishes, then follow any remaining server pages.
+          if ((needsFollow || (state.state().more && direction === "after")) && !failure) {
+            queueRead();
+          }
+        }
+      }
+    }
+
+    function queueRead() {
+      needsFollow = true;
+      if (active && !paused && !state.state().pending && timer === undefined) {
+        timer = doc.defaultView?.setTimeout(() => {
+          timer = undefined;
+          if (clock.isVisible()) {
+            void load("after");
+          }
+        }, 0);
+      }
+    }
+
+    function watch() {
+      const path = active && !paused ? (origin?.watch_path ?? "") : "";
+      if (path === watched) {
+        return;
+      }
+      unwatch?.();
+      unwatch = null;
+      watched = path;
+      filesLive = false;
+      if (path && mb.sourceKind() === "filesystem") {
+        unwatch = mb.watchFile(path, {
+          generation: origin?.generation,
+          onChange: queueRead,
+          onState(value) {
+            filesLive = value === "live";
+            drawStatus();
+          },
+        });
+      }
+    }
+
+    /** @param {HTMLElement} time @param {number | null} timestamp */
+    function drawAge(time, timestamp) {
+      ages.set(time, timestamp);
+      age(mb, time, timestamp);
+    }
+
+    /** @param {Session} child @param {ReadonlySet<string>} ancestry */
+    function childRow(child, ancestry) {
+      const key = sessionKey(child);
+      const slot = element(doc, "div", "agents-conversation-child");
+      const title = nameOf(child);
+      const time = element(doc, "span", "agents-conversation-time");
+      drawAge(time, child.last_activity);
+      const badge = element(
+        doc,
+        "span",
+        `file-header-badge ${statusClass[/** @type {keyof typeof statusClass} */ (child.status)] ?? "badge-pending"}`,
+        child.unavailable_reason ? "unavailable" : child.status,
+      );
+      const line = element(doc, "div", "agents-conversation-child-row");
+      slot.append(line);
+      const unavailable = child.unavailable_reason || ancestry.has(key);
+      if (unavailable) {
+        line.append(element(doc, "span", "", title), badge, time);
+        return slot;
+      }
+      const open = button(doc, "Open conversation", () => openChild(child, ancestry, open));
+      if (depth >= INLINE_DEPTH) {
+        line.append(element(doc, "span", "", title), badge, open, time);
+        return slot;
+      }
+      const fold = disclosure(doc, title);
+      const nested = element(doc, "div", "agents-conversation-nested");
+      fold.details.append(nested);
+      slot.replaceChildren(fold.details, time);
+      fold.summary.append(badge);
+      let transcript = /** @type {Branch | null} */ (null);
+      const handle = {
+        /** @param {boolean} on */
+        setActive(on) {
+          transcript?.setActive(on && fold.details.open);
+        },
+        dispose() {
+          transcript?.dispose();
+        },
+      };
+      inline.add(handle);
+      fold.details.addEventListener("toggle", () => {
+        if (fold.details.open && !transcript) {
+          nested.prepend(open);
+          transcript = branch(nested, childSubject(child), ancestry, depth + 1);
+        }
+        handle.setActive(active);
+      });
+      anchors.set(key, fold.summary);
+      return slot;
+    }
+
+    /** @param {Row} row @param {ReadonlySet<string>} ancestry */
+    function eventRow(row, ancestry) {
+      const item = element(doc, "li", "agents-conversation-event");
+      const time = element(doc, "div", "agents-conversation-time");
+      drawAge(time, row.timestamp);
+      const json = button(doc, "{}", () => void dialog.open(row, json));
+      json.classList.add("agents-conversation-json");
+      json.setAttribute("aria-label", "Open JSON source");
+      json.dataset.tipText = "Open JSON source";
+      if (row.kind === "prompt" || (row.kind === "text" && row.role === "assistant")) {
+        const text = element(doc, "div", "agents-conversation-text", row.text ?? row.title ?? "");
+        const bubble = element(doc, "div", "agents-conversation-message");
+        if (row.role === "user") {
+          bubble.classList.add("agents-conversation-prompt");
+        }
+        bubble.append(
+          element(doc, "span", "visually-hidden", row.role === "user" ? "User: " : "Assistant: "),
+          text,
+          json,
+        );
+        if (row.role === "user") {
+          item.classList.add("agents-conversation-user");
+          if (
+            text.textContent &&
+            (text.textContent.length > 280 || text.textContent.split("\n").length > 4)
+          ) {
+            const expandable = disclosure(doc, "Read full message");
+            const full = element(doc, "div", text.className, text.textContent);
+            text.classList.add("agents-conversation-preview");
+            expandable.details.append(full);
+            expandable.details.addEventListener("toggle", () => {
+              text.hidden = expandable.details.open;
+            });
+            json.before(expandable.details);
+          }
+        }
+        item.append(time, bubble);
+      } else {
+        item.classList.add("agents-conversation-action");
+        const work = disclosure(doc, row.title || row.tool_name || row.kind.replace("-", " "));
+        const details = element(doc, "div", "agents-conversation-work-body");
+        if (row.text) {
+          const toolPayload = row.kind === "tool-call" || row.kind === "tool-result";
+          details.append(
+            toolPayload
+              ? element(doc, "pre", "agents-conversation-tool-payload", row.text)
+              : element(doc, "div", "agents-conversation-text", row.text),
+          );
+        }
+        details.append(json);
+        work.details.append(details);
+        item.append(work.details, time);
+      }
+      for (const child of row.children) {
+        const key = sessionKey(child);
+        if (child.relation_kind !== "reference" && !anchors.has(key)) {
+          item.append(childRow(child, ancestry));
+        } else if (!child.unavailable_reason && !ancestry.has(key)) {
+          item.append(childLink(child, ancestry));
+        }
+      }
+      return item;
+    }
+
+    /** @param {Session} child @param {ReadonlySet<string>} ancestry */
+    function childLink(child, ancestry) {
+      const link = button(doc, nameOf(child), () => {
+        const anchor = anchors.get(sessionKey(child));
+        if (anchor) {
+          anchor.scrollIntoView({ block: "nearest" });
+          anchor.focus({ preventScroll: true });
+        } else {
+          openChild(child, ancestry, link);
+        }
+      });
+      link.setAttribute("aria-label", `Go to subagent ${nameOf(child)}`);
+      return link;
+    }
+
+    /** @param {Page} page @param {ReadonlySet<string>} ancestry */
+    function drawFamily(page, ancestry) {
+      const signature = JSON.stringify([page.family, [...anchors.keys()]]);
+      if (signature === drawKey) {
+        return;
+      }
+      drawKey = signature;
+      family.details.hidden = page.family.children_total === 0;
+      family.summary.textContent = `Subagents (${mb.formatInteger(page.family.children_total)})`;
+      entries.replaceChildren();
+      for (const child of page.family.children) {
+        const item = element(doc, "li");
+        const key = sessionKey(child);
+        const anchor = anchors.get(key);
+        if (anchor || (!child.unavailable_reason && !ancestry.has(key))) {
+          item.append(childLink(child, ancestry));
+        } else {
+          item.textContent = `${nameOf(child)} · Unavailable`;
+        }
+        entries.append(item);
+      }
+    }
+
+    /** @param {Page} page @param {Row[]} rows
+     * @param {import("./conversation-state.js").ConversationDirection} direction */
+    function paint(page, rows, direction) {
+      const ancestry = new Set(parents).add(sessionKey(page.session));
+      if (page.reset) {
+        for (const child of inline) {
+          child.dispose();
+        }
+        inline.clear();
+        ages.clear();
+        anchors.clear();
+        list.replaceChildren();
+        fresh = 0;
+      }
+      const scroller = scrollingParent(list);
+      const previousScrollHeight = scroller?.scrollHeight ?? 0;
+      const top = scroller?.scrollTop ?? 0;
+      const latest = list.lastElementChild;
+      const selection = doc.getSelection();
+      const scrollerEnd =
+        scroller === doc.scrollingElement
+          ? doc.documentElement.clientHeight
+          : (scroller?.getBoundingClientRect().bottom ?? 0);
+      const atEnd =
+        latest !== null &&
+        latest.getBoundingClientRect().bottom <= scrollerEnd + 4 &&
+        latest.getBoundingClientRect().bottom >
+          (scroller === doc.scrollingElement ? 0 : (scroller?.getBoundingClientRect().top ?? 0));
+      const selecting =
+        selection && !selection.isCollapsed && content.contains(selection.anchorNode);
+      const children = rows.map((row) => eventRow(row, ancestry));
+      if (direction === "before" && !page.reset) {
+        list.prepend(...children);
+        if (scroller) {
+          scroller.scrollTop = top + scroller.scrollHeight - previousScrollHeight;
+        }
+      } else {
+        list.append(...children);
+        if (direction === "after" && !page.reset && children.length) {
+          if (depth === 0 && atEnd && !selecting) {
+            list.lastElementChild?.scrollIntoView({ block: "end" });
+            fresh = 0;
+          } else {
+            fresh += children.length;
+          }
+        }
+      }
+      ready = true;
+      catalogWaiting = false;
+      retry.hidden = true;
+      earlier.hidden = state.state().before === null;
+      earlier.textContent = depth ? "Load earlier child messages" : "Load earlier messages";
+      if (rows.length || !origin || page.reset) {
+        notices.textContent = [
+          ...(page.reset ? ["The source changed. Showing the latest records."] : []),
+          ...(list.childElementCount === 0 ? ["No conversation records are available."] : []),
+          ...page.source.notices,
+        ].join(" ");
+      }
+      origin = page.source;
+      source.details.hidden = page.source.path === null;
+      const files = page.source.path ?? "";
+      if (sources.textContent !== files) {
+        sources.textContent = files;
+      }
+      drawFamily(page, ancestry);
+      watch();
+      drawStatus();
+    }
+
+    live?.addEventListener("click", () => {
+      paused = !paused;
+      if (paused) {
+        state.cancel("after");
+      } else {
+        queueRead();
+      }
+      watch();
+      drawStatus();
+    });
+
+    return {
+      /** @param {boolean} on */
+      setActive(on) {
+        if (active === on) {
+          return;
+        }
+        active = on;
+        if (active) {
+          poll.start();
+          if (!started || !ready) {
+            started = true;
+            void load("latest");
+          } else {
+            queueRead();
+          }
+        } else {
+          poll.stop();
+          state.cancel();
+          doc.defaultView?.clearTimeout(timer);
+          timer = undefined;
+        }
+        watch();
+        for (const child of inline) {
+          child.setActive(active);
+        }
+      },
+      dispose() {
+        alive = false;
+        this.setActive(false);
+        for (const child of inline) {
+          child.dispose();
+        }
+        poll.dispose();
+        state.dispose();
+        content.remove();
+      },
+    };
+  }
+
+  const page = element(doc, "section", "agents-conversation-frame");
+  panel.append(page);
+  const root = branch(page, { path }, new Set(), 0);
+  frames.push({ panel: page, branch: root });
+  root.setActive(viewActive && shown);
+  const unsubscribe = mb.viewState.subscribeActive(viewHost, (active) => {
+    viewActive = active;
+    frames.at(-1)?.branch.setActive(viewActive && shown);
+  });
+  return {
+    /** @param {boolean} visible */
+    setShown(visible) {
+      shown = visible;
+      if (!visible) {
+        dialog.close();
+      }
+      frames.at(-1)?.branch.setActive(viewActive && shown);
+    },
+    dispose() {
+      unsubscribe();
+      dialog.dispose();
+      for (const frame of frames) {
+        frame.branch.dispose();
+      }
+      panel.remove();
+    },
+  };
+}

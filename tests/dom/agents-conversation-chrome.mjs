@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import { appendFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { launchChrome } from "./chrome-session.mjs";
+
+const [base, root, pathsJson] = process.argv.slice(2);
+const { codex, claude, claudeChild } = JSON.parse(pathsJson);
+const chrome = await launchChrome(process.env.CHROME_BIN, {
+  profiles: process.env.CHROME_PROFILES,
+  width: 1280,
+  height: 900,
+});
+const selector = (value) => JSON.stringify(value);
+const wait = (css) => chrome.waitFor(`Boolean(document.querySelector(${selector(css)}))`);
+const click = (css) => chrome.evaluate(`document.querySelector(${selector(css)}).click()`);
+const text = (css) => chrome.evaluate(`document.querySelector(${selector(css)}).textContent`);
+const visibleFrame = ".agents-conversation-frame:not([hidden])";
+
+async function open(path) {
+  await chrome.send("Page.navigate", { url: `${base}/view/${path}` });
+  const mode =
+    '[data-active-view="true"] .agents-session-mode:not([hidden]) [data-agents-mode=conversation]';
+  try {
+    await wait(mode);
+    await chrome.evaluate(`(() => {
+      const tab = document.querySelector(${selector(mode)});
+      const events = tab.previousElementSibling;
+      events.focus();
+      events.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    })()`);
+    await wait(".agents-conversation-events > li");
+    assert.equal(
+      await chrome.evaluate(`document.activeElement.matches(${selector(mode)}) &&
+        document.activeElement.getAttribute("aria-selected") === "true"`),
+      true,
+      "keyboard tab switch selects and focuses Conversation",
+    );
+  } catch (error) {
+    const state = await chrome.evaluate(`({
+      active: document.querySelector('[data-active-view="true"]')?.dataset.tabContent,
+      conversation: document.querySelector(".agents-session-conversation")?.textContent,
+      selected: document.querySelector(${selector(mode)})?.getAttribute("aria-selected"),
+      notices: [...document.querySelectorAll(".notice")].map(x=>x.textContent),
+      resources: performance.getEntriesByType("resource").filter(x=>x.name.includes("/api/plugin/agents/"))
+        .map(x=>[new URL(x.name).pathname,x.responseStatus]),
+    })`);
+    throw new Error(`Opening ${path}: ${JSON.stringify(state)}`, { cause: error });
+  }
+}
+
+try {
+  await open(codex);
+  assert.match(await text(".agents-conversation-prompt .visually-hidden"), /User/);
+  assert.match(
+    await text(".agents-conversation-message:not(.agents-conversation-prompt) .visually-hidden"),
+    /Assistant/,
+  );
+  const inline = ".agents-conversation-child > details";
+  await wait(`${inline}:not([open])`);
+  assert.equal(
+    await chrome.evaluate(`document.querySelectorAll(".agents-conversation-branch").length`),
+    1,
+    "a collapsed child has no mounted transcript",
+  );
+  await click(`${inline} > summary`);
+  await wait(".agents-conversation-nested .agents-conversation-events > li");
+  const grandchild = `.agents-conversation-nested ${inline}`;
+  await wait(`${grandchild}:not([open])`);
+  await click(`${grandchild} > summary`);
+  const grandchildRows =
+    ".agents-conversation-nested .agents-conversation-nested .agents-conversation-events";
+  await wait(`${grandchildRows} > li`);
+  assert.match(await text(grandchildRows), /nested Codex reply/);
+  await click(`${grandchildRows} button.agents-conversation-json`);
+  await wait(".agents-conversation-source-dialog[open] .structured-tree");
+  assert.match(await text(".agents-conversation-source-location"), /thread_history_1\.sqlite/);
+  await click(
+    ".agents-conversation-source-dialog .modal-close, .agents-conversation-source-dialog .modal-header button",
+  );
+  const openChild = ".agents-conversation-nested > button";
+  await click(openChild);
+  await wait(`${visibleFrame} > h3`);
+  await click(`${visibleFrame} > button`);
+  assert.equal(
+    await chrome.evaluate(`document.activeElement.matches(${selector(openChild)})`),
+    true,
+    "return restores focus to the invoking Open conversation button",
+  );
+  await wait(`${grandchild}[open]`);
+
+  await open(claude);
+  await wait(`${inline}:not([open])`);
+  await click(`${inline} > summary`);
+  const nestedBranch = ".agents-conversation-nested .agents-conversation-branch";
+  await wait(`${nestedBranch} .agents-conversation-events > li`);
+  const live = `${nestedBranch} .agents-conversation-toolbar button`;
+  await click(live);
+  const newText = "Synthetic child reply appended while paused";
+  const current = new Date().toISOString();
+  await appendFile(
+    resolve(root, claudeChild),
+    `${JSON.stringify({
+      type: "assistant",
+      timestamp: current,
+      isSidechain: true,
+      message: { role: "assistant", content: [{ type: "text", text: newText }] },
+    })}\n`,
+  );
+  assert.equal(
+    await chrome.evaluate(`document.querySelector(${selector(live)}).getAttribute("aria-pressed")`),
+    "false",
+  );
+  assert.doesNotMatch(await text(nestedBranch), new RegExp(newText));
+  await click(live);
+  await chrome.waitFor(
+    `document.querySelector(${selector(nestedBranch)})?.textContent.includes(${selector(newText)})`,
+  );
+  assert.equal(
+    (await text(nestedBranch)).split(newText).length,
+    2,
+    "the new child message appears once after resume",
+  );
+  console.log("Nested Codex and Claude conversations, JSON Tree, focus and live resume passed");
+} finally {
+  await chrome.close();
+}

@@ -1,0 +1,120 @@
+"""The native conversation route pages real provider shapes without guessed lineage."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Generator
+from pathlib import Path
+
+import pytest
+
+from metabrowser import server
+from metabrowser.builtin_plugins.agents import catalog, routes
+from metabrowser.builtin_plugins.agents.readers import as_dict, as_list
+from tests import agents_conversation_fixture as fixture
+from tests import agents_synthetic_home as syn
+from tests.test_agents_catalog import call, ok
+
+
+@pytest.fixture
+def served(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[syn.SyntheticHomes]:
+    cache = tmp_path / "cache"
+    cache.mkdir(mode=0o700)
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache))
+    homes = fixture.build(tmp_path / "served")
+    server._set_root_dir(homes.root)  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(catalog, "PROBE", lambda pid, _start: pid == syn.PID_LIVE)
+    yield homes
+    catalog.reset()
+
+
+def _rows(page: dict[str, object]) -> list[dict[str, object]]:
+    return [row for item in as_list(page["rows"]) if (row := as_dict(item)) is not None]
+
+
+def _children(page: dict[str, object]) -> list[tuple[object, object]]:
+    return [
+        (row["title"], child["session_id"])
+        for row in _rows(page)
+        for item in as_list(row["children"])
+        if (child := as_dict(item)) is not None
+    ]
+
+
+def test_indexed_nested_spawns_stay_on_observed_rows_and_page_backward(
+    served: syn.SyntheticHomes,
+) -> None:
+    params = {"agent": "codex", "home": ".codex", "id": syn.T1}
+    latest = ok(routes.conversation_handler, limit=5, **params)
+    assert as_dict(latest["source"]) == {
+        "kind": "indexed",
+        "path": ".codex/thread_history_1.sqlite",
+        "watch_path": None,
+        "generation": None,
+        "notices": [],
+    }
+    assert _children(latest) == [("spawn_agent", syn.T2)]
+    older = ok(routes.conversation_handler, limit=5, before=latest["before"], **params)
+    latest_ids = {row["id"] for row in _rows(latest)}
+    assert latest_ids.isdisjoint(row["id"] for row in _rows(older))
+    assert any(row["text"] == "hello human" for row in _rows(older))
+    child = ok(routes.conversation_handler, agent="codex", home=".codex", id=syn.T2)
+    assert _children(child) == [("Subagent activity", syn.T3)]
+    assert any(row["text"] == "child reply" for row in _rows(child))
+    nested = ok(routes.conversation_handler, agent="codex", home=".codex", id=syn.T3)
+    [reply] = _rows(nested)
+    assert reply["text"] == "nested Codex reply"
+    assert reply["raw"] == {"type": "agentMessage", "text": "nested Codex reply"}
+    assert reply["locator"] == {
+        "source": "indexed",
+        "path": ".codex/thread_history_1.sqlite",
+        "ordinal": 1,
+        "offset": None,
+    }
+
+
+def test_claude_anchors_child_results_and_cursor_is_bound_to_one_session(
+    served: syn.SyntheticHomes,
+) -> None:
+    path = f".claude/projects/-work-alpha/{syn.S1}.jsonl"
+    latest = ok(routes.conversation_handler, path=path, limit=2)
+    assert _children(latest) == [("Tool output", syn.AGENT_A)]
+    family = as_dict(latest["family"])
+    assert family is not None and family["children_total"] == 1
+    child = ok(routes.conversation_handler, agent="claude", home=".claude", id=syn.AGENT_A)
+    assert _children(child) == [("Tool output", syn.AGENT_B)]
+    status, error = call(
+        routes.conversation_handler,
+        agent="claude",
+        home=".claude",
+        id=syn.AGENT_A,
+        before=latest["before"],
+    )
+    assert status == 400
+    assert error["param"] == "before"
+    status, error = call(routes.conversation_handler, agent="claude", id=syn.S1)
+    assert status == 400 and error["param"] == "home"
+
+
+def test_rollout_after_holds_an_incomplete_record_and_resets_after_rewrite(
+    served: syn.SyntheticHomes,
+) -> None:
+    target = served.claude.path / "projects" / "-work-alpha" / f"{syn.S2}.jsonl"
+    relative = target.relative_to(served.root).as_posix()
+    fresh = {"type": "assistant", "sessionId": syn.S2, "message": {"content": "Fresh completion"}}
+    with target.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(fresh))
+    initial = ok(routes.conversation_handler, path=relative)
+    empty = ok(routes.conversation_handler, path=relative, after=initial["after"])
+    assert not _rows(empty)
+    assert empty["after"] == initial["after"]
+    with target.open("a", encoding="utf-8") as handle:
+        handle.write("\n")
+    appended = ok(routes.conversation_handler, path=relative, after=initial["after"])
+    [row] = _rows(appended)
+    assert row["text"] == "Fresh completion" and row["raw"] == fresh
+    replacement = {**fresh, "message": {"content": "Rewritten"}}
+    target.write_text(json.dumps(replacement) + "\n", encoding="utf-8")
+    reset = ok(routes.conversation_handler, path=relative, after=appended["after"])
+    assert reset["reset"] is True
+    assert [row["text"] for row in _rows(reset)] == ["Rewritten"]
