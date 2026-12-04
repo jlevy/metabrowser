@@ -5,7 +5,7 @@ title: "GUI demo video toolkit: land the stack (#979, #987, #989) mergeable"
 kind: epic
 status: in_progress
 priority: 2
-version: 21
+version: 22
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1011
@@ -34,10 +34,11 @@ child_order_hints:
   - is-01m8tnnhbjbk3yq63bm6qay1zy
   - is-01m8tnnhx613gqaxcb5nd73kdv
   - is-01m8w45venvbmrr8pd19nbnbw2
+  - is-01m901y48afn27hg8hp057smdk
 hold: null
 hold_until: null
 created_at: 2026-11-30T21:07:02.601Z
-updated_at: 2026-12-03T21:45:42.601Z
+updated_at: 2026-12-04T08:15:07.528Z
 started_at: 2026-11-30T21:08:27.438Z
 ---
 Take explorations/gui-demo from spike to a usable, mergeable toolkit: scripted, regenerable demo videos of Metabrowser on headless Chrome and in the native WKWebView host, with no grants and no agent-specific dependency. The stack is #979 (research brief), #987 (Chrome pipeline), #989 (native backend). Each child bead is a gap that blocks merge; experiment 7 is a follow-up outside the epic.
