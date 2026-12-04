@@ -1,0 +1,17 @@
+---
+type: is
+id: is-01m8zqq8vvz19br3y5ctfej125
+title: Populate indexed-only Codex conversations from recorded thread items
+kind: feature
+status: open
+priority: 2
+version: 1
+spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
+labels:
+  - design
+dependencies: []
+parent_id: is-01m8zqcd9z8e3vdwz1r5sycrc1
+created_at: 2026-12-04T05:16:37.114Z
+updated_at: 2026-12-04T05:16:37.114Z
+---
+Follow the native Agents thread_items fallback when a thread is indexed but has no rollout. Display ordered recorded items with provenance and let Raw JSON disclose its available source. Cover a synthetic indexed-only chat.
