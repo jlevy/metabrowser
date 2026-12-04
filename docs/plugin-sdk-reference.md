@@ -254,7 +254,9 @@ kind declared by another plugin, which is useful for composing generic renderers
 `render_runtime` documents what renders the view; it is descriptive only, since the
 view’s registration still dispatches.
 A printable view declares a `print_profile`. The values each field accepts are its
-`Literal` in `ViewSpec`, in `src/metabrowser/plugin_loader/manifest.py`.
+`Literal` in `ViewSpec`, in `src/metabrowser/plugin_loader/manifest.py`. A file view may
+set `local_file = true` to require a directly readable, uncompressed filesystem file.
+The server omits the view on a pinned Git blob or a container entry.
 
 A view may set `offer = "module:function"`, a Python predicate that decides where the
 view is served; one that raises is logged and its view left out, and an operator

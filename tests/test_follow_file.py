@@ -48,10 +48,10 @@ def test_resume_uses_complete_byte_boundaries(monkeypatch: pytest.MonkeyPatch) -
     first = file.read()
     assert [line.text for line in first.lines] == ["alpha"]
     file.put(original + b"eta\r\nfinal\n")
-    resumed = file.read(first.cursor)
+    resumed = file.read(first.resume)
     assert [line.text for line in resumed.lines] == ["βeta", "final"]
     assert [line.start for line in resumed.lines] == [6, 13]
-    assert file.read(resumed.cursor).lines == []
+    assert file.read(resumed.resume).lines == []
     assert not resumed.reset
 
 
@@ -59,11 +59,11 @@ def test_restart_marks_rewrites_and_replacement(monkeypatch: pytest.MonkeyPatch)
     file = memory_file(monkeypatch, b"old\n")
     first = file.read()
     file.put(b"new\n")
-    rewritten = file.read(first.cursor)
+    rewritten = file.read(first.resume)
     assert rewritten.reset
     assert [line.text for line in rewritten.lines] == ["new"]
     file.inode += 1
-    replaced = file.read(rewritten.cursor)
+    replaced = file.read(rewritten.resume)
     assert replaced.reset
 
 
@@ -76,14 +76,14 @@ def test_resume_bounds_backlog_and_reports_gaps(monkeypatch: pytest.MonkeyPatch)
     assert first.earlier
     assert [line.text for line in first.lines] == ["b", "c"]
     file.put(file.contents + b"d\ne\nf\n")
-    page = file.read(first.cursor)
+    page = file.read(first.resume)
     assert page.more
     assert [line.text for line in page.lines] == ["d", "e"]
-    tail = file.read(page.cursor)
+    tail = file.read(page.resume)
     assert [line.text for line in tail.lines] == ["f"]
     file.put(file.contents + b"x" * 20 + b"\nkept\n")
-    oversized = file.read(tail.cursor)
+    oversized = file.read(tail.resume)
     assert oversized.omitted
     assert oversized.more
-    recovered = file.read(oversized.cursor)
+    recovered = file.read(oversized.resume)
     assert [line.text for line in recovered.lines] == ["kept"]

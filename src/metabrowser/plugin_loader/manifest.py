@@ -305,6 +305,9 @@ class ViewSpec(BaseModel):
         default=None,
         description="Descriptive runtime for the view renderer; JS registration still dispatches.",
     )
+    local_file: bool = Field(
+        default=False, description="Offer only on an uncompressed filesystem file."
+    )
     offer: str | None = Field(
         default=None,
         pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$",
@@ -327,6 +330,8 @@ class ViewSpec(BaseModel):
 
     @model_validator(mode="after")
     def _directory_offer_is_folder_only(self) -> Self:
+        if self.local_file and self.kind == "folder":
+            raise ValueError("local_file applies only to file views")
         if self.directory_offer is not None and (self.kind != "folder" or self.offer is not None):
             raise ValueError("directory_offer applies only to folder views and replaces offer")
         if self.before is not None and (self.kind != "folder" or self.before == self.id):

@@ -32,7 +32,7 @@ class FollowLine:
 @dataclass(frozen=True, slots=True)
 class FollowPage:
     generation: str
-    cursor: str
+    resume: str
     lines: list[FollowLine]
     more: bool
     earlier: bool
