@@ -255,7 +255,7 @@ Full tally payloads agree except for these exact fields:
 | --- | --- | --- |
 | `file_type_registry.revision` | 5 → 6 | The documented Markdown icon color change; registry schema version remains 5 and classification is unchanged. |
 | `file_type_registry.fingerprint` | Exact identities below | The fingerprint of that same registry change; both identities match experiment 151. |
-| `tally_cache_max_files` | 500,000 → 1,000,000 | The documented configurable inventory default increase in [pull request #1080](https://github.com/jlevy/metabrowser/pull/1080) and [its fragment](../../../changelog.d/mb-6ai1.md). |
+| `tally_cache_max_files` | 500,000 → 1,000,000 | The documented configurable inventory default increase in [pull request #1080](https://github.com/jlevy/metabrowser/pull/1080) and the [0.17.0 changelog](../../../CHANGELOG.md#0170). |
 
 The control registry fingerprint is
 `526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c16708c`; the candidate’s is
@@ -333,9 +333,14 @@ record. The appended 11-row ledger member has SHA-256
 `cdb2a9858f936046d1eaa60213bbbd48ca1419e1aa8e4552497cfbea36a6912a`.
 
 [Full hosted verification](https://github.com/jlevy/metabrowser/actions/runs/47417365733)
-was still running when this archive was prepared.
-No full-verification pass is claimed here.
-Its eventual result cannot clear the independent performance hold.
+completed preparation and `make verify` successfully.
+The
+[full-gate artifact](https://github.com/jlevy/metabrowser/actions/runs/47417365733/artifacts/15889592824)
+has ZIP SHA-256 `f5dbb7fbf041b3dcaff4cc9b378779eed28eb53b61e93cd8b33ec93972e5c0e7`; all
+four verification-member hashes match.
+Its tested and verified trees both equal the measured product tree
+`2548ea6de7f23b32aab96929f129cc94f979de7a`. This pass cannot clear the independent
+performance hold.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
