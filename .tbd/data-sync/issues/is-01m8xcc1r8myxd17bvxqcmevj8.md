@@ -3,9 +3,9 @@ type: is
 id: is-01m8xcc1r8myxd17bvxqcmevj8
 title: Render Mermaid diagrams in Markdown Full view
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 8
+version: 9
 spec_path: docs/project/specs/done/plan-2026-08-21-mermaid-diagram-rendering.md
 refs:
   - kind: pr
@@ -19,9 +19,14 @@ dependencies:
 parent_id: is-01m8xcc180grb24bb1vx2ft9q3
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-03T07:19:46.182Z
-updated_at: 2026-12-04T20:14:09.107Z
+updated_at: 2026-12-04T20:31:46.227Z
 started_at: 2026-12-04T18:24:58.115Z
+closed_at: 2026-12-04T20:31:46.226Z
+close_reason: "Merged #1092 and #1093 as a5e4d53 with both main and candidate CI green, including macOS app contract validation, and independent senior and security review. The development preview serves the same runtime. Complete-document Full, math, and commit parity remain tracked in their own phase."
+resolution: null
+duplicate_of: null
 ---
 Follow up on mb-pla2. The current comparison renderer displays Mermaid fences as text even in Full. Mount the shared Mermaid renderer for the complete document in Full, using the existing inert rendering path for untrusted comparison content and the standard source controls and fallback.
 
