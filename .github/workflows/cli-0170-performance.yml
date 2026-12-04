@@ -1,8 +1,8 @@
-name: CLI 0.17.0 installed release comparison (exp-150)
+name: CLI 0.17.0 installed release comparison (exp-151)
 
 on:
   push:
-    branches: [codex/cli-0170-exp-150-verification]
+    branches: [codex/cli-0170-exp-151-verification]
 
 permissions:
   contents: read
@@ -11,7 +11,7 @@ env:
   CONTROL_SHA: 86902f246ac4d6b2ca93155d17d38fd1f3d42bb6
   CONTROL_WHEEL_SHA256: 4187401ec5a87f78d3727206bfedc311e39b09a247420e79fa15facccff99795
   UV_EXCLUDE_NEWER: "14 days"
-  RUNTIME_FIX_SHA: c28b4a061aedfe261b8632843956265df4a4bf74
+  RUNTIME_FIX_SHA: 3de43c92c72bdee07e7ae52a1a3a46b286cb5790
   COMPARATOR_FIX_SHA: 5abc194e60586f19f4d44edf8911ef6d9baf9454
 
 jobs:
@@ -39,8 +39,9 @@ jobs:
           read -r mode sha extra < .github/cli-0170-campaign
           [[ "$sha" =~ ^[a-f0-9]{40}$ && -z "$extra" ]]
           test "$(git rev-parse "$sha^{commit}")" = "$sha"
-          test "$sha" = "c28b4a061aedfe261b8632843956265df4a4bf74"
+          test "$sha" = "3de43c92c72bdee07e7ae52a1a3a46b286cb5790"
           git merge-base --is-ancestor "$CONTROL_SHA" "$sha"
+          git merge-base --is-ancestor c28b4a061aedfe261b8632843956265df4a4bf74 "$sha"
           git merge-base --is-ancestor "$RUNTIME_FIX_SHA" "$sha"
           git merge-base --is-ancestor "$COMPARATOR_FIX_SHA" "$sha"
           git diff --exit-code "$CONTROL_SHA" "$sha" -- uv.lock uv.toml
@@ -59,19 +60,19 @@ jobs:
           test -z "$(git status --porcelain)"
           command -v xvfb-run
           command -v google-chrome
-          support="$RUNNER_TEMP/mb-release-comparison-exp150"
+          support="$RUNNER_TEMP/mb-release-comparison-exp151"
           mkdir -p "$support"/{tmp,uv,cargo,evidence}
           export TMPDIR="$support/tmp" UV_CACHE_DIR="$support/uv" CARGO_TARGET_DIR="$support/cargo"
           git worktree add --detach "$support/control" "$CONTROL_SHA"
           git worktree add --detach "$support/candidate" "$CANDIDATE_SHA"
           test "$(git -C "$support/control" rev-parse HEAD)" = "$CONTROL_SHA"
           test "$(git -C "$support/candidate" rev-parse HEAD)" = "$CANDIDATE_SHA"
-          test "$(git rev-parse "$CANDIDATE_SHA^{tree}")" = "c1ece97a6ff556d1682f7f64dd35c9863655d0b0"
+          test "$(git rev-parse "$CANDIDATE_SHA^{tree}")" = "3091e973926b465dd6f6b09b8ce3e7b114750c06"
           git rev-parse "$CONTROL_SHA^{tree}" "$CANDIDATE_SHA^{tree}" > "$support/evidence/source-trees.txt"
           git show --no-patch --format=fuller "$CONTROL_SHA" "$CANDIDATE_SHA" > "$support/evidence/source-commits.txt"
           cp .github/cli-0170-campaign .github/cli-0170-backend.py .github/cli-0170-pairs.py .github/cli-0170-age-guard.py "$support/evidence/"
           cp .github/workflows/cli-0170-performance.yml "$support/evidence/"
-          cp explorations/performance-loop/experiments/exp-150-protocol.txt "$support/evidence/"
+          cp explorations/performance-loop/experiments/exp-151-protocol.txt "$support/evidence/"
           df -h "$support"
           mkdir -p "$support/control-wheel"
           cd "$support/candidate"
@@ -79,7 +80,7 @@ jobs:
           uv --config-file uv.toml build --clear --no-build-isolation --wheel --out-dir "$support/candidate-wheel"
           curl --fail --silent --show-error --retry 3 https://pypi.org/pypi/metabrowser/0.16.0/json > "$support/release.json"
           control_file=metabrowser-0.16.0-py3-none-any.whl
-          control_url="$(jq -er --arg hash "$CONTROL_WHEEL_SHA256" --arg file "$control_file" '.urls[] | select(.digests.sha256==$hash and .filename==$file) | .url' "$support/release.json")"
+          control_url="$(jq -er --arg hash "$CONTROL_WHEEL_SHA256" --arg file "$control_file" '.urls[] | select(.digests.sha256==$hash and .filename==$file and .yanked==false) | .url' "$support/release.json")"
           [[ "$control_url" == https://files.pythonhosted.org/* ]]
           curl --proto '=https' --fail --silent --show-error --retry 3 "$control_url" -o "$support/control-wheel/$control_file"
           echo "$CONTROL_WHEEL_SHA256  $support/control-wheel/$control_file" | sha256sum --check
@@ -120,11 +121,17 @@ jobs:
             "$support/project-$PROJECTS" "$PROJECTS"
           test -z "$(git status --porcelain)"
           cp "$support/project-$PROJECTS/.bench-corpus.json" "$support/evidence/corpus.json"
+          node "$GITHUB_WORKSPACE/.github/evidence/instrument.cjs" \
+            "$support/candidate/explorations/performance-loop/capture-browser.js" \
+            "$support/evidence/diagnostic-driver"
+          cp "$GITHUB_WORKSPACE/.github/evidence/instrument.cjs" "$support/evidence/diagnostic-driver/"
+          printf '%s  %s\n' '3a6e498d5f252b62f43c35f43219cad8edf8bb5113ebd291af9f3a28924794d2' "$support/evidence/diagnostic-driver/capture-browser.js" | sha256sum --check
+          printf '%s  %s\n' '10b7ad31bebfd5824cfdeceecbc022cc1194c6dfaf417706cb6108aaf28e0e25' "$support/evidence/diagnostic-driver/post-profile-timing.cjs" | sha256sum --check
       - name: Capture cold paired startup runs
         shell: bash
         run: |
           set -euo pipefail
-          support="$RUNNER_TEMP/mb-release-comparison-exp150"
+          support="$RUNNER_TEMP/mb-release-comparison-exp151"
           results="$support/evidence"
           export TMPDIR="$support/tmp" UV_CACHE_DIR="$support/uv" CARGO_TARGET_DIR="$support/cargo"
           export XDG_CACHE_HOME="$support/cache" XDG_CONFIG_HOME="$support/config"
@@ -132,11 +139,11 @@ jobs:
           cd "$support/candidate"
           python_run=(uv --config-file uv.toml run --frozen python)
           bench=("${python_run[@]}" explorations/performance-loop/run.py)
-          control_label=exp-150-cli-0170-${CANDIDATE_SHA:0:12}-v0160
-          candidate_label=exp-150-cli-0170-${CANDIDATE_SHA:0:12}-candidate
+          control_label=exp-151-cli-0170-${CANDIDATE_SHA:0:12}-v0160
+          candidate_label=exp-151-cli-0170-${CANDIDATE_SHA:0:12}-candidate
           ledger=explorations/performance-loop/results/runs.jsonl
           pending=explorations/performance-loop/results/pending.json
-          capture_driver="$PWD/explorations/performance-loop/capture-browser.js"
+          capture_driver="$support/evidence/diagnostic-driver/capture-browser.js"
           control_wheel="$(cat "$support/control.wheel-path")"
           candidate_wheel="$(cat "$support/candidate.wheel-path")"
           {
@@ -194,7 +201,7 @@ jobs:
             test "$("$support/browser-env/bin/metab" --version)" = "metab $expected"
             "${bench[@]}" serve --metab "$support/browser-env/bin/metab" \
               --artifact "$wheel" --build-ref "$ref" \
-              --tree "$support/project-$PROJECTS" --files "$count" --exp exp-150 --label "$label"
+              --tree "$support/project-$PROJECTS" --files "$count" --exp exp-151 --label "$label"
           }
 
           wait_for_http() {
@@ -412,18 +419,30 @@ jobs:
           "${python_run[@]}" "$GITHUB_WORKSPACE/.github/cli-0170-pairs.py" "$results" "$PAIRS"
           test "$backend_status" = 0
           test "$candidate_hard_failure" = 0
+      - name: Retain existing server logs after all captures
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          support="$RUNNER_TEMP/mb-release-comparison-exp151"
+          source_logs="$support/candidate/explorations/performance-loop/results"
+          mkdir -p "$support/evidence/server-logs"
+          if [[ -d "$source_logs" ]]; then
+            find "$source_logs" -maxdepth 1 -type f -name 'server-[0-9]*.log' \
+              -exec cp -p -t "$support/evidence/server-logs" -- {} +
+          fi
       - name: Hash retained evidence
         if: always()
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/mb-release-comparison-exp150/evidence"
+          cd "$RUNNER_TEMP/mb-release-comparison-exp151/evidence"
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
       - name: Upload diagnostic evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cli-0170-exp-150-${{ env.CANDIDATE_SHA }}
-          path: ${{ runner.temp }}/mb-release-comparison-exp150/evidence
+          name: cli-0170-exp-151-${{ env.CANDIDATE_SHA }}
+          path: ${{ runner.temp }}/mb-release-comparison-exp151/evidence
           if-no-files-found: warn
           retention-days: 30

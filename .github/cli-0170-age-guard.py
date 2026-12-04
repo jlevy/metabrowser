@@ -280,7 +280,7 @@ def main() -> int:
     if destination.exists():
         parser.error("refusing to overwrite a prior age-admission report")
     report: dict[str, Any] = {
-        "protocol": "exp-150", "phase": args.phase, "pairs": args.pairs,
+        "protocol": "exp-151", "phase": args.phase, "pairs": args.pairs,
         "backend_phase_seconds": BACKEND_PHASE_SECONDS,
         "maximum_live_wait_seconds": LIVE_WAIT_SECONDS,
         "clock_margin_ns": CLOCK_MARGIN_NS,
