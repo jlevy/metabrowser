@@ -12,7 +12,7 @@ An operator with several coding agents running should be able to see how many mo
 responses just completed, where the tokens went, and what an individual agent is doing.
 Add a built-in Metabrowser plugin, proposed name `live-agents`, with two independently
 addressable views. **Usage** opens on an agent home or a folder containing agent homes.
-**Conversation** opens on a session file.
+**Conversation** opens on a session file or on a catalog session with indexed history.
 A usage bar leads to the sessions and responses that contributed to it.
 A message or tool result opens its source record.
 Both views work against saved sessions as well as live writers.
@@ -128,8 +128,13 @@ Introduce a compatibility wrapper only when a released external consumer require
 
 The source manifest separately matches Claude, Codex exec, Codex rollout, Gemini and Pi
 for `agent-log`, and names a binary `agent-thread` kind for compressed rollouts.
-Use a cheap offer predicate at the view boundary to distinguish the providers and
-address spaces each view supports.
+Add a view eligibility check that uses the classified adapter, source address space, and
+available capabilities already carried by the file or session model.
+Extend the host registry if needed.
+The existing text-prefix `offer` runs only on text envelopes, which excludes both JSONL
+logs and binary threads.
+Pin the view list through `metab --api` for Claude, both Codex file forms, unsupported
+Gemini and Pi logs, and Git pins.
 Keep expensive module imports, styles, discovery and archive reads out of folder offer
 checks. Git pins can display a historical projection from the pinned content with follow
 unavailable. An unrecognized format opens its existing Source or Log view.
@@ -209,6 +214,10 @@ A configured source label identifies that scope.
 It becomes an account grouping only through an explicit mapping.
 Keep unclassified values visible.
 Keep source roots separate even when session IDs or aliases collide.
+Allow an operator to select multiple agent homes under the served root through the same
+scope model in the browser and CLI. Include sibling homes for the same harness.
+Resolve and authorize each root independently, and address sessions by home, agent, and
+session ID so their links remain unambiguous.
 Use canonical ownership across proven copies, forks and resumed segments within an
 identity domain. When evidence conflicts, retain the alternatives and expose the
 ambiguity.
@@ -241,6 +250,9 @@ activity, with the supported periods for each surface.
 Allow native fitting and wrapping in a narrow pane.
 The speedometer offers Live, 5m, 15m, 60m, 6h, 24h, 7d, 30d and 90d. Label historical
 totals and bucket widths explicitly.
+With archive coverage, add All history and a date interval to the historical controls.
+Bound the bucket count for either selection and keep each bucket linked to the records
+that contributed to it.
 Present provider/model stacks and subtotals, and allow grouping and filtering by
 account, provider, model, project, worktree, session and optionally descendants.
 “Other” drills down to the member groups.
@@ -260,7 +272,11 @@ individual rows. Bound cache size, support inspect/clear/rebuild and prune obsol
 generations. A cache write failure leaves bounded recent views usable with degraded
 coverage.
 
-Discover archived sessions and compressed rollouts explicitly.
+Discover archived sessions and compressed rollouts explicitly, including the older
+single-document Codex rollouts and untyped JSONL described in the format survey.
+Give each known format a discovery and decoding fixture.
+Recover readable messages and report unavailable metering when the source lacks usage
+evidence.
 Decode zstd incrementally with bounded decoded bytes, expansion ratio, time and
 concurrency. For deep paging measure sparse checkpoints or a private rebuildable seek
 index. Read-only SQLite history is a labelled fallback for events and turn activity.
@@ -280,7 +296,9 @@ unavailable.
 Use the session catalog for both the full list and the searchable quick chooser.
 Open a home, one session, or one session with its descendants through a stable,
 shareable subject and view selection.
-Sort and filter active and historical sessions by agent, provider, account, model,
+Give indexed sessions without a rollout a home-qualified Conversation address.
+Open it from the same chooser and use the database source identity when drilling into an
+item. Sort and filter active and historical sessions by agent, provider, account, model,
 project, worktree, origin, last activity and status.
 Each chooser row identifies checkout type and path, title, model and native relative
 age. Reveal full values on focus or hover.
@@ -431,7 +449,7 @@ diagnostics and test evidence.
 | Check | Acceptance evidence |
 | --- | --- |
 | Reader correctness and recovery | Synthetic sequenced writers exercise split UTF-8, CRLF, no final newline, malformed JSON, an oversized record, rotation, truncate/regrow, same-size rewrite, deletion/reappearance, hidden pages, restart, overflow and concurrent sources. Compare captured identities and order against a writer ledger. Require zero silent loss or duplicate delivery, or an explicitly delimited unrecoverable gap. |
-| Provider and ledger accounting | Golden fixtures for Claude multi-block messages and retries, Codex response/summary echoes and counter resets, resumed/copied segments, children, revisions, differing accounts with identical IDs, unknown models, absent breakdowns, compressed and database-only sources. Compare raw facts, grouped sums, per-session and family totals, late corrections, gaps, and filtered drills through the CLI and both views. |
+| Provider and ledger accounting | Golden fixtures for Claude multi-block messages and retries, Codex response/summary echoes and counter resets, resumed/copied segments, children, revisions, unknown models, absent breakdowns, compressed and database-only sources. Use two sibling homes with the same session ID to verify separate account totals and navigation. Compare historical totals and drill-down through the CLI and Usage for an observation older than 90 days. Exercise the chooser, indexed record and Back with the rollout absent. |
 | Terminal and plugin parity | Register every new route, persisted state and functional interaction with its `metab --api` golden or production-JavaScript browserless session. Load an independent sample adapter/renderer using only public contracts. Exercise plugin absence, data-hook errors, navigation, keyboard and disposal. Run the parity checker and `make verify` in the native checkout. |
 | Native UI and performance | Browser evidence in both themes, short and narrow panes, enlarged type, long names, large trees and child expansions. Assert computed text roles, icon orientation, single tooltip, native Markdown and virtualized Tree, keyboard disclosure, focus and scroll anchoring. Pin screenshots for the latest-model strip with its token-flow diagram, vertical tooltips, and matching Meter and chart headings. Golden-test selecting each segmented range and activating the single waveform/LIVE toggle by mouse and keyboard, including its pressed and disabled semantics. Check retained DOM size, frame time and hidden-tab work during bursts. |
 | Tail and live latency | Use one reproducible synthetic writer, filesystem and watch mode. Compare steady-state single-file output to GNU `tail -F`, multi-file fairness and resources to lnav or MultiTail, and big-file initial read to lnav or klogg. Measure writer-to-read, read-to-paint, observation lag, cold first paint, throughput, idle CPU, RSS, descriptors and bytes reread. Include a 30-minute steady run, a noisy writer beside a sparse one, and rotation/reconnect. Publish medians, p95 and worst run. |
