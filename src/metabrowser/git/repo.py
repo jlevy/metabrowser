@@ -319,11 +319,32 @@ async def repo_info(root: Path | GitLocation) -> tuple[RepoContext | None, GitRe
             return entry.context, entry.info
         # Past the TTL: an unchanged refs' state keeps the identity without running Git.
         if entry.state is not None and await owned_ref_state(location) == entry.state:
-            entry.expires_at = now + GIT_REPO_INFO_TTL_S
-            if now - entry.discovered_at >= GIT_REPO_INFO_MAX_AGE_S:
-                _rediscover_in_background(location)
-            return entry.context, entry.info
+            return _reuse_checked_entry(location, entry, now)
     return await _discover_and_keep(location, entry)
+
+
+async def repo_info_for_refs(
+    location: GitLocation, state: str | None
+) -> tuple[RepoContext | None, GitRepoInfo]:
+    """Use Git's checkout identity for a captured, owned ref state.
+
+    The TTL cannot vouch for HEAD when the caller has already observed moved
+    refs. When their state cannot be named, discover through Git on this read.
+    """
+
+    entry = _REPO_CACHE.get(location.identity)
+    if state is not None and entry is not None and entry.state == state:
+        return _reuse_checked_entry(location, entry, time.monotonic())
+    return await _discover_and_keep(location, entry)
+
+
+def _reuse_checked_entry(
+    location: GitLocation, entry: _Entry, now: float
+) -> tuple[RepoContext | None, GitRepoInfo]:
+    entry.expires_at = now + GIT_REPO_INFO_TTL_S
+    if now - entry.discovered_at >= GIT_REPO_INFO_MAX_AGE_S:
+        _rediscover_in_background(location)
+    return entry.context, entry.info
 
 
 async def _discover_and_keep(
@@ -391,4 +412,5 @@ __all__ = [
     "clear_repo_cache",
     "forget_repo_info",
     "repo_info",
+    "repo_info_for_refs",
 ]

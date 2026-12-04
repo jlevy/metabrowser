@@ -39,7 +39,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from strif import file_mtime_hash
 
 from metabrowser import server_timing
-from metabrowser.asset_stamps import StampedTree, content_digest, split_stamp
+from metabrowser.asset_stamps import StampedTree, TreeStamp, content_digest, split_stamp
 from metabrowser.directory_content import DirectoryRef
 from metabrowser.encoded_assets import EncodedAssetResponse, file_loader
 from metabrowser.http_caching import (
@@ -92,9 +92,8 @@ def plugin_asset_trees(plugins: list[LoadedPlugin]) -> dict[str, StampedTree]:
     }
 
 
-def plugin_asset_prefix(name: str, tree: StampedTree | None) -> str:
+def plugin_asset_prefix(name: str, stamp: TreeStamp | None) -> str:
     """The path a page addresses *name*'s files under: stamped when the tree is."""
-    stamp = tree.stamp() if tree is not None else None
     if stamp is None:
         return f"/plugin-static/{name}"
     return f"/plugin-static/{name}/@{stamp.digest}"

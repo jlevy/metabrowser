@@ -4548,6 +4548,9 @@ branch or detached commit, or **Pinned revision** and the ref or commit being se
 A named branch or tag has its shared
 [action menu](project/architecture/arch-interface-git-history.md#action-menu) in this
 summary, with copy and open actions.
+The panel keeps its width when a ref name is long.
+The chip shrinks to fit the summary, and its action and accessible name still use the
+full ref.
 Closing that action menu with Escape returns focus to the outer chooser button.
 
 The chooser has a tab for each list, a filter box, and one row per ref.
@@ -4761,6 +4764,25 @@ revisions.
   beside `HEAD_WATCH_PATH` in `file_watches.py`. A page that shows a ref has no event
   stream, so there the entry names `HEAD` as each listing reads it: when the list opens
   and when the tab is shown.
+
+- **Entering origin data fetches it.** Opening a checkout’s Remotes or Tags list, or
+  either list of a mirror, asks for a real background fetch through
+  `POST /api/source/refresh` with `{"for": "refs"}`, without the page’s freshness-window
+  condition or ordinary Refresh’s companion-only optimization.
+  This intent fetches branches and tags alone; it does not refresh attended pull-request
+  data. The chooser shares one pending request across its origin lists.
+  Each later visit explicitly joins work already running, promoting a quiet fetch that
+  the reader now depends on.
+  Cached rows stay usable while the list follows the operation through its ordinary refs
+  reads. The first successful listing consumes the entry’s fetch intent, including a
+  filtered listing that superseded the initial read.
+  Subsequent filters and polls only read.
+  Working tree and a checkout’s own Branches ask nothing of the origin.
+  The shared operational-status component shows progress, cancellation or failure and
+  recovery. Ordinary success has no explanatory paragraph: only a compact fetched age,
+  with the exact timestamp in the shared tooltip.
+  That age is the last successful fetch, so a pending or failed attempt never makes old
+  refs look fresh.
 
 - **Refresh reads the list again and fetches the origin.** The navigation’s
   [Refresh](#refresh-retry-and-reload-page) reads an open list again in place, with its

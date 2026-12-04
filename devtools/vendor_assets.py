@@ -30,11 +30,11 @@ NODE_MODULES = REPO / "node_modules"
 # A new whole-graph namespace keeps every relative import off previously immutable
 # Mermaid URLs after replacing its embedded sanitizer. Keep the standalone module
 # beside the chunks so their existing immutable-prefix policy covers it too.
-MERMAID_DIR = "mermaid-12.3.0-dompurify-3.4.18"
+MERMAID_DIR = "mermaid-12.3.0-dompurify-3.5.0"
 MERMAID_SANITIZER_CHUNK = "chunks/mermaid.esm.min/chunk-VLFMOWSA.mjs"
 MERMAID_SANITIZER_INPUT_SHA256 = "5c6a2e5a90b03d333426f42c383842c17d75d845dd2a97731dc83fe130d150fd"
-MERMAID_SANITIZER_OUTPUT_SHA256 = "e8a50d551512fc60eb570f5ccb7c698cf5662692ebe3d41b9b65ae2c4e9ab7fe"
-DOMPURIFY_MODULE = "purify-3.4.18.es.mjs"
+MERMAID_SANITIZER_OUTPUT_SHA256 = "dbdc1141e039583969c7fe117b2a692fcf631d3318603c22e11b07f5038b2b6d"
+DOMPURIFY_MODULE = "purify-3.5.0.es.mjs"
 
 # The largest vendored file is Mermaid 12.3.0's ELK layout chunk, 1,620,399 bytes.
 PER_FILE_CAP_BYTES = 1_700_000
@@ -319,6 +319,13 @@ def check() -> list[str]:
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     pins = _pinned_versions()
     tree_dests = {tree.dest for tree in TREES}
+    obsolete_graphs = sorted(
+        path.name
+        for path in VENDOR_DIR.glob("mermaid-*-dompurify-*")
+        if path.is_dir() and path.name not in tree_dests
+    )
+    if obsolete_graphs:
+        problems.append(f"obsolete Mermaid graphs would ship: {obsolete_graphs}")
     expected_dests = {entry.dest for entry in ENTRIES}
     flat = {dest for dest, record in manifest.items() if record.get("tree") is None}
     if flat != expected_dests:

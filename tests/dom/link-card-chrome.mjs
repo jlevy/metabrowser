@@ -414,6 +414,15 @@ try {
     );
   };
 
+  const saysFileSize = (label, card) =>
+    check(
+      `${label}: the tooltip includes file size`,
+      card?.lines.some(
+        (line) => line.classes.includes("tip-detail") && /\d [KMG]?B\b/.test(line.text),
+      ) === true,
+      JSON.stringify(card?.lines),
+    );
+
   // A file's or folder's card names the path its link's address opens.
   const VIEW = "/view/";
   const viewPath = (name, card) =>
@@ -486,12 +495,23 @@ try {
       `${Math.round(delay)} ms, window [${low}, ${Math.round(high)})`,
     );
     says(label, card, { identity });
+    // The first metadata read can still be starting its Markdown worker when the card
+    // appears. A visible tooltip holds still; later rests check its metadata once that
+    // first read has finished, rather than making the destination wait for it.
+    await waitFor(
+      `performance.getEntriesByType("resource").some((entry) => {
+        const address = new URL(entry.name);
+        return address.pathname === "/api/file" &&
+          address.searchParams.get("path") === ${JSON.stringify(decodeURIComponent(card.href.slice(VIEW.length)))} &&
+          address.searchParams.get("metadata") === "1" && entry.startTime >= ${card.arrived};
+      })`,
+      `${label}: its first file metadata read finishes`,
+    );
+    const settled = await evaluate(READ);
     check(
-      `${label}: the tooltip includes file size`,
-      card.lines.some(
-        (line) => line.classes.includes("tip-detail") && /\d [KMG]?B\b/.test(line.text),
-      ),
-      JSON.stringify(card.lines),
+      `${label}: the visible card holds still when metadata arrives`,
+      settled.up && settled.ups === 1 && settled.html === card.html,
+      JSON.stringify({ before: card.lines, after: settled.lines, ups: settled.ups }),
     );
     await pointAt(park.x, park.y);
   };
@@ -512,6 +532,7 @@ try {
     await firstRest(expected.fileText, viewPath);
     await away();
     const card = await rest(expected.fileText);
+    saysFileSize("the plain folder's next file rest", card);
     check(
       "the file card shows the document's front-matter title",
       card?.lines.some((line) => line.text === expected.documentTitle) === true,
@@ -700,6 +721,7 @@ try {
         identity: viewPath,
         lines: [],
         omitsTitle: true,
+        fileSize: true,
         first: "at once",
       },
       {
@@ -822,6 +844,9 @@ try {
       const last = cards[cards.length - 1];
       if (last !== undefined) {
         const label = `${JSON.stringify(link.text)}, by its last rest`;
+        if (link.fileSize) {
+          saysFileSize(label, last);
+        }
         if (link.omitsTitle) {
           check(
             `${label}: no title line without a front-matter title`,

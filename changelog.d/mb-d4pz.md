@@ -1,1 +1,0 @@
-- Markdown file icons use the same blue hue as links, with a darker tone in both themes.
