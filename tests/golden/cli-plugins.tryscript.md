@@ -635,7 +635,9 @@ $ metab --plugin markdown --json
         "printable": true,
         "print_profile": "document",
         "render_runtime": "kpress",
-        "local_file": false
+        "local_file": false,
+        "local_file_exts": null,
+        "accepts_metadata": null
       },
       {
         "kind": "markdown",
@@ -647,7 +649,9 @@ $ metab --plugin markdown --json
         "printable": true,
         "print_profile": "source",
         "render_runtime": "client",
-        "local_file": false
+        "local_file": false,
+        "local_file_exts": null,
+        "accepts_metadata": null
       },
       {
         "kind": "mermaid",
@@ -659,7 +663,9 @@ $ metab --plugin markdown --json
         "printable": false,
         "print_profile": "plain",
         "render_runtime": "kpress",
-        "local_file": false
+        "local_file": false,
+        "local_file_exts": null,
+        "accepts_metadata": null
       },
       {
         "kind": "mermaid",
@@ -671,7 +677,9 @@ $ metab --plugin markdown --json
         "printable": true,
         "print_profile": "source",
         "render_runtime": "client",
-        "local_file": false
+        "local_file": false,
+        "local_file_exts": null,
+        "accepts_metadata": null
       }
     ],
     "data_hooks": [],
