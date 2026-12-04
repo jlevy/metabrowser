@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+from devtools import compare_builds
 from devtools.compare_builds import (
     comparison_failures,
     comparison_payload,
@@ -197,3 +199,55 @@ def test_report_is_written_as_machine_readable_json(tmp_path: Path) -> None:
     write_report(report, output)
 
     assert json.loads(output.read_text(encoding="utf-8")) == report
+
+
+def test_later_live_tally_mismatch_invalidates_a_comparison(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    def run_once(command: list[str], tree: str, _poll: float, _deadline: float) -> dict[str, Any]:
+        index = next(observations)
+        return {
+            **_runs()["candidate"][0],
+            "final_tally_wall_ns": [index, index + 1],
+            "final": {
+                "rows": {"root": tree, "tree": []},
+                "tallies": {
+                    "root": tree,
+                    "summary": {},
+                    "tally_cache_status": "done",
+                    "tree": [],
+                    "recency_tallies": [["live", 0, int(index == 3 and command == ["candidate"])]],
+                },
+            },
+        }
+
+    observations = iter(range(4))
+    output = tmp_path / "comparison.json"
+    monkeypatch.setattr(compare_builds, "resolve_executable", lambda name: name)
+    monkeypatch.setattr(compare_builds, "run_once", run_once)
+    monkeypatch.setattr(
+        compare_builds.subprocess, "run", lambda command, **_: SimpleNamespace(stdout=command[0])
+    )
+
+    result = compare_builds.main(
+        [
+            str(tmp_path),
+            "--baseline",
+            "baseline",
+            "--candidate",
+            "candidate",
+            "--runs",
+            "2",
+            "--output",
+            str(output),
+        ]
+    )
+
+    report = json.loads(output.read_text())
+    assert result == 1
+    assert report["equivalence"]["tallies"]["difference_count"] == 0
+    assert report["validation_errors"] == ["pair 2: tallies responses differ (1 found)"]
+    baseline, candidate = (report["runs"][side][1] for side in ("baseline", "candidate"))
+    assert baseline["final_tallies"]["recency_tallies"] == [["live", 0, 0]]
+    assert candidate["final_tallies"]["recency_tallies"] == [["live", 0, 1]]
+    assert baseline["final_tally_wall_ns"][1] == candidate["final_tally_wall_ns"][0]
