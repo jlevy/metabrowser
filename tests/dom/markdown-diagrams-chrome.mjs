@@ -21,6 +21,8 @@
 //   and Escape closes it;
 // - each copy button carries the app's tooltip and copies its own diagram's source;
 // - the `.mmd` file's Diagram view draws its diagram as the document does;
+// - the actual diff renderer preserves standalone input in Full, draws both changed
+//   revisions whole in Diff, always uses isolation, and releases it on Source/disposal;
 // - untrusted text's diagrams drawn isolated (`drawDiagrams(root, {isolated: true})`, as a
 //   pull request's page draws them) load nothing that their image shape, a `themeCSS`
 //   directive or front matter, a `fontFamily` directive, a state diagram's `classDef`, or
@@ -39,6 +41,7 @@
 // Each step writes `phase <name> <ms since start>` to stderr. It prints
 // `markdown diagrams in Chrome: <n> checks passed`, or the failures and exits 1.
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
@@ -50,6 +53,7 @@ if (!metab || !root || !port || !state || !process.env.CHROME_BIN) {
   );
 }
 const base = `http://127.0.0.1:${port}`;
+const diffFixture = JSON.parse(fs.readFileSync(path.join(state, "diff-diagrams.json"), "utf8"));
 const started = Date.now();
 const phase = (name) => process.stderr.write(`phase ${name} ${Date.now() - started}\n`);
 // What a page fetches only when it draws a diagram: the vendored library, KPress's
@@ -473,6 +477,8 @@ async function checkProfile(profile) {
         copy: button?.getAttribute("data-mb-copy-text") ?? null,
       };
     })`);
+    const documentSources = await page.evaluate(`${FIGURES}.map((figure) =>
+      figure.querySelector("pre code").textContent)`);
     check(
       `${profile} each copy button carries the app's tooltip and its diagram's source`,
       copies.length === 3 &&
@@ -553,6 +559,119 @@ async function checkProfile(profile) {
     );
     await collectViolations();
     phase(`${profile} file`);
+
+    // The exact production comparison path, shared by PR and stack Docs/Changes.
+    // Even a trusted page must isolate comparison content. The projection is made
+    // by the server from the same bytes as the standalone document above.
+    await page.send("Page.navigate", { url: `${base}/view/plain.md` });
+    await page.waitFor(`!!(${VIEW}?.querySelector("pre"))`);
+    await page.evaluate(`(async () => {
+      const mb = window.metabrowser;
+      await mb.ensureKindAssets("diff");
+      await mb.plugins.load("diff");
+      const {mountDiffView} = await import("/plugin-static/diff/diff-view.js");
+      const markdownViews = await import("/plugin-static/diff/diff-markdown.js");
+      const fixture = ${JSON.stringify(diffFixture)};
+      const host = document.createElement("div");
+      host.id = "diagram-diff-proof";
+      (${VIEW}).replaceChildren(host);
+      const gate = new Promise(resolve => { globalThis.__releaseDiagramPlugin = resolve; });
+      const delayed = {...mb, plugins: {load: async name => {
+        if (name === "markdown") await gate;
+        return mb.plugins.load(name);
+      }}};
+      globalThis.__diagramDiff = mountDiffView(host, fixture.document, delayed, {
+        markdownViews,
+        renderMarkdown: async (_id, _signal, ask) => fixture.answers["view=" + ask.view],
+        layout: "unified", show: "full", unfold: true,
+      });
+      return true;
+    })()`);
+    await page.waitFor("!!document.querySelector('#diagram-diff-proof pre[lang=\"mermaid\"]')");
+    await page.evaluate(`document.querySelector('#diagram-diff-proof .diff-markdown-control [data-chip-value="source"]').click(),
+      globalThis.__releaseDiagramPlugin(), true`);
+    await page.evaluate(frames());
+    check(
+      `${profile} a diagram plugin arriving after Source mounts nothing`,
+      await page.evaluate(
+        'document.querySelectorAll("iframe.metabrowser-diagram-frame").length === 0 && !document.querySelector("#diagram-diff-proof .kpress-diagram")',
+      ),
+    );
+    await page.evaluate(
+      "document.querySelector('#diagram-diff-proof .diff-markdown-control [data-chip-value=\"rendered\"]').click(), true",
+    );
+    await page.waitFor(SETTLED(3), 30000);
+    await page.evaluate(frames());
+    const diffSources = await page.evaluate(`${FIGURES}.map((figure) =>
+      figure.querySelector("pre code").textContent)`);
+    check(
+      `${profile} Full preserves the standalone diagram input byte for byte`,
+      JSON.stringify(diffSources) === JSON.stringify(documentSources),
+      { diffSources, documentSources },
+    );
+    const diffFigures = await page.evaluate(DESCRIBE);
+    check(
+      `${profile} Full draws valid diagrams as loaded images and keeps broken source`,
+      diffFigures
+        .slice(0, 2)
+        .every(
+          (figure) =>
+            figure.drawing === "img" && figure.loaded && figure.width > 40 && figure.height > 20,
+        ) &&
+        diffFigures[2]?.status === "error" &&
+        diffFigures[2].sourceShown,
+      diffFigures,
+    );
+    const frameCount = () =>
+      page.evaluate('document.querySelectorAll("iframe.metabrowser-diagram-frame").length');
+    check(`${profile} the diff uses one shared isolated frame`, (await frameCount()) === 1);
+    const chooseDiff = (scope, value) =>
+      page.evaluate(`(() => {
+      const chip = document.querySelector('#diagram-diff-proof ' + ${JSON.stringify(scope)} +
+        ' [data-chip-value="' + ${JSON.stringify(value)} + '"]');
+      if (!chip || chip.getAttribute("aria-disabled") === "true") throw new Error("unreachable chooser");
+      chip.click(); return true;
+    })()`);
+    await chooseDiff(".diff-markdown-control", "source");
+    await page.waitFor(
+      'document.querySelectorAll("iframe.metabrowser-diagram-frame").length === 0',
+    );
+    check(
+      `${profile} Source is reachable and releases the isolated frame`,
+      await page.evaluate('!document.querySelector("#diagram-diff-proof .diff-file-body").hidden'),
+    );
+    await chooseDiff(".diff-markdown-control", "rendered");
+    await page.waitFor(SETTLED(3), 30000);
+    await page.waitFor(
+      'document.querySelectorAll("iframe.metabrowser-diagram-frame").length === 1',
+    );
+    check(
+      `${profile} returning to Rendered rebinds each toolbar exactly once`,
+      await page.evaluate(`${FIGURES}.every((figure) =>
+        figure.querySelectorAll(".kpress-diagram-copy").length === 1)`),
+    );
+    await chooseDiff(".diff-show-control", "diff");
+    await page.waitFor(SETTLED(4), 30000);
+    const both = await page.evaluate(DESCRIBE);
+    const changed = await page.evaluate(`${FIGURES}.slice(0, 2).map((figure) => ({
+      source: figure.querySelector("pre code").textContent,
+      marks: figure.querySelectorAll("pre ins, pre del").length,
+    }))`);
+    check(
+      `${profile} Diff renders both revisions as whole diagrams`,
+      both.slice(0, 3).every((figure) => figure.drawing === "img" && figure.loaded) &&
+        changed[0].source.includes("C[Before]") &&
+        changed[1].source.includes("C[Done]") &&
+        changed.every((figure) => figure.marks === 0),
+      { both, changed },
+    );
+    await page.evaluate("globalThis.__diagramDiff.dispose(), true");
+    await page.waitFor(
+      'document.querySelectorAll("iframe.metabrowser-diagram-frame").length === 0',
+    );
+    check(`${profile} disposing the comparison releases all isolated leases`, true);
+    await collectViolations();
+    phase(`${profile} comparison`);
     check(`${profile} no page threw`, thrown.length === 0, thrown);
     // Only Mermaid's measuring <style>, and the control's loads from the counting server,
     // and only where the untrusted policy blocks them.

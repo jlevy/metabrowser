@@ -208,7 +208,7 @@ def test_every_builtin_loads_exactly_the_providers_it_declares() -> None:
         "agents": {"structured"},
         "binary": set(),
         "delimited": {"table"},
-        "diff": {"pdf", "structured"},
+        "diff": {"markdown", "pdf", "structured"},
         "event_log": {"agents"},
         "folder": {"markdown"},
         "fsqlite": {"sqlite", "table"},

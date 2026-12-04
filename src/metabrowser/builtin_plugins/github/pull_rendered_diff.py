@@ -537,14 +537,10 @@ async def _project(
     if not patch.hunks:
         # A rename or a mode change: the content did not change, and the page says so.
         return _fallback(reason="no_changes")
-    rewrite: Callable[[str, bool], str | None] | None = None
-    if change.new is not None:
-        path = _path(change.new)
 
-        def head_reference(href: str, image: bool) -> str | None:
-            return snapshot.reference(path, href, image)
-
-        rewrite = head_reference
+    def rewrite(href: str, image: bool, side: Literal["old", "new"]) -> str | None:
+        entry = change.old if side == "old" else change.new
+        return None if entry is None else snapshot.reference(_path(entry), href, image, side)
 
     with phase("render"):
         prepared = await projection_worker(state).prepare(

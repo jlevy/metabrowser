@@ -704,7 +704,7 @@ ELEMENTS: Final[tuple[Drawn, ...]] = (
         "Image in a rendered Markdown file",
         "PR page",
         "pull-image",
-        lambda built: f"{built.image_route}&path={_APP}",
+        lambda built: f"{built.image_route}&side=new&path={_APP}",
         _image,
         # The pair is admitted from the record; the path is resolved in the head's tree.
         frozenset({"rev-parse", "cat-file"}),

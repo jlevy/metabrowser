@@ -10,12 +10,17 @@ shows its error, every control's glyph is in the page, the dialog draws the diag
 fitted and centered, a ``.mmd`` file draws as a document does, a document with no
 diagram fetches nothing of Mermaid's, and untrusted text's diagrams drawn isolated, as a
 pull request's page draws them, load nothing their image shape or their own CSS names
-(``builtin_plugins/markdown/diagram-frame.js``). Without Chrome this
+(``builtin_plugins/markdown/diagram-frame.js``). The production diff renderer draws the
+same final diagram input as the standalone document, renders changed revisions whole,
+and releases its isolated frame on Source and disposal under either trust mode.
+Without Chrome this
 skips (``require_chrome`` in ``tests/required_tools.py``).
 """
 
 from __future__ import annotations
 
+import difflib
+import json
 import os
 import re
 import socket
@@ -24,13 +29,19 @@ from pathlib import Path
 
 import pytest
 
+from metabrowser.diff.adapters.patch_file import parse_unified_patch
+from metabrowser.diff.format import dump_document
 from tests.process_group import GROUP_STOP_S, PROFILE_TEARDOWN_S, run_in_own_group
 from tests.required_tools import require_chrome, require_node
+from tests.test_diff_markdown_session import (  # pyright: ignore[reportPrivateUsage]
+    _projection,
+    _views,
+)
 
 SESSION = Path(__file__).resolve().parent / "dom" / "markdown-diagrams-chrome.mjs"
-# Two server starts and two Chrome launches, each opening three pages: the same shape as
-# tests/test_document_print_chrome.py with fewer pages, so its bound, which leaves room
-# for a cold first Chrome launch in CI, holds here too.
+# Two server starts and two Chrome launches, each opening standalone and comparison
+# fixtures. The complete session with comparisons took under 18 s locally; retain the
+# existing allowance for cold Chrome starts in CI.
 SESSION_TIMEOUT_S = 120
 # The longest the test can take: the session's bound, its process group stopped after it
 # (Chrome and both servers are in it), and the profile's teardown (tests/process_group.py).
@@ -83,6 +94,26 @@ def test_mermaid_diagrams_draw_in_chrome(tmp_path: Path, chrome_profile: Path) -
     (root / "flow.mmd").write_text(FLOW, encoding="utf-8")
     state = tmp_path / "state"
     state.mkdir()
+    old = DIAGRAMS.replace("C[Done]", "C[Before]")
+    patch = "".join(
+        difflib.unified_diff(
+            old.splitlines(keepends=True),
+            DIAGRAMS.splitlines(keepends=True),
+            fromfile="a/diagrams.md",
+            tofile="b/diagrams.md",
+        )
+    )
+    comparison = dump_document(parse_unified_patch(patch.encode()))
+    projection = _projection(old.encode(), DIAGRAMS.encode(), "diagrams.md")
+    (state / "diff-diagrams.json").write_text(
+        json.dumps(
+            {
+                "document": comparison,
+                "answers": _views(projection, "concise", "full", "prefer-full"),
+            }
+        ),
+        encoding="utf-8",
+    )
     result = run_in_own_group(
         [require_node(), str(SESSION), str(_METAB), str(root), str(_free_port()), str(state)],
         timeout_s=SESSION_TIMEOUT_S,

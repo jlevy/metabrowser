@@ -96,7 +96,7 @@ def _project(
             new=new,
             patch=patch,
             namespace=namespace,
-            rewrite_local=lambda href, _image: href,
+            rewrite_local=lambda href, _image, _side: href,
             stoppable=stoppable,
         )
 
@@ -171,7 +171,7 @@ def test_heading_and_fragment_names_are_scoped_by_file_and_side() -> None:
     assert new_id.endswith("-new-new")
     assert f'href="#{new_id}"' in blocks[4]["html"]
     assert "<a" not in blocks[2]["html"]
-    assert blocks[5]["html"] == "old"
+    assert 'src="old.png"' in blocks[5]["html"]
     assert 'src="new.png"' in blocks[6]["html"]
     another_file = _project(old, new, namespace="comparison/another")
     assert new_id not in another_file["blocks"][3]["html"]
@@ -471,20 +471,24 @@ def test_dense_frontmatter_is_bounded_by_its_nodes() -> None:
     assert "frontmatter" not in answer
 
 
-def test_rewrite_local_uses_only_live_links_and_assets() -> None:
+def test_rewrite_local_binds_images_to_both_sides_and_keeps_old_links_inert() -> None:
     old = b"[old](../old.md)\n\n![old](../old.png)\n"
     new = b"[new](../new.md)\n\n![new](../new.png)\n\n[outside](https://example.com)\n"
-    seen: list[tuple[str, bool]] = []
+    seen: list[tuple[str, bool, str]] = []
 
-    def rewrite(href: str, image: bool) -> str | None:
-        seen.append((href, image))
+    def rewrite(href: str, image: bool, side: str) -> str | None:
+        seen.append((href, image, side))
         return None if image else "/view/revision/new.md"
 
     result = project_markdown_diff(
         old=old, new=new, patch=_patch(old, new), namespace="comparison/file", rewrite_local=rewrite
     )
     assert result["status"] == "ready"
-    assert seen == [("../new.md", False), ("../new.png", True)]
+    assert seen == [
+        ("../new.md", False, "new"),
+        ("../old.png", True, "old"),
+        ("../new.png", True, "new"),
+    ]
     assert [block["html"] for block in result["blocks"][:4]] == [
         "<p><span>old</span></p>",
         '<p><a href="/view/revision/new.md">new</a></p>',
@@ -982,9 +986,9 @@ def test_raw_html_renders_as_the_document_view_shows_it() -> None:
         if kind == "added":
             assert html == _README_BLOCKS
         else:
-            # A removed image is its alt text, as a Markdown one is, and a removed
+            # Removed images keep the Document view's safe markup; a removed
             # heading's anchor is the old side's.
-            assert html[0] == '<p align="center">image</p>'
+            assert html[0] == _README_BLOCKS[0]
             assert html[2:] == _README_BLOCKS[2:]
     unchanged = _project(_README, _README + b"\nOne more.\n")
     assert [block["kind"] for block in unchanged["blocks"]] == ["context"] * 6 + ["added"]
@@ -1588,6 +1592,49 @@ def test_fenced_code_is_one_text_node_without_highlighting() -> None:
     assert [block["html"] for block in result["blocks"]] == [
         "<pre><code>def f():\n    return 1\n</code></pre>"
     ]
+
+
+@pytest.mark.parametrize("info", ["mermaid", "MERMAID", " mermaid title=Flow ", "mermaid\tcaption"])
+def test_mermaid_fences_keep_the_document_grammar_and_exact_input(info: str) -> None:
+    from kpress.format.markdown import parse_markdown
+
+    from metabrowser.inert_html import harden
+
+    body = 'flowchart LR\n  A["A &amp; <B>"] --> C\n\n'
+    source = f"```{info}\n{body}```\n"
+    document = harden(
+        parse_markdown(
+            source, title="", trust_mode="sanitized", diagrams="mermaid", math="off"
+        ).html
+    )
+    projected = _project(None, source.encode())["blocks"]
+    assert len(projected) == 1
+    assert projected[0]["html"] == document.strip()
+    assert (
+        f'<pre lang="mermaid"><code>{escape(body, quote=False)}</code></pre>'
+        == projected[0]["html"]
+    )
+
+
+def test_changed_diagrams_are_whole_objects_and_regular_code_keeps_its_marks() -> None:
+    before = b"```mermaid\nflowchart LR\n  A --> B\n```\n"
+    after = before.replace(b"A --> B", b"A --> C")
+    diagrams = _project(before, after)["blocks"]
+    assert [block["kind"] for block in diagrams] == ["removed", "added"]
+    assert [block["html"] for block in diagrams] == [
+        '<pre lang="mermaid"><code>flowchart LR\n  A --&gt; B\n</code></pre>',
+        '<pre lang="mermaid"><code>flowchart LR\n  A --&gt; C\n</code></pre>',
+    ]
+    code = _project(before.replace(b"mermaid", b"text"), after.replace(b"mermaid", b"text"))[
+        "blocks"
+    ]
+    assert "<del>B</del>" in code[0]["html"]
+    assert "<ins>C</ins>" in code[1]["html"]
+    for info in (b"mermaid-extra", b"svg", b"text"):
+        assert (
+            'lang="mermaid"'
+            not in _project(None, before.replace(b"mermaid", info))["blocks"][0]["html"]
+        )
 
 
 # ── Footnotes ───────────────────────────────────────────────────
@@ -2203,7 +2250,7 @@ def test_a_patch_is_checked_against_the_exact_bytes_of_a_line_that_is_not_utf8()
         new=new,
         patch=_patch(old, new),
         namespace="comparison/file",
-        rewrite_local=lambda href, _image: href,
+        rewrite_local=lambda href, _image, _side: href,
     )
     assert result["status"] == "unsupported"
 
@@ -2533,7 +2580,7 @@ def test_hostile_markdown_projects_only_allowlisted_snapshot_markup(
             new=new,
             patch=_patch(old, new),
             namespace="comparison/file",
-            rewrite_local=lambda href, image: snapshot.reference(source, href, image),
+            rewrite_local=lambda href, image, side: snapshot.reference(source, href, image, side),
             # Raw HTML projects only where a deadline stops the projection.
             stoppable=True,
         )
@@ -2578,12 +2625,14 @@ def test_code_blocks_count_toward_the_element_bound_before_rendering(
         ),
     ],
 )
-def test_an_added_block_never_hides_what_its_render_drops(added: bytes) -> None:
+@pytest.mark.parametrize("removed", [False, True])
+def test_a_changed_block_never_hides_what_its_render_drops(added: bytes, removed: bool) -> None:
     old = b"# Doc\n\nA paragraph.\n"
-    result = _project(old, old + b"\n" + added)
+    new = old + b"\n" + added
+    result = _project(new, old) if removed else _project(old, new)
     assert result["source_only"] is True
     assert [(block["kind"], block["source_only"]) for block in _changed(result)] == [
-        ("added", True)
+        ("removed" if removed else "added", True)
     ]
 
 
@@ -2598,8 +2647,6 @@ def test_plain_additions_and_removals_need_no_note() -> None:
     ):
         result = _project(old, old + b"\n" + added)
         assert not any(block["source_only"] for block in result["blocks"]), added
-    removed = _project(b"# Doc\n\n![A diagram](d.png)\n", old)
-    assert not any(block["source_only"] for block in removed["blocks"]), "shown as its alt text"
 
 
 @pytest.mark.parametrize(

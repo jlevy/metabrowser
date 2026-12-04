@@ -391,6 +391,18 @@ A document drawn alone, as a guided review step draws one, has nothing after it 
 so its ceiling is its page’s own hold.
 A file that falls back permanently to Source keeps the format chooser, with Rendered
 unavailable and a tooltip giving the reason.
+
+Rendered Markdown comparisons preserve Mermaid fences as inert diagram inputs.
+Changed diagrams stay whole, so inline diff marks never enter the diagram parser;
+ordinary code fences retain their existing redlines.
+The diff plugin loads the Markdown plugin’s shared diagram host only for mounted diagram
+blocks, always with `isolated: true`. The existing chunk and fold owner controls their
+lifetime: hidden old sides, Source, collapsed files and folds, replaced content, and
+disposal release diagram mounts.
+An asynchronous module load cannot mount a diagram after its owner releases it.
+The browserless rendered Markdown session pins these transitions; the Markdown diagram
+Chrome harness checks actual image geometry and isolation under both page trust modes.
+
 Where the main UI can show the file the change makes, the name’s group is followed by
 one quiet text action that opens it there, with the tree, the tabs, and the ref selector
 around it: **View file** on a commit’s diff, at the commit, and **View on branch** on a

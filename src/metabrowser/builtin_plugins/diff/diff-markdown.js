@@ -170,6 +170,7 @@ const UNREADABLE = {
  *   tree: ReturnType<typeof mountStructuredDiff> | null,
  *   retryAt: number, retries: number,
  *   model: Model | null, build: ((html: string) => Node) | null,
+ *   diagramRoots: Set<HTMLElement>, diagrams: Map<HTMLElement, {dispose(): void}>,
  *   drawn: View | null, top: Region | null,
  *   foldViews: Map<number, FoldView>, openFolds: Set<number>,
  *   folding: Map<string, Promise<void>>, asking: Set<AbortController>, upgrading: boolean,
@@ -389,7 +390,7 @@ const HEAD_LINK = /^\/view\/g1-[\w-]+(?:\/g1-[\w-]+)*(?:#[\w%.~-]+)?$/;
  * address each keeps:
  *
  * - an image, on the comparison's own image route, which the server completes with the
- *   path of an image at the head in the Git path codec's wire form;
+ *   side and path of an image in the Git path codec's wire form;
  * - a link to a file of the head, at its `/view/` address while *linksOpen* says the page
  *   shows that head, and otherwise at *headFile*'s, that file at the head on github.com.
  *   Anywhere else the `/view/` address would open the same path at another commit, and a
@@ -419,7 +420,9 @@ export function markdownTargets(imageRoute, linksOpen, headFile = () => null) {
       return null;
     }
     const query = new URLSearchParams(value.slice(images.length + 1));
-    return [...query.keys()].join() === "path" && GIT_PATH.test(query.get("path") ?? "")
+    return [...query.keys()].join() === "side,path" &&
+      (query.get("side") === "old" || query.get("side") === "new") &&
+      GIT_PATH.test(query.get("path") ?? "")
       ? value
       : null;
   };
@@ -1261,6 +1264,7 @@ export function kpressStylesheets(assets, base) {
  *   isTarget?: (value: string, image: boolean) => string | null,
  *   enhanceLinks?: (prose: HTMLElement) => void,
  *   disposeLinks?: (root: Element) => void,
+ *   drawDiagrams?: (root: HTMLElement) => {dispose(): void},
  *   now?: () => number,
  *   later?: (callback: () => void, ms: number) => unknown,
  *   cancel?: (handle: unknown) => void,
@@ -1422,6 +1426,48 @@ export function createMarkdownViews(deps) {
     if (changed) {
       file.onSource?.(!hidden);
     }
+    syncDiagrams(file);
+  }
+
+  // The mounted diagram blocks are the only roots scanned. Their content stays in
+  // the existing chunk owner; hidden sides, closed folds, and Source release frames
+  // and theme subscriptions without losing the complete source for a later mount.
+  /** @param {FileView} file */
+  function syncDiagrams(file) {
+    const draw = deps.drawDiagrams;
+    if (draw === undefined) {
+      return;
+    }
+    for (const root of file.diagramRoots) {
+      let visible = wantsRendered(file) && file.state === "ready" && file.expanded;
+      let node = /** @type {HTMLElement | null} */ (root);
+      while (visible && node !== null) {
+        visible = !node.hidden && !node.inert;
+        if (node === file.rendered) {
+          break;
+        }
+        node = node.parentElement;
+      }
+      visible &&= node === file.rendered;
+      const mounted = file.diagrams.get(root);
+      if (!visible) {
+        mounted?.dispose();
+        file.diagrams.delete(root);
+      } else if (mounted === undefined) {
+        file.diagrams.set(root, draw(root));
+      }
+    }
+  }
+
+  /** @param {FileView} file @param {HTMLElement} [within] */
+  function forgetDiagrams(file, within) {
+    for (const root of file.diagramRoots) {
+      if (within === undefined || within.contains(root)) {
+        file.diagrams.get(root)?.dispose();
+        file.diagrams.delete(root);
+        file.diagramRoots.delete(root);
+      }
+    }
   }
 
   // What Rendered draws of Current: a Markdown file's removed blocks and keys hidden, by
@@ -1458,6 +1504,7 @@ export function createMarkdownViews(deps) {
       markJoins([...file.rendered.children]);
     }
     file.tree?.setCurrent(current, shown === "current");
+    syncDiagrams(file);
   }
 
   // The chooser stays for a file that can only show Source: its rendered chips are
@@ -1763,6 +1810,9 @@ export function createMarkdownViews(deps) {
         file.build = (html) => {
           const prose = sanitizeBlock(html, inert, template, scratch, isTarget);
           deps.enhanceLinks?.(prose);
+          if (prose.querySelector('pre[lang="mermaid"]')) {
+            file.diagramRoots.add(prose);
+          }
           return prose;
         };
         file.emptied = emptiedModel(ready.model);
@@ -1894,6 +1944,7 @@ export function createMarkdownViews(deps) {
   // cards.
   /** @param {FileView} file */
   function clearDrawn(file) {
+    forgetDiagrams(file);
     disposeFileLinks(file);
     for (const [spacer, entry] of spacers) {
       if (entry.region.file === file) {
@@ -2035,6 +2086,7 @@ export function createMarkdownViews(deps) {
     if (region.top && shown !== "diff") {
       applyShow(region.file);
     }
+    syncDiagrams(region.file);
   }
 
   // Draw a run's chunks up to the one that holds block *index*, so the rows above it are
@@ -2080,7 +2132,10 @@ export function createMarkdownViews(deps) {
               ? `Could not load ${count} unchanged ${blocks}. Retry`
               : `${count} unchanged ${blocks}`,
         onToggle: (expanded) => toggleFold(file, view, expanded),
-        onCollapsed: () => view.expander.group.replaceChildren(),
+        onCollapsed: () => {
+          forgetDiagrams(file, view.expander.group);
+          view.expander.group.replaceChildren();
+        },
         groupClass: "diff-markdown-fold",
       }),
     };
@@ -2114,9 +2169,11 @@ export function createMarkdownViews(deps) {
         }
       }
       view.region = null;
+      syncDiagrams(file);
       return;
     }
     file.openFolds.add(fold.at);
+    forgetDiagrams(file, expander.group);
     expander.group.replaceChildren();
     view.status.failed = false;
     const model = /** @type {Model} */ (file.model);
@@ -2161,6 +2218,7 @@ export function createMarkdownViews(deps) {
     view.region = fillRegion(file, view.expander.group, units, false);
     view.expander.group.classList.toggle("diff-disclosure-instant", view.region.chunks.length > 1);
     observeSpacers(file);
+    syncDiagrams(file);
   }
 
   /**
@@ -2390,6 +2448,8 @@ export function createMarkdownViews(deps) {
         retryAt: 0,
         retries: 0,
         model: null,
+        diagramRoots: new Set(),
+        diagrams: new Map(),
         build: null,
         drawn: null,
         top: null,
@@ -2654,6 +2714,7 @@ export function createMarkdownViews(deps) {
         file.asking.clear();
         file.tree?.dispose();
         file.tree = null;
+        forgetDiagrams(file);
         disposeFileLinks(file);
       }
       spacers.clear();

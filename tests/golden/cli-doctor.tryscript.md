@@ -65,7 +65,7 @@ metab --doctor: 18 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
-  diff: requires structured, pdf
+  diff: requires structured, pdf, markdown
   event-log: requires agents
   folder: requires markdown
   fsqlite: requires sqlite, table
@@ -371,7 +371,7 @@ metab --doctor: 2 problem(s):
 plugin requirements:
   agents: requires structured
   delimited: requires table
-  diff: requires structured, pdf
+  diff: requires structured, pdf, markdown
   event-log: requires agents
   folder: requires markdown
   fsqlite: requires sqlite, table
@@ -531,7 +531,7 @@ metab --doctor: 1 problem(s):
 plugin requirements:
   agents: requires structured
   delimited: requires table
-  diff: requires structured, pdf
+  diff: requires structured, pdf, markdown
   event-log: requires agents
   folder: requires markdown
   fsqlite: requires sqlite, table

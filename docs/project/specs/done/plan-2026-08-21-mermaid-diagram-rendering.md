@@ -6,8 +6,10 @@
 
 **Status:** The original Markdown and standalone Mermaid scope shipped in #597 and #616.
 #719 pins the released KPress runtime, and the Chrome tests cover trusted and untrusted
-folders. Markdown Full comparison rendering remains a follow-up under `mb-we29`. Tracked
-by `mb-qz51`. Revised on 2026-11-18 against GitHub’s served renderer and KPress 0.3.8,
+folders. Mermaid fences now also render in comparisons through the shared isolated host;
+the [rendered comparison plan](../active/plan-2026-12-04-rendered-diff-parity.md) covers
+that extension and the remaining complete Full Document work under `mb-we29`. Tracked by
+`mb-qz51`. Revised on 2026-11-18 against GitHub’s served renderer and KPress 0.3.8,
 which changed four things since the first draft: GitHub now ships Mermaid 12.3.0, it
 draws pan, zoom, and expand controls, it renders `.mmd` and `.mermaid` files, and the
 documents Metabrowser most often shows from GitHub, a mirror’s and a revision’s, are
@@ -40,8 +42,6 @@ its source a click away.
 
 ## Non-Goals
 
-- Diagrams inside rendered Markdown diffs, which keep showing the fence’s source, as a
-  reviewer of a diagram change needs
 - Diagram authoring, editing, or export
 - GitHub’s other rich fences (`geojson`, `topojson`, `stl`) and its math support
 - A build step or bundler

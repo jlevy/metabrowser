@@ -577,7 +577,7 @@ def test_checkout_comparison_fetch_uses_only_the_overlay(
 
     revision = _api(
         root,
-        after["image_route"] + "&path=" + GitPath.from_display("docs/draft.md").to_wire(),
+        after["image_route"] + "&side=new&path=" + GitPath.from_display("docs/draft.md").to_wire(),
         None,
         request,
     )
@@ -2283,7 +2283,7 @@ def test_attaching_a_store_keeps_the_observed_reader_for_reader_scoped_checks(
     envelope = session.get("/api/plugin/github/pull?number=10").payload()
     query = envelope["comparison_route"].split("?", 1)[1]
     readme = GitPath.from_display("README.md").to_wire()
-    snapshot = session.get(f"/api/plugin/github/pull-image?{query}&path={readme}")
+    snapshot = session.get(f"/api/plugin/github/pull-image?{query}&side=new&path={readme}")
     assert snapshot.exit_code != 0, snapshot.stdout
     assert '"code": "snapshot_expired"' in snapshot.stdout, snapshot.stdout
 

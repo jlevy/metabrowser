@@ -1088,29 +1088,29 @@ status: 400
 Error: /api/plugin/github/pull-rendered-diff?stack=70&left=<base>&right=<draft_head>&store=<STORE>&number=70&file=f2 returned HTTP 400
 --- gh ---
 ## The image route admits it too: an image the head lacks is not found after admission, and a pair that is not the stack's is refused before it.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-image?stack=70&left=<base>&right=<draft_head>&store=<STORE>&path=g1-ZG9jcw/g1-c2hvdC5wbmc'
+# metab https://github.com/octo/demo --api '/api/plugin/github/pull-image?stack=70&left=<base>&right=<draft_head>&store=<STORE>&side=new&path=g1-ZG9jcw/g1-c2hvdC5wbmc'
 exit: 1
 --- stdout ---
-api: /api/plugin/github/pull-image?stack=70&left=<base>&right=<draft_head>&store=<STORE>&path=g1-ZG9jcw/g1-c2hvdC5wbmc
+api: /api/plugin/github/pull-image?stack=70&left=<base>&right=<draft_head>&store=<STORE>&side=new&path=g1-ZG9jcw/g1-c2hvdC5wbmc
 status: 404
 {
   "code": "file_not_found",
   "message": "This file is absent at this revision."
 }
 --- stderr ---
-Error: /api/plugin/github/pull-image?stack=70&left=<base>&right=<draft_head>&store=<STORE>&path=g1-ZG9jcw/g1-c2hvdC5wbmc returned HTTP 404
+Error: /api/plugin/github/pull-image?stack=70&left=<base>&right=<draft_head>&store=<STORE>&side=new&path=g1-ZG9jcw/g1-c2hvdC5wbmc returned HTTP 404
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-image?stack=70&left=<base>&right=<merged_head>&store=<STORE>&path=g1-ZG9jcw/g1-c2hvdC5wbmc'
+# metab https://github.com/octo/demo --api '/api/plugin/github/pull-image?stack=70&left=<base>&right=<merged_head>&store=<STORE>&side=new&path=g1-ZG9jcw/g1-c2hvdC5wbmc'
 exit: 1
 --- stdout ---
-api: /api/plugin/github/pull-image?stack=70&left=<base>&right=<merged_head>&store=<STORE>&path=g1-ZG9jcw/g1-c2hvdC5wbmc
+api: /api/plugin/github/pull-image?stack=70&left=<base>&right=<merged_head>&store=<STORE>&side=new&path=g1-ZG9jcw/g1-c2hvdC5wbmc
 status: 410
 {
   "code": "snapshot_expired",
   "message": "This PR revision is no longer available. Open Changes again for the current comparison."
 }
 --- stderr ---
-Error: /api/plugin/github/pull-image?stack=70&left=<base>&right=<merged_head>&store=<STORE>&path=g1-ZG9jcw/g1-c2hvdC5wbmc returned HTTP 410
+Error: /api/plugin/github/pull-image?stack=70&left=<base>&right=<merged_head>&store=<STORE>&side=new&path=g1-ZG9jcw/g1-c2hvdC5wbmc returned HTTP 410
 --- gh ---
 ## A member the top's head lacks: 7's fork head is in no history of 10's, so it adds no file and is named in `lacking`.
 # metab https://github.com/octo/demo/pull/7 --no-serve

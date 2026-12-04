@@ -90,8 +90,8 @@ def _image_route(client: TestClient, number: int = 7) -> str:
     return client.get("/api/plugin/github/pull", params={"number": number}).json()["image_route"]
 
 
-def _image(route: str, name: str) -> str:
-    return f"{route}&path={_wire(name)}"
+def _image(route: str, name: str, side: str = "new") -> str:
+    return f"{route}&side={side}&path={_wire(name)}"
 
 
 def _at_head(stand: _Stand, client: TestClient, head: str) -> str:
@@ -164,6 +164,7 @@ def test_an_image_link_survives_a_record_without_a_comparison(
             "left": "0" * 40,
             "right": envelope["pin"],
             "store": store,
+            "side": "new",
             "path": _wire("src/app.txt"),
         },
     )
@@ -179,15 +180,18 @@ def test_references_stay_in_the_heads_tree() -> None:
     snapshot = Snapshot(7, "a" * 40, "b" * 40, "test")
     source = GitPath.from_display("docs/readme.md")
     route = "/api/plugin/github/pull-image?number=7&left=" + "a" * 40 + "&right=" + "b" * 40
-    assert snapshot.reference(source, "../assets/image.png", True) == (
-        f"{route}&store=test&path={_wire('assets/image.png').replace('/', '%2F')}"
+    assert snapshot.reference(source, "../assets/image.png", True, "new") == (
+        f"{route}&store=test&side=new&path={_wire('assets/image.png').replace('/', '%2F')}"
     )
-    assert snapshot.reference(source, "../guide.md", False) == "/view/" + _wire("guide.md")
-    assert snapshot.reference(source, "notes.md#Setup Steps", False) == (
+    assert snapshot.reference(source, "../guide.md", False, "new") == "/view/" + _wire("guide.md")
+    assert snapshot.reference(source, "notes.md#Setup Steps", False, "new") == (
         "/view/" + _wire("docs/notes.md") + "#user-content-Setup%20Steps"
     )
-    assert snapshot.reference(source, "#topic", False) == "#topic"
-    assert snapshot.reference(source, "?plain=1", False) == "/view/" + _wire("docs/readme.md")
+    assert snapshot.reference(source, "#topic", False, "new") == "#topic"
+    assert snapshot.reference(source, "?plain=1", False, "new") == "/view/" + _wire(
+        "docs/readme.md"
+    )
+    assert snapshot.reference(source, "../guide.md", False, "old") is None
     for href, image in (
         ("../../outside.md", False),
         ("../", False),
@@ -195,7 +199,7 @@ def test_references_stay_in_the_heads_tree() -> None:
         ("https://example.org/x.png", True),
         ("//example.org/x", False),
     ):
-        assert snapshot.reference(source, href, image) is None, href
+        assert snapshot.reference(source, href, image, "new") is None, href
 
 
 def test_an_image_keeps_its_type_and_nothing_else_is_served(
@@ -224,11 +228,15 @@ def test_an_image_keeps_its_type_and_nothing_else_is_served(
     for name in ("diagram.svg", "payload.bin"):
         assert _code(client, _image(route, name)) == "unsupported_image", name
     for address in (
-        route + "&path=",
+        route + "&side=new&path=",
         # A segment that names the parent, `..`, in its wire form.
-        route + "&path=" + _wire("a") + "/g1-Li4",
-        route.replace("number=7", "number=x") + "&path=" + _wire("image.png"),
-        route.replace(f"right={head}", "right=HEAD") + "&path=" + _wire("image.png"),
+        route + "&side=new&path=" + _wire("a") + "/g1-Li4",
+        _image(route.replace("number=7", "number=x"), "image.png"),
+        _image(route.replace(f"right={head}", "right=HEAD"), "image.png"),
+        route + "&path=" + _wire("image.png"),
+        _image(route, "image.png", "head"),
+        _image(route, "image.png") + "&side=old",
+        _image(route, "image.png") + "&path=" + _wire("diagram.svg"),
     ):
         refused = client.get(address)
         assert refused.status_code == 400, address
@@ -237,6 +245,101 @@ def test_an_image_keeps_its_type_and_nothing_else_is_served(
             "message": "This image address is invalid.",
         }
         assert refused.headers["cache-control"] == "no-store"
+
+
+def test_renamed_and_deleted_documents_keep_each_images_path_and_exact_revision(
+    pinned_pull: tuple[_Stand, TestClient],
+) -> None:
+    from html.parser import HTMLParser
+
+    stand, client = pinned_pull
+    record = stand.refresh(7)
+    assert record.comparison is not None
+    old_image, new_image = _PNG + b" old", _PNG + b" new"
+    old_blob, new_blob = _blob(stand, old_image), _blob(stand, new_image)
+    old = b"# Guide\n\n" + b"Unchanged instructions.\n\n" * 12 + b"![Old](logo.png)\n"
+    new = old.replace(b"![Old]", b"![New]")
+
+    def directory(document: bytes, logo: str) -> str:
+        return _git(
+            stand,
+            "mktree",
+            data=(
+                f"100644 blob {_blob(stand, document)}\tguide.md\n100644 blob {logo}\tlogo.png\n"
+            ).encode(),
+        )
+
+    base = _commit(
+        stand,
+        record.comparison.base,
+        [
+            ("040000", "tree", directory(old, old_blob), "before"),
+            ("100644", "blob", old_blob, "shared.png"),
+            ("100644", "blob", _blob(stand, b"![Gone](shared.png)\n"), "gone.md"),
+        ],
+    )
+    head = _commit(
+        stand,
+        base,
+        [
+            ("040000", "tree", directory(new, new_blob), "after"),
+            ("100644", "blob", new_blob, "shared.png"),
+        ],
+    )
+    write_pull_record(
+        stand.published.home,
+        stand.published.slug,
+        record.model_copy(
+            update={"comparison": record.comparison.model_copy(update={"base": base, "head": head})}
+        ),
+        store_id=stand.published.store_id,
+    )
+    envelope = client.get("/api/plugin/github/pull", params={"number": 7}).json()
+    pin = envelope["pin"]
+    manifest = client.get(envelope["comparison_route"]).json()["manifest"]
+    rename = next(
+        each
+        for each in manifest["files"]
+        if (each.get("new") or {}).get("path") == "after/guide.md"
+    )
+    assert rename["kind"] == "renamed" and rename["old"]["path"] == "before/guide.md"
+    deleted = next(
+        each for each in manifest["files"] if (each.get("old") or {}).get("path") == "gone.md"
+    )
+    stand.calls()
+
+    class Images(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__()
+            self.sources: dict[str, str] = {}
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            if tag == "img":
+                values = dict(attrs)
+                self.sources[values.get("alt") or ""] = values.get("src") or ""
+
+    for change, expected in (
+        (rename, {"Old": old_image, "New": new_image}),
+        (deleted, {"Gone": old_image}),
+    ):
+        answer = client.get(f"{envelope['rendered_route']}&file={change['id']}").json()
+        assert answer["status"] == "ready", answer
+        images = Images()
+        images.feed("".join(block["html"] for block in answer["blocks"]))
+        assert images.sources.keys() == expected.keys()
+        for alt, content in expected.items():
+            served = client.get(images.sources[alt])
+            assert served.status_code == 200, served.text
+            assert served.content == content
+            assert served.headers["cache-control"] == "no-store"
+
+    route = envelope["image_route"]
+    assert client.get(_image(route, "shared.png", "old")).content == old_image
+    assert client.get(_image(route, "shared.png", "new")).content == new_image
+    assert _code(client, _image(route, "before/logo.png", "new")) == "file_not_found"
+    assert _code(client, _image(route, "after/logo.png", "old")) == "file_not_found"
+    assert client.get("/api/plugin/github/pull", params={"number": 7}).json()["pin"] == pin
+    assert stand.calls() == []
 
 
 # ── History and admission ───────────────────────────────────────

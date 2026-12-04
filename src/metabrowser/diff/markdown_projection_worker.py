@@ -480,12 +480,18 @@ def _encode_render(request: InertRender, asset_url_prefix: str) -> dict[str, Any
 def _decode(answer: dict[str, Any]) -> PreparedMarkdownDiff:
     """A Markdown projection's answer."""
 
-    from metabrowser.diff.markdown_projection import LocalReference, PreparedMarkdownDiff
+    from metabrowser.diff.markdown_projection import (
+        LocalReference,
+        PreparedMarkdownDiff,
+        ReferenceSide,
+    )
 
     projection = cast("MarkdownDiffProjection", answer["projection"])
     references = tuple(
-        LocalReference(str(href), bool(image), str(template), str(fallback))
-        for href, image, template, fallback in answer["references"]
+        LocalReference(
+            str(href), bool(image), cast("ReferenceSide", side), str(template), str(fallback)
+        )
+        for href, image, side, template, fallback in answer["references"]
     )
     return PreparedMarkdownDiff(projection, references)
 
@@ -511,7 +517,13 @@ def _project(request: dict[str, Any]) -> dict[str, Any]:
     return {
         "projection": prepared.projection,
         "references": [
-            [reference.href, reference.image, reference.template, reference.fallback]
+            [
+                reference.href,
+                reference.image,
+                reference.side,
+                reference.template,
+                reference.fallback,
+            ]
             for reference in prepared.references
         ],
     }

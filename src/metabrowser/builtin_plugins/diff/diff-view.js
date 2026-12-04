@@ -5767,6 +5767,29 @@ export function mountDiffView(container, document_, api, options = {}) {
           }
         },
         disposeLinks: (root) => api?.disposePreviews?.(root),
+        drawDiagrams(root) {
+          let stopped = false;
+          /** @type {{dispose(): void} | null} */
+          let drawn = null;
+          // Only a mounted Mermaid block asks for the Markdown plugin. A comparison's
+          // content always uses isolation, even alongside a trusted local checkout.
+          const plugin = api?.plugins?.load("markdown");
+          void plugin
+            ?.then((markdown) => {
+              if (!stopped) {
+                drawn = markdown.drawDiagrams(root, { isolated: true });
+              }
+            })
+            .catch((error) => {
+              console.warn("metabrowser diff: the diagram renderer could not load", error);
+            });
+          return {
+            dispose() {
+              stopped = true;
+              drawn?.dispose();
+            },
+          };
+        },
         // The structured plugin draws a YAML or JSON file's tree, as in the file view
         // (`requires` in manifest.toml).
         async ensureStructured() {

@@ -141,7 +141,7 @@ def test_markdown_diff_blocks_pass_the_pages_own_sanitizer(tmp_path: Path) -> No
         new=document,
         patch=_patch(None, document),
         namespace="comparison/file",
-        rewrite_local=lambda href, image: snapshot.reference(source, href, image),
+        rewrite_local=lambda href, image, side: snapshot.reference(source, href, image, side),
     )
     assert projected["status"] == "ready"
     cases: list[dict[str, object]] = [

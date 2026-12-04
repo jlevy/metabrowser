@@ -816,12 +816,14 @@ In the page, what was read is kept for the document rather than for one page
 (`pull_rendered_diff.py`) answers one changed Markdown file as `markdown-diff-v1`, and
 one changed YAML or JSON file as `structured-diff-v1`, each computed in a projection
 worker process, for a pair the record or its snapshot file admits (`pull_snapshot.py`).
-Its images load from `GET pull-image`, which serves an image at the head of an admitted
-pair without changing the pin or the checkout; its links to a file of the head are that
-file’s `/view/` address, the same in every answer, which the page keeps only while its
-pin is the head, and otherwise points at that file at the head on github.com (`headFile`
-in `builtin_plugins/diff/index.js`). `pull_snapshot.py`’s docstring lists every outcome
-code.
+Its images load from `GET pull-image`, which serves an image at the selected side of an
+admitted pair without changing the pin or the checkout.
+The projection binds each relative image to that side’s document path, including a
+rename’s old path; `Snapshot.reference` carries the side into the image address.
+Its links to a file of the head are that file’s `/view/` address, the same in every
+answer, which the page keeps only while its pin is the head, and otherwise points at
+that file at the head on github.com (`headFile` in `builtin_plugins/diff/index.js`).
+`pull_snapshot.py`’s docstring lists every outcome code.
 `GET pull-markdown` (`pull_markdown.py`) renders one text of the record, or with no
 record cached the core preview’s description, through KPress in sanitized mode, then
 reduces it to the inert allowlist of `inert_html.py`, both in the server’s Markdown
@@ -1220,9 +1222,9 @@ pull requests’ Diff summaries after each was prepared.
 Several routes compute from local data rather than read a stored answer:
 `pull-comparison` takes its manifest from the bank and runs Git only to check that the
 store answers for both commits and their merge base and to print the first files’ hunks;
-`pull-image` reads an image from the head’s tree; `pull-rendered-diff` renders both
-sides off the event loop; and `pull-markdown` renders the record’s text through KPress,
-which keeps the render for the process.
+`pull-image` reads an image from the selected side’s tree; `pull-rendered-diff` renders
+both sides off the event loop; and `pull-markdown` renders the record’s text through
+KPress, which keeps the render for the process.
 `guided-review` reads the description and comparison manifest, then hydrates only the
 files whose excerpts the selected step needs.
 `stack` asks the store whether the top’s head holds the bottom’s merge base, then reads
@@ -1262,7 +1264,7 @@ and the [Parity Registry](arch-parity-registry.md) names each route’s golden.
 | `pull-refresh` | `POST` | That pull request’s refresh, comparison, repair, or idle preparation |
 | `pull-cores-prepare` | `POST` | A batch of lightweight cores |
 | `pull-comparison` | `GET` | The record’s comparison, from the store, for Changes and the header’s Diff summary |
-| `pull-image` | `GET` | An image at the comparison’s head, for its rendered Markdown |
+| `pull-image` | `GET` | An image at either side of the comparison, for its rendered Markdown |
 | `pull-rendered-diff` | `GET` | One changed Markdown, YAML, or JSON file, rendered |
 | `pull-size` | `GET` | The size the comparison pushes, against its merge base, and its patch’s |
 | `pull-timeline` | `POST` | Conversation’s order of commits, comments, and reviews |

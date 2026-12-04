@@ -16,8 +16,8 @@ reports one of:
 ``last_refresh`` how its last one ended. ``pin`` is the commit the server serves and
 ``pin_ref`` the ref it was resolved from; the record's ``pull.head.sha`` and
 ``comparison_route`` name the head the record was read at. ``image_route`` serves an image
-of that comparison's head that its rendered Markdown shows, completed with ``path``
-(:func:`image_route`). ``rendered_route`` answers the rendered
+of either side of that comparison that its rendered Markdown shows, completed with
+``side`` and ``path`` (:func:`image_route`). ``rendered_route`` answers the rendered
 Markdown redline of one changed file of that comparison; a page completes it with ``file``
 (:func:`rendered_route`). They differ when the pin is
 another pull request or a branch, when the URL selected a commit inside the pull request,
@@ -318,8 +318,8 @@ SIZE_ROUTE: Final = "/api/plugin/github/pull-size"
 def image_route(number: int, base: str, head: str, *, store: str) -> str:
     """The route of the images a comparison's rendered Markdown shows, the one spelling.
 
-    The rendered diff appends ``path``, an image's Git path at the head in its wire form
-    (:mod:`.pull_rendered_diff`).
+    The rendered diff appends ``side`` and ``path``, an image's Git path on that side in
+    its wire form (:mod:`.pull_rendered_diff`).
     """
 
     query = urlencode({"number": number, "left": base, "right": head, "store": store})

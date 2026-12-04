@@ -423,8 +423,12 @@ A file with bytes that are not UTF-8, a NUL, or lines that end at a carriage ret
 alone renders as the Document view renders it, a byte it cannot read as `�`. Files too
 large for the rendered views open in **Source**.
 
-The rendered views also show math and Mermaid diagrams as their source text, and do not
-highlight code blocks.
+Mermaid fences render as diagrams in Diff, Excerpt, and Full.
+Diff shows each changed diagram whole on its own side; **Source** shows the exact
+textual edits. Diagrams use the shared isolated renderer, including on a trusted local
+page, and a diagram that cannot render keeps its source and error.
+
+The rendered views show math as its source text and do not highlight code blocks.
 So a footnote reference written inside math, which the Document view renders as math, is
 a footnote in the rendered views, and the notes after it can number differently from the
 Document view’s.

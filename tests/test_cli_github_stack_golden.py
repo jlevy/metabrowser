@@ -398,11 +398,11 @@ def test_golden_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_orig
         "## The image route admits it too: an image the head lacks is not found after"
         " admission, and a pair that is not the stack's is refused before it.\n"
     )
-    image = api(f"{comparison['image_route']}&path={SHOT}")
+    image = api(f"{comparison['image_route']}&side=new&path={SHOT}")
     assert "snapshot_expired" not in image.stdout
     image_stale = api(
         comparison["image_route"].replace(comparison["right"], pull_origin["merged_head"])
-        + f"&path={SHOT}"
+        + f"&side=new&path={SHOT}"
     )
     assert "snapshot_expired" in image_stale.stdout
 
