@@ -397,8 +397,7 @@ async function main() {
       const enabledState = pill.getAttribute("aria-pressed");
       const glyph = pill.querySelector("svg path");
       const usesLightning = glyph !== null && glyph.getAttribute("d") ===
-        new DOMParser().parseFromString(window.metabrowser.icons.zap, "image/svg+xml")
-          .querySelector("path")?.getAttribute("d");
+        window.metabrowser.filterControls.liveToggle(document, true).querySelector("svg path")?.getAttribute("d");
       pill.click();
       await new Promise((resolve) => setTimeout(resolve, 250));
       const pausedState = pill.getAttribute("aria-pressed");
