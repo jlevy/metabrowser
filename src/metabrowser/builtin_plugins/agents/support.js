@@ -96,6 +96,16 @@ export function ensureConversationStyles(doc) {
   return ensureSheet("conversation.css", doc);
 }
 
+/** @param {Document} doc @param {string} label */
+export function conversationLoadingIndicator(doc, label) {
+  const node = doc.createElement("div");
+  node.className = "loading mb-delayed-loading";
+  node.setAttribute("role", "status");
+  node.setAttribute("aria-label", label);
+  node.innerHTML = '<div class="spinner" aria-hidden="true"></div>';
+  return node;
+}
+
 /**
  * The home's, the list's, and the session page's rules (`agents-views.css`), and the color
  * tokens their event badges and tallies use (`agent-log.css`).

@@ -22,12 +22,21 @@ async function open(path) {
     '[data-active-view="true"] .agents-session-mode:not([hidden]) [data-agents-mode=conversation]';
   try {
     await wait(mode);
-    await chrome.evaluate(`(() => {
+    const untouched = await chrome.evaluate(`(() => {
       const tab = document.querySelector(${selector(mode)});
       const events = tab.previousElementSibling;
       events.focus();
+      const modified = ["altKey", "ctrlKey", "metaKey", "shiftKey"].every(modifier => {
+        const key = new KeyboardEvent("keydown", {
+          key: "ArrowRight", [modifier]: true, bubbles: true, cancelable: true,
+        });
+        events.dispatchEvent(key);
+        return !key.defaultPrevented && events.getAttribute("aria-selected") === "true";
+      });
       events.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      return modified;
     })()`);
+    assert.equal(untouched, true, "presentation keys leave modified chords to the browser");
     await wait(".agents-conversation-events > li");
     assert.equal(
       await chrome.evaluate(`document.activeElement.matches(${selector(mode)}) &&
