@@ -3,18 +3,23 @@ type: is
 id: is-01m8w45venvbmrr8pd19nbnbw2
 title: Remove the vidtk submodule once vidtk is on npm
 kind: task
-status: in_progress
+status: closed
 priority: 3
-version: 7
+version: 9
 delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8q4gntff7xgxwf2wddarzpg
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-02T19:37:20.082Z
-updated_at: 2026-12-03T22:12:03.873Z
+updated_at: 2026-12-04T00:14:27.107Z
 started_at: 2026-12-03T22:05:39.021Z
+closed_at: 2026-12-04T00:14:27.107Z
+close_reason: null
+resolution: null
+duplicate_of: null
 ---
 Remove the transition-time vidtk submodule at vendor/vidtk once vidtk is released on npm with what Metabrowser's demos use (the GUI backends, prepare, check).
 
@@ -32,3 +37,5 @@ State on 2026-12-02 (PR #1016, layer 5 of native stack 988 on #1014: gui-demo to
 - Publishing: declaration at vidtk default docs/demos/metabrowser-demo.json; release targets (tag demos) belong to #1012; make demo-prepare only runs prepare, embed, check, and no gh. Both #1012 and #1016 define demo-check.
 
 2026-12-03: Adopt the exact vidtk-cli 0.2.0 package under the first-party rule; credit the existing verified Metabrowser demo set a4049eccc24d in the README. Preserve the recorded media. Verify the live registry artifact and its lock integrity. Release operations are coordinated separately.
+
+Delivered in https://github.com/jlevy/metabrowser/pull/1065. The PR is ready for review after 21 hosted checks passed. Official vidtk 0.2.0 passed six scenario checks. Published demo set a4049eccc24d matched all four archived digests. The README credits vidtk next to the existing recording.
