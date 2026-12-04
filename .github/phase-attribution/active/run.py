@@ -43,7 +43,15 @@ def main() -> None:
     corpus = support / "project-10"
     marker = json.loads((corpus / ".bench-corpus.json").read_text())
     assert {k: marker[k] for k in ("projects", "shape", "files", "dirs")} == {"projects": 10, "shape": 2, "files": 393892, "dirs": 38271}
-    assert not any((p / ".git").exists() for p in (corpus, *corpus.parents))
+    # The stock project corpus supplies a synthetic checkout marker containing
+    # only HEAD. Keep it and guard against accidentally tracing a real checkout.
+    git_marker = corpus / ".git"
+    assert git_marker.is_dir() and not git_marker.is_symlink()
+    assert {entry.name for entry in git_marker.iterdir()} == {"HEAD"}
+    head = git_marker / "HEAD"
+    assert head.is_file() and not head.is_symlink()
+    assert head.read_bytes() == b"ref: refs/heads/main\n"
+    assert not any((parent / ".git").exists() for parent in corpus.parents)
     identities: dict[str, Any] = {}
     expected_dependencies = json.loads((HERE / "expected-dependencies.json").read_text())
     for side in ("control", "candidate"):
