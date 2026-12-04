@@ -69,6 +69,25 @@
   gap: 4px;
 }
 
+.agents-home-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.agents-home-identity,
+.agents-home-facts {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agents-home-facts {
+  flex: none;
+  max-inline-size: 100%;
+}
+
 .agents-agent {
   font-weight: var(--weight-bold);
 }
@@ -265,6 +284,12 @@ a.agents-session-link:focus-visible {
 }
 
 @container agents-home (max-width: 560px) {
+  /* A home path and its advancing totals each keep their own caption line. */
+  .agents-home-item {
+    display: grid;
+    gap: 0;
+  }
+
   .agents-totals .agents-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
