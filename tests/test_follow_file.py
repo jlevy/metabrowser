@@ -156,3 +156,21 @@ def test_growth_rechecks_the_boundary_of_an_existing_continuation(
     )
     with pytest.raises(follow_file.FollowChangedError):
         file.read(initial.resume)
+
+
+def test_growth_rechecks_the_byte_before_a_recent_suffix(monkeypatch: pytest.MonkeyPatch) -> None:
+    original = b"123\nabc\n"
+    file = memory_file(monkeypatch, original)
+    monkeypatch.setattr(follow_file, "PAGE_BYTES", 4)
+
+    def rewrite_after_boundary(fd: int, count: int, offset: int) -> bytes:
+        data = file.pread(fd, count, offset)
+        if offset == 3 and count == 1 and file.contents == original:
+            file.put(b"1234abc\nnext\n")
+        return data
+
+    monkeypatch.setattr(
+        follow_file, "os", SimpleNamespace(fstat=file.stat, pread=rewrite_after_boundary)
+    )
+    with pytest.raises(follow_file.FollowChangedError):
+        file.read()
