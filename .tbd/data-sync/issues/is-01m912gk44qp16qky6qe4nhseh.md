@@ -3,9 +3,9 @@ type: is
 id: is-01m912gk44qp16qky6qe4nhseh
 title: Qualify the inventory lease improvement in the installed CLI comparison
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 8
+version: 9
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/commit/21704e2f5940112514d99f1204198eaf2559e2d2
@@ -31,9 +31,14 @@ dependencies: []
 parent_id: is-01m8ywz3kvj56k7ksdgak8jvnn
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-04T17:44:27.012Z
-updated_at: 2026-12-04T18:29:12.893Z
+updated_at: 2026-12-04T18:49:07.913Z
 started_at: 2026-12-04T17:44:34.740Z
+closed_at: 2026-12-04T18:49:07.912Z
+close_reason: "Exp-150 completed and immutable evidence archive merged in reviewed #1079 at 5c450ac35. Backend gates cleared; browser CSS hard limit and repeated first byte remain on the release hold in mb-ezgg and mb-nqy0."
+resolution: null
+duplicate_of: null
 ---
 Register and run exactly one new installed comparison against published CLI 0.16.0 after the #1078 runtime optimization lands. Preserve all release performance and raw equivalence gates, certify file-age stability before backend runs, and independently review the driver. Retain protocol, exact wheel identity, raw artifact hashes and results. Previous exp-149 hold remains part of the record.
 
