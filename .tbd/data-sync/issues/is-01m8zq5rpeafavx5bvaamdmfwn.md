@@ -5,18 +5,20 @@ title: Audit and fix end-to-end Codex session visibility in the local viewer
 kind: task
 status: closed
 priority: 2
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
 delegate: codex@spud10
 labels:
   - streaming
-dependencies: []
+dependencies:
+  - type: blocks
+    target: is-01m8zqcd9z8e3vdwz1r5sycrc1
 parent_id: is-01m8ypthmn6m5dscxfsk8t4wm5
 hold: null
 hold_until: null
 review: null
 created_at: 2026-12-04T05:07:03.501Z
-updated_at: 2026-12-04T05:08:43.615Z
+updated_at: 2026-12-04T05:10:41.214Z
 started_at: 2026-12-04T05:08:09.783Z
 closed_at: 2026-12-04T05:08:43.614Z
 close_reason: Verified the local spike fixes in ChatGPT and passed the standalone viewer test suite
