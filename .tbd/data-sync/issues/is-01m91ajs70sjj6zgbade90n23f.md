@@ -5,8 +5,12 @@ title: Widen the live token chart time window and align its input and output rea
 kind: bug
 status: in_progress
 priority: 2
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-11-19-agent-operations-views.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1091
+    at: 2026-12-04T20:15:00.146Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -14,7 +18,7 @@ parent_id: is-01m8yr5x0x42rba6z349yhjg4n
 hold: null
 hold_until: null
 created_at: 2026-12-04T20:05:27.390Z
-updated_at: 2026-12-04T20:11:48.920Z
+updated_at: 2026-12-04T20:15:00.147Z
 started_at: 2026-12-04T20:05:37.318Z
 ---
 On the current Agents overview (formal stack #1064, top #1091), show more elapsed time with narrower bars and put input/output labels and quantities to the right of the diverging token plot, aligned with their plot halves. Keep five-second buckets, a truthful per-minute rate, and usable narrow layouts. Track exact CLI and mounted-widget evidence.
