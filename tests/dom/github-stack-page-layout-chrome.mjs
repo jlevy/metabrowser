@@ -24,6 +24,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
+import { textBaseline } from "./text-baseline.mjs";
 
 const [base] = process.argv.slice(2);
 if (!base || !process.env.CHROME_BIN || !process.env.CHROME_PROFILES) {
@@ -89,6 +90,7 @@ const DIFF = ["header", "title", "tab column", "tab bar", "first tab", "body", "
 /** Each part's box, padding, border, and ground, and the members' card and rows. */
 const MEASURE = (root) => `(() => {
   const page = document.querySelector(${JSON.stringify(root)});
+  const baseline = ${textBaseline.toString()};
   const parts = ${JSON.stringify(PARTS)};
   const four = (style, side) => ["top", "right", "bottom", "left"].map((edge) => parseFloat(style.getPropertyValue(side.replace("*", edge))));
   const measure = (node) => {
@@ -112,11 +114,17 @@ const MEASURE = (root) => `(() => {
   const card = page.querySelector(".github-pull-stack-members");
   const badge = page.querySelector(".github-pull-guide-card-head .github-pull-guide-badge");
   return {
+    baselines: (() => {
+      const ages = page.querySelector(".github-pull-opened .github-pull-ages");
+      const pairs = [...page.querySelectorAll(".github-pull-stack-tally > .github-pull-badge, .github-pull-state-slot > .github-pull-badge:not([aria-hidden])")].map((chip) => ({ where: "state and ages", chip: baseline(chip), text: baseline(ages) }));
+      if (badge) pairs.push({ where: "guide and step label", chip: baseline(badge), text: baseline(badge.nextElementSibling) });
+      return pairs;
+    })(),
     rhythm: [...page.querySelector(".page-header").children]
       .filter((node) => getComputedStyle(node).display !== "none" && !node.classList.contains("view-header-end"))
       .map((node) => {
         const box = node.getBoundingClientRect();
-        const content = node.firstElementChild?.getBoundingClientRect();
+        const content = (node.querySelector(":scope > .inline-text-anchor") ?? node.firstElementChild)?.getBoundingClientRect();
         return { cls: node.className, top: box.top, height: box.height, bottom: box.bottom, center: content ? (content.top + content.bottom - box.top - box.bottom) / 2 : null };
       }),
     gap: parseFloat(getComputedStyle(page.querySelector(".page-header")).rowGap),
@@ -323,6 +331,20 @@ try {
       const theirs = pull[at];
       check(`${label}, ${at}: the page's scheme`, ours.theme === at.split(" ")[1], ours.theme);
       check(`${label}, ${at}: the stack's page does not scroll sideways`, !ours.scrolls);
+      for (const [name, measured] of [
+        ["stack", ours],
+        ["pull request", theirs],
+      ]) {
+        check(
+          `${label}, ${at}, ${name}: chip labels and adjacent text share their baseline`,
+          measured.baselines.length > 0 &&
+            measured.baselines.every((pair) => Math.abs(pair.chip - pair.text) <= 0.1),
+          JSON.stringify(measured.baselines),
+        );
+        if (process.env.METABROWSER_CHIP_BASELINE_MEASURE) {
+          console.error(JSON.stringify({ label, at, name, baselines: measured.baselines }));
+        }
+      }
       for (const name of names) {
         const a = ours.parts[name];
         const b = theirs.parts[name];

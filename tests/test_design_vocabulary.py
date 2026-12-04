@@ -1326,7 +1326,7 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
         "github-pull-status",
         "github-pull-summary metabrowser-diff-host",
     ):
-        assert f'class: "{row} page-header-line"' in page, row
+        assert re.search(r'class: "' + re.escape(row) + r' page-header-line(?: [^"]*)?"', page), row
     assert 'class: "github-pull-labels"' in page, "the labels row is a row of chips"
     # A native stack's page is a pull request's header for the whole stack ("The Stack
     # Page"): it builds its header and the lines it shares with a pull request's page with
