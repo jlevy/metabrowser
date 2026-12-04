@@ -600,9 +600,9 @@ try {
   }
 
   /**
-   * A plain folder's page, with no GitHub identity: no resolver is asked for, the first rest
-   * on the document's link to another file shows its card with its front-matter title, and the
-   * link to another site has the card that says where it goes.
+   * A plain folder's page, with no GitHub identity: no resolver is asked for. The first rest
+   * on the file link shows its destination before delayed metadata arrives; the next shows
+   * its size and front-matter title. The external link's card says where it goes.
    */
   async function plainFolder() {
     await firstRest(expected.fileText, viewPath);
