@@ -1,13 +1,13 @@
 // The model history uses the shell's Chart.js renderer and tooltip. A chart's invisible
 // anchor spans its plot height so either placement chosen by the shell clears the bars.
 import { agentLabel } from "./support.js";
+import { modelTone, paintUsageTone } from "./usage-colors.js";
 import { clockBins, discovering, expandedCeiling, groupKey, LANES } from "./usage-model.js";
 
 /** @typedef {import('./usage-model.js').Usage} Usage */
 /** @typedef {import('./usage-model.js').Group} Group */
 /** @typedef {import('./usage-model.js').Metric} Metric */
 
-const COLORS = ["info", "result", "thinking", "warning", "error", "info-soft", "success", "system"];
 const minute = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const second = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
@@ -79,32 +79,6 @@ export function mountHistory(host, mb) {
   let settledRange = "";
   /** @type {Map<string,number>} */
   const tokenCeilings = new Map();
-  // Keep a model's color when range or volume changes during this view's lifetime.
-  /** @type {Map<string,string>} */
-  const colors = new Map();
-  /** @param {Group} group */
-  const seriesToken = (group) => {
-    if (!group.model) {
-      return "--chart-series-init";
-    }
-    const key = groupKey(group);
-    let token = colors.get(key);
-    if (!token) {
-      token = `--chart-series-${COLORS[colors.size % COLORS.length]}`;
-      colors.set(key, token);
-    }
-    return token;
-  };
-  /** @param {Group} group */
-  const color = (group) => `var(${seriesToken(group)})`;
-  /** @param {Group} group */
-  const hoverColor = (group) => {
-    // Resolve colors in the browser. Chart.js's default hover parser cannot shade OKLCH.
-    const style = getComputedStyle(host);
-    const base = style.getPropertyValue(seriesToken(group)).trim();
-    const ink = style.getPropertyValue("--viz-bar-hover-ink").trim();
-    return `color-mix(in srgb, ${base} ${ink}, black)`;
-  };
   function clearPlots() {
     for (const chart of charts) {
       chart.destroy();
@@ -190,19 +164,45 @@ export function mountHistory(host, mb) {
     }
     clearPlots();
     const groups = usage.groups;
+    /** @type {Map<string, HTMLElement>} */
+    const marks = new Map();
     for (const group of groups) {
       const entry = doc.createElement("span");
       const mark = doc.createElement("i");
       mark.className = "agents-model-mark";
-      mark.style.backgroundColor = color(group) ?? "";
+      paintUsageTone(mark, modelTone(group));
+      marks.set(groupKey(group), mark);
       entry.append(mark, label(group));
       legend.append(entry);
     }
+    // Canvas cannot resolve a mark-scoped CSS property. Read the painted mark once
+    // per model and theme, and use that same color for every lane.
+    /** @type {Map<string, {base: string, hover: string}>} */
+    const colors = new Map();
+    let theme = doc.documentElement.dataset.theme;
+    /** @param {Group} group */
+    const color = (group) => {
+      if (theme !== doc.documentElement.dataset.theme) {
+        theme = doc.documentElement.dataset.theme;
+        colors.clear();
+      }
+      const key = groupKey(group);
+      let value = colors.get(key);
+      const mark = marks.get(key);
+      if (!value && mark) {
+        const style = getComputedStyle(mark);
+        const base = style.backgroundColor;
+        const ink = style.getPropertyValue("--viz-bar-hover-ink").trim();
+        value = { base, hover: `color-mix(in srgb, ${base} ${ink}, black)` };
+        colors.set(key, value);
+      }
+      return value;
+    };
     const span = usage.now - usage.start;
     const formatter =
       span >= 30 * 86400 ? day : span >= 86400 ? weekday : width < 60 ? second : minute;
     const font = {
-      size: parseFloat(getComputedStyle(host).getPropertyValue("--micro-font-size")),
+      size: parseFloat(getComputedStyle(host).getPropertyValue("--ui-small-font-size")),
       family: "var(--font-sans)",
     };
     for (const { lane, title, box } of frames) {
@@ -226,8 +226,8 @@ export function mountHistory(host, mb) {
       const datasets = timeline
         ? groups.map((group) => ({
             label: label(group),
-            backgroundColor: color(group),
-            hoverBackgroundColor: () => hoverColor(group),
+            backgroundColor: () => color(group)?.base,
+            hoverBackgroundColor: () => color(group)?.hover,
             data: bins.map(
               (b) => b.groups.find((item) => groupKey(item) === groupKey(group))?.responses ?? 0,
             ),
@@ -235,10 +235,13 @@ export function mountHistory(host, mb) {
         : [
             {
               label: lane.label,
-              backgroundColor: ordered.map(color),
+              backgroundColor: (/** @type {{dataIndex:number}} */ context) => {
+                const group = ordered[context.dataIndex];
+                return group ? color(group)?.base : undefined;
+              },
               hoverBackgroundColor: (/** @type {{dataIndex:number}} */ context) => {
                 const group = ordered[context.dataIndex];
-                return group ? hoverColor(group) : undefined;
+                return group ? color(group)?.hover : undefined;
               },
               data: ordered.map((group) => group[lane.key]),
             },

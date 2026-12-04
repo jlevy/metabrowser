@@ -109,17 +109,9 @@
   margin: 0 0 8px;
 }
 
-.agents-live-rows,
 .agents-session-rows {
   --agents-row-gap: 2px;
   --agents-row-padding: 6px;
-  --agents-row-block: calc(2lh + var(--agents-row-gap) + 2 * var(--agents-row-padding) + 1px);
-}
-
-.agents-live-rows {
-  block-size: calc(var(--agents-visible-rows) * var(--agents-row-block));
-  overflow-y: auto;
-  scrollbar-gutter: stable;
 }
 
 .agents-empty {
@@ -194,7 +186,7 @@ a.agents-session-link:focus-visible {
 }
 
 /* A session as two lines (session-rows.js#sessionRowsHtml), in the manner of the Pulls tab's
-   rows: the first holds the agent, the title, and the age at its end; the second, muted,
+   rows: the first holds the title, provider, and age at its end; the second, muted,
    holds a status badge where there is one, the project, and the model. Each part that can
    run long is cut with an ellipsis, and the age never wraps or moves, so a long path never
    pushes it onto a line of its own. */
@@ -204,13 +196,27 @@ a.agents-session-link:focus-visible {
   padding: 0;
 }
 
-.agents-session-row {
+.agents-session-item {
   display: flex;
   flex-direction: column;
   gap: var(--agents-row-gap);
   min-inline-size: 0;
-  padding: var(--agents-row-padding) 0;
+  padding: var(--agents-row-padding) var(--menu-row-inset);
   border-bottom: 1px solid var(--border);
+}
+
+a.agents-session-item:any-link {
+  color: var(--text);
+  text-decoration: none;
+}
+
+a.agents-session-item:is(:hover, :focus-visible),
+.agents-table tbody tr:has(a[data-agents-open]):is(:hover, :focus-within) {
+  background: var(--hover-bg);
+}
+
+.agents-table tbody tr:has(a[data-agents-open]) {
+  cursor: pointer;
 }
 
 .agents-row-line,
@@ -224,7 +230,7 @@ a.agents-session-link:focus-visible {
   gap: 8px;
 }
 
-.agents-row-line > .agents-agent,
+.agents-row-provider,
 .agents-row-meta > .file-header-badge {
   flex: none;
 }
@@ -235,6 +241,7 @@ a.agents-session-link:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: var(--weight-bold);
 }
 
 .agents-row-age {
@@ -517,7 +524,8 @@ th[aria-sort="descending"] .agents-sort::after {
   margin-block-end: 0;
 }
 .agents-meter-scope {
-  margin: 3px 0 10px;
+  margin: 0;
+  font-size: var(--ui-small-font-size);
 }
 .agents-meter-lanes {
   display: grid;
@@ -527,18 +535,12 @@ th[aria-sort="descending"] .agents-sort::after {
   border-radius: var(--radius-document);
 }
 .agents-meter-lane {
-  --meter-ink: var(--chart-series-info);
+  --meter-ink: var(--mb-distribution-color);
   padding: 9px clamp(6px, 1.5cqi, 16px) 7px;
   min-inline-size: 0;
 }
 .agents-meter-lane + .agents-meter-lane {
   border-inline-start: 1px solid var(--border);
-}
-.agents-meter-lane[data-metric="input"] {
-  --meter-ink: var(--chart-series-result);
-}
-.agents-meter-lane[data-metric="output"] {
-  --meter-ink: var(--chart-series-thinking);
 }
 .agents-meter-lane .section-heading {
   margin: 0;
@@ -605,14 +607,15 @@ th[aria-sort="descending"] .agents-sort::after {
   filter: brightness(var(--viz-bar-hover-ink));
 }
 .agents-meter-scale {
-  font-size: var(--micro-font-size);
+  font-size: var(--ui-small-font-size);
   margin-block-start: 3px;
   font-variant-numeric: var(--tabular-numerals);
 }
 .agents-meter-latest {
-  display: flex;
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
+  gap: 4px 12px;
   margin-block: 8px;
   padding: 4px 0;
 }
@@ -633,20 +636,38 @@ th[aria-sort="descending"] .agents-sort::after {
   gap: 2px;
   line-height: 1.1;
 }
-.agents-flow-arrows > :first-child {
-  color: var(--chart-series-result);
-}
-.agents-flow-arrows > :last-child {
-  color: var(--chart-series-thinking);
+.agents-flow-arrows > span {
+  color: var(--mb-distribution-color);
 }
 .agents-meter-packet {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 10px;
   min-inline-size: 0;
-  min-block-size: calc(2lh + 2px);
-  overflow-wrap: anywhere;
+}
+.agents-meter-packet-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+.agents-meter-model,
+.agents-meter-packet-values :is(dt, dd) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents-meter-packet-values {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px 8px;
+  margin: 3px 0 0;
+}
+.agents-meter-packet-values dt {
+  color: var(--muted);
+  font-size: var(--ui-small-font-size);
+}
+.agents-meter-packet-values dd {
+  margin: 0;
+  font-weight: var(--weight-bold);
+  font-variant-numeric: var(--tabular-numerals);
 }
 .agents-meter-label,
 .agents-chart-heading {
@@ -657,9 +678,6 @@ th[aria-sort="descending"] .agents-sort::after {
 }
 .agents-meter-label {
   color: var(--muted);
-}
-.agents-meter-subclasses {
-  flex-basis: 100%;
 }
 .agents-meter-coverage {
   margin: 0;
@@ -738,12 +756,22 @@ th[aria-sort="descending"] .agents-sort::after {
   block-size: 0.65em;
   margin-inline-end: 4px;
   border-radius: var(--radius-circle);
+  background-color: var(--mb-distribution-color);
 }
 
 .agents-history-plots > section:first-of-type {
   grid-column: 1 / -1;
 }
 @container (max-width: 560px) {
+  .agents-meter-latest {
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
+  .agents-meter-scope {
+    grid-column: 1 / -1;
+  }
+  .agents-meter-packet-values {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
   .agents-meter-history-head {
     display: grid;
     justify-items: start;
@@ -771,8 +799,8 @@ th[aria-sort="descending"] .agents-sort::after {
   .agents-history-legend {
     block-size: calc(3lh + 6px);
   }
-  .agents-meter-packet {
-    min-block-size: calc(6lh + 6px);
+  .agents-meter-packet-values {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .agents-history-plots {
     grid-template-columns: minmax(0, 1fr);

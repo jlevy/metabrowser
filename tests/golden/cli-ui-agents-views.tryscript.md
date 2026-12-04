@@ -294,7 +294,7 @@ $ node tests/dom/agents-views-session.js
   },
   "markup": {
     "no value a session holds reaches the row as markup": true,
-    "a session row's first line holds the agent, the title link, and the age last": true,
+    "a linked row starts with the title, then its muted provider, then its age": true,
     "its second line is the status, the project, and the model, parted by the design's separator": true,
     "a row with neither leaves the line empty and no stray separator": true,
     "a title with no file is plain text in the row": true,

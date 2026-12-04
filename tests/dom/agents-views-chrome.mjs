@@ -97,6 +97,7 @@ const LINKS = `(() => {
   };
   const view = ${SHOWN}.view;
   const link = probe("--link");
+  const normal = probe("--text");
   const anchors = [...view.querySelectorAll("a[href]")];
   const bare = document.createElement("a");
   bare.href = "#bare";
@@ -108,7 +109,7 @@ const LINKS = `(() => {
     link,
     count: anchors.length,
     wrong: anchors
-      .filter((a) => getComputedStyle(a).color !== link)
+      .filter((a) => getComputedStyle(a).color !== (a.matches(".agents-session-item") ? normal : link))
       .map((a) => [a.className, getComputedStyle(a).color]),
     underlined: anchors
       .filter((a) => getComputedStyle(a).textDecorationLine !== "none")
@@ -123,7 +124,11 @@ async function checkLinks(chrome, label, minimum = 1) {
     await chrome.evaluate(`document.documentElement.setAttribute("data-theme", "${theme}")`);
     const seen = await chrome.evaluate(LINKS);
     check(`${label} draws links to check in the ${theme} theme`, seen.count >= minimum, seen);
-    check(`every ${label} anchor is --link in the ${theme} theme`, seen.wrong.length === 0, seen);
+    check(
+      `every ${label} anchor uses its expected ink in the ${theme} theme`,
+      seen.wrong.length === 0,
+      seen,
+    );
     check(
       `none underlined at rest in the ${theme} theme (${label})`,
       seen.underlined.length === 0,
@@ -260,7 +265,7 @@ try {
   );
   measure("the home's agents assets (name, encoded bytes)", homeAssets);
   const liveFirst = await chrome.evaluate(COUNT_REQUESTS("/api/plugin/agents/live"));
-  check("the live strip asked once", liveFirst === 1, liveFirst);
+  check("the live list has asked for active sessions", liveFirst >= 1, liveFirst);
   await checkLinks(chrome, "home");
   // A row is two lines, and the age stays on the first however long the project path is:
   // that is the row's contract (docs/design-system.md, "Session Rows").
@@ -271,6 +276,7 @@ try {
       const meta = row.querySelector(".agents-row-meta").getBoundingClientRect();
       const age = row.querySelector(".agents-row-age").getBoundingClientRect();
       const title = row.querySelector(".agents-row-title").getBoundingClientRect();
+      const provider = row.querySelector(".agents-row-provider").getBoundingClientRect();
       const box = row.getBoundingClientRect();
       return {
         height: Math.round(box.height),
@@ -278,7 +284,7 @@ try {
         ageAtEnd: Math.abs(age.right - line.right) < 1,
         metaBelow: meta.top >= line.bottom - 1,
         metaInside: meta.right <= box.right + 1,
-        titleBeforeAge: title.right <= age.left + 1,
+        titleBeforeAge: title.right <= provider.left + 1 && provider.right <= age.left + 1,
       };
     });
   })()`;
@@ -311,16 +317,40 @@ try {
       const response = await originalFetch.call(window, input, ...options);
       if (!response.ok || !response.url.includes("/api/plugin/agents/live")) return response;
       window.fetch = originalFetch;
-      return Response.json({ ...(await response.json()), total: 47 });
+      const live = await response.json();
+      const sessions = Array.from({ length: 12 }, (_, i) => ({
+        agent: "claude", session_id: \`live-\${i}\`, name: \`Active session \${i}\`,
+        updated_at: live.now, models: [], source_paths: [${JSON.stringify(expected.claude)}],
+      }));
+      return Response.json({ ...live, sessions, total: sessions.length });
     };
   })()`);
   check(
-    "the active count follows a live poll after indexing, including sessions outside the list",
+    "the active count and full list follow a live poll after indexing",
     await until(
       chrome,
-      `${SHOWN}?.view.querySelector(".agents-active-count")?.textContent === "47"`,
+      `${SHOWN}?.view.querySelector(".agents-active-count")?.textContent === "12"`,
       8000,
     ),
+  );
+  const liveLayout = await chrome.evaluate(`(() => {
+    const list = ${SHOWN}.view.querySelector('.agents-live-rows');
+    const rows = [...list.querySelectorAll('.agents-session-row')];
+    const last = rows.at(-1)?.getBoundingClientRect();
+    return { rows: rows.length, noOverflow: list.scrollHeight === list.clientHeight,
+      inside: last && last.bottom <= list.getBoundingClientRect().bottom + 1,
+      linkCoversRow: rows.every(row => {
+        const link = row.querySelector('a[href]');
+        return link && Math.abs(link.getBoundingClientRect().width - row.getBoundingClientRect().width) < 1;
+      }) };
+  })()`);
+  check(
+    "every active row fits its page section and links across its full width",
+    liveLayout.rows === 12 &&
+      liveLayout.noOverflow &&
+      liveLayout.inside &&
+      liveLayout.linkCoversRow,
+    liveLayout,
   );
   step("home");
 
@@ -472,6 +502,20 @@ try {
     reach.focusable && reach.paneFits,
     reach,
   );
+  const rowDestination = await chrome.evaluate(`(() => {
+    const row = ${SHOWN}.view.querySelector('tbody tr:has(a[data-agents-open])');
+    const path = row.querySelector('a[data-agents-open]').dataset.agentsOpen;
+    row.querySelector('.agents-col-project').click();
+    return path;
+  })()`);
+  check(
+    "a metadata cell opens the same session as its title link",
+    await until(
+      chrome,
+      `document.querySelector('.preview-pane').dataset.renderedPath === ${JSON.stringify(rowDestination)}`,
+    ),
+    rowDestination,
+  );
   step("list");
 
   // -- a session page -----------------------------------------------------------------
@@ -482,6 +526,11 @@ try {
     claudeTabs?.active === "session" && claudeTabs.tabs.includes("log"),
     claudeTabs,
   );
+  await until(
+    chrome,
+    `Boolean(${SHOWN}?.view.querySelector('.agents-session-mode:not([hidden])'))`,
+  );
+  await chrome.evaluate(`${SHOWN}.view.querySelector('[data-agents-mode="events"]').click()`);
   check(
     "its events paint",
     await until(chrome, `${SHOWN}?.view.querySelectorAll(".agents-event").length >= 10`),

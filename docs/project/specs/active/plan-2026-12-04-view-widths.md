@@ -33,8 +33,8 @@ A mixed page keeps its start edge as the reader moves between prose and data tab
 
 | Page or tab | What the reader will see | Phase |
 | --- | --- | --- |
-| Codex and Claude folders → Agents | The usage charts, speedometer, history, and recent sessions line up with the folder header and tabs after removing the extra inset. Charts use the available area and their frames stay in place while a different time range loads. Short metrics and controls stay compact. | 1 |
-| Codex and Claude folders → Sessions | The table and filters start at the same edge as Agents. The table uses the pane’s width and scrolls within its own viewport when columns need more room. | 1 |
+| Codex and Claude folders → Agents | Usage lines up with the folder header. The flow and latest response grid sit beside “Last 60 seconds” above the charts. Related models use shades of the Files Overview palette. Charts hold their frames during refresh, and the active and recent lists grow directly below them. | 1 |
+| Codex and Claude folders → Sessions | The table and filters start at the same edge as Agents. The title comes first, followed by the provider in muted ink. Clicking a row opens its session when it has a destination. Wide tables scroll inside their own viewport. | 1 |
 | Individual agent Session → Conversation and event/log presentations | The conversation moves from its independent centered column to the Session’s start edge. Message text uses the shared character target for its sans face. Right-aligned prompts stay within the transcript. Facts, relatives, and event or log rows use the work area. | 1 |
 | Markdown → Document and folder → Overview | These are the reference reading views. The same README has the same prose measure in either place. In a wide pane, hiding navigation centers the reading group with its rail where applicable. A standalone wide table can use the documented wider space and scroll within its wrapper. | 1 |
 | Commit detail | Align the summary, message card, and diff frame at a common start edge. Give the message’s actual text the shared reading measure after accounting for the card padding. The diff continues across the pane. | 2 |
@@ -360,7 +360,7 @@ dashboard and conversation fixtures exercise the implementation in that stack.
 
 | Layer | Work and evidence |
 | --- | --- |
-| Shared geometry and Agents | Pane and reading geometry `mb-9act`, usage and Sessions `mb-d4m1`, Session and Conversation `mb-ai2e` |
+| Shared geometry and Agents | Pane and reading geometry `mb-9act`, usage and Sessions `mb-d4m1`, Session and Conversation `mb-ai2e`, inline active sessions `mb-4wpi`, entity rows `mb-defr`, model colors `mb-sb5z`, usage summary grid `mb-dvsg`, and direct Conversation `mb-e995` |
 | Review, diff, and data views | Commit, pull, and stack pages `mb-unke`, structured diffs `mb-zthx`, catalogs, databases, and records `mb-6zm9`, reference and loading coverage `mb-dt9r`, reviews and stack qualification `mb-0vpi` |
 
 ### Phase 1: Shared Geometry and Reference Surfaces
@@ -382,6 +382,29 @@ dashboard and conversation fixtures exercise the implementation in that stack.
 The focused Chrome run passed the Agents catalog, nested conversations, usage and
 loading, and reading-column tests.
 Phase 2 measures the review routes’ cold and mounted geometry with their own fixtures.
+
+The Agents follow-up keeps both session lists in page flow below the charts.
+The live route returns the same detected rows it counts, within the existing provider
+discovery bounds. A link spans each navigable row in Active and Latest sessions.
+The Sessions table keeps its sortable title and provider columns and uses the title
+link’s destination for a plain row click.
+
+The latest-response grid reserves its metric tracks before data arrives.
+The model legend and plots use the same theme colors supplied to Files Overview, with a
+stable shade for each model within its family and neutral ink for missing model names.
+Plot annotations use the shared small-text size.
+
+Session links open the registered Session view for the actual transcript.
+A recognized session with a readable source starts in Conversation.
+The Events list loads when selected, or automatically when the conversation source is
+unavailable. Conversation’s source control uses the structured Tree on the original
+record, and a generic JSONL file keeps its expandable Log presentation.
+
+For a fuller table of active sessions, extend the existing Sessions tab with an Active
+scope and reuse its sorting, columns, and navigation.
+The scope needs the live roster’s membership, including detections the catalog has yet
+to index.
+The current `running` filter covers catalog rows and can omit those detections.
 
 ### Phase 2: Remaining Consumers and Coverage
 

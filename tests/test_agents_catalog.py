@@ -27,6 +27,7 @@ from metabrowser.builtin_plugins.agents.model import (
     DriftCollector,
     DriftSummary,
     Home,
+    LiveSession,
     SessionSummary,
 )
 from metabrowser.plugin_api import PluginCacheUnavailableError, plugin_cache_directory
@@ -625,6 +626,20 @@ def test_live_lists_what_a_probe_or_a_recent_update_vouches_for(served: syn.Synt
     assert claude_row["title"] == "Synthetic session"  # joined from the catalog
     updated = [r["updated_at"] for r in live]
     assert updated == sorted(updated, reverse=True)  # pyright: ignore[reportArgumentType]
+
+
+def test_live_returns_every_session_counted_across_providers(
+    served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def detected(self: catalog.HomeCatalog, now: float) -> list[LiveSession]:
+        return [
+            LiveSession(self.home.agent, f"session-{index}", "fixture", updated_at=now - index)
+            for index in range(120)
+        ]
+
+    monkeypatch.setattr(catalog.HomeCatalog, "live", detected)
+    body = ok(routes.live_handler)
+    assert body["total"] == len(rows(body)) == 240
 
 
 # -- what a response may contain ---------------------------------------------------------
