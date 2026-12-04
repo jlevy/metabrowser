@@ -23,7 +23,9 @@ async def records(request: Request) -> JSONResponse:
     try:
         page = await read_live_file(identity, after=after)
     except ValueError as error:
-        return JSONResponse({"error": str(error)}, status_code=400)
+        return JSONResponse(
+            {"error": "Could not resume file follow.", "detail": str(error)}, status_code=400
+        )
     except FollowChangedError:
         return JSONResponse({"error": "The file changed during the read."}, status_code=409)
     except OSError:

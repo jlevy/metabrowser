@@ -14,14 +14,17 @@ async function main() {
   let watcher;
   let unsubscribed = false;
   const frames = [
-    { cursor: "first", lines: [{ text: "initial" }] },
-    { cursor: "more", lines: [{ text: "after pause" }] },
-    { cursor: "reset", lines: [{ text: "new file" }], reset: true },
+    { resume: "first", lines: [{ text: "initial" }] },
+    { resume: "more", lines: [{ text: "after pause" }] },
+    { resume: "reset", lines: [{ text: "new file" }], reset: true },
   ];
   const mb = {
     sourceKind: () => "filesystem",
     icons: {},
-    filterControls: { toggleHtml: () => '<button aria-label="Follow live">Live</button>' },
+    filterControls: {
+      toggleHtml: () => '<button aria-label="Follow live">Live</button>',
+      setTogglePressed: (button, pressed) => button.setAttribute("aria-pressed", String(pressed)),
+    },
     watchFile(path, listener) {
       assert.equal(path, "test.log");
       assert.equal(listener.generation, "generation");

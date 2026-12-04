@@ -1,5 +1,5 @@
 /** @typedef {{start: number, end: number, text: string | null}} FollowLine */
-/** @typedef {{type: "follow_page", generation: string, cursor: string, lines: FollowLine[],
+/** @typedef {{type: "follow_page", generation: string, resume: string, lines: FollowLine[],
  *   more: boolean, earlier: boolean, reset: boolean, omitted: boolean}} FollowPage */
 
 // Retain one bounded page of rendered text, the same working set as the reader.
@@ -100,8 +100,8 @@ export async function mount(mb, container, context, signal) {
     ]
       .filter(Boolean)
       .join(" · ");
-    toggle?.setAttribute("aria-pressed", String(!paused));
     if (toggle) {
+      controls?.setTogglePressed(toggle, !paused);
       toggle.dataset.tipText = paused ? "Resume live follow" : "Pause live follow";
     }
   }
@@ -177,7 +177,7 @@ export async function mount(mb, container, context, signal) {
         wanted = true;
         return;
       }
-      cursor = page.cursor;
+      cursor = page.resume;
       error = null;
       append(page);
       wanted ||= page.more;

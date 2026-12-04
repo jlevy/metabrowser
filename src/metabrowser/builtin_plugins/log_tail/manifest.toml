@@ -10,6 +10,7 @@ kind = "text"
 id = "tail"
 label = "Tail"
 key = "l"
+local_file = true
 offer = "metabrowser.builtin_plugins.log_tail.routes:offers_text_tail"
 render_runtime = "client"
 
@@ -18,6 +19,7 @@ kind = "unknown-jsonl"
 id = "tail"
 label = "Tail"
 key = "l"
+local_file = true
 render_runtime = "client"
 
 [[view]]
@@ -25,6 +27,7 @@ kind = "agent-log"
 id = "tail"
 label = "Tail"
 key = "l"
+local_file = true
 render_runtime = "client"
 
 [[data_hook]]
