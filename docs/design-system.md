@@ -5375,6 +5375,8 @@ specs; SDK-created charts re-resolve token-bearing data and options in place.
 
 Charts must include text labels and usable summaries.
 Color alone cannot distinguish series, thresholds, or success and failure.
+Use the view SDK’s `formatNumber` for rates and compact axis ticks.
+Use its `formatInteger` for exact counts in chart summaries and accessible labels.
 Destroy SDK-created Chart.js instances when their view is disposed so their theme
 subscription is also released.
 

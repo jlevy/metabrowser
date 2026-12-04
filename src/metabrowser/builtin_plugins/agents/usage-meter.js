@@ -23,13 +23,6 @@ import { createUsageState, DEFAULT_HISTORY_RANGE, USAGE_POLL_MS } from "./usage-
 
 /** @typedef {import("./usage-model.js").Usage} Usage */
 
-// Window averages keep fractional requests visible; ruler labels leave room for bins.
-const averageNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-const axisNumber = new Intl.NumberFormat(undefined, {
-  notation: "compact",
-  maximumSignificantDigits: 3,
-});
-
 const deviceStroke =
   'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
 const server =
@@ -52,7 +45,7 @@ export function mountMeter(root, mb, folder, clock) {
     root.hidden = true;
     return;
   }
-  const count = mb.formatInteger;
+  const { formatInteger: count, formatNumber } = mb;
   root.setAttribute("aria-label", "Token speedometer");
   root.innerHTML =
     '<div class="agents-heading-row agents-meter-head"><h3 class="section-heading agents-heading">Token speedometer</h3>' +
@@ -139,17 +132,17 @@ export function mountMeter(root, mb, folder, clock) {
     `<h4 class="section-heading agents-heading" data-tip-text="${recorded}">Completed requests</h4>` +
     '<div class="agents-meter-reading"><strong>—</strong><span> / min</span></div>' +
     '<div class="agents-meter-chart"><div class="agents-meter-ruler" aria-hidden="true">' +
-    `<span>${mb.escapeHtml(axisNumber.format(ceilings.responses))}</span><span>0</span></div>` +
+    `<span>${mb.escapeHtml(formatNumber(ceilings.responses, "compact"))}</span><span>0</span></div>` +
     `<div class="agents-meter-plot" data-ceiling="${ceilings.responses}" role="list"></div></div>` +
     '<div class="agents-meter-scale">Per time bin</div></section>' +
     '<section class="agents-meter-lane" data-metric="tokens">' +
     '<h4 class="section-heading agents-heading">Tokens</h4>' +
     '<div class="agents-meter-rate-spacer" aria-hidden="true"></div>' +
     '<div class="agents-meter-chart agents-meter-token-chart"><div class="agents-meter-ruler" aria-hidden="true">' +
-    `<span data-metric="input" data-axis="limit">↑ ${mb.escapeHtml(axisNumber.format(ceilings.input))}</span>` +
+    `<span data-metric="input" data-axis="limit">↑ ${mb.escapeHtml(formatNumber(ceilings.input, "compact"))}</span>` +
     '<span class="agents-meter-ruler-zero" data-metric="input" data-axis="zero">0</span>' +
     '<span class="agents-meter-ruler-zero" data-metric="output" data-axis="zero">0</span>' +
-    `<span data-metric="output" data-axis="limit">↓ ${mb.escapeHtml(axisNumber.format(ceilings.output))}</span></div>` +
+    `<span data-metric="output" data-axis="limit">↓ ${mb.escapeHtml(formatNumber(ceilings.output, "compact"))}</span></div>` +
     `<div class="agents-meter-plot agents-meter-token-plot" data-input-ceiling="${ceilings.input}" data-output-ceiling="${ceilings.output}" role="list">` +
     '<span class="agents-meter-break" aria-hidden="true"></span>' +
     '<span class="agents-meter-zero" data-metric="input" aria-hidden="true"></span>' +
@@ -225,7 +218,7 @@ export function mountMeter(root, mb, folder, clock) {
     }
     ceilings = meterCeilings(ceilings, bins);
     const minutes = (answer.now - answer.start) / 60;
-    const duration = averageNumber.format(minutes);
+    const duration = count(minutes);
     scope.textContent = `Last ${duration} min`;
     scope.setAttribute(
       "aria-label",
@@ -238,7 +231,7 @@ export function mountMeter(root, mb, folder, clock) {
     ];
     const tones = modelTones.assign(identities);
     for (const { key, value } of readings) {
-      const average = averageNumber.format(perMinute(answer.totals[key], answer));
+      const average = formatNumber(perMinute(answer.totals[key], answer));
       value.textContent = pending ? "—" : average;
       const label = key === "responses" ? "completed requests" : `${key} tokens`;
       value.dataset.tipText = pending
@@ -252,14 +245,14 @@ export function mountMeter(root, mb, folder, clock) {
         for (const key of view.keys) {
           const limit = ruler.querySelector(`[data-metric="${key}"][data-axis="limit"]`);
           if (limit) {
-            limit.textContent = `${key === "input" ? "↑" : "↓"} ${axisNumber.format(ceilings[key])}`;
+            limit.textContent = `${key === "input" ? "↑" : "↓"} ${formatNumber(ceilings[key], "compact")}`;
           }
         }
         plot.dataset.inputCeiling = String(ceilings.input);
         plot.dataset.outputCeiling = String(ceilings.output);
       } else {
         if (ruler.firstElementChild) {
-          ruler.firstElementChild.textContent = axisNumber.format(ceilings.responses);
+          ruler.firstElementChild.textContent = formatNumber(ceilings.responses, "compact");
         }
         plot.dataset.ceiling = String(ceilings.responses);
       }
@@ -268,7 +261,7 @@ export function mountMeter(root, mb, folder, clock) {
         ? `${intervalText} · Separate token scales`
         : `${intervalText} · 0–${count(ceilings.responses)} requests`;
       const axis = tokens
-        ? `Input grows upward from its zero baseline, from 0 to ${count(ceilings.input)} tokens. Output grows downward from its own zero baseline, from 0 to ${count(ceilings.output)} tokens. The break separates independent scales.`
+        ? `Separate scales run from 0 to ${count(ceilings.input)} tokens upward for input and from 0 to ${count(ceilings.output)} tokens downward for output.`
         : `0 to ${count(ceilings.responses)} completed requests. ${recorded}`;
       scale.setAttribute("aria-label", `${intervalText}. ${axis}`);
       plot.setAttribute(

@@ -2148,6 +2148,7 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "agents/conversation.js": (
         'summary.className = "section-disclosure-trigger disclosure-toggle"',
     ),
+    "agents/home.js": ('"agents-section-toggle section-disclosure-trigger disclosure-toggle"',),
     "agents/usage-meter.js": (
         'sourceSummary.className = "section-disclosure-trigger disclosure-toggle"',
     ),

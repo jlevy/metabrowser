@@ -11,3 +11,6 @@
   its plot. The rate reflects the duration of the selected live window.
 
 - Use the logged model name alone in usage charts when it identifies the series.
+
+- Share fractional readings and compact chart labels through the view SDK’s
+  `formatNumber` helper.
