@@ -346,19 +346,19 @@ apply.
 
 ### Phase 2: The First Recording, on `demos`
 
-- [x] Choose the format: an animated WebP at 60 fps and quality 90, the GIF as its
-  fallback, a still for reduced motion, and the MP4 linked below the picture.
+- [x] Publish the animated WebP with the PNG fallback and reduced-motion still.
+  Link to the MP4 below the picture.
 - [x] Run the public-hygiene rules over the take’s visible text.
 - [x] Chromium shows the WebP and the GIF in an `<img>` and a `<picture>` when they are
   served as `application/octet-stream` with `attachment` (2026-12-02).
 - [ ] Safari, the same test.
-- [ ] Create the `demos` release, prepare the take’s set, run `make release-demo`, then
+- [x] Publish the demo set to the `demos` release and verify it with
   `make demo-check-release`.
-- [ ] Confirm on github.com that the set renders, and commit the declaration and the
-  README’s embed in place of `images/screenshot-files.jpg`.
+- [x] Check GitHub’s rendered README and commit the declaration and embed in place of
+  `images/screenshot-files.jpg`.
 - [ ] Once `main` embeds the set, delete the test upload’s four files from `v0.15.0`
   with `gh release delete-asset`.
-- [ ] A changelog fragment, if the maintainer counts the README’s demo as user-visible.
+- [x] Add the demo to the CLI release notes queue.
 
 ### Phase 3: Re-Recording
 
