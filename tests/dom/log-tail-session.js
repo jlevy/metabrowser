@@ -1,6 +1,7 @@
 // Exercise the real Tail view against a page-shaped file watch and a bounded reader.
 const assert = require("node:assert/strict");
 const { FakeDocument } = require("./key-reveal-dom.js");
+const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 async function main() {
   const document = new FakeDocument();
@@ -28,11 +29,7 @@ async function main() {
   ];
   const mb = {
     sourceKind: () => "filesystem",
-    icons: {},
-    filterControls: {
-      toggleHtml: () => '<button aria-label="Follow live">Live</button>',
-      setTogglePressed: (button, pressed) => button.setAttribute("aria-pressed", String(pressed)),
-    },
+    filterControls: createSdkSandbox().metabrowser.filterControls,
     viewState: {
       subscribeActive(_container, callback) {
         setActive = callback;

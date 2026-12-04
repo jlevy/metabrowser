@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -227,29 +229,51 @@ def _read_page(fd: int, scope: str, cursor: _Cursor | None) -> FollowPage:
     )
 
 
-def _read_live_file(
-    directory: FilesystemDirectoryReader, identity: str, token: str | None
-) -> FollowPage:
+@contextmanager
+def _descriptor(directory: FilesystemDirectoryReader, identity: str) -> Generator[int]:
     parts = directory.parse(identity)
     if not parts or ArtifactPath(Path(os.fsdecode(parts[-1]))).is_compressed:
         raise FileNotFoundError(identity)
+    with directory.open_regular(parts) as fd:
+        yield fd
+
+
+def _read_live_file(
+    directory: FilesystemDirectoryReader, identity: str, token: str | None
+) -> FollowPage:
     scope = _key(repr((directory.root_identity, identity)).encode("utf-8", errors="surrogatepass"))
     cursor = _Cursor.decode(token) if token is not None else None
     if cursor is not None and cursor.scope != scope:
         raise ValueError("The follow cursor belongs to a different file.")
-    with directory.open_regular(parts) as fd:
+    with _descriptor(directory, identity) as fd:
         return _read_page(fd, scope, cursor)
 
 
-async def read_live_file(identity: str, *, after: str | None = None) -> FollowPage:
-    """Read recent lines or resume on the current filesystem subject's path."""
+def _directory_reader() -> FilesystemDirectoryReader:
     if os.name != "posix":
         raise UnsupportedSourceCapabilityError("filesystem")
 
     from metabrowser.filesystem_directory import FilesystemDirectoryReader
 
-    session = get_source_session()
-    directory = session.content.directory_reader()
+    directory = get_source_session().content.directory_reader()
     if not isinstance(directory, FilesystemDirectoryReader):
         raise UnsupportedSourceCapabilityError("filesystem")
+    return directory
+
+
+@contextmanager
+def open_follow_file(identity: str) -> Generator[int]:
+    """Open a canonical, uncompressed regular file under the served root.
+
+    For bounded positional reads in a synchronous data hook. The descriptor is
+    valid only within this context, and directory traversal never follows links.
+    """
+    with _descriptor(_directory_reader(), identity) as fd:
+        yield fd
+
+
+async def read_live_file(identity: str, *, after: str | None = None) -> FollowPage:
+    """Read recent lines or resume on the current filesystem subject's path."""
+    directory = _directory_reader()
+    session = get_source_session()
     return await session.lease.read(asyncio.to_thread(_read_live_file, directory, identity, after))

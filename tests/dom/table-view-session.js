@@ -89,6 +89,20 @@ class Element extends FakeElement {
   getBoundingClientRect() {
     return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
   }
+  // The SDK creates its standalone toggle from button HTML. Retain its actual
+  // attributes and visible text; its SVG geometry is checked in Chrome.
+  set innerHTML(markup) {
+    super.innerHTML = markup;
+    const button = /^<button\b([^>]*)>([\s\S]*)<\/button>$/.exec(markup);
+    if (button) {
+      const element = new Element("button");
+      for (const [, name, value] of button[1].matchAll(/([^\s=]+)="([^"]*)"/g)) {
+        element.setAttribute(name, value);
+      }
+      element.textContent = button[2].replace(/<[^>]+>/g, "");
+      this.append(element);
+    }
+  }
   get options() {
     return this.childNodes.filter((node) => node.localName === "option");
   }
@@ -310,6 +324,7 @@ function keyOf(route, params) {
 const shellSdk = require("./sdk-sandbox.js").createSdkSandbox().metabrowser;
 const sdk = {
   menus: shellSdk.menus,
+  filterControls: shellSdk.filterControls,
   fileTypeIcon: (path) => ({
     ...shellSdk.fileTypeIcon(path),
     style: `--fixture-file-color:${path}`,
@@ -940,7 +955,17 @@ function fileChanges(version, times = 1) {
 
 function pill(view) {
   const found = find(view.container, hasClass("table-live-pill"));
-  return found.hidden ? null : text(found);
+  return liveControl(found);
+}
+
+function liveControl(button) {
+  return button.hidden
+    ? null
+    : {
+        label: text(button),
+        pressed: button.getAttribute("aria-pressed"),
+        tooltip: button.dataset.tipText,
+      };
 }
 
 function flashing(view) {
@@ -1154,7 +1179,7 @@ async function liveTable() {
     requests: takeRequests(),
     "record pane drawn again": find(view.container, hasClass("table-record-fields")) !== recordBody,
     focus: documentStandIn.activeElement === recordPill ? "the record's Live control" : "elsewhere",
-    "record pill": recordPill.hidden ? null : text(recordPill),
+    "record pill": liveControl(recordPill),
   });
   click(recordPill);
   fileChanges("G10");
@@ -1162,7 +1187,7 @@ async function liveTable() {
   await settle();
   step("live: the record's Live control pressed: paused there, a change held back", {
     requests: takeRequests(),
-    "record pill": text(recordPill),
+    "record pill": liveControl(recordPill),
   });
   click(recordPill);
   tick(LIVE_COALESCE);

@@ -17,6 +17,7 @@ import { durationText, progressView } from "./home-model.js";
 import { browserClock, createPoller, PROGRESS_POLL_MS, retrying } from "./poller.js";
 import {
   agentLabel,
+  conversationLoadingIndicator,
   ensureViewStyles,
   joinGroups,
   openSessionLink,
@@ -215,6 +216,8 @@ function headerHtml(mb, session, family) {
   );
 }
 
+let sessionModeNumber = 0;
+
 /**
  * @param {HTMLElement} container
  * @param {{path?: string, raw?: unknown, kind?: string}} ctx
@@ -223,6 +226,7 @@ function headerHtml(mb, session, family) {
  */
 export function mountSession(container, ctx, mb, withHeader) {
   const path = ctx.path ?? "";
+  const modeId = `agents-mode-${++sessionModeNumber}`;
   const controller = new AbortController();
   const fc = mb.filterControls;
   let disposed = false;
@@ -235,24 +239,41 @@ export function mountSession(container, ctx, mb, withHeader) {
   let generation = 0;
   /** @type {(() => void) | null} */
   let unbindFilter = null;
+  /** @type {Awaited<ReturnType<typeof import("./conversation.js").mountConversation>> | null} */
+  let conversation = null;
+  let showConversation = false;
+  let conversationLoading = false;
 
   container.replaceChildren();
   const root = document.createElement("div");
   root.className = "agents-session";
   root.innerHTML =
     '<div class="agents-session-header"></div>' +
+    (withHeader
+      ? '<div class="tab-bar agents-session-mode" role="tablist" aria-label="Session presentation" hidden>' +
+        `<button id="${modeId}-events-tab" aria-controls="${modeId}-events" class="tab-btn active" type="button" role="tab" aria-selected="true" data-agents-mode="events">Events</button>` +
+        `<button id="${modeId}-conversation-tab" aria-controls="${modeId}-conversation" class="tab-btn" type="button" role="tab" aria-selected="false" tabindex="-1" data-agents-mode="conversation">Conversation</button>` +
+        "</div>"
+      : "") +
+    `<div class="agents-session-conversation" id="${modeId}-conversation" role="tabpanel" aria-labelledby="${modeId}-conversation-tab" hidden></div>` +
+    `<div class="agents-session-events"${withHeader ? ` id="${modeId}-events" role="tabpanel" aria-labelledby="${modeId}-events-tab"` : ""}>` +
     '<div class="agents-event-filter"></div>' +
     '<div class="agents-loading mb-delayed-loading" aria-hidden="true"></div>' +
     '<p class="agents-empty" role="status" hidden></p>' +
     '<ol class="agents-events"></ol>' +
     '<p class="agents-muted agents-events-note" role="status" hidden></p>' +
-    '<div class="agents-more" hidden><button type="button" class="btn" data-agents-more>Load more events</button></div>';
+    '<div class="agents-more" hidden><button type="button" class="btn" data-agents-more>Load more events</button></div></div>';
   container.append(root);
   const headerEl = /** @type {HTMLElement} */ (root.querySelector(".agents-session-header"));
   const filterEl = /** @type {HTMLElement} */ (root.querySelector(".agents-event-filter"));
   const notice = /** @type {HTMLElement} */ (root.querySelector(".agents-empty"));
   const list = /** @type {HTMLElement} */ (root.querySelector(".agents-events"));
   const more = /** @type {HTMLElement} */ (root.querySelector(".agents-more"));
+  const modes = /** @type {HTMLElement | null} */ (root.querySelector(".agents-session-mode"));
+  const conversationHost = /** @type {HTMLElement} */ (
+    root.querySelector(".agents-session-conversation")
+  );
+  const eventsHost = /** @type {HTMLElement} */ (root.querySelector(".agents-session-events"));
 
   const noteEl = /** @type {HTMLElement} */ (root.querySelector(".agents-events-note"));
 
@@ -407,6 +428,7 @@ export function mountSession(container, ctx, mb, withHeader) {
         }
         headerEl.innerHTML = headerHtml(mb, answer.session, answer);
         headerShown = true;
+        modes?.removeAttribute("hidden");
       } catch (error) {
         if (disposed || controller.signal.aborted) {
           return false;
@@ -449,12 +471,77 @@ export function mountSession(container, ctx, mb, withHeader) {
     }
   })();
 
+  /** @param {boolean} show */
+  async function selectMode(show) {
+    showConversation = show;
+    root.classList.toggle("agents-session-reading-conversation", show);
+    conversationHost.hidden = !show;
+    eventsHost.hidden = show;
+    for (const button of modes?.querySelectorAll("button") ?? []) {
+      const selected = (button.dataset.agentsMode === "conversation") === show;
+      button.classList.toggle("active", selected);
+      button.setAttribute("aria-selected", String(selected));
+      button.tabIndex = selected ? 0 : -1;
+    }
+    conversation?.setShown(show);
+    if (!show || conversation || conversationLoading) {
+      return;
+    }
+    conversationLoading = true;
+    conversationHost.replaceChildren(
+      conversationLoadingIndicator(container.ownerDocument, "Opening conversation"),
+    );
+    try {
+      const { mountConversation } = await import("./conversation.js");
+      if (disposed) {
+        return;
+      }
+      conversationHost.replaceChildren();
+      const mounted = await mountConversation(conversationHost, container, mb, path);
+      if (disposed) {
+        mounted.dispose();
+        return;
+      }
+      conversation = mounted;
+      conversation.setShown(showConversation);
+    } catch {
+      if (!disposed) {
+        conversationHost.textContent =
+          "The Conversation view could not be loaded. Select Conversation to retry.";
+      }
+    } finally {
+      conversationLoading = false;
+    }
+  }
+
+  modes?.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+      return;
+    }
+    const key = event.key;
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    void selectMode(key === "End" || (key !== "Home" && !showConversation));
+    const selected = modes.querySelector("button.active");
+    if (selected instanceof HTMLButtonElement) {
+      selected.focus();
+    }
+  });
+
   /** @param {MouseEvent} event */
   function onClick(event) {
     if (openSessionLink(mb, event, container)) {
       return;
     }
     const target = /** @type {Element | null} */ (event.target);
+    const mode = target?.closest?.("[data-agents-mode]");
+    if (mode) {
+      void selectMode(mode.getAttribute("data-agents-mode") === "conversation");
+      return;
+    }
     if (target?.closest?.("[data-agents-more]")) {
       void loadEvents();
     }
@@ -471,6 +558,7 @@ export function mountSession(container, ctx, mb, withHeader) {
       controller.abort();
       catalogWait.dispose();
       unbindFilter?.();
+      conversation?.dispose();
       fallbackDispose?.();
       container.removeEventListener("click", onClick);
       container.replaceChildren();

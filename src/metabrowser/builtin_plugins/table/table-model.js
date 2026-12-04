@@ -1185,7 +1185,7 @@ export function liveMerge(input) {
 }
 
 /**
- * The Live/Paused pill's words: Live, or Paused with the changes it is holding back.
+ * The follow status announced to the reader, including any changes held while paused.
  *
  * @param {boolean} paused
  * @param {number} held

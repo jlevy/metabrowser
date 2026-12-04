@@ -225,6 +225,7 @@ const CELL_PAD_PX = 20;
  *   fileTypeIcon: Window["metabrowser"]["fileTypeIcon"],
  *   tooltip?: Window["metabrowser"]["tooltip"],
  *   escapeHtml: Window["metabrowser"]["escapeHtml"],
+ *   filterControls?: Window["metabrowser"]["filterControls"],
  *   watchFile?: Window["metabrowser"]["watchFile"],
  *   menus: MetabrowserMenus,
  * }} TableSdk
@@ -398,11 +399,15 @@ export function mountTable(container, ctx, host = {}) {
     },
     "Columns",
   );
-  // Shown once the file's watch is live; pressing it pauses the table, and again resumes
-  // it. Its label is its state, and its accessible name the action. The record pane has
-  // its own, since the toolbar is hidden while a record shows.
-  const livePill = el("button", { type: "button", class: "btn table-live-pill", hidden: "" });
-  const recordPill = el("button", { type: "button", class: "btn table-live-pill", hidden: "" });
+  // The record pane has its own control because it replaces the grid's toolbar.
+  const controls = sdk.filterControls;
+  const livePill = controls?.liveToggle?.(doc, true) ?? doc.createElement("button");
+  const recordPill = controls?.liveToggle?.(doc, true) ?? doc.createElement("button");
+  const livePills = [livePill, recordPill];
+  for (const pill of livePills) {
+    pill.classList.add("table-live-pill");
+    pill.hidden = true;
+  }
   // New rows that would land above the reader's place, offered rather than drawn.
   const offer = el("button", { type: "button", class: "btn table-offer", hidden: "" });
   // After the fit note, and before Columns, which its own margin holds at the toolbar's
@@ -763,7 +768,7 @@ export function mountTable(container, ctx, host = {}) {
   // screen and says so. Nothing is read while the page is hidden.
 
   function watchFile() {
-    if (unwatch || disposed || typeof sdk.watchFile !== "function") {
+    if (unwatch || disposed || !controls?.liveToggle || typeof sdk.watchFile !== "function") {
       return;
     }
     unwatch = sdk.watchFile(path, {
@@ -771,7 +776,7 @@ export function mountTable(container, ctx, host = {}) {
       onChange: onFileChange,
       onState: (watchState) => {
         const shown = watchState === "live" || paused;
-        for (const pill of [livePill, recordPill]) {
+        for (const pill of livePills) {
           pill.hidden = !shown;
           if (shown) {
             pill.dataset.slot = "";
@@ -800,6 +805,7 @@ export function mountTable(container, ctx, host = {}) {
     if (paused) {
       heldBack += 1;
       drawPill();
+      live.textContent = livePillText(paused, heldBack);
       return;
     }
     scheduleLive();
@@ -845,14 +851,10 @@ export function mountTable(container, ctx, host = {}) {
   }
 
   function drawPill() {
-    for (const pill of [livePill, recordPill]) {
-      pill.textContent = livePillText(paused, heldBack);
-      pill.setAttribute(
-        "aria-label",
-        `${pill.textContent}: ${paused ? "resume live updates" : "pause live updates"}`,
-      );
+    for (const pill of livePills) {
+      controls?.setTogglePressed(pill, !paused);
       pill.dataset.tipText = paused
-        ? "Changes to the file are held back; press to show them"
+        ? `${livePillText(paused, heldBack)}. Press to resume live updates`
         : "The table follows changes to its file; press to pause it";
     }
   }
@@ -867,7 +869,7 @@ export function mountTable(container, ctx, host = {}) {
       }
     }
     drawPill();
-    live.textContent = paused ? "Paused" : "Live";
+    live.textContent = livePillText(paused, heldBack);
   }
 
   /**
