@@ -409,7 +409,7 @@ status: 200
   },
   "index_status": "done",
   "indexed_files": 12,
-  "max_files": 500000,
+  "max_files": 1000000,
   "truncated": false
 }
 ? 0
@@ -774,7 +774,7 @@ status: 200
   },
   "index_status": "done",
   "indexed_files": 12,
-  "max_files": 500000,
+  "max_files": 1000000,
   "truncated": false
 }
 ? 0
@@ -1186,7 +1186,7 @@ status: 200
   },
   "index_status": "done",
   "indexed_files": 12,
-  "max_files": 500000,
+  "max_files": 1000000,
   "truncated": false
 }
 ? 0

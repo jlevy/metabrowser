@@ -2162,13 +2162,10 @@ function reconcileMountedTree(nextTree, chromeHtml) {
 }
 
 function treeTruncationNoteHtml(maxFiles) {
-  return (
-    '<div class="notice tree-truncation-note" data-severity="warning" role="status">' +
-    "<strong>File list incomplete.</strong> " +
-    "Indexing reached a resource limit, so some files and folders are not shown." +
-    (maxFiles ? ` The configured file limit is ${formatCount(maxFiles)}.` : "") +
-    "</div>"
-  );
+  const message = maxFiles
+    ? `capped at ${formatCount(maxFiles)}.</strong> Run <code>metab --settings --set inventory_max_files &lt;count&gt;</code> and restart.`
+    : "incomplete.</strong>";
+  return `<div class="notice tree-truncation-note" data-severity="warning" role="status"><strong>File list ${message}</div>`;
 }
 
 function ensureTreeTruncationNote(maxFiles) {

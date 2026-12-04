@@ -20,7 +20,7 @@ failed publication, hand-edit repair, and folder/Git consumer budgets.
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/operator-config metab --settings
 Configuration: [CWD]/operator-config/config.yml
-inventory_max_files = 500000 (default)
+inventory_max_files = 1000000 (default)
   Maximum files indexed per root. Higher limits use more memory and discovery time.
   New folder inventories, Git revision sources, and walks; restart existing servers.
 ? 0
@@ -33,8 +33,8 @@ $ METABROWSER_CONFIG_DIR=$PWD/operator-config metab --settings --json
   "settings": [
     {
       "name": "inventory_max_files",
-      "value": 500000,
-      "default": 500000,
+      "value": 1000000,
+      "default": 1000000,
       "source": "default",
       "type": "integer",
       "minimum": 1,
@@ -57,7 +57,7 @@ $ test ! -e operator-config
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/operator-config metab --settings --set inventory_max_files 750000
 Configuration: [CWD]/operator-config/config.yml
-inventory_max_files = 750000 (config; default 500000)
+inventory_max_files = 750000 (config; default 1000000)
   Maximum files indexed per root. Higher limits use more memory and discovery time.
   New folder inventories, Git revision sources, and walks; restart existing servers.
 ? 0
@@ -71,7 +71,7 @@ $ METABROWSER_CONFIG_DIR=$PWD/operator-config metab --settings --json
     {
       "name": "inventory_max_files",
       "value": 750000,
-      "default": 500000,
+      "default": 1000000,
       "source": "config",
       "type": "integer",
       "minimum": 1,
@@ -103,7 +103,7 @@ Error: Unknown setting 'missing_setting'; list settings with metab --settings
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/operator-config metab --settings --reset inventory_max_files
 Configuration: [CWD]/operator-config/config.yml
-inventory_max_files = 500000 (default)
+inventory_max_files = 1000000 (default)
   Maximum files indexed per root. Higher limits use more memory and discovery time.
   New folder inventories, Git revision sources, and walks; restart existing servers.
 ? 0
@@ -117,14 +117,14 @@ $ grep inventory_max_files operator-config/config.yml
 ## Explicitly Choosing the Default Also Leaves No Key
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/absent-config metab --settings --set inventory_max_files 500000 --json
+$ METABROWSER_CONFIG_DIR=$PWD/absent-config metab --settings --set inventory_max_files 1000000 --json
 {
   "config_file": "[CWD]/absent-config/config.yml",
   "settings": [
     {
       "name": "inventory_max_files",
-      "value": 500000,
-      "default": 500000,
+      "value": 1000000,
+      "default": 1000000,
       "source": "default",
       "type": "integer",
       "minimum": 1,

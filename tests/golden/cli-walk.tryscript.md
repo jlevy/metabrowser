@@ -96,7 +96,7 @@ $ metab walkroot --walk --format json
   ],
   "filtered": null,
   "tally_cache_status": "done",
-  "tally_cache_max_files": 500000
+  "tally_cache_max_files": 1000000
 }
 ? 0
 ```
@@ -135,7 +135,7 @@ tree:
   ext: .jsonl
 filtered: null
 tally_cache_status: done
-tally_cache_max_files: 500000
+tally_cache_max_files: 1000000
 ? 0
 ```
 
@@ -171,7 +171,7 @@ $ metab walkroot --walk --format json --path logs
   ],
   "filtered": null,
   "tally_cache_status": "done",
-  "tally_cache_max_files": 500000
+  "tally_cache_max_files": 1000000
 }
 ? 0
 ```

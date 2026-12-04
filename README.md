@@ -106,10 +106,10 @@ macOS app. To let a coding agent open a file or review for you, install
 Metabrowser indexes a tree in the background, so the first view does not wait for a full
 crawl. [The scale benchmark](docs/benchmark-scale.md) measures how soon a large tree
 shows counts, how long its scan takes, and the server’s memory, on a corpus anyone can
-regenerate. Indexing stops at 500,000 files by default.
-You can deliberately raise the
-[global inventory limit](docs/reference-cli.md#global-settings) for larger trees; higher
-limits use more memory and discovery time.
+regenerate. Indexing stops at 1,000,000 files by default.
+Adjust the [global inventory limit](docs/reference-cli.md#global-settings) to suit your
+trees and available memory.
+Higher limits use more memory and discovery time.
 Improving large-tree performance remains part of the
 [load-time plan](docs/project/specs/active/plan-2026-08-21-load-time-performance.md).
 

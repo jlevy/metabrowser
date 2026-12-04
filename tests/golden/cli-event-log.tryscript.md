@@ -57,7 +57,7 @@ status: 200
   ],
   "filtered": null,
   "tally_cache_status": "done",
-  "tally_cache_max_files": 500000,
+  "tally_cache_max_files": 1000000,
   "summary": null,
   "file_type_registry": null,
   "extensions": null,

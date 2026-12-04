@@ -595,7 +595,7 @@ status: 200
   },
   "index_status": "done",
   "indexed_files": 16,
-  "max_files": 500000,
+  "max_files": 1000000,
   "truncated": false
 }
 --- stderr ---
