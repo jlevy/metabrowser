@@ -374,6 +374,38 @@ async function main() {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
       const pillLive = !pill.hidden;
+      const geometry = () => {
+        const rect = pill.getBoundingClientRect();
+        const css = getComputedStyle(pill);
+        return [rect.width, rect.height, css.borderTop, css.fontWeight, pill.textContent];
+      };
+      const palette = (button) => {
+        const css = getComputedStyle(button);
+        return [css.color, css.backgroundColor].join(" / ");
+      };
+      const sample = document.createElement("div");
+      sample.innerHTML = window.metabrowser.filterControls.groupHtml({
+        key: "sample", label: "Sample", select: "one", value: "a",
+        options: [{ value: "a", label: "A" }, { value: "b", label: "B" }],
+      });
+      document.body.append(sample);
+      const selected = sample.querySelector('[aria-checked="true"]');
+      const enabled = palette(pill);
+      const matchesSelected = selected !== null && enabled === palette(selected);
+      sample.remove();
+      const enabledGeometry = geometry();
+      const enabledState = pill.getAttribute("aria-pressed");
+      const glyph = pill.querySelector("svg path");
+      const usesLightning = glyph !== null && glyph.getAttribute("d") ===
+        new DOMParser().parseFromString(window.metabrowser.icons.zap, "image/svg+xml")
+          .querySelector("path")?.getAttribute("d");
+      pill.click();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const pausedState = pill.getAttribute("aria-pressed");
+      const stable = JSON.stringify(enabledGeometry) === JSON.stringify(geometry());
+      const distinguishesPaused = enabled !== palette(pill);
+      pill.click();
+      await frame();
       const live = box();
       // The watch drops to waiting, as on a reconnect: the pill hides in its slot.
       pill.hidden = true;
@@ -389,7 +421,10 @@ async function main() {
       offer.hidden = true;
       await frame();
       const taken = box();
-      return { pillLive, live, waiting, offered, taken };
+      return {
+        pillLive, enabledState, pausedState, matchesSelected, usesLightning, stable,
+        distinguishesPaused, live, waiting, offered, taken,
+      };
     })()`);
     await shot("4-fit");
     // `cols` names one field a parameter, repeated (docs/plugin-sdk-reference.md, "Table Sources").
@@ -957,11 +992,19 @@ async function main() {
       initialise(writer, "first WAL entry");
       await open("active.sqlite/events", 1);
       await waitForCell("first WAL entry");
+      const follow = '__t().q(".table-live-pill")';
+      await chrome.waitFor(
+        `!${follow}.hidden && ${follow}.getAttribute("aria-pressed") === "true"`,
+      );
+      await chrome.evaluate(`${follow}.click()`);
       const checkpoint = fs.readFileSync(livePath);
       const walBytes = fs.statSync(`${livePath}-wal`).size;
       writer.prepare("INSERT INTO events VALUES (?, ?)").run(2, "WAL-only update");
       assert.ok(fs.statSync(`${livePath}-wal`).size > walBytes);
       assert.deepEqual(fs.readFileSync(livePath), checkpoint);
+      await chrome.waitFor(`${follow}.dataset.tipText.includes(" change")`);
+      assert.equal(await chrome.evaluate(hasCell("WAL-only update")), false);
+      await chrome.evaluate(`${follow}.click()`);
       await waitForCell("WAL-only update");
     } finally {
       writer.close();

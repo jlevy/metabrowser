@@ -383,23 +383,15 @@ try {
     (await chrome.evaluate(COUNT_REQUESTS("sort=size&order=desc"))) >= 1,
   );
 
-  await chrome.evaluate(
-    `${SHOWN}.view.querySelector('[data-chip-key="agent"][data-chip-value="codex"]').click()`,
-  );
   check(
-    "an agent filter narrows the list",
-    await until(chrome, `(${SUMMARY}).includes("of ${expected.codex} sessions")`),
-    await chrome.evaluate(SUMMARY),
+    "the list keeps both providers visible without a provider chooser",
+    await chrome.evaluate(`(() => {
+      const view = ${SHOWN}.view;
+      const body = view.querySelector("tbody").textContent;
+      return !view.querySelector('[data-chip-key="agent"]') &&
+        body.includes("Claude Code") && body.includes("Codex");
+    })()`),
   );
-  check(
-    "and returns to the first page",
-    (await chrome.evaluate(SUMMARY)).startsWith("1 to "),
-    await chrome.evaluate(SUMMARY),
-  );
-  await chrome.evaluate(
-    `${SHOWN}.view.querySelector('[data-chip-key="agent"][data-chip-value="all"]').click()`,
-  );
-  await until(chrome, `(${SUMMARY}).includes("of ${expected.listed} sessions")`);
   await chrome.evaluate(
     `${SHOWN}.view.querySelector('[data-chip-key="origin"][data-chip-value="review"]').click()`,
   );

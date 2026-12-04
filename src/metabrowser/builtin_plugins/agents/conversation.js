@@ -248,16 +248,10 @@ export async function mountConversation(host, viewHost, mb, path) {
     const waiting = conversationLoadingIndicator(doc, "Reading conversation");
     status.setAttribute("role", "status");
     const controls = mb.filterControls;
-    if (controls) {
-      toolbar.innerHTML = controls.toggleHtml({
-        key: "follow",
-        icon: mb.icons.activity,
-        label: "Live",
-        ariaLabel: "Follow live",
-        pressed: true,
-      });
+    const live = controls?.liveToggle(doc, true);
+    if (live) {
+      toolbar.append(live);
     }
-    const live = toolbar.querySelector("button");
     toolbar.append(status);
     const family = disclosure(doc, "Subagents");
     family.details.hidden = true;

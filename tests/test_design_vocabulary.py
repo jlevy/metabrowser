@@ -1872,13 +1872,14 @@ def test_exclusive_choices_share_one_answer_to_each_state() -> None:
     """A joined chip and a menu segment differ in shape and agree on what a state looks like."""
 
     styles = (STATIC / "styles.css").read_text(encoding="utf-8")
-    selected = (
-        _rule(styles, '.chip-group[data-select="one"] > .chip[aria-checked="true"]'),
-        _rule(styles, '.menu-seg[aria-checked="true"]'),
-    )
-    for rule in selected:
-        assert "background: var(--highlight-bg)" in rule
-        assert "color: var(--link)" in rule
+    declarations = dict(_rules_of(STATIC / "styles.css"))
+    for selector in (
+        '.chip-group[data-select="one"] > .chip[aria-checked="true"]',
+        '.menu-seg[aria-checked="true"]',
+        '.chip-toggle[aria-pressed="true"]',
+    ):
+        assert declarations[selector]["background"] == "var(--highlight-bg)"
+        assert declarations[selector]["color"] == "var(--link)"
     hover_chip = _rule(styles, ".chip-group > .chip:hover")
     assert "background: var(--hover-bg)" in hover_chip
     assert "background: var(--hover-bg)" in _rule(styles, ".menu-seg:hover")

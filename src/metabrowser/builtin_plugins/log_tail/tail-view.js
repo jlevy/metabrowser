@@ -47,18 +47,8 @@ export async function mount(mb, container, context, signal) {
 
   const toolbar = document.createElement("div");
   toolbar.className = "log-tail-toolbar";
-  toolbar.innerHTML = controls.toggleHtml({
-    key: "follow",
-    label: "Live",
-    icon: mb.icons.activity,
-    ariaLabel: "Follow live",
-    pressed: true,
-  });
-  const toggle = toolbar.querySelector("button");
-  if (!toggle) {
-    return;
-  }
-  toolbar.append(status);
+  const toggle = controls.liveToggle(container.ownerDocument, true);
+  toolbar.append(toggle, status);
   const output = document.createElement("pre");
   output.className = "log-tail-output";
   output.tabIndex = 0;
