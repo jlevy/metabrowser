@@ -15,13 +15,21 @@ export function discovering(usage) {
 }
 
 export const RANGES = ["live", "5m", "15m", "60m", "6h", "24h", "7d", "30d", "90d"];
-// Fixed vertical axes from the live-meter prototype. The mark at the ceiling signals
-// clipping; the label and the tooltip always give the full count.
+// Initial five-second ceilings from the live-meter prototype. A lane can expand
+// to accommodate sustained demand without changing its scale as traffic quiets.
 export const LANES = /** @type {const} */ ([
   { key: "responses", label: "Responses", ceiling: 10 },
   { key: "input", label: "Input tokens", ceiling: 1_000_000 },
   { key: "output", label: "Output tokens", ceiling: 5_000 },
 ]);
+
+/** @param {number} ceiling @param {number} peak */
+export function expandedCeiling(ceiling, peak) {
+  while (peak > ceiling) {
+    ceiling *= 2;
+  }
+  return ceiling;
+}
 
 /** @param {Usage} usage */
 export function clockBins(usage) {

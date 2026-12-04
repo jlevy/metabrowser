@@ -1,7 +1,7 @@
 // The model history uses the shell's Chart.js renderer and tooltip. A chart's invisible
 // anchor spans its plot height so either placement chosen by the shell clears the bars.
 import { agentLabel } from "./support.js";
-import { clockBins, discovering, groupKey, LANES } from "./usage-model.js";
+import { clockBins, discovering, expandedCeiling, groupKey, LANES } from "./usage-model.js";
 
 /** @typedef {import('./usage-model.js').Usage} Usage */
 /** @typedef {import('./usage-model.js').Group} Group */
@@ -54,39 +54,75 @@ export function mountHistory(host, mb) {
   note.className = "agents-muted agents-history-note";
   const plots = doc.createElement("div");
   plots.className = "agents-history-plots";
-  host.append(note, plots);
+  const legend = doc.createElement("div");
+  legend.className = "agents-history-legend";
+  plots.append(legend);
+  // The chart frames are part of the page layout even before the first data arrives.
+  const frames = LANES.map((lane) => {
+    const wrapper = doc.createElement("section");
+    const title = doc.createElement("h5");
+    title.className = "agents-chart-heading";
+    title.textContent = `${lane.label} by model`;
+    const box = doc.createElement("div");
+    box.className = "agents-history-canvas";
+    wrapper.append(title, box);
+    plots.append(wrapper);
+    return { lane, title, box };
+  });
+  const announcement = doc.createElement("span");
+  announcement.className = "sr-only";
+  announcement.setAttribute("role", "status");
+  host.append(note, plots, announcement);
   /** @type {Array<ReturnType<MetabrowserPublicSdk["chart"]>>} */
   let charts = [];
   let generation = 0;
   let signature = "";
+  /** @type {Map<string,number>} */
+  const tokenCeilings = new Map();
   // Keep a model's color when range or volume changes during this view's lifetime.
   /** @type {Map<string,string>} */
   const colors = new Map();
   /** @param {Group} group */
-  const color = (group) => {
+  const seriesToken = (group) => {
     if (!group.model) {
-      return "var(--chart-series-init)";
+      return "--chart-series-init";
     }
     const key = groupKey(group);
-    if (!colors.has(key)) {
-      colors.set(key, `var(--chart-series-${COLORS[colors.size % COLORS.length]})`);
+    let token = colors.get(key);
+    if (!token) {
+      token = `--chart-series-${COLORS[colors.size % COLORS.length]}`;
+      colors.set(key, token);
     }
-    return colors.get(key);
+    return token;
   };
-  function clear() {
-    generation++;
+  /** @param {Group} group */
+  const color = (group) => `var(${seriesToken(group)})`;
+  /** @param {Group} group */
+  const hoverColor = (group) => {
+    // Resolve colors in the browser. Chart.js's default hover parser cannot shade OKLCH.
+    const style = getComputedStyle(host);
+    const base = style.getPropertyValue(seriesToken(group)).trim();
+    const ink = style.getPropertyValue("--viz-bar-hover-ink").trim();
+    return `color-mix(in srgb, ${base} ${ink}, black)`;
+  };
+  function clearPlots() {
     for (const chart of charts) {
       chart.destroy();
     }
     charts = [];
     mb.tooltip.hide(plots);
-    plots.replaceChildren();
+    legend.replaceChildren();
+    for (const { box } of frames) {
+      box.replaceChildren();
+    }
   }
-  /** @param {string} message */
-  function status(message) {
-    clear();
-    signature = "";
-    note.textContent = message;
+  /** @param {string} message @param {boolean} [reading] */
+  function status(message, reading = false) {
+    plots.setAttribute("aria-busy", String(reading));
+    announcement.textContent = message;
+    if (!charts.length || !reading) {
+      note.textContent = message;
+    }
   }
 
   /** @param {Usage} usage */
@@ -100,10 +136,12 @@ export function mountHistory(host, mb) {
       usage.coverage,
     ]);
     if (signature === key) {
+      plots.setAttribute("aria-busy", "false");
+      announcement.textContent = "";
       return;
     }
-    clear();
     signature = key;
+    const version = ++generation;
     const { responses, input, output } = usage.totals;
     const count = mb.formatInteger;
     const period = usage.range === "live" ? "1m" : usage.range;
@@ -113,10 +151,6 @@ export function mountHistory(host, mb) {
       : responses === 0
         ? `No metered responses in the last ${period}.${coverage}`
         : `${count(responses)} ${responses === 1 ? "response" : "responses"} · ${count(input)} input tokens · ${count(output)} output tokens over ${period} · ${intervalLabel(width)} intervals${coverage}`;
-    if (responses === 0) {
-      return;
-    }
-    const version = generation;
     try {
       await mb.ensureAsset("chart");
     } catch {
@@ -129,9 +163,10 @@ export function mountHistory(host, mb) {
     if (generation !== version) {
       return;
     }
+    plots.setAttribute("aria-busy", "false");
+    announcement.textContent = "";
+    clearPlots();
     const groups = usage.groups;
-    const legend = doc.createElement("div");
-    legend.className = "agents-history-legend";
     for (const group of groups) {
       const entry = doc.createElement("span");
       const mark = doc.createElement("i");
@@ -140,7 +175,6 @@ export function mountHistory(host, mb) {
       entry.append(mark, label(group));
       legend.append(entry);
     }
-    plots.append(legend);
     const span = usage.now - usage.start;
     const formatter =
       span >= 30 * 86400 ? day : span >= 86400 ? weekday : width < 60 ? second : minute;
@@ -148,17 +182,11 @@ export function mountHistory(host, mb) {
       size: parseFloat(getComputedStyle(host).getPropertyValue("--micro-font-size")),
       family: "var(--font-sans)",
     };
-    for (const lane of LANES) {
+    for (const { lane, title, box } of frames) {
       const timeline = lane.key === "responses";
       const ordered = [...groups].sort(
         (a, b) => b[lane.key] - a[lane.key] || label(a).localeCompare(label(b)),
       );
-      const wrapper = doc.createElement("section");
-      const title = doc.createElement("h5");
-      title.className = "agents-chart-heading";
-      title.textContent = `${lane.label} by model`;
-      const box = doc.createElement("div");
-      box.className = "agents-history-canvas";
       const canvas = doc.createElement("canvas");
       canvas.setAttribute("role", "img");
       canvas.setAttribute(
@@ -168,9 +196,7 @@ export function mountHistory(host, mb) {
       let anchor = doc.createElement("span");
       anchor.className = "agents-chart-anchor";
       anchor.setAttribute("aria-hidden", "true");
-      wrapper.append(title, box);
       box.append(canvas, anchor);
-      plots.append(wrapper);
       const labels = timeline
         ? bins.map((b) => formatter.format(b.start * 1000))
         : ordered.map((group) => group.model ?? "Unknown model");
@@ -178,6 +204,7 @@ export function mountHistory(host, mb) {
         ? groups.map((group) => ({
             label: label(group),
             backgroundColor: color(group),
+            hoverBackgroundColor: () => hoverColor(group),
             data: bins.map(
               (b) => b.groups.find((item) => groupKey(item) === groupKey(group))?.responses ?? 0,
             ),
@@ -186,6 +213,10 @@ export function mountHistory(host, mb) {
             {
               label: lane.label,
               backgroundColor: ordered.map(color),
+              hoverBackgroundColor: (/** @type {{dataIndex:number}} */ context) => {
+                const group = ordered[context.dataIndex];
+                return group ? hoverColor(group) : undefined;
+              },
               data: ordered.map((group) => group[lane.key]),
             },
           ];
@@ -208,7 +239,7 @@ export function mountHistory(host, mb) {
         const next = /** @type {HTMLSpanElement} */ (anchor.cloneNode(false));
         anchor.replaceWith(next);
         anchor = next;
-        anchor.style.left = `${Math.min(box.clientWidth, Math.max(0, point.element.x))}px`;
+        anchor.style.setProperty("--agents-chart-anchor-x", `${point.element.x}px`);
         const bin = bins[index];
         const row = ordered[index];
         const heading = timeline
@@ -250,9 +281,17 @@ export function mountHistory(host, mb) {
         grid: { display: false },
         ticks: { color: "var(--muted)", font, maxTicksLimit: 5, maxRotation: 0 },
       };
+      const peak = Math.max(...ordered.map((group) => group[lane.key]), 1);
+      const scaleKey = `${usage.range}:${lane.key}`;
+      const earlier = tokenCeilings.get(scaleKey) ?? 10 ** Math.floor(Math.log10(peak));
+      const ceiling = timeline ? undefined : expandedCeiling(earlier, peak);
+      if (ceiling !== undefined) {
+        tokenCeilings.set(scaleKey, ceiling);
+      }
       const value = {
         stacked: timeline,
         beginAtZero: true,
+        max: ceiling,
         grid: { color: "var(--chart-grid)" },
         ticks: {
           color: "var(--muted)",
@@ -279,5 +318,12 @@ export function mountHistory(host, mb) {
       charts.push(chart);
     }
   }
-  return { paint, status, dispose: clear };
+  return {
+    paint,
+    status,
+    dispose() {
+      generation++;
+      clearPlots();
+    },
+  };
 }

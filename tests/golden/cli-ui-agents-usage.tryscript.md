@@ -30,6 +30,12 @@ $ node tests/dom/agents-usage-session.js
     },
     {
       "folder": "both",
+      "range": "15m",
+      "now": 101,
+      "cancelled": false
+    },
+    {
+      "folder": "both",
       "range": "7d",
       "now": 101,
       "cancelled": true
@@ -60,7 +66,7 @@ $ node tests/dom/agents-usage-session.js
   ],
   "painted": [
     "meter 101",
-    "history live at 101",
+    "history 15m at 101",
     "history 5m at 101",
     "meter 107",
     "history 5m at 107",
@@ -71,6 +77,14 @@ $ node tests/dom/agents-usage-session.js
     100
   ],
   "emptyBins": 12,
+  "ceilings": [
+    10,
+    10,
+    40,
+    40,
+    160,
+    160
+  ],
   "parts": {
     "responses": [
       1,
