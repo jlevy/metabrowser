@@ -20,10 +20,28 @@ between reads.
 ## Test: recent and appended records
 
 ```console
+$ metab root --show run.log
+show: run.log
+route: /view/run.log
+kind: text
+views: source (default), tail (key L)
+model: text envelope; size=20 content_bytes=20 content_truncated=False
+```
+
+```console
 $ metab root --api '/api/plugin/log-tail/records?path=run.log' --format json > first.json
+```
+
+```console
 $ jq -c '{lines,more,earlier,reset}' first.json
 {"lines":[{"start":0,"end":6,"text":"first"},{"start":6,"end":13,"text":"second"}],"more":false,"earlier":false,"reset":false}
+```
+
+```console
 $ printf ' record\n' >> root/run.log
+```
+
+```console
 $ cursor=$(jq -r '.cursor' first.json) && metab root --api "/api/plugin/log-tail/records?path=run.log&after=$cursor" --format json | jq -c '{lines,more,earlier,reset}'
 {"lines":[{"start":13,"end":28,"text":"partial record"}],"more":false,"earlier":false,"reset":false}
 ```
