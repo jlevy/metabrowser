@@ -685,6 +685,14 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/plugin/agents/turn-activity",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/plugin/agents/usage",
       "methods": [
         "GET",
@@ -1271,7 +1279,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 109
+  "count": 110
 }
 ? 0
 ```

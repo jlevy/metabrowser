@@ -5,7 +5,8 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
+from itertools import groupby
 from typing import Final
 
 from .model import Agent, parse_timestamp
@@ -119,38 +120,72 @@ def codex_response(record: dict[str, object]) -> Observation | None:
     )
 
 
-def _reported(values: Iterable[int | None]) -> dict[str, int]:
-    known = [value for value in values if value is not None]
-    return {"tokens": sum(known), "reported": len(known)}
+@dataclass(slots=True)
+class _Details:
+    tokens: int = 0
+    reported: int = 0
+
+    def add(self, value: int | None) -> None:
+        if value is not None:
+            self.tokens += value
+            self.reported += 1
 
 
-def _totals(rows: list[Response]) -> dict[str, object]:
-    return {
-        "responses": len(rows),
-        "input": sum(r.input for r in rows),
-        "output": sum(r.output for r in rows),
-        "details": {
-            "cached_input": _reported(r.cached_input for r in rows),
-            "cache_write_input": _reported(r.cache_write_input for r in rows),
-            "reasoning_output": _reported(r.reasoning_output for r in rows),
-        },
-    }
+@dataclass(slots=True)
+class _Totals:
+    responses: int = 0
+    input: int = 0
+    output: int = 0
+    cached_input: _Details = field(default_factory=_Details)
+    cache_write_input: _Details = field(default_factory=_Details)
+    reasoning_output: _Details = field(default_factory=_Details)
+
+    def add(self, r: Response) -> None:
+        self.responses += 1
+        self.input += r.input
+        self.output += r.output
+        self.cached_input.add(r.cached_input)
+        self.cache_write_input.add(r.cache_write_input)
+        self.reasoning_output.add(r.reasoning_output)
+
+    def wire(self) -> dict[str, object]:
+        return {
+            "responses": self.responses,
+            "input": self.input,
+            "output": self.output,
+            "details": {
+                "cached_input": asdict(self.cached_input),
+                "cache_write_input": asdict(self.cache_write_input),
+                "reasoning_output": asdict(self.reasoning_output),
+            },
+        }
 
 
-def _groups(rows: list[Response]) -> list[dict[str, object]]:
-    grouped: defaultdict[tuple[Agent, str | None], list[Response]] = defaultdict(list)
-    for row in rows:
-        grouped[row.agent, row.model].append(row)
-    return [
-        {"agent": agent, "model": model, **_totals(members)}
-        for (agent, model), members in sorted(
-            grouped.items(), key=lambda g: (g[0][0], g[0][1] or "")
-        )
-    ]
+@dataclass(slots=True)
+class _Bin:
+    totals: _Totals = field(default_factory=_Totals)
+    groups: defaultdict[tuple[Agent, str | None], _Totals] = field(
+        default_factory=lambda: defaultdict(_Totals)
+    )
+
+    def add(self, row: Response) -> None:
+        self.totals.add(row)
+        self.groups[row.agent, row.model].add(row)
+
+    def subtotals(self) -> list[dict[str, object]]:
+        return [
+            {"agent": agent, "model": model, **totals.wire()}
+            for (agent, model), totals in sorted(
+                self.groups.items(), key=lambda pair: (pair[0][0], pair[0][1] or "")
+            )
+        ]
 
 
-def _revision_key(pair: tuple[str, Observation]) -> tuple[float, str, int, int, int, int, int]:
-    """Tie at the same source time: a stable choice across traversal orders."""
+def _identity(pair: tuple[str, Observation]) -> tuple[str, Agent, str]:
+    return pair[0], pair[1].response.agent, pair[1].identity
+
+
+def _revision(pair: tuple[str, Observation]) -> tuple[float, str, int, int, int, int, int]:
     r = pair[1].response
     return (
         r.at,
@@ -164,41 +199,61 @@ def _revision_key(pair: tuple[str, Observation]) -> tuple[float, str, int, int, 
 
 
 def reduce_usage(
-    observations: Iterable[tuple[str, Observation]],
-    period: str,
-    now: float,
+    observations: Iterable[tuple[str, Observation]], period: str, now: float
 ) -> dict[str, object]:
+    rows = sorted(observations, key=lambda pair: (_identity(pair), _revision(pair)))
+    return reduce_ordered(rows, period, now)
+
+
+def reduce_ordered(
+    observations: Iterable[tuple[str, Observation]], period: str, now: float
+) -> dict[str, object]:
+    """Reduce rows ordered by home, agent, response identity and revision.
+
+    The live reader sorts its small sample in memory. History uses a database
+    cursor, keeping one response identity and the selected chart bins in memory.
+    """
     duration, width = RANGES[period]
     start = now - duration
-    # First observed completion owns the bucket. Later revisions replace counts
-    # without moving it. A copy lacking attribution preserves the known model.
-    unique: dict[tuple[str, Agent, str], Response] = {}
-    conflicts: set[tuple[str, Agent, str]] = set()
-    for home, fact in sorted(observations, key=_revision_key):
-        row = fact.response
-        key = home, row.agent, fact.identity
-        previous = unique.get(key)
-        if previous is not None:
-            row = replace(row, at=previous.at, model=row.model or previous.model)
-            if (row.input, row.output) != (previous.input, previous.output) or (
-                previous.model and row.model != previous.model
-            ):
-                conflicts.add(key)
-        unique[key] = row
-    rows = sorted((r for r in unique.values() if start < r.at <= now), key=lambda r: r.at)
-    bins: defaultdict[int, list[Response]] = defaultdict(list)
-    for row in rows:
-        bins[math.floor(row.at / width) * width].append(row)
+    aggregate = _Bin()
+    bins: defaultdict[int, _Bin] = defaultdict(_Bin)
+    segments: defaultdict[int, list[Response]] = defaultdict(list)
+    first: float | None = None
+    latest: Response | None = None
+    revised = 0
+    for _, copies in groupby(observations, key=_identity):
+        row: Response | None = None
+        conflict = False
+        for _, copy in copies:
+            if row is None:
+                row = copy.response
+                continue
+            current = replace(copy.response, at=row.at, model=copy.response.model or row.model)
+            conflict |= (current.input, current.output) != (row.input, row.output) or bool(
+                row.model and row.model != current.model
+            )
+            row = current
+        if row is None or not start < row.at <= now:
+            continue
+        edge = math.floor(row.at / width) * width
+        aggregate.add(row)
+        bins[edge].add(row)
+        if period == "live":
+            segments[edge].append(row)
+        first = row.at if first is None else min(first, row.at)
+        if latest is None or latest.at <= row.at:
+            latest = row
+        revised += int(conflict)
     buckets: list[dict[str, object]] = []
-    for edge, members in bins.items():
-        segments = members[:LIVE_SEGMENTS_PER_BUCKET] if period == "live" else []
+    for edge, bucket in sorted(bins.items()):
+        points = sorted(segments[edge], key=lambda r: r.at) if period == "live" else []
         buckets.append(
             {
                 "start": edge,
-                **_totals(members),
-                "groups": _groups(members),
-                "segments": [asdict(row) for row in segments],
-                "segments_omitted": len(members) - len(segments) if period == "live" else 0,
+                **bucket.totals.wire(),
+                "groups": bucket.subtotals(),
+                "segments": [asdict(r) for r in points[:LIVE_SEGMENTS_PER_BUCKET]],
+                "segments_omitted": max(0, len(points) - LIVE_SEGMENTS_PER_BUCKET),
             }
         )
     return {
@@ -206,9 +261,10 @@ def reduce_usage(
         "now": now,
         "start": start,
         "bucket_seconds": width,
-        "totals": _totals(rows),
-        "groups": _groups(rows),
+        "totals": aggregate.totals.wire(),
+        "groups": aggregate.subtotals(),
         "buckets": buckets,
-        "latest": asdict(rows[-1]) if rows else None,
-        "revised_responses": sum(start < unique[key].at <= now for key in conflicts),
+        "latest": asdict(latest) if latest else None,
+        "oldest_response_at": first,
+        "revised_responses": revised,
     }

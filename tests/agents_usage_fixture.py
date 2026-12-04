@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 from tests import agents_synthetic_home as syn
@@ -43,6 +45,13 @@ def build(root: Path) -> syn.SyntheticHomes:
             )
     with codex.open("a", encoding="utf-8") as stream:
         for seconds, kind, payload in [
+            (10801, "turn_context", {"turn_id": "earlier", "model": "earlier-model"}),
+            (
+                10800,
+                "token_usage_record",
+                {"turn_id": "earlier", "response_id": "earlier-response", "usage": token},
+            ),
+            (10799, "response_item", {"text": " " * (520 * 1024)}),
             (80, "turn_context", {"turn_id": "old", "model": "old-model"}),
             (
                 75,
@@ -64,6 +73,8 @@ def build(root: Path) -> syn.SyntheticHomes:
                 )
                 + "\n"
             )
+    with closing(sqlite3.connect(homes.codex.path / "state_5.sqlite")) as db, db:
+        db.execute("UPDATE threads SET updated_at_ms=? WHERE id=?", (int(syn.NOW * 1000), syn.T8))
     return homes
 
 

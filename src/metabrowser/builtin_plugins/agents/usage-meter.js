@@ -2,6 +2,7 @@
 // observation, including when asking for another history range at that observation time.
 
 import { agentLabel } from "./support.js";
+import { mountTurnActivity } from "./turn-activity.js";
 import { intervalLabel, mountHistory, timeInterval } from "./usage-history.js";
 import {
   clockBins,
@@ -52,6 +53,12 @@ export function mountMeter(root, mb, folder, clock) {
   const liveButton = fc.liveToggle(doc, true);
   el(".agents-meter-head").append(liveButton);
   const history = mountHistory(el(".agents-meter-history"), mb);
+  const activitySection = doc.createElement("section");
+  activitySection.className = "agents-turn-activity";
+  root.append(activitySection);
+  const activity = mountTurnActivity(activitySection, mb, folder, clock);
+  /** @type {Usage | undefined} */
+  let latestHistory;
   const lanes = el(".agents-meter-lanes");
   const latest = el(".agents-meter-latest");
   const coverage = el(".agents-meter-coverage");
@@ -262,7 +269,11 @@ export function mountMeter(root, mb, folder, clock) {
         /** @type {unknown} */ (await mb.fetchPluginData("agents", "usage", params, { signal }))
       ),
     live: paintLive,
-    history: history.paint,
+    async history(answer) {
+      latestHistory = answer;
+      activity.show(answer, following);
+      await history.paint(answer);
+    },
     historyStatus: history.status,
     error: (message) => {
       failure.textContent = message;
@@ -303,7 +314,15 @@ export function mountMeter(root, mb, folder, clock) {
   history.status("Reading model history…", true);
   void state.start();
   return {
+    /** @param {boolean} enabled */
+    showTurnActivity(enabled) {
+      activity.enable(enabled);
+      if (latestHistory) {
+        activity.show(latestHistory, following);
+      }
+    },
     dispose() {
+      activity.dispose();
       state.dispose();
       unbind();
       lanes.removeEventListener("mouseover", hover);
