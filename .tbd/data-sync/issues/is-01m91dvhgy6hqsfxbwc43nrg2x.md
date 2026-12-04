@@ -5,8 +5,13 @@ title: Investigate local checkout-fixture timeouts in make verify
 kind: bug
 status: in_progress
 priority: 2
-version: 2
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
+refs:
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47423336736
+    title: Final hosted comparison run
+    at: 2026-12-04T21:04:22.103Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -14,7 +19,11 @@ parent_id: is-01m914awqme74ftn1qbvvvpzm9
 hold: null
 hold_until: null
 created_at: 2026-12-04T21:02:40.157Z
-updated_at: 2026-12-04T21:03:59.637Z
+updated_at: 2026-12-04T21:04:22.104Z
 started_at: 2026-12-04T21:03:59.636Z
 ---
 On the authorized external test volume, checkout CLI fixtures exceeded the 55-second per-test cap during both full local parallel runs. The six-worker retry passed 4,415 cases before pytest-xdist failed while replacing crashed workers. Agents-focused checks pass. Keep the local infrastructure failure tracked separately from the hosted qualification of the Agents stack.
+
+## Notes
+
+All three timeout cases passed in an isolated rerun in 40.37 seconds. The separate checkout case from the first suite also passed all three parameterizations in isolation. The full six-worker run lost checkout workers at the 55-second test cutoff, then pytest-xdist raised KeyError while rescheduling the replacement workers. No checkout production source was changed by the Agents PR.
