@@ -801,10 +801,8 @@ def test_the_walker_escapes_on_the_way_in_and_the_boundary_passes_through() -> N
     the hard way.
     """
 
-    from metabrowser.inventory_engine.providers.python_inventory import (
-        FsEntry,
-        _semantic_entry,
-    )
+    from metabrowser.fs_record import FsEntry
+    from metabrowser.inventory_engine.providers.python_inventory import _semantic_entry
 
     undecodable = b"x\xff.txt".decode("utf-8", "surrogateescape")
     canonical = canonical_inventory_name(undecodable)
@@ -1653,10 +1651,11 @@ def test_provider_applies_work_bounds_to_continuation_pages(
 ) -> None:
     """A continuation page carries its own work bound, and a refusal does not consume it.
 
-    Under a bound too small for the page, the page answers the typed limit and returns no
-    rows. The same token at the same version then continues under an adequate bound, and
-    the pages assemble the unpaged answer. What each page is charged is the provider's;
-    the Python provider's charges are pinned in `tests/test_python_inventory_provider.py`.
+    A small bound permits either a complete short page or a typed refusal with no rows.
+    Only a refusal retries the same token under an adequate bound; a successful page
+    advances to its own continuation. Either way, the pages assemble the reference
+    answer. What each page is charged is the provider's; the Python provider's charges
+    are pinned in `tests/test_python_inventory_provider.py`.
     """
 
     files = 6
@@ -1714,34 +1713,47 @@ def test_provider_applies_work_bounds_to_continuation_pages(
                 after = first_page.next_page
                 assert after is not None
 
-                limited = await handle.read(
-                    ReadRequest(
-                        queries=(_page_query(kind, max_rows=4, max_work=1, after=after),),
-                        at_version=first.version,
-                    )
-                )
-                refusal = limited.projection(kind)
-                assert isinstance(refusal, QueryLimitProjection)
-                assert (refusal.query_kind, refusal.max_work) == (kind, 1)
-                assert limited.work.rows_returned == 0
-
                 rows = list(_page_rows(first_page))
                 for _page in range(files):
                     if after is None:
                         break
+                    query = (
+                        _page_query(kind, max_rows=4, max_work=1, after=after)
+                        if _page == 0
+                        else _page_query(kind, max_rows=4, after=after)
+                    )
                     continued = await handle.read(
                         ReadRequest(
-                            queries=(_page_query(kind, max_rows=4, after=after),),
+                            queries=(query,),
                             at_version=first.version,
                         )
                     )
+                    assert continued.version == first.version
                     page = continued.projection(kind)
+                    if isinstance(page, QueryLimitProjection):
+                        assert _page == 0, page
+                        assert (page.query_kind, page.max_work) == (kind, query.max_work)
+                        assert page.rows_visited <= continued.work.rows_visited <= query.max_work
+                        assert continued.work.rows_returned == 0
+                        query = _page_query(kind, max_rows=4, after=after)
+                        continued = await handle.read(
+                            ReadRequest(queries=(query,), at_version=first.version)
+                        )
+                        assert continued.version == first.version
+                        page = continued.projection(kind)
                     assert isinstance(
                         page, (DirectoryProjection, FilteredTreeProjection, CatalogProjection)
                     )
+                    assert isinstance(page, type(first_page))
                     page_rows = _page_rows(page)
+                    assert len(page_rows) <= query.max_rows
                     assert continued.work.rows_returned == len(page_rows)
-                    assert continued.work.rows_returned <= continued.work.rows_visited
+                    assert (
+                        continued.work.rows_returned
+                        <= continued.work.rows_visited
+                        <= query.max_work
+                    )
+                    assert page.next_page is None or page.next_page != after
                     rows.extend(page_rows)
                     after = page.next_page
                 assert after is None, f"the {kind} pages did not end"
@@ -1760,11 +1772,10 @@ def test_provider_returns_typed_query_limits_without_partial_answers(
     """A query that cannot finish within `max_work` answers the typed limit, never a
     partial value of its ordinary type, and the read reports what the refusals charged.
 
-    Each query here must return all six files, so no provider can answer it within two
-    rows of work: the refusal follows from `rows_returned <= rows_visited`, not from what
-    a query is charged. How much a refusal is charged is the provider's, within its
-    bound, which `QueryLimitProjection` enforces; the contract states no charge for a
-    roll-up or navigation tally, so their refusals, and the Python provider's charges,
+    Recent has no continuation, so its answer must return all six files and cannot fit
+    within two rows of work. Paged kinds may serve shorter pages within their bounds;
+    the continuation case checks those alternatives. How much a refusal is charged is
+    the provider's, within its bound; the Python provider's exact refusals and charges
     are pinned in `tests/test_python_inventory_provider.py`.
     """
 
@@ -1777,22 +1788,14 @@ def test_provider_returns_typed_query_limits_without_partial_answers(
             tmp_path,
             config=InventoryConfig(watch_mode="off"),
         )
-        queries = (
-            DirectoryQuery(query_id="directory", max_depth=1, max_work=2),
-            FilteredTreeQuery(query_id="filtered", max_depth=1, max_work=2),
-            RecentQuery(query_id="recent", max_rows=6, as_of_ns=1, max_work=2),
-            CatalogQuery(query_id="catalog", max_rows=6, max_work=2),
-        )
+        query = RecentQuery(query_id="recent", max_rows=6, as_of_ns=1, max_work=2)
         try:
-            result = await handle.read(ReadRequest(queries=queries))
-            refusals: list[QueryLimitProjection] = []
-            for query in queries:
-                projection = result.projection(query.query_id)
-                assert isinstance(projection, QueryLimitProjection), query.kind
-                assert (projection.query_kind, projection.max_work) == (query.kind, 2)
-                refusals.append(projection)
+            result = await handle.read(ReadRequest(queries=(query,)))
+            refusal = result.projection(query.query_id)
+            assert isinstance(refusal, QueryLimitProjection)
+            assert (refusal.query_kind, refusal.max_work) == (query.kind, query.max_work)
             assert result.work.rows_returned == 0
-            assert result.work.rows_visited >= sum(refusal.rows_visited for refusal in refusals)
+            assert refusal.rows_visited <= result.work.rows_visited <= query.max_work
         finally:
             await handle.close()
 
@@ -1963,16 +1966,21 @@ async def _changes_through(
     raise AssertionError(f"the change stream ended before {through}: {batches}")
 
 
+def _assert_replay_order(batches: list[ChangeBatch], *, after: ChangeCursor) -> None:
+    assert all(batch.cursor.session == after.session for batch in batches), batches
+    sequences = [batch.cursor.sequence for batch in batches]
+    assert sequences == sorted(set(sequences)), sequences
+    assert all(sequence > after.sequence for sequence in sequences), sequences
+
+
 def _assert_exact_replay(
     batches: list[ChangeBatch], *, after: ChangeCursor, paths: set[str]
 ) -> None:
     """*batches* replay every change after *after* in order, naming each of *paths* dirty."""
 
+    assert batches
     assert not any(batch.reset for batch in batches), batches
-    assert {batch.cursor.session for batch in batches} == {after.session}
-    sequences = [batch.cursor.sequence for batch in batches]
-    assert sequences == sorted(set(sequences)), sequences
-    assert sequences[0] > after.sequence, sequences
+    _assert_replay_order(batches, after=after)
     if not any(batch.all_dirty for batch in batches):
         assert paths <= {path for batch in batches for path in batch.dirty_paths}, batches
 
@@ -2013,6 +2021,9 @@ def test_provider_changes_resume_and_report_history_gaps_as_reset(
 
             again = await _changes_through(handle, after=initial, through=second.version)
             _assert_exact_replay(again, after=initial, paths={"first.txt", "second.txt"})
+            assert [batch.cursor for batch in again] == [
+                batch.cursor for batch in (*replayed, *resumed)
+            ]
         finally:
             await handle.close()
 
@@ -2023,16 +2034,26 @@ def test_provider_changes_resume_and_report_history_gaps_as_reset(
             config=InventoryConfig(change_queue_size=1, watch_mode="off"),
         )
         try:
-            initial = (await handle.read(ReadRequest())).cursor
+            checkpoint = await handle.read(ReadRequest())
+            initial = checkpoint.cursor
             names = ("a.txt", "b.txt", "c.txt")
-            receipts = [await _refresh_written(handle, outside_root, name) for name in names]
-            last = receipts[-1].version
+            captured: list[ChangeBatch] = []
+            after = initial
+            last = checkpoint.version
+            for name in names:
+                receipt = await _refresh_written(handle, outside_root, name)
+                last = receipt.version
+                progress = await _changes_through(handle, after=after, through=last)
+                _assert_replay_order(progress, after=after)
+                captured.extend(batch for batch in progress if not batch.reset)
+                after = progress[-1].cursor
             replayed = await _changes_through(handle, after=initial, through=last)
+            _assert_replay_order(replayed, after=initial)
             if replayed[-1].reset:
-                assert replayed[-1].cursor.session == initial.session
                 assert replayed[-1].cursor.sequence >= last.sequence
             else:
                 _assert_exact_replay(replayed, after=initial, paths=set(names))
+                assert {batch.cursor for batch in captured} <= {batch.cursor for batch in replayed}
         finally:
             await handle.close()
 
