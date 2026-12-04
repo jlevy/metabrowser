@@ -1,0 +1,11 @@
+{
+  "candidate": "22e530325e0b2beb3abf10535f89082239978bda",
+  "driver": "0090d32154b11eda198e88093f35f54378b64dc4",
+  "prepare": "success",
+  "verify": "success",
+  "tested_tree": "3091e973926b465dd6f6b09b8ce3e7b114750c06",
+  "verified_tree": "3091e973926b465dd6f6b09b8ce3e7b114750c06",
+  "run_id": 47407123519,
+  "artifact_id": 15885265444,
+  "artifact_sha256": "76c2875ae0ea6960c4bd1ee757cf0ffacde18b7a8abbb724eef8fc7b9b910f5e"
+}
