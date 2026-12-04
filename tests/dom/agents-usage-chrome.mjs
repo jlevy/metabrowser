@@ -11,7 +11,9 @@ const chrome = await launchChrome(process.env.CHROME_BIN, {
   width: 1280,
   height: 900,
 });
-const meter = 'document.querySelector("[data-active-view=true] .agents-meter")';
+// Exclude the candidate that the shell is still preparing in its inert stage.
+const committedPane = "#preview-pane > [data-active-view=true]";
+const meter = `document.querySelector("${committedPane} .agents-meter")`;
 const timestamp = (offset = 0) => new Date(Date.now() + offset).toISOString();
 const append = (path, records) =>
   appendFile(path, records.map((r) => `${JSON.stringify(r)}\n`).join(""));
@@ -46,7 +48,7 @@ async function capture(name) {
 }
 
 const overviewBoxes = `((initial = false) => {
-  const home = document.querySelector(".agents-home");
+  const home = document.querySelector("${committedPane} .agents-home");
   const elements = home?.querySelectorAll(".agents-section, .agents-meter-lanes, .agents-meter-latest, .agents-meter-history-head, .agents-history-note, .agents-history-legend, .agents-history-canvas, .agents-live-rows, .agents-bars, .agents-histogram") || [];
   return [...elements].map(el => {
     const r = el.getBoundingClientRect();
@@ -71,6 +73,73 @@ async function delayRequest(pattern) {
     pauseRequest = null;
     assert.ok(held.length, `No request matched ${pattern}`);
   };
+}
+
+// Hold delivery of the actual metering response while the catalog and shell
+// still use real HTTP. The first visit tests the stream without this gate.
+async function delayInitialUsage() {
+  const { identifier } = await chrome.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => {
+      const fetch = window.fetch.bind(window);
+      let requested = false;
+      let release;
+      const ready = new Promise(resolve => { release = resolve; });
+      window.releaseInitialUsage = () => {
+        window.fetch = fetch;
+        delete window.releaseInitialUsage;
+        release();
+        return requested;
+      };
+      window.fetch = (input, options) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+        if (!requested && url.pathname === "/api/plugin/agents/usage" && url.searchParams.get("range") === "live") {
+          requested = true;
+          return fetch(input, options).then(response => ready.then(() => response));
+        }
+        return fetch(input, options);
+      };
+    })()`,
+  });
+  return async () => {
+    const requested = await chrome.evaluate("window.releaseInitialUsage?.()");
+    await chrome.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    return requested;
+  };
+}
+
+async function inspectInitialLayout() {
+  await chrome.send("Emulation.setDeviceMetricsOverride", {
+    width: 640,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  const initial = await delayInitialUsage();
+  let requested;
+  try {
+    await chrome.send("Page.reload");
+    await chrome.waitFor(
+      `Boolean(window.releaseInitialUsage && ${meter}?.closest(".agents-home").querySelector(".agents-recent")?.getBoundingClientRect().height)`,
+    );
+    layouts.initial = { waiting: await chrome.evaluate(`${overviewBoxes}(true)`) };
+    await capture("layout-initial-pending");
+  } finally {
+    requested = await initial();
+  }
+  assert.equal(requested, true, "the first live response was held");
+  await chrome.waitFor(`${inputChart}?.getAttribute("aria-label").includes("last 15m")`);
+  layouts.initial.settled = await chrome.evaluate(`${overviewBoxes}(true)`);
+  assert.deepEqual(
+    layouts.initial.settled,
+    layouts.initial.waiting,
+    "initial usage and catalog discovery moved an overview landmark",
+  );
+  if (process.env.METABROWSER_USAGE_SHOTS) {
+    await writeFile(
+      join(process.env.METABROWSER_USAGE_SHOTS, "overview-layout.json"),
+      JSON.stringify(layouts, null, 2),
+    );
+  }
 }
 
 async function inspectRangeLayout(width) {
@@ -147,10 +216,6 @@ async function inspectWidths() {
   await inspectRangeLayout(1280);
   if (process.env.METABROWSER_USAGE_SHOTS) {
     await writeFile(
-      join(process.env.METABROWSER_USAGE_SHOTS, "overview-layout.json"),
-      JSON.stringify(layouts, null, 2),
-    );
-    await writeFile(
       join(process.env.METABROWSER_USAGE_SHOTS, "narrow-layout.json"),
       JSON.stringify(widths, null, 2),
     );
@@ -172,11 +237,6 @@ async function inspectWidths() {
       `range completion moved the overview at ${width}px`,
     );
   }
-  assert.deepEqual(
-    layouts.initial.settled,
-    layouts.initial.waiting,
-    "initial usage and catalog discovery moved an overview landmark",
-  );
 }
 
 const radio = (range) => `${meter}.querySelector('[role="radio"][data-chip-value="${range}"]')`;
@@ -349,23 +409,7 @@ try {
       },
     },
   ]);
-  const initial = await delayRequest("*/api/plugin/agents/usage?*range=live*");
-  try {
-    await chrome.send("Emulation.setDeviceMetricsOverride", {
-      width: 640,
-      height: 900,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await chrome.send("Page.navigate", { url: `${base}/view/` });
-    await chrome.waitFor(
-      `Boolean(${meter}?.closest(".agents-home").querySelector(".agents-recent")?.getBoundingClientRect().height)`,
-    );
-    layouts.initial = { waiting: await chrome.evaluate(`${overviewBoxes}(true)`) };
-    await capture("layout-initial-pending");
-  } finally {
-    await initial();
-  }
+  await chrome.send("Page.navigate", { url: `${base}/view/` });
   await chrome.waitFor(
     `${meter}?.querySelector(".agents-meter-latest")?.textContent.includes("codex-meter")`,
   );
@@ -374,8 +418,6 @@ try {
     await chrome.evaluate(`${meter}.querySelector(".agents-meter-scope").textContent`),
     /Last 60 seconds/,
   );
-  layouts.initial.settled = await chrome.evaluate(`${overviewBoxes}(true)`);
-  await chrome.send("Emulation.clearDeviceMetricsOverride");
   await capture("live");
   await append(claude, [assistant("second", "claude-meter", 0, 23, 6)]);
   await chrome.waitFor(
@@ -514,6 +556,7 @@ try {
   await chrome.evaluate(`${coverage}.querySelector("summary").click()`);
   await inspectChartTip();
   await inspectWidths();
+  await inspectInitialLayout();
 } catch (error) {
   await capture("failure");
   const state = await chrome.evaluate(`({meter: ${meter}?.innerText, tip:${tip}?.innerText})`);
