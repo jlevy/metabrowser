@@ -1,5 +1,5 @@
 // Request lifecycle shared by the mounted speedometer and its browserless session.
-import { createPoller } from "./poller.js";
+import { createPoller, isRetryable, PROGRESS_POLL_MS } from "./poller.js";
 import { refusal } from "./support.js";
 import { RANGES } from "./usage-model.js";
 
@@ -18,6 +18,8 @@ export function createUsageState(folder, clock, handlers) {
   let following = true;
   let disposed = false;
   let range = DEFAULT_HISTORY_RANGE;
+  /** @type {number|null} */
+  let heldAt = null;
   /** @type {Usage|null} */
   let current = null;
   /** @type {AbortController|null} */
@@ -33,8 +35,9 @@ export function createUsageState(folder, clock, handlers) {
     await handlers.history(answer);
   }
   async function loadHistory() {
-    historical?.abort();
-    historical = null;
+    if (historical || disposed) {
+      return;
+    }
     if (range === "live") {
       if (current) {
         await drawHistory(current);
@@ -43,15 +46,27 @@ export function createUsageState(folder, clock, handlers) {
     }
     const controller = new AbortController();
     historical = controller;
-    const params = { folder, range, ...(current ? { now: current.now } : {}) };
+    // A moving query shares one background job as the live meter advances. Only a
+    // held clock identifies a historical job by an exact timestamp.
+    const params = { folder, range, ...(heldAt === null ? {} : { now: heldAt }) };
     try {
       const result = await handlers.fetch(params, controller.signal);
       if (!controller.signal.aborted) {
+        if (result.coverage.history_state === "indexing") {
+          historyPoll.start();
+        } else {
+          historyPoll.stop();
+        }
         await drawHistory(result);
       }
     } catch (error) {
       if (!controller.signal.aborted) {
-        handlers.historyStatus(refusal(error).message);
+        handlers.historyStatus(refusal(error).message, previousHistory?.range === range);
+        if (isRetryable(error)) {
+          historyPoll.start();
+          throw error;
+        }
+        historyPoll.stop();
       }
     } finally {
       if (historical === controller) {
@@ -59,6 +74,14 @@ export function createUsageState(folder, clock, handlers) {
       }
     }
   }
+  // History discovery advances independently of the held live clock. Use the same
+  // visibility, disposal and backoff rules as the catalog progress poll.
+  const historyPoll = createPoller({ ...clock, intervalMs: PROGRESS_POLL_MS, run: loadHistory });
+  function requestHistory() {
+    // A retryable read has already displayed its error and armed the progress poll.
+    void loadHistory().catch(() => {});
+  }
+
   /** @param {AbortSignal} signal */
   async function read(signal) {
     try {
@@ -73,12 +96,13 @@ export function createUsageState(folder, clock, handlers) {
         await drawHistory(current);
       } else if (
         !historical &&
+        !historyPoll.state().running &&
         (!previousHistory ||
           previousHistory.range !== range ||
           JSON.stringify(previous?.latest) !== JSON.stringify(current.latest) ||
           current.now - previousHistory.now >= previousHistory.bucket_seconds)
       ) {
-        await loadHistory();
+        requestHistory();
       }
     } catch (error) {
       if (!signal.aborted) {
@@ -109,24 +133,25 @@ export function createUsageState(folder, clock, handlers) {
     if (selected === range || !RANGES.includes(selected)) {
       return;
     }
+    historyPoll.stop();
+    historical?.abort();
+    historical = null;
+    previousHistory = null;
     range = selected;
     handlers.chosen(range);
     handlers.historyStatus("Reading model history…", true);
-    void loadHistory();
+    requestHistory();
   }
 
   function toggle() {
     following = !following;
+    heldAt = following ? null : (current?.now ?? clock.now() / 1000);
     handlers.following(following);
     if (following) {
       void start();
     } else {
       initial?.abort();
       poll.stop();
-      historical?.abort();
-      if (range !== "live" && previousHistory?.range !== range) {
-        void loadHistory();
-      }
     }
   }
 
@@ -137,6 +162,7 @@ export function createUsageState(folder, clock, handlers) {
     dispose() {
       disposed = true;
       poll.dispose();
+      historyPoll.dispose();
       initial?.abort();
       historical?.abort();
     },

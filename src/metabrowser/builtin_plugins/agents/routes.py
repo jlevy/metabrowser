@@ -45,7 +45,7 @@ from metabrowser.plugin_api import (
 )
 
 from . import catalog as catalogs
-from . import claude, codex, conversation, usage, usage_sources
+from . import claude, codex, conversation, usage, usage_history, usage_sources
 from .homes import home_of, homes_in
 from .kinds import KINDS
 from .model import (
@@ -306,6 +306,7 @@ def _scope(
     homes: list[Home] | None = None,
     folder: str | None = None,
     wait: bool = True,
+    summaries: bool = True,
 ) -> _Scope:
     if homes is None or folder is None:
         folder, homes = _resolve_homes(_text(request, "folder") or "")
@@ -323,7 +324,11 @@ def _scope(
     try:
         for home in homes:
             catalog = catalogs.catalog_for(home, generation)
-            if waiting:
+            if waiting and not summaries:
+                catalog.refresh(
+                    0 if home.agent == "codex" else max(0.0, deadline - time.monotonic())
+                )
+            elif waiting:
                 catalog.complete(max(0.0, deadline - time.monotonic()))
             else:
                 catalog.refresh(catalogs.FIRST_PASS_WAIT_SECONDS if wait else 0.0)
@@ -994,7 +999,8 @@ def live_handler(request: Request) -> dict[str, object]:
 def usage_handler(request: Request) -> dict[str, object]:
     """Metered responses in a trailing time range across the selected homes."""
     period = _choice(request, "range", tuple(usage.RANGES)) or "live"
-    scope = _scope(request, wait=False)
+    deadline = time.monotonic() + catalogs.SYNC_TIMEOUT_SECONDS
+    scope = _scope(request, wait=False, summaries=period == "live")
     covered: Counter[str] = Counter()
     sources: set[str] = set()
     facts: list[tuple[str, usage.Observation]] = []
@@ -1007,6 +1013,8 @@ def usage_handler(request: Request) -> dict[str, object]:
             snap.home.agent == "codex" and snap.total >= codex.DISCOVER_LIMIT
         )
         covered["discovery_errors"] += int(snap.state == "error" or bool(snap.drift.read_errors))
+        if period != "live":
+            continue
         running = {item.session_id for home, item in scope.live if home == snap.home}
         facts.extend(
             usage_sources.sample_home(
@@ -1018,9 +1026,47 @@ def usage_handler(request: Request) -> dict[str, object]:
                 sources,
             )
         )
+    if period != "live":
+        result = usage_history.query(
+            served_root(),
+            scope.folder,
+            period,
+            scope.now,
+            _text(request, "now") is not None,
+            scope.snapshots,
+            {(home, item.session_id) for home, item in scope.live},
+            _home_source,
+            covered,
+            max(0, deadline - time.monotonic()) if _flag(request, "sync") else 0,
+        )
+        return {"folder": scope.folder, **result}
     result = usage.reduce_usage(facts, period, scope.now)
     return {
         "folder": scope.folder,
         **result,
         "coverage": usage_sources.coverage_json(covered, sources),
     }
+
+
+@_guarded
+def turn_activity_handler(request: Request) -> dict[str, object]:
+    """Peak distinct Codex sessions with a recorded turn underway, by clock interval."""
+    from . import turn_history
+
+    period = _choice(request, "range", tuple(usage.RANGES)) or "live"
+    folder, homes = _resolve_homes(_text(request, "folder") or "")
+    requested = _moment(request, "now")
+    now = catalogs.CLOCK() if requested is None else requested
+    if not 0 <= now <= 253402300799:
+        raise _bad("now", "expected an epoch time between 1970 and 9999")
+    result = turn_history.query(
+        served_root(),
+        folder,
+        period,
+        now,
+        requested is not None,
+        homes,
+        _home_source,
+        turn_history.QUERY_SECONDS if _flag(request, "sync") else 0,
+    )
+    return {"folder": folder, **result}

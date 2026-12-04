@@ -115,3 +115,24 @@ $ jq '{totals, groups:[.groups[] | {agent,model,responses}], bucket_seconds}' hi
 }
 ? 0
 ```
+
+## Test: six hours includes a completion beyond the live tail
+
+```console
+$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/usage?range=6h&folder=.codex&sync=1&now=1800000000' --format json > six-hours.json
+```
+
+```console
+$ jq '{responses:.totals.responses,earliest:.coverage.oldest_response_at,state:.coverage.history_state,models:[.groups[].model]}' six-hours.json
+{
+  "responses": 3,
+  "earliest": 1799989200.0,
+  "state": "ready",
+  "models": [
+    "codex-synthetic",
+    "earlier-model",
+    "old-model"
+  ]
+}
+? 0
+```

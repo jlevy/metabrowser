@@ -597,7 +597,23 @@ th[aria-sort="descending"] .agents-sort::after {
   min-inline-size: 0;
   max-inline-size: 100%;
 }
-.agents-history-note {
+.agents-turn-activity {
+  margin-block-start: 12px;
+}
+.agents-turn-description,
+.agents-turn-scale {
+  margin: 4px 0;
+}
+.agents-turn-plot {
+  --meter-ink: var(--chart-series-info);
+  block-size: 72px;
+  gap: min(2px, 0.5%);
+}
+.agents-turn-fill {
+  background: var(--meter-ink);
+}
+.agents-history-note,
+.agents-history-progress {
   margin: 5px 0;
   min-block-size: 1lh;
 }
@@ -646,6 +662,9 @@ th[aria-sort="descending"] .agents-sort::after {
      model keys on separate rows. Keep the charts in place while ranges load. */
   .agents-history-note {
     min-block-size: 3lh;
+  }
+  .agents-history-progress {
+    min-block-size: 2lh;
   }
   .agents-history-legend {
     block-size: calc(3lh + 6px);

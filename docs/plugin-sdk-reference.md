@@ -461,6 +461,9 @@ Synchronous data hooks whose format needs its own bounded positional reader can 
 `open_follow_file(identity)` as a context manager.
 It supplies a read-only descriptor using the same regular-file and path checks.
 Use `stat_result_generation(os.fstat(fd))` to identify a snapshot in a file watch.
+A plugin that decodes an archive can use `open_source_file(identity)` to open its
+on-disk bytes with the same descriptor and containment checks.
+The caller bounds its decompression work.
 
 Read regular files through `read_content_window`. If the selected source changes during
 the request, directory and derived file reads fail with `source_changed`.

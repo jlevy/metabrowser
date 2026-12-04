@@ -251,6 +251,13 @@ def test_usage_speedometer_in_chrome(tmp_path: Path, chrome_profile: Path) -> No
     node = require_node()
     root = tmp_path / "served"
     synthetic._build_codex(root / ".codex", ())  # pyright: ignore[reportPrivateUsage]
+    # The synthetic browser appends current responses to T8. Keep its native
+    # activity timestamp in step so historical discovery includes that rollout.
+    with synthetic._db(root / ".codex/state_5.sqlite") as db:  # pyright: ignore[reportPrivateUsage]
+        db.execute(
+            "UPDATE threads SET updated_at = unixepoch(), updated_at_ms = unixepoch() * 1000 WHERE id = ?",
+            (synthetic.T8,),
+        )
     project = root / ".claude/projects/-work-alpha"
     project.mkdir(parents=True)
     (root / ".claude/sessions").mkdir()
