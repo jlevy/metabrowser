@@ -5,7 +5,7 @@ title: Qualify the inventory lease improvement in the installed CLI comparison
 kind: task
 status: in_progress
 priority: 1
-version: 6
+version: 7
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/commit/21704e2f5940112514d99f1204198eaf2559e2d2
@@ -19,6 +19,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47388836185/artifacts/15871388712
     at: 2026-12-04T18:18:22.448Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47391479144/artifacts/15873456325
+    at: 2026-12-04T18:21:52.773Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -26,7 +29,7 @@ parent_id: is-01m8ywz3kvj56k7ksdgak8jvnn
 hold: null
 hold_until: null
 created_at: 2026-12-04T17:44:27.012Z
-updated_at: 2026-12-04T18:18:23.171Z
+updated_at: 2026-12-04T18:21:52.774Z
 started_at: 2026-12-04T17:44:34.740Z
 ---
 Register and run exactly one new installed comparison against published CLI 0.16.0 after the #1078 runtime optimization lands. Preserve all release performance and raw equivalence gates, certify file-age stability before backend runs, and independently review the driver. Retain protocol, exact wheel identity, raw artifact hashes and results. Previous exp-149 hold remains part of the record.
