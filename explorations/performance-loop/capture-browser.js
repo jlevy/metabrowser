@@ -237,6 +237,10 @@ async function stopChrome(chrome) {
   } finally {
     // A helper can outlive the browser while holding the stderr pipe open.
     chrome.stderr?.destroy();
+    if (!chromeHasExited(chrome)) {
+      // Keep the refusal and profile, but let the CLI report its bounded failure.
+      chrome.unref();
+    }
   }
 }
 

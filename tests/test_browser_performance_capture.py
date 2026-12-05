@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
 from tests.golden_harness import run_session
+from tests.process_group import run_in_own_group
 from tests.required_tools import require_node
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +37,7 @@ async function run({exit = "signal", failures = [], measurementError, closeError
   chrome.exitCode = exit === "already-code" ? 0 : null;
   chrome.signalCode = exit === "already-signal" ? "SIGTERM" : null;
   chrome.stderr = {destroy() {events.push("stderr closed");}};
+  chrome.unref = () => events.push("child unreferenced");
   chrome.kill = signal => {
     events.push(signal);
     if (signalError) {
@@ -115,6 +118,8 @@ async function run({exit = "signal", failures = [], measurementError, closeError
   assert.equal(chrome.listenerCount("exit"), 0, "shutdown left a stale exit waiter");
   assert.equal(chrome.listenerCount("error"), 0);
   assert(events.includes("stderr closed"));
+  assert.equal(events.includes("child unreferenced"),
+    chrome.exitCode === null && chrome.signalCode === null);
   return {events, sleeps, stored, output, result, error};
 }
 
@@ -188,6 +193,81 @@ main().then(() => clearTimeout(bound), error => {clearTimeout(bound); throw erro
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == "teardown races and failures passed\n"
+
+
+def test_capture_browser_unconfirmed_exit_releases_real_child() -> None:
+    """The failed driver exits with its child alive; the owned test group cleans it up."""
+    script = r"""
+const assert = require("node:assert/strict");
+const {spawn} = require("node:child_process");
+const {once} = require("node:events");
+const driver = String.raw`
+const assert = require("node:assert/strict");
+const {spawn} = require("node:child_process");
+const {once} = require("node:events");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const context = vm.createContext({
+  module: {exports: {}}, require, process, clearTimeout,
+  setTimeout: callback => setTimeout(callback, 10),
+});
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
+async function main() {
+  // A short-lived real process, with no inherited output pipes or detached group.
+  // The outer test's owned group stops it on success, failure, timeout or interrupt.
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], {
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  await once(child, "spawn");
+  const signals = [];
+  child.kill = signal => {
+    signals.push(signal);
+    if (process.argv[2] === "signal-error") throw new Error("signal permission denied");
+    return true;
+  };
+  await assert.rejects(context.stopChrome(child),
+    process.argv[2] === "signal-error" ? /signal permission denied/ : /retaining its profile/);
+  assert.deepEqual(signals,
+    process.argv[2] === "signal-error" ? ["SIGTERM"] : ["SIGTERM", "SIGKILL"]);
+  assert.equal(child.exitCode, null);
+  assert.equal(child.signalCode, null);
+  assert(child.stderr.destroyed);
+  assert(!process.getActiveResourcesInfo().includes("ProcessWrap"),
+    "unconfirmed Chrome exit kept a referenced child process handle");
+  process.stdout.write(JSON.stringify({pid: child.pid}) + "\n");
+  // Match the capture CLI: report failure without forcing process.exit().
+  process.exitCode = 1;
+}
+main();
+`;
+async function main() {
+  for (const mode of ["timeout", "signal-error"]) {
+    const child = spawn(process.execPath, ["-e", driver, process.argv[1], mode], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", chunk => {stdout += chunk;});
+    child.stderr.on("data", chunk => {stderr += chunk;});
+    const [code, signal] = await once(child, "close");
+    assert.equal(stderr, "");
+    assert.equal(code, 1);
+    assert.equal(signal, null);
+    const receipt = JSON.parse(stdout);
+    assert(Number.isSafeInteger(receipt.pid) && receipt.pid > 0);
+    // Observe natural driver exit while its exact helper is still alive. This
+    // tests liveness rather than requiring shutdown within a wall-time margin.
+    process.kill(receipt.pid, 0);
+  }
+  process.stdout.write("unconfirmed real children released\n");
+}
+main();
+"""
+    result = run_in_own_group(
+        [require_node(), "-e", script, str(CAPTURE)], timeout_s=5, env=os.environ
+    )
+    assert not result.timed_out, result.stderr
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "unconfirmed real children released\n"
 
 
 def test_capture_browser_argument_contract() -> None:
