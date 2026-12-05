@@ -2,13 +2,83 @@
 // Only its I/O, page visibility and timer are replaced.
 const assert = require("node:assert/strict");
 
+async function checkUsagePalette() {
+  const { FakeDocument } = require("./key-reveal-dom.js");
+  const { createSdkSandbox } = require("./sdk-sandbox.js");
+  const { paintUsageTone } = await import(
+    "../../src/metabrowser/builtin_plugins/agents/usage-colors.js"
+  );
+  const palette = [{ key: "family:go", light: "oklch(0.6 0.1 200)", dark: "oklch(0.8 0.1 200)" }];
+  const { metabrowser } = createSdkSandbox({
+    METABROWSER_SETTINGS: { DISTRIBUTION_COLORS: palette },
+  });
+  const pair = metabrowser.distributionColor(palette[0].key);
+  assert.deepEqual({ ...pair }, { light: palette[0].light, dark: palette[0].dark });
+  assert.ok(Object.isFrozen(pair));
+  assert.equal(Reflect.set(pair, "light", "red"), false, "plugins cannot alter the host palette");
+  assert.equal(metabrowser.distributionColor(palette[0].key).light, palette[0].light);
+  assert.equal(metabrowser.distributionColor("missing"), null);
+  assert.equal(createSdkSandbox().metabrowser.distributionColor(palette[0].key), null);
+  assert.equal(
+    createSdkSandbox({ METABROWSER_SETTINGS: undefined }).metabrowser.distributionColor(
+      palette[0].key,
+    ),
+    null,
+  );
+
+  const document = new FakeDocument();
+  document.defaultView.metabrowser = metabrowser;
+  Object.defineProperty(document.defaultView, "METABROWSER_SETTINGS", {
+    get() {
+      throw new Error("the widget must use the public SDK");
+    },
+  });
+  const mark = document.createElement("i");
+  paintUsageTone(mark, { family: "go", strength: 100 });
+  for (const theme of ["light", "dark"]) {
+    assert.equal(
+      mark.style.getPropertyValue(`--mb-distribution-color-${theme}`),
+      palette[0][theme],
+    );
+  }
+  const shaded = document.createElement("i");
+  paintUsageTone(shaded, { family: "go", strength: 80 });
+  for (const theme of ["light", "dark"]) {
+    assert.ok(
+      shaded.style.getPropertyValue(`--mb-distribution-color-${theme}`).includes(pair[theme]),
+    );
+  }
+  for (const tone of [null, { family: "missing", strength: 100 }]) {
+    const neutral = document.createElement("i");
+    paintUsageTone(neutral, tone);
+    assert.ok(neutral.classList.contains("mb-distribution-other"));
+    assert.equal(neutral.style.getPropertyValue("--mb-distribution-color-light"), "");
+  }
+  document.defaultView = null;
+  const detached = document.createElement("i");
+  paintUsageTone(detached, { family: "go", strength: 100 });
+  assert.ok(detached.classList.contains("mb-distribution-other"));
+}
+
 async function run() {
+  await checkUsagePalette();
   const { createUsageState, DEFAULT_HISTORY_RANGE } = await import(
     "../../src/metabrowser/builtin_plugins/agents/usage-state.js"
   );
   const { clockBins, expandedCeiling, packetParts } = await import(
     "../../src/metabrowser/builtin_plugins/agents/usage-model.js"
   );
+  const { modelTone } = await import(
+    "../../src/metabrowser/builtin_plugins/agents/usage-colors.js"
+  );
+  const gpt = modelTone({ agent: "codex", model: "gpt-5" });
+  const mini = modelTone({ agent: "codex", model: "gpt-5-mini" });
+  const claude = modelTone({ agent: "claude", model: "claude-3-5-sonnet" });
+  assert.equal(gpt.family, mini.family);
+  assert.ok(gpt.strength > mini.strength);
+  assert.notEqual(gpt.family, claude.family);
+  assert.deepEqual(gpt, modelTone({ agent: "claude", model: "gpt-5" }));
+  assert.equal(modelTone({ agent: "codex", model: null }), null);
   const requests = [];
   const painted = [];
   const states = [];

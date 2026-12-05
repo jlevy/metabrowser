@@ -75,14 +75,13 @@ async function discoverFixtureSources() {
   );
 }
 
-const overviewBoxes = `((initial = false) => {
+const overviewBoxes = `(() => {
   const home = document.querySelector("${committedPane} .agents-home");
-  const elements = home?.querySelectorAll(".agents-section, .agents-meter-lanes, .agents-meter-latest, .agents-meter-history-head, .agents-history-note, .agents-history-legend, .agents-history-canvas, .agents-live-rows, .agents-bars, .agents-histogram") || [];
+  const elements = home?.querySelectorAll(".agents-section:not(.agents-recent,.agents-live), .agents-meter-lanes, .agents-meter-latest, .agents-meter-history-head, .agents-history-note, .agents-history-legend, .agents-history-canvas, .agents-bars, .agents-histogram") || [];
   return [...elements].map(el => {
     const r = el.getBoundingClientRect();
-    // The final section can acquire more rows below its anchored header.
-    const height = initial && el.matches(".agents-recent") ? null : Math.round(r.height);
-    return [el.className, Math.round(r.y-home.getBoundingClientRect().y), height];
+    // Session lists grow independently below these landmarks.
+    return [el.className, Math.round(r.y-home.getBoundingClientRect().y), Math.round(r.height)];
   });
 })`;
 const layouts = {};
@@ -450,12 +449,47 @@ try {
   assert.equal(await chrome.evaluate(`${radio("15m")}.getAttribute("aria-checked")`), "true");
   assert.match(
     await chrome.evaluate(`${meter}.querySelector(".agents-meter-scope").textContent`),
-    /Last 60 seconds/,
+    /^Last 60 seconds$/,
+  );
+  const packetLayout = `(() => {
+    const root = ${meter};
+    const box = (el) => {
+      const {x,y,width,height} = el.getBoundingClientRect();
+      return [x,y,width,height].map(Math.round);
+    };
+    return {
+      beforePlots: root.querySelector('.agents-meter-latest').nextElementSibling.matches('.agents-meter-lanes'),
+      boxes: [...root.querySelectorAll('.agents-meter-packet-values > div, .agents-meter-flow, .agents-meter-lanes')].map(box),
+      labels: [...root.querySelectorAll('.agents-meter-packet-values dt')].map(el => el.textContent),
+      scaleFont: getComputedStyle(root.querySelector('.agents-meter-scale')).fontSize,
+      smallFont: getComputedStyle(root).getPropertyValue('--ui-small-font-size').trim(),
+    };
+  })()`;
+  const beforePacket = await chrome.evaluate(packetLayout);
+  assert.ok(beforePacket.beforePlots);
+  assert.equal(beforePacket.scaleFont, beforePacket.smallFont);
+  assert.deepEqual(beforePacket.labels, [
+    "Input",
+    "Output",
+    "Reused input",
+    "Stored input",
+    "Reasoning",
+  ]);
+  assert.equal(
+    await chrome.evaluate(
+      `${meter}.querySelectorAll(".agents-meter-packet-values dd")[3].dataset.tipText`,
+    ),
+    "Unreported",
   );
   await capture("live");
   await append(claude, [assistant("second", "claude-meter", 0, 23, 6)]);
   await chrome.waitFor(
     `${meter}?.querySelector(".agents-meter-latest")?.textContent.includes("claude-meter")`,
+  );
+  assert.deepEqual(
+    await chrome.evaluate(packetLayout),
+    beforePacket,
+    "new readings preserve the header grid",
   );
   // Two input streams: 1,100,050 (including 10 cached) from Codex, then 20 and 30
   // (including cache reads/writes) from Claude. All three observations are recent.

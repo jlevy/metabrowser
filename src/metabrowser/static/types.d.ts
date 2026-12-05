@@ -2005,6 +2005,8 @@ type MetabrowserSdk = {
   ): Promise<string>;
   fileCatalog: MetabrowserPublicFileCatalogApi;
   fileTypes: MetabrowserFileTypeTaxonomyRuntime;
+  /** A frozen copy of the host palette's theme colors, or null for an unknown key. */
+  distributionColor(key: string): Readonly<{ light: string; dark: string }> | null;
   fileTypeClass(path: string): string;
   fileTypeIcon(path: string): MetabrowserFileTypeIcon;
   refChipHtml(name: string, options?: MetabrowserRefChipOptions): string;

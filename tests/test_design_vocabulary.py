@@ -1683,13 +1683,14 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ("table/styles.css", ".table-stored-mark"): "a badge",
     ("table/styles.css", ".table-ref"): "a reference chip",
     ("table/styles.css", ".table-menu-note"): "a menu's line",
-}
-# Who may set the micro size, a step under the controls': a mark, never running text.
-_MICRO_SIZE_ROLES: dict[tuple[str, str], str] = {
     (
         "agents/agents-views.css",
         ".agents-meter-scale",
     ): "a chart axis, the full extent of a five-second bar",
+    ("agents/agents-views.css", ".agents-meter-packet-values dt"): "a metric label",
+}
+# Who may set the micro size, a step under the controls': a mark, never running text.
+_MICRO_SIZE_ROLES: dict[tuple[str, str], str] = {
     ("styles.css", ".chip-badge"): "a chip's count badge, a filled mark inside the chip",
     ("github/styles.css", ".github-pull-stack-dot"): "the dot between a stack's badges",
 }

@@ -8,9 +8,6 @@
   --agents-chat-radius: 1rem;
 
   font-family: var(--font-sans);
-  max-inline-size: var(--doc-measure);
-  margin-inline: auto;
-  padding-inline: var(--agents-conversation-inset);
 }
 .agents-conversation-toolbar,
 .agents-conversation-child-row {
@@ -171,7 +168,7 @@
 .agents-conversation [hidden] {
   display: none;
 }
-@media (max-width: 42rem) {
+@container agents-transcript (max-width: 42rem) {
   .agents-conversation {
     --agents-conversation-inset: 0.6rem;
   }
