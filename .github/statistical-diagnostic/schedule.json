@@ -1,0 +1,93 @@
+{
+  "schema": "cli-0170-chrome-teardown-smoke/v1",
+  "seed": "fixed-smoke-2026-12-05",
+  "sources": {
+    "published": "86902f246ac4d6b2ca93155d17d38fd1f3d42bb6",
+    "earlier": "3de43c92c72bdee07e7ae52a1a3a46b286cb5790",
+    "held": "9a462dbf8d2407302185bd78c51c0beaaee5361c"
+  },
+  "counts": {
+    "shards": 2,
+    "triplets": 2,
+    "aa_pairs": 4,
+    "captures": 14
+  },
+  "shards": [
+    {
+      "id": "s01",
+      "units": [
+        {
+          "id": "s01-u01",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "s01-u02",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "s01-u03",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "s02",
+      "units": [
+        {
+          "id": "s02-u01",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "s02-u02",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "s02-u03",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        }
+      ]
+    }
+  ]
+}
