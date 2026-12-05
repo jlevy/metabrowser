@@ -686,14 +686,14 @@ def _codex(record: dict[str, object], entry: Record) -> tuple[Presentation, ...]
             role = "user" if subtype == "user_message" else "assistant"
             return (_message(role, _text_blocks(payload.get("message"))),)
         if subtype in ("task_started", "task_complete"):
-            title = "Turn started" if subtype == "task_started" else "Turn completed"
-            return (Presentation("context", heading=title),)
+            heading = "Turn started" if subtype == "task_started" else "Turn completed"
+            return (Presentation("context", heading=heading),)
         if subtype in ("error", "turn_aborted"):
-            title = "Error" if subtype == "error" else "Turn interrupted"
+            heading = "Error" if subtype == "error" else "Turn interrupted"
             return (
                 Presentation(
                     "error",
-                    heading=title,
+                    heading=heading,
                     text=_tool_output(payload.get("message") or payload.get("reason")),
                 ),
             )
