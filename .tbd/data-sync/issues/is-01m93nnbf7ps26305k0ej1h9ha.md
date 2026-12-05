@@ -5,7 +5,7 @@ title: Inventory and remove ad hoc loading text across the app and built-in plug
 kind: task
 status: in_progress
 priority: 1
-version: 12
+version: 13
 spec_path: docs/design-system.md
 refs:
   - kind: pr
@@ -34,7 +34,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-05T17:57:34.820Z
-updated_at: 2026-12-05T20:13:07.772Z
+updated_at: 2026-12-05T23:57:44.815Z
 started_at: 2026-12-05T17:59:15.611Z
 ---
 Catalog actual pending code paths across core and built-in plugins with source locations, existing component, required case 1/2/3, and migration/PR tracking. Migrate scoped exceptions to shared construction; distinguish visible standalone prose from screen-reader status, rendered content, retained scan counts and meaningful terminal messages. Use existing file crawl and initial breathing blocks as reference. Review the complete inventory and remaining paths before closing.
@@ -57,3 +57,5 @@ The umbrella and the three follow-ups remain open. Files still includes the no-c
 Progress-case documentation and shared-constructor ownership are in #1106 at 8fbdd8a4cbffd2ea3fee99b115cfe1417bb034c7. Astra Review E independently verified the amended diff and found no remaining issues. The 109 focused cases passed, including Agents Home Chrome and design/documentation checks. A negative probe showed the shared SDK call passes and direct spinner markup fails the single structural rule. Hosted CI 47563244919 and the local full gate are in progress. Files/revision, Agents Session/List, and deferred comparisons remain tracked under the existing child beads.
 
 Hosted CI 47563244919 completed successfully at 8fbdd8a4cbffd2ea3fee99b115cfe1417bb034c7. Metabrowser returned ready for all eight guided-review steps and their references. The local full run was stopped after hosted CI passed. It reported an existing performance fixture sensitive to HFS+ coarse timestamps, which also passed in a fresh external-backed APFS test directory.
+
+A second independent Astra audit confirmed that the three progress cases and lifecycle rules are documented, and that the working operational model consumes its description as accessible text while leaving visible messages to paused and failed states. The released index renderer still accepts arbitrary visible text. Child mb-olx4 under mb-uvwt now owns the typed count API and first-party call-site migration, without reopening the reported stack/chooser fixes or changing the public string call. The exact #1106 hosted job remains green; the full local APFS run is restarting after correcting the disposable clone to use the exact GitHub main base.
