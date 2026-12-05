@@ -133,6 +133,9 @@ Implementation, review, and measurement work currently tracked.
 - [Operational views of Claude Code and Codex](specs/active/plan-2026-11-19-agent-operations-views.md):
   agent homes, sessions, logs, and charts shipped; later usage and latency views remain
   planned.
+- [Live agent usage and conversations](specs/active/plan-2026-12-03-live-agent-sessions.md):
+  native Usage and Conversation views for Claude and Codex, shared file following and a
+  reusable Log Tail plugin.
 - [Native macOS app](specs/active/plan-2026-11-10-native-macos-app.md): folder identity,
   the icon and release pipeline, warm folder switching, host mode and the agent front
   door, and the app-managed runtime
