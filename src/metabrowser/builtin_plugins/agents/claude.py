@@ -160,6 +160,26 @@ def discover(home: Home) -> list[SessionSummary]:
     return sessions
 
 
+def file_summary(home: Home, file: Path) -> SessionSummary | None:
+    """Read a transcript in the same layout as discovery, without listing its project."""
+
+    projects = home.path / "projects"
+    if not file.is_relative_to(projects):
+        return None
+    parts = file.relative_to(projects).parts
+    name = file.name
+    if len(parts) == 2 and name.endswith((".jsonl", ".jsonl.zst")):
+        return _fast(_Found(name.removesuffix(".zst").removesuffix(".jsonl"), file, None, None), ())
+    if (
+        len(parts) == 4
+        and parts[2] == "subagents"
+        and name.startswith(_AGENT_PREFIX)
+        and name.endswith(".jsonl")
+    ):
+        return _fast(_Found(name.removesuffix(".jsonl"), file, parts[1], None), ())
+    return None
+
+
 def _fast(item: _Found, child_ids: list[str] | tuple[str, ...]) -> SessionSummary:
     size, mtime = _stat(item.path)
     subagent = item.parent_sid is not None

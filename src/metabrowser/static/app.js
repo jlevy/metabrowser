@@ -4618,6 +4618,9 @@ async function refreshIndexProgress(force) {
     }
     var wasScanning = indexScanActive;
     indexScanActive = indexProgressIsActive(meta);
+    if (wasScanning && !indexScanActive && meta?.complete === true) {
+      _perf.measure("startup:fileIndexObserved", () => {});
+    }
     if (shouldRenderIndexProgress(meta, force)) {
       renderIndexProgress(meta);
     }
@@ -9126,6 +9129,9 @@ async function addressedView(target, loading) {
     : null;
 }
 
+/** @type {Promise<unknown>} */
+let startupFilesTree = Promise.resolve();
+
 async function applyNavigationTarget(target, context) {
   if (context.source === "user") {
     mainTabIntent += 1;
@@ -9211,7 +9217,19 @@ async function applyNavigationTarget(target, context) {
       status: "opened",
     };
   }
-  await revealAddressedItem(route, { isCurrent: context.isCurrent });
+  if (context.source === "startup" && !isGitRevisionSource()) {
+    // The address already identifies the preview. Reveal its Files row when the
+    // sidebar can find it, without making the preview wait for an inventory read.
+    void startupFilesTree
+      .then(() => {
+        if (context.isCurrent()) {
+          return revealAddressedItem(route, { isCurrent: context.isCurrent });
+        }
+      })
+      .catch((error) => console.warn("Could not reveal the startup selection in Files", error));
+  } else {
+    await revealAddressedItem(route, { isCurrent: context.isCurrent });
+  }
   // A held arrow key opens only the row its walk stops on.
   var walk = treeKeyboard?.walking(path);
   if (walk) {
@@ -10049,19 +10067,21 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.addEventListener("visibilitychange", resumeRootSummaryRefresh);
   var initialPath = initialTarget?.path.replace(/\/$/, "") || "";
   startIndexProgressPolling();
-  // The tree fetch always runs: it supplies the header path and root
-  // aggregates before any later recency selection repaints the panel
-  // from /api/recent.
-  await loadTree();
-  // The selected preview and its on-demand plugin assets share the local
-  // HTTP/1.1 connection pool with the tree. Start them after the first tree
-  // request so a folder renderer cannot delay the navigation's usable rows.
-  const started = navigationController.start().catch((error) => {
-    console.error("Could not initialize browser navigation", error);
-    settleUnclaimedPreview();
-  });
+  // Paint the inline Files rows and issue the authoritative tree read first.
+  // Filesystem previews start concurrently from the address, even during a scan.
+  startupFilesTree = loadTree();
+  if (isGitRevisionSource()) {
+    await startupFilesTree;
+  }
+  const started = _perf
+    .measureAsync("startup:preview", () => navigationController.start())
+    .catch((error) => {
+      console.error("Could not initialize browser navigation", error);
+      settleUnclaimedPreview();
+    });
   // For metabrowser.whenIdle.
   started.finally(() => window.dispatchEvent(new Event("metabrowser:first-view-settled")));
+  await startupFilesTree;
   // These application-lifetime controls are not prerequisites for a usable
   // tree. Start their ordered on-demand bundle only after the first tree
   // request settles, so eleven unrelated scripts cannot delay the inline row,
@@ -10082,7 +10102,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     loadRecent(currentRecentFilterCursor());
   }
   initPaneResize("tree-resize", ".tree-pane", 180, null);
-  if (initialPath) {
+  if (initialPath && isGitRevisionSource()) {
     const target = navigationController.current();
     revealInTree(initialPath, {
       instant: false,

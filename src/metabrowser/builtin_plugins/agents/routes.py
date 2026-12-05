@@ -37,6 +37,7 @@ from uuid import UUID
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from metabrowser import server_timing
 from metabrowser.plugin_api import (
     UnsupportedSourceCapabilityError,
     relativize_path,
@@ -447,7 +448,12 @@ def _cache(scope: _Scope) -> dict[str, object]:
 def _guarded(handler: Callable[[Request], dict[str, object]]) -> Callable[[Request], JSONResponse]:
     def wrapped(request: Request) -> JSONResponse:
         try:
-            return JSONResponse(handler(request))
+            with server_timing.phase(
+                f"agents-{handler.__name__.removesuffix('_handler').replace('_', '-')}"
+            ):
+                result = handler(request)
+            with server_timing.phase("encode"):
+                return JSONResponse(result)
         except _Refusal as refusal:
             return refusal.response()
 
@@ -700,7 +706,7 @@ def _not_found(scope: _Scope, message: str, param: str) -> _Refusal:
     return _Refusal(404, "session_not_found", message, param)
 
 
-def _locate(request: Request, *, qualified: bool = False) -> _Located:
+def _locate(request: Request, *, qualified: bool = False, direct_file: bool = False) -> _Located:
     """The session a request names, by ``path`` or by ``agent`` and ``id``."""
 
     path_param = _text(request, "path")
@@ -718,7 +724,9 @@ def _locate(request: Request, *, qualified: bool = False) -> _Located:
         home = home_of(target, served_root())
         if home is None:
             raise _Refusal(404, "no_agent_homes", "This file is not inside an agent home", "path")
-        scope = _scope(request, homes=[home], folder=_relative(home.path) or "")
+        scope = _scope(
+            request, homes=[home], folder=_relative(home.path) or "", wait=not direct_file
+        )
         stem = target.name.removesuffix(".zst").removesuffix(".jsonl")
         for snap in scope.snapshots:
             for entry in snap.entries:
@@ -736,6 +744,21 @@ def _locate(request: Request, *, qualified: bool = False) -> _Located:
                     return replace(_located(scope, snap, entry), source=target)
                 if snap.home.agent == "codex" and entry.summary.session_id == thread:
                     return replace(_located(scope, snap, entry), source=target)
+        # Conversation cursors for an addressed file name that exact source. A
+        # catalog can enrich it later without changing what those cursors read.
+        if direct_file:
+            if home.agent == "claude":
+                summary = claude.file_summary(home, target)
+            else:
+                state = codex.state_db(home)
+                if state is not None and _home_source(state, home) is None:
+                    state = None
+                summary = codex.file_summary(home, target, state)
+            if summary is not None:
+                entry = catalogs.CatalogEntry(
+                    replace(summary, title=_clipped(summary.title)), key=""
+                )
+                return replace(_located(scope, scope.snapshots[0], entry), source=target)
         raise _not_found(scope, "No session in the catalog has that file", "path")
     agent = _choice(request, "agent", AGENTS)
     identifier = _text(request, "id")
@@ -776,7 +799,7 @@ def _locate(request: Request, *, qualified: bool = False) -> _Located:
 def session_handler(request: Request) -> dict[str, object]:
     """One session's summary, its parent and children, and its drift."""
 
-    found = _locate(request)
+    found = _locate(request, direct_file=True)
     session, scope = found.session, found.scope
     by_id = {s.session_id: (s, done) for s, _, done in scope.rows(found.snap)}
     children = [by_id[c] for c in session.child_ids if c in by_id]
@@ -883,7 +906,7 @@ def conversation_handler(request: Request) -> dict[str, object]:
     if before is not None and after is not None:
         raise _bad("before", "use either before or after")
     limit = _integer(request, "limit", conversation.DEFAULT_LIMIT, 1, conversation.MAX_LIMIT)
-    found = _locate(request, qualified=True)
+    found = _locate(request, qualified=True, direct_file=True)
     session, home, relative = found.session, found.home, found.relative
     selected = _relative(found.source) if found.source else None
     scope = conversation.cursor_scope(home, session, selected)

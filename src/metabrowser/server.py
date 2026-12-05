@@ -1739,7 +1739,8 @@ async def index(
     """
     # Every asset address on the page names the stamps taken here, in a thread for a live
     # tree, so this comes before the first one is written.
-    plugin_asset_config, kpress_prefix = await _shell_asset_config()
+    with server_timing.phase("shell-assets"):
+        plugin_asset_config, kpress_prefix = await _shell_asset_config()
 
     subject = get_source_session().subject
     pin = as_git_revision_subject(subject)
@@ -2156,22 +2157,23 @@ async def index(
         )
         try:
             runtime = _inventory_runtime_for(request)
-            initial_read = await runtime.coordinator.read(
-                ReadRequest(
-                    queries=(
-                        *(
-                            DirectoryQuery(
-                                query_id=f"initial-tree-{index}",
-                                path=path,
-                                max_depth=1,
-                                max_rows=_INLINE_INITIAL_TREE_ROWS,
-                            )
-                            for index, path in enumerate(["", *ancestors])
-                        ),
-                        EntryQuery(query_id="initial-root", path=""),
+            with server_timing.phase("inline-tree"):
+                initial_read = await runtime.coordinator.read(
+                    ReadRequest(
+                        queries=(
+                            *(
+                                DirectoryQuery(
+                                    query_id=f"initial-tree-{index}",
+                                    path=path,
+                                    max_depth=1,
+                                    max_rows=_INLINE_INITIAL_TREE_ROWS,
+                                )
+                                for index, path in enumerate(["", *ancestors])
+                            ),
+                            EntryQuery(query_id="initial-root", path=""),
+                        )
                     )
                 )
-            )
             root_entry = initial_read.result.completed_projection("initial-root")
             if not isinstance(root_entry, EntryProjection):
                 raise TypeError("the initial-root read returned the wrong projection")
