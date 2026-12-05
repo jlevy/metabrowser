@@ -5,7 +5,7 @@ title: Diagnose cold Agents usage fixture timeout in hosted Chrome
 kind: bug
 status: in_progress
 priority: 2
-version: 11
+version: 12
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: other
@@ -23,6 +23,10 @@ refs:
     url: https://github.com/jlevy/metabrowser/actions/runs/47555476125/job/145784799941
     title: Earlier layout layer reproduces usage readiness failure
     at: 2026-12-05T19:04:04.605Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47557490031
+    title: Current exact run on the fixture’s originating layer
+    at: 2026-12-05T19:07:40.680Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -31,7 +35,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-05T18:27:42.682Z
-updated_at: 2026-12-05T19:04:06.298Z
+updated_at: 2026-12-05T19:07:40.681Z
 started_at: 2026-12-05T18:28:11.797Z
 closed_at: null
 close_reason: null

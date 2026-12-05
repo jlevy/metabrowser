@@ -5,7 +5,7 @@ title: Publish the Agents stack guide and pinned engineering reviews
 kind: task
 status: closed
 priority: 2
-version: 8
+version: 10
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: pr
@@ -38,6 +38,21 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1091#pullrequestreview-6205302145
     at: 2026-12-05T18:52:43.100Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1074#pullrequestreview-6205368272
+    at: 2026-12-05T19:07:38.858Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1081#pullrequestreview-6205368403
+    at: 2026-12-05T19:07:38.859Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1085#pullrequestreview-6205368529
+    at: 2026-12-05T19:07:38.859Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1090#pullrequestreview-6205368646
+    at: 2026-12-05T19:07:38.859Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1091#pullrequestreview-6205368767
+    at: 2026-12-05T19:07:38.859Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -49,7 +64,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-05T18:13:28.038Z
-updated_at: 2026-12-05T18:52:46.082Z
+updated_at: 2026-12-05T19:07:39.501Z
 started_at: 2026-12-05T18:13:28.910Z
 closed_at: 2026-12-05T18:52:46.080Z
 close_reason: Published formal senior engineering review records at all ten exact draft heads. Repinned all individual guides and verified all twelve stack-guide steps and links through Metabrowser at e69acee25. Hosted qualification remains open through mb-ea6m and mb-0vpi.
@@ -61,3 +76,5 @@ Publish the whole-stack guide at #1091 and durable senior review evidence for ea
 ## Notes
 
 Published and verified formal GitHub review records for the unchanged green heads on #1061, #1062 and #1063. Senior static reviews also identified tracked fixes on provider and layout layers. The entire twelve-step stack guide and updated individual guides are schema-valid locally. Re-pin and verify them through the served Metabrowser guide after the updated layer heads are published.
+
+Follow-up reviews are published on the exact five revisions affected by moving the fixture readiness test to #1074. The top, meter, and layout-consumer trees are unchanged. Latest stack guide pins use 22655e46ad.

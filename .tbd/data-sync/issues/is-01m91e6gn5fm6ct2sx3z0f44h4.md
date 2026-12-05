@@ -5,7 +5,7 @@ title: Rebase the Agents stack after the CLI release
 kind: task
 status: in_progress
 priority: 2
-version: 9
+version: 11
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: other
@@ -16,6 +16,12 @@ refs:
     url: https://github.com/jlevy/metabrowser/actions/runs/47427013465
     title: Rebased Agents hosted verdict
     at: 2026-12-04T21:18:32.768Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47555967577
+    at: 2026-12-05T19:07:41.099Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47557491427
+    at: 2026-12-05T19:07:41.100Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -25,7 +31,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-04T21:08:39.714Z
-updated_at: 2026-12-05T18:34:10.600Z
+updated_at: 2026-12-05T19:07:41.100Z
 started_at: 2026-12-04T21:09:32.367Z
 ---
 The final exact #1091 hosted run passed all 19 executed jobs, but ci-ok detected a merge conflict against main after #1096. The merge touches docs/design-system.md, the GitHub pull page, and the plugins CLI transcript. Resolve at the owning layers while retaining the formal stack and current working copies.
@@ -39,3 +45,5 @@ Status reconciliation: lower draft heads #1061 through #1090 still show failed c
 Some lower runs also recorded browser failures before or around startup (GitHub stacks/Chip affordance) and an agent-usage fetch timeout on #1074. Use new lower-layer runs to distinguish any reproducible browser regressions from those older failures.
 
 All ten drafts were rebased and pushed on main 64f7afb88, with an exact range comparison. Eight of the rebased heads passed hosted CI, the #1085 usage fixture timed out before navigation (mb-mse7), and both #1091 runs were cancelled. The next local commits place defensive SQLite reads, seconds-only Codex history, the palette contract, and the Chrome fixture fix on their owning layers. The #1085 focused scenario passed locally. Fresh hosted qualification for the resulting heads remains open.
+
+The prior integrated top e69acee25 passed 20 hosted jobs (47555967577). The earlier #1081 fixture reproduced missing Codex while polling, so the readiness test moved from #1085 down to the originating #1074. Rebase changed no application bytes and produced an identical top tree at 22655e46ad. Latest hosted run 47557491427 and owning-layer run 47557490031 started. The known Files layout flake passed on retry in #1071 (47555474843 attempt 2).
