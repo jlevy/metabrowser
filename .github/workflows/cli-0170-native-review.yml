@@ -1,0 +1,269 @@
+name: macOS unsigned release review
+on:
+  push:
+    branches:
+      - codex/cli-0170-native-review
+permissions:
+  contents: read
+concurrency:
+  group: macos-unsigned-review-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  UV_EXCLUDE_NEWER: 14 days
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
+defaults:
+  run:
+    shell: bash
+jobs:
+  app:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS 26, Xcode 26.6
+            runner: macos-26
+            xcode: "26.6"
+            package: true
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      METABROWSER_SHELL_TEST_METAB: ${{ github.workspace }}/.venv/bin/metab
+      NOTARIZE: "0"
+      SIGN_IDENTITY: "-"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin prospective source and isolated evidence
+        run: |
+          set -euo pipefail
+          main=49b0b47c0d0f731591f7716def6d434553210395
+          native=92526da4c8be5b0b9dd0a3341106f9c4f27d026e
+          base=28090b08d9a6b988037e3814d331798a95670e8e
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $main $native"
+          test "$(git merge-base "$main" "$native")" = "$base"
+          test "$(uname -m)" = arm64
+          test -z "$(git status --porcelain)"
+          test "${SIGN_IDENTITY:-}" = -
+          test "${NOTARIZE:-}" = 0
+          for name in SIGN_KEYCHAIN APPLE_KEYCHAIN_PROFILE APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            test -z "${!name:-}" || { echo "Unexpected signing credential configuration: $name" >&2; exit 1; }
+          done
+          paths=(
+            apps/macos/Resources/Info.plist
+            apps/macos/Sources/ShellCore/Setup/MetabVersion.swift
+            apps/macos/Tests/ShellCoreTests/MetabVersionTests.swift
+            apps/macos/changelog.d/mb-8bnq.md
+            apps/macos/changelog.d/mb-k7ej.md
+            apps/macos/release-notes/0.1.0.md
+            docs/guide-installation.md
+          )
+          git diff --exit-code "$base" "$main" -- "${paths[@]}"
+          git diff --exit-code "$native" HEAD -- "${paths[@]}"
+          expected=$(printf '%s\n' "${paths[@]}" .github/workflows/cli-0170-native-review.yml | sort)
+          actual=$(git diff --name-only "$main" HEAD | sort)
+          test "$actual" = "$expected"
+          grep -qF 'public static let minimumRelease = [0, 17, 0]' apps/macos/Sources/ShellCore/Setup/MetabVersion.swift
+          grep -qF 'public static let isReleased = false' apps/macos/Sources/ShellCore/Setup/MetabVersion.swift
+          scratch="$RUNNER_TEMP/native-release-review"
+          mkdir -p "$scratch"/{tmp,uv,cargo,evidence}
+          {
+            echo "TMPDIR=$scratch/tmp"
+            echo "UV_CACHE_DIR=$scratch/uv"
+            echo "CARGO_TARGET_DIR=$scratch/cargo"
+            echo "REVIEW_EVIDENCE=$scratch/evidence"
+            echo 'PYTEST_ADDOPTS=-o tmp_path_retention_policy=failed -o tmp_path_retention_count=1'
+          } >> "$GITHUB_ENV"
+          jq -n --arg source "$GITHUB_SHA" --arg main "$main" --arg native "$native" \
+            --arg tree "$(git rev-parse HEAD^{tree})" --arg run "$GITHUB_RUN_ID" \
+            '{schema:"native-unsigned-review-source/v1",source:$source,tree:$tree,parents:[$main,$native],run:$run,official_release:false,notarize:false,signature:"ad hoc only",published_runtime_qualification:false}' \
+            > "$scratch/evidence/source.json"
+          cp .github/workflows/cli-0170-native-review.yml "$scratch/evidence/"
+          cp apps/macos/release-notes/0.1.0.md "$scratch/evidence/release-notes-0.1.0.md"
+          git diff --stat "$main" HEAD > "$scratch/evidence/source-diff.txt"
+          sw_vers > "$scratch/evidence/host.txt"
+      - name: Select Xcode
+        env:
+          XCODE: ${{ matrix.xcode }}
+        run: |
+          sudo xcode-select --switch "/Applications/Xcode_$XCODE.app"
+          sw_vers
+          xcodebuild -version
+          swift --version
+          test "$(xcodebuild -version | head -n 1)" = "Xcode $XCODE"
+      - name: Install uv
+        run: bash devtools/install_uv.sh 0.11.26 8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6
+      - name: Set up uv
+        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39
+        with:
+          version: 0.11.26
+          checksum: 8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6
+          enable-cache: true
+          python-version: "3.13"
+      - name: Install Node
+        run: bash devtools/install_node.sh 24.18.0
+      - name: Set up Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: 24.18.0
+          cache: npm
+      - name: Set up Python
+        run: uv python install
+      - name: Install the locked environment
+        run: make install
+      - name: Run metab's LaunchServices lookup tests
+        run: METABROWSER_REQUIRE_MACOS_TIER=1 uv --config-file uv.toml run --frozen pytest -rs -m macos_tier tests/test_present.py
+      - name: Confirm the live tests' metab runs
+        run: |-
+          "$METABROWSER_SHELL_TEST_METAB" --version | tee "$REVIEW_EVIDENCE/runtime-version.txt"
+          uv --config-file uv.toml run --frozen -m devtools.check_app_contract accepts "$METABROWSER_SHELL_TEST_METAB" | tee "$REVIEW_EVIDENCE/runtime-contract.txt"
+          "$METABROWSER_SHELL_TEST_METAB" --plugins --json > "$REVIEW_EVIDENCE/runtime-plugins.json"
+          uv --config-file uv.toml pip freeze > "$REVIEW_EVIDENCE/python-environment.txt"
+          shasum -a 256 uv.lock package-lock.json tests/golden/app-contract.txt > "$REVIEW_EVIDENCE/runtime-inputs.sha256"
+      - name: Run the unit, live, and script tests
+        run: |
+          make macos-test 2>&1 | tee "$RUNNER_TEMP/macos-test.log"
+          # The live suite skips itself when METABROWSER_SHELL_TEST_METAB is unset, so a
+          # renamed variable would pass by testing less. Fail unless the suite ran.
+          if ! grep -qF 'Suite LiveMetabTests passed' "$RUNNER_TEMP/macos-test.log"; then
+            echo "::error::LiveMetabTests did not run and pass"
+            exit 1
+          fi
+      - name: Build the app
+        run: make macos-app
+      - name: Build the development image
+        if: matrix.package
+        run: make macos-dmg
+      - name: Rehearse the release with an ad hoc signature
+        if: matrix.package
+        run: make macos-release NOTARIZE=0 SIGN_IDENTITY=- 2>&1 | tee "$REVIEW_EVIDENCE/rehearsal.log"
+      - name: Validate and retain release-variant review bytes
+        if: matrix.package
+        id: images
+        working-directory: apps/macos
+        run: |
+          set -euo pipefail
+          source scripts/common.sh
+          variant_settings release
+          test "${SIGN_IDENTITY:-}" = -
+          test "${NOTARIZE:-}" = 0
+          EXPECTED_ARCHES="$arches" EXPECTED_VERSION="$version" EXPECTED_COMMIT="$(git rev-parse HEAD)" \
+            scripts/check-dmg.sh "$dmg" 2>&1 | tee "$REVIEW_EVIDENCE/release-image-check.txt"
+          test "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = io.github.jlevy.metabrowser
+          test "$(plutil -extract MetabrowserBuildVariant raw -o - "$app/Contents/Info.plist")" = release
+          test "$(plutil -extract MetabrowserMinimumMetab raw -o - "$app/Contents/Info.plist")" = 0.17.0
+          test "$(plutil -extract MetabrowserSourceCommit raw -o - "$app/Contents/Info.plist")" = "$GITHUB_SHA"
+          codesign -dv --verbose=4 "$app" > "$REVIEW_EVIDENCE/app-signature.txt" 2>&1
+          codesign -dv --verbose=4 "$dmg" > "$REVIEW_EVIDENCE/image-signature.txt" 2>&1
+          grep -q '^Signature=adhoc$' "$REVIEW_EVIDENCE/app-signature.txt"
+          grep -q '^Signature=adhoc$' "$REVIEW_EVIDENCE/image-signature.txt"
+          ! grep -q '^Authority=' "$REVIEW_EVIDENCE/app-signature.txt"
+          ! grep -q '^Authority=' "$REVIEW_EVIDENCE/image-signature.txt"
+          zip="$REVIEW_EVIDENCE/Metabrowser-$version-$arch_label-UNSIGNED-REVIEW.app.zip"
+          ditto -c -k --keepParent "$app" "$zip"
+          cp "$dmg" "$dmg.sha256" "$REVIEW_EVIDENCE/"
+          cp "$app/Contents/Info.plist" "$REVIEW_EVIDENCE/app-info.plist"
+          cp "$app/Contents/Resources/AppIcon.icns" "$REVIEW_EVIDENCE/release-icon.icns"
+          shasum -a 256 "$app/Contents/MacOS/Metabrowser" > "$REVIEW_EVIDENCE/executable.sha256"
+          jq -n --arg source "$GITHUB_SHA" --arg version "$version" --arg app "$(basename "$zip")" \
+            --arg dmg "$(basename "$dmg")" --arg runtime "$(cat "$REVIEW_EVIDENCE/runtime-version.txt")" \
+            '{schema:"native-unsigned-review-receipt/v1",status:"validated",source:$source,app_version:$version,app_archive:$app,image:$dmg,runtime:$runtime,variant:"release",architecture:"arm64",signature:"ad hoc",notarized:false,published_runtime_qualification:false,release_approval:false,limitation:"Review rehearsal only. CLI 0.17.0 remains unpublished; original performance hold remains. No Developer ID or Gatekeeper distribution qualification."}' \
+            > "$REVIEW_EVIDENCE/receipt.json"
+          cat > "$REVIEW_EVIDENCE/REVIEW-NOT-RELEASE.txt" <<'EOF'
+          Metabrowser 0.1.0 release-variant review rehearsal
+
+          This app and image use an ad hoc signature, not a Developer ID identity.
+          They are not notarized, not an official download, and not approved for publication.
+          Do not install over the running app or change its selected runtime automatically.
+          The hosted native suite used the exact source checkout's unpublished CLI candidate.
+          Published-runtime qualification and the CLI performance hold remain outstanding.
+          The source, parent revisions, runtime, checks, and artifact hashes accompany these bytes.
+          EOF
+          variant_settings dev
+          EXPECTED_ARCHES="$arches" scripts/check-dmg.sh "$dmg" 2>&1 | tee "$REVIEW_EVIDENCE/development-image-check.txt"
+      - name: Hash retained review evidence
+        if: always()
+        run: |-
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/native-release-review/evidence"
+          mkdir -p "$evidence"
+          if [[ -f "$RUNNER_TEMP/macos-test.log" ]]; then cp "$RUNNER_TEMP/macos-test.log" "$evidence/"; fi
+          cd "$evidence"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 shasum -a 256 > SHA256SUMS
+      - name: Upload unsigned review bundle
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: metabrowser-macos-010-unsigned-review
+          path: ${{ runner.temp }}/native-release-review/evidence
+          if-no-files-found: error
+          retention-days: 30
+  display_capability:
+    name: Read-only hosted display capability
+    runs-on: macos-26
+    timeout-minutes: 5
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - name: Read available display geometry and modes
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          scratch="$RUNNER_TEMP/native-display-capability"
+          mkdir -p "$scratch"/{tmp,uv,cargo,evidence}
+          export TMPDIR="$scratch/tmp" UV_CACHE_DIR="$scratch/uv" CARGO_TARGET_DIR="$scratch/cargo"
+          sw_vers > "$scratch/evidence/host.txt"
+          xcodebuild -version >> "$scratch/evidence/host.txt"
+          pmset -g custom > "$scratch/evidence/power.txt"
+          pmset -g batt >> "$scratch/evidence/power.txt"
+          uptime > "$scratch/evidence/load.txt"
+          printf 'source=%s\nrun=%s\nread_only=true\nperformance_admission=false\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$scratch/evidence/context.txt"
+          cat > "$scratch/read-displays.swift" <<'SWIFT'
+          import AppKit
+          import CoreGraphics
+          import Foundation
+
+          var screens: [[String: Any]] = []
+          for screen in NSScreen.screens {
+              let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+              let display = CGDirectDisplayID(number?.uint32Value ?? 0)
+              let modes = CGDisplayCopyAllDisplayModes(display, [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary) as? [CGDisplayMode] ?? []
+              screens.append([
+                  "display_id": display,
+                  "visible_width": screen.visibleFrame.width,
+                  "visible_height": screen.visibleFrame.height,
+                  "scale": screen.backingScaleFactor,
+                  "current_geometry_fits_fixed_window": screen.visibleFrame.width >= 1200 && screen.visibleFrame.height >= 842,
+                  "available_modes": modes.map { mode in
+                      ["width": mode.width, "height": mode.height, "pixel_width": mode.pixelWidth,
+                       "pixel_height": mode.pixelHeight, "refresh_rate": mode.refreshRate] as [String: Any]
+                  },
+              ])
+          }
+          let result: [String: Any] = [
+              "schema": "native-display-capability/v1",
+              "screens": screens,
+              "read_only": true,
+              "performance_admission": false,
+              "limitation": "Available modes do not establish an active fixed viewport, matching DPR, foreground visibility, normal cadence, or quiet host. No mode was changed and no benchmark ran.",
+          ]
+          let data = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
+          FileHandle.standardOutput.write(data)
+          FileHandle.standardOutput.write(Data("\n".utf8))
+          SWIFT
+          xcrun swift "$scratch/read-displays.swift" > "$scratch/evidence/displays.json" 2> "$scratch/evidence/read-displays.stderr"
+          cp "$scratch/read-displays.swift" "$scratch/evidence/"
+          cd "$scratch/evidence"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 shasum -a 256 > SHA256SUMS
+      - name: Retain display capability separately
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: metabrowser-macos-display-capability
+          path: ${{ runner.temp }}/native-display-capability/evidence
+          if-no-files-found: error
+          retention-days: 30
