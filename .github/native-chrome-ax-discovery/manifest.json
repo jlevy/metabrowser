@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "experiment": "native-chrome-ax-discovery-001",
+  "diagnostic_only": true,
+  "base": "c1cd199b06a7dad2db45e8362603910afee98839",
+  "base_tree": "cee891f8ab4275ed21f0ce89e8dd057d29f981ea",
+  "branch": "codex/cli-0170-native-chrome-ax-discovery-pilot",
+  "files": {
+    ".github/native-chrome-ax-discovery/ChromeAX.swift": "c780c0c3576be637e82423574c956e11b8dab7f9712fbaac8fe708b8f094a984",
+    ".github/native-chrome-ax-discovery/HoldDisplay.swift": "130731ceb3ca1e1d8915f63529d34437170aa1b751bd5da96b9cc5858fc2c38a",
+    ".github/native-chrome-ax-discovery/PROTOCOL.md": "6c3b1d5152125b017e9b8c4a2e072a23e4092b763cfc89d8d534d1547e23a518",
+    ".github/native-chrome-ax-discovery/admission.mjs": "20682c1c28e68fb6589ba4a94979d5d8da39ef103b78907a35776bf9ec797173",
+    ".github/native-chrome-ax-discovery/approved-host.json": "427f24af363737a43e4ed5c3ce30996be4935791a8541c8d49a9bd4217c53963",
+    ".github/native-chrome-ax-discovery/clock-contract.mjs": "a90f38ecb6b69802d3defee4e5d3d21bb93288173e20ef7b3776efca739f03d0",
+    ".github/native-chrome-ax-discovery/clock-payload.txt": "f76c450bec057702d9969922c8b97b8a2fb45b5c0995e0cb15a879de148e1843",
+    ".github/native-chrome-ax-discovery/clock.js": "1dd021c6aa5c48278ca352f30e0507edd8cc77c0a9f13b030172f5653aabf575",
+    ".github/native-chrome-ax-discovery/contract.test.mjs": "2a47444f628721731ffb3368d3e002e8471140ec98f61b177592a3139bb9bf16",
+    ".github/native-chrome-ax-discovery/fixture.html": "6575817253f0555726785c4b2e010da14fa96a286be7c6db7e9cf149653bda86",
+    ".github/native-chrome-ax-discovery/fixture.js": "ee723e13be8cd2b8318972568bfc5ac2df704179bc426f4deecbb467a0ff199b",
+    ".github/native-chrome-ax-discovery/host-run.sh": "a4292130c4c68cfca7641c731bf0be37dc87701ffdafb1796a64193924f3f966",
+    ".github/native-chrome-ax-discovery/passive-reveal.js": "cd90b1a3079b3ca4f45d715f45273692cb690fe0598139130edd89b5206288bd",
+    ".github/native-chrome-ax-discovery/retain.mjs": "0decfcccc6e2c11f40e26d9d168ac4744cd1193eef37065ea43c7141a2596da9",
+    ".github/native-chrome-ax-discovery/reuse.json": "4f70a2f5ee8105c02faa849e5d25ce289b066446c1f743e3acd8f27265551dce",
+    ".github/native-chrome-ax-discovery/run.mjs": "0b2e3795cef0397528359da61eb9856b2ec5d1706e9d45dc6d371ad1f64c5cc5",
+    ".github/native-chrome-ax-discovery/validate.mjs": "b7da6a2057a171a17281e62ea2c9b326f92d0237bb791532256b4e330d1c753e",
+    ".github/native-chrome-ax-discovery/verify.mjs": "2a3e0dea6e988208ddbf006d4374d714fbf13fa350d4de3172eb960cc3947f90",
+    ".github/native-chrome-pin/identity.mjs": "cb30cc5c28b0f6a4e45ee3ad678ed32ebf1396dbd64fcdd66a1ad90bc117bba9",
+    ".github/native-chrome-pin/identity.test.mjs": "e4c5d08da737f755825851ebdf24e27aff477b382f55da9a62f637a567cf000b",
+    ".github/native-chrome-pin/pin.sh": "70246ac0ef84c69538165e4532836229ea5db5b3785c62091cabadfed53b36f1",
+    ".github/workflows/cli-0170-native-chrome-ax-discovery.yml": "48268d4baeb2bd54d3d6d8096fa8f7fdd0a9eea95ad1b3c980b2b81528f8c2ab"
+  },
+  "reuse": {
+    "schema": 1,
+    "base": "c1cd199b06a7dad2db45e8362603910afee98839",
+    "base_tree": "cee891f8ab4275ed21f0ce89e8dd057d29f981ea",
+    "original_proof_manifest": "8c198c2795961c2cd4b2011f48fe223a0500c11ae0bddc2015a2baa42aea2315",
+    "prior_inability": {
+      "run": 47504031732,
+      "artifact": 15925702476,
+      "head": "1d328b6f8d1800aa9460c46b81cfaf08c130241b"
+    },
+    "byte_identical": {
+      ".github/native-chrome-ax-discovery/clock.js": "1dd021c6aa5c48278ca352f30e0507edd8cc77c0a9f13b030172f5653aabf575",
+      ".github/native-chrome-ax-discovery/clock-contract.mjs": "a90f38ecb6b69802d3defee4e5d3d21bb93288173e20ef7b3776efca739f03d0",
+      ".github/native-chrome-ax-discovery/fixture.js": "ee723e13be8cd2b8318972568bfc5ac2df704179bc426f4deecbb467a0ff199b",
+      ".github/native-chrome-ax-discovery/fixture.html": "6575817253f0555726785c4b2e010da14fa96a286be7c6db7e9cf149653bda86",
+      ".github/native-chrome-ax-discovery/passive-reveal.js": "cd90b1a3079b3ca4f45d715f45273692cb690fe0598139130edd89b5206288bd",
+      ".github/native-chrome-ax-discovery/clock-payload.txt": "f76c450bec057702d9969922c8b97b8a2fb45b5c0995e0cb15a879de148e1843",
+      ".github/native-chrome-ax-discovery/HoldDisplay.swift": "130731ceb3ca1e1d8915f63529d34437170aa1b751bd5da96b9cc5858fc2c38a",
+      ".github/native-chrome-ax-discovery/approved-host.json": "427f24af363737a43e4ed5c3ce30996be4935791a8541c8d49a9bd4217c53963",
+      ".github/native-chrome-pin/identity.mjs": "cb30cc5c28b0f6a4e45ee3ad678ed32ebf1396dbd64fcdd66a1ad90bc117bba9",
+      ".github/native-chrome-pin/identity.test.mjs": "e4c5d08da737f755825851ebdf24e27aff477b382f55da9a62f637a567cf000b",
+      ".github/native-chrome-pin/pin.sh": "70246ac0ef84c69538165e4532836229ea5db5b3785c62091cabadfed53b36f1"
+    }
+  }
+}
