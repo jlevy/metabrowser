@@ -5,7 +5,7 @@ title: Rebase the Agents stack after the CLI release
 kind: task
 status: in_progress
 priority: 2
-version: 8
+version: 9
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: other
@@ -25,7 +25,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-04T21:08:39.714Z
-updated_at: 2026-12-05T18:27:42.682Z
+updated_at: 2026-12-05T18:34:10.600Z
 started_at: 2026-12-04T21:09:32.367Z
 ---
 The final exact #1091 hosted run passed all 19 executed jobs, but ci-ok detected a merge conflict against main after #1096. The merge touches docs/design-system.md, the GitHub pull page, and the plugins CLI transcript. Resolve at the owning layers while retaining the formal stack and current working copies.
@@ -37,3 +37,5 @@ Rebased all ten stack layers in an isolated clone over 8123c583, preserving real
 Status reconciliation: lower draft heads #1061 through #1090 still show failed checks. The common unit failure is the consumed changelog fragment link in experiment 151. Main contains its correction (e080db5e1) and the integrated tip contains the equivalent fix (e4bb6b580). Current main CI 47484928889 and integrated draft CI 47468682639 are green. Update and qualify the owning layers against current main before merge.
 
 Some lower runs also recorded browser failures before or around startup (GitHub stacks/Chip affordance) and an agent-usage fetch timeout on #1074. Use new lower-layer runs to distinguish any reproducible browser regressions from those older failures.
+
+All ten drafts were rebased and pushed on main 64f7afb88, with an exact range comparison. Eight of the rebased heads passed hosted CI, the #1085 usage fixture timed out before navigation (mb-mse7), and both #1091 runs were cancelled. The next local commits place defensive SQLite reads, seconds-only Codex history, the palette contract, and the Chrome fixture fix on their owning layers. The #1085 focused scenario passed locally. Fresh hosted qualification for the resulting heads remains open.

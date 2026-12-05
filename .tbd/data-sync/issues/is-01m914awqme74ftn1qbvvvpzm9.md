@@ -5,7 +5,7 @@ title: Review and verify both view-layout PR layers
 kind: task
 status: in_progress
 priority: 2
-version: 20
+version: 21
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: pr
@@ -40,7 +40,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-04T18:16:17.394Z
-updated_at: 2026-12-05T18:22:22.388Z
+updated_at: 2026-12-05T18:34:11.520Z
 started_at: 2026-12-04T19:05:55.907Z
 ---
 Run browser design and functional review, record evidence in the plan spec, add changelog and guides, and verify the formal remote stack and both exact-head CI results.
@@ -53,3 +53,5 @@ Agent cockpit follow-up ffd358274 and documentation-only e4bb6b580 are pushed. A
 Hosted CI 47446170582 finished successfully at draft head e4bb6b580 with all 28 jobs green.
 
 The integrated draft at 4b52c586 passed all 28 hosted checks including stack integration and ci-ok. The lower layout and meter layers still show failed checks on older heads. Retain the bead until lower review and fresh qualification are recorded. The full local run was stopped after equivalent hosted checks passed.
+
+Reconciled the December live Agents, view widths, and November Operations specs. New tracked work covers indexed Markdown (mb-4pu9), Claude summary invalidation (mb-gh12), cold exact-source nested Claude conversations (mb-tu0f), SQLite boundaries (mb-8gcj), cold timestamp fallback (mb-bga0), the documented chart palette SDK (mb-gky9), and hosted fixture readiness (mb-mse7). Exact local stack integration and hosted checks remain the gate.
