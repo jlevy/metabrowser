@@ -1,0 +1,224 @@
+diff --git a/src/metabrowser/builtin_plugins/binary/bytes-view.js b/src/metabrowser/builtin_plugins/binary/bytes-view.js
+index 819a2fd1f..c8f2a3728 100644
+--- a/src/metabrowser/builtin_plugins/binary/bytes-view.js
++++ b/src/metabrowser/builtin_plugins/binary/bytes-view.js
+@@ -419,7 +419,17 @@ export async function mountBytesView(container, ctx, mb, options) {
+     if (!content || loaded.length === 0) {
+       return;
+     }
+-    metrics = measureSurface(content);
++    const nextMetrics = measureSurface(content);
++    // The observer's first notification can report the geometry already used
++    // to mount these bytes. Keep their DOM unless line breaks or block heights
++    // actually change, including when a width change still fits the same columns.
++    if (
++      nextMetrics.charsPerLine === metrics.charsPerLine &&
++      nextMetrics.lineHeightPx === metrics.lineHeightPx
++    ) {
++      return;
++    }
++    metrics = nextMetrics;
+     // The accent decision is not re-derived here: it depends on the bytes,
+     // which a resize does not change.
+     renderAllLoaded();
+diff --git a/tests/dom/binary-bytes-view-behavior.js b/tests/dom/binary-bytes-view-behavior.js
+index f1f950c01..9ff251b73 100644
+--- a/tests/dom/binary-bytes-view-behavior.js
++++ b/tests/dom/binary-bytes-view-behavior.js
+@@ -68,9 +68,20 @@ function check(name, condition, detail = "failed") {
+ 
+ function makeElement(selector) {
+   const classes = new Set();
++  let html = "";
++  let children = [];
+   return {
+     selector,
+-    innerHTML: "",
++    get innerHTML() {
++      return html;
++    },
++    set innerHTML(value) {
++      html = value;
++      children = value ? [{}] : [];
++    },
++    get firstChild() {
++      return children[0] ?? null;
++    },
+     textContent: "",
+     hidden: false,
+     listeners: [],
+@@ -95,8 +106,9 @@ function makeElement(selector) {
+         this.listeners.push(fn);
+       }
+     },
+-    insertAdjacentHTML(_position, html) {
+-      this.innerHTML += html;
++    insertAdjacentHTML(_position, addition) {
++      html += addition;
++      children.push({});
+     },
+     click() {
+       for (const fn of this.listeners.slice()) {
+@@ -107,7 +119,7 @@ function makeElement(selector) {
+ }
+ 
+ /** A container whose element identities reset each time innerHTML is written. */
+-function makeContainer() {
++function makeContainer(decorateElement = () => {}) {
+   let elements = new Map();
+   let html = "";
+   return {
+@@ -128,7 +140,9 @@ function makeContainer() {
+       return Array.from({ length: count }, (_unused, index) => {
+         const key = `${selector}#${index}`;
+         if (!elements.has(key)) {
+-          elements.set(key, makeElement(key));
++          const element = makeElement(key);
++          decorateElement(element, selector);
++          elements.set(key, element);
+         }
+         return elements.get(key);
+       });
+@@ -288,6 +302,134 @@ function contentOf(container) {
+     handle.dispose();
+   }
+ 
++  // ── Resize preserves the DOM until its line geometry changes ───
++  //
++  // A first ResizeObserver notification is not necessarily a change from
++  // the geometry used to mount the bytes. It can be, though, so exercise
++  // both cases through a normal mount and the real measurement helper.
++  for (const firstWidth of [640, 320]) {
++    const geometry = { width: 640, lineHeight: 20 };
++    const timers = new Map();
++    let nextTimer = 0;
++    let observer;
++    Object.assign(context, {
++      document: {
++        createElement: () => ({
++          style: {},
++          setAttribute() {},
++          getBoundingClientRect: () => ({ width: 800 }), // 100 glyphs, 8 px each.
++          remove() {},
++        }),
++      },
++      getComputedStyle: () => ({ lineHeight: String(geometry.lineHeight), fontSize: "16" }),
++      ResizeObserver: class {
++        constructor(callback) {
++          this.callback = callback;
++          observer = this;
++        }
++        observe(target) {
++          this.target = target;
++        }
++        disconnect() {
++          this.target = null;
++        }
++      },
++      setTimeout(callback) {
++        const id = ++nextTimer;
++        timers.set(id, callback);
++        return id;
++      },
++      clearTimeout: (id) => timers.delete(id),
++    });
++    const notify = () => observer.callback([{ contentRect: { width: geometry.width } }]);
++    const flush = () => {
++      const pending = [...timers.values()];
++      timers.clear();
++      for (const callback of pending) {
++        callback();
++      }
++    };
++    try {
++      const { mb, requests } = makeSdk();
++      const container = makeContainer((element, selector) => {
++        if (selector === ".binary-bytes-content") {
++          Object.defineProperty(element, "clientWidth", { get: () => geometry.width });
++          element.appendChild = () => {};
++        }
++      });
++      const text = "0123456789".repeat(20);
++      const mounted = mountBytesView(container, { path: "a.bin" }, mb);
++      requests[0].resolve(chunkEnvelope({ content_base64: Buffer.from(text).toString("base64") }));
++      const handle = await mounted;
++      const content = container.querySelector(".binary-bytes-content");
++      const firstChild = content.firstChild;
++      const initialHtml = content.innerHTML;
++      check("normal mount observes its container", observer.target === container);
++      geometry.width = firstWidth;
++      notify();
++      check("resize waits for the debounce", content.firstChild === firstChild);
++      flush();
++      check(
++        "the first resize only replaces content if its geometry changed",
++        firstWidth === 640
++          ? content.firstChild === firstChild && content.innerHTML === initialHtml
++          : content.firstChild !== firstChild && content.innerHTML !== initialHtml,
++      );
++
++      const settledChild = content.firstChild;
++      geometry.width += 2; // A measured width change that fits the same number of columns.
++      notify();
++      notify();
++      flush();
++      check("equivalent line geometry keeps the original DOM", content.firstChild === settledChild);
++
++      const beforeNarrow = content.innerHTML;
++      geometry.width = firstWidth - 10;
++      notify();
++      geometry.width = firstWidth / 2;
++      notify();
++      check("successive resizes share one pending rebuild", timers.size === 1);
++      check("pending resizes leave content intact", content.firstChild === settledChild);
++      flush();
++      check("a narrower pane replaces the old blocks", content.firstChild !== settledChild);
++      check(
++        "a narrower pane breaks more lines and keeps every loaded byte",
++        content.innerHTML.split("\n").length > beforeNarrow.split("\n").length &&
++          content.innerHTML.replace(/<[^>]*>|\n/g, "") === text,
++        content.innerHTML,
++      );
++      const beforeHeight = content.innerHTML;
++      geometry.lineHeight = 24;
++      geometry.width += 2;
++      notify();
++      flush();
++      check(
++        "a new line height updates block size without changing line breaks",
++        content.innerHTML !== beforeHeight &&
++          content.innerHTML.split("\n").length === beforeHeight.split("\n").length &&
++          content.innerHTML.replace(/<[^>]*>|\n/g, "") === text,
++      );
++      check("resize uses retained bytes without refetching", requests.length === 1);
++
++      const beforeDispose = content.firstChild;
++      geometry.width /= 2;
++      notify();
++      handle.dispose();
++      check(
++        "disposal cancels the pending resize and observer",
++        timers.size === 0 && !observer.target,
++      );
++      flush();
++      check("disposal leaves the mounted DOM untouched", content.firstChild === beforeDispose);
++    } finally {
++      delete context.document;
++      delete context.getComputedStyle;
++      delete context.ResizeObserver;
++      context.setTimeout = setTimeout;
++      context.clearTimeout = clearTimeout;
++    }
++  }
++
+   // ── A Load more control at each end ─────────────────────────────
+   //
+   // The header control scrolls away, so a reader who reaches the end of the
+diff --git a/changelog.d/mb-pzy2.md b/changelog.d/mb-pzy2.md
+new file mode 100644
+index 000000000..5982110a7
+--- /dev/null
++++ b/changelog.d/mb-pzy2.md
+@@ -0,0 +1,2 @@
++- Keep the current Bytes preview when a pane resize leaves its line breaks and line
++  height unchanged. Reflow loaded bytes when the available layout changes.

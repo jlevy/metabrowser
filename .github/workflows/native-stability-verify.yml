@@ -1,0 +1,71 @@
+name: Validate focused native stability patches
+on:
+  push:
+    branches: [codex/native-stability-verify]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      UV_EXCLUDE_NEWER: 14 days
+      PYTEST_ADDOPTS: -o tmp_path_retention_policy=failed -o tmp_path_retention_count=1
+    steps:
+      - name: Check out validation inputs
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          path: diagnostic
+          persist-credentials: false
+      - name: Check out the exact base product source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: 49b0b47c0d0f731591f7716def6d434553210395
+          fetch-depth: 0
+          path: candidate
+          persist-credentials: false
+      - name: Authenticate and apply the three independent patches
+        run: |
+          set -euo pipefail
+          scratch="$RUNNER_TEMP/metab-native-stability"
+          mkdir -p "$scratch"/{tmp,uv,cargo}
+          {
+            echo "TMPDIR=$scratch/tmp"
+            echo "UV_CACHE_DIR=$scratch/uv"
+            echo "CARGO_TARGET_DIR=$scratch/cargo"
+          } >> "$GITHUB_ENV"
+          input="$PWD/diagnostic/.github/native-stability-verify"
+          (cd "$input" && sha256sum --check SHA256SUMS)
+          cd candidate
+          test "$(git rev-parse HEAD)" = 49b0b47c0d0f731591f7716def6d434553210395
+          test -z "$(git status --porcelain)"
+          for patch in highlight-probe binary-resize treemap-geometry; do
+            git apply --check "$input/$patch.patch"
+            git apply "$input/$patch.patch"
+          done
+          git diff --check
+          git status --short
+      - name: Install approved tools
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          bash devtools/install_uv.sh 0.11.26 6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0
+          bash devtools/install_node.sh 24.18.0
+      - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39
+        with:
+          version: 0.11.26
+          checksum: 6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0
+          python-version: "3.13.14"
+          enable-cache: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: 24.18.0
+      - name: Run the complete project verification
+        working-directory: candidate
+        run: make verify
+      - name: Run the WebKit harness behavior tests
+        working-directory: candidate
+        run: node --test apps/macos/webkit-gate/*.test.mjs

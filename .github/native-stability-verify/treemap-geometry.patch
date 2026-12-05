@@ -1,0 +1,303 @@
+diff --git a/src/metabrowser/builtin_plugins/folder/treemap.js b/src/metabrowser/builtin_plugins/folder/treemap.js
+index c40676505..c3072e85f 100644
+--- a/src/metabrowser/builtin_plugins/folder/treemap.js
++++ b/src/metabrowser/builtin_plugins/folder/treemap.js
+@@ -272,6 +272,18 @@ export function registerTreemap(mb, palette, rollupControls) {
+       hover,
+       onParent: openParent,
+     });
++    /** @type {{width: number, height: number, top: number, left: number, dpr: number} | null} */
++    let renderedGeometry = null;
++    function viewportGeometry() {
++      const rect = viewport.getBoundingClientRect();
++      return {
++        width: viewport.clientWidth,
++        height: viewport.clientHeight,
++        top: rect.top,
++        left: rect.left,
++        dpr: window.devicePixelRatio,
++      };
++    }
+ 
+     /**
+      * The state the map lays its tree out under. A tree asked for without gitignored
+@@ -298,6 +310,10 @@ export function registerTreemap(mb, palette, rollupControls) {
+       const failed = envelope?.index_status === "failed";
+       status.dataset.severity = failed ? "error" : "warning";
+       status.setAttribute("role", failed ? "alert" : "status");
++      // All rows above the map, including a newly wrapped legend, must be in place
++      // before measuring the remaining space and publishing cells for that box.
++      sizeViewport();
++      const geometry = viewportGeometry();
+       const availability = treemapAvailability(envelope, rollupFailed);
+       if (availability !== "map") {
+         // Nothing is coming when it is unavailable, so no skeleton either.
+@@ -307,6 +323,7 @@ export function registerTreemap(mb, palette, rollupControls) {
+               ? '<div class="preview-empty">Treemap unavailable.</div>'
+               : TREEMAP_LOADING_HTML,
+         });
++        renderedGeometry = geometry;
+         return;
+       }
+       map.render(envelope?.node ? withOuterBox(envelope.node) : null, {
+@@ -315,6 +332,7 @@ export function registerTreemap(mb, palette, rollupControls) {
+         emptyHtml:
+           '<div class="preview-empty">This folder is empty, so there is nothing to draw yet.</div>',
+       });
++      renderedGeometry = geometry;
+     }
+ 
+     /** @param {Record<string, any>} cell */
+@@ -340,10 +358,10 @@ export function registerTreemap(mb, palette, rollupControls) {
+       if (populationChanged) {
+         syncTreeWatch();
+       }
+-      relayout();
+       if (metricChanged || populationChanged) {
+         updateLegend();
+       }
++      relayout();
+     });
+ 
+     sizeViewport();
+@@ -423,8 +441,8 @@ export function registerTreemap(mb, palette, rollupControls) {
+         console.warn("Could not read the treemap file-type breakdown.", error);
+       }
+       updateTotalsComposition();
+-      relayout();
+       updateLegend();
++      relayout();
+     }
+     /** Whether the watch asks for the tree with its gitignored nodes. */
+     let watchedIgnored = state.includeIgnored;
+@@ -460,10 +478,21 @@ export function registerTreemap(mb, palette, rollupControls) {
+             // The container can resize without a window resize (pane
+             // drag wraps the toolbar or breadcrumb above, moving this
+             // viewport's top edge) — re-measure before laying out.
+-            // sizeViewport only writes when the value changes, so the
+-            // observer settles after one extra tick.
++            // A synchronous draw already measured the legend and viewport. Its
++            // observer echo must not replace those cells. A changed origin also
++            // needs to reconcile a stationary pointer, even at a clamped height.
+             sizeViewport();
+-            relayout();
++            const next = viewportGeometry();
++            if (
++              !renderedGeometry ||
++              next.width !== renderedGeometry.width ||
++              next.height !== renderedGeometry.height ||
++              next.top !== renderedGeometry.top ||
++              next.left !== renderedGeometry.left ||
++              next.dpr !== renderedGeometry.dpr
++            ) {
++              relayout();
++            }
+           })
+         : null;
+     if (resizeObserver) {
+diff --git a/tests/dom/treemap-legend-session.js b/tests/dom/treemap-legend-session.js
+index f4efd5b9f..dd23972c4 100644
+--- a/tests/dom/treemap-legend-session.js
++++ b/tests/dom/treemap-legend-session.js
+@@ -72,6 +72,9 @@ function matches(element, selector) {
+ 
+ /** The size the map's viewport measures, which a step narrows and widens again. */
+ const viewportBox = { width: 800, height: 600 };
++// The geometry-only scenario models a legend taking another line when populated.
++// Browser layout owns how much it grows; the controller must use whatever it reports.
++let flowingViewport = null;
+ 
+ class FakeElement {
+   constructor(tag) {
+@@ -226,9 +229,25 @@ class FakeElement {
+   focus() {}
+   /** The map's viewport, 800 by 600 under the page's chrome; nothing else is measured. */
+   getBoundingClientRect() {
+-    return this.classList.contains("tm-viewport")
+-      ? { top: 120, left: 0, ...viewportBox }
+-      : { top: 0, left: 0, width: 0, height: 0 };
++    if (!this.classList.contains("tm-viewport")) {
++      return { top: 0, left: 0, width: 0, height: 0 };
++    }
++    if (flowingViewport) {
++      const populated = this.parentNode.querySelector(".tm-legend").children.length > 0;
++      return {
++        top: flowingViewport.top + (populated ? flowingViewport.legendGrowth : 0),
++        left: 0,
++        width: viewportBox.width,
++        height: Number.parseFloat(this.style.height) || viewportBox.height,
++      };
++    }
++    return { top: 120, left: 0, ...viewportBox };
++  }
++  get clientWidth() {
++    return this.getBoundingClientRect().width;
++  }
++  get clientHeight() {
++    return this.getBoundingClientRect().height;
+   }
+   /** Parse markup the view writes: well-formed tags, quoted attributes, and text. */
+   set innerHTML(html) {
+@@ -1070,6 +1089,129 @@ function ownPointOf(cells, index) {
+     `disposal kept the hover: ${JSON.stringify(disposed)}`,
+   );
+ 
++  // Real geometry changes redraw; the observer notification caused by that draw does
++  // not. Deliver callbacks explicitly so the first publication is inspected before
++  // an observer could repair a stale box. The production legend, map and controller
++  // remain the ones under test.
++  const observers = [];
++  global.ResizeObserver = class {
++    constructor(callback) {
++      this.callback = callback;
++      this.active = true;
++      observers.push(this);
++    }
++    observe() {}
++    disconnect() {
++      this.active = false;
++    }
++    deliver() {
++      if (this.active) {
++        this.callback();
++      }
++    }
++  };
++  flowingViewport = { top: 180, legendGrowth: 37 };
++  global.innerHeight = 820;
++  const geometryContainer = new FakeElement("div");
++  document.body.append(geometryContainer);
++  const geometryView = render(geometryContainer, { path: "docs", raw: { dir: ROLLUP.node } });
++  const geometryViewport = geometryContainer.querySelector(".tm-viewport");
++  const geometryMap = () => inspectTreemap(geometryViewport);
++  const beforeLegend = geometryViewport.clientHeight;
++  rollupAnswer(ROLLUP);
++  const firstCells = geometryMap().cells;
++  assert(
++    firstCells[0].h === beforeLegend - flowingViewport.legendGrowth &&
++      firstCells[0].h === geometryViewport.clientHeight,
++    "the first map used the empty legend's available space",
++  );
++  const geometryObserver = observers.at(-1);
++  const geometryEntry = geometryContainer.querySelector(".tm-legend").children[0];
++  geometryEntry.emit("mouseenter");
++  const firstMarks = [...geometryMap().marked];
++  const firstTooltip = tooltip.anchor;
++  geometryObserver.deliver();
++  geometryObserver.deliver();
++  assert(
++    geometryMap().cells === firstCells &&
++      JSON.stringify(geometryMap().marked) === JSON.stringify(firstMarks) &&
++      tooltip.anchor === firstTooltip,
++    "a matching observer echo redrew the map or changed its hover",
++  );
++  const geometryReceipt = {
++    legendGrowth: flowingViewport.legendGrowth,
++    firstMapFits: firstCells[0].h === geometryViewport.clientHeight,
++    observerEchoKeepsCellsAndHover: true,
++  };
++  viewportBox.width -= 80;
++  geometryObserver.deliver();
++  const resizedCells = geometryMap().cells;
++  assert(
++    resizedCells !== firstCells && resizedCells[0].w === viewportBox.width,
++    "a real width change did not redraw the map",
++  );
++  flowingViewport.legendGrowth += 19;
++  geometryObserver.deliver();
++  const tallerLegendCells = geometryMap().cells;
++  assert(
++    tallerLegendCells !== resizedCells && tallerLegendCells[0].h === resizedCells[0].h - 19,
++    "a further legend wrap did not resize and redraw the map",
++  );
++  global.devicePixelRatio = 2;
++  geometryObserver.deliver();
++  const scaledCells = geometryMap().cells;
++  assert(scaledCells !== tallerLegendCells, "a pixel-ratio change did not redraw the map");
++  controls.set({ metric: "size" });
++  const remeasuredCells = geometryMap().cells;
++  assert(remeasuredCells !== scaledCells, "a metric change at the same size did not redraw");
++  rollupAnswer(ROLLUP);
++  assert(geometryMap().cells !== remeasuredCells, "fresh data at the same size did not redraw");
++  const refreshedCells = geometryMap().cells;
++  geometryObserver.deliver();
++  assert(geometryMap().cells === refreshedCells, "the refreshed map redrew on its observer echo");
++
++  // At the minimum height, another legend line moves the map without resizing it.
++  // A stationary pointer then names a different cell in the same drawing.
++  global.innerHeight = 540;
++  geometryObserver.deliver();
++  const clampedCells = geometryMap().cells;
++  const beforeMove = geometryViewport.getBoundingClientRect();
++  const displacement = 19;
++  let stationary = null;
++  for (let y = displacement + 0.25; y < beforeMove.height && !stationary; y += 1) {
++    for (let x = 2.25; x < beforeMove.width; x += 1) {
++      const before = deepestAt(clampedCells, x, y);
++      const after = deepestAt(clampedCells, x, y - displacement);
++      if (before >= 0 && after >= 0 && before !== after) {
++        stationary = { x, y, before, after };
++        break;
++      }
++    }
++  }
++  assert(stationary, "the clamped map has no cell boundary for the stationary pointer");
++  geometryViewport.emit("mousemove", {
++    clientX: beforeMove.left + stationary.x,
++    clientY: beforeMove.top + stationary.y,
++  });
++  assert(geometryMap().hovered === stationary.before, "the pointer did not reach its first cell");
++  flowingViewport.legendGrowth += displacement;
++  geometryObserver.deliver();
++  const afterMove = geometryViewport.getBoundingClientRect();
++  assert(
++    afterMove.height === beforeMove.height && afterMove.top === beforeMove.top + displacement,
++    "the scenario did not move a height-clamped viewport",
++  );
++  assert(
++    geometryMap().cells[geometryMap().hovered]?.path === clampedCells[stationary.after].path,
++    "legend growth left the stationary pointer on the cell at the old viewport origin",
++  );
++  geometryReceipt.clampedOriginMoveRetargetsPointer = true;
++  geometryView.dispose();
++  geometryObserver.deliver();
++  assert(geometryMap() === null, "the observer revived a disposed map");
++  delete global.ResizeObserver;
++  flowingViewport = null;
++
+   Object.assign(transcript, {
+     "pointer on the Python entry, Show ignored on": onEntry,
+     "left the entry": leftEntry,
+@@ -1091,6 +1233,7 @@ function ownPointOf(cells, index) {
+     "pointer on the Python entry, Show ignored off": filesOnly,
+     "the rollup refreshed under the pointer": refreshed,
+     "the view disposed with the pointer on the e.json cell": disposed,
++    "the first map uses wrapped legend geometry, then ignores observer echoes": geometryReceipt,
+   });
+   console.warn = originalWarn;
+   process.stdout.write(`${JSON.stringify(transcript, null, 2)}\n`);
+diff --git a/tests/golden/cli-ui-treemap-legend.tryscript.md b/tests/golden/cli-ui-treemap-legend.tryscript.md
+index a5f44d0fa..0a5e3b1f1 100644
+--- a/tests/golden/cli-ui-treemap-legend.tryscript.md
++++ b/tests/golden/cli-ui-treemap-legend.tryscript.md
+@@ -380,6 +380,12 @@ $ node tests/dom/treemap-legend-session.js
+     "anchoredOn": null,
+     "inspectable": false,
+     "viewportListeners": 0
++  },
++  "the first map uses wrapped legend geometry, then ignores observer echoes": {
++    "legendGrowth": 37,
++    "firstMapFits": true,
++    "observerEchoKeepsCellsAndHover": true,
++    "clampedOriginMoveRetargetsPointer": true
+   }
+ }
+ ? 0
+diff --git a/changelog.d/mb-zcs0.md b/changelog.d/mb-zcs0.md
+new file mode 100644
+index 000000000..6a3b9166c
+--- /dev/null
++++ b/changelog.d/mb-zcs0.md
+@@ -0,0 +1,2 @@
++- Size the first Treemap draw after laying out its legend. Preserve the map and hover
++  state when resize notifications leave the drawing area unchanged.
