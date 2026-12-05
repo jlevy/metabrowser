@@ -43,7 +43,8 @@ import { promisify } from "node:util";
 import { CHROME, Connection, sleep } from "../../../explorations/performance-loop/pr-cdp.mjs";
 import { Cleanup, cleanUpBeforeExit, startMetab, terminate, within } from "./processes.mjs";
 import { BENCHMARK_ASSETS, startStatic } from "./static-server.mjs";
-import { markdown, median, summarize } from "./summary.mjs";
+import { median } from "./summary.mjs";
+import { CASE, EXPERIMENT, PAIRS, SCHEDULE, admissionErrors, requireHosted, summarizeForeground } from "../../../.github/native-foreground/contract.mjs";
 
 /**
  * @typedef {import("./summary.mjs").Metric} Metric
@@ -800,7 +801,8 @@ async function webkitSample(driver, url, script, scratch, cleanup) {
   const scriptPath = path.join(scratch, "probe-injected.js");
   fs.writeFileSync(scriptPath, script);
   return driverRun(driver, ["measure", url, scriptPath], cleanup, async (record) => {
-    record.footprint = await footprint(record.web_process_pid);
+    try { record.footprint = await footprint(record.web_process_pid); }
+    catch (error) { record.footprint = null; record.footprint_error = String(error); }
   });
 }
 
@@ -1130,7 +1132,7 @@ async function machineFacts(metab) {
   ]);
   const macos = (await run("sw_vers", ["-productVersion"])).stdout.trim();
   const build = (await run("sw_vers", ["-buildVersion"])).stdout.trim();
-  const chrome = (await run(CHROME, ["--version"])).stdout.trim();
+  const chrome = "not used: WebKit-only foreground experiment";
   const webkit = (
     await run("defaults", [
       "read",
@@ -1253,24 +1255,18 @@ async function awaitTreemapIndex(origin) {
  * @param {Sample[]} samples
  */
 function writeSummary(out, meta, samples) {
-  const summary = summarize(samples, {
-    pairs: meta.pairs,
-    // The run docs/project/qa/qa-2026-11-11-webkit-measurement-gate.md quotes predates
-    // meta.cases, so its summary covers the cases it sampled.
-    cases: meta.cases ?? [],
-    diagnostic: (caseName) => CASES[caseName]?.diagnostic === true,
-  });
-  fs.writeFileSync(
-    path.join(out, "summary.json"),
-    `${JSON.stringify({ meta, summary }, null, 2)}\n`,
-  );
-  const table = markdown(summary, meta);
-  fs.writeFileSync(path.join(out, "summary.md"), `${table}\n`);
-  return table;
+  const summary = summarizeForeground(meta, samples);
+  fs.writeFileSync(path.join(out, "summary.json"), JSON.stringify({ meta, summary }, null, 2) + "\n");
+  const text = JSON.stringify(summary, null, 2);
+  if (summary.errors.length) process.exitCode = 1;
+  return text;
 }
 
 async function main() {
+  requireHosted();
   const options = parseArguments(process.argv.slice(2));
+  if (options.pairs !== PAIRS || options.warmup !== 1 || options.checks || options.summarize ||
+      JSON.stringify(options.cases) !== JSON.stringify([CASE])) throw Error("foreground experiment requires its exact fixed schedule");
   const finished = options.summarize;
   if (finished) {
     // Recompute the summary of a finished run from its records.
@@ -1365,6 +1361,8 @@ async function measure(options, caseNames, cleanup) {
     started: new Date().toISOString(),
     load_start: loadAverage(),
     pairs: options.pairs,
+    experiment: EXPERIMENT,
+    schedule: SCHEDULE,
     cases: caseNames,
     viewport: `${WIDTH} x ${HEIGHT}`,
     corpora: manifest,
@@ -1405,9 +1403,12 @@ async function measure(options, caseNames, cleanup) {
     for (let index = 0; index < total; index += 1) {
       const warmup = index < options.warmup;
       const pair = index - options.warmup;
-      /** @type {import("./summary.mjs").Engine[]} */
-      const order = index % 2 === 0 ? ["chrome", "webkit"] : ["webkit", "chrome"];
-      for (const engine of order) {
+      const order = SCHEDULE.filter(slot => slot.warmup === warmup && slot.pair === (warmup ? null : pair));
+      for (const slot of order) {
+        const engine = "webkit";
+        const condition = slot.condition;
+        process.env.MB_NATIVE_FOREGROUND_CONDITION = condition;
+        process.env.MB_NATIVE_FOREGROUND_SLOT = slot.id;
         const load = loadAverage();
         const locked = await screenLocked();
         const startedAt = Date.now();
@@ -1419,10 +1420,8 @@ async function measure(options, caseNames, cleanup) {
         /** @type {Metric[]} */
         let metrics = [];
         try {
-          record =
-            engine === "chrome"
-              ? await chromeSample(url, script, scratch, cleanup)
-              : await webkitSample(driver, url, script, scratch, cleanup);
+          record = await webkitSample(driver, url, script, scratch, cleanup);
+          if (record.capture_error || record.foreground_refusal) throw Error(record.capture_error ?? "foreground refused before navigation");
           metrics = definition.metrics(record);
         } catch (caught) {
           error = String((caught instanceof Error && caught.message) || caught);
@@ -1430,6 +1429,8 @@ async function measure(options, caseNames, cleanup) {
         const sample = {
           case: caseName,
           engine,
+          condition,
+          slot: slot.id,
           pair: warmup ? null : pair,
           warmup,
           load_average: load,
@@ -1439,11 +1440,12 @@ async function measure(options, caseNames, cleanup) {
           record,
           metrics,
         };
+        sample.refusals = admissionErrors(sample);
         samples.push(sample);
         fs.appendFileSync(samplesPath, `${JSON.stringify(sample)}\n`);
         console.error(
           `webkit-gate: ${caseName} ${warmup ? "warm-up" : `pair ${pair + 1}`} ${engine} ` +
-            `in ${sample.wall_ms} ms at load ${load[0]}${locked ? ", screen locked" : ""}` +
+            `${condition} in ${sample.wall_ms} ms at load ${load[0]}${locked ? ", screen locked" : ""}` +
             (error ? `: FAILED: ${error}` : ""),
         );
       }

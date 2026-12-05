@@ -141,6 +141,7 @@ final class Driver: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     var fileDrops: [[String]] = []
     var loaded = false
     var occlusionDetectionDisabled = false
+    var foregroundExperiment: ForegroundExperiment?
     /// The app's bridge for the page's own Print button, installed as the app installs it.
     var pagePrints: PagePrintRequests?
     /// Every request the bridge delivered, with the policy's answer.
@@ -236,8 +237,11 @@ final class Driver: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             window.setFrameTopLeftPoint(NSPoint(x: frame.minX, y: frame.maxY))
         }
         window.title = "WebKit measurement gate"
+        if mode == "measure" {
+            foregroundExperiment = ForegroundExperiment(window: window)
+        }
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        if let foregroundExperiment { foregroundExperiment.requestActivation() } else { NSApp.activate() }
         self.window = window
         self.webView = webView
         if mode == "drive" {
@@ -250,7 +254,11 @@ final class Driver: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         origin.host = url.host(percentEncoded: false)
         origin.port = url.port
         policy.origin = origin.url
-        webView.load(URLRequest(url: url))
+        if let foregroundExperiment {
+            foregroundExperiment.afterCommonSettle { [self] in webView.load(URLRequest(url: url)) }
+        } else {
+            webView.load(URLRequest(url: url))
+        }
     }
 
     // MARK: The app's navigation decisions
@@ -290,7 +298,7 @@ final class Driver: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
                 default: fail("unknown mode \(mode)")
                 }
             } catch {
-                fail(String(describing: error))
+                foregroundFailure(String(describing: error))
             }
         }
     }
@@ -300,6 +308,8 @@ final class Driver: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if mode == "drive" {
             navigated?.resume(throwing: Failure(description: "load failed: \(error.localizedDescription)"))
             navigated = nil
+        } else if foregroundExperiment != nil {
+            foregroundFailure("load failed: \(error.localizedDescription)")
         }
     }
 
@@ -309,11 +319,18 @@ final class Driver: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             waiting.resume(throwing: Failure(description: "load failed: \(error.localizedDescription)"))
             return
         }
-        fail("load failed: \(error.localizedDescription)")
+        foregroundFailure("load failed: \(error.localizedDescription)")
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        fail("the web content process terminated")
+        foregroundFailure("the web content process terminated")
+    }
+
+    func foregroundFailure(_ message: String) -> Never {
+        guard let foregroundExperiment else { fail(message) }
+        emit(["foreground_experiment": foregroundExperiment.finish(), "capture_error": message])
+        _ = FileHandle.standardInput.readDataToEndOfFile()
+        exit(0)
     }
 
     // MARK: Modes
@@ -327,6 +344,7 @@ final class Driver: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         else { throw Failure(description: "the probe returned no record") }
         var output = record
         output["engine"] = engineFacts()
+        if let foregroundExperiment { output["foreground_experiment"] = foregroundExperiment.finish() }
         output["web_process_pid"] = webView.value(forKey: "_webProcessIdentifier") as? Int ?? NSNull()
         emit(output)
         // run.mjs reads the web process's footprint now, then closes stdin.

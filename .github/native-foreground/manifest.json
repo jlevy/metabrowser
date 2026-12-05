@@ -1,0 +1,27 @@
+{
+  "schema": "native-foreground-launch/v1",
+  "experiment": "native-foreground-001",
+  "diagnostic_only": true,
+  "base": "20e70029e5efcc9772da54c9f4a6079fe7b09a86",
+  "base_tree": "d110e9d2168f1070d82da8eb507f6226dcce218c",
+  "branch": "codex/cli-0170-native-foreground",
+  "files": {
+    ".github/native-foreground/PROTOCOL.md": "d7574b8dd56e3c93cbd1b6cacecd870ff81f1a99589e5fd297fc44138aff2424",
+    ".github/native-foreground/contract.mjs": "69ef3f526235bbb825b7254c27d484e87afd97357f0bb9299cb21fd89771e808",
+    ".github/native-foreground/contract.test.mjs": "480de0b3d1f0a0711c182bd3c45dbe2eab1050d5f7fd855b3843950f79ed5014",
+    ".github/native-foreground/run-hosted.mjs": "1174ec5454dd85b452a46f9d35e971702b3d4dfb08f75591e417a41595006be1",
+    ".github/workflows/cli-0170-native-foreground.yml": "ffb8e783bc9155f930f4e985672c3943579caa3fa413a90234c68cd2b4f084b3",
+    "apps/macos/webkit-gate/driver/ForegroundExperiment.swift": "a368437f99731ae443db77cf98120916d417dce759b9f82e35daa00f98fa44b4",
+    "apps/macos/webkit-gate/driver/WebKitDriver.swift": "73b2c5f63f20c2236c2f12ca142636b4c1561c16b83564bf65cb55510896900e",
+    "apps/macos/webkit-gate/run.mjs": "f01a44bd5700ef14dd7a7b644328065d2595d745aa97728404f032ec2ad10b2f"
+  },
+  "unchanged_phase_files": {
+    "src/metabrowser/static/app.js": "cca705f0aae9e87dca555c40892827047be025f897a510e6d5b8e6fc91530849",
+    "src/metabrowser/static/plugin-sdk-views.js": "3b799cb2cfaa41013e4cb86fbcea26c74dce2e3308135b3d783826bfa0d55cde",
+    "apps/macos/webkit-gate/probe.js": "2f16c0ee09543b04adbf0612b99875f226edb5f7af3d7731298ec9f8f44b456c"
+  },
+  "stock_blob_sha1": {
+    "apps/macos/webkit-gate/run.mjs": "c49088264bec37a20726e875c835fc3fcfd26fa0",
+    "apps/macos/webkit-gate/driver/WebKitDriver.swift": "8fba7f0396a8fb137d9215493990562a95da6581"
+  }
+}

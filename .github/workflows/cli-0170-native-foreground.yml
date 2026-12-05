@@ -1,0 +1,166 @@
+name: Native hosted foreground A/B diagnosis
+on:
+  push:
+    branches: ["codex/cli-0170-native-foreground"]
+permissions:
+  contents: read
+concurrency:
+  group: cli-0170-native-foreground
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+env:
+  MB_NATIVE_FOREGROUND_EXPERIMENT: "native-foreground-001"
+  UV_EXCLUDE_NEWER: "14 days"
+  PYTEST_ADDOPTS: "-o tmp_path_retention_policy=failed -o tmp_path_retention_count=1"
+jobs:
+  diagnostic:
+    name: Six fixed native foreground pairs
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - name: Check out the frozen candidate and phase observer
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the approved toolchain and task storage
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.6.app
+          mkdir -p "$RUNNER_TEMP/native-webkit/tmp" "$RUNNER_TEMP/native-webkit/uv-cache" "$RUNNER_TEMP/native-webkit/cargo-target"
+          printf 'TMPDIR=%s\nUV_CACHE_DIR=%s\nCARGO_TARGET_DIR=%s\n' "$RUNNER_TEMP/native-webkit/tmp" "$RUNNER_TEMP/native-webkit/uv-cache" "$RUNNER_TEMP/native-webkit/cargo-target" >> "$GITHUB_ENV"
+          xcodebuild -version
+      - name: Install uv
+        run: bash devtools/install_uv.sh 0.11.26 8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6
+      - name: Set up uv
+        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39
+        with:
+          version: "0.11.26"
+          checksum: "8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6"
+          enable-cache: false
+          python-version: "3.13"
+      - name: Install Node
+        run: bash devtools/install_node.sh 24.18.0
+      - name: Set up Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: "24.18.0"
+      - name: Verify frozen diagnostic sources
+        run: node .github/native-foreground/run-hosted.mjs --verify-only
+      - name: Install the exact locked development runtime
+        run: |
+          uv python install
+          make install
+      - name: Prove host prerequisites then run fixed foreground pairs
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          evidence="$PWD/native-foreground-evidence"
+          mkdir -p "$evidence"
+          cat > "$TMPDIR/hold-review-display.swift" <<'REVIEW_DISPLAY_SWIFT'
+          import AppKit
+          import CoreGraphics
+          import Foundation
+          
+          let environment = ProcessInfo.processInfo.environment
+          guard environment["GITHUB_ACTIONS"] == "true",
+                environment["RUNNER_ENVIRONMENT"] == "github-hosted",
+                CommandLine.arguments.count == 2 else {
+              fatalError("The temporary display lease is only for this hosted rehearsal")
+          }
+          
+          let output = URL(fileURLWithPath: CommandLine.arguments[1])
+          let display = CGMainDisplayID()
+          guard let original = CGDisplayCopyDisplayMode(display),
+                let modes = CGDisplayCopyAllDisplayModes(display, nil) as? [CGDisplayMode],
+                let reviewMode = modes.first(where: {
+                    $0.width == 1600 && $0.height == 1200 &&
+                        $0.pixelWidth == 1600 && $0.pixelHeight == 1200 && $0.refreshRate == 60
+                }) else {
+              fatalError("The preflight's 1600×1200 logical mode at 60 Hz is unavailable")
+          }
+          let changed = CGDisplaySetDisplayMode(display, reviewMode, nil)
+          guard changed == .success else {
+              fatalError("The hosted display rejected the temporary mode with code \(changed.rawValue)")
+          }
+          
+          // The process holds the temporary mode while both engines run. Quartz restores the
+          // permanent display setting when the process exits, including on workflow cancellation.
+          for _ in 0..<40 {
+              if let active = CGDisplayCopyDisplayMode(display),
+                 active.width == 1600, active.height == 1200,
+                 let screen = NSScreen.screens.first,
+                 screen.visibleFrame.width >= 1200, screen.visibleFrame.height >= 842 {
+                  let data = try JSONSerialization.data(withJSONObject: [
+                      "display": display,
+                      "priorWidth": original.width, "priorHeight": original.height,
+                      "width": active.width, "height": active.height,
+                      "visibleWidth": screen.visibleFrame.width, "visibleHeight": screen.visibleFrame.height,
+                      "refreshHz": active.refreshRate, "scale": screen.backingScaleFactor,
+                  ], options: [.sortedKeys, .prettyPrinted])
+                  try data.write(to: output, options: .atomic)
+                  while true { Thread.sleep(forTimeInterval: 30) }
+              }
+              RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+          }
+          fatalError("The active display did not expose the full protocol window")
+          REVIEW_DISPLAY_SWIFT
+          swiftc "$TMPDIR/hold-review-display.swift" -o "$TMPDIR/hold-review-display"
+          "$TMPDIR/hold-review-display" "$evidence/display-admission.json" > "$evidence/display.log" 2>&1 &
+          display_pid=$!
+          cleanup_display() {
+            kill "$display_pid" 2>/dev/null || true
+            wait "$display_pid" 2>/dev/null || true
+          }
+          trap cleanup_display EXIT
+          for i in $(seq 1 40); do
+            if test -s "$evidence/display-admission.json"; then break; fi
+            if ! kill -0 "$display_pid" 2>/dev/null; then cat "$evidence/display.log"; exit 1; fi
+            sleep 0.25
+          done
+          test -s "$evidence/display-admission.json"
+          node --input-type=module - "$evidence/load-admission.jsonl" <<'WEBKIT_LOAD_ADMISSION'
+          import fs from "node:fs";
+          import os from "node:os";
+          import {setTimeout as delay} from "node:timers/promises";
+          let quiet = 0;
+          const maximum = os.cpus().length;
+          for (let sample = 0; sample < 97; ++sample) {
+            const load = os.loadavg();
+            fs.appendFileSync(process.argv[2], JSON.stringify({at: new Date().toISOString(), load, maximum}) + "\n");
+            quiet = load[0] <= maximum ? quiet + 1 : 0;
+            if (quiet >= 7) process.exit(0);
+            if (sample < 96) await delay(10_000);
+          }
+          throw Error("Hosted load never stayed within one runnable job per logical CPU for 60 seconds");
+          WEBKIT_LOAD_ADMISSION
+          kill -0 "$display_pid"
+          node .github/native-foreground/run-hosted.mjs
+      - name: Hash retained diagnostic evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p native-foreground-evidence
+          cd native-foreground-evidence
+          shopt -s nullglob
+          for artifact in *.json *.jsonl *.log full/{meta.json,samples.jsonl,summary.json}; do
+            if [[ -f "$artifact" ]]; then shasum -a 256 "$artifact"; fi
+          done > SHA256SUMS
+      - name: Retain diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cli-0170-native-foreground
+          path: |
+            native-foreground-evidence/SHA256SUMS
+            native-foreground-evidence/*.json
+            native-foreground-evidence/*.jsonl
+            native-foreground-evidence/*.log
+            native-foreground-evidence/full/meta.json
+            native-foreground-evidence/full/samples.jsonl
+            native-foreground-evidence/full/summary.json
+          if-no-files-found: warn
+          retention-days: 30
