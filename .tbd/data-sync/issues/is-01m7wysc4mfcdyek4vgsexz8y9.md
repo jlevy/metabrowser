@@ -5,7 +5,7 @@ title: Agent operations views for Claude Code and Codex
 kind: epic
 status: in_progress
 priority: 2
-version: 26
+version: 30
 spec_path: docs/project/specs/active/plan-2026-11-19-agent-operations-views.md
 refs:
   - kind: pr
@@ -74,10 +74,14 @@ child_order_hints:
   - is-01m7zktgz6zp5s6ny6dkmxm5m7
   - is-01m8ypjncgketdn82m9j274pft
   - is-01m8ypthmn6m5dscxfsk8t4wm5
+  - is-01m93mwe02c9ffn5747z7k23kt
+  - is-01m93mwekap31c4bvkc69e2j4a
+  - is-01m93mwf2xgj6qd2affcv013t7
+  - is-01m93mwfjfnxcc3jgpxrvje677
 hold: null
 hold_until: null
 created_at: 2026-11-20T17:06:40.914Z
-updated_at: 2026-12-05T02:44:43.891Z
+updated_at: 2026-12-05T17:43:59.822Z
 started_at: 2026-12-04T00:03:35.201Z
 duplicate_of: null
 extensions:
