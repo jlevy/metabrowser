@@ -5,7 +5,7 @@ title: Prepare the first signed Metabrowser macOS 0.1.0 release
 kind: task
 status: in_progress
 priority: 1
-version: 25
+version: 26
 spec_path: docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md
 refs:
   - kind: pr
@@ -54,7 +54,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-16T06:47:09.682Z
-updated_at: 2026-12-03T23:05:05.557Z
+updated_at: 2026-12-05T01:25:27.943Z
 started_at: 2026-11-29T04:04:10.809Z
 ---
 
@@ -151,3 +151,5 @@ CI signing and the cask remain later work.
 This reconciliation updates bead notes and refs only.
 Public source, the user app, PRs, signing credentials, and release state are unchanged
 by this work.
+
+Current readiness supersedes the earlier CLI version note above. CLI 0.16.0 is published. Draft native PR #1058 pins the intended CLI 0.17.0 floor with isReleased=false. At exact head 92526da4c8be5b0b9dd0a3341106f9c4f27d026e, primary CI 47222282732 and native CI 47222282663 both passed, including checkout-runtime live tests, app and DMG builds, ad hoc release rehearsal, and both downloader checks. The native hosted WebKit pilot stopped before collecting measurements because its visible display could not fit the fixed window. Final qualification against the published 0.17.0 wheel remains dependent on the CLI performance hold. Signing host and owner prerequisites can be checked independently.
