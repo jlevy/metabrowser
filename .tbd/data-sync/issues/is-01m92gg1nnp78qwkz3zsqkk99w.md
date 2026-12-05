@@ -5,7 +5,7 @@ title: Explain the final CLI cold first-row hard-budget miss
 kind: bug
 status: in_progress
 priority: 1
-version: 12
+version: 14
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47485900963/artifacts/15920730858
@@ -32,6 +32,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47498741325
     at: 2026-12-05T08:26:06.224Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47498741325/artifacts/15923573413
+    at: 2026-12-05T08:32:30.472Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -39,7 +42,7 @@ parent_id: is-01m92d6aqrfjc6gqzqc9kqq0vb
 hold: null
 hold_until: null
 created_at: 2026-12-05T07:08:03.627Z
-updated_at: 2026-12-05T08:26:06.936Z
+updated_at: 2026-12-05T08:32:31.211Z
 started_at: 2026-12-05T07:08:04.651Z
 ---
 Study 47485900963 supports practical equivalence on the prespecified first-byte and interaction endpoints but retains one exact candidate first-row miss (598 ms versus 350 ms). Preserve all 448 scheduled slots and the hard gate. Follow authenticated browser and server timing to distinguish the admitted pre-request and resource delivery delays from application work before proposing any corrective candidate and prospective validation.
@@ -55,3 +58,5 @@ Independently reviewed v2 process and clock calibration observer. Hosted run 474
 Mock recovery 47496874242 reached real Chrome and authenticated 148 archive members. First row 214 ms. Sentinel install 7.5 ms; first mouseMoved command waited 4,569 ms for CDP acknowledgment, then press 4.2 ms and release 9.2 ms. This localizes the v2 diagnostic input refusal, 72.3% coverage against frozen 80%. Browser closed cleanly in 62 ms. NetLog parsed 20,181 events and failed the global event-shape assertion without retaining raw content. No 36-slot release study allowed. Reviewing smallest defensible next probe for Chrome's input and NetLog structure separately.
 
 Read pinned Chromium sources: NetLog source and dependency IDs may serialize signed int32 values. Staged and independently reviewed strict signed source/edge shape, per-ID type consistency and only observed transits. Same-host four-cell descriptive panel 47498741325 tests pre-navigation CDP+host observation and NetLog flags; all cells preserve original trusted input/80% requirement. Existing branch matched exact approved tree 0c391127bff9240542948bb1b77f08cd489f5f9c. No causal claims from one fixed-order arm per cell and no release or 36-arm launch.
+
+All 243 archive members authenticated and independently inspected. Real negative IDs validated: both 160 source and 10 dependency, NetLog-only 159 source and 9 dependency, zero invalid shapes. All three requests have validated URL projections in both traced captures. Both-first capture refused stock input count with initial mouse event 282.9ms at event clock and 5054.2ms first page listener; CDP wire waited 4772.0ms. Neither, observer-only and NetLog-only passed at first rows 178/179/165ms and 98.1/98.1/98.0% trusted coverage. Both-first factor and slot are inseparable in this one host study. Next narrow hosted check compares fixed reverse neither→both. Original release gate and preregistration unchanged.
