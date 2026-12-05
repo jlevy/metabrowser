@@ -5,7 +5,7 @@ title: Quick file finder and search providers
 kind: feature
 status: in_progress
 priority: 2
-version: 19
+version: 20
 spec_path: docs/project/specs/active/plan-2026-07-17-scalable-file-search.md
 refs:
   - kind: pr
@@ -23,10 +23,11 @@ child_order_hints:
   - is-01kyxybvqnw3fmmzhs3hnqhtxr
   - is-01kzmnyznydb254wv11evz3r79
   - is-01m8n3w4gcjxh4k96ysc3pjqwp
+  - is-01m93zm5yhkypzmqjkhfx4cz86
 hold: null
 hold_until: null
 created_at: 2026-07-16T16:49:05.366Z
-updated_at: 2026-11-30T02:35:26.081Z
+updated_at: 2026-12-05T20:51:42.160Z
 started_at: 2026-11-30T02:35:19.760Z
 extensions: {}
 ---
