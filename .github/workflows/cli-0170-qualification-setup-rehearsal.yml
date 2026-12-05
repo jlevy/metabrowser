@@ -1,0 +1,66 @@
+name: CLI 0.17.0 wheel and corpus setup rehearsal
+on:
+  push:
+    branches:
+      - codex/cli-0170-qualification-setup-rehearsal
+permissions:
+  contents: read
+env:
+  UV_EXCLUDE_NEWER: 14 days
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39
+        with:
+          version: 0.11.26
+          checksum: 6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0
+          python-version: 3.13.14
+          enable-cache: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: 24.18.0
+      - name: Build and reproduce the wheels
+        run: bash .github/cli-0170-qualification-preflight/build.sh
+      - name: Verify wheel evidence membership and checksums
+        id: wheels
+        run: |-
+          set -euo pipefail
+          cd "$RUNNER_TEMP/mb-qualification-preflight/wheel-evidence"
+          test -z "$(find . -mindepth 1 -name '.*' -print -quit)"
+          sha256sum --check SHA256SUMS
+      - name: Install both wheels and verify the historical corpus
+        id: corpus
+        run: bash .github/cli-0170-qualification-preflight/backend.sh
+      - name: Hash the retained setup evidence
+        if: always()
+        env:
+          SETUP_OUTCOME: ${{ steps.corpus.outcome }}
+          WHEEL_OUTCOME: ${{ steps.wheels.outcome }}
+        run: |-
+          set -euo pipefail
+          scratch="$RUNNER_TEMP/mb-qualification-preflight"
+          out="$RUNNER_TEMP/mb-setup-rehearsal-artifact"
+          mkdir "$out"
+          for directory in wheel-evidence evidence; do
+            if [[ -d "$scratch/$directory" ]]; then cp -R "$scratch/$directory" "$out/"; fi
+          done
+          cd "$out"
+          jq -n --arg run "$GITHUB_RUN_ID" --arg head "$GITHUB_SHA" --arg candidate "0ef04552d898aa5c862bf369f47f1067fef38ac2" --arg setup "$SETUP_OUTCOME" --arg wheels "$WHEEL_OUTCOME" '{purpose:"setup-only", measurements:0, release_authorized:false, run:$run, head:$head, candidate:$candidate, setup:$setup, wheel_verification:$wheels}' > rehearsal.json
+          test -z "$(find . -mindepth 1 -name '.*' -print -quit)"
+          find . -type f ! -path './SHA256SUMS' -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+          sha256sum --check SHA256SUMS
+        id: retain
+      - name: Retain the hashed rehearsal evidence
+        if: always() && steps.retain.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cli-0170-qualification-setup-rehearsal
+          path: ${{ runner.temp }}/mb-setup-rehearsal-artifact
+          if-no-files-found: error
+          retention-days: 30
