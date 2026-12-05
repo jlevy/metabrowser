@@ -5,7 +5,7 @@ title: Attribute the final CLI first-byte and interaction sampling hold
 kind: bug
 status: in_progress
 priority: 1
-version: 25
+version: 27
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47417570076/artifacts/15886431807
@@ -58,6 +58,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47458590235/artifacts/15906191628
     at: 2026-12-05T01:04:48.323Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47460597083/artifacts/15905584237
+    at: 2026-12-05T01:22:12.247Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -67,7 +70,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-04T20:44:13.326Z
-updated_at: 2026-12-05T01:04:48.324Z
+updated_at: 2026-12-05T01:22:12.248Z
 started_at: 2026-12-04T20:44:14.151Z
 ---
 Exp-152 has a registered release hold on TTFB pairs 2/3/6 and interaction p95 pairs 4/5. Hard gates and exact documented backend equivalence pass. Navigation timing places most first-byte increase inside server wall time while the rendering stack changed no server path. Prepare preregistered focused diagnosis to split shell metadata executor wait, inventory, assembly and interaction processing/frame timing without modifying release product or admission thresholds.
@@ -87,3 +90,7 @@ The reviewed cadence driver, run 47454775653 at 33a3fc2bc9256ffb4dfe8db5715ae2a2
 Browser attribution evidence PR 1098 merged at 14a5a9372f5a9bd107e2cb2f7b400827e749cdd1 after exact-head CI 47454484873 and two finding-free Astra reviews. Main 47455340532 passed. Corrected cadence run 47455875992 at 28f355ae3fde4d6477132f5de9dab7ef0c945011 retained four arms, and stopped when Chrome temporary profile cleanup reported ENOTEMPTY after raw evidence was written for arm 5. Artifact 15903934401, ZIP SHA-256 a02b01c317786dea2cefafeb6f06c890a94e7aea5c5e550735eb6f404dd8e05e, all 294 listed member hashes verified. Arm 5 replay is descriptive, arms 6–8 have no data. Independent replay confirmed all five analyses and no reproduction of a phase-spread intervention. Candidate stock R .931 and swept R .965 (16/17 in one quartile), with phase-fit refusal on both swept control traces. No replacement captures and existing release hold remains.
 
 Synthetic-only post-move calibration 47458590235, head 412f2c36dfee6036812f7db53648588545512bef. Artifact 15906191628 ZIP SHA-256 ad87b75ee299bbc510e5d9a513b5a29f8f9ba146c0b13e2598691762a80154ed. Verified 60 listed members, plus root and pinned nested source SHA manifests, and both completed 17-click captures. Move-to-press offsets were realized, and approximate time from move acknowledgement to native click grew from 1.417 to 15.903 ms across the varied offsets (fixed condition 0.904 ms). Mean native click spacing 249.949 vs 249.895 ms. No runner or browser cleanup failure. The test refused phase inference as designed because late frame-fit residual p90 was 3.628/3.417 ms against the preregistered 3 ms limit. This calibrates command timing only, has no Metabrowser captures, and cannot change exp-152 or justify a candidate fix. No replacement captures.
+
+Cadence evidence PR 1099 merged at 49b0b47c0d0f731591f7716def6d434553210395 after three finding-free Astra reviews. Exact PR CI 47457765978 and full main CI 47458942283 passed. No production runtime changes since the measured candidate.
+
+Final synthetic frame-source observability run 47460597083, pinned driver d4c7ae9c34fe9b9ba27b313bb7cc2bded2989572, retained both 17-click populations with clean browser teardown. Artifact 15905584237 ZIP SHA-256 a802b84b5694dc76431d001afadc91cc7c7b2c74d053a1e8be998c682803e6b2, all 82 listed member checksums passed. Both presentation fits still refused. Passive cc tracing retained 241 renderer Scheduler::BeginFrame records per condition with explicit frame times and intervals, but every scheduler record serialized source_id as 0 while renderer AnimationFrame reports 4294967296. An exact source join is unavailable in this representation. Replay independently reproduces both refusals. The legacy trace cannot establish click frame phase or justify a candidate change. No further replacement captures. To resume causal testing, a separately validated full-width compositor source clock would be needed. Exp-152 remains blocked.
