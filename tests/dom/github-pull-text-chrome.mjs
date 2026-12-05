@@ -91,6 +91,7 @@ function serve() {
 // In the page: set each text in a card and the document in its frame, then read, for every
 // heading, the space between its box and the box before it and after it.
 const MEASURE = `async (texts, document_html) => {
+  document.documentElement.style.setProperty("--doc-max-chars", "70");
   const inert = window.MetabrowserInertHtml;
   const base = "https://github.com/octo/demo/pull/7";
   const el = (tag, className, children = []) => {
@@ -108,7 +109,7 @@ const MEASURE = `async (texts, document_html) => {
     return el("section", "page-card github-pull-card", [el("div", "github-pull-card-head", ["author opened"]), text]);
   });
   // A commit's message, as git-panel.js's placeCommitBody sets it: a card of its own, with no head.
-  const commit = el("div", "git-commit-body page-card chrome-prose", [
+  const commit = el("div", "git-commit-body page-card chrome-prose page-reading-region", [
     el("div", "metabrowser-kpress-host", [el("article", "kpress kpress-inert", [prose(texts[0].html)])]),
   ]);
   const article = el("article", "kpress kpress-doc kpress-inert", [el("div", "kpress-doc-layout", [prose(document_html)])]);
@@ -116,7 +117,7 @@ const MEASURE = `async (texts, document_html) => {
   article.querySelector(".kpress-prose").classList.add("kpress-long-text");
   const pane = document.getElementById("preview-pane");
   pane.replaceChildren(
-    el("div", "github-pull", [el("div", "github-pull-body", cards)]),
+    el("div", "github-pull", [el("div", "github-pull-body github-pull-conversation", cards)]),
     commit,
     el("div", "metabrowser-kpress-host", [article]),
   );
@@ -161,6 +162,7 @@ const MEASURE = `async (texts, document_html) => {
       return {
         name,
         width,
+        proseWidth: round(proseBox.width),
         padLeft,
         padRight,
         // The distance from the box's own content edge to its prose: nothing between them.
@@ -182,11 +184,17 @@ const MEASURE = `async (texts, document_html) => {
   };
   const wide = await sides(900);
   const narrow = await sides(320);
+  const ruler = el("div", "");
+  ruler.style.width = "var(--doc-measure)";
+  document.body.append(ruler);
+  const measure = round(ruler.getBoundingClientRect().width);
+  ruler.remove();
   return {
     text: cards.flatMap((card) => read(card)),
     document: read(article),
     token: length(rootStyle.getPropertyValue("--boxed-prose-padding-inline")),
     paneInset: length(rootStyle.getPropertyValue("--pane-header-padding-x")),
+    measure,
     wide,
     narrow,
   };
@@ -253,6 +261,13 @@ try {
     );
   }
   // The sides: one token, more than the pane inset, laid out on each side of each box.
+  for (const box of measured.wide.boxes) {
+    check(
+      `${box.name} reaches the document measure inside its padding`,
+      Math.abs(box.proseWidth - measured.measure) < 0.5,
+      `${box.proseWidth} px against ${measured.measure} px`,
+    );
+  }
   check(
     "the boxed-prose token is a length, more than the pane inset an h2 sat near the border at",
     Number.isFinite(measured.token) && measured.token > measured.paneInset,

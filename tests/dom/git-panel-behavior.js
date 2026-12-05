@@ -1211,7 +1211,7 @@ async function run() {
   assertContains(
     "detail: summary has one component root",
     previewHtml,
-    '<section class="git-commit-summary page-reading-column"',
+    '<section class="git-commit-summary"',
   );
   // The page's Diff summary takes the change stats' place (mb-pb35): the summary holds the
   // place, the diff below draws it there, and no counts of the panel's own are drawn. Until
@@ -1250,9 +1250,7 @@ async function run() {
     previewHtml,
     '<h1 class="git-commit-subject page-heading"',
   );
-  const summaryStart = previewHtml.indexOf(
-    '<section class="git-commit-summary page-reading-column"',
-  );
+  const summaryStart = previewHtml.indexOf('<section class="git-commit-summary"');
   const summaryEnd = previewHtml.indexOf("</section>", summaryStart);
   assertTrue(
     "detail: component owns subject, metadata, refs, and description",

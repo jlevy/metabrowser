@@ -482,6 +482,35 @@ async function main() {
     measured.records.trees = await chrome.evaluate(
       `__t().qa(".table-record-json .structured-tree").map((tree) => tree.textContent.replace(/\\s+/g, " ").trim())`,
     );
+    const recordGeometry = `(() => {
+      const record = __t().q('.table-record');
+      const label = record.querySelector('dt').getBoundingClientRect();
+      const value = record.querySelector('dd').getBoundingClientRect();
+      return { width: record.clientWidth, sameLine: Math.abs(label.top - value.top) < 1,
+        stacked: Math.abs(label.left - value.left) < 1 && value.top >= label.bottom,
+        fits: record.scrollWidth <= record.clientWidth + 1 };
+    })()`;
+    await chrome.send("Emulation.setDeviceMetricsOverride", {
+      width: 1920,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await chrome.waitFor("innerWidth === 1920");
+    const wide = await chrome.evaluate(recordGeometry);
+    await chrome.send("Emulation.setDeviceMetricsOverride", {
+      width: 600,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await chrome.waitFor("innerWidth === 600");
+    const narrow = await chrome.evaluate(recordGeometry);
+    assert.ok(
+      wide.sameLine && wide.width > narrow.width && narrow.stacked && wide.fits && narrow.fits,
+      `record uses wide and stacked layouts: ${JSON.stringify({ wide, narrow })}`,
+    );
+    await chrome.send("Emulation.clearDeviceMetricsOverride");
     await shot("6-record");
     await chrome.send("Page.navigate", { url: `${base}/view/mapping.json` });
     await chrome.waitFor(
