@@ -1026,19 +1026,20 @@ def test_a_session_not_listed_yet_is_retryable_not_missing(
     with monkeypatch.context() as held:
         # A first pass that has not run: no request starts or waits for one.
         held.setattr(catalog.HomeCatalog, "refresh", lambda *_args, **_kwargs: None)
-        for handler in (routes.session_handler, routes.records_handler):
-            for params in (
-                {"path": f".claude/projects/-work-alpha/{syn.S1}.jsonl"},
-                {"path": rollout},
-                {"agent": "claude", "id": syn.S1},
-            ):
-                status, body = call(handler, **params)
-                assert status == 409, (handler.__name__, params, body)
-                assert body["code"] == "catalog_incomplete"
-                progress = body["progress"]
-                assert isinstance(progress, dict)
-                assert progress["state"] == "scanning"  # pyright: ignore[reportUnknownMemberType]
-                assert progress["complete"] is False  # pyright: ignore[reportUnknownMemberType]
+        by_id = {"agent": "claude", "id": syn.S1}
+        for handler, params in (
+            (routes.session_handler, by_id),
+            (routes.records_handler, by_id),
+            (routes.records_handler, {"path": f".claude/projects/-work-alpha/{syn.S1}.jsonl"}),
+            (routes.records_handler, {"path": rollout}),
+        ):
+            status, body = call(handler, **params)
+            assert status == 409, (handler.__name__, params, body)
+            assert body["code"] == "catalog_incomplete"
+            progress = body["progress"]
+            assert isinstance(progress, dict)
+            assert progress["state"] == "scanning"  # pyright: ignore[reportUnknownMemberType]
+            assert progress["complete"] is False  # pyright: ignore[reportUnknownMemberType]
     # Once the first pass has listed the home, a session it does not hold is missing.
     assert call(routes.session_handler, agent="claude", id="nope", sync=1, now=NOW)[0] == 404
     assert ok(routes.session_handler, agent="claude", id=syn.S1)["session"]

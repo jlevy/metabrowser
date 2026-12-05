@@ -98,7 +98,7 @@ def test_application_initializes_one_injected_quick_file_finder() -> None:
 
     loaded_start = js.rindex('addEventListener("DOMContentLoaded", async () =>')
     loaded_block = js[loaded_start:]
-    assert loaded_block.index("await loadTree();") < loaded_block.index("initDeferredShellTools()")
+    assert loaded_block.index("await treeReady;") < loaded_block.index("initDeferredShellTools()")
     assert loaded_block.index("initDeferredShellTools()") < loaded_block.index(
         "startInventoryEventStream();"
     )

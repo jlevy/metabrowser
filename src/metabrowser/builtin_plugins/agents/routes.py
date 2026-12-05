@@ -37,7 +37,6 @@ from uuid import UUID
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from metabrowser import server_timing
 from metabrowser.plugin_api import (
     UnsupportedSourceCapabilityError,
     relativize_path,
@@ -448,12 +447,7 @@ def _cache(scope: _Scope) -> dict[str, object]:
 def _guarded(handler: Callable[[Request], dict[str, object]]) -> Callable[[Request], JSONResponse]:
     def wrapped(request: Request) -> JSONResponse:
         try:
-            with server_timing.phase(
-                f"agents-{handler.__name__.removesuffix('_handler').replace('_', '-')}"
-            ):
-                result = handler(request)
-            with server_timing.phase("encode"):
-                return JSONResponse(result)
+            return JSONResponse(handler(request))
         except _Refusal as refusal:
             return refusal.response()
 

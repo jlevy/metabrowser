@@ -1473,6 +1473,8 @@ def cmd_capture(args: argparse.Namespace) -> int:
         command.append("--headed")
     if scenario:
         command.extend(["--scenario", scenario])
+    if startup_span := getattr(args, "startup_span", ""):
+        command.extend(["--startup-span", startup_span])
     if scenario == "git-history-depth":
         command.extend(["--history-rows", str(args.history_rows)])
     result = subprocess.run(command, cwd=REPO, check=False)
@@ -2329,6 +2331,7 @@ def main(argv: list[str] | None = None) -> int:
     capture.add_argument("--timeout-ms", type=int, default=180_000)
     capture.add_argument("--width", type=int, default=1600)
     capture.add_argument("--height", type=int, default=900)
+    capture.add_argument("--startup-span", default="", help="wait for a named startup: span")
     capture.add_argument(
         "--scenario",
         choices=["git-revisions", "file-views", "git-history-depth", "git-history-rebase"],

@@ -25,6 +25,7 @@ const parsed = capture.parseArgs([
   "--probe", "probe.js",
   "--output", "profile.json",
   "--headed",
+  "--startup-span", "startup:agentsOverview",
   "--width", "1600",
   "--height", "900"
 ]);
@@ -42,6 +43,7 @@ process.stdout.write(JSON.stringify(parsed));
     assert result.returncode == 0, result.stderr
     parsed = json.loads(result.stdout)
     assert parsed["headed"] is True
+    assert parsed["startupSpan"] == "startup:agentsOverview"
     assert parsed["width"] == 1600
     assert parsed["height"] == 900
     assert parsed["url"] == "http://127.0.0.1:8411/view/"
