@@ -3,9 +3,9 @@ type: is
 id: is-01m92dmycqq5yvdare6nrhxdxv
 title: Audit retired Metabrowser worktrees and move temporary build space off the system disk
 kind: chore
-status: in_progress
+status: closed
 priority: 2
-version: 14
+version: 16
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -13,10 +13,10 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-05T06:18:18.389Z
-updated_at: 2026-12-05T10:03:20.987Z
+updated_at: 2026-12-05T10:11:30.056Z
 started_at: 2026-12-05T06:18:19.466Z
-closed_at: null
-close_reason: null
+closed_at: 2026-12-05T10:11:30.055Z
+close_reason: Verified additional external moves, saved restore receipts, and confirmed the active backup is still advancing.
 resolution: null
 duplicate_of: null
 ---
@@ -35,3 +35,6 @@ Reopened: Continue bounded backup-headroom cleanup at user request.
 Third pass inspected live Metabrowser caches and pending updates, multiple developer roots and recent physical allocation. Moved four verified trading, Playwright and Vidtk dependency payloads, the old Metabrowser evidence venv, and one generated upload request. This added 1,070,571,520 allocated bytes to the external holding area and brought all passes to 2,415,759,360 bytes. All content receipts and restore locations retained. The internal Data volume reported 7.1 GiB free; the backup was running in Copying with 4.76 GB transferred and roughly 500 GiB free on its destination. Two local snapshots predate most reviewed candidates and may retain their original allocation. No further material target passed the audit. Active caches, unique work, snapshots, and backup settings were preserved.
 
 Reopened: Continue safe external relocation and check headroom while Time Machine copies
+
+
+Relocated 3,200,405,504 additional allocated bytes through verified inactive dependency, build-cache, and spare-installer moves, bringing the cumulative measured source allocation moved to 5,636,050,944 bytes. Exact restore inventories and independent recovery copies are on the external holding volume. Internal Data had about 4.5 GiB free after the moves. Time Machine continued copying to its backup volume, with copy-progress logs showing its item count advancing. The active local snapshots remained in place and can retain moved blocks. The bounded post-snapshot scan found no additional large eligible temporary payload. The active app cache, source worktrees, and release evidence were preserved.
