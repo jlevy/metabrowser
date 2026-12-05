@@ -5,7 +5,7 @@ title: Rerun the WebKit gate under normal conditions
 kind: task
 status: in_progress
 priority: 1
-version: 20
+version: 22
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -41,6 +41,18 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47489879026
     at: 2026-12-05T06:39:41.322Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47488914324/artifacts/15919744205
+    at: 2026-12-05T06:57:44.288Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47489879026/artifacts/15920517883
+    at: 2026-12-05T06:57:44.289Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47490825715
+    at: 2026-12-05T06:57:44.289Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47491463935
+    at: 2026-12-05T06:57:44.289Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -50,7 +62,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-12T02:03:22.264Z
-updated_at: 2026-12-05T06:39:41.939Z
+updated_at: 2026-12-05T06:57:44.855Z
 started_at: 2026-12-03T22:34:59.613Z
 ---
 The gate ran with Low Power Mode on (WebKit drew at 30 fps), the screen locked, and load average 9-15 from other agents. An unlocked trial matched the source-view ratio. mb-551q landed in jlevy/metabrowser#367; after it the source view's first Load more on the gate's 16 MiB file still measured 2.25-2.46x Chrome (mb-dl7d). A clean run (make macos-webkit-gate, about 15 min, needs Chrome) with the screen unlocked and Low Power Mode off should confirm every verdict; the owner then decides whether the remaining failures call for the brief's Electron fallback (mb-gvtw).
@@ -82,3 +94,5 @@ The first exact current gate 47485901178 retained the installed CLI and approved
 Source diagnostic 47487003243 retained all 21 browser receipts and refused all on the earlier fixed 2,282,096-byte JSON body assumption. Every captured arm reported an identical 2,282,095-byte body and matching fixture and canonical JSON digests. Corrected-count replay is exploratory and does not alter the first verdict. It locates a delayed callback in the app path and delayed script delivery with small execution spans. Retry 47488914324 verifies one untimed actual loopback identity-encoded response before the warm-ups, binds every resource and parsed payload to that receipt, and preserves the exact timed page and six blocks. Independent review and actual candidate HTTP preflight passed. Full native qualification remains separate.
 
 Exact native gate 47486675451 verified all 53 evidence files and 156 complete observations. Stock verdict failed 76 of 116 gated rows across nine cases, including 48 Bytes rows. Independent replay reproduced every verdict with identical signed Chrome identity at both ends. Native print produced document text in an eight-page PDF and both exact file/folder paths reached the app callback with no navigation. Load was above three virtual cores for all full-arm starts, with an engine/order imbalance observed after the existing pre-pilot quiet period. Scope qualification remains open. Reviewed Bytes grouping-only diagnostic 47489879026 has started, and Source callback receipt recovery 47488914324 remains separate. No performance threshold changed.
+
+Completed Source retry retained all 21 observations and six comparable blocks; independent replay reproduced entire summary. App response-end-to-headers resumed 601–1,023 ms later than minimal text mount across the six pairs. Minimal mount plus app each exhibited delayed post-rAF MessageChannel and timer callbacks without delayed microtasks. This does not isolate the script queue or actual paint. The same-request asset-order-only diagnostic 47491463935 is running. Completed Bytes comparison retained all 14 observations and lowered final force layout in all six pairs (614→402 ms medians, paired median ratio .640) with equal content/geometry and lower median scroll work. One opening force measurement worsened. Test the three Bytes fixtures in both engines before choosing a new production default. Independent native quiet-boundary run 47490825715 keeps stock wheels/Chrome/cases/thresholds and waits once after corpus/index preparation. Existing native gate verdict remains failed.
