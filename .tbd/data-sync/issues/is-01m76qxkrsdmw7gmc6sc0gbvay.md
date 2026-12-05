@@ -5,12 +5,15 @@ title: Rerun the WebKit gate under normal conditions
 kind: task
 status: in_progress
 priority: 1
-version: 10
+version: 12
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47217345105
     at: 2026-12-03T22:27:32.029Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47478442025/artifacts/15915443681
+    at: 2026-12-05T04:56:00.600Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -20,7 +23,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-12T02:03:22.264Z
-updated_at: 2026-12-05T03:44:36.783Z
+updated_at: 2026-12-05T04:56:00.601Z
 started_at: 2026-12-03T22:34:59.613Z
 ---
 The gate ran with Low Power Mode on (WebKit drew at 30 fps), the screen locked, and load average 9-15 from other agents. An unlocked trial matched the source-view ratio. mb-551q landed in jlevy/metabrowser#367; after it the source view's first Load more on the gate's 16 MiB file still measured 2.25-2.46x Chrome (mb-dl7d). A clean run (make macos-webkit-gate, about 15 min, needs Chrome) with the screen unlocked and Low Power Mode off should confirm every verdict; the owner then decides whether the remaining failures call for the brief's Electron fallback (mb-gvtw).
@@ -40,3 +43,5 @@ Alternative/readiness check: gh api repos/jlevy/metabrowser/actions/runners retu
 To resume: provide a mounted writable approved external scratch volume and task-specific TMPDIR, UV_CACHE_DIR, and CARGO_TARGET_DIR, with a per-worktree SwiftPM scratch path as needed by the existing harness. Keep final unique measurements outside disposable scratch. Use an unlocked logged-in native GUI session with an actual display large enough for the fixed window, matching 1200 by 820 viewport and DPR in both engines, Low Power Mode off, AC power, and no competing heavy jobs. Verify actual visible pages and frame cadence before the full run. Run the pinned harness with all cases, one warm-up pair and five measured alternating pairs, retaining metadata, samples, summaries and host/foreground evidence. Inspect every summary verdict; the harness process alone does not fail for performance failures. Thresholds remain every judged pair below 1.3x, with the existing under-5-ms rule. For release qualification, repeat against the eventual published 0.17.0 runtime with its wheel identity recorded. Signed-release and owner acceptance checks remain separate. The documentation-only correction in PR #1058 at d85759896afdc51a8277e3ad791f50d786a3b9f5 does not change the tested native/harness code.
 
 2026-12-04 hosted WebKit candidate rehearsal completed at https://github.com/jlevy/metabrowser/actions/runs/47470979859 with the unchanged five alternating measured pairs and one warm-up per case on exact a9685d185fa591f4a9011fcf1ff633c82c01df51. Authenticated 21 members in artifact https://github.com/jlevy/metabrowser/actions/runs/47470979859/artifacts/15913241859, ZIP SHA256 27c235bbd9a898c1a787f024d307dd486319a539f2709bec39175d6a6e6829b2. All 156 samples complete, foreground, unlocked, 1200×820 and DPR 1. The gate failed 69 metrics across nine required cases. Binary-32 MiB post-response first layout is 1.72–2.28× Chrome over five pairs, medians 920 vs 467 ms. Minified Source is 2.26–3.88×, medians 1,257 vs 383 ms. Host 1-minute load rose substantially on three virtual cores during measurement. This locates native-vs-Chrome gaps on that host and does not causally compare product release versions. Native performance remains pending under unchanged thresholds. Astra analysis of renderer and instrumentation mechanisms underway.
+
+2026-12-04 minified Source phase isolation: run 47478442025 completed one warm-up and five original pairs with all samples retained on exact instrumentation head 20e70029e5efcc9772da54c9f4a6079fe7b09a86. Artifact 15915443681 SHA-256 2b87bf066dee7193aa27cd5aaaa0b3ee8e7814d9a87cc669f4ed630b2500927f, all 21 listed member hashes verified. WebKit median response-end-to-fetch-continuation was 885 ms (806–1027) versus Chrome -93.7 ms (headers can arrive before the response ends). The delay preceded text-kind preparation and renderer entry. Escaping plus HTML assignment was 79 ms WebKit versus 84.9 ms Chrome, and synchronous forced layout was 164 ms WebKit versus 317.5 ms Chrome. Host load was high and application activity was not measured in each attempt. Test foreground activation as a separate mechanism. Preserve the failed thresholds and leave the native gate open.
