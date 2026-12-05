@@ -764,7 +764,6 @@ th[aria-sort="descending"] .agents-sort::after {
   inline-size: min(44ch, 100%);
   align-items: center;
   min-inline-size: 0;
-  font-size: var(--ui-small-font-size);
   line-height: 1.35;
   font-variant-numeric: var(--tabular-numerals);
 }
