@@ -5,7 +5,7 @@ title: Prepare the first signed Metabrowser macOS 0.1.0 release
 kind: task
 status: in_progress
 priority: 1
-version: 31
+version: 33
 spec_path: docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md
 refs:
   - kind: pr
@@ -51,6 +51,10 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47469744895
     at: 2026-12-05T02:53:03.588Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47485783235/artifacts/15917608965
+    title: Exact candidate ad hoc package and native graceful quit proof
+    at: 2026-12-05T06:06:34.954Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -60,7 +64,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-16T06:47:09.682Z
-updated_at: 2026-12-05T03:44:03.604Z
+updated_at: 2026-12-05T06:06:36.301Z
 started_at: 2026-11-29T04:04:10.809Z
 ---
 
@@ -169,3 +173,5 @@ Load-admission-only recovery runs at https://github.com/jlevy/metabrowser/action
 Release activation installation-doc patch SHA-256 53a4563c4b7ce5670685e6aabba527243350f1c4ea0a2a998f9f99a867208b31 at .bench/cli-0170-final-user-review/native/public-installation-docs/public-installation.patch. Astra approved the final patch. Forty-one install, user-guide value, docs links, and help-topic tests passed against the exact prospective source plus patch. It describes the DMG, checksum and update workflow and preserves the development build. Include it in the native activation commit after CLI publication and before the app is cut. The pending draft and published docs still describe the current preview.
 
 Actual packaged app lifecycle passed on fresh hosted macOS in https://github.com/jlevy/metabrowser/actions/runs/47474629403. Exact ad hoc package and development CLI, visible AppKit window, verified owned loopback server and live fixture HTML/raw/tree, normal app quit, server PID gone and process group absent (signal 0 returns ESRCH), origin refuses new connections, no fallback cleanup. Authenticated artifact https://github.com/jlevy/metabrowser/actions/runs/47474629403/artifacts/15913550638, ZIP SHA256 dd15fa8777eea01b83c6b26d76772ea572d3e0470df93e7276f923ad62175b5c. First observer refusal remains retained at https://github.com/jlevy/metabrowser/actions/runs/47473029318/artifacts/15912592468. Its event log proved the app served; the controller's Foundation path omitted the trailing slash used by the product to hash the log name. Corrected observer used unchanged acceptance and fallback constraints. Native render qualification still pending under mb-76nv.
+
+2026-12-04 exact package rehearsal: source c1cd199b06a7dad2db45e8362603910afee98839 with isolated development metab 0.17.0.dev340+64f7afb (wheel SHA-256 86f3b67efe4df83060a08729ae7146dc0fb1b36ffeb0c595198ee0709cef2504). Run 47485783235 verified the arm64 review DMG (SHA-256 7e8f4048107831e560e875f5cd91096c2760ba811bed62b93baf796563696967), actual visible AppKit window, fixture serving and normal Quit. The process group returned ESRCH, the listener refused connections, and no fallback cleanup ran. This qualifies the package and lifecycle rehearsal only. Published-runtime validation and full native performance qualification remain open. The installed app and global CLI were untouched.
