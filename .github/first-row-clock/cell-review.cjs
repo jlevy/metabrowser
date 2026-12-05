@@ -57,15 +57,23 @@ function flagsEvidence(x,arm,nonce,url,pending,hostFlags){
  assert.deepEqual(x.observer_enabled_commands,f.obs?["Network.enable","Performance.enable"]:[]);assert.deepEqual(x.netlog_flags,f.net?["--log-net-log=<private>","--net-log-capture-mode=Default","--net-log-duration=12","--net-log-max-size-mb=16"]:[]);
 }
 function main(dir){
- const summary={schema:"first-input-factorial/v1",status:"incomplete",fixed_order:Object.keys(cells),rows:[],failures:[],qualification_authorized:false,prior_held_first_row_ms:598,budget_ms:350};
+ const order=["neither","both"];
+ const summary={schema:"first-input-reversed-order/v1",status:"incomplete",fixed_order:order,rows:[],failures:[],qualification_authorized:false,prior_held_first_row_ms:598,budget_ms:350};
  const c=read(path.join(dir,"campaign.json")),stockLedger=path.join(dir,"stock-ledger.jsonl");
  const ledger=fs.existsSync(stockLedger)?fs.readFileSync(stockLedger,"utf8").trim().split("\n").filter(Boolean).map(JSON.parse):[];
- let arms=[];try{arms=roster(c,"pilot");assert.deepEqual(arms.map(a=>a.kind),Object.keys(cells));assert(arms.every(a=>a.role==="held"));}catch{summary.failures.push("ROSTER_INVALID");arms=[];}
+ let arms=[];try{arms=roster(c,"pilot");assert.deepEqual(arms.map(a=>a.kind),order);assert(arms.every(a=>a.role==="held"));}catch{summary.failures.push("ROSTER_INVALID");arms=[];}
+ const inputProfiles=new Set(),inputPorts=new Set();
  const pins=require("../statistical-diagnostic/pins.json"),profilePaths=new Set(),nonces=new Set(),ports=new Set();
- for(const [i,k] of Object.keys(cells).entries()){
+ for(const [i,k] of order.entries()){
   const f=factors(k),a=arms[i],row={slot:i+1,cell:k,stock_admitted:false,complete_evidence:false,failures:[]};summary.rows.push(row);
   if(!a){row.failures.push("SLOT_MISSING");continue;}
   row.stock_status=a.status;row.record_exit=a.record_exit;
+  try{
+    const obs=require("./order-observation.cjs").capture(dir,a,pins,flagsEvidence);
+    assert(!inputProfiles.has(obs.profile_sha256)&&!inputPorts.has(obs.port));inputProfiles.add(obs.profile_sha256);inputPorts.add(obs.port);
+    row.order_observation=obs;
+  }catch{row.failures.push("ORDER_OBSERVATION_UNAVAILABLE");}
+  if(a.capture_exit!==0){row.failures.push("STOCK_CAPTURE_REFUSED_OR_INCOMPLETE");continue;}
   try {
    const stem=path.join(dir,a.id),p=read(stem+".pending.json"),bytes=fs.readFileSync(stem+".json"),raw=JSON.parse(bytes),side=read(path.join(dir,"timing",a.id+".json"));
    assert.deepEqual(a,read(stem+".arm.json"));assert.equal(a.capture_exit,0);assert.match(a.nonce,/^[a-f0-9]{32}$/);assert(!nonces.has(a.nonce));nonces.add(a.nonce);
@@ -101,8 +109,8 @@ function main(dir){
  const evidence=summary.rows.every(x=>x.complete_evidence)&&summary.failures.length===0&&c.integrity_ok===true;
  summary.instrumentation_complete=evidence;summary.all_stock_admitted=evidence&&c.status==="completed"&&summary.rows.every(x=>x.stock_admitted);
  summary.status=summary.all_stock_admitted?"completed_diagnostic_only":"incomplete_or_stock_refusal";
- summary.four_source_and_stock_in_both_cell=Boolean(summary.rows[0].four_source&&summary.rows[0].stock_admitted&&summary.rows[0].complete_evidence);
- fs.writeFileSync(path.join(dir,"first-input-factorial.json"),JSON.stringify(summary,null,2)+"\n",{flag:"wx"});if(!summary.all_stock_admitted)process.exitCode=1;
+ summary.four_source_and_stock_in_both_cell=summary.rows.some(row=>row.cell==="both"&&Boolean(row.four_source)&&row.stock_admitted&&row.complete_evidence);
+ fs.writeFileSync(path.join(dir,"first-input-reversed-order.json"),JSON.stringify(summary,null,2)+"\n",{flag:"wx"});if(!summary.all_stock_admitted)process.exitCode=1;
 }
 if(require.main===module){try{main(process.argv[2]);}catch{process.stderr.write("FACTORIAL_INCOMPLETE\n");process.exitCode=1;}}
 module.exports={input,flagsEvidence,netlogBindings,main};

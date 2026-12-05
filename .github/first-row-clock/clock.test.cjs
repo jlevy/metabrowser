@@ -4,7 +4,7 @@ const {roles,target,expectedUrls,urlDigest,collectCDP,projectNetlog}=require("./
 const pilot=require("./study.json").pilot,arm="held",nonce="abcdef0123456789".repeat(2),doc="http://127.0.0.1:9000/view/?measurement_run_id="+nonce;
 const expected=expectedUrls(doc,arm),[url,css,tokens]=Object.values(expected);
 test("main counterbalance or separate one-capture pilot",()=>{
-  if(pilot){assert.deepEqual(shards,["pilot"]);assert.deepEqual(units("pilot"),[{"id":"pilot-u01","kind":"both","roles":["held"]},{"id":"pilot-u02","kind":"neither","roles":["held"]},{"id":"pilot-u03","kind":"observer-only","roles":["held"]},{"id":"pilot-u04","kind":"netlog-only","roles":["held"]}]);return;}
+  if(pilot){assert.deepEqual(shards,["pilot"]);assert.deepEqual(units("pilot"),[{"id":"pilot-u01","kind":"neither","roles":["held"]},{"id":"pilot-u02","kind":"both","roles":["held"]}]);return;}
   const all=[];
   for(const h of shards){
     const local=units(h);all.push(...local);
@@ -77,7 +77,7 @@ function campaign(){
   return {shard_id:h,experiment_id:experiment,units:us};
 }
 test("roster rejects omitted, duplicate, extra and incorrect slot tuples or reused nonces",()=>{
-  assert.equal(roster(campaign(),shards[0]).length,pilot?4:12);
+  assert.equal(roster(campaign(),shards[0]).length,pilot?2:12);
   for(const f of [c=>c.units[0].arms.pop(),c=>c.units[0].arms.push(c.units[0].arms[0]),c=>c.units[0].arms[0].role="wrong",
     c=>c.units[0].arms[0].nonce=null,c=>c.units[0].arms[0].id="../other",c=>c.units[1].arms[0].nonce=c.units[0].arms[0].nonce,c=>c.units.reverse()]){
     const c=campaign();f(c);assert.throws(()=>roster(c,shards[0]));

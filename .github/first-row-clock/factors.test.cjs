@@ -2,7 +2,7 @@
 const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 const {cells,actualFlags,pulseTimeline}=require("./factors.cjs"),{audit,int32}=require("./wire-shapes.cjs"),{projectNetlog}=require("./network.cjs"),{units}=require("./schedule.cjs");
 test("fixed four assignments and actual/private Chrome flag checks",()=>{
- assert.deepEqual(units("pilot").map(u=>u.kind),["both","neither","observer-only","netlog-only"]);assert.deepEqual(Object.values(cells).map(f=>[f.net,f.obs]),[[true,true],[false,false],[false,true],[true,false]]);
+ assert.deepEqual(units("pilot").map(u=>u.kind),["neither","both"]);assert.deepEqual(Object.values(cells).map(f=>[f.net,f.obs]),[[true,true],[false,false],[false,true],[true,false]]);
  const file="/private-not-exported",base=["--user-data-dir=/sensitive/profile"],net=["--log-net-log="+file,"--net-log-capture-mode=Default","--net-log-duration=12","--net-log-max-size-mb=16"];
  for(const [k,v] of Object.entries(cells)){const flags=v.net?[...base,...net]:base;const out=actualFlags(flags,k,file);assert(!JSON.stringify(out).includes("sensitive"));assert(!JSON.stringify(out).includes(file));assert.throws(()=>actualFlags([...flags,"--net-log-capture-mode=IncludeSensitive"],k,file));}
 });

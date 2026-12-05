@@ -10,8 +10,8 @@ function verify(hosted=true){
     const git=(...args)=>cp.execFileSync("git",args,{cwd:root,encoding:"utf8"}).trim();
     assert.equal(process.env.GITHUB_ACTIONS,"true");assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
     assert.equal(git("rev-parse","HEAD"),process.env.GITHUB_SHA);
-    assert.equal(git("rev-parse","HEAD^"),manifest.base);assert.equal(git("rev-parse","HEAD^^{tree}"),manifest.base_tree);
-    assert.deepEqual(git("diff-tree","--no-commit-id","--name-only","-r","HEAD").split("\n").sort(),[...Object.keys(manifest.files),".github/first-row-clock/manifest.json"].sort());
+    assert.equal(git("rev-parse","HEAD^"),manifest.comparison.parent);assert.equal(git("rev-parse","HEAD^^{tree}"),manifest.comparison.parent_tree);assert.equal(git("rev-parse","HEAD^^"),manifest.base);assert.equal(git("rev-parse","HEAD^^^{tree}"),manifest.base_tree);
+    assert.deepEqual(git("diff-tree","--no-commit-id","--name-only","-r","HEAD").split("\n").sort(),manifest.comparison.changed_paths);
     assert.equal(git("status","--porcelain","--untracked-files=no"),"");
   }
 }

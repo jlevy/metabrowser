@@ -1,33 +1,19 @@
 {
-  "experiment": "cli-0170-input-factorial-001",
+  "experiment": "cli-0170-input-reversed-order-001",
   "shards": [
     {
       "id": "pilot",
       "units": [
         {
           "id": "pilot-u01",
-          "kind": "both",
-          "roles": [
-            "held"
-          ]
-        },
-        {
-          "id": "pilot-u02",
           "kind": "neither",
           "roles": [
             "held"
           ]
         },
         {
-          "id": "pilot-u03",
-          "kind": "observer-only",
-          "roles": [
-            "held"
-          ]
-        },
-        {
-          "id": "pilot-u04",
-          "kind": "netlog-only",
+          "id": "pilot-u02",
+          "kind": "both",
           "roles": [
             "held"
           ]

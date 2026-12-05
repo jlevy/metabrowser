@@ -1,8 +1,8 @@
-name: CLI cold input observer comparison
+name: CLI reversed cold input observer comparison
 
 on:
   push:
-    branches: [codex/cli-0170-input-factorial]
+    branches: [codex/cli-0170-input-reversed-order]
 
 permissions:
   contents: read
@@ -39,7 +39,7 @@ jobs:
       - name: Verify exact diagnostic overlay
         run: |
           node .github/first-row-clock/verify.cjs
-          node --test .github/first-row-clock/{clock.test,pilot.test,factors.test}.cjs
+          node --test .github/first-row-clock/{clock.test,pilot.test,factors.test,order.test}.cjs
       - name: Prepare exact wheels, locked corpus and Chrome
         timeout-minutes: 20
         env:
@@ -67,7 +67,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: cli-0170-input-factorial-${{ matrix.shard }}
+          name: cli-0170-input-reversed-order-${{ matrix.shard }}
           path: ${{ runner.temp }}/mb-statistical/evidence
           if-no-files-found: warn
           retention-days: 30
