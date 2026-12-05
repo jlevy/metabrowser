@@ -5,7 +5,7 @@ title: Keep cold filename results independent of pull request polling
 kind: bug
 status: in_progress
 priority: 1
-version: 9
+version: 11
 spec_path: docs/project/specs/active/plan-2026-07-17-scalable-file-search.md
 refs:
   - kind: pr
@@ -17,6 +17,10 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1108#pullrequestreview-6206412712
     at: 2026-12-05T22:13:35.609Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47575235018/job/145848665438
+    title: Exact candidate hosted CI verdict
+    at: 2026-12-05T22:38:10.556Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -24,7 +28,7 @@ parent_id: is-01kxnx9waq2h69ey9kb0mcg5hq
 hold: null
 hold_until: null
 created_at: 2026-12-05T20:51:42.160Z
-updated_at: 2026-12-05T22:13:37.169Z
+updated_at: 2026-12-05T22:38:25.521Z
 started_at: 2026-12-05T20:53:03.041Z
 ---
 Held 0.17.0 wheel on an isolated public direct PR view with about 15,000 files. The stock catalog completed about 75 ms after trusted query input, but one actionable file row appeared only about 6.39 seconds after input, near the completed filename candidate batch. Warm plain-folder wiring returned in 29.6 ms in a separate one-sample pilot. The direct-PR warm follow-up refused on input handling and supplies no paired comparison. The held palette defers catalog refresh while the mixed search is searching, and PR lookup can recheck on 180/400/800/1600/3000 ms delays. Verify the precise boundary with provider events and make catalog-backed file refresh independent of the PR provider without restarting its polling or breaking selection, cancellation, or fallback. Keep performance inference distinct from single-path reproduction. Scope as focused stabilization, separate from the held release artifacts.
@@ -40,3 +44,5 @@ The amended diff 4443bcba has no remaining Astra findings. With timers frozen, t
 After two lint-equivalent block formatting fixes, the exact staged candidate is c24e99d0. Full lint, browser types, parity and startup asset budget passed, and 21 focused API/search checks passed on the real isolated environment. First local suite image dropped below the existing 1 GiB cache reserve and caused setup refusals, so it was interrupted and retained under private evidence manifest 55db0f6f. Full verification is restarted with the same dependency locks and a 7.8 GiB external-backed APFS fixture volume. No push yet. Independent evidence-probe review requires exact selected rank and settled original PR, with the follow-up in progress.
 
 Draft #1108 pins c0b50923ee69567fe97f70ee932ff15da5adca10 and independent Astra Review A approved all nine files. All five steps and their references were verified on the installed CLI after the corrected selection range. Locked audits, package/installed smoke and exact 733 installed files passed; candidate-versus-held archives differ only in four expected source files. Local parallel 11623 pass plus one unchanged fake-gh timeout (mb-fmzr), all 30 in its module pass on isolated rerun, serial 86 passed, local Chrome/goldens and hosted CI pending. Only the duplicate pre-push local gate was excluded for the draft. Fresh candidate-only local browser rehearsal passed exact admission but Chrome crashed before either input; no latency estimate. Durable rehearsal manifest b952b7cc.
+
+Exact c0b50923 hosted CI finished with 20 success and one expected skip, ci-ok 145848665438. Local serial 86 passed. Local Chrome stopped partway through after the old external-backed 1.9 GiB volume ran out of space. This is not a benchmark result. Local goldens restarted on the larger external-backed volume. The second excluded candidate startup observer, manifest 780bf30f, fixes the first attempt’s evidence gap by retaining bounded Chrome stderr and joining crash incidents. Four offline tests passed. Live retry is pending ordinary Chrome and golden completion. No measured candidate latency yet.

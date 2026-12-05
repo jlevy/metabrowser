@@ -5,7 +5,7 @@ title: Explain the final CLI cold first-row hard-budget miss
 kind: bug
 status: in_progress
 priority: 1
-version: 33
+version: 34
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47485900963/artifacts/15920730858
@@ -63,7 +63,7 @@ parent_id: is-01m92d6aqrfjc6gqzqc9kqq0vb
 hold: null
 hold_until: null
 created_at: 2026-12-05T07:08:03.627Z
-updated_at: 2026-12-05T22:13:39.982Z
+updated_at: 2026-12-05T22:38:27.138Z
 started_at: 2026-12-05T07:08:04.651Z
 ---
 Study 47485900963 supports practical equivalence on the prespecified first-byte and interaction endpoints but retains one exact candidate first-row miss (598 ms versus 350 ms). Preserve all 448 scheduled slots and the hard gate. Follow authenticated browser and server timing to distinguish the admitted pre-request and resource delivery delays from application work before proposing any corrective candidate and prospective validation.
@@ -111,3 +111,5 @@ Two isolated slot phases are frozen at 11c3a708. The prospective capture trace o
 The reviewed 19-output diagnostic mode overlay f96fb107 and cleanup V3 7bd99e14 compose in an offline-only gate at 39ac04d9. All ten tests passed, including actual mode and cleanup verification on a synthetic boot-bound sample. A separately pinned live supervisor must retain slot/source/argv, same-scope Xvfb and direct child teardown. The proposed EOF wiring variant can change local compression, so it cannot qualify historical benchmark timings.
 
 The prospective EOF diagnostic runtime now integrates the pinned capture adapter (30 outputs; 95b4a5db) into the boot-bound mode, frames and process-cleanup verifier (b3bdadb8, 13 offline cases). It still refuses any hosted mode pending a pinned orchestration and eligible host. It does not emulate original local gzip/precompression; stages are wiring-only.
+
+Independent V3 review found two literal integration failures: the adapter writes a command envelope and the gate consumes an array. The gate omits Xvfb screen 0 from the expected command. V4 correction is delegated and will validate the actual serialized producer output. HTTP readiness remains a separate runtime seam until a receipt is bound to pending. No formatter result or hold change.
