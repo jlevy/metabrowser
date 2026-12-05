@@ -5,7 +5,7 @@ title: Prepare the first signed Metabrowser macOS 0.1.0 release
 kind: task
 status: in_progress
 priority: 1
-version: 33
+version: 34
 spec_path: docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md
 refs:
   - kind: pr
@@ -64,7 +64,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-16T06:47:09.682Z
-updated_at: 2026-12-05T06:06:36.301Z
+updated_at: 2026-12-05T22:50:24.062Z
 started_at: 2026-11-29T04:04:10.809Z
 ---
 
@@ -175,3 +175,5 @@ Release activation installation-doc patch SHA-256 53a4563c4b7ce5670685e6aabba527
 Actual packaged app lifecycle passed on fresh hosted macOS in https://github.com/jlevy/metabrowser/actions/runs/47474629403. Exact ad hoc package and development CLI, visible AppKit window, verified owned loopback server and live fixture HTML/raw/tree, normal app quit, server PID gone and process group absent (signal 0 returns ESRCH), origin refuses new connections, no fallback cleanup. Authenticated artifact https://github.com/jlevy/metabrowser/actions/runs/47474629403/artifacts/15913550638, ZIP SHA256 dd15fa8777eea01b83c6b26d76772ea572d3e0470df93e7276f923ad62175b5c. First observer refusal remains retained at https://github.com/jlevy/metabrowser/actions/runs/47473029318/artifacts/15912592468. Its event log proved the app served; the controller's Foundation path omitted the trailing slash used by the product to hash the log name. Corrected observer used unchanged acceptance and fallback constraints. Native render qualification still pending under mb-76nv.
 
 2026-12-04 exact package rehearsal: source c1cd199b06a7dad2db45e8362603910afee98839 with isolated development metab 0.17.0.dev340+64f7afb (wheel SHA-256 86f3b67efe4df83060a08729ae7146dc0fb1b36ffeb0c595198ee0709cef2504). Run 47485783235 verified the arm64 review DMG (SHA-256 7e8f4048107831e560e875f5cd91096c2760ba811bed62b93baf796563696967), actual visible AppKit window, fixture serving and normal Quit. The process group returned ESRCH, the listener refused connections, and no fallback cleanup ran. This qualifies the package and lifecycle rehearsal only. Published-runtime validation and full native performance qualification remain open. The installed app and global CLI were untouched.
+
+Current offline signing doctor and GitHub settings readback preserved at manifest ac9f0eaf. The held CLI wheel, exact ad hoc review DMG, and review checklist still match their pinned digests. The dedicated release keychain, installed Developer ID G2 intermediate, and notary profile remain missing. The repository dedicated endpoint confirms immutable releases disabled and a ruleset read found no tag ruleset. CLI startup and native performance holds remain, and native still needs a published CLI compatibility rehearsal. No credentials, settings changes, signing, notarization, tags or publication.
