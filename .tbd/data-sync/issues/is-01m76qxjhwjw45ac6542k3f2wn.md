@@ -5,7 +5,7 @@ title: "Binary view: WebKit's forced layout after each content-visibility chunk"
 kind: task
 status: in_progress
 priority: 2
-version: 15
+version: 17
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -33,6 +33,12 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47500694998/artifacts/15924228119
     at: 2026-12-05T08:48:26.735Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47504031732
+    at: 2026-12-05T09:27:22.993Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47504031732/artifacts/15925702476
+    at: 2026-12-05T09:27:22.994Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -40,7 +46,7 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-11-12T02:03:21.019Z
-updated_at: 2026-12-05T08:48:27.422Z
+updated_at: 2026-12-05T09:27:23.699Z
 started_at: 2026-12-05T03:46:02.886Z
 ---
 From the WebKit gate: after each chunk of content-visibility blocks, WebKit's forced layout takes 70-525 ms against Chrome's under 10 ms (open 1.86-1.99x, Load more 1.39-2.46x, accented 2.1-2.7x). No small fix found yet. Also: the binary view re-renders all loaded chunks 150 ms after the first, because the first ResizeObserver callback sees lastWidth 0.
@@ -62,3 +68,5 @@ Recovery 47497414356 launched after independent review of exact tree 857ce2925d6
 All three recovery archives authenticated (50, 43, 43 members), no measured pairs. Exact stamped-module observer worked in both 32 MiB WK warm-ups. Chrome 32 MiB in stock-arm warm-up matched text but window.find did not reveal selection; actual Chrome Find has a different code path. Both exact 8 MiB WK histories showed 3–4ms movement across repeated timeOrigin getter calls in one document with ordered relative clocks. Upstream source recomputes approximate WallTime on every getter and retains monotonic origin for durations. Next separately scoped behavior pilot only pins one document identity and samples real platform Find if eligibility is supported; no weakening or rerunning original 84.
 
 Isolated WK behavior pilot 47500694998 completed with 23 authenticated members. Real exact PageFind.search passed six offscreen target cases (128/256 lines, plain and accented and control); twelve fetches reconciled one document-local monotonic clock. One 256 accented case had scroll offset change at native callback before passive evidence; target Range was gated until the next frame, then proved reveal. Chrome Accessibility eligibility true without changing TCC; actual Chrome Find untested. This runtime behavior proof does not claim performance qualification or a fix to the earlier observer-clock refusals.
+
+One-fixture native Chrome Find proof 47504031732 authenticated 39 members. Exact adapter compiled; native AX refusal found the Find field belongs to another native window under the current exact contract. Snapshot verify/end and detach passed. No qualified Chrome Find row and no conclusion about genuine user Find. Stop before broader benchmarking. Investigate binding find UI to actual owned page and preserve both release holds.
