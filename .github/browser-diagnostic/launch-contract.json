@@ -1,0 +1,138 @@
+{
+  "schema": "dephased-input-launch/v1",
+  "diagnostic_only": true,
+  "schedule": [
+    {
+      "arm": 1,
+      "block": 1,
+      "condition": "control",
+      "cadence": "stock",
+      "pair": 1,
+      "slot": 1,
+      "mode": "ab"
+    },
+    {
+      "arm": 2,
+      "block": 1,
+      "condition": "candidate",
+      "cadence": "swept",
+      "pair": 2,
+      "slot": 1,
+      "mode": "ab"
+    },
+    {
+      "arm": 3,
+      "block": 1,
+      "condition": "candidate",
+      "cadence": "stock",
+      "pair": 1,
+      "slot": 2,
+      "mode": "ab"
+    },
+    {
+      "arm": 4,
+      "block": 1,
+      "condition": "control",
+      "cadence": "swept",
+      "pair": 2,
+      "slot": 2,
+      "mode": "ab"
+    },
+    {
+      "arm": 5,
+      "block": 2,
+      "condition": "control",
+      "cadence": "swept",
+      "pair": 3,
+      "slot": 1,
+      "mode": "ab"
+    },
+    {
+      "arm": 6,
+      "block": 2,
+      "condition": "candidate",
+      "cadence": "stock",
+      "pair": 4,
+      "slot": 1,
+      "mode": "ab"
+    },
+    {
+      "arm": 7,
+      "block": 2,
+      "condition": "candidate",
+      "cadence": "swept",
+      "pair": 3,
+      "slot": 2,
+      "mode": "ab"
+    },
+    {
+      "arm": 8,
+      "block": 2,
+      "condition": "control",
+      "cadence": "stock",
+      "pair": 4,
+      "slot": 2,
+      "mode": "ab"
+    }
+  ],
+  "entrypoint": "node campaign.cjs --support DIR --output NEW_DIR --chrome FILE",
+  "conditions": {
+    "startup": "Unchanged original 250 ms acknowledgement-paced sentinel clicks until retained done progress response and one common page mark.",
+    "late": "17 clicks on the same sentinel; 16 waits sum 4000 ms in both conditions. No extra boundary click.",
+    "stock": [
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250,
+      250
+    ],
+    "swept": [
+      243,
+      249,
+      247,
+      245,
+      255,
+      257,
+      253,
+      251,
+      243,
+      249,
+      247,
+      245,
+      255,
+      257,
+      253,
+      251
+    ]
+  },
+  "early_tail_ordinals": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "required_env": [
+    "TMPDIR",
+    "UV_CACHE_DIR",
+    "CARGO_TARGET_DIR"
+  ],
+  "regimes": [
+    "startup"
+  ],
+  "release_gate": "Unchanged. Diagnostic extended-window profile is not a qualification receipt.",
+  "phase_inference": "Conditional on verified native frame-period fit and realized input-phase spread; planned delays alone prove nothing.",
+  "phase_basis": "Unique native sentinel click start, independent of event duration",
+  "latency_basis": "Maximum native event duration within each fixed trusted gesture, unchanged",
+  "late_analysis_window": "First late native click through 100 ms after last late native click; retained-profile coverage required"
+}

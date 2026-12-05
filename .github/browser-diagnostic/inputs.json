@@ -1,0 +1,48 @@
+{
+  "capture-frame-trace.cjs": {
+    "source": "git:c68f81865fbc6f3a49e6c58b27a11932cae2edcd:.github/release-diagnostics/interaction-endpoints/capture-frame-trace.cjs",
+    "sha256": "b4b5d2f7228216f43a727cd8c7b266dbef185e7f9da8cedfe61968be89edc2f7"
+  },
+  "frame-trace-hook.cjs": {
+    "source": "git:c68f81865fbc6f3a49e6c58b27a11932cae2edcd:.github/release-diagnostics/interaction-endpoints/frame-trace-hook.cjs",
+    "sha256": "6a452f5eb41701bb708ca7f0b328ddf23e22f7c47bab28b9c7eb4bce5f72ee68"
+  },
+  "probe.js": {
+    "source": ".bench/cli-0170-exp-152/members/harness/explorations/performance-loop/probe.js",
+    "sha256": "b684a37687d5b4f330384ea60be7124d84444429c01e09a9f208086c207c222b"
+  },
+  "capture-browser.js": {
+    "source": ".bench/cli-0170-exp-152/members/harness/explorations/performance-loop/capture-browser.js",
+    "sha256": "b3dd9fea5ba841387595c1b793c0b7d3b917287dfc16e930c526ddea2a5bf43d"
+  },
+  "observer-replay.py": {
+    "source": "explorations/performance-loop/experiments/exp-144-offline-replay.txt",
+    "sha256": "4c8b43af7087129db2924878a9df08412e3ac51970ad66c6abe18b44f0e2b5a1"
+  },
+  "server/active/server_probe.py": {
+    "source": ".bench/cli-0170-shell-diagnosis/active/server_probe.py",
+    "sha256": "da6df69fc4ceb67fe7c69a014715d0cd1b0a898bd35ec9bbfef5807588388204"
+  },
+  "server/active/run.py": {
+    "source": ".bench/cli-0170-active-attribution/source/.github/phase-attribution/active/run.py",
+    "commit": "05d8ccda0afa",
+    "sha256": "25d4aaf5bd35d7acb58a179fe134a8a33f4bbe3c910bc8470347ac47172557d3"
+  },
+  "server/active/expected-dependencies.json": {
+    "source": ".bench/cli-0170-active-attribution/source/.github/phase-attribution/active/expected-dependencies.json",
+    "commit": "05d8ccda0afa",
+    "sha256": "ad738f893da6414de2bb58510017797cde1dafda4fbe761b4256ee2382f57450"
+  },
+  "server/installed/server_probe.py": {
+    "source": ".bench/cli-0170-shell-diagnosis/installed/server_probe.py",
+    "sha256": "057cb3ab9da3b0f79b42e94607267386ba325ab576b0a4803e854c6747599330"
+  },
+  "server/installed/run.py": {
+    "source": ".bench/cli-0170-shell-diagnosis/installed/run.py",
+    "sha256": "85a976ce0c92846d76654cdafd4731363dd30490fec16b3eb12b6872c0f7941f"
+  },
+  "harness-run.py": {
+    "source": ".bench/cli-0170-exp-152/members/harness/explorations/performance-loop/run.py",
+    "sha256": "e09923b8fa1bd1f100059b5f94ebb7dcb19ed6961caeb8ac2c388b52c8fd805f"
+  }
+}
