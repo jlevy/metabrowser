@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "experiment": "native-binary-block-count-001",
+  "base": "c1cd199b06a7dad2db45e8362603910afee98839",
+  "base_tree": "cee891f8ab4275ed21f0ce89e8dd057d29f981ea",
+  "branch": "codex/cli-0170-native-binary-block-count",
+  "files": {
+    ".github/native-binary-block-count/ForegroundExperiment.swift": "9d472bfe0b4c77b2b18863ea677ce6ece5b832e96a8be1e383f60cab7835a0e5",
+    ".github/native-binary-block-count/HoldDisplay.swift": "130731ceb3ca1e1d8915f63529d34437170aa1b751bd5da96b9cc5858fc2c38a",
+    ".github/native-binary-block-count/PROTOCOL.md": "48d3caaa5de69fc15cf0750cd14f35f6d2ddd7a2dbaa6453f026ad88ff70eb1f",
+    ".github/native-binary-block-count/WebKitDriver.swift": "73b2c5f63f20c2236c2f12ca142636b4c1561c16b83564bf65cb55510896900e",
+    ".github/native-binary-block-count/campaign.mjs": "03db95aa18b338b36d92343ae2984c2e30b115b1c5e2ed0a9952663e9b0079bc",
+    ".github/native-binary-block-count/config.json": "389d1a5aeb20ca34562043a48472a53e18fce7b38cce3603e41606acae4d5ea3",
+    ".github/native-binary-block-count/contract.mjs": "d5ad897a08a7b1d5aec8b4c681312d239cee513be4e9168e48ee53df66bb9e7e",
+    ".github/native-binary-block-count/contract.test.mjs": "568b853328efb25d77fe6fc582e4460c9d8eee0896212bb26bc10f1fb3c3de1e",
+    ".github/native-binary-block-count/host-run.sh": "2fa81d7c8923a0f524bb14069899ca8716a1452376cc4230a5a3973d0c327152",
+    ".github/native-binary-block-count/native-receipts.mjs": "925731b98949572f79994bef3fd4bccd81c4ae042b9a41352b985e1703cc0251",
+    ".github/native-binary-block-count/overlays.cjs": "72e35da3dcd6bd454a449d3bdb7956cf662d91d2cd9a62ef3ea24b23b872b69f",
+    ".github/native-binary-block-count/postcheck.js": "f0bde53b890c776bd5cfe06648e7cb11fe89f774e4b55afe8690756f8b646614",
+    ".github/native-binary-block-count/retain.mjs": "76b0c235de1e1ca1e5df8676e69b05a63c14687da2a76d337d4575285d98f2ef",
+    ".github/native-binary-block-count/schedule.json": "a35ec0fb1e8c13b5e6c845da6fd404de622f34db5c4308826ff440af7a13ff7e",
+    ".github/native-binary-block-count/verify.mjs": "ebf84b46cc6046832f84a3620505fd5d65b2196e7522e0519d8948232392476c",
+    ".github/workflows/cli-0170-native-binary-block-count.yml": "78e80d0d03d6ad0c2aa1afbf8f94f89b9f5745c03854f6bf84889fcdaab831c0"
+  },
+  "inputs": {
+    "ref": "c1cd199b06a7dad2db45e8362603910afee98839",
+    "files": [
+      {
+        "path": "apps/macos/webkit-gate/run.mjs",
+        "sha": "c49088264bec37a20726e875c835fc3fcfd26fa0",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/apps/macos/webkit-gate/run.mjs"
+      },
+      {
+        "path": "apps/macos/webkit-gate/probe.js",
+        "sha": "fb468ff34fd6ddc65b67f8582495245ec07db74a",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/apps/macos/webkit-gate/probe.js"
+      },
+      {
+        "path": "apps/macos/webkit-gate/driver/WebKitDriver.swift",
+        "sha": "8fba7f0396a8fb137d9215493990562a95da6581",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/apps/macos/webkit-gate/driver/WebKitDriver.swift"
+      },
+      {
+        "path": "src/metabrowser/builtin_plugins/binary/bytes-view.js",
+        "sha": "c8f2a372873ec687d512131184c0c893de39bad1",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/builtin_plugins/binary/bytes-view.js"
+      },
+      {
+        "path": "src/metabrowser/builtin_plugins/binary/byte-format.js",
+        "sha": "ed1f09318d991e2fa5012c3454618ac3e0b53436",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/builtin_plugins/binary/byte-format.js"
+      },
+      {
+        "path": "src/metabrowser/builtin_plugins/binary/styles.css",
+        "sha": "61a8aaa21f62fb7e9257e253050942d8cf01cb30",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/builtin_plugins/binary/styles.css"
+      }
+    ]
+  }
+}

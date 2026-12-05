@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "experiment": "native-binary-block-count-001",
+  "diagnostic_only": true,
+  "base": "c1cd199b06a7dad2db45e8362603910afee98839",
+  "base_tree": "cee891f8ab4275ed21f0ce89e8dd057d29f981ea",
+  "cli_commit": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+  "branch": "codex/cli-0170-native-binary-block-count",
+  "case": "binary-32mib",
+  "pairs": 6,
+  "source_sha256": {
+    "apps/macos/webkit-gate/run.mjs": "73c4bca44ebed680213a573e28ebfd466afc7c2349cdc7e4c8abf99672df25f9",
+    "apps/macos/webkit-gate/probe.js": "0109b9e5bdbb37718e211a0e3dbc4d0c986a534210d54a344ab21f6221ec89c5",
+    "apps/macos/webkit-gate/driver/WebKitDriver.swift": "15a27f51b4cfa5f330dfd744965d2b59ce0d2dead786a98183181e9d417aaf8c",
+    "src/metabrowser/builtin_plugins/binary/bytes-view.js": "a49fd8ddcf39e7d948dd5185b96055e412a4ca75be28e678d410085ed16340ca",
+    "src/metabrowser/builtin_plugins/binary/byte-format.js": "82a163faef79f3acfa79c2b49c2c11948f799368424358babec1d185b183a590",
+    "src/metabrowser/builtin_plugins/binary/styles.css": "92daea93e83cd560a1d395a4bf958a0ad01fd50a111f7f6c718c43d917739fd8"
+  },
+  "expected": {
+    "macos": "26.7.2 (25G332)",
+    "webkit": "21624.5.1.11.3",
+    "node": "v24.18.0",
+    "python": "Python 3.13.14",
+    "viewport": {
+      "width": 1200,
+      "height": 820
+    },
+    "dpr": 1
+  },
+  "corpus_recipe": {
+    "generator": "apps/macos/webkit-gate/run.mjs#writeCorpora",
+    "source_commit": "c1cd199b06a7dad2db45e8362603910afee98839",
+    "case_file": "binary-32mib.bin",
+    "bytes": 33554432,
+    "seed": "0x9e3779b9"
+  },
+  "prior_foreground_manifest_sha256": "4da1bdebe3f34538e2564782a4b3f463b3a75d48736237747c8722f8967cbdb7"
+}
