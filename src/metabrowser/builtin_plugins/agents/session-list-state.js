@@ -47,7 +47,6 @@ export const WINDOWS = Object.freeze({
 
 /**
  * @typedef {object} ListState
- * @property {string | null} agent
  * @property {ReadonlyArray<string>} origins The origins shown; empty means every origin.
  * @property {ReadonlyArray<string>} statuses
  * @property {string | null} project
@@ -61,7 +60,6 @@ export const WINDOWS = Object.freeze({
 /** @returns {ListState} */
 export function initialState() {
   return {
-    agent: null,
     origins: ORIGINS.filter((origin) => !DEFAULT_HIDDEN_ORIGINS.includes(origin)),
     statuses: [],
     project: null,
@@ -78,7 +76,7 @@ export function initialState() {
  * the new filter may not have.
  *
  * @param {ListState} state
- * @param {Partial<Pick<ListState, "agent" | "origins" | "statuses" | "project" | "model" | "window">>} change
+ * @param {Partial<Pick<ListState, "origins" | "statuses" | "project" | "model" | "window">>} change
  * @returns {ListState}
  */
 export function withFilter(state, change) {
@@ -167,9 +165,6 @@ export function queryOf(state, folder, now) {
   const query = { folder, sort: state.sort, order: state.order, limit: PAGE_SIZE };
   if (state.offset > 0) {
     query.offset = state.offset;
-  }
-  if (state.agent) {
-    query.agent = state.agent;
   }
   if (state.origins.length > 0 && state.origins.length < ORIGINS.length) {
     query.origin = state.origins.join(",");

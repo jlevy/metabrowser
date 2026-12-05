@@ -828,7 +828,7 @@ def test_a_session_not_listed_yet_is_retryable_not_missing(
                 {"agent": "claude", "id": syn.S1},
             ):
                 status, body = call(handler, **params)
-                assert status == 503, (handler.__name__, params, body)
+                assert status == 409, (handler.__name__, params, body)
                 assert body["code"] == "catalog_incomplete"
                 progress = body["progress"]
                 assert isinstance(progress, dict)

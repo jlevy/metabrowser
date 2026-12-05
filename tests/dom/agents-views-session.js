@@ -143,7 +143,7 @@ async function main() {
     sessions: new Array(30).fill({}),
   });
   record("back one page", state.withPage(current, "previous", answer));
-  record("a filter returns to the first page", state.withFilter(current, { agent: "codex" }));
+  record("a filter returns to the first page", state.withFilter(current, { window: "day" }));
   assert(current.offset === 0, "a filter resets the page");
 
   record(

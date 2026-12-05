@@ -457,6 +457,10 @@ invalidation.
 A replacement or detected rewrite returns a new recent page with `reset`; a
 file that changes during the read raises `FollowChangedError` so a caller can retry.
 This helper reads uncompressed regular files on an attached filesystem.
+Synchronous data hooks whose format needs its own bounded positional reader can use
+`open_follow_file(identity)` as a context manager.
+It supplies a read-only descriptor using the same regular-file and path checks.
+Use `stat_result_generation(os.fstat(fd))` to identify a snapshot in a file watch.
 
 Read regular files through `read_content_window`. If the selected source changes during
 the request, directory and derived file reads fail with `source_changed`.

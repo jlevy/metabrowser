@@ -1609,6 +1609,7 @@ state looks like.
 | One of a few values in a menu, where the glyph is the label | `.menu-chooser` of `.menu-seg` | `group` of `menuitemradio` with `aria-checked`; each a tab stop | Theme and reading font |
 | One of a long list | A named trigger over a `.menu` | `aria-haspopup`, `aria-expanded`; the panel’s pattern within | Filter dropdowns and the Files revision chooser for mirrors and checkouts |
 | A boolean whose polarity has to be legible | `.filter-check` | A real checkbox | Show ignored |
+| A labelled boolean | `.chip-toggle` | A button with `aria-pressed` | Follow live |
 | A boolean with no room for a word | `.icon-btn[aria-pressed]` | A button with an accessible action name | The filter drawer |
 | A boolean in the Metabrowser menu | `.menu-row` holding a real checkbox, `.menu-check` | A real checkbox, its label the row’s | Block remote images |
 
@@ -3109,6 +3110,8 @@ with hairline dividers.
 with consistent gaps, so the set can wrap without drawing one frame around several rows.
 `.chip-toggle` is a standalone boolean.
 Keep its label stable and apply `aria-pressed` for the pressed state.
+Off uses a neutral gray fill and on uses the same blue fill and ink as a selected
+segmented choice. The border, type weight and size stay fixed across states.
 Pass a `label` and the shared Lucide `icon` to `toggleHtml` to put both in one control
 with a stable footprint.
 Off remains interactive.
@@ -5222,10 +5225,12 @@ it draws the rows, goes to the first, and puts the keyboard on it.
 The scroll position, the focused row and the selected rows (by key, or by position where
 rows have none), an open menu, and what is typed but not sent stay as they were, and a
 read whose rows are the same draws nothing.
-A **Live** `.btn` beside it, whose label is its state and whose accessible name is the
-action, pauses the table and then reads **Paused · 2 changes**; pressing it again reads
-once. An open record has its own, since the toolbar is hidden while it shows, and is
-drawn again only when its cells change, keeping the keyboard on its control.
+A **Live** [standalone toggle](#filter-controls) beside it uses the same lightning icon,
+label, and pressed colors as Tail and Conversation.
+Its tooltip and status report the held changes while paused.
+Resuming reads once.
+An open record has its own control and is drawn again only when its cells change,
+keeping the keyboard on its control.
 Both the offer and the Live control sit between the fit note and Columns, and once shown
 keep their slot while hidden, so the toolbar keeps its box
 ([Regions Keep Their Boxes](#regions-keep-their-boxes)). A read is spaced from the last
@@ -5234,8 +5239,8 @@ hidden; it reads once when shown.
 A read that fails keeps the rows on screen with a notice saying they are the last read,
 a watch the page could not register says the table is not following its file, and a
 column the address named that is gone is dropped from the address with a notice.
-The offer when it appears, Paused, and a failure until a read succeeds are each
-announced once in the view’s one polite live region.
+The view’s polite live region announces offers, changes to the follow status, and the
+first failure until a read succeeds.
 
 `tests/dom/table-view-session.js` runs the view’s behavior from the command line, and
 `tests/test_table_view_chrome.py` checks in Chrome what only layout and the browser’s

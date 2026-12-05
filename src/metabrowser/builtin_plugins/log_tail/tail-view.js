@@ -40,25 +40,15 @@ export async function mount(mb, container, context, signal) {
   status.className = "log-tail-status";
   status.setAttribute("role", "status");
   container.replaceChildren(status);
-  if (!path || !controls || mb.sourceKind() !== "filesystem") {
+  if (!path || !controls?.liveToggle || mb.sourceKind() !== "filesystem") {
     status.textContent = "Live follow is unavailable for this file.";
     return;
   }
 
   const toolbar = document.createElement("div");
   toolbar.className = "log-tail-toolbar";
-  toolbar.innerHTML = controls.toggleHtml({
-    key: "follow",
-    label: "Live",
-    icon: mb.icons.activity,
-    ariaLabel: "Follow live",
-    pressed: true,
-  });
-  const toggle = toolbar.querySelector("button");
-  if (!toggle) {
-    return;
-  }
-  toolbar.append(status);
+  const toggle = controls.liveToggle(container.ownerDocument, true);
+  toolbar.append(toggle, status);
   const output = document.createElement("pre");
   output.className = "log-tail-output";
   output.tabIndex = 0;
