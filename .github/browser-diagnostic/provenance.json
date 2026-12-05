@@ -1,0 +1,151 @@
+{
+  "schema": "dephased-input-provenance/v1",
+  "source_run": 47443952084,
+  "artifact": 15898539041,
+  "source_head": "466e430c2527f18a89786c30176660a096836652",
+  "artifact_sha256": "667f87b999cd9e9d851eaf9a192e00b58e5b48b1ca28ba3a785a48f8426ce76b",
+  "browser": {
+    "product": "Chrome/158.0.8127.88",
+    "revision": "@0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e",
+    "jsVersion": "15.8.62.31"
+  },
+  "copied": {
+    "prepare-base.cjs": {
+      "source": "prepare.cjs",
+      "sha256": "9e7330e94f5243b93b47eb853dc0ab8f856a6387db5b396157608c0e4d04df35"
+    },
+    "campaign-base.cjs": {
+      "source": "campaign.cjs",
+      "sha256": "743b08bc2e833ad57fda27d3e0d00bac92a090aaff752b551bd97d874be5455d"
+    },
+    "inputs.json": {
+      "source": "inputs.json",
+      "sha256": "2ceafe46841bfb6d55a4d3acaf051e526ff69bbe22e2c46f95f63fc765f72794"
+    },
+    "timing.cjs": {
+      "source": "timing.cjs",
+      "sha256": "7fb23f5b468c895b84f3bd26cc7a34a407bfc287b99f2e21813ac55df7fad147"
+    },
+    "fingerprint.py": {
+      "source": "fingerprint.py",
+      "sha256": "bf897d33303fa964777ccf8bf0f1e3dbcab737df023b94b6e129842f7c367f06"
+    },
+    "replay_receipts.py": {
+      "source": "replay_receipts.py",
+      "sha256": "3ef9e418ada95f15fae3cabc0b322c7629350076b277260f554fcfe5d4d6cddc"
+    },
+    "replay_observer.py": {
+      "source": "replay_observer.py",
+      "sha256": "e8c4a314065cf90ca2a1102e5360fe4506fe7903ab73c14bd7e8d7d33d336a41"
+    },
+    "capability.cjs": {
+      "source": "capability.cjs",
+      "sha256": "ebac4f2c739d577dbe82ac7ec3f204a0efeefd118332b1acbb3963a8bda11f4e"
+    },
+    "capability-check.cjs": {
+      "source": "capability-check.cjs",
+      "sha256": "61a76b50805f92b1bbdbcad0903b680c7fabbdc65b2771fc4ab8d1d5c0e990fd"
+    },
+    "smoke.cjs": {
+      "source": "smoke.cjs",
+      "sha256": "f54b633a863974e56251b70d1b8f13862dc1745939d96f54873a84cfad816ab7"
+    },
+    "smoke_replay.py": {
+      "source": "smoke_replay.py",
+      "sha256": "75dbe56876fee6ad2a4df50adcbe170ba2bfe9a94e2b2f79c45d950037db9d43"
+    },
+    "smoke_empty_observer.py": {
+      "source": "smoke_empty_observer.py",
+      "sha256": "0344eca288755174de655e2c62d6e3f3b9d92c0bc4075250f017f262a41b4330"
+    },
+    "inputs/capture-browser.js": {
+      "source": "inputs/capture-browser.js",
+      "sha256": "b3dd9fea5ba841387595c1b793c0b7d3b917287dfc16e930c526ddea2a5bf43d"
+    },
+    "inputs/capture-frame-trace.cjs": {
+      "source": "inputs/capture-frame-trace.cjs",
+      "sha256": "b4b5d2f7228216f43a727cd8c7b266dbef185e7f9da8cedfe61968be89edc2f7"
+    },
+    "inputs/frame-trace-hook.cjs": {
+      "source": "inputs/frame-trace-hook.cjs",
+      "sha256": "6a452f5eb41701bb708ca7f0b328ddf23e22f7c47bab28b9c7eb4bce5f72ee68"
+    },
+    "inputs/harness-run.py": {
+      "source": "inputs/harness-run.py",
+      "sha256": "e09923b8fa1bd1f100059b5f94ebb7dcb19ed6961caeb8ac2c388b52c8fd805f"
+    },
+    "inputs/observer-replay.py": {
+      "source": "inputs/observer-replay.py",
+      "sha256": "4c8b43af7087129db2924878a9df08412e3ac51970ad66c6abe18b44f0e2b5a1"
+    },
+    "inputs/probe.js": {
+      "source": "inputs/probe.js",
+      "sha256": "b684a37687d5b4f330384ea60be7124d84444429c01e09a9f208086c207c222b"
+    },
+    "server/browser_probe.py": {
+      "source": "server/browser_probe.py",
+      "sha256": "1cfef5704cc6cb4d95e2263dc984c58eb9e5007116f5876b61103852c0032aca"
+    },
+    "server/active/expected-dependencies.json": {
+      "source": "server/active/expected-dependencies.json",
+      "sha256": "ad738f893da6414de2bb58510017797cde1dafda4fbe761b4256ee2382f57450"
+    },
+    "server/active/run.py": {
+      "source": "server/active/run.py",
+      "sha256": "25d4aaf5bd35d7acb58a179fe134a8a33f4bbe3c910bc8470347ac47172557d3"
+    },
+    "server/active/server_probe.py": {
+      "source": "server/active/server_probe.py",
+      "sha256": "da6df69fc4ceb67fe7c69a014715d0cd1b0a898bd35ec9bbfef5807588388204"
+    },
+    "server/installed/run.py": {
+      "source": "server/installed/run.py",
+      "sha256": "85a976ce0c92846d76654cdafd4731363dd30490fec16b3eb12b6872c0f7941f"
+    },
+    "server/installed/server_probe.py": {
+      "source": "server/installed/server_probe.py",
+      "sha256": "057cb3ab9da3b0f79b42e94607267386ba325ab576b0a4803e854c6747599330"
+    },
+    "smoke-campaign-base.cjs": {
+      "source": "smoke_campaign.cjs",
+      "sha256": "5f54a8027c4fb2abf15d18df50d1abfe42fca7b12fb22245e26a03362f2ff49e"
+    }
+  },
+  "historical_corpus": {
+    "fingerprint": "a9d68af6d0b2b80706b7310212ee9d246a463feb928b967848eff7936883a229",
+    "launch_marker": "6acc122f9a0a9adb1f22821f97c62de17403933ffcfba358e54975f547b1e8b0",
+    "run": 47443952084,
+    "artifact": 15898539041,
+    "role": "Historical runner-specific identities only; never cross-run admission values"
+  },
+  "corpus_recipe": {
+    "source_commit": "9a462dbf8d2407302185bd78c51c0beaaee5361c",
+    "source_tree": "2548ea6de7f23b32aab96929f129cc94f979de7a",
+    "files": {
+      "devtools/bench_serving.py": "a2be142c00dddbd14a6d56777c9f62371cdce7f0a5c0ded87c56136487d06327",
+      "uv.lock": "595586bb603c6b1e58ad6a6adf7cc90bce751d2a1808a6bcaf37e049c751aee1",
+      "uv.toml": "6de25a9f66870a314098b4fa93d6dc9b593075bf8c6acf27e93421b16ec2718c",
+      "package-lock.json": "8a64f6cd2ebe3fb10f0337709efdedefb15e3668ea21a7022c75c80feb598cbc"
+    },
+    "install_recipe": {
+      "python": "3.13.14",
+      "node": "v24.18.0",
+      "uv": "0.11.26",
+      "python_install": "uv --config-file uv.toml sync --locked --all-extras --all-groups",
+      "node_install": "npm ci",
+      "generator": "devtools.bench_serving.build_project_corpus(root, 10)"
+    },
+    "structure": {
+      "projects": 10,
+      "shape": 2,
+      "files": 393892,
+      "dirs": 38271
+    },
+    "scope": "Same generator and locked install recipe/shape; reconstructed trees have distinct runner-specific mtimes and inode identities"
+  },
+  "corpus_preflight_correction": {
+    "refused_run": 47454775653,
+    "observation_scope": "Stopped before browser capability or any server arm",
+    "reason": "Historical fingerprint includes per-entry nanosecond mtimes; launch marker includes device/inode identities. Require only current-run baseline equality."
+  }
+}

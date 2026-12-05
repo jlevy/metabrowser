@@ -1,0 +1,17 @@
+{
+  "status": "ready-for-independent-review",
+  "checks": [
+    "node calibration/smoke.cjs: passed; no browser or product launched",
+    "node --check capture.cjs: passed",
+    "scoped Make format-markdown: passed",
+    "git diff --check: passed",
+    "preceding60-file diagnostic freeze unchanged"
+  ],
+  "artifact_evidence": {
+    "run": 47455875992,
+    "artifact": 15903934401,
+    "digest": "a02b01c317786dea2cefafeb6f06c890a94e7aea5c5e550735eb6f404dd8e05e"
+  },
+  "browser_or_hosted_launched": false,
+  "product_changes": false
+}
