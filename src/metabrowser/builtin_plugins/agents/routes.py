@@ -718,6 +718,9 @@ def _locate(request: Request, *, qualified: bool = False, direct_file: bool = Fa
         home = home_of(target, served_root())
         if home is None:
             raise _Refusal(404, "no_agent_homes", "This file is not inside an agent home", "path")
+        # A plain transcript can page its own records. An indexed-only rollout needs
+        # the catalog's segment and lineage metadata before the history store can answer.
+        direct_file = direct_file and target.suffix == ".jsonl"
         scope = _scope(
             request, homes=[home], folder=_relative(home.path) or "", wait=not direct_file
         )
