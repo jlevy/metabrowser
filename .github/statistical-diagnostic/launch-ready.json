@@ -1,0 +1,13 @@
+{
+  "status": "frozen-fixed-study-inputs",
+  "release_authorized": false,
+  "experiment_id": "cli-0170-statistical-qualification-001",
+  "schedule_sha256": "31e750686e2bfc3eea7deb0c7f882db119912b990f8f5eddfceaee46d4a9a4d4",
+  "identities_sha256": "9590112a84794711fbe290289e8465701f906f197921314f40df4ca5b8edb844",
+  "wheel_receipt_sha256": "ee4942e7a13989807275f4c136a9e5bec64d87eee7205b2cdad9d969753d0a6e",
+  "analysis_manifest_sha256": "47a288ec965b9253e766357e4e47f4118059a25f5dd7270ab290e99e5e671df8",
+  "candidate_wheel_sha256": "86f3b67efe4df83060a08729ae7146dc0fb1b36ffeb0c595198ee0709cef2504",
+  "capture_driver_sha256": "8e99137cf14f30ecc0839f5c15a4a96f21b54db18b8579cce82fbd0b3671aaa7",
+  "smoke_workflow_head": "026469ab0bf95f179eaf643f4c629cfb86390da9",
+  "smoke_capture_driver_sha256": "8e99137cf14f30ecc0839f5c15a4a96f21b54db18b8579cce82fbd0b3671aaa7"
+}

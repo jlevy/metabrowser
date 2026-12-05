@@ -1,0 +1,26 @@
+{
+  "schema": "cli-0170-statistical-simulation/v1",
+  "synthetic_only": true,
+  "measured_product": false,
+  "purpose": "Numerical implementation check under specified independent models, not validation that hosted observations follow them",
+  "results": [
+    {
+      "distribution": "normal",
+      "repetitions": 2500,
+      "seed": "statistical-analysis-validation-v1",
+      "individual_coverage": 0.9864,
+      "detection_at_ratio_1_3": 0.9128,
+      "equivalence_at_ratio_1": 0.832,
+      "worst_case_monte_carlo_95_half_width": 0.0196
+    },
+    {
+      "distribution": "two-point",
+      "repetitions": 2500,
+      "seed": "statistical-analysis-validation-v1",
+      "individual_coverage": 0.99,
+      "detection_at_ratio_1_3": 0.9248,
+      "equivalence_at_ratio_1": 0.8576,
+      "worst_case_monte_carlo_95_half_width": 0.0196
+    }
+  ]
+}

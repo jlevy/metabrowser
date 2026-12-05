@@ -1,0 +1,49 @@
+{
+  "schema": "cli-0170-qualification-interface/v1",
+  "experiment_id": "cli-0170-statistical-qualification-001",
+  "status": "design-staged-awaiting-final-candidate",
+  "launch_ready": false,
+  "schedule_sha256": "31e750686e2bfc3eea7deb0c7f882db119912b990f8f5eddfceaee46d4a9a4d4",
+  "roles": {
+    "published": "published 0.16.0 fixed reference",
+    "earlier": "earlier passing 0.17.0 fixed diagnostic reference",
+    "held": "final candidate frozen before observations; also both AA pseudo-roles"
+  },
+  "campaign": {
+    "schema": "cli-0170-statistical-qualification-campaign/v1",
+    "required_additions": [
+      "experiment_id",
+      "identities_sha256",
+      "identities.<role>.tree"
+    ],
+    "inherited_fields": [
+      "shard_id",
+      "schedule_sha256",
+      "integrity_ok",
+      "status",
+      "host_identity",
+      "units"
+    ],
+    "admitted_arm_additions": {
+      "record_stdout_path": "relative retained stock recorder stdout path",
+      "record_stderr_path": "relative retained stock recorder stderr path",
+      "raw_sha256": "optional producer raw byte SHA-256; independently computed by collector"
+    }
+  },
+  "collector": {
+    "command": "node analyze.cjs frozen-identities.json h01/campaign.json h02/campaign.json h03/campaign.json h04/campaign.json h05/campaign.json h06/campaign.json h07/campaign.json h08/campaign.json",
+    "frozen_identities_digest": "SHA-256 of exact canonical frozen-identities.json bytes, identical on all hosts",
+    "ledger_experiment": "cli-0170-statistical-qualification-001",
+    "raw_identity": "nonce, origin, exact source commit and artifact digest; raw primary metrics equal ledger",
+    "pure_entry": "analyzeCampaigns(campaigns, frozenIdentities); admitted arms carry raw, raw_sha256 and record_output:{stdout,stderr}",
+    "stopped_shards": "retain all scheduled slots with explicit not-run/refused reason and actual partial host identity; integrity_ok=false",
+    "report_schema": "cli-0170-statistical-qualification-analysis/v1"
+  },
+  "freeze": {
+    "stage": "identity-stage.json",
+    "output": "frozen-identities.json",
+    "mode": "create-only before observations",
+    "readiness": "identity freeze is necessary but not sufficient; independent parent launch manifest and smoke required"
+  },
+  "release_qualification": false
+}
