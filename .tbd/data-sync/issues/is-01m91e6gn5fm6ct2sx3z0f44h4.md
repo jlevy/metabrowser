@@ -5,7 +5,7 @@ title: Rebase the Agents stack after the CLI release
 kind: task
 status: in_progress
 priority: 2
-version: 5
+version: 6
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: other
@@ -23,7 +23,7 @@ parent_id: is-01m914awqme74ftn1qbvvvpzm9
 hold: null
 hold_until: null
 created_at: 2026-12-04T21:08:39.714Z
-updated_at: 2026-12-04T21:18:32.769Z
+updated_at: 2026-12-05T17:46:24.720Z
 started_at: 2026-12-04T21:09:32.367Z
 ---
 The final exact #1091 hosted run passed all 19 executed jobs, but ci-ok detected a merge conflict against main after #1096. The merge touches docs/design-system.md, the GitHub pull page, and the plugins CLI transcript. Resolve at the owning layers while retaining the formal stack and current working copies.
@@ -31,3 +31,5 @@ The final exact #1091 hosted run passed all 19 executed jobs, but ci-ok detected
 ## Notes
 
 Rebased all ten stack layers in an isolated clone over 8123c583, preserving real native hooks, the release Markdown dependency and diff-table guidance, and inline PR metadata. Astra reviewed the six conflict-resolution patches in the 61-commit range comparison. All ten rebased drafts and their exact guided reviews are published and verified in stack 1064. Default preview confirmed serving e25ed9dd6. Rebased hosted run 47427013465 is in progress.
+
+Status reconciliation: lower draft heads #1061 through #1090 still show failed checks. The common unit failure is the consumed changelog fragment link in experiment 151. Main contains its correction (e080db5e1) and the integrated tip contains the equivalent fix (e4bb6b580). Current main CI 47484928889 and integrated draft CI 47468682639 are green. Update and qualify the owning layers against current main before merge.

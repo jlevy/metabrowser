@@ -5,7 +5,7 @@ title: Review and verify both view-layout PR layers
 kind: task
 status: in_progress
 priority: 2
-version: 14
+version: 16
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: pr
@@ -20,6 +20,10 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47446170582
     at: 2026-12-04T23:22:52.954Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47468682639
+    title: Integrated Agents draft with request feed
+    at: 2026-12-05T17:46:25.900Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -32,7 +36,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-04T18:16:17.394Z
-updated_at: 2026-12-04T23:46:20.702Z
+updated_at: 2026-12-05T17:46:25.901Z
 started_at: 2026-12-04T19:05:55.907Z
 ---
 Run browser design and functional review, record evidence in the plan spec, add changelog and guides, and verify the formal remote stack and both exact-head CI results.
@@ -43,3 +47,5 @@ Stack 1064 verified. Earlier layers #1081, #1085 and #1090 passed. On #1091, Chr
 Chart follow-up cc7b96cf7 is pushed at the apex of formal stack #1064. Real Codex and Chrome verified the independent selectors, six-hour backfill, labeled model rows, staggered animation and reduced motion. Beads mb-afqz, mb-7dek and mb-3tpa are closed. Full local verify reproduced unrelated Git checkout/fixture worker timeouts with three workers (mb-4y3q). GitHub cancelled the obsolete e25ed9dd6 run after intervention. The exact cc7b96cf7 run 47431191487 has four initial jobs queued and no runner starts after ten minutes, alongside the repository CI backlog. Keep this review bead open for the hosted verdict.
 Agent cockpit follow-up ffd358274 and documentation-only e4bb6b580 are pushed. All six user-facing beads closed with a real browser check (initial prompt recovered, shared Tree/JSON Source and lazy KPress Markdown), focused nested Conversation and usage Chrome tests, 101 focused Python/design tests, and five golden files. Broader local Agents navigation timed out before reaching Agents. Hosted ffd358274 had two unit failures on the stale release evidence link already corrected on main; e4bb6b580 carries that single link and both local test modules passed (387 tests). Exact hosted rerun 47446170582 remains tracked here.
 Hosted CI 47446170582 finished successfully at draft head e4bb6b580 with all 28 jobs green.
+
+The integrated draft at 4b52c586 passed all 28 hosted checks including stack integration and ci-ok. The lower layout and meter layers still show failed checks on older heads. Retain the bead until lower review and fresh qualification are recorded. The full local run was stopped after equivalent hosted checks passed.

@@ -1,0 +1,21 @@
+---
+type: is
+id: is-01m93n1b7r0ps4x04bqnj8y9f4
+title: Attribute native Treemap startup and interaction delays
+kind: task
+status: open
+priority: 2
+version: 2
+spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
+refs:
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47490825715/artifacts/15920814507
+    title: Quiet-start native gate with the full Treemap case
+    at: 2026-12-05T17:47:50.796Z
+labels: []
+dependencies: []
+parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
+created_at: 2026-12-05T17:46:39.223Z
+updated_at: 2026-12-05T17:47:50.798Z
+---
+Review all failed Treemap rows from the exact native qualification and quiet replay. Separate tab-to-request, rollup response/body, label mounting, frame, font/geometry and hover work. Prioritize repeatable user-visible latency before DOM microbench ratios. Use existing traces where possible, instrument narrowly, and confirm material treatment with independent paired runs.
