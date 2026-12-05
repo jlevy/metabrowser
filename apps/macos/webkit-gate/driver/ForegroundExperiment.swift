@@ -4,7 +4,7 @@ import Foundation
 
 @MainActor
 final class ForegroundExperiment: NSObject {
-    static let identifier = "native-foreground-001"
+    static let identifier = "native-source-task-001"
     static let settleSeconds = 1.0
     static let maximumEvents = 256
     let condition: String

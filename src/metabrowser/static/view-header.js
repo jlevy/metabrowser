@@ -1,3 +1,4 @@
+globalThis.__mbTaskAsset?.("view-header", "enter", document.currentScript?.src ?? null);
 // A file's and a folder's view header (docs/design-system.md, "View Headers"): the rows
 // renderFile in app.js draws above a view, and the folder line its live refresh rewrites.
 //
@@ -340,3 +341,5 @@
 
   window.MetabrowserViewHeader = Object.freeze({ create });
 })();
+
+globalThis.__mbTaskAsset?.("view-header", "exit", document.currentScript?.src ?? null);

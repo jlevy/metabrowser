@@ -44,7 +44,7 @@ import { CHROME, Connection, sleep } from "../../../explorations/performance-loo
 import { Cleanup, cleanUpBeforeExit, startMetab, terminate, within } from "./processes.mjs";
 import { BENCHMARK_ASSETS, startStatic } from "./static-server.mjs";
 import { median } from "./summary.mjs";
-import { CASE, EXPERIMENT, PAIRS, SCHEDULE, admissionErrors, requireHosted, summarizeForeground } from "../../../.github/native-foreground/contract.mjs";
+import { CASE, EXPERIMENT, PAIRS, SCHEDULE, admissionErrors, requireHosted, summarizeForeground } from "../../../.github/native-source-task/contract.mjs";
 
 /**
  * @typedef {import("./summary.mjs").Metric} Metric
@@ -1320,6 +1320,8 @@ async function measure(options, caseNames, cleanup) {
   const scratch = path.join(options.out, "scratch");
   fs.mkdirSync(scratch, { recursive: true });
   const probe = fs.readFileSync(path.join(HERE, "probe.js"), "utf8");
+  const taskObserver = fs.readFileSync(path.join(ROOT, ".github/native-source-task/observer.js"), "utf8");
+  const controlProbe = fs.readFileSync(path.join(ROOT, ".github/native-source-task/control.js"), "utf8");
   // The treemap folder is written only for a run that has its case.
   const treemapRoot = caseNames.some((name) => CASES[name].treemapCorpus)
     ? path.join(options.out, "corpus-treemap")
@@ -1407,7 +1409,7 @@ async function measure(options, caseNames, cleanup) {
       for (const slot of order) {
         const engine = "webkit";
         const condition = slot.condition;
-        process.env.MB_NATIVE_FOREGROUND_CONDITION = condition;
+        process.env.MB_NATIVE_FOREGROUND_CONDITION = "confirmed";
         process.env.MB_NATIVE_FOREGROUND_SLOT = slot.id;
         const load = loadAverage();
         const locked = await screenLocked();
@@ -1420,9 +1422,11 @@ async function measure(options, caseNames, cleanup) {
         /** @type {Metric[]} */
         let metrics = [];
         try {
-          record = await webkitSample(driver, url, script, scratch, cleanup);
+          const sampleUrl = condition === "app" ? url : servers.metab + "/static/native-source-task-control.html";
+          const taskScript = "globalThis.__mbTaskConfig = " + JSON.stringify({condition, slot:slot.id}) + ";\n" + taskObserver + "\n";
+          record = await webkitSample(driver, sampleUrl, taskScript + (condition === "app" ? script : controlProbe), scratch, cleanup);
           if (record.capture_error || record.foreground_refusal) throw Error(record.capture_error ?? "foreground refused before navigation");
-          metrics = definition.metrics(record);
+          metrics = condition === "app" ? definition.metrics(record) : [];
         } catch (caught) {
           error = String((caught instanceof Error && caught.message) || caught);
         }

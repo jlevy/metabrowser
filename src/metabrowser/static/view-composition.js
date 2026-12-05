@@ -1,3 +1,4 @@
+globalThis.__mbTaskAsset?.("view-composition", "enter", document.currentScript?.src ?? null);
 // Generic file-preview composition shared by the shell and browserless sessions.
 
 (() => {
@@ -665,3 +666,5 @@
     stagedFile,
   });
 })();
+
+globalThis.__mbTaskAsset?.("view-composition", "exit", document.currentScript?.src ?? null);
