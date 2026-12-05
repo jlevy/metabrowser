@@ -35,8 +35,7 @@
   font-variant-numeric: var(--tabular-numerals);
 }
 
-.sqlite-info-muted,
-.sqlite-info-loading {
+.sqlite-info-muted {
   color: var(--muted);
 }
 
@@ -58,7 +57,6 @@
   margin: 8px 0 4px;
 }
 
-.sqlite-loading,
 .sqlite-empty {
   color: var(--muted);
 }

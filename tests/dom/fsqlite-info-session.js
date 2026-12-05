@@ -24,6 +24,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { FakeElement } = require("./pulls-test-dom.js");
+const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const plugins = path.join(repoRoot, "src/metabrowser/builtin_plugins");
@@ -32,6 +33,9 @@ const recording = JSON.parse(
 ).answers;
 
 globalThis.document = { createElement: (tag) => new FakeElement(tag) };
+const sandbox = createSdkSandbox();
+sandbox.document = globalThis.document;
+const { createLoadingProgress } = sandbox.metabrowser;
 
 /** Every element under *node*, in document order. */
 function* walk(node) {
@@ -62,8 +66,8 @@ function readPage(root) {
       lines.push(
         `${label.textContent}: ${value.textContent}${marks.length ? `  (${marks.join(", ")})` : ""}`,
       );
-    } else if (has(element, "sqlite-info-loading")) {
-      lines.push(`(${element.textContent})`);
+    } else if (element.getAttribute("role") === "alert") {
+      lines.push(`[${element.dataset.severity} alert] ${element.textContent}`);
     }
   }
   return lines;
@@ -89,6 +93,7 @@ async function main() {
     const asked = [];
     return {
       asked,
+      createLoadingProgress,
       formatInteger,
       plugins: {
         load: (name) => {
@@ -118,8 +123,12 @@ async function main() {
     const container = new FakeElement("div");
     const fake = sdk();
     const view = mountStoreInfo(container, { path: store }, fake);
-    assert.deepEqual(readPage(container), ["(Reading this store…)"], "it says it is reading");
+    const progress = container.firstChild.firstChild;
+    assert.equal(progress.getAttribute("role"), "status");
+    assert.ok(progress.getAttribute("aria-label"));
+    assert.equal(container.textContent, "", "the initial wait adds no visible copy");
     await view.ready;
+    assert.equal(container.contains(progress), false, "the answer replaces the placeholder");
     const shown = readPage(container);
     // The page draws exactly the model, which puts the store's section first.
     const model = storeModel(recording[store].body, { formatInteger }, infoModel);
@@ -173,10 +182,12 @@ async function main() {
         },
       }),
     );
+    const progress = container.firstChild.firstChild;
     view.dispose();
     release();
     await view.ready;
     assert.equal(signal.aborted, true, "disposal aborts the request");
+    assert.equal(container.contains(progress), false, "disposal removes the placeholder");
     transcript.lifecycle["disposed before its answer"] = readPage(container);
   }
 
@@ -207,7 +218,9 @@ async function main() {
       { path: "notes/fsqlite.json" },
       sdk({ load: () => Promise.reject(new Error("no sqlite")) }),
     );
+    const progress = container.firstChild.firstChild;
     await view.ready;
+    assert.equal(container.contains(progress), false, "the alert replaces the placeholder");
     const shown = readPage(container);
     assert.equal(shown.length, 1);
     transcript.lifecycle["the SQLite plugin failed to load"] = shown;

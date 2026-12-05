@@ -54,6 +54,7 @@ async function main() {
   const href = ({ path, query }) => `/view/${path}?${query}`;
   const realTimers = { setTimeout: global.setTimeout, clearTimeout: global.clearTimeout };
   global.document = { createElement: (tag) => new Element(tag) };
+  sdk.document = global.document;
   global.window = {
     metabrowser: {
       ...sdk.metabrowser,
@@ -103,17 +104,19 @@ async function main() {
     const view = render(container, { path });
     await turn();
     const progress = container.querySelector(".index-progress");
-    assert.equal(progress.hidden, false);
+    assert.equal(progress.hidden, true);
     assert.equal(progress.getAttribute("role"), "status");
-    const indicator = progress.querySelector(".index-progress-spinner");
-    assert.equal(indicator.getAttribute("aria-hidden"), "true");
-    const cold = progress.textContent;
+    const indicator = container.querySelector(".mb-loading-block");
+    assert.equal(indicator.hidden, false);
+    assert.equal(indicator.textContent, "");
+    const cold = indicator.getAttribute("aria-label");
     assert.equal(sdk.MetabrowserSourceLineAnchors.preferredView(current), "table");
 
     answer = { ...answer, paths_checked: 512 };
     poll();
     await turn();
-    assert.equal(progress.querySelector(".index-progress-spinner"), indicator);
+    assert.equal(container.querySelector(".mb-loading-block"), indicator);
+    assert.equal(progress.hidden, false);
     const discovery = progress.textContent;
 
     answer = {
@@ -131,6 +134,7 @@ async function main() {
     const link = row.firstElementChild;
     const count = catalog.querySelector(".table-catalog-estimate").textContent;
     assert.equal(progress.hidden, true);
+    assert.equal(indicator.hidden, true);
     assert.equal(link.getAttribute("href"), "/view/people?table=person%2Fv2");
 
     answer = { ...answer, state: "indexing" };
@@ -212,7 +216,7 @@ async function main() {
           "partial index": partial,
           "bounded scan": bounded,
           "published table": { label: link.textContent, count, href: link.getAttribute("href") },
-          "background refresh": "the catalog stays visible without its indexing spinner",
+          "background refresh": "the catalog stays visible during a quiet refresh",
           "return before the renderer arrives": "the catalog keeps the same links",
           "return from a mounted table": href(mounted.catalogAddress),
         },

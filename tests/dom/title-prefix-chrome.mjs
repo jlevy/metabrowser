@@ -275,6 +275,7 @@ const MEASURE = `async (titles) => {
       { number: 7, tab: "", reader: { initial: { etag: null, body: envelope }, fetchAfterMs: 0 } },
       {
         errors: mb.errors,
+        createLoadingProgress: mb.createLoadingProgress,
         perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
         ensureAsset: async () => {},
         loadKpressAssets: async () => {},

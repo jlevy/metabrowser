@@ -308,8 +308,7 @@ export function mountWikiTransclusion(container, sourceElement, resolved, mb, op
     throw new Error("Wiki transclusion requires a document");
   }
   const aside = document.createElement("aside");
-  // A placeholder that was pending shows a status suffix in its text; the
-  // authored label it recorded is the name of the note.
+  // The authored label supplies the accessible name while the note is absent.
   const label = boundedTransclusionLabel(
     sourceElement.getAttribute("data-mb-wiki-label") || sourceElement.textContent || resolved.path,
   );
@@ -318,7 +317,7 @@ export function mountWikiTransclusion(container, sourceElement, resolved, mb, op
   aside.setAttribute("aria-label", `Embedded note: ${label}`);
   aside.setAttribute("aria-busy", "true");
   aside.setAttribute("data-metabrowser-transclusion-status", "loading");
-  aside.textContent = `Loading embedded note: ${label}…`;
+  aside.append(mb.createLoadingProgress("missing", `Loading embedded note: ${label}`));
   sourceElement.replaceWith(aside);
 
   const budget = options.budget || createTransclusionBudget();

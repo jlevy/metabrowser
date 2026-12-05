@@ -19,8 +19,8 @@ badge. Color is an event’s kind or a tool’s family, nothing else: an agent i
 bold, never a color.
 
 The overview shows
-[inline progress](../../design-system.md#progress-spinners-stay-neutral) as it reads
-session history to fill in details such as turn and event counts.
+[inline progress](../../design-system.md#loading-states-are-shapes-not-sentences) as it
+reads session history to fill in details such as turn and event counts.
 The checked count includes sessions whose details could not be read.
 
 ### Session Rows

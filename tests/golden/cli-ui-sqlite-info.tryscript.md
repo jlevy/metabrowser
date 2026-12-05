@@ -301,8 +301,7 @@ $ node tests/dom/sqlite-info-session.js
   },
   "a view disposed before its answer": {
     "notices": [],
-    "sections": {},
-    "loading": "Reading this database…"
+    "sections": {}
   }
 }
 ? 0

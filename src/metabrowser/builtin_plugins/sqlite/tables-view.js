@@ -12,6 +12,7 @@ import { overviewModel, schemaModel } from "./tables-model.js";
  * @typedef {object} TablesSdk
  * @property {(plugin: string, route: string, params: Record<string, unknown>, options?: {signal?: AbortSignal}) => Promise<unknown>} fetchPluginData
  * @property {(value: number) => string} formatInteger
+ * @property {MetabrowserPublicSdk["createLoadingProgress"]} createLoadingProgress
  * @property {{href: (target: {path: string}) => string, open: (target: {path: string}) => Promise<unknown>}} navigation
  * @property {{load: (name: string) => Promise<unknown>}} plugins
  *
@@ -63,14 +64,15 @@ function refusal(error, fallback) {
  * @template Payload
  * @param {HTMLElement} container
  * @param {string} rootClass
+ * @param {HTMLElement} progress
  * @param {(signal: AbortSignal) => Promise<Payload>} fetch
  * @param {(root: HTMLElement, payload: Payload) => void} draw
  * @param {(root: HTMLElement, error: unknown) => void} fail
  * @returns {Mounted}
  */
-function mountFetched(container, rootClass, fetch, draw, fail) {
+function mountFetched(container, rootClass, progress, fetch, draw, fail) {
   const root = element("div", rootClass);
-  root.append(element("p", "sqlite-loading", "Reading this database…"));
+  root.append(progress);
   container.replaceChildren(root);
   const controller = new AbortController();
   let disposed = false;
@@ -91,6 +93,7 @@ function mountFetched(container, rootClass, fetch, draw, fail) {
     dispose() {
       disposed = true;
       controller.abort();
+      progress.remove();
     },
   };
 }
@@ -134,6 +137,7 @@ export function mountOverview(container, ctx, sdk) {
   return mountFetched(
     container,
     "sqlite-overview",
+    sdk.createLoadingProgress("missing", "Loading tables"),
     (signal) =>
       Promise.all([
         sdk.fetchPluginData("table", "tables", { path: ctx.path ?? "" }, { signal }),
@@ -199,6 +203,7 @@ export function mountSchema(container, ctx, sdk, plugin = "sqlite") {
   return mountFetched(
     container,
     "sqlite-schema",
+    sdk.createLoadingProgress("missing", "Loading schema"),
     (signal) => sdk.fetchPluginData(plugin, "schema", { path: ctx.path ?? "" }, { signal }),
     (root, payload) =>
       drawSchema(

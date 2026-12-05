@@ -11,8 +11,8 @@ env:
 ```console
 $ node tests/dom/softschema-collection-session.js
 {
-  "cold index": "Indexing collection…",
-  "collection discovery": "Indexing collection… 512 paths checked",
+  "cold index": "Indexing the collection",
+  "collection discovery": "512 paths checked",
   "partial index": "Some records may be missing because the scan reached its total size limit and 2 paths could not be read.",
   "bounded scan": "Some records may be missing because the scan reached its file and folder limit and 1 file was too large to read.",
   "published table": {
@@ -20,7 +20,7 @@ $ node tests/dom/softschema-collection-session.js
     "count": "577 records",
     "href": "/view/people?table=person%2Fv2"
   },
-  "background refresh": "the catalog stays visible without its indexing spinner",
+  "background refresh": "the catalog stays visible during a quiet refresh",
   "return before the renderer arrives": "the catalog keeps the same links",
   "return from a mounted table": "/view/people?table="
 }

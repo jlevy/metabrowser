@@ -844,7 +844,7 @@ async function details(api) {
       ),
     ),
   };
-  // The panel: its note while it reads, then its parts and links, from the two routes.
+  // The panel holds what its opener placed there until both routes finish.
   const asked = [];
   const answers = new Map([
     ["/api/event-log/failures", FAILURES],
@@ -856,15 +856,17 @@ async function details(api) {
     return { ok: body !== undefined, json: async () => body };
   };
   const panel = new Node("div");
+  const pending = new Node("span");
+  panel.append(pending);
   const painting = api.showDetails(
     panel,
     { client: PAGE, since: FAILURES.since },
     { fetch: fetchImpl, slowMs: 2000, openCommand: SETTINGS.open_command },
   );
-  const note = panel.outline();
+  const keptPending = panel.children[0] === pending;
   await painting;
   out.panel = {
-    "while it reads": note,
+    "kept opener’s pending node while reading": keptPending,
     asked,
     painted: panel.outline().map((text) => text.replace(/ · \d{1,2}:\d\d:\d\d.*$/, " · <time>")),
   };
@@ -886,6 +888,8 @@ async function details(api) {
     .filter((line) => line.startsWith("event-log-details-open"));
   const aborted = new AbortController();
   const left = new Node("div");
+  const abandoned = new Node("span");
+  left.append(abandoned);
   const leaving = api.showDetails(
     left,
     { client: PAGE },
@@ -893,7 +897,7 @@ async function details(api) {
   );
   aborted.abort();
   await leaving;
-  out.panel["closed before the answers"] = left.outline();
+  out.panel["left opener’s pending node after abort"] = left.children[0] === abandoned;
   const failing = new Node("div");
   await api.showDetails(
     failing,

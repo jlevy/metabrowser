@@ -329,7 +329,7 @@ const CHECKOUT_NOT_LISTED =
  *   advisory: string | null,
  *   refreshingRows?: number[],
  *   empty: string | null,
- *   progress: string | null,
+ *   progress: { count: string | null } | null,
  *   github: string | null,
  *   live: string,
  *   stacks: StackGrouping,
@@ -454,20 +454,23 @@ function watchPaused(envelope) {
  * @returns {MetabrowserOperationalStatus | null}
  */
 export function describeOperationalStatus(connection, holding) {
-  if (connection === null || connection.state === "connected" || connection.text === "") {
+  // The cold list owns its pending shape, including when a tab is restored without repainting.
+  if (
+    connection === null ||
+    connection.state === "working" ||
+    connection.state === "connected" ||
+    connection.text === ""
+  ) {
     return null;
   }
-  const working = connection.state === "working";
-  const busy = working || connection.retrying === true || connection.refreshing === true;
+  const busy = connection.retrying === true || connection.refreshing === true;
   const help = connection.help;
   return {
-    state: working
-      ? "working"
-      : holding
-        ? "degraded"
-        : connection.state === "paused" && !connection.canRefresh
-          ? "paused"
-          : "failed",
+    state: holding
+      ? "degraded"
+      : connection.state === "paused" && !connection.canRefresh
+        ? "paused"
+        : "failed",
     text: connection.text,
     busy,
     ...(connection.retrying ? { retrying: true } : {}),
@@ -478,7 +481,7 @@ export function describeOperationalStatus(connection, holding) {
             href: "https://cli.github.com/",
             disabled: false,
           }
-        : connection.canRefresh || (!working && busy)
+        : connection.canRefresh || busy
           ? {
               label: "Retry",
               disabled: !connection.canRefresh,
@@ -652,10 +655,12 @@ export function describePulls(envelope, page) {
     page.error === null;
   if (holding && belowTotal && (page.more || crawling)) {
     // As the nav's scan says "~N files scanned": a count only once one is known.
-    model.progress =
-      crawling && envelope.fetched > 0
-        ? `~${page.formatCount(envelope.fetched)} pull requests fetched`
-        : FETCHING;
+    model.progress = {
+      count:
+        crawling && envelope.fetched > 0
+          ? `~${page.formatCount(envelope.fetched)} pull requests fetched`
+          : null,
+    };
   }
   return model;
 }
@@ -4610,13 +4615,9 @@ export function mountPullsPanel(container, ctx, mb) {
     role: "status",
   });
   const foot = h("div", { class: "github-pulls-foot" });
-  // Below the last row held, while more are read or fetched: the nav's scan indicator, its
-  // spinner and words (`.index-progress` in styles.css), after the shared quiet period.
-  const progressText = h("span", { class: "index-progress-text" });
-  const progress = h("span", { class: "github-pulls-progress mb-delayed-loading" }, [
-    h("span", { class: "index-progress-spinner", "aria-hidden": "true" }),
-    progressText,
-  ]);
+  const counting = h("span", { class: "github-pulls-progress mb-delayed-loading" });
+  const updating = mb.createLoadingProgress("updating", FETCHING);
+  const missing = mb.createLoadingProgress("missing", FETCHING);
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
   container.classList.add("github-pulls");
   // The filters are the tab's toolbar: in the navigation's toolbar slot when the host has one,
@@ -6294,6 +6295,7 @@ export function mountPullsPanel(container, ctx, mb) {
               : h("span", { class: "github-pulls-total-scope" }, mb.countPartsNodes(summary.scope)),
           ]),
     );
+    const listMissing = model.connection?.state === "working";
     operational.update(panelShown ? model.operation : null);
     if (model.advisory === null) {
       advisory.remove();
@@ -6322,11 +6324,15 @@ export function mountPullsPanel(container, ctx, mb) {
     empty.textContent = model.empty ?? "";
     empty.hidden = model.empty === null;
     const footChildren = [];
-    if (model.progress !== null) {
-      if (progressText.textContent !== model.progress) {
-        progressText.textContent = model.progress;
+    if (listMissing) {
+      footChildren.push(missing);
+    } else if (model.progress !== null) {
+      if (model.progress.count !== null) {
+        mb.renderIndexProgress(counting, model.progress.count);
+        footChildren.push(counting);
+      } else {
+        footChildren.push(updating);
       }
-      footChildren.push(progress);
     }
     if (model.github !== null) {
       footChildren.push(
@@ -6343,7 +6349,7 @@ export function mountPullsPanel(container, ctx, mb) {
     if (!sameFoot) {
       foot.replaceChildren(...footChildren);
     }
-    const announcement = model.operation === null ? model.live : "";
+    const announcement = model.operation === null && !listMissing ? model.live : "";
     if (live.textContent !== announcement) {
       live.textContent = announcement;
     }
