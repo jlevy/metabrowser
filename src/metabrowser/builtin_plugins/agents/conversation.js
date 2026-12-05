@@ -611,7 +611,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
         if (row.role === "assistant" && row.text) {
           fragments.set(text, {
             sourceText: row.text,
-            path: row.locator.source === "rollout" ? (row.locator.path ?? path) : path,
+            path: row.locator.path ?? path,
             controller: null,
             handle: null,
             failed: false,

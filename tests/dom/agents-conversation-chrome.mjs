@@ -215,11 +215,12 @@ try {
     ".agents-conversation-nested .agents-conversation-nested .agents-conversation-events";
   await wait(`${grandchildRows} > li`);
   assert.match(await text(grandchildRows), /nested Codex reply/);
-  assert.equal(
-    await text(`${grandchildRows} .agents-conversation-text`),
-    "**nested Codex reply**",
-    "a binary-only source keeps its readable plaintext fallback",
+  await chrome.evaluate(
+    `document.querySelector(${selector(`${grandchildRows} .agents-conversation-text`)}).scrollIntoView({ block: "center" })`,
   );
+  const indexedMarkdown = `${grandchildRows} .agents-conversation-markdown strong`;
+  await wait(indexedMarkdown);
+  assert.equal(await text(indexedMarkdown), "nested Codex reply");
   await click(`${grandchildRows} button.agents-conversation-json`);
   await wait(".agents-conversation-source-dialog[open] .structured-tree");
   assert.match(await text(".agents-conversation-source-location"), /thread_history_1\.sqlite/);

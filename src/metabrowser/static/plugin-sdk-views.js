@@ -3847,7 +3847,7 @@
         sourceText,
         signal,
         dedupKey: host,
-        includeToc: "off",
+        fragment: true,
       }),
       mb.ensureAsset("inert-html"),
     ]);

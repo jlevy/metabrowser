@@ -43,6 +43,18 @@ with its description mended.
 a GitHub branch is read; a pinned revision always renders under the untrusted profile.
 `g1-aGFyYm9yLm1k` and `g1-YnJva2VuLm1k` are the two files’ names as Git paths.
 
+## Test: a fragment uses a cold Git path as its source
+
+```console
+$ printf '{"path":"g1-aGFyYm9yLm1k","fragment":true,"source_text":"**Pinned reply**"}' > pinned-fragment.json && metab checkout --ref main --api /api/kpress/render --data pinned-fragment.json --format json > pinned-fragment.out.json
+? 0
+```
+
+```console
+$ jq -c '{inert,formatted:(.html|contains("<strong>Pinned reply</strong>"))}' pinned-fragment.out.json
+{"inert":true,"formatted":true}
+```
+
 ## Test: the pinned file’s front matter parses
 
 ```console

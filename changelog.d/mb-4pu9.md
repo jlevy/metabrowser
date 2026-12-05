@@ -1,0 +1,1 @@
+- Render assistant Markdown in Conversation for indexed and large transcript sources.

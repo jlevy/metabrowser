@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Generator
 from pathlib import Path
 from threading import Event
@@ -10,7 +11,7 @@ from threading import Event
 import pytest
 
 from metabrowser import server
-from metabrowser.builtin_plugins.agents import catalog, routes
+from metabrowser.builtin_plugins.agents import catalog, claude, routes
 from metabrowser.builtin_plugins.agents.model import SessionSummary
 from metabrowser.builtin_plugins.agents.readers import as_dict, as_list
 from tests import agents_conversation_fixture as fixture
@@ -41,6 +42,123 @@ def _children(page: dict[str, object]) -> list[tuple[object, object]]:
         for item in as_list(row["children"])
         if (child := as_dict(item)) is not None
     ]
+
+
+@pytest.fixture
+def blocked_claude_discovery(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
+    resume = Event()
+
+    def blocked(*_args: object, **_kwargs: object) -> list[SessionSummary]:
+        if not resume.wait(timeout=10):
+            raise RuntimeError("test did not release discovery")
+        return []
+
+    monkeypatch.setattr(claude, "discover", blocked)
+    try:
+        yield
+    finally:
+        resume.set()
+        catalog.reset()
+
+
+@pytest.mark.usefixtures("blocked_claude_discovery")
+def test_cold_claude_result_recovers_its_same_bundle_child(served: syn.SyntheticHomes) -> None:
+    project = ".claude/projects/-work-alpha"
+    parent = f"{project}/{syn.S1}.jsonl"
+    child = f"{project}/{syn.S1}/subagents/{syn.AGENT_A}.jsonl"
+    status, page = call(routes.conversation_handler, path=parent)
+    assert status == 200
+    assert _children(page) == [("Tool output", syn.AGENT_A)]
+    assert (session := as_dict(page["session"])) is not None and session["child_ids"] == []
+    assert (family := as_dict(page["family"])) is not None and family["children_total"] == 0
+    descriptors = [item for row in _rows(page) for item in as_list(row["children"])]
+    assert len(descriptors) == 1
+    assert (descriptor := as_dict(descriptors[0])) is not None
+    assert descriptor["source_paths"] == [child]
+    assert descriptor["unavailable_reason"] is None
+    assert descriptor["relation_source"] == "result_record"
+    status, nested = call(routes.conversation_handler, path=child)
+    assert status == 200
+    assert _children(nested) == [("Tool output", syn.AGENT_B)]
+    assert catalog.catalog_for(served.claude).snapshot().state == "scanning"
+
+
+@pytest.mark.usefixtures("blocked_claude_discovery")
+def test_cold_claude_results_reject_invalid_ids_and_missing_bundle_evidence(
+    served: syn.SyntheticHomes,
+) -> None:
+    project = served.claude.path / "projects" / "-work-alpha"
+    parent = project / f"{syn.S1}.jsonl"
+    relative = parent.relative_to(served.root).as_posix()
+    records = [json.loads(line) for line in parent.read_text(encoding="utf-8").splitlines()]
+    result = records[-1]
+    for identifier in ("../aaa", "aaa/../../agent-aaa", "aaa.jsonl", "missing", "a" * 1000):
+        result["toolUseResult"] = {"agentId": identifier}
+        parent.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
+        status, page = call(routes.conversation_handler, path=relative)
+        assert status == 200 and _children(page) == []
+
+    result.pop("toolUseResult")
+    parent.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
+    status, page = call(routes.conversation_handler, path=relative)
+    assert status == 200 and _children(page) == []
+
+    child = project / syn.S1 / "subagents" / f"{syn.AGENT_A}.jsonl"
+    other_bundle = project / syn.S2 / "subagents"
+    other_bundle.mkdir(parents=True)
+    child.rename(other_bundle / child.name)
+    result["toolUseResult"] = {"agentId": "aaa"}
+    parent.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
+    status, page = call(routes.conversation_handler, path=relative)
+    assert status == 200 and _children(page) == []
+    child.symlink_to(other_bundle / child.name)
+    status, page = call(routes.conversation_handler, path=relative)
+    assert status == 200 and _children(page) == []
+
+
+def test_claude_result_keeps_only_metadata_for_its_recovered_source(
+    served: syn.SyntheticHomes,
+) -> None:
+    project = served.claude.path / "projects" / "-work-alpha"
+    parent = project / f"{syn.S1}.jsonl"
+    child = project / syn.S1 / "subagents" / f"{syn.AGENT_A}.jsonl"
+    child.with_suffix(".meta.json").write_text(
+        json.dumps({"parentAgentId": "unrelated", "description": "Same bundle"}), encoding="utf-8"
+    )
+    relative = parent.relative_to(served.root).as_posix()
+    page = ok(routes.conversation_handler, path=relative)
+    [row] = [row for row in _rows(page) if row["children"]]
+    [descriptor] = [as_dict(item) for item in as_list(row["children"])]
+    assert descriptor is not None and descriptor["title"] == "Same bundle"
+    assert descriptor["status"] == "finished"
+
+    duplicate = project / syn.S2 / "subagents" / child.name
+    duplicate.parent.mkdir(parents=True)
+    duplicate.write_bytes(child.read_bytes())
+    earlier = child.stat().st_mtime - 1
+    os.utime(duplicate, (earlier, earlier))
+    duplicate.with_suffix(".meta.json").write_text(
+        json.dumps({"description": "Other bundle"}), encoding="utf-8"
+    )
+    page = ok(routes.conversation_handler, path=relative)
+    known = next(
+        entry.summary
+        for entry in catalog.catalog_for(served.claude).snapshot().entries
+        if entry.summary.session_id == syn.AGENT_A
+    )
+    assert known.source_paths == (str(duplicate),)
+    [row] = [row for row in _rows(page) if row["children"]]
+    [descriptor] = [as_dict(item) for item in as_list(row["children"])]
+    assert descriptor is not None and descriptor["title"] is None
+    assert descriptor["status"] == "unknown"
+    exact = child.relative_to(served.root).as_posix()
+    assert descriptor["source_paths"] == [exact]
+    assert descriptor["unavailable_reason"] is None
+    status, addressed = call(routes.conversation_handler, path=exact)
+    assert status == 200
+    assert (original := as_dict(addressed["session"])) is not None
+    assert original["source_paths"] == descriptor["source_paths"]
+    assert original["title"] is None
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])

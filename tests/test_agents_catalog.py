@@ -159,6 +159,81 @@ def test_a_second_process_loads_every_summary_from_the_cache(served: syn.Synthet
     assert (second["from_cache"], second["read"]) == (13, 0)  # pyright: ignore[reportIndexIssue]
 
 
+@pytest.mark.parametrize("persisted", [False, True])
+def test_claude_lineage_refreshes_after_sidecar_and_child_directory_changes(
+    served: syn.SyntheticHomes, persisted: bool
+) -> None:
+    def refresh() -> dict[str, SessionSummary]:
+        if persisted:
+            catalog.reset()
+        home = catalog.catalog_for(served.claude)
+        assert home.complete(timeout=30)
+        return {entry.summary.session_id: entry.summary for entry in home.snapshot().entries}
+
+    before = refresh()
+    transcripts = {sid: Path(summary.source_paths[0]) for sid, summary in before.items()}
+    stats = {sid: path.stat() for sid, path in transcripts.items()}
+    child = transcripts[syn.AGENT_B]
+    sidecar = child.with_suffix(".meta.json")
+    meta = json.loads(sidecar.read_text(encoding="utf-8"))
+    meta.pop("parentAgentId")
+    sidecar.write_text(json.dumps(meta), encoding="utf-8")
+
+    reparented = refresh()
+    assert reparented[syn.AGENT_B].parent_id == syn.S1
+    assert reparented[syn.AGENT_A].child_ids == ()
+    assert set(reparented[syn.S1].child_ids) == {syn.AGENT_A, syn.AGENT_B}
+
+    added_id = "agent-new"
+    added = child.with_name(f"{added_id}.jsonl")
+    added.write_bytes(child.read_bytes())
+    added_sidecar = added.with_suffix(".meta.json")
+    added_sidecar.write_text(json.dumps({"parentAgentId": "aaa"}), encoding="utf-8")
+    arrived = refresh()
+    assert arrived[added_id].parent_id == syn.AGENT_A
+    assert arrived[syn.AGENT_A].child_ids == (added_id,)
+
+    added.unlink()
+    added_sidecar.unlink()
+    removed = refresh()
+    assert added_id not in removed
+    assert removed[syn.AGENT_A].child_ids == ()
+    for sid, path in transcripts.items():
+        assert (path.stat().st_size, path.stat().st_mtime_ns) == (
+            stats[sid].st_size,
+            stats[sid].st_mtime_ns,
+        )
+        assert removed[sid].records == before[sid].records
+        assert removed[sid].models == before[sid].models
+
+
+def test_a_late_summary_cannot_restore_lineage_from_before_discovery(
+    served: syn.SyntheticHomes,
+) -> None:
+    home = catalog.HomeCatalog(served.claude)
+    before = claude.discover(served.claude)
+    keyed = [(session, store.session_key(session, served.claude.path)) for session in before]
+    home._publish(keyed, DriftSummary(), NOW)  # pyright: ignore[reportPrivateUsage]
+    pending = [(claude.summarize(served.claude, session), key) for session, key in keyed]
+    child = next(session for session in before if session.session_id == syn.AGENT_B)
+    Path(child.source_paths[0]).with_suffix(".meta.json").write_text("{}", encoding="utf-8")
+    fresh = claude.discover(served.claude)
+    home._publish(  # pyright: ignore[reportPrivateUsage]
+        [(session, store.session_key(session, served.claude.path)) for session in fresh],
+        DriftSummary(),
+        NOW + 1,
+    )
+
+    for (summary, drift), key in pending:
+        home._record(  # pyright: ignore[reportPrivateUsage]
+            summary.session_id, key, summary, drift, False
+        )
+    summaries = {entry.summary.session_id: entry.summary for entry in home.snapshot().entries}
+    assert summaries[syn.AGENT_B].parent_id == syn.S1
+    assert summaries[syn.AGENT_A].child_ids == ()
+    assert set(summaries[syn.S1].child_ids) == {syn.AGENT_A, syn.AGENT_B}
+
+
 def test_an_append_rereads_only_the_session_that_grew(
     served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
 ) -> None:

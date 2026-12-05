@@ -8,6 +8,19 @@ async function main() {
     "../../src/metabrowser/builtin_plugins/agents/conversation.js"
   );
   const identity = { agent: "codex", session_id: "child", home: ".codex" };
+  const recovered = {
+    agent: "claude",
+    session_id: "agent-aaa",
+    home: ".claude",
+    relation_source: "result_record",
+    source_paths: [".claude/projects/demo/parent/subagents/agent-aaa.jsonl"],
+  };
+  assert.deepEqual(childSubject(recovered), { path: recovered.source_paths[0] });
+  assert.equal(
+    sessionKey(recovered),
+    sessionKey({ ...recovered, relation_source: "catalog_and_record" }),
+    "the exact source stays bound to the child read while its logical identity stays stable",
+  );
   const read = [];
   const painted = [];
   const branch = createConversationState(

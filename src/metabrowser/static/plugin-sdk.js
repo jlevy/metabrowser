@@ -1494,6 +1494,7 @@
               body: JSON.stringify({
                 path,
                 profile,
+                fragment: options?.fragment,
                 source_text: sourceText,
                 view: viewId || "document",
               }),
