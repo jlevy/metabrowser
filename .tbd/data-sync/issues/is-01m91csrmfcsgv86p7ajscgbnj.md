@@ -5,7 +5,7 @@ title: Attribute the final CLI first-byte and interaction sampling hold
 kind: bug
 status: in_progress
 priority: 1
-version: 34
+version: 35
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47417570076/artifacts/15886431807
@@ -76,7 +76,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-04T20:44:13.326Z
-updated_at: 2026-12-05T03:00:50.463Z
+updated_at: 2026-12-05T04:18:29.156Z
 started_at: 2026-12-04T20:44:14.151Z
 ---
 Exp-152 has a registered release hold on TTFB pairs 2/3/6 and interaction p95 pairs 4/5. Hard gates and exact documented backend equivalence pass. Navigation timing places most first-byte increase inside server wall time while the rendering stack changed no server path. Prepare preregistered focused diagnosis to split shell metadata executor wait, inventory, assembly and interaction processing/frame timing without modifying release product or admission thresholds.
@@ -110,3 +110,7 @@ User requested autonomous statistical qualification and 20-minute checkpoints, t
 Preregistered diagnostic launched after independent review, workflow 47470053997 at 719e7f6e1574b4d6b23bdcc7a170b65188d1b7d9. Frozen launch manifest ed9343f116dcd06ef60c1e20e76007f17c8edcbd7ffa0e297a4ea617b976bf35, runner manifest 36882b0306641de7d252d7efc0edc73b9aad7c9faca3fe43253d93131d086804, analysis manifest 8b8551b45046fc3acbd3e925e7bc1724876be560359f3e82773831d7beb758fd, schedule 8012c2b5581ee42f56987cb457a0e87a6349d88f6bc02f899e9e09b0101d0108. Eight fixed hosts, 128 triplets, 32 same-wheel controls, 448 scheduled captures. Four simultaneous intervals. No adaptive stopping/replacements or interpretation before original attempt completes. Use .bench/cli-0170-statistical-results/collect.sh to verify all eight immutable artifacts and apply the reviewed analyzer once. Original release hold stands.
 
 Readiness recovery launched as original attempt 1 at https://github.com/jlevy/metabrowser/actions/runs/47470705044, instrumentation commit 8c39c2cf2685c793c9f72fd0ad0711b27824d6f8, launch receipt SHA-256 7a80d9c5abc45b136fda9d1b8a67ccf91df5c8d875f1afc6ede1e76573384ba8. Independent review verified all 448 slots in the original attempt were unrun and all 176 artifact-member hashes matched. The readiness-only fix accepts the pinned uv version's platform annotation. The 128 triplets, 32 controls, eight hosts, frozen analyzer, and release hold carry forward unchanged.
+
+Fixed campaign 47470705044 completed all 448 slots. Authenticated all eight original run ZIPs and 12,663 member hashes. Frozen report SHA-256 f7f6a29ed0ad9c123111986d164fde4b1d342eb85d6c584bb7ee78ebe9a7a708; independent Astra replay and raw-pair recomputation matched. Held/published p95 0.910× (0.810–1.023), TTFB 0.982× (0.855–1.129), n=117. Held/earlier p95 0.911× (0.817–1.016), TTFB 1.031× (0.904–1.176), n=116. These are descriptive because h04 retained 1 control versus 2 required (25 total). The intervals include parity and lie inside the practical margin. All four preregistered decisions remain null. One retained absolute stylesheet miss occurred on published control h08-u13-s1 (81.2ms vs75); no admitted held hard miss. No exp-152 waiver. Initial review evidence at .bench/cli-0170-final-user-review/cli-statistical-evidence.md.
+
+Exact refusal analysis from retained stock stdout: 21 Chrome profile rmtree ENOTEMPTY after raw write (including 2 h04 controls), 2 trusted-count mismatches before raw write (including 1 h04 control), 3 loader-coverage refusals below the fixed 80% requirement. Correct teardown under mb-9oa8 with unchanged measurement and validation, verify it separately, then freeze a new prospective experiment; do not reconsider the old admissions.

@@ -5,7 +5,7 @@ title: Preserve browser benchmark captures when profile cleanup races Chrome
 kind: bug
 status: in_progress
 priority: 2
-version: 3
+version: 4
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47455875992/artifacts/15903934401
@@ -17,7 +17,11 @@ parent_id: is-01m91csrmfcsgv86p7ajscgbnj
 hold: null
 hold_until: null
 created_at: 2026-12-05T00:53:05.588Z
-updated_at: 2026-12-05T04:15:22.493Z
+updated_at: 2026-12-05T04:18:29.752Z
 started_at: 2026-12-05T04:15:22.492Z
 ---
 Hosted cadence run 47455875992 wrote the browser profile, trace, and server response for arm 5 before temporary Chrome profile removal failed with ENOTEMPTY. The measurement launcher aborted and did not produce the ordinary receipt for that arm. Preserve already-written measurement evidence and report cleanup separately, with bounded teardown, without accepting a capture that failed measurement validation. Keep the frozen cadence run and release qualification unchanged.
+
+## Notes
+
+Fixed study https://github.com/jlevy/metabrowser/actions/runs/47470705044 authenticated and retained 21 after-write ENOTEMPTY capture refusals, including h04-u05-s1 and h04-u18-s2 same-build controls. These recordings stay refused. Stock capture-browser.js sends SIGTERM and may await exit after it happened because exitCode remains null on signal termination. It then immediately removes the profile without a bounded ENOTEMPTY retry while Chrome descendants can still write. Own the same child and mkdtemp path, preserve capture and teardown failures, and keep post-capture handling outside measurement. An Astra worker is preparing the focused correction in codex/benchmark-chrome-profile-teardown.
