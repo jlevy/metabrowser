@@ -1,0 +1,92 @@
+name: CLI candidate wheel rehearsal and backend qualification
+on:
+  push:
+    branches: [codex/cli-0170-qualification-preflight]
+permissions:
+  contents: read
+env:
+  UV_EXCLUDE_NEWER: "14 days"
+jobs:
+  project:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PYTEST_ADDOPTS: -o tmp_path_retention_policy=failed -o tmp_path_retention_count=1
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39
+        with:
+          version: "0.11.26"
+          checksum: "6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0"
+          python-version: "3.13.14"
+          enable-cache: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: "24.18.0"
+      - name: Run make verify on the exact candidate checkout
+        run: |
+          set -euo pipefail
+          planned=.github/cli-0170-qualification-preflight/roles.json
+          candidate=$(jq -er .roles.held.commit "$planned")
+          tree=$(jq -er .roles.held.tree "$planned")
+          test "$(git rev-parse 'HEAD^1')" = "$candidate"
+          test "$(git rev-parse "$candidate^{tree}")" = "$tree"
+          scratch="$RUNNER_TEMP/mb-exact-candidate-verify"
+          mkdir -p "$scratch"/{uv,cargo}
+          git worktree add --detach "$scratch/candidate" "$candidate"
+          # Fixture paths outside the runner's home match normal CI rendering.
+          fixture_tmp=$(mktemp -d /tmp/metab-candidate-verify.XXXXXX)
+          case "$fixture_tmp" in
+            "$HOME"|"$HOME"/*) exit 2 ;;
+          esac
+          export TMPDIR="$fixture_tmp" UV_CACHE_DIR="$scratch/uv" CARGO_TARGET_DIR="$scratch/cargo"
+          cd "$scratch/candidate"
+          test -z "$(git status --porcelain)"
+          make verify
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39
+        with:
+          version: "0.11.26"
+          checksum: "6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0"
+          python-version: "3.13.14"
+          enable-cache: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: "24.18.0"
+      - name: Build and attest the final main source and comparator wheels
+        run: bash .github/cli-0170-qualification-preflight/build.sh
+      - name: Retain the wheel evidence before the separate backend run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cli-0170-qualification-wheels
+          path: ${{ runner.temp }}/mb-qualification-preflight/wheel-evidence
+          if-no-files-found: error
+          retention-days: 30
+      - name: Run the fixed guarded stock backend comparisons
+        run: bash .github/cli-0170-qualification-preflight/backend.sh
+      - name: Hash the backend evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/mb-qualification-preflight/evidence"
+          mkdir -p "$evidence"
+          cd "$evidence"
+          find . -type f ! -path './SHA256SUMS' -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+      - name: Retain backend evidence whether or not qualification passed
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cli-0170-qualification-backend
+          path: ${{ runner.temp }}/mb-qualification-preflight/evidence
+          if-no-files-found: warn
+          retention-days: 30
