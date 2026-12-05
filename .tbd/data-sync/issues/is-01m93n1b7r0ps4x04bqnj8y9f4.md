@@ -5,7 +5,7 @@ title: Attribute native Treemap startup and interaction delays
 kind: task
 status: in_progress
 priority: 2
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -19,7 +19,7 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-12-05T17:46:39.223Z
-updated_at: 2026-12-05T19:44:02.665Z
+updated_at: 2026-12-05T20:30:00.468Z
 started_at: 2026-12-05T17:50:17.194Z
 ---
 Review all failed Treemap rows from the exact native qualification and quiet replay. Separate tab-to-request, rollup response/body, label mounting, frame, font/geometry and hover work. Prioritize repeatable user-visible latency before DOM microbench ratios. Use existing traces where possible, instrument narrowly, and confirm material treatment with independent paired runs.
@@ -27,3 +27,5 @@ Review all failed Treemap rows from the exact native qualification and quiet rep
 ## Notes
 
 2026-12-05 offline preflight pins two authentic stock archives, the exact held installed and overlay folder module stamps, and four common-wrapper injection bytes. Pinned Node replay matches the receipt with 28 tests, including 24 synthetic switch joins across two synthetic counterbalanced pairs. Actual measured A/B needs one exact launcher/driver build, live WK script and response proofs, independently witnessed process incarnations and overhead checks. No hosted slots consumed or criteria changed.
+
+Treemap clock V2 preserves the original preflight and requires per-arm raw clock evidence before returning paired estimates. It validates actual modeled four-slot joins, refuses zero/missing/out-of-order data, and applies a single drift bound to endpoint feasibility. All 28 pinned Node checks passed. No live Swift capture or independently calibrated drift/error bound. Final manifest 9d55981ba05fd03d12ecce1e1e98780a606492e16bce55ed5aff950429fdc8dd.

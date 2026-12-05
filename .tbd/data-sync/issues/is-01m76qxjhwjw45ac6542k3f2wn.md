@@ -5,7 +5,7 @@ title: "Binary view: WebKit's forced layout after each content-visibility chunk"
 kind: task
 status: in_progress
 priority: 2
-version: 26
+version: 27
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -70,7 +70,7 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-11-12T02:03:21.019Z
-updated_at: 2026-12-05T20:13:41.971Z
+updated_at: 2026-12-05T20:30:01.220Z
 started_at: 2026-12-05T03:46:02.886Z
 ---
 From the WebKit gate: after each chunk of content-visibility blocks, WebKit's forced layout takes 70-525 ms against Chrome's under 10 ms (open 1.86-1.99x, Load more 1.39-2.46x, accented 2.1-2.7x). No small fix found yet. Also: the binary view re-renders all loaded chunks 150 ms after the first, because the first ResizeObserver callback sees lastWidth 0.
@@ -100,3 +100,5 @@ Authenticated stock-128 WebKit append diagnostic 47551073216, exact head 53b7d05
 2026-12-05 candidate next intervention removes a whole-run HTML join whose only production caller uses the lines and builds existing 128-line blocks. In-memory differential retained exact markup across 96 combinations. The observed forced-layout delay remains a separate question. No product intervention was measured. Receipt under .bench/cli-0170-final-user-review/native/bytes-layout-next.
 
 Private Bytes candidate is installed and replayed offline. Authenticated 8 MiB fixture produces byte-identical production HTML in both arms. Both existing Node contracts, 594 formatter comparisons, and installed asset bytes/stamps passed. Offline manifest df11c36d19457bb85a3cb8926d829381428f20edbfb51805202340e4fcc430f6. Live WebKit behavior and latency remain unmeasured. Existing holds and capacity 128 preserved.
+
+Initial untimed WebKit admission staged and independently replayed seven historical records and 18 adverse cases. Review found detached DOM could satisfy the post-scroll rehash and unobserved WebContent could be omitted from failure cleanup. V2 being revised separately before any foreground pair. No live native run.

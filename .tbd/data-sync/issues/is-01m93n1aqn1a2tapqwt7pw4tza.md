@@ -5,7 +5,7 @@ title: Trace macOS Source opening through response, WebKit tasks and paint
 kind: task
 status: in_progress
 priority: 1
-version: 6
+version: 7
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -19,7 +19,7 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-12-05T17:46:38.709Z
-updated_at: 2026-12-05T20:13:41.254Z
+updated_at: 2026-12-05T20:29:59.731Z
 started_at: 2026-12-05T17:47:48.974Z
 ---
 Account for seven Source failures in exact native qualification, keeping the minified and 16 MiB opening findings distinct from low-duration scroll and older Load more gutter work (mb-dl7d). Reuse real-source phase and async-order archives. Trace request, response completion, callback dispatch, decode, renderer work, layout and frame. Establish a plausible fix from attributed time and confirm on a prospective fixed independent host/pair design.
@@ -31,3 +31,5 @@ Account for seven Source failures in exact native qualification, keeping the min
 2026-12-05 independent review found v1 accepted duplicated request IDs and the deferred reporter cannot guarantee an outgoing tag on the first stock Source request. V2 requires global server ID uniqueness and tests a response-only resource timing marker instead. 40 offline refusals replay exactly. The in-process dispatch test retains first and final data, terminal send and application return as separate endpoints. Actual WK exposure, process and document ownership, clock bounds and observer cost remain open.
 
 Local WebKit 21624.2.5.11.8 on macOS 26.5.2 exposed the exact response-side marker in ResourceTiming once for one early same-origin synthetic GET, in a fresh nonpersistent view. Manifest cc19483c0260c90c8766a50f70e9d32bd4838e4e53d2267d660932d55e97698b. Marker capability confirmed, stock Source ownership and timing unqualified.
+
+Stock Source admission preflight replays byte for byte and proves the exact installed wheel contains none of the ten phase labels required by Source join V2. Manifest 93e6f2483a723b28dabdd2e120312a7b975a614207927d1f765fef25a7d327be. First actual stock trial is marker, transport, window and ownership feasibility. Full attribution requires a phase-only derivative and authenticated browser/process/clock receipts.
