@@ -272,6 +272,18 @@ export function registerTreemap(mb, palette, rollupControls) {
       hover,
       onParent: openParent,
     });
+    /** @type {{width: number, height: number, top: number, left: number, dpr: number} | null} */
+    let renderedGeometry = null;
+    function viewportGeometry() {
+      const rect = viewport.getBoundingClientRect();
+      return {
+        width: viewport.clientWidth,
+        height: viewport.clientHeight,
+        top: rect.top,
+        left: rect.left,
+        dpr: window.devicePixelRatio,
+      };
+    }
 
     /**
      * The state the map lays its tree out under. A tree asked for without gitignored
@@ -298,6 +310,10 @@ export function registerTreemap(mb, palette, rollupControls) {
       const failed = envelope?.index_status === "failed";
       status.dataset.severity = failed ? "error" : "warning";
       status.setAttribute("role", failed ? "alert" : "status");
+      // All rows above the map, including a newly wrapped legend, must be in place
+      // before measuring the remaining space and publishing cells for that box.
+      sizeViewport();
+      const geometry = viewportGeometry();
       const availability = treemapAvailability(envelope, rollupFailed);
       if (availability !== "map") {
         // Nothing is coming when it is unavailable, so no skeleton either.
@@ -307,6 +323,7 @@ export function registerTreemap(mb, palette, rollupControls) {
               ? '<div class="preview-empty">Treemap unavailable.</div>'
               : TREEMAP_LOADING_HTML,
         });
+        renderedGeometry = geometry;
         return;
       }
       map.render(envelope?.node ? withOuterBox(envelope.node) : null, {
@@ -315,6 +332,7 @@ export function registerTreemap(mb, palette, rollupControls) {
         emptyHtml:
           '<div class="preview-empty">This folder is empty, so there is nothing to draw yet.</div>',
       });
+      renderedGeometry = geometry;
     }
 
     /** @param {Record<string, any>} cell */
@@ -340,10 +358,10 @@ export function registerTreemap(mb, palette, rollupControls) {
       if (populationChanged) {
         syncTreeWatch();
       }
-      relayout();
       if (metricChanged || populationChanged) {
         updateLegend();
       }
+      relayout();
     });
 
     sizeViewport();
@@ -423,8 +441,8 @@ export function registerTreemap(mb, palette, rollupControls) {
         console.warn("Could not read the treemap file-type breakdown.", error);
       }
       updateTotalsComposition();
-      relayout();
       updateLegend();
+      relayout();
     }
     /** Whether the watch asks for the tree with its gitignored nodes. */
     let watchedIgnored = state.includeIgnored;
@@ -460,10 +478,21 @@ export function registerTreemap(mb, palette, rollupControls) {
             // The container can resize without a window resize (pane
             // drag wraps the toolbar or breadcrumb above, moving this
             // viewport's top edge) — re-measure before laying out.
-            // sizeViewport only writes when the value changes, so the
-            // observer settles after one extra tick.
+            // A synchronous draw already measured the legend and viewport. Its
+            // observer echo must not replace those cells. A changed origin also
+            // needs to reconcile a stationary pointer, even at a clamped height.
             sizeViewport();
-            relayout();
+            const next = viewportGeometry();
+            if (
+              !renderedGeometry ||
+              next.width !== renderedGeometry.width ||
+              next.height !== renderedGeometry.height ||
+              next.top !== renderedGeometry.top ||
+              next.left !== renderedGeometry.left ||
+              next.dpr !== renderedGeometry.dpr
+            ) {
+              relayout();
+            }
           })
         : null;
     if (resizeObserver) {

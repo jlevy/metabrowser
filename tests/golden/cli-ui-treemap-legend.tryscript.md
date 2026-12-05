@@ -380,6 +380,12 @@ $ node tests/dom/treemap-legend-session.js
     "anchoredOn": null,
     "inspectable": false,
     "viewportListeners": 0
+  },
+  "the first map uses wrapped legend geometry, then ignores observer echoes": {
+    "legendGrowth": 37,
+    "firstMapFits": true,
+    "observerEchoKeepsCellsAndHover": true,
+    "clampedOriginMoveRetargetsPointer": true
   }
 }
 ? 0

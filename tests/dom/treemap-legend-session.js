@@ -72,6 +72,9 @@ function matches(element, selector) {
 
 /** The size the map's viewport measures, which a step narrows and widens again. */
 const viewportBox = { width: 800, height: 600 };
+// The geometry-only scenario models a legend taking another line when populated.
+// Browser layout owns how much it grows; the controller must use whatever it reports.
+let flowingViewport = null;
 
 class FakeElement {
   constructor(tag) {
@@ -109,6 +112,9 @@ class FakeElement {
   }
   get className() {
     return this.attributes.class ?? "";
+  }
+  get parentElement() {
+    return this.parentNode;
   }
   set className(value) {
     this.attributes.class = String(value);
@@ -226,9 +232,25 @@ class FakeElement {
   focus() {}
   /** The map's viewport, 800 by 600 under the page's chrome; nothing else is measured. */
   getBoundingClientRect() {
-    return this.classList.contains("tm-viewport")
-      ? { top: 120, left: 0, ...viewportBox }
-      : { top: 0, left: 0, width: 0, height: 0 };
+    if (!this.classList.contains("tm-viewport")) {
+      return { top: 0, left: 0, width: 0, height: 0 };
+    }
+    if (flowingViewport) {
+      const populated = this.parentNode.querySelector(".tm-legend").children.length > 0;
+      return {
+        top: flowingViewport.top + (populated ? flowingViewport.legendGrowth : 0),
+        left: 0,
+        width: viewportBox.width,
+        height: Number.parseFloat(this.style.height) || viewportBox.height,
+      };
+    }
+    return { top: 120, left: 0, ...viewportBox };
+  }
+  get clientWidth() {
+    return this.getBoundingClientRect().width;
+  }
+  get clientHeight() {
+    return this.getBoundingClientRect().height;
   }
   /** Parse markup the view writes: well-formed tags, quoted attributes, and text. */
   set innerHTML(html) {
@@ -1070,6 +1092,133 @@ function ownPointOf(cells, index) {
     `disposal kept the hover: ${JSON.stringify(disposed)}`,
   );
 
+  // Real geometry changes redraw; the observer notification caused by that draw does
+  // not. Deliver callbacks explicitly so the first publication is inspected before
+  // an observer could repair a stale box. The production legend, map and controller
+  // remain the ones under test.
+  const observers = [];
+  global.ResizeObserver = class {
+    constructor(callback) {
+      this.callback = callback;
+      this.targets = new Set();
+      observers.push(this);
+    }
+    observe(target) {
+      this.targets.add(target);
+    }
+    disconnect() {
+      this.targets.clear();
+    }
+    deliver(target) {
+      if (this.targets.has(target)) {
+        this.callback([{ target, contentRect: target.getBoundingClientRect() }]);
+      }
+    }
+  };
+  flowingViewport = { top: 180, legendGrowth: 37 };
+  global.innerHeight = 820;
+  const geometryContainer = new FakeElement("div");
+  document.body.append(geometryContainer);
+  const geometryView = render(geometryContainer, { path: "docs", raw: { dir: ROLLUP.node } });
+  const geometryViewport = geometryContainer.querySelector(".tm-viewport");
+  const geometryMap = () => inspectTreemap(geometryViewport);
+  const beforeLegend = geometryViewport.clientHeight;
+  rollupAnswer(ROLLUP);
+  const firstCells = geometryMap().cells;
+  assert(
+    firstCells[0].h === beforeLegend - flowingViewport.legendGrowth &&
+      firstCells[0].h === geometryViewport.clientHeight,
+    "the first map used the empty legend's available space",
+  );
+  const geometryObserver = observers.at(-1);
+  const geometryLegend = geometryContainer.querySelector(".tm-legend");
+  const geometryLegendRow = geometryLegend.parentElement;
+  const geometryEntry = geometryLegend.children[0];
+  geometryEntry.emit("mouseenter");
+  const firstMarks = [...geometryMap().marked];
+  const firstTooltip = tooltip.anchor;
+  geometryObserver.deliver(geometryViewport);
+  geometryObserver.deliver(geometryLegendRow);
+  assert(
+    geometryMap().cells === firstCells &&
+      JSON.stringify(geometryMap().marked) === JSON.stringify(firstMarks) &&
+      tooltip.anchor === firstTooltip,
+    "a matching observer echo redrew the map or changed its hover",
+  );
+  const geometryReceipt = {
+    legendGrowth: flowingViewport.legendGrowth,
+    firstMapFits: firstCells[0].h === geometryViewport.clientHeight,
+    observerEchoKeepsCellsAndHover: true,
+  };
+  viewportBox.width -= 80;
+  geometryObserver.deliver(geometryViewport);
+  const resizedCells = geometryMap().cells;
+  assert(
+    resizedCells !== firstCells && resizedCells[0].w === viewportBox.width,
+    "a real width change did not redraw the map",
+  );
+  flowingViewport.legendGrowth += 19;
+  geometryObserver.deliver(geometryLegendRow);
+  const tallerLegendCells = geometryMap().cells;
+  assert(
+    tallerLegendCells !== resizedCells && tallerLegendCells[0].h === resizedCells[0].h - 19,
+    "a further legend wrap did not resize and redraw the map",
+  );
+  global.devicePixelRatio = 2;
+  geometryObserver.deliver(geometryViewport);
+  const scaledCells = geometryMap().cells;
+  assert(scaledCells !== tallerLegendCells, "a pixel-ratio change did not redraw the map");
+  controls.set({ metric: "size" });
+  const remeasuredCells = geometryMap().cells;
+  assert(remeasuredCells !== scaledCells, "a metric change at the same size did not redraw");
+  rollupAnswer(ROLLUP);
+  assert(geometryMap().cells !== remeasuredCells, "fresh data at the same size did not redraw");
+  const refreshedCells = geometryMap().cells;
+  geometryObserver.deliver(geometryViewport);
+  assert(geometryMap().cells === refreshedCells, "the refreshed map redrew on its observer echo");
+
+  // At the minimum height, another legend line moves the map without resizing it.
+  // A stationary pointer then names a different cell in the same drawing.
+  global.innerHeight = 540;
+  geometryObserver.deliver(geometryViewport);
+  const clampedCells = geometryMap().cells;
+  const beforeMove = geometryViewport.getBoundingClientRect();
+  const displacement = 19;
+  let stationary = null;
+  for (let y = displacement + 0.25; y < beforeMove.height && !stationary; y += 1) {
+    for (let x = 2.25; x < beforeMove.width; x += 1) {
+      const before = deepestAt(clampedCells, x, y);
+      const after = deepestAt(clampedCells, x, y - displacement);
+      if (before >= 0 && after >= 0 && before !== after) {
+        stationary = { x, y, before, after };
+        break;
+      }
+    }
+  }
+  assert(stationary, "the clamped map has no cell boundary for the stationary pointer");
+  geometryViewport.emit("mousemove", {
+    clientX: beforeMove.left + stationary.x,
+    clientY: beforeMove.top + stationary.y,
+  });
+  assert(geometryMap().hovered === stationary.before, "the pointer did not reach its first cell");
+  flowingViewport.legendGrowth += displacement;
+  geometryObserver.deliver(geometryLegendRow);
+  const afterMove = geometryViewport.getBoundingClientRect();
+  assert(
+    afterMove.height === beforeMove.height && afterMove.top === beforeMove.top + displacement,
+    "the scenario did not move a height-clamped viewport",
+  );
+  assert(
+    geometryMap().cells[geometryMap().hovered]?.path === clampedCells[stationary.after].path,
+    "legend growth left the stationary pointer on the cell at the old viewport origin",
+  );
+  geometryReceipt.clampedOriginMoveRetargetsPointer = true;
+  geometryView.dispose();
+  geometryObserver.deliver(geometryLegendRow);
+  assert(geometryMap() === null, "the observer revived a disposed map");
+  delete global.ResizeObserver;
+  flowingViewport = null;
+
   Object.assign(transcript, {
     "pointer on the Python entry, Show ignored on": onEntry,
     "left the entry": leftEntry,
@@ -1091,6 +1240,7 @@ function ownPointOf(cells, index) {
     "pointer on the Python entry, Show ignored off": filesOnly,
     "the rollup refreshed under the pointer": refreshed,
     "the view disposed with the pointer on the e.json cell": disposed,
+    "the first map uses wrapped legend geometry, then ignores observer echoes": geometryReceipt,
   });
   console.warn = originalWarn;
   process.stdout.write(`${JSON.stringify(transcript, null, 2)}\n`);
