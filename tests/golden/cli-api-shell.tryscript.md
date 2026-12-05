@@ -685,6 +685,14 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/plugin/agents/usage",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/plugin/binary/chunk",
       "methods": [
         "GET",
@@ -1263,7 +1271,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 108
+  "count": 109
 }
 ? 0
 ```

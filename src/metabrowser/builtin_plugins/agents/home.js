@@ -2,16 +2,16 @@
 //
 // A folder view of the `folder` kind that the plugin offers only where `holds_homes`
 // accepts the folder (manifest.toml), and that is then the folder's default. Its data is
-// the `catalog`, `sessions`, and `live` routes, each reached from a command line with
+// the `catalog`, `sessions`, `live`, and `usage` routes, each reached from a command line with
 // `metab --api` (docs/project/architecture/arch-views-models-routes.md, "Agent Catalog").
 //
-// Two polls keep it current, both through `createPoller`, so neither runs while the page
-// is hidden or its view is not the one in front:
+// The home and its meter poll through `createPoller` while the view is active:
 //
 // - Summary progress. The first answer of a large home is partial, since the summary pass
 //   reads every transcript. While `progress.complete` is false the page asks `catalog`
 //   again, and stops when the route says the pass is complete.
 // - The live strip asks `live` for the sessions something vouches for.
+// - The speedometer asks `usage` for recent metered responses until paused.
 //
 // The code is loaded on demand: index.js registers a stub for the view and imports this
 // module the first time a home is shown.
@@ -38,6 +38,7 @@ import {
   sessionFile,
   titleOf,
 } from "./support.js";
+import { mountMeter } from "./usage-meter.js";
 
 /** The most recent sessions the home lists before the full list. */
 export const RECENT_ROWS = 8;
@@ -119,6 +120,8 @@ export function mountHome(container, ctx, mb) {
 
   /** One section's slot, created on first paint so a repaint replaces its content only. */
   const slots = new Map();
+  /** @type {ReturnType<typeof mountMeter> | undefined} */
+  let meter;
   /** @param {string} name @param {string} className */
   function slot(name, className) {
     let element = slots.get(name);
@@ -293,10 +296,23 @@ export function mountHome(container, ctx, mb) {
 
   /** The sections' order is fixed, whichever answer arrived first. */
   function reorder() {
-    for (const name of ["head", "totals", "progress", "live", "activity", "sizes", "recent"]) {
+    let index = 0;
+    for (const name of [
+      "head",
+      "meter",
+      "totals",
+      "progress",
+      "live",
+      "recent",
+      "activity",
+      "sizes",
+    ]) {
       const element = slots.get(name);
       if (element) {
-        sections.append(element);
+        const previous = sections.children.item(index++);
+        if (element !== previous) {
+          sections.insertBefore(element, previous);
+        }
       }
     }
   }
@@ -412,6 +428,14 @@ export function mountHome(container, ctx, mb) {
 
   const ready = (async () => {
     await ensureViewStyles();
+    if (disposed) {
+      return;
+    }
+    meter = mountMeter(slot("meter", "agents-meter"), mb, folder, {
+      ...clock,
+      isVisible: visible,
+      subscribeVisibility: subscribe,
+    });
     try {
       const answer = await loadCatalog(controller.signal);
       if (answer && !answer.progress.complete) {
@@ -449,6 +473,7 @@ export function mountHome(container, ctx, mb) {
       controller.abort();
       progressPoll.dispose();
       livePoll.dispose();
+      meter?.dispose();
       container.removeEventListener("click", onClick);
       slots.clear();
       container.replaceChildren();

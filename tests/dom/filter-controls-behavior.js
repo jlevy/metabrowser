@@ -1067,7 +1067,7 @@ assertEqual(
     ownerDocument: doc,
     addEventListener() {},
     removeEventListener() {},
-    closest: (selector) => (selector === "[data-nav-toolbar]" ? toolbar : null),
+    closest: (selector) => (selector.split(",").includes("[data-nav-toolbar]") ? toolbar : null),
     querySelectorAll(selector) {
       if (selector === '.chip-group[data-layout="joined"]') {
         fitted += 1;
@@ -1131,10 +1131,10 @@ assertEqual(
   runFrames();
   assertEqual("after the disposer nothing fires", [fitted, frames.size], [3, 0]);
 
-  // A row that is its own toolbar, as the Files bar is, is one node to observe, and a
-  // second `observe` of a node replaces the first's options: it takes both in one.
+  // A row that opts into fitting is one node to observe. A second `observe` of
+  // the same node replaces the first's options, so bind both concerns at once.
   const own = rootIn(null);
-  own.closest = (selector) => (selector === "[data-nav-toolbar]" ? own : null);
+  own.closest = (selector) => (selector.split(",").includes("[data-fit-joined]") ? own : null);
   fc.bind(own, {})();
   assertEqual(
     "a row that is its own toolbar is watched for its text and for being shown at once",
