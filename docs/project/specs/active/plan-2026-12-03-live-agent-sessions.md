@@ -547,6 +547,59 @@ opens an indirect companion.
   Require provider fixtures and a controlled live write-to-paint check for each
   supported provider (`mb-27v6`).
 
+#### Desktop Chat UX Parity
+
+Use the same tasks to compare Metabrowser Conversation with Codex and Claude Code
+Desktop. Preserve Metabrowser’s chat layout, compact ages, disclosures, Markdown, Tree,
+JSON Source and shared file and diff views.
+Match observable behavior for each supported workflow, including keyboard access and
+focus return.
+
+The baseline at `22655e46ad` passed the focused Conversation route tests and the nested
+Codex and Claude Chrome scenario.
+This covers supported text, source inspection, and nested following and resume.
+The initial comparison uses a Codex screenshot and vendor documentation.
+Direct inspection of Codex was blocked and Claude Desktop did not return a usable view.
+Native interaction details remain unverified until the matched desktop walkthrough
+(`mb-yqoy`, under `mb-e10i`).
+[Codex desktop workflows](https://openai.com/index/introducing-the-codex-app/) ·
+[Claude Code Desktop](https://code.claude.com/docs/en/desktop)
+
+| Work | Acceptance evidence | Bead |
+| --- | --- | --- |
+| Messages, attachments and artifacts | Compare text, long prompts, Markdown, links and code actions. Show typed input and output previews when available, with a visible state for missing assets. | `mb-lw24` |
+| Tool activity | Present a call and its ordered output as one expandable item. Show command, working directory, status, duration, exit code and errors when recorded. Verify file, search and structured tool results, with each original record reachable. | `mb-osq1` |
+| Reasoning, plans and task lifecycle | Show provider-exposed reasoning, compaction, plan updates, task state and turn outcomes where recorded. Follow stable item IDs without repeating content. Keep missing states explicit. | `mb-3o2k` |
+| Subagents and background work | Exercise parent, child and grandchild activity, unavailable sources, collapse while following, single catch-up, and Back with retained focus and position. Extend existing lineage and provider coverage. | `mb-3o2k`, `mb-r41a`, `mb-rqu7`, `mb-cchl` |
+| Transcript navigation | Find and reopen an early message or action in a long or indexed session. Retain identity, focus and position through paging, appends and tab switches. Use the archive and structured-record pagination work for older data. | `mb-eu6a`, `mb-txl1` |
+| Turn changes and review | Open a changed file or diff from its recorded turn. Resolve source and worktree identity. Verify exact references and visibly handle missing revisions. Route review feedback through the interactive controls when the provider supports it. | `mb-qcmm` |
+| Live provider connection | Compare file-record follow with live item deltas, ownership, reconnect and replay behavior. Verify which new, resumed or externally owned sessions each provider can expose. | `mb-bq74` |
+| Interactive chat controls | Exercise compose and attach, queue or steer, stop and continue, approvals and questions. Expose resume, fork or rewind, and model, effort and permission controls per provider capability. Verify expired requests, reconnect and one response per request. | `mb-nvzl`, after `mb-bq74` |
+
+**Matched walkthrough.** Use disposable repositories and one session per provider.
+Send a multiline prompt, a file and an image.
+Ask the agent to plan, read a file, run a harmless command that fails, change a fixture
+file and delegate a subtask.
+Follow it live, expand each action and child, inspect the turn’s diff and original
+records, and page backward while new records arrive.
+Repeat with a narrow pane, large text, keyboard operation, both themes and reduced
+motion. Exercise approval, interruption and session actions in the native clients, then
+repeat in Metabrowser when an adapter exposes them.
+Capture desktop version, provider, environment, Metabrowser revision, expected behavior
+and evidence per row.
+Record each result as passes, partial, gap, provider-specific or unverified.
+Include indexed and archived fixtures in the reader pass and keep local and cloud
+capabilities explicit.
+
+**Provider boundaries.** File replay follows recorded observations and their available
+timestamps. A provider connection can supply live deltas and can accept actions when its
+session and permissions allow them.
+Use the documented Codex App Server and evaluate Claude’s documented SDK capabilities
+separately. Treat approval, interruption and session branching as explicit capabilities.
+Compare adjacent side chats, terminals, previews and workspace switching separately
+during the walkthrough so they do not obscure gaps inside Conversation.
+[Codex App Server](https://learn.chatgpt.com/docs/app-server)
+
 ### Phase 3. Complete History and Cross-Session Analysis
 
 - [x] Implement historical usage backfill, a private usage index, supported compressed
