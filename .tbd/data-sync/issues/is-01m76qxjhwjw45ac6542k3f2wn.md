@@ -5,7 +5,7 @@ title: "Binary view: WebKit's forced layout after each content-visibility chunk"
 kind: task
 status: in_progress
 priority: 2
-version: 9
+version: 10
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -31,7 +31,7 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-11-12T02:03:21.019Z
-updated_at: 2026-12-05T07:45:29.515Z
+updated_at: 2026-12-05T07:57:10.235Z
 started_at: 2026-12-05T03:46:02.886Z
 ---
 From the WebKit gate: after each chunk of content-visibility blocks, WebKit's forced layout takes 70-525 ms against Chrome's under 10 ms (open 1.86-1.99x, Load more 1.39-2.46x, accented 2.1-2.7x). No small fix found yet. Also: the binary view re-renders all loaded chunks 150 ms after the first, because the first ResizeObserver callback sees lastWidth 0.
@@ -45,3 +45,5 @@ Exact focused patch on codex/binary-resize-metrics-guard preserves loaded DOM un
 Pinned WebKit 32 MiB diagnostic 47489879026 completed all 14 captures and six AB/BA pairs on exact source with the resize guard. Forced final layout medians 614→402 ms, paired median 0.640× and all six faster; equal 731,639 canonical lines and 13,169,689-pixel scroll geometry; blocks 5,721→2,863. No aggregate next-frame or scrolling tradeoff. A 137 ms adverse opening force sample and +95 ms median pre-layout change at 24 MiB remain in evidence. Product candidate patch staged only, with Node lifecycle and formatter checks passed. Before public PR or merge, qualify all three stock Bytes fixtures in Chrome and WebKit and preserve file Find, selection, accents, rewrap, and geometry. No native or CLI gate disposition yet.
 
 Independently reviewed 84-capture cross-engine diagnostic staged and running as 47495282240. Exact Darwin cleanup recovery restored; per-stage chunk origin, fixture, byte offset and receipt timeline required, with response-to-DOM work screened. Collector binds all three archives to one run, attempt, and SHA before comparisons. A first run with positive WebKit results alone is not a product decision.
+
+All three exact fixture archives from 47495282240 authenticated (41 members each), each refused the first WebKit warm-up because the observer requested the unstamped Bytes module URL. No measured arm started; this is a diagnostic-observer error. Recovery will require executing import.meta.url to match the exact stamped route from the installed wheel, then verify the fresh response digest and retain all byte-range and timing checks.
