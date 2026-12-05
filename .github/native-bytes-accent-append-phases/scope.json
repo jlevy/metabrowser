@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "original_screen": "native-binary-cross-engine-002",
+  "original_screen_unchanged": true,
+  "original_status": "unchanged: original 84-cell screen remains incomplete/refused",
+  "excluded_runs": [
+    47495282240,
+    47497414356
+  ],
+  "sample_reuse": false,
+  "find_scope": "not exercised and not qualified here; original requirement unchanged",
+  "previous_recovery_manifest_sha256": "bd39d839390a4fc8111f938670f019341f7d2fe174961d9de741300cbb8c0335",
+  "study": "stock-128 final accented append phase attribution",
+  "previous_layout_run": 47515346898,
+  "previous_layout_result": "completed independently; does not support switching to 256",
+  "product_lines_per_block": 128,
+  "arms": {
+    "A": "phase receipt disabled; common instrumented call sites",
+    "B": "phase receipt enabled; identical product/module bytes"
+  },
+  "roster": {
+    "engines": [
+      "webkit"
+    ],
+    "warmup_pairs": 1,
+    "measured_pairs": 6,
+    "captures": 14
+  },
+  "qualification_claim": false,
+  "product_decision": "keep 128; mechanism diagnostics only"
+}

@@ -1,0 +1,132 @@
+{
+  "schema": 1,
+  "experiment": "native-bytes-accent-append-phases-001",
+  "base": "c1cd199b06a7dad2db45e8362603910afee98839",
+  "base_tree": "cee891f8ab4275ed21f0ce89e8dd057d29f981ea",
+  "branch": "codex/cli-0170-native-bytes-accent-append-phases",
+  "files": {
+    ".github/native-bytes-accent-append-phases/ForegroundExperiment.swift": "603d09176f2078c71c1a89f749f73ac532d513fc104f4f0878715d912dd9852c",
+    ".github/native-bytes-accent-append-phases/HoldDisplay.swift": "130731ceb3ca1e1d8915f63529d34437170aa1b751bd5da96b9cc5858fc2c38a",
+    ".github/native-bytes-accent-append-phases/PROTOCOL.md": "d72d9845fb1e17198e00659423d6dd92cbb2890e80015c81d6a94724e82ab1db",
+    ".github/native-bytes-accent-append-phases/WebKitDriver.swift": "73b2c5f63f20c2236c2f12ca142636b4c1561c16b83564bf65cb55510896900e",
+    ".github/native-bytes-accent-append-phases/analyze.mjs": "700bf92d59ee7881ff0a57e98c96992758e149d8f0b6c3d07c28b042a61b389e",
+    ".github/native-bytes-accent-append-phases/append-phases.js": "66544ec4be5485f73cf269bff2f67655b5c140ebf56170925b5ad5ade001ac0c",
+    ".github/native-bytes-accent-append-phases/assembly.mjs": "88e7b4e38bd1a80ecff4721b33cda358d808563ff7eb8bf1ad63b7e036c79a95",
+    ".github/native-bytes-accent-append-phases/binary-overlay.cjs": "7bf5ecd01eab55426ae609f335a772a5d1de11df5a538e6f74330f0f487b71a7",
+    ".github/native-bytes-accent-append-phases/campaign.mjs": "983edbc299464c7479cf2952c57b4f2ffdd0848d76a110d2f750dd56cc54308b",
+    ".github/native-bytes-accent-append-phases/chrome-capture.mjs": "de34ed992be7bfe51228060932b1c9b5c65c882bdafb7bfc409a3800bf8ad835",
+    ".github/native-bytes-accent-append-phases/chrome-capture.test.mjs": "be8eccee6733ae5cfdc7e08cf90d53277809610048969a89c34a49718f05fa69",
+    ".github/native-bytes-accent-append-phases/chunk-receipts.mjs": "6a91bf73d509fe7503f15c29f67b99395b76e1f3a910fdeb2637fa71ae6843a3",
+    ".github/native-bytes-accent-append-phases/clock-contract.mjs": "d823911751b22534fc0d6e6dcc2633c115bca2858552b0cd890623b2564efcaf",
+    ".github/native-bytes-accent-append-phases/clock.js": "b33ba273d36bcf7ff1bce7e1a7de256e3c13d8f820f60655b5d8b4d0693af715",
+    ".github/native-bytes-accent-append-phases/config.json": "380794e18440ce2b6b7cd3f88e49f3e1a2684d7c42471eebfae90aae340f8532",
+    ".github/native-bytes-accent-append-phases/contract.mjs": "8ccf2373806bc19725c3ec0b722a2ef1d6e80975a42499d747a80e81919dd0be",
+    ".github/native-bytes-accent-append-phases/contract.test.mjs": "3e884e452284cf8232f7b20c6ac510623f5aae9384d061c6688d0522c91ba663",
+    ".github/native-bytes-accent-append-phases/finalize.mjs": "24050d27347533adcdea5300060ef8d6f0a6ab340402bc20900f4c7512e7a8d9",
+    ".github/native-bytes-accent-append-phases/host-run.sh": "24406661c0173c788f6fadd3336bfb1ef82b1a42b5343ddbeeba749f79c50e58",
+    ".github/native-bytes-accent-append-phases/hosted-run.mjs": "388d04618336c74b028eac04bd327415641c35906366a2161aefa6484c4be16d",
+    ".github/native-bytes-accent-append-phases/installed-overlay.mjs": "5637aae7248a162712a9004d7aac62ccc2de19647be94047710daa4569a97fb6",
+    ".github/native-bytes-accent-append-phases/module-proof.js": "f2e1f9bee899f6009df3c28bbadeded542485b88692535b60b8eef70312435bf",
+    ".github/native-bytes-accent-append-phases/module-stamp.py": "440e41a07e5835796fffffcae29a91bef7ff3828589a272c3315f9b9c97f3355",
+    ".github/native-bytes-accent-append-phases/native-receipts.mjs": "072d7607b651f17440010337978c23bcfa38fb186dfbe1a683b0b124e969198a",
+    ".github/native-bytes-accent-append-phases/overlays.cjs": "d04bf3fd04b6696f9789c4252a16eaaf95d0542a3db2d137659daf23f2ee6254",
+    ".github/native-bytes-accent-append-phases/phase-contract.mjs": "8276b091c9ed039c86aec96ca78ea27e03be5dfd035cc562dad480dd88ac3976",
+    ".github/native-bytes-accent-append-phases/postcheck.js": "92769e5389570bf045f1b26e4207479fb80b785eb65769c770326b02e1553a28",
+    ".github/native-bytes-accent-append-phases/refusals.mjs": "0c330d2fdd7fffdd5e9d564a4837762dc24ff4d6826ca5a554f8083fd4b8e263",
+    ".github/native-bytes-accent-append-phases/retain.mjs": "3c80587b74d735c5a35bf70f17dcfe4f97f43e10a0518aa279b114deb6ae5668",
+    ".github/native-bytes-accent-append-phases/schedule.json": "2785228dd446111c370d6a64b9d566536d0a4d53f1a4db3310e55638eecd55de",
+    ".github/native-bytes-accent-append-phases/scope.json": "c043d1281aef5c81bf09e9d4750b68a869ca5671a518bb52189bd3e92322976b",
+    ".github/native-bytes-accent-append-phases/semantics.js": "318ab9c57544e2404e4e3ec3698ebb1e25b24d733d414ad2e42c6e730e566c00",
+    ".github/native-bytes-accent-append-phases/stock-probe.js": "f52a4f177f77b4cae0ffd3b96d0875d9c6225717d02f02ec0e704aa5daf98832",
+    ".github/native-bytes-accent-append-phases/verify.mjs": "f515fea13282c007f72d7dbc65344ec66207043da54e38df126920778a92d8bb",
+    ".github/native-chrome-pin/identity.mjs": "cb30cc5c28b0f6a4e45ee3ad678ed32ebf1396dbd64fcdd66a1ad90bc117bba9",
+    ".github/native-chrome-pin/identity.test.mjs": "e4c5d08da737f755825851ebdf24e27aff477b382f55da9a62f637a567cf000b",
+    ".github/native-chrome-pin/pin.sh": "70246ac0ef84c69538165e4532836229ea5db5b3785c62091cabadfed53b36f1",
+    ".github/native-final/approved-host.json": "427f24af363737a43e4ed5c3ce30996be4935791a8541c8d49a9bd4217c53963",
+    ".github/native-final/check-installed.py": "3b6080ed00ac6c026decb55fec372a8fd751acd85ec15db2450b595c48bd6c0b",
+    ".github/native-final/extract-verified.py": "2dca91c0c070f68bff1628be84876f0283d05a486054bae97eb5cf569f356f8f",
+    ".github/native-final/product-pins.json": "c9934014354659d728af20fb6c6bba8792ebdd3579696049c5fe828a14606df1",
+    ".github/native-final/wheel.sh": "fd698bfda525da250a75ee38025db405134215f71fac2e708445b95652aa3e5a",
+    ".github/workflows/cli-0170-native-bytes-accent-append-phases.yml": "c8019ec97c0b8dfde40d27992a93ac7dc1288dce6d0fb5a9811922084288787a"
+  },
+  "inputs": {
+    "ref": "c1cd199b06a7dad2db45e8362603910afee98839",
+    "files": [
+      {
+        "path": "apps/macos/webkit-gate/run.mjs",
+        "sha": "c49088264bec37a20726e875c835fc3fcfd26fa0",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/apps/macos/webkit-gate/run.mjs"
+      },
+      {
+        "path": "apps/macos/webkit-gate/probe.js",
+        "sha": "fb468ff34fd6ddc65b67f8582495245ec07db74a",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/apps/macos/webkit-gate/probe.js"
+      },
+      {
+        "path": "apps/macos/webkit-gate/driver/WebKitDriver.swift",
+        "sha": "8fba7f0396a8fb137d9215493990562a95da6581",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/apps/macos/webkit-gate/driver/WebKitDriver.swift"
+      },
+      {
+        "path": "src/metabrowser/builtin_plugins/binary/bytes-view.js",
+        "sha": "c8f2a372873ec687d512131184c0c893de39bad1",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/builtin_plugins/binary/bytes-view.js"
+      },
+      {
+        "path": "src/metabrowser/builtin_plugins/binary/byte-format.js",
+        "sha": "ed1f09318d991e2fa5012c3454618ac3e0b53436",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/builtin_plugins/binary/byte-format.js"
+      },
+      {
+        "path": "src/metabrowser/builtin_plugins/binary/styles.css",
+        "sha": "61a8aaa21f62fb7e9257e253050942d8cf01cb30",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/builtin_plugins/binary/styles.css"
+      },
+      {
+        "path": "src/metabrowser/asset_stamps.py",
+        "sha": "c66484390560a581ed93c84e5d22c73610f03069",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/asset_stamps.py"
+      },
+      {
+        "path": "src/metabrowser/plugin_loader/static_assets.py",
+        "sha": "98e04cce9ea16c1a5ebec0bc614bb2d07fa85fe9",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/plugin_loader/static_assets.py"
+      },
+      {
+        "path": "src/metabrowser/static/plugin-sdk.js",
+        "sha": "f1d2b8256ed1c255a961728d87eadcc2e74b00f1",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/static/plugin-sdk.js"
+      },
+      {
+        "path": "src/metabrowser/builtin_plugins/binary/index.js",
+        "sha": "ca6039d10da2b471b6d822a796ed256b006234d2",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/builtin_plugins/binary/index.js"
+      },
+      {
+        "path": "apps/macos/webkit-gate/processes.mjs",
+        "sha": "812e0687e2b6c6faeac8e613119d6ae35f1cd5fc",
+        "provenance": "authenticated 47497414356 binary-accent-8mib native-tree.txt"
+      }
+    ]
+  },
+  "reuse": {
+    "block_count_manifest_sha256": "acf40e5bbea1eb7bb283b8ab5370c5336fa822a928a292d9d0ca004385afab49",
+    "qualification_manifest_sha256": "7b1f06f900479ecd256507d1bfd175da3678620391bffd3825d14f9922b6b21e",
+    "byte_identical_helpers": {
+      ".github/native-chrome-pin/identity.mjs": "cb30cc5c28b0f6a4e45ee3ad678ed32ebf1396dbd64fcdd66a1ad90bc117bba9",
+      ".github/native-chrome-pin/identity.test.mjs": "e4c5d08da737f755825851ebdf24e27aff477b382f55da9a62f637a567cf000b",
+      ".github/native-chrome-pin/pin.sh": "70246ac0ef84c69538165e4532836229ea5db5b3785c62091cabadfed53b36f1",
+      ".github/native-final/approved-host.json": "427f24af363737a43e4ed5c3ce30996be4935791a8541c8d49a9bd4217c53963",
+      ".github/native-final/check-installed.py": "3b6080ed00ac6c026decb55fec372a8fd751acd85ec15db2450b595c48bd6c0b",
+      ".github/native-final/extract-verified.py": "2dca91c0c070f68bff1628be84876f0283d05a486054bae97eb5cf569f356f8f",
+      ".github/native-final/product-pins.json": "c9934014354659d728af20fb6c6bba8792ebdd3579696049c5fe828a14606df1",
+      ".github/native-final/wheel.sh": "fd698bfda525da250a75ee38025db405134215f71fac2e708445b95652aa3e5a"
+    },
+    "chrome_recovery": {
+      "run": 47486675451,
+      "manifest_sha256": "3ff4892985e48e6bd82cff39668c973875aeb63280475fc4d6e178bfbbeacfee",
+      "artifact_id": 15919697427,
+      "archive_sha256": "9a1f0ec461d70ee220436acedb73cead1b1bd7fca0786b28d73dcd01e817027b"
+    }
+  }
+}
