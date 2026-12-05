@@ -24,8 +24,9 @@ export function modelTone(group) {
 
 /** @param {HTMLElement} element @param {{family: string, strength: number} | null} tone */
 export function paintUsageTone(element, tone) {
-  const colors = element.ownerDocument.defaultView?.METABROWSER_SETTINGS?.DISTRIBUTION_COLORS;
-  const pair = tone && colors?.find(({ key }) => key === `family:${tone.family}`);
+  const pair =
+    tone &&
+    element.ownerDocument.defaultView?.metabrowser?.distributionColor(`family:${tone.family}`);
   if (!pair || !tone) {
     element.classList.add("mb-distribution-other");
     return;
