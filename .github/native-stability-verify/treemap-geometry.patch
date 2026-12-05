@@ -295,9 +295,10 @@ index a5f44d0fa..0a5e3b1f1 100644
  ? 0
 diff --git a/changelog.d/mb-zcs0.md b/changelog.d/mb-zcs0.md
 new file mode 100644
-index 000000000..6a3b9166c
+index 000000000..c7f55a77b
 --- /dev/null
 +++ b/changelog.d/mb-zcs0.md
-@@ -0,0 +1,2 @@
-+- Size the first Treemap draw after laying out its legend. Preserve the map and hover
-+  state when resize notifications leave the drawing area unchanged.
+@@ -0,0 +1,3 @@
++- Size the first Treemap draw after laying out its legend.
++  Preserve the map and hover state when resize notifications leave the drawing area
++  unchanged.
