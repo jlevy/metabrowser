@@ -134,11 +134,13 @@ Implementation, review, and measurement work currently tracked.
   a draft for one modeled object per file, folder, commit, and pull request, drawn in
   several view shapes; its key decisions are open
 - [Operational views of Claude Code and Codex](specs/active/plan-2026-11-19-agent-operations-views.md):
-  agent homes, sessions, logs, and charts shipped; later usage and latency views remain
-  planned.
+  agent homes, sessions, logs, and charts have merged.
+  The plan tracks the remaining cross-session timeline, tools, latency, errors, and
+  provider-specific views.
 - [Live agent usage and conversations](specs/active/plan-2026-12-03-live-agent-sessions.md):
-  native Usage and Conversation views for Claude and Codex, shared file following and a
-  reusable Log Tail plugin.
+  the native Agents meter, historical charts, Conversation, and single-file Tail are in
+  a draft stack. Its delivery table links provider qualification, folder following, and
+  the remaining history work to their beads.
 - [Native macOS app](specs/active/plan-2026-11-10-native-macos-app.md): folder identity,
   the icon and release pipeline, warm folder switching, host mode and the agent front
   door, and the app-managed runtime
