@@ -1023,12 +1023,15 @@ def test_a_session_not_listed_yet_is_retryable_not_missing(
     """While the first pass is incomplete, an absent session may only be unlisted so far."""
 
     rollout = next(iter(_codex_rollouts(served)))
+    compressed = next(served.codex.path.glob("sessions/**/*.jsonl.zst"))
     with monkeypatch.context() as held:
         # A first pass that has not run: no request starts or waits for one.
         held.setattr(catalog.HomeCatalog, "refresh", lambda *_args, **_kwargs: None)
         by_id = {"agent": "claude", "id": syn.S1}
         for handler, params in (
             (routes.session_handler, by_id),
+            (routes.session_handler, {"path": compressed.relative_to(served.root).as_posix()}),
+            (routes.conversation_handler, {"path": compressed.relative_to(served.root).as_posix()}),
             (routes.records_handler, by_id),
             (routes.records_handler, {"path": f".claude/projects/-work-alpha/{syn.S1}.jsonl"}),
             (routes.records_handler, {"path": rollout}),
