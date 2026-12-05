@@ -1,0 +1,77 @@
+name: Qualify exact native source against the attested CLI wheel
+on:
+  push:
+    branches: ["codex/cli-0170-native-final-qualification-v2"]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  paired:
+    runs-on: macos-26
+    timeout-minutes: 105
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      UV_EXCLUDE_NEWER: "14 days"
+      PYTEST_ADDOPTS: "-o tmp_path_retention_policy=failed -o tmp_path_retention_count=1"
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require sealed product pins and isolate both product trees
+        run: bash .github/native-final/prepare.sh
+      - name: Install the approved uv archive
+        run: bash devtools/install_uv.sh 0.11.26 8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6
+      - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39
+        with:
+          version: "0.11.26"
+          checksum: "8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6"
+          enable-cache: false
+          python-version: "3.13.14"
+      - name: Install the approved Node archive
+        run: bash devtools/install_node.sh 24.18.0
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: "24.18.0"
+          package-manager-cache: false
+      - name: Authenticate and install the final Linux-built wheel against its lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/native-final/wheel.sh
+      - name: Verify the frozen snapshot helpers and take a private Chrome snapshot
+        run: |
+          set -euo pipefail
+          shasum -a 256 -c .github/native-final/pin-inputs.sha256
+          printf '%s  %s\n' 43545997dfc078516646150f439985d5547f5c314c0a0867bfc952ae1759c3bb "$NATIVE_TREE_DIR/explorations/performance-loop/pr-cdp.mjs" | shasum -a 256 -c -
+          node --test .github/native-chrome-pin/identity.test.mjs
+          bash .github/native-chrome-pin/pin.sh start
+      - name: Check the signed browser and toolchain match v4 readiness
+        run: bash .github/native-final/verify-host.sh start
+      - name: Run stock native correctness and five-pair measurement gates
+        run: bash .github/native-final/run.sh
+      - name: Verify end identity after the stock run
+        if: always() && env.CHROME_BIN != ''
+        run: |
+          set -euo pipefail
+          bash .github/native-chrome-pin/pin.sh end
+          bash .github/native-final/verify-host.sh end
+      - name: Detach the private snapshot
+        if: always()
+        run: bash .github/native-chrome-pin/pin.sh detach
+      - name: Checksum the qualification evidence
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: bash .github/native-final/retain.sh
+      - name: Retain qualification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-full-qualification
+          path: ${{ runner.temp }}/native-final/evidence/
+          if-no-files-found: error
+          retention-days: 30
