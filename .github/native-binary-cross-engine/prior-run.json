@@ -1,0 +1,42 @@
+{
+  "run": 47495282240,
+  "attempt": 1,
+  "head": "c5eec89d2f2e922effb19ea64beaca07b72de012",
+  "manifest_sha256": "bf71b72f57b313a96b06c0664911dfb3e21fb67b83b6fe7ca8fce36804e6bf81",
+  "outcome": "observer refusal; no product comparison",
+  "fixtures": [
+    {
+      "fixture": "binary-32mib",
+      "artifact_id": 15922567388,
+      "archive_sha256": "90c92c19832a49c352e24aa9fe43ad6449ecedd3c6aea63a8cb767c64e0b54b8",
+      "verified_members": 41,
+      "started": [
+        "warmup-webkit-A"
+      ],
+      "error": "Error: ambiguous Bytes module URL",
+      "measured_starts": 0
+    },
+    {
+      "fixture": "binary-8mib",
+      "artifact_id": 15922577897,
+      "archive_sha256": "9f8a28c438a08e8aa78d16ee320240b7d5cc058888662ac7fe626e540a7af1b4",
+      "verified_members": 41,
+      "started": [
+        "warmup-webkit-A"
+      ],
+      "error": "Error: ambiguous Bytes module URL",
+      "measured_starts": 0
+    },
+    {
+      "fixture": "binary-accent-8mib",
+      "artifact_id": 15922157649,
+      "archive_sha256": "875b223a9b7b6657727121fc5bee3e18e9f0f7dbea8845740a24c4d1d02cbd1c",
+      "verified_members": 41,
+      "started": [
+        "warmup-webkit-A"
+      ],
+      "error": "Error: ambiguous Bytes module URL",
+      "measured_starts": 0
+    }
+  ]
+}

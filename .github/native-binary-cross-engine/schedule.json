@@ -1,0 +1,443 @@
+{
+  "schema": 1,
+  "shards": [
+    {
+      "id": "binary-32mib",
+      "case": "binary-32mib",
+      "units": [
+        {
+          "id": "warmup-webkit",
+          "pair": null,
+          "warmup": true,
+          "engine": "webkit",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "warmup-chrome",
+          "pair": null,
+          "warmup": true,
+          "engine": "chrome",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-1-webkit",
+          "pair": 1,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-1-chrome",
+          "pair": 1,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "B",
+            "A"
+          ]
+        },
+        {
+          "id": "pair-2-chrome",
+          "pair": 2,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-2-webkit",
+          "pair": 2,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "B",
+            "A"
+          ]
+        },
+        {
+          "id": "pair-3-webkit",
+          "pair": 3,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-3-chrome",
+          "pair": 3,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "B",
+            "A"
+          ]
+        },
+        {
+          "id": "pair-4-chrome",
+          "pair": 4,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-4-webkit",
+          "pair": 4,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "B",
+            "A"
+          ]
+        },
+        {
+          "id": "pair-5-webkit",
+          "pair": 5,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-5-chrome",
+          "pair": 5,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "B",
+            "A"
+          ]
+        },
+        {
+          "id": "pair-6-chrome",
+          "pair": 6,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-6-webkit",
+          "pair": 6,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "B",
+            "A"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "binary-8mib",
+      "case": "binary-8mib",
+      "units": [
+        {
+          "id": "warmup-webkit",
+          "pair": null,
+          "warmup": true,
+          "engine": "webkit",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "warmup-chrome",
+          "pair": null,
+          "warmup": true,
+          "engine": "chrome",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-1-webkit",
+          "pair": 1,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-1-chrome",
+          "pair": 1,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "B",
+            "A"
+          ]
+        },
+        {
+          "id": "pair-2-chrome",
+          "pair": 2,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-2-webkit",
+          "pair": 2,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "B",
+            "A"
+          ]
+        },
+        {
+          "id": "pair-3-webkit",
+          "pair": 3,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-3-chrome",
+          "pair": 3,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "B",
+            "A"
+          ]
+        },
+        {
+          "id": "pair-4-chrome",
+          "pair": 4,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-4-webkit",
+          "pair": 4,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "B",
+            "A"
+          ]
+        },
+        {
+          "id": "pair-5-webkit",
+          "pair": 5,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-5-chrome",
+          "pair": 5,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "B",
+            "A"
+          ]
+        },
+        {
+          "id": "pair-6-chrome",
+          "pair": 6,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-6-webkit",
+          "pair": 6,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "B",
+            "A"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "binary-accent-8mib",
+      "case": "binary-accent-8mib",
+      "units": [
+        {
+          "id": "warmup-webkit",
+          "pair": null,
+          "warmup": true,
+          "engine": "webkit",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "warmup-chrome",
+          "pair": null,
+          "warmup": true,
+          "engine": "chrome",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-1-webkit",
+          "pair": 1,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-1-chrome",
+          "pair": 1,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "B",
+            "A"
+          ]
+        },
+        {
+          "id": "pair-2-chrome",
+          "pair": 2,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-2-webkit",
+          "pair": 2,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "B",
+            "A"
+          ]
+        },
+        {
+          "id": "pair-3-webkit",
+          "pair": 3,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-3-chrome",
+          "pair": 3,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "B",
+            "A"
+          ]
+        },
+        {
+          "id": "pair-4-chrome",
+          "pair": 4,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-4-webkit",
+          "pair": 4,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "B",
+            "A"
+          ]
+        },
+        {
+          "id": "pair-5-webkit",
+          "pair": 5,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-5-chrome",
+          "pair": 5,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "B",
+            "A"
+          ]
+        },
+        {
+          "id": "pair-6-chrome",
+          "pair": 6,
+          "warmup": false,
+          "engine": "chrome",
+          "arms": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "pair-6-webkit",
+          "pair": 6,
+          "warmup": false,
+          "engine": "webkit",
+          "arms": [
+            "B",
+            "A"
+          ]
+        }
+      ]
+    }
+  ]
+}
