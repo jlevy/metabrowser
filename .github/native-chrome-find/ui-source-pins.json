@@ -1,0 +1,31 @@
+{
+  "repository": "chromium/chromium",
+  "ref": "1de57fa19722fa6d6841d4f596c394d015580656",
+  "files": [
+    {
+      "path": "chrome/browser/ui/views/find_bar_view.cc",
+      "sha": "52005135b6fc2a46bc7a2492a151d251aa830cce",
+      "url": "https://github.com/chromium/chromium/blob/1de57fa19722fa6d6841d4f596c394d015580656/chrome/browser/ui/views/find_bar_view.cc"
+    },
+    {
+      "path": "chrome/browser/ui/views/find_bar_view.h",
+      "sha": "317d2bb478ab4c73d0bea47e50008f4b7b41dee0",
+      "url": "https://github.com/chromium/chromium/blob/1de57fa19722fa6d6841d4f596c394d015580656/chrome/browser/ui/views/find_bar_view.h"
+    },
+    {
+      "path": "chrome/browser/ui/cocoa/main_menu_builder.mm",
+      "sha": "047674248727a122fb3aee712981eefd0a4c3049",
+      "url": "https://github.com/chromium/chromium/blob/1de57fa19722fa6d6841d4f596c394d015580656/chrome/browser/ui/cocoa/main_menu_builder.mm"
+    },
+    {
+      "path": "chrome/app/generated_resources.grd",
+      "sha": "b9d0f6001413194c749cef4655bbb0fab63e4980",
+      "url": "https://github.com/chromium/chromium/blob/1de57fa19722fa6d6841d4f596c394d015580656/chrome/app/generated_resources.grd"
+    },
+    {
+      "path": "components/find_in_page_strings.grdp",
+      "sha": "5b32b69f3c61bce8e8ee3b462f25843e146735cc",
+      "url": "https://github.com/chromium/chromium/blob/1de57fa19722fa6d6841d4f596c394d015580656/components/find_in_page_strings.grdp"
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "base": "c1cd199b06a7dad2db45e8362603910afee98839",
+  "byte_identical": {
+    ".github/native-chrome-find/clock.js": "1dd021c6aa5c48278ca352f30e0507edd8cc77c0a9f13b030172f5653aabf575",
+    ".github/native-chrome-find/fixture.html": "6575817253f0555726785c4b2e010da14fa96a286be7c6db7e9cf149653bda86",
+    ".github/native-chrome-find/passive-reveal.js": "cd90b1a3079b3ca4f45d715f45273692cb690fe0598139130edd89b5206288bd",
+    ".github/native-chrome-find/clock-payload.txt": "f76c450bec057702d9969922c8b97b8a2fb45b5c0995e0cb15a879de148e1843",
+    ".github/native-chrome-find/HoldDisplay.swift": "130731ceb3ca1e1d8915f63529d34437170aa1b751bd5da96b9cc5858fc2c38a",
+    ".github/native-chrome-pin/identity.mjs": "cb30cc5c28b0f6a4e45ee3ad678ed32ebf1396dbd64fcdd66a1ad90bc117bba9",
+    ".github/native-chrome-pin/identity.test.mjs": "e4c5d08da737f755825851ebdf24e27aff477b382f55da9a62f637a567cf000b",
+    ".github/native-chrome-pin/pin.sh": "70246ac0ef84c69538165e4532836229ea5db5b3785c62091cabadfed53b36f1",
+    ".github/native-chrome-find/approved-host.json": "427f24af363737a43e4ed5c3ce30996be4935791a8541c8d49a9bd4217c53963"
+  },
+  "clock_validator": "exact validateClock body from approved behavior manifest6fc4104e",
+  "behavior_proof": {
+    "run": 47500694998,
+    "attempt": 1,
+    "artifact": 15924228119,
+    "manifest_sha256": "6fc4104e4f720bf3f9a1843b7ae04093866671aac72f68da0dac5a51ec09fc3e"
+  },
+  "chrome_revision": "1de57fa19722fa6d6841d4f596c394d015580656",
+  "derived": {
+    ".github/native-chrome-find/fixture.js": {
+      "original_sha256": "d94925e8e863e7c7b0ed8e6edcb1340fc287d036b8bbf2a7f4273d9dd00bb792",
+      "sha256": "ee723e13be8cd2b8318972568bfc5ac2df704179bc426f4deecbb467a0ff199b",
+      "changes": [
+        "report absent sentinel count without changing rendered text",
+        "observe but do not arm during sentinel entry",
+        "verify zero scroll and offscreen passive receipts, then arm without DOM mutation"
+      ]
+    }
+  }
+}

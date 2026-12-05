@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "experiment": "native-chrome-find-001",
+  "diagnostic_only": true,
+  "base": "c1cd199b06a7dad2db45e8362603910afee98839",
+  "base_tree": "cee891f8ab4275ed21f0ce89e8dd057d29f981ea",
+  "branch": "codex/cli-0170-native-chrome-find-pilot",
+  "files": {
+    ".github/native-chrome-find/ChromeFind.swift": "d64f2e9e790ac9e5a2409f044ee22d0af840a85638cfebb086c38d615184a7d5",
+    ".github/native-chrome-find/HoldDisplay.swift": "130731ceb3ca1e1d8915f63529d34437170aa1b751bd5da96b9cc5858fc2c38a",
+    ".github/native-chrome-find/PROTOCOL.md": "0452d157e04738d6575b372f1ad32328f40229765aed8ebb094e4e9f5cad742d",
+    ".github/native-chrome-find/admission.mjs": "0738c2c2d7206e902860bdf7f13c11c79fe231c7dc8a5bbb8d44392bc85fd587",
+    ".github/native-chrome-find/approved-host.json": "427f24af363737a43e4ed5c3ce30996be4935791a8541c8d49a9bd4217c53963",
+    ".github/native-chrome-find/clock-contract.mjs": "a90f38ecb6b69802d3defee4e5d3d21bb93288173e20ef7b3776efca739f03d0",
+    ".github/native-chrome-find/clock-payload.txt": "f76c450bec057702d9969922c8b97b8a2fb45b5c0995e0cb15a879de148e1843",
+    ".github/native-chrome-find/clock.js": "1dd021c6aa5c48278ca352f30e0507edd8cc77c0a9f13b030172f5653aabf575",
+    ".github/native-chrome-find/contract.test.mjs": "a9d90b0f7c4c8560574c69ddf3c258043916ab06c9f05b26cd88fadec2f80152",
+    ".github/native-chrome-find/fixture.html": "6575817253f0555726785c4b2e010da14fa96a286be7c6db7e9cf149653bda86",
+    ".github/native-chrome-find/fixture.js": "ee723e13be8cd2b8318972568bfc5ac2df704179bc426f4deecbb467a0ff199b",
+    ".github/native-chrome-find/host-run.sh": "9b02d7e4ab3c6de5dda095f52611a62a78ff79b480a2824e8f70f0473e414905",
+    ".github/native-chrome-find/passive-reveal.js": "cd90b1a3079b3ca4f45d715f45273692cb690fe0598139130edd89b5206288bd",
+    ".github/native-chrome-find/retain.mjs": "c78c456f7b8946a180fb06b0e34cff1e2211d7a52c2f322e2ca4859c029e7efd",
+    ".github/native-chrome-find/reuse.json": "a201d7d9fa5fc0056ba8e4f299362bbb1abc6ef46ed20b758eeef54fb7b3191d",
+    ".github/native-chrome-find/run.mjs": "8d904e521d75ec503e02d12276eb2462b66e8aba93cd82759882abf8511fb788",
+    ".github/native-chrome-find/ui-source-pins.json": "7fb32cda11699e9ceaa98c4723940b30b563704eba1ab4f79b923bafa6aef211",
+    ".github/native-chrome-find/validate.mjs": "ad2e23ff6b0b2105f2341c57ef93003d00911409e7a818ca07fdc17f47f8c5b3",
+    ".github/native-chrome-find/verify.mjs": "17f253b29d00fd17d55e9b6d7ec2ed90c7907fdc376bd4666e06f3921a6befaa",
+    ".github/native-chrome-pin/identity.mjs": "cb30cc5c28b0f6a4e45ee3ad678ed32ebf1396dbd64fcdd66a1ad90bc117bba9",
+    ".github/native-chrome-pin/identity.test.mjs": "e4c5d08da737f755825851ebdf24e27aff477b382f55da9a62f637a567cf000b",
+    ".github/native-chrome-pin/pin.sh": "70246ac0ef84c69538165e4532836229ea5db5b3785c62091cabadfed53b36f1",
+    ".github/workflows/cli-0170-native-chrome-find.yml": "1b9408b21f71e8eef41a6fe7468b4b39d58c5682f85bea154c2404594b1c531c"
+  },
+  "reuse": {
+    "schema": 1,
+    "base": "c1cd199b06a7dad2db45e8362603910afee98839",
+    "byte_identical": {
+      ".github/native-chrome-find/clock.js": "1dd021c6aa5c48278ca352f30e0507edd8cc77c0a9f13b030172f5653aabf575",
+      ".github/native-chrome-find/fixture.html": "6575817253f0555726785c4b2e010da14fa96a286be7c6db7e9cf149653bda86",
+      ".github/native-chrome-find/passive-reveal.js": "cd90b1a3079b3ca4f45d715f45273692cb690fe0598139130edd89b5206288bd",
+      ".github/native-chrome-find/clock-payload.txt": "f76c450bec057702d9969922c8b97b8a2fb45b5c0995e0cb15a879de148e1843",
+      ".github/native-chrome-find/HoldDisplay.swift": "130731ceb3ca1e1d8915f63529d34437170aa1b751bd5da96b9cc5858fc2c38a",
+      ".github/native-chrome-pin/identity.mjs": "cb30cc5c28b0f6a4e45ee3ad678ed32ebf1396dbd64fcdd66a1ad90bc117bba9",
+      ".github/native-chrome-pin/identity.test.mjs": "e4c5d08da737f755825851ebdf24e27aff477b382f55da9a62f637a567cf000b",
+      ".github/native-chrome-pin/pin.sh": "70246ac0ef84c69538165e4532836229ea5db5b3785c62091cabadfed53b36f1",
+      ".github/native-chrome-find/approved-host.json": "427f24af363737a43e4ed5c3ce30996be4935791a8541c8d49a9bd4217c53963"
+    },
+    "clock_validator": "exact validateClock body from approved behavior manifest6fc4104e",
+    "behavior_proof": {
+      "run": 47500694998,
+      "attempt": 1,
+      "artifact": 15924228119,
+      "manifest_sha256": "6fc4104e4f720bf3f9a1843b7ae04093866671aac72f68da0dac5a51ec09fc3e"
+    },
+    "chrome_revision": "1de57fa19722fa6d6841d4f596c394d015580656",
+    "derived": {
+      ".github/native-chrome-find/fixture.js": {
+        "original_sha256": "d94925e8e863e7c7b0ed8e6edcb1340fc287d036b8bbf2a7f4273d9dd00bb792",
+        "sha256": "ee723e13be8cd2b8318972568bfc5ac2df704179bc426f4deecbb467a0ff199b",
+        "changes": [
+          "report absent sentinel count without changing rendered text",
+          "observe but do not arm during sentinel entry",
+          "verify zero scroll and offscreen passive receipts, then arm without DOM mutation"
+        ]
+      }
+    }
+  }
+}
