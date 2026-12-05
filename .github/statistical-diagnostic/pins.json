@@ -1,0 +1,58 @@
+{
+  "schema": "cli0170-statistical-pins/v1",
+  "roles": {
+    "published": {
+      "name": "published",
+      "source": "86902f246ac4d6b2ca93155d17d38fd1f3d42bb6",
+      "tree": "4faa154bcbc76fad9500293494a40c873113c59b",
+      "wheel_sha256": "4187401ec5a87f78d3727206bfedc311e39b09a247420e79fa15facccff99795"
+    },
+    "earlier": {
+      "name": "earlier",
+      "source": "3de43c92c72bdee07e7ae52a1a3a46b286cb5790",
+      "tree": "3091e973926b465dd6f6b09b8ce3e7b114750c06",
+      "wheel_sha256": "8d976c21f3c9d7bd26b3343c5380c4fd643e3103d6a5482f283a03f244226ba6"
+    },
+    "held": {
+      "name": "held",
+      "source": "9a462dbf8d2407302185bd78c51c0beaaee5361c",
+      "tree": "2548ea6de7f23b32aab96929f129cc94f979de7a",
+      "wheel_sha256": "a2e1b3950fb723445c38e95b30d4f0a5cd80c80be9780d7d2a0fc0ba3cb380ec"
+    }
+  },
+  "browser": {
+    "product": "Chrome/158.0.8127.88",
+    "revision": "@0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e",
+    "jsVersion": "15.8.62.31"
+  },
+  "runtime": {
+    "node": "v24.18.0",
+    "uv": "0.11.26",
+    "python": "3.13.14",
+    "platform": "linux",
+    "arch": "x64"
+  },
+  "source_runtime": {
+    "uv.lock": "595586bb603c6b1e58ad6a6adf7cc90bce751d2a1808a6bcaf37e049c751aee1",
+    "uv.toml": "6de25a9f66870a314098b4fa93d6dc9b593075bf8c6acf27e93421b16ec2718c",
+    "package-lock.json": "8a64f6cd2ebe3fb10f0337709efdedefb15e3668ea21a7022c75c80feb598cbc",
+    "devtools/bench_serving.py": "a2be142c00dddbd14a6d56777c9f62371cdce7f0a5c0ded87c56136487d06327",
+    "devtools/web_performance.py": "530bfe792dedb9c70bfb487e752d6532f776f9e7a2a7a714c4f033293562a4cb",
+    "devtools/check_startup_scripts.py": "e17e89e0ce9df104b031688e75e3167e8f0c9505c5fb414a25bc7ae5b2c52c38",
+    "explorations/performance-loop/run.py": "e09923b8fa1bd1f100059b5f94ebb7dcb19ed6961caeb8ac2c388b52c8fd805f",
+    "explorations/performance-loop/capture-browser.js": "b3dd9fea5ba841387595c1b793c0b7d3b917287dfc16e930c526ddea2a5bf43d",
+    "explorations/performance-loop/probe.js": "b684a37687d5b4f330384ea60be7124d84444429c01e09a9f208086c207c222b",
+    "explorations/performance-loop/performance-budgets.toml": "6b7ae3187d717df1e80d1b6c9944ee9105b3b56fe2e47e943ec03b6402301cd0"
+  },
+  "bundle_inputs": {
+    "inputs/capture-browser.js": "3a6e498d5f252b62f43c35f43219cad8edf8bb5113ebd291af9f3a28924794d2",
+    "inputs/post-profile-timing.cjs": "10b7ad31bebfd5824cfdeceecbc022cc1194c6dfaf417706cb6108aaf28e0e25",
+    "install-chrome.sh": "cb330cba83a12d2d9e2b439162ede05802377b5df2d50cca493c5747d00d228c",
+    "cleanup.cjs": "db4d6ffbfb6a10d9c607dbb7ba60f9fd5a25afd82d2531c955c6e0a3be16ac8e"
+  },
+  "projects": 10,
+  "visible_files": 265950,
+  "visible_dirs": 13930,
+  "capture_source": "exp-152 unchanged post-profile-only derivative",
+  "diagnostic_only": true
+}

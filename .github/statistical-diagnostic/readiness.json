@@ -1,0 +1,36 @@
+{
+  "schema": "cli0170-statistical-launcher-readiness/v1",
+  "status": "prepared-readiness-correction-not-launched",
+  "source_schedule_sha256": "8012c2b5581ee42f56987cb457a0e87a6349d88f6bc02f899e9e09b0101d0108",
+  "shards": 8,
+  "captures": 448,
+  "entrypoint": "node campaign.cjs --support SUPPORT --output NEW_OUTPUT --chrome CHROME --shard h01",
+  "staging": {
+    "directory": ".github/statistical-diagnostic",
+    "workflow": ".github/workflows/cli-0170-statistical.yml"
+  },
+  "wheel_artifact": {
+    "run": 47468653478,
+    "id": 15910701883,
+    "zip_sha256": "07cb39ce7a6b4ec173ecdaeb71188e36162a346953d1c9f5ca7add2876d09771"
+  },
+  "local_checks": [
+    "Node syntax and launcher mocks",
+    "bash syntax",
+    "Python AST",
+    "workflow YAML matrix and token scoping",
+    "all-eight-stopped-shards analyzer integration",
+    "scoped make format-markdown",
+    "git diff --check"
+  ],
+  "local_node": "v24.19.0",
+  "hosted_launch": false,
+  "product_changes": false,
+  "aggregate_analysis": "Parent authenticates all eight artifacts and runs separately frozen analyzer once; no interim statistics.",
+  "prior_zero_observation_run": 47470053997,
+  "readiness_only_change": {
+    "semantic_uv_version": "0.11.26",
+    "authenticated_preflight_display": "uv 0.11.26 (x86_64-unknown-linux-gnu)",
+    "full_version_and_check_receipts_retained": true
+  }
+}
