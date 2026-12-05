@@ -26,6 +26,114 @@ async function revealActivity(css) {
   })()`);
 }
 
+async function checkActivitySuspendsChild(inline, nestedBranch) {
+  const childId = claudeChild
+    .split("/")
+    .at(-1)
+    .replace(/\.jsonl$/, "");
+  await chrome.evaluate(`(() => {
+    const mb = window.metabrowser;
+    const probe = window.activityChildProbe = {
+      watchFile: mb.watchFile, fetchPage: window.fetch, active: 0, requests: [],
+    };
+    mb.watchFile = (path, options) => {
+      if (path !== ${selector(claudeChild)}) return probe.watchFile(path, options);
+      probe.active += 1;
+      probe.change = options.onChange;
+      options.onState?.("live");
+      return () => { probe.active -= 1; };
+    };
+    window.fetch = async (input, options) => {
+      const url = new URL(input instanceof Request ? input.url : input, location.href);
+      if (url.pathname !== "/api/plugin/agents/conversation" ||
+          (url.searchParams.get("id") !== ${selector(childId)} &&
+           url.searchParams.get("path") !== ${selector(claudeChild)})) {
+        return probe.fetchPage(input, options);
+      }
+      const request = { after: url.searchParams.get("after"), done: false };
+      probe.requests.push(request);
+      try {
+        const response = await probe.fetchPage(input, options);
+        request.cursor = (await response.clone().json()).after;
+        return response;
+      } finally {
+        request.done = true;
+      }
+    };
+  })()`);
+  try {
+    await click(`${inline} > summary`);
+    await wait(`${nestedBranch} .agents-conversation-events > li`);
+    await chrome.waitFor(`window.activityChildProbe.active === 1 &&
+      window.activityChildProbe.requests.every(request => request.done)`);
+    const held = await chrome.evaluate(`(() => {
+      const probe = window.activityChildProbe;
+      probe.branch = document.querySelector(${selector(nestedBranch)});
+      probe.fold = document.querySelector(${selector(inline)});
+      probe.activity = probe.fold.closest(".agents-conversation-activity").querySelector(":scope > details");
+      return { cursor: probe.requests.at(-1).cursor, reads: probe.requests.length };
+    })()`);
+    const toggleActivity = (open) =>
+      chrome.evaluate(`new Promise(resolve => {
+        const activity = window.activityChildProbe.activity;
+        activity.addEventListener("toggle", resolve, { once: true });
+        activity.open = ${open};
+      })`);
+    await toggleActivity(false);
+    assert.equal(
+      await chrome.evaluate("window.activityChildProbe.active"),
+      0,
+      "collapsing Activity releases its expanded child's live watch",
+    );
+    const hiddenText = "Synthetic child reply appended while Activity is collapsed";
+    await appendFile(
+      resolve(root, claudeChild),
+      `${JSON.stringify({
+        type: "assistant",
+        timestamp: new Date().toISOString(),
+        isSidechain: true,
+        message: { role: "assistant", content: [{ type: "text", text: hiddenText }] },
+      })}\n`,
+    );
+    // Deliver a notification already queued at unwatch, then cross the read scheduler
+    // and one paint frame. A suspended branch must remain silent at both boundaries.
+    await chrome.evaluate(`(async () => {
+      window.activityChildProbe.change({ path: ${selector(claudeChild)} });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      await new Promise(requestAnimationFrame);
+    })()`);
+    assert.equal(await chrome.evaluate("window.activityChildProbe.requests.length"), held.reads);
+    assert.doesNotMatch(await text(nestedBranch), new RegExp(hiddenText));
+    assert.equal(await chrome.evaluate("window.activityChildProbe.fold.open"), true);
+    await toggleActivity(true);
+    await chrome.waitFor(
+      `document.querySelector(${selector(nestedBranch)})?.textContent.includes(${selector(hiddenText)}) &&
+       window.activityChildProbe.requests.every(request => request.done)`,
+    );
+    assert.deepEqual(
+      await chrome.evaluate(
+        `window.activityChildProbe.requests.slice(${held.reads}).map(request => request.after)`,
+      ),
+      [held.cursor],
+      "reopening Activity resumes once from the retained child's cursor",
+    );
+    assert.equal(
+      await chrome.evaluate(
+        `window.activityChildProbe.branch === document.querySelector(${selector(nestedBranch)})`,
+      ),
+      true,
+      "Activity keeps the existing expanded child branch",
+    );
+    assert.equal((await text(nestedBranch)).split(hiddenText).length, 2);
+  } finally {
+    await chrome.evaluate(`(() => {
+      const probe = window.activityChildProbe;
+      window.metabrowser.watchFile = probe.watchFile;
+      window.fetch = probe.fetchPage;
+    })()`);
+  }
+}
+
 async function open(path, checkAutomaticConversation) {
   await chrome.send("Page.navigate", { url: `${base}/view/${path}` });
   // The shell mounts a focus-inert copy while it reads the session's initial events.
@@ -254,9 +362,8 @@ try {
   await open(claude);
   await wait(`${inline}:not([open])`);
   await revealActivity(inline);
-  await click(`${inline} > summary`);
   const nestedBranch = ".agents-conversation-nested .agents-conversation-branch";
-  await wait(`${nestedBranch} .agents-conversation-events > li`);
+  await checkActivitySuspendsChild(inline, nestedBranch);
   const live = `${nestedBranch} .agents-conversation-toolbar button`;
   await click(live);
   const newText = "Synthetic child reply appended while paused";

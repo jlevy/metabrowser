@@ -32,8 +32,6 @@ them.
   Review and its guide stay, as the drawn comparison does, and the guide is mounted
   again only when the reader takes the comparison offered; a description that no longer
   carries the guide turns the front page to Changes.
-  `column` is the body’s column (`bodyInColumn`): the reading column, as a pull
-  request’s body takes it, except on a drawn Docs or Changes, which take the full pane.
 - `comparison` is what a new answer does to the comparison drawn (`answerAction`): the
   first is shown and the same one kept, and so is the one drawn when another looks the
   same, the same two commits and the same files, as 71’s does beside 70’s, since nothing

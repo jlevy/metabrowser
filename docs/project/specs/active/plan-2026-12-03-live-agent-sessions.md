@@ -389,16 +389,16 @@ there is only catalog evidence.
 Opening one of those children as a conversation gives it the full pane.
 Back restores the parent’s reading position and focus.
 Each expanded child owns its own page and follow cursor.
-Collapsing a child stops its request and watch work.
-Reopening resumes its retained window.
+Collapsing a child or its enclosing Activity stops the child’s requests and watch
+(`mb-370z`). Reopening resumes the retained window and cursor.
 
 The API reports which source it read and carries byte or index locators for the original
 records displayed in the shared JSON Tree.
 It reports missing history and source rewrites explicitly.
 The first slice uses the provider’s recorded observations and verifies rollout follow,
 indexed paging and nested reads separately.
-Family usage aggregation, provider-specific task grouping and a shared Markdown fragment
-surface remain in the broader plan.
+Assistant messages use the shared inert Markdown fragment renderer.
+Family usage aggregation and provider-specific task grouping remain in the broader plan.
 
 ### Native Design System
 
