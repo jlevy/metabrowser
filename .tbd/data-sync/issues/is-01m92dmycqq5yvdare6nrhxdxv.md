@@ -5,14 +5,18 @@ title: Audit retired Metabrowser worktrees and move temporary build space off th
 kind: chore
 status: in_progress
 priority: 2
-version: 2
+version: 3
 delegate: codex@spud10.local
 labels: []
 dependencies: []
 hold: null
 hold_until: null
 created_at: 2026-12-05T06:18:18.389Z
-updated_at: 2026-12-05T06:18:19.467Z
+updated_at: 2026-12-05T06:26:35.137Z
 started_at: 2026-12-05T06:18:19.466Z
 ---
 Separate active work, unique evidence and app state from verified regenerable artifacts. Use the mounted external scratch volume for new temporary build and test work. Record exact recovery and preservation separately and keep destructive cleanup reversible.
+
+## Notes
+
+Verified the mounted external scratch volume and assigned private task temp, uv, and Cargo paths. Used checksum-verified relocation for 296 inactive npm cache files with 87,580,672 allocated bytes. The 83.5 MiB relocation removes those paths from the internal volume; concurrent activity prevented a net volume-wide gain. Worktree audit covered 78 registrations and 12 measured internal roots, found live or unverified source trees, and verified that five large duplicate npm installs share sampled APFS blocks. Preserved every worktree and active release artifact. No files staged to Trash in this pass.
