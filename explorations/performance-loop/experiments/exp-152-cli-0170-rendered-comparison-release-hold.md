@@ -342,6 +342,64 @@ Its tested and verified trees both equal the measured product tree
 `2548ea6de7f23b32aab96929f129cc94f979de7a`. This pass cannot clear the independent
 performance hold.
 
+## Browser Timing Follow-up
+
+The instrumented follow-up captured eight server lifetimes and 16 headed Chrome profiles
+on one four-vCPU Intel runner.
+It used the same installed wheels, locked dependencies, and project-10 corpus shape as
+the release comparison.
+The corpus fingerprint stayed unchanged.
+Each server had one startup capture and one settled capture with a fresh browser
+profile. Two pairs compared different wheels in opposite orders.
+Two pairs compared identical candidate installations.
+[Protocol](https://github.com/jlevy/metabrowser/blob/466e430c2527f18a89786c30176660a096836652/.github/browser-diagnostic/PROTOCOL.md)
+and [hosted run](https://github.com/jlevy/metabrowser/actions/runs/47443952084).
+
+| Startup metric | Control ran first, control → candidate | Candidate ran first, control → candidate |
+| --- | ---: | ---: |
+| Navigation first byte | 19.5 → 9.8 ms | 13.0 → 20.2 ms |
+| Reported interaction p95 | 16 → 24 ms | 16 → 32 ms |
+| Native p95 across all trusted clicks | 17.206 → 25.021 ms | 16.909 → 31.224 ms |
+| Native p95 of the first 24 trusted clicks | 15.844 → 16.181 ms | 15.398 → 15.790 ms |
+
+First-byte time changed direction.
+The identical-wheel startup captures ranged from 7.7 to 29.9 ms.
+Every shell projection visited 11 rows, and startup provider CPU ranged from 0.121 to
+0.207 ms. In the 29.9 ms same-wheel capture, the shell metadata operation waited 20.9 ms
+for its worker and used 0.8 ms of worker CPU. The four settled A/B first-byte values
+ranged from 6.3 to 7.1 ms.
+This localizes a large source of variation to worker dispatch and wall time, with no
+consistent extra candidate server work observed in this trace.
+
+Both A/B comparisons reproduced a higher full-window candidate input p95. The selected
+native events spent 24.815 and 31.130 ms after handling on the candidate, compared with
+17.016 and 16.749 ms on the control.
+Handling took at most 0.040 ms for these four events.
+The candidate p95 clicks were near the end of their captures, at ordinals 66 of 69 and
+75 of 75. The first overlapped the final root totals request.
+The second followed its response by about 386 ms.
+Same-wheel candidate fixed-window startup p95 ranged from 15.808 to 34.658 ms, and the
+settled A/B native full-window p95 ranged from 16.193 to 18.299 ms.
+The two A/B reproductions support a startup-tail effect in this diagnostic.
+They leave its cause unresolved.
+
+The last few events often arrived about 266.7 ms apart, close to 16 nominal 60 Hz frame
+periods. Groups of consecutive events took around 30 ms on both wheels.
+This exploratory pattern makes the scripted input cadence a candidate explanation for
+part of the tail. A follow-up that varies the input phase while preserving the number of
+clicks and matching indexing progress would test that explanation.
+The original comparison and release hold remain in force.
+
+The
+[hosted artifact](https://github.com/jlevy/metabrowser/actions/runs/47443952084/artifacts/15898539041)
+has ZIP SHA-256 `667f87b999cd9e9d851eaf9a192e00b58e5b48b1ca28ba3a785a48f8426ce76b`. All
+501 listed member checksums passed.
+The [derived summary](exp-152-browser-attribution-summary.json.txt) contains both
+regimes and all 16 captures.
+The [replay script](exp-152-browser-attribution-derive.cjs.txt) checks capture nonces,
+joins navigation requests by response ID, and recomputes both native input populations
+from the retained receipts.
+
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
 -->
