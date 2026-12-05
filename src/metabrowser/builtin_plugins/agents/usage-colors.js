@@ -1,11 +1,16 @@
 // The charts use the finished light and dark tones the shell supplies to Files Overview.
 // Each view reserves model tones so range changes do not repaint familiar models.
+import { agentLabel } from "./support.js";
 import { groupKey } from "./usage-model.js";
 
 /** @typedef {{family: string, strength: number}} UsageTone */
+/** @typedef {Pick<import("./usage-model.js").Group, "agent" | "model">} UsageModel */
 
-const coolHues = ["go", "python", "php"];
-const warmHues = ["rust", "html", "java"];
+// Interleave the wider provider arcs so early reservations make clear hue jumps.
+// The finished Files Overview tones run green through violet for OpenAI, pink
+// through yellow for Claude; their shared tint bands still suggest model class.
+const coolHues = ["open-document", "python", "dart", "csharp", "go", "elixir"];
+const warmHues = ["erlang", "rust", "javascript", "scala", "sqlite"];
 // Names suggest rough size and cost, not prices. Separate bands preserve that
 // ordering even when many models need additional shades inside the same tier.
 const tierBands = /** @type {const} */ ({
@@ -71,8 +76,12 @@ function candidateTone(model, probe) {
   if (model.hash % 2) {
     fraction = 1 - fraction;
   }
+  // A forward or backward walk visits every hue even when the pool has an even length.
+  const direction = model.hash % 2 ? -1 : 1;
+  const index =
+    (model.hue + model.hues.length + direction * (probe % model.hues.length)) % model.hues.length;
   return {
-    family: model.hues[(model.hue + probe * ((model.hash % 2) + 1)) % model.hues.length],
+    family: model.hues[index],
     strength: model.band[0] + (model.band[1] - model.band[0]) * fraction,
   };
 }
@@ -81,6 +90,18 @@ function candidateTone(model, probe) {
 export function modelTone(group) {
   const model = describeModel(group);
   return model ? candidateTone(model, 0) : null;
+}
+
+/** Model IDs stand alone unless visible providers share that exact name.
+ * @param {UsageModel} group @param {ReadonlyArray<UsageModel>} [visible] */
+export function usageModelLabel(group, visible = []) {
+  if (!group.model) {
+    return agentLabel(group.agent);
+  }
+  const ambiguous = visible.some(
+    (other) => other.model === group.model && other.agent !== group.agent,
+  );
+  return ambiguous ? `${group.model} (${agentLabel(group.agent)})` : group.model;
 }
 
 /** Reserve distinct tones for the lifetime of a mounted history view. */

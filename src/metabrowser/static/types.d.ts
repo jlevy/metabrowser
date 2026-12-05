@@ -2138,6 +2138,8 @@ type MetabrowserSdk = {
   formatSize(value: number): string;
   formatFileCount(value: number): string;
   formatInteger(value: number): string;
+  /** Localized fractional readings or compact chart labels. Use formatInteger for exact counts. */
+  formatNumber(value: number, style?: "decimal" | "compact"): string;
   getRegisteredView(kind: string, view: string): MetabrowserViewSpec | undefined;
   icons: MetabrowserIconRegistry;
   highlightSyntax(
@@ -2235,6 +2237,10 @@ type MetabrowserSdk = {
     host: HTMLElement,
     options: Parameters<typeof import("./structured-excerpt.js").mountStructuredExcerpt>[2],
   ): Promise<ReturnType<typeof import("./structured-excerpt.js").mountStructuredExcerpt>>;
+  mountMarkdownFragment(
+    host: HTMLElement,
+    options: { path: string; sourceText: string; signal?: AbortSignal },
+  ): Promise<{ dispose(): void }>;
   renderSourceView(
     container: HTMLElement,
     data: Record<string, unknown> & { content?: string; ext?: string },
@@ -4354,7 +4360,12 @@ declare global {
     outsideLink(href: string | null, base: string | null): string | null;
     remoteImage(src: string | null, base: string | null): string | null;
     kpressProse(nodes: Node[], doc: Document): HTMLElement;
-    sanitizeHtml(html: string, base: string | null, keepPathRelative?: boolean): Node[];
+    sanitizeHtml(
+      html: string,
+      base: string | null,
+      keepPathRelative?: boolean,
+      options?: { allowImages?: boolean },
+    ): Node[];
     sanitizeNodes(
       nodes: ArrayLike<Node>,
       doc: Pick<Document, "createElement" | "createTextNode">,

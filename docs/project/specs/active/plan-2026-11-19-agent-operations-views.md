@@ -652,6 +652,11 @@ appear in one tail.
 
 ### Phase 4: Usage and Tokens
 
+The Agents overview’s sampled live chart and model history are covered by the
+[Agents usage follow-ups](plan-2026-12-04-view-widths.md#agents-usage-follow-ups).
+The live window and aligned readings are tracked in `mb-1zej`, the bar interval in
+`mb-ujdl`, and the model labels in `mb-o6pn`.
+
 - [ ] Add zstd reading, as the owner decides under [Open Questions](#open-questions).
   This is a prerequisite: rollouts are Codex’s only per-request token and rate-limit
   source, and most of them are compressed.

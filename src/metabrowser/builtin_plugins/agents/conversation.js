@@ -1,22 +1,26 @@
 // File and indexed sessions share one transcript renderer, including descendants.
 import { childSubject, createConversationState, sessionKey } from "./conversation-state.js";
 import { browserClock, createPoller, LIVE_POLL_MS } from "./poller.js";
-import { conversationLoadingIndicator, ensureConversationStyles, refusal } from "./support.js";
+import { statusBadge } from "./session-rows.js";
+import {
+  conversationLoadingIndicator,
+  ensureConversationStyles,
+  paintIndexStatus,
+  refusal,
+} from "./support.js";
 
 /** @typedef {import("./conversation-state.js").ConversationSubject} Subject */
 /** @typedef {import("./conversation-state.js").ConversationSession} Session */
 /** @typedef {import("./conversation-state.js").ConversationRow} Row */
 /** @typedef {import("./conversation-state.js").ConversationPage} Page */
+/** @typedef {{
+ *   sourceText: string, path: string, controller: AbortController | null,
+ *   handle: {dispose(): void} | null, failed: boolean
+ * }} MarkdownFragment */
 
 /** The CSS depth that stays readable in the view pane. Open deeper branches as a
  * conversation to give them the full width. The ancestry guard follows them there. */
 const INLINE_DEPTH = 3;
-
-const statusClass = {
-  running: "badge-running",
-  finished: "badge-completed",
-  failed: "badge-failed",
-};
 
 /** @template {keyof HTMLElementTagNameMap} Tag
  * @param {Document} doc @param {Tag} tag @param {string} [classes] @param {string} [text]
@@ -75,6 +79,24 @@ function nameOf(session) {
   return session.title || session.session_id;
 }
 
+/** Preserve every recorded observation while keeping messages outside collapsed work.
+ * @param {Row[]} rows
+ */
+export function conversationGroups(rows) {
+  /** @type {{kind: "message" | "activity", rows: Row[]}[]} */
+  const groups = [];
+  for (const row of rows) {
+    const message = row.kind === "prompt" || (row.kind === "text" && row.role === "assistant");
+    const previous = groups.at(-1);
+    if (!message && previous?.kind === "activity") {
+      previous.rows.push(row);
+    } else {
+      groups.push({ kind: message ? "message" : "activity", rows: [row] });
+    }
+  }
+  return groups;
+}
+
 /** @param {HTMLElement} host @param {MetabrowserPublicSdk} mb */
 function makeSourceDialog(host, mb) {
   const doc = host.ownerDocument;
@@ -90,6 +112,8 @@ function makeSourceDialog(host, mb) {
   host.append(dialog);
   /** @type {{dispose?: () => void} | undefined} */
   let tree;
+  /** @type {AbortController | undefined} */
+  let sourceRender;
   let request = 0;
   /** @type {HTMLButtonElement | null} */
   let invoker = null;
@@ -98,6 +122,8 @@ function makeSourceDialog(host, mb) {
     request += 1;
     tree?.dispose?.();
     tree = undefined;
+    sourceRender?.abort();
+    sourceRender = undefined;
     body.replaceChildren();
     const focus = invoker;
     invoker = null;
@@ -119,6 +145,7 @@ function makeSourceDialog(host, mb) {
   });
   /** @param {Row} row @param {HTMLButtonElement} from */
   async function open(row, from) {
+    clear(false);
     const token = ++request;
     invoker = from;
     const loc = row.locator;
@@ -144,17 +171,43 @@ function makeSourceDialog(host, mb) {
         ? element(doc, "p", "", absence)
         : conversationLoadingIndicator(doc, "Reading JSON source"),
     );
+    const waiting = body.lastElementChild;
+    if (loc.source === "rollout" && loc.path) {
+      const path = loc.path;
+      body.append(
+        button(doc, "Open source file", () => {
+          close(false);
+          void mb.navigation.open({ path }, { viewId: "source" });
+        }),
+      );
+    }
     if (!dialog.open) {
       dialog.showModal();
     }
     if (row.raw == null) {
       return;
     }
-    const waiting = body.lastElementChild;
+    const sourceView = disclosure(doc, "JSON source");
+    const sourceBody = element(doc, "div");
+    sourceView.details.append(sourceBody);
+    let renderedSource = false;
+    sourceView.details.addEventListener("toggle", () => {
+      if (!sourceView.details.open || renderedSource || token !== request) {
+        return;
+      }
+      renderedSource = true;
+      sourceRender = new AbortController();
+      mb.renderSourceView(
+        sourceBody,
+        { content: JSON.stringify(row.raw, null, 2), ext: ".json" },
+        { lineStart: 1, signal: sourceRender.signal },
+      );
+    });
+    body.append(sourceView.details);
     try {
       const structured = await mb.plugins.load("structured");
       if (token === request && dialog.open) {
-        const outlet = element(doc, "div");
+        const outlet = element(doc, "div", "structured-tree-mount");
         waiting?.replaceWith(outlet);
         tree = structured.renderInlineTree(outlet, row.raw, { initialExpansion: "embedded" });
       }
@@ -168,8 +221,7 @@ function makeSourceDialog(host, mb) {
     open,
     close: () => close(false),
     dispose() {
-      request += 1;
-      tree?.dispose?.();
+      clear(false);
       dialog.remove();
     },
   };
@@ -283,6 +335,8 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
     const inline = new Set();
     /** @type {Map<HTMLElement, number | null>} */
     const ages = new Map();
+    /** @type {Map<HTMLElement, MarkdownFragment>} */
+    const fragments = new Map();
     let active = false;
     let paused = false;
     let ready = false;
@@ -304,6 +358,65 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
     /** @type {number | undefined} */
     let timer;
 
+    const markdownObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting && entry.target instanceof HTMLElement) {
+          const fragment = fragments.get(entry.target);
+          if (fragment) {
+            void renderMarkdown(entry.target, fragment);
+          }
+        }
+      }
+    });
+
+    /** @param {HTMLElement} text @param {MarkdownFragment} fragment */
+    async function renderMarkdown(text, fragment) {
+      if (!alive || !active || fragment.controller || fragment.handle || fragment.failed) {
+        return;
+      }
+      const controller = new AbortController();
+      fragment.controller = controller;
+      try {
+        const handle = await mb.mountMarkdownFragment(text, {
+          path: fragment.path,
+          sourceText: fragment.sourceText,
+          signal: controller.signal,
+        });
+        if (fragment.controller !== controller || !alive || !active) {
+          handle.dispose();
+          return;
+        }
+        fragment.controller = null;
+        fragment.handle = handle;
+        text.classList.add("agents-conversation-markdown");
+        markdownObserver.unobserve(text);
+      } catch {
+        if (fragment.controller === controller) {
+          fragment.controller = null;
+          fragment.failed = true;
+          text.textContent = fragment.sourceText;
+          markdownObserver.unobserve(text);
+        }
+      }
+    }
+
+    /** @param {boolean} [dispose] */
+    function stopMarkdown(dispose = false) {
+      markdownObserver.disconnect();
+      for (const [text, fragment] of fragments) {
+        fragment.controller?.abort();
+        fragment.controller = null;
+        if (dispose) {
+          fragment.handle?.dispose();
+          fragment.handle = null;
+        }
+        if (!fragment.handle) {
+          text.classList.remove("agents-conversation-markdown");
+          text.textContent = fragment.sourceText;
+        }
+      }
+    }
+
     const clock = browserClock();
     const poll = createPoller({
       ...clock,
@@ -323,7 +436,12 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
         }
       },
     });
-    const state = createConversationState(subject, read, paint);
+    const state = createConversationState(subject, read, (page, rows, direction, openingOlder) => {
+      mb.perf.measure(
+        depth === 0 && !ready ? "startup:agentsConversation" : "agents:conversationUpdate",
+        () => paint(page, rows, direction, openingOlder),
+      );
+    });
 
     /** @param {Record<string, string>} query @param {AbortSignal} signal */
     async function read(query, signal) {
@@ -335,18 +453,19 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
     }
 
     function drawStatus() {
-      const stateText = paused
-        ? "Paused"
-        : filesLive
-          ? "Following file"
-          : "Checking for new records";
+      const findingPrompt = failure === null && state.state().findingPrompt;
+      const stateText = findingPrompt
+        ? "Finding recent prompt…"
+        : paused
+          ? "Paused"
+          : filesLive
+            ? "Following file"
+            : "Checking for new records";
       const text =
         failure ??
         (ready ? (origin?.kind === "unavailable" ? "Source unavailable" : stateText) : "");
       waiting.hidden = ready || failure !== null;
-      if (status.textContent !== text) {
-        status.textContent = text;
-      }
+      paintIndexStatus(status, mb, text, findingPrompt);
       if (live && controls) {
         controls.setTogglePressed(live, !paused);
         live.dataset.tipText = paused ? "Resume live follow" : "Pause live follow";
@@ -431,12 +550,12 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       const key = sessionKey(child);
       const slot = element(doc, "div", "agents-conversation-child");
       const title = nameOf(child);
-      const time = element(doc, "span", "agents-conversation-time");
+      const time = element(doc, "span", "agents-conversation-time compact-timestamp");
       drawAge(time, child.last_activity);
       const badge = element(
         doc,
         "span",
-        `file-header-badge ${statusClass[/** @type {keyof typeof statusClass} */ (child.status)] ?? "badge-pending"}`,
+        `file-header-badge ${statusBadge(child.status)}`,
         child.unavailable_reason ? "unavailable" : child.status,
       );
       const line = element(doc, "div", "agents-conversation-child-row");
@@ -481,7 +600,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
     /** @param {Row} row @param {ReadonlySet<string>} ancestry */
     function eventRow(row, ancestry) {
       const item = element(doc, "li", "agents-conversation-event");
-      const time = element(doc, "div", "agents-conversation-time");
+      const time = element(doc, "div", "agents-conversation-time compact-timestamp");
       drawAge(time, row.timestamp);
       const json = button(doc, "{}", () => void dialog.open(row, json));
       json.classList.add("agents-conversation-json");
@@ -489,6 +608,18 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       json.dataset.tipText = "Open JSON source";
       if (row.kind === "prompt" || (row.kind === "text" && row.role === "assistant")) {
         const text = element(doc, "div", "agents-conversation-text", row.text ?? row.title ?? "");
+        if (row.role === "assistant" && row.text) {
+          fragments.set(text, {
+            sourceText: row.text,
+            path: row.locator.source === "rollout" ? (row.locator.path ?? path) : path,
+            controller: null,
+            handle: null,
+            failed: false,
+          });
+          if (active) {
+            markdownObserver.observe(text);
+          }
+        }
         const bubble = element(doc, "div", "agents-conversation-message");
         if (row.role === "user") {
           bubble.classList.add("agents-conversation-prompt");
@@ -544,11 +675,39 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       return item;
     }
 
+    /** @param {ReturnType<typeof conversationGroups>[number]} group
+     * @param {ReadonlySet<string>} ancestry */
+    function groupRow(group, ancestry) {
+      if (group.kind === "message") {
+        return eventRow(group.rows[0], ancestry);
+      }
+      const item = element(
+        doc,
+        "li",
+        "agents-conversation-event agents-conversation-action agents-conversation-activity",
+      );
+      const work = disclosure(doc, `Activity (${mb.formatInteger(group.rows.length)} records)`);
+      const rows = element(doc, "ol", "agents-conversation-activity-events");
+      rows.append(...group.rows.map((row) => eventRow(row, ancestry)));
+      work.details.append(rows);
+      const time = element(doc, "div", "agents-conversation-time compact-timestamp");
+      drawAge(time, group.rows.at(-1)?.timestamp ?? null);
+      item.append(work.details, time);
+      return item;
+    }
+
     /** @param {Session} child @param {ReadonlySet<string>} ancestry */
     function childLink(child, ancestry) {
       const link = button(doc, nameOf(child), () => {
         const anchor = anchors.get(sessionKey(child));
         if (anchor) {
+          let ancestor = anchor.parentElement?.parentElement;
+          while (ancestor && content.contains(ancestor)) {
+            if (ancestor.tagName === "DETAILS") {
+              /** @type {HTMLDetailsElement} */ (ancestor).open = true;
+            }
+            ancestor = ancestor.parentElement;
+          }
           anchor.scrollIntoView({ block: "nearest" });
           anchor.focus({ preventScroll: true });
         } else {
@@ -583,11 +742,14 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
     }
 
     /** @param {Page} page @param {Row[]} rows
-     * @param {import("./conversation-state.js").ConversationDirection} direction */
-    function paint(page, rows, direction) {
+     * @param {import("./conversation-state.js").ConversationDirection} direction
+     * @param {boolean} [openingOlder] */
+    function paint(page, rows, direction, openingOlder = false) {
       const unavailable = !ready && page.source.kind === "unavailable";
       const ancestry = new Set(parents).add(sessionKey(page.session));
       if (page.reset) {
+        stopMarkdown(true);
+        fragments.clear();
         for (const child of inline) {
           child.dispose();
         }
@@ -613,10 +775,10 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
           (scroller === doc.scrollingElement ? 0 : (scroller?.getBoundingClientRect().top ?? 0));
       const selecting =
         selection && !selection.isCollapsed && content.contains(selection.anchorNode);
-      const children = rows.map((row) => eventRow(row, ancestry));
+      const children = conversationGroups(rows).map((group) => groupRow(group, ancestry));
       if (direction === "before" && !page.reset) {
         list.prepend(...children);
-        if (scroller) {
+        if (scroller && !(openingOlder && top <= 1)) {
           scroller.scrollTop = top + scroller.scrollHeight - previousScrollHeight;
         }
       } else {
@@ -626,7 +788,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
             list.lastElementChild?.scrollIntoView({ block: "end" });
             fresh = 0;
           } else {
-            fresh += children.length;
+            fresh += rows.length;
           }
         }
       }
@@ -675,6 +837,9 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
         }
         active = on;
         if (active) {
+          for (const text of fragments.keys()) {
+            markdownObserver.observe(text);
+          }
           poll.start();
           if (!started || !ready) {
             started = true;
@@ -683,6 +848,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
             queueRead();
           }
         } else {
+          stopMarkdown();
           poll.stop();
           state.cancel();
           doc.defaultView?.clearTimeout(timer);
@@ -696,6 +862,8 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       dispose() {
         alive = false;
         this.setActive(false);
+        stopMarkdown(true);
+        fragments.clear();
         for (const child of inline) {
           child.dispose();
         }

@@ -27,11 +27,15 @@ import re
 import socket
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
+from http.client import HTTPConnection
 from pathlib import Path
 
 import pytest
 
+from metabrowser.builtin_plugins.agents.catalog import SYNC_TIMEOUT_SECONDS
 from metabrowser.cli.http_readiness import wait_for_http_ok_then
+from metabrowser.jsonl_view import _JSONL_PARSE_MAX_BYTES
 from tests import agents_conversation_fixture
 from tests import agents_synthetic_home as synthetic
 from tests.process_group import GROUP_STOP_S, PROFILE_TEARDOWN_S, run_in_own_group
@@ -49,6 +53,10 @@ SERVING_BUDGET_S = 15.0
 # The session's own bound: one cold Chrome start, the pages, and the silent wait.
 SESSION_TIMEOUT_S = 120
 SERVER_STOP_S = 5.0
+USAGE_FIXTURE_BUDGET_S = SYNC_TIMEOUT_SECONDS + 10
+# The meter session waits on both directions of file-backed usage and several index
+# generations. A busy local host recorded several 13–19 s requests in one run.
+USAGE_SESSION_TIMEOUT_S = SESSION_TIMEOUT_S + 60
 LIFECYCLE_S = (
     BANNER_BUDGET_S
     + SERVING_BUDGET_S
@@ -88,6 +96,28 @@ def _serve_root(root: Path) -> None:
     synthetic._write_jsonl(  # pyright: ignore[reportPrivateUsage]
         root / "loose" / "export.jsonl", synthetic.claude_s1_records()
     )
+    # Sparse gaps exercise the real full-preview cutoff with only a few KB on disk.
+    # The native conversation reader still sees the complete recent response.
+    large = next((root / ".codex/sessions").rglob(f"*-{synthetic.T8}.jsonl"))
+    loose = root / "loose/large.jsonl"
+    loose.write_text('{"type":"session_meta","payload":{}}\n', encoding="utf-8")
+    unknown = root / "loose/unknown.jsonl"
+    unknown.write_text('{"event":"ordinary log"}\n', encoding="utf-8")
+    reply = json.dumps(
+        {
+            "type": "response_item",
+            "payload": {
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "Large rollout reply"}],
+            },
+        }
+    )
+    for path in (large, loose, unknown):
+        with path.open("r+b") as handle:
+            handle.truncate(_JSONL_PARSE_MAX_BYTES + 1)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write("\n" + (reply if path != unknown else '{"event":"recent"}') + "\n")
 
 
 def _free_port() -> int:
@@ -146,6 +176,11 @@ def test_the_agents_views_in_chrome(tmp_path: Path, chrome_profile: Path) -> Non
                 f".claude/projects/-work-alpha/{synthetic.S1}/subagents/{synthetic.AGENT_A}.jsonl"
             ),
             "loose": "loose/export.jsonl",
+            "largeCodex": (
+                f".codex/sessions/2026/11/18/rollout-2026-11-18T04-00-00-{synthetic.T8}.jsonl"
+            ),
+            "largeLoose": "loose/large.jsonl",
+            "largeUnknown": "loose/unknown.jsonl",
             "rollout": (
                 f".codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-{synthetic.T1}.jsonl.zst"
             ),
@@ -244,6 +279,58 @@ def _await_serving(server: subprocess.Popen[str], port: int, log: Path) -> None:
         pytest.fail(f"the server did not serve: {outcome} {log.read_text()[-2000:]!r}")
 
 
+def _write_usage_history(path: Path) -> str:
+    now = datetime.now(UTC)
+    history = [
+        {
+            "type": "assistant",
+            "timestamp": (now - timedelta(hours=hours)).isoformat(),
+            "sessionId": path.stem,
+            "message": {
+                "id": identity,
+                "model": model,
+                "role": "assistant",
+                "content": [{"type": "text", "text": "Synthetic response"}],
+                "usage": {
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "cache_read_input_tokens": 5,
+                    "cache_creation_input_tokens": 2,
+                },
+            },
+        }
+        for hours, identity, model, input_tokens, output_tokens in (
+            (36, "archive", "archive-model", 200, 30),
+            (3, "early", "earlier-model", 303, 17),
+        )
+    ]
+    # One MiB of non-metering records puts both completions outside the live tail.
+    padding = (json.dumps({"type": "system", "content": "x" * 8192}) + "\n") * 128
+    path.write_text("".join(json.dumps(record) + "\n" for record in history) + padding, "utf-8")
+    return (now - timedelta(hours=3)).isoformat()
+
+
+def _await_usage_fixtures(port: int, codex: Path, claude: Path) -> None:
+    # The server can spend its full synchronous catalog budget here. Keep this out
+    # of the browser session and start its trailing-minute fixture afterward.
+    connection = HTTPConnection("127.0.0.1", port, timeout=USAGE_FIXTURE_BUDGET_S)
+    try:
+        connection.request("GET", "/api/plugin/agents/catalog?sync=1")
+        response = connection.getresponse()
+        assert response.status == 200
+        assert json.load(response)["progress"]["complete"], "fixture catalog did not finish"
+        connection.request("GET", "/api/plugin/agents/usage?range=live")
+        response = connection.getresponse()
+        assert response.status == 200
+        sources = json.load(response)["coverage"]["sources"]
+        assert {codex.name, claude.name} <= {Path(source).name for source in sources}
+    finally:
+        connection.close()
+
+
+@pytest.mark.timeout(
+    LIFECYCLE_S - SESSION_TIMEOUT_S + USAGE_SESSION_TIMEOUT_S + USAGE_FIXTURE_BUDGET_S + 10
+)
 def test_usage_speedometer_in_chrome(tmp_path: Path, chrome_profile: Path) -> None:
     """Follow both agents' real usage files from initial paint through an appended response."""
 
@@ -262,7 +349,7 @@ def test_usage_speedometer_in_chrome(tmp_path: Path, chrome_profile: Path) -> No
     project.mkdir(parents=True)
     (root / ".claude/sessions").mkdir()
     claude = project / f"{synthetic.S1}.jsonl"
-    claude.touch()
+    earlier_at = _write_usage_history(claude)
     codex = next((root / ".codex/sessions").rglob(f"*-{synthetic.T8}.jsonl"))
     log = tmp_path / "server.log"
     with log.open("w", encoding="utf-8") as output:
@@ -282,6 +369,7 @@ def test_usage_speedometer_in_chrome(tmp_path: Path, chrome_profile: Path) -> No
     try:
         port = _await_banner(server, log)
         _await_serving(server, port, log)
+        _await_usage_fixtures(port, codex, claude)
         run = run_in_own_group(
             [
                 node,
@@ -289,11 +377,13 @@ def test_usage_speedometer_in_chrome(tmp_path: Path, chrome_profile: Path) -> No
                 f"http://127.0.0.1:{port}",
                 str(codex),
                 str(claude),
+                earlier_at,
             ],
-            timeout_s=SESSION_TIMEOUT_S,
+            timeout_s=USAGE_SESSION_TIMEOUT_S,
             env={**os.environ, "CHROME_BIN": chrome, "CHROME_PROFILES": str(chrome_profile)},
         )
     finally:
         _stop(server)
-    assert not run.timed_out, run.stderr
-    assert run.returncode == 0, run.stderr or run.stdout
+    diagnostics = f"{run.stderr or run.stdout}\nServer log:\n{log.read_text()[-4000:]}"
+    assert not run.timed_out, diagnostics
+    assert run.returncode == 0, diagnostics

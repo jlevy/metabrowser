@@ -853,6 +853,9 @@ Useful helpers include:
   `2h ago`, while its default compact style suits dense navigation, and its label is for
   words, such as an accessible name; `{now}` tells an age as of a time in epoch seconds
   rather than the clock’s;
+- `formatNumber(value)` for a localized fractional reading and
+  `formatNumber(value, "compact")` for a short chart label.
+  Use `formatInteger` for exact counts, including the counts behind compact labels;
 - `ageLabel(epochSeconds, options)` and `ageLabelHtml(epochSeconds, options)` for an age
   a view shows, the host’s one age builder: a span of its label in its freshness class,
   which alone sets its color, weight, and numerals, after `options.className`, your own
@@ -1087,6 +1090,12 @@ This is trusted host chrome, so never pass user-provided markup through it.
   navigation target, forwarding an optional abort signal.
 - `fetchKpressRender(ctx, view, options)` requests a KPress-rendered view, and
   `loadKpressAssets()` loads the KPress browser assets once.
+- `mountMarkdownFragment(element, {path, sourceText, signal})` renders bounded Markdown
+  in the context of a served text file.
+  It mounts KPress prose through the shared inert HTML allowlist and shows image links
+  without fetching images.
+  Abort when the fragment leaves the view and dispose the returned handle when removing
+  it.
 - `loadChangedFilesTree()` loads the shell’s tree of a change set’s files once, on
   demand: folders built from paths with their line counts rolled up, the visible rows,
   which folders are open, a change set’s header text, and `displayPath`. A diff’s Diff

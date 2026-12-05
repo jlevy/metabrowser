@@ -443,11 +443,12 @@ def test_dom_content_loaded_starts_inventory_event_stream() -> None:
     # stream can populate rendered cells without taking their loading cost.
     handler_start = js.rindex('addEventListener("DOMContentLoaded", async () =>')
     handler_block = js[handler_start : handler_start + 3000]
-    assert "await loadTree();" in handler_block
-    assert "startInventoryEventStream();" in handler_block
     # Order matters — start the stream after the initial render
     # so applyCellPatch has cells to mutate.
-    assert handler_block.index("await loadTree();") < handler_block.index(
+    assert handler_block.index("const treeReady = loadTree();") < handler_block.index(
+        "await treeReady;"
+    )
+    assert handler_block.index("await treeReady;") < handler_block.index(
         "startInventoryEventStream();"
     )
     assert "await initDeferredShellTools();" not in handler_block
@@ -457,11 +458,7 @@ def test_dom_content_loaded_starts_index_progress_before_load_tree() -> None:
     js = _read_app_js()
     handler_start = js.rindex('addEventListener("DOMContentLoaded", async () =>')
     handler_block = js[handler_start : handler_start + 3000]
-    assert "startIndexProgressPolling();" in handler_block
-    assert "await loadTree();" in handler_block
-    assert handler_block.index("startIndexProgressPolling();") < handler_block.index(
-        "await loadTree();"
-    )
+    assert handler_block.index("startIndexProgressPolling();") < handler_block.index("loadTree();")
 
 
 def test_index_progress_polling_uses_lightweight_progress_endpoint() -> None:

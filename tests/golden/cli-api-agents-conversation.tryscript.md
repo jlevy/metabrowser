@@ -18,6 +18,148 @@ The indexed Codex window exposes an explicit spawn, including its original item.
 The Claude rollout points to its source file and preserves source byte offsets.
 The output projects out opaque cursors and the rollout’s filesystem generation.
 
+## Test: Recorded Message Representations Preserve Their Sources
+
+Codex can record one message twice with the same item ID and different timestamps.
+Show its prose once, keep both source objects, retain inter-agent text, and distinguish
+readable reasoning from an opaque record.
+
+```console
+$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/conversation?sync=1&now=1800000000&path=.codex/sessions/2026/11/18/rollout-2026-11-18T04-00-00-00000000-0000-4000-8000-000000000008.jsonl&limit=6' --format json > codex-message-source.json
+```
+
+```console
+$ jq '[.rows[] | {kind, role, message_id, title, text, raw}]' codex-message-source.json
+[
+  {
+    "kind": "text",
+    "role": "assistant",
+    "message_id": "reply-1",
+    "title": null,
+    "text": "A recorded reply",
+    "raw": {
+      "type": "event_msg",
+      "timestamp": "2026-01-01T00:00:01.001Z",
+      "payload": {
+        "type": "item_completed",
+        "item": {
+          "type": "AgentMessage",
+          "id": "reply-1",
+          "content": [
+            {
+              "type": "text",
+              "text": "A recorded reply"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "context",
+    "role": null,
+    "message_id": "reply-1",
+    "title": "Additional message source",
+    "text": null,
+    "raw": {
+      "type": "response_item",
+      "timestamp": "2026-01-01T00:00:01.192Z",
+      "payload": {
+        "type": "message",
+        "id": "reply-1",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "A recorded reply"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "agent-message",
+    "role": null,
+    "message_id": null,
+    "title": "Agent message",
+    "text": "The child finished its review",
+    "raw": {
+      "type": "response_item",
+      "payload": {
+        "type": "agent_message",
+        "author": "reviewer",
+        "recipient": "parent",
+        "content": [
+          {
+            "type": "text",
+            "text": "The child finished its review"
+          },
+          {
+            "type": "reasoning",
+            "encrypted_content": "opaque"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "thinking",
+    "role": null,
+    "message_id": null,
+    "title": "Reasoning (no readable content)",
+    "text": null,
+    "raw": {
+      "type": "response_item",
+      "payload": {
+        "type": "reasoning",
+        "summary": [],
+        "encrypted_content": "opaque"
+      }
+    }
+  },
+  {
+    "kind": "thinking",
+    "role": null,
+    "message_id": null,
+    "title": "Reasoning summary",
+    "text": "A readable summary",
+    "raw": {
+      "type": "response_item",
+      "payload": {
+        "type": "reasoning",
+        "summary": [
+          {
+            "type": "summary_text",
+            "text": "A readable summary"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "thinking",
+    "role": null,
+    "message_id": null,
+    "title": "Reasoning",
+    "text": "Recorded thinking",
+    "raw": {
+      "type": "event_msg",
+      "payload": {
+        "type": "item_completed",
+        "item": {
+          "type": "Reasoning",
+          "summary_text": [],
+          "raw_content": [
+            "Recorded thinking"
+          ]
+        }
+      }
+    }
+  }
+]
+? 0
+```
+
 ## Test: indexed parent window includes the spawn
 
 ```console
@@ -91,3 +233,7 @@ $ jq '{source:.source.kind, path:.source.watch_path, spawn:[.rows[] | select(.ch
 }
 ? 0
 ```
+
+<!-- This document follows common-doc-guidelines.md.
+See github.com/jlevy/practical-prose and review guidelines before editing.
+-->

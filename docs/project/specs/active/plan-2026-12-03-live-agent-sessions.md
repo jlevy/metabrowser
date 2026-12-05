@@ -231,14 +231,22 @@ ambiguity.
 
 Show the Token speedometer in the default Agents overview when Metabrowser opens a Codex
 or Claude Code home.
-It starts with the trailing 60 seconds across the homes in scope, with separate rates
-for responses metered, input tokens and output tokens.
+It starts with the live window defined by `DEFAULT_LIVE_BUCKET` in `usage-model.js` and
+`LIVE_INTERVALS` in `usage.py` across the homes in scope, with separate rates for
+completed requests, input tokens and output tokens.
 Use the same query for historical Usage and per-session analysis.
-Show per-response segments in clock-aligned five-second bars and label each plot’s bar
-duration and vertical range.
-Use the initial ceilings in `usage-model.js`. A lane grows its ceiling by steps when a
-bar exceeds it, then retains that ceiling for the life of the view.
-The horizontal input and output charts keep a ceiling for each selected time range.
+Show per-response segments in clock-aligned bars and label each plot’s bar duration and
+vertical range. Slide in the new slot before revealing its observed response segments.
+Reveal new segments in the current slot as they arrive.
+Honor reduced motion.
+Place the neutral completed-request plot above the two token directions on one shared
+time grid. Keep all three per-minute readings on the right.
+Use slightly narrower bars for output while keeping their full time slots and
+independent scale.
+Use the initial ceilings in `usage-model.js`. A lane grows its ceiling
+by steps when a bar exceeds it, then retains that ceiling for the life of the view.
+The horizontal input and output charts keep a ceiling for each selected time range and
+reserve a labeled row for each model.
 Hover retains the bars’ geometry and darkens their own colors.
 Keep hover details to facts about the active bar, including its exact interval and
 counts. Anchor the shared tooltip outside the plot and account for viewport edges in the
@@ -252,9 +260,12 @@ write.
 Use the same native single-select segmented range control on the speedometer and session
 activity, with the supported periods for each surface.
 Allow native fitting and wrapping in a narrow pane.
-Model history starts at `DEFAULT_HISTORY_RANGE` in `usage-state.js` and keeps the
-previous charts in place while reading another range.
-The speedometer continues to show the trailing minute.
+Model history starts at `DEFAULT_HISTORY_RANGE` in `usage-state.js`. Changing the
+history range or live bar interval names the requested selection in a progress message
+while the existing charts stay in place.
+The speedometer stays live while the overview is visible.
+The Model history Live button holds the history clock and its session-activity plot, and
+indexing can finish for that held window.
 Label historical totals and bucket widths explicitly.
 With archive coverage, add All history and a date interval to the historical controls.
 Bound the bucket count for either selection and keep each bucket linked to the records
@@ -312,7 +323,10 @@ The connection popover lists which files feed the current scope and when each la
 supplied a record. A restored link or Back navigation restores the selected session,
 range, record anchor and scope.
 
-The initial Conversation page shows recent turns and a stable cursor for older pages.
+The initial Conversation page paints its recent records immediately.
+When a file tail lacks a prompt, the client follows the earlier cursor within the
+opening budget in `conversation-state.js` to find recent prompt context.
+Load earlier continues from the same cursor.
 The same pure reducer consumes historical and appended observations.
 Distinguish a human prompt from developer or runtime instructions, display visible
 assistant prose as inert Markdown, and group ordered intermediate work between messages.
@@ -329,7 +343,7 @@ Use a short preview with an explicit expansion for long prompts.
 Put the braces source action after the final line where it fits.
 Place timestamps for messages, boundaries and nested agent actions on the same right
 edge. Use the conversation scroll area for expanded groups.
-Each item can open its original JSON Tree or source location.
+Each item can open its original record in the shared structured Tree or JSON Source.
 Reveal large payloads on demand.
 Include the raw records behind a many-to-one row.
 Keep opaque or unrecognized records in Raw.

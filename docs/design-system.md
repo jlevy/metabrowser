@@ -165,6 +165,9 @@ at the size of the text it sits in, a navigation row’s or a header line’s
 ([Type Scale](#type-scale)). Dense navigation uses the compact style (`<1m`, `5m`, `2h`,
 `3d`, `2w`). Full metadata and conversation cards use the relative style: `2h ago`,
 `just now`, or `in 2h` for a future timestamp.
+Repeated timestamps in dense transcripts and session lists sit in a `.compact-timestamp`
+container. It uses the shared small sans-serif size.
+The nested age label inherits that size and still draws its own freshness ink.
 Unknown times have no age label.
 The Pulls sidebar, file tree, compact Git history, and the ref selector’s list remain
 condensed navigation; PR headers, comments, reviews, full commit summaries and file and
@@ -5375,6 +5378,8 @@ specs; SDK-created charts re-resolve token-bearing data and options in place.
 
 Charts must include text labels and usable summaries.
 Color alone cannot distinguish series, thresholds, or success and failure.
+Use the view SDK’s `formatNumber` for rates and compact axis ticks.
+Use its `formatInteger` for exact counts in chart summaries and accessible labels.
 Destroy SDK-created Chart.js instances when their view is disposed so their theme
 subscription is also released.
 
@@ -5382,9 +5387,11 @@ subscription is also released.
 
 Use the theme-aware Files Overview palette for model series.
 Provider hue families distinguish providers at a glance.
-Within a provider, related model names start from nearby hues and variants receive
-distinct shades. Infer the provider and model family from name prefixes and use the
-reporting agent for unfamiliar prefixes.
+Within a provider, related names start in the same hue group.
+Vary the hue and shade across that group so several related releases remain
+distinguishable in one stack.
+Infer the provider and model family from name prefixes and use the reporting agent for
+unfamiliar prefixes.
 A new release gets a color from its name when it first appears.
 
 Use lighter shades for names that indicate a compact model, deeper shades for names that
@@ -6204,6 +6211,15 @@ These references describe how specific features use the shared design rules abov
 #### Session Rows
 
 [Session Rows interface reference](project/architecture/arch-plugin-agents.md#session-rows).
+
+#### Session State Badges
+
+Keep the state name visible.
+Running uses a deep blue-green treatment, finished uses neutral gray, interrupted uses
+muted amber, and failures use the shared failure red.
+An unknown state uses the neutral pending treatment.
+Use the same badge tones in session tables, file headers, and child conversations.
+The overview sections communicate activity through their membership and headings.
 
 #### Session Links
 

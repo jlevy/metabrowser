@@ -1687,8 +1687,8 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
         "agents/agents-views.css",
         ".agents-meter-scale",
     ): "a chart axis, the full extent of a five-second bar",
-    ("agents/agents-views.css", ".agents-meter-packet-values dt"): "a metric label",
     ("agents/agents-views.css", ".agents-meter-ruler"): "labels for the live chart axes",
+    ("styles.css", ".compact-timestamp"): "repeated timestamps in a dense list or transcript",
 }
 # Who may set the micro size, a step under the controls': a mark, never running text.
 _MICRO_SIZE_ROLES: dict[tuple[str, str], str] = {
@@ -2148,6 +2148,7 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "agents/conversation.js": (
         'summary.className = "section-disclosure-trigger disclosure-toggle"',
     ),
+    "agents/home.js": ('"agents-section-toggle section-disclosure-trigger disclosure-toggle"',),
     "agents/usage-meter.js": (
         'sourceSummary.className = "section-disclosure-trigger disclosure-toggle"',
     ),
@@ -4697,6 +4698,7 @@ _STATUS_TEXT_TOKENS = (
 _BADGE_TONES = (
     "completed",
     "failed",
+    "interrupted",
     "running",
     "pending",
     "adapter",
