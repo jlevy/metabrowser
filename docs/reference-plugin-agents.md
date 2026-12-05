@@ -64,8 +64,9 @@ beside it. Any other folder keeps its Overview.
   its budget. Conversation and Events read bounded pages through the session’s own
   routes.
 - **Compressed Codex rollouts:** the rollouts Codex has compressed with zstd open too.
-  Metabrowser reads no zstd, so the page reads the thread’s events from Codex’s own
-  history store, and the file has **Session** and **Log** views.
+  The **Session** and **Log** views read thread events from Codex’s history store.
+  Historical usage can also read bounded rollout records when Python provides Zstandard
+  decompression.
 
 The agent and the origin are shown as words, never as colors, so a page that mixes
 Claude Code and Codex reads like a page of one.

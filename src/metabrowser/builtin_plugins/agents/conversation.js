@@ -545,8 +545,9 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       age(mb, time, timestamp);
     }
 
-    /** @param {Session} child @param {ReadonlySet<string>} ancestry */
-    function childRow(child, ancestry) {
+    /** @param {Session} child @param {ReadonlySet<string>} ancestry
+     * @param {HTMLDetailsElement | null} activity */
+    function childRow(child, ancestry, activity) {
       const key = sessionKey(child);
       const slot = element(doc, "div", "agents-conversation-child");
       const title = nameOf(child);
@@ -579,26 +580,32 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       const handle = {
         /** @param {boolean} on */
         setActive(on) {
-          transcript?.setActive(on && fold.details.open);
+          transcript?.setActive(on && fold.details.open && (activity?.open ?? true));
         },
         dispose() {
+          activity?.removeEventListener("toggle", refresh);
           transcript?.dispose();
         },
       };
+      function refresh() {
+        handle.setActive(active);
+      }
       inline.add(handle);
+      activity?.addEventListener("toggle", refresh);
       fold.details.addEventListener("toggle", () => {
         if (fold.details.open && !transcript) {
           nested.prepend(open);
           transcript = branch(nested, childSubject(child), ancestry, depth + 1);
         }
-        handle.setActive(active);
+        refresh();
       });
       anchors.set(key, fold.summary);
       return slot;
     }
 
-    /** @param {Row} row @param {ReadonlySet<string>} ancestry */
-    function eventRow(row, ancestry) {
+    /** @param {Row} row @param {ReadonlySet<string>} ancestry
+     * @param {HTMLDetailsElement | null} activity */
+    function eventRow(row, ancestry, activity) {
       const item = element(doc, "li", "agents-conversation-event");
       const time = element(doc, "div", "agents-conversation-time compact-timestamp");
       drawAge(time, row.timestamp);
@@ -667,7 +674,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       for (const child of row.children) {
         const key = sessionKey(child);
         if (child.relation_kind !== "reference" && !anchors.has(key)) {
-          item.append(childRow(child, ancestry));
+          item.append(childRow(child, ancestry, activity));
         } else if (!child.unavailable_reason && !ancestry.has(key)) {
           item.append(childLink(child, ancestry));
         }
@@ -679,7 +686,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
      * @param {ReadonlySet<string>} ancestry */
     function groupRow(group, ancestry) {
       if (group.kind === "message") {
-        return eventRow(group.rows[0], ancestry);
+        return eventRow(group.rows[0], ancestry, null);
       }
       const item = element(
         doc,
@@ -688,7 +695,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       );
       const work = disclosure(doc, `Activity (${mb.formatInteger(group.rows.length)} records)`);
       const rows = element(doc, "ol", "agents-conversation-activity-events");
-      rows.append(...group.rows.map((row) => eventRow(row, ancestry)));
+      rows.append(...group.rows.map((row) => eventRow(row, ancestry, work.details)));
       work.details.append(rows);
       const time = element(doc, "div", "agents-conversation-time compact-timestamp");
       drawAge(time, group.rows.at(-1)?.timestamp ?? null);
