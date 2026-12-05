@@ -5,7 +5,7 @@ title: Explain the final CLI cold first-row hard-budget miss
 kind: bug
 status: in_progress
 priority: 1
-version: 3
+version: 4
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47485900963/artifacts/15920730858
@@ -18,7 +18,11 @@ parent_id: is-01m92d6aqrfjc6gqzqc9kqq0vb
 hold: null
 hold_until: null
 created_at: 2026-12-05T07:08:03.627Z
-updated_at: 2026-12-05T07:08:11.658Z
+updated_at: 2026-12-05T07:32:19.751Z
 started_at: 2026-12-05T07:08:04.651Z
 ---
 Study 47485900963 supports practical equivalence on the prespecified first-byte and interaction endpoints but retains one exact candidate first-row miss (598 ms versus 350 ms). Preserve all 448 scheduled slots and the hard gate. Follow authenticated browser and server timing to distinguish the admitted pre-request and resource delivery delays from application work before proposing any corrective candidate and prospective validation.
+
+## Notes
+
+All 442 retained native capture receipts (Chrome on Linux) reproduce the joined h08 result: browser request start 270.4 ms, document response end 289.3 ms, application reported server work 15.1 ms, first row 598 ms, CSS bodies completed 156–168 ms after headers. One published reference on the host had 121.8 ms prior to sending; the other 440 captures sent by 5.3 ms. No evidence establishes a product-side cause. Separate 36-capture prospective diagnostic (not a strict-gate retry) is staged; independent review identified request identity, clock bounds and slot-completeness gaps plus a raw NetLog parse error privacy issue. Correcting those and adding a traced feasibility pilot before launch. No captured arm or budget changed.
