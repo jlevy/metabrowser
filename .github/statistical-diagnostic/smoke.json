@@ -1,0 +1,15 @@
+{
+  "status": "passed",
+  "browser_launched": false,
+  "product_launched": false,
+  "checks": [
+    "fixed8×56schedule and128triplets/32balanced same-build pairs",
+    "original24×5s quiet admission without observation retry",
+    "stock hard misses stay admitted; invalid exits/identity refuse",
+    "fresh unique ledger nonce",
+    "owned server cleanup excludes unrelated processes",
+    "complete stopped-shard roster retained idempotently",
+    "frozen stock capture hashes and all source syntax",
+    "matrix cannot cancel sibling shards"
+  ]
+}

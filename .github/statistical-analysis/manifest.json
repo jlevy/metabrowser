@@ -1,0 +1,18 @@
+{
+  "schema": "cli-0170-statistical-analysis-freeze/v1",
+  "status": "frozen-for-independent-review-before-observations",
+  "schedule_sha256": "8012c2b5581ee42f56987cb457a0e87a6349d88f6bc02f899e9e09b0101d0108",
+  "files": {
+    "PROTOCOL.md": "aa44fa62c32e6061e2ddbfec655938bc5b1d2e4103662e8e3f047a1339c1803e",
+    "analysis.test.cjs": "11a15046027cdd6a458acf0400dc4e77d7ba0bbe6a36b1060be150db2e342b3b",
+    "analyze.cjs": "cae17ebcf9f4455f06180821711032b6149f1e64524f4810619ae9d507b75c27",
+    "config.cjs": "aebe9036e492fa58d214f808f2554a8e16dba26e354f953c68bb9268920614a4",
+    "pilot-context.json": "b9d4d78083098023a22a242817da70d0b67ad1e9d1cec74bd02843ae0a764056",
+    "planning.cjs": "aa3626af65507e513d2e3f40ed74bdebb653acb562fd562d28dde28abf5a45ac",
+    "planning.json": "235a4a94a2b6e2a86dcaf616b30e34e2211710c67564b9b0618b9dee06e5b91e",
+    "schedule.cjs": "b53188e620f3ede7373f294130bd5d149f691f8112e8b25c1c7322f4a3f381b5",
+    "schedule.json": "8012c2b5581ee42f56987cb457a0e87a6349d88f6bc02f899e9e09b0101d0108",
+    "simulation.json": "5b28e3e1a7596f36f2384fdfa67b07694828b447084721493b6dd6c04bc27ac1",
+    "statistics.cjs": "9d63bac50c6c8660ea6b6fae8048eedaa06a9b50c9dc5dcbecc39cc9ea95f52d"
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "schema": "cli-0170-statistical-planning/v1",
+  "approximation": "Normal estimator with fixed planning SD and finite-t critical value; per contrast, not joint family power or guaranteed power",
+  "rows": [
+    {
+      "n": 128,
+      "log_sd": 0.75,
+      "critical": 2.535914840077999,
+      "se": 0.06629126073623882,
+      "ratio_half_width": 1.1830655481457737,
+      "approximate_per_contrast_power_detect_ratio_1_3": 0.9224629574126768,
+      "approximate_per_contrast_power_equivalence_at_ratio_1": 0.8449259148253536
+    },
+    {
+      "n": 120,
+      "log_sd": 0.75,
+      "critical": 2.5386861468579163,
+      "se": 0.06846531968814576,
+      "ratio_half_width": 1.1898318071829572,
+      "approximate_per_contrast_power_detect_ratio_1_3": 0.9020616950808096,
+      "approximate_per_contrast_power_equivalence_at_ratio_1": 0.8041233901616192
+    },
+    {
+      "n": 112,
+      "log_sd": 0.75,
+      "critical": 2.5418908661570567,
+      "se": 0.0708683386892301,
+      "ratio_half_width": 1.1973844857536315,
+      "approximate_per_contrast_power_detect_ratio_1_3": 0.8770255420006066,
+      "approximate_per_contrast_power_equivalence_at_ratio_1": 0.7540510840012131
+    },
+    {
+      "n": 104,
+      "log_sd": 0.75,
+      "critical": 2.545639288635285,
+      "se": 0.07354355067681902,
+      "ratio_half_width": 1.2058869472899483,
+      "approximate_per_contrast_power_detect_ratio_1_3": 0.8465689997243968,
+      "approximate_per_contrast_power_equivalence_at_ratio_1": 0.6931379994487936
+    },
+    {
+      "n": 96,
+      "log_sd": 0.75,
+      "critical": 2.5500825906648545,
+      "se": 0.07654655446197432,
+      "ratio_half_width": 1.2155541166440307,
+      "approximate_per_contrast_power_detect_ratio_1_3": 0.809873427706923,
+      "approximate_per_contrast_power_equivalence_at_ratio_1": 0.6197468554138461
+    },
+    {
+      "n": 128,
+      "log_sd": 1,
+      "critical": 2.535914840077999,
+      "se": 0.08838834764831843,
+      "ratio_half_width": 1.2512528413968447,
+      "approximate_per_contrast_power_detect_ratio_1_3": 0.6672738733413949,
+      "approximate_per_contrast_power_equivalence_at_ratio_1": 0.33454774668278975
+    },
+    {
+      "n": 120,
+      "log_sd": 1,
+      "critical": 2.5386861468579163,
+      "se": 0.09128709291752768,
+      "ratio_half_width": 1.2608035782250502,
+      "approximate_per_contrast_power_detect_ratio_1_3": 0.6313270792536189,
+      "approximate_per_contrast_power_equivalence_at_ratio_1": 0.2626541585072377
+    },
+    {
+      "n": 112,
+      "log_sd": 1,
+      "critical": 2.5418908661570567,
+      "se": 0.0944911182523068,
+      "ratio_half_width": 1.2714857650503453,
+      "approximate_per_contrast_power_detect_ratio_1_3": 0.5927836333803088,
+      "approximate_per_contrast_power_equivalence_at_ratio_1": 0.18556726676061763
+    },
+    {
+      "n": 104,
+      "log_sd": 1,
+      "critical": 2.545639288635285,
+      "se": 0.09805806756909202,
+      "ratio_half_width": 1.283538182180438,
+      "approximate_per_contrast_power_detect_ratio_1_3": 0.5517016804322963,
+      "approximate_per_contrast_power_equivalence_at_ratio_1": 0.10340336086459256
+    },
+    {
+      "n": 96,
+      "log_sd": 1,
+      "critical": 2.5500825906648545,
+      "se": 0.10206207261596577,
+      "ratio_half_width": 1.2972760429176549,
+      "approximate_per_contrast_power_detect_ratio_1_3": 0.5081984098459197,
+      "approximate_per_contrast_power_equivalence_at_ratio_1": 0.01639681969183937
+    }
+  ]
+}
