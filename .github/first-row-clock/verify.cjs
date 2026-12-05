@@ -10,8 +10,10 @@ function verify(hosted=true){
     const git=(...args)=>cp.execFileSync("git",args,{cwd:root,encoding:"utf8"}).trim();
     assert.equal(process.env.GITHUB_ACTIONS,"true");assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
     assert.equal(git("rev-parse","HEAD"),process.env.GITHUB_SHA);
-    assert.equal(git("rev-parse","HEAD^"),manifest.base);assert.equal(git("rev-parse","HEAD^^{tree}"),manifest.base_tree);
-    assert.deepEqual(git("diff-tree","--no-commit-id","--name-only","-r","HEAD").split("\n").sort(),[...Object.keys(manifest.files),".github/first-row-clock/manifest.json"].sort());
+    assert.equal(git("rev-parse","HEAD^"),"cc0eb44dc3760838165221aeeca1e32ff71e8404");assert.equal(git("rev-parse","HEAD^^{tree}"),"7ac0cd32e45e045ea1851221bdccbfc4b4f69da1");
+    assert.equal(git("rev-parse","HEAD~2"),manifest.base);assert.equal(git("rev-parse","HEAD~2^{tree}"),manifest.base_tree);
+    assert.deepEqual(git("diff","--name-only","HEAD^","HEAD").split("\n").sort(),manifest.fixture_recovery.changed_paths);
+    assert.deepEqual(git("diff","--name-only",manifest.base,"HEAD").split("\n").sort(),[...Object.keys(manifest.files),".github/first-row-clock/manifest.json"].sort());
     assert.equal(git("status","--porcelain","--untracked-files=no"),"");
   }
 }

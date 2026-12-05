@@ -75,7 +75,10 @@ test("graceful close, crash, timeout fallback and closed session remain distinct
    const sess={socket:{readyState:mode==="closed"?3:1},send:async method=>{
      assert.equal(method,"Browser.close");sends++;
      if(mode==="timeout")return new Promise(()=>{});
-     setImmediate(()=>{proc.exitCode=mode==="clean"?0:mode==="nonzero"?7:null;proc.signalCode=mode==="crash"?"SIGSEGV":null;proc.emit("exit",proc.exitCode,proc.signalCode);});
+     assert.equal(proc.listenerCount("exit"),1);
+     proc.exitCode=mode==="clean"?0:mode==="nonzero"?7:null;
+     proc.signalCode=mode==="crash"?"SIGSEGV":null;
+     proc.emit("exit",proc.exitCode,proc.signalCode);
      if(mode==="crash")throw Error("NEVER_EXPORT_CDP");
    }};
    const r=await closeForNetlog(proc,sess,8);assert(!JSON.stringify(r).includes("NEVER_EXPORT_CDP"));assert.equal(sends,mode==="closed"?0:1);return r;
