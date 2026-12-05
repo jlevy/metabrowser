@@ -5,7 +5,7 @@ title: Qualify Codex and Claude desktop chat UX parity
 kind: task
 status: in_progress
 priority: 2
-version: 16
+version: 17
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
 refs:
   - kind: pr
@@ -35,7 +35,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-05T19:48:06.776Z
-updated_at: 2026-12-05T20:31:02.534Z
+updated_at: 2026-12-05T20:32:20.109Z
 started_at: 2026-12-05T19:49:41.608Z
 ---
 Use the agent-chat parity workbook to verify Codex and Claude Code Desktop against Metabrowser on matched transcripts. Capture reader gaps separately from provider-native control capabilities. Track attachments, structured tool and diff cards, task state, transcript navigation and live lifecycle coverage.
@@ -47,3 +47,5 @@ Baseline matrix and walkthrough prepared. Metabrowser at 22655e46ad passed its n
 The live Agents plan now defines accepted Conversation replay, matched desktop verification and capability-gated controls. Eight child beads carry the implementation and walkthrough; mb-nvzl depends on mb-bq74. Plan commit 6a4386d34. Existing subagent and archive beads remain linked from the plan.
 
 Plan-only head 6a4386d34 passed all 20 hosted checks in run 47562178957. Both repinned guides render. Native walkthrough remains open, as do all seven implementation or integration beads.
+
+Recorded Conversation implementation at draft head 3972b24f9 passed 113 focused tests, both CLI transcripts and the full lint gate. All 20 hosted checks passed in 47565256574, with the unused stack-integration job skipped. The PR and stack review guides render at that head. The local aggregate started before the final typography and keyboard corrections and was stopped after exact-head hosted verification. Native desktop parity and the follow-up capabilities remain open.
