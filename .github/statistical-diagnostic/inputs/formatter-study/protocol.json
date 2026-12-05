@@ -1,0 +1,137 @@
+{
+  "study": "cli-0170-formatter-cold-init-001",
+  "status": "protocol-and-fixtures-only",
+  "workflow_present": false,
+  "launch_authorized": false,
+  "release_authorized": false,
+  "source": {
+    "name": "held",
+    "source": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+    "tree": "51c88a83759c3068237d406201b765dc452992da",
+    "wheel_sha256": "86f3b67efe4df83060a08729ae7146dc0fb1b36ffeb0c595198ee0709cef2504",
+    "original_wheel_run": 47484951351,
+    "original_wheel_artifact": 15918096123,
+    "chrome": {
+      "product": "Chrome/158.0.8127.88",
+      "revision": "@0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e",
+      "jsVersion": "15.8.62.31"
+    },
+    "runtime": {
+      "node": "v24.18.0",
+      "uv": "0.11.26",
+      "python": "3.13.14",
+      "platform": "linux",
+      "arch": "x64"
+    },
+    "corpus": {
+      "commit": "9a462dbf8d2407302185bd78c51c0beaaee5361c",
+      "tree": "2548ea6de7f23b32aab96929f129cc94f979de7a",
+      "shape": 2,
+      "projects": 10,
+      "raw_files": 392582,
+      "raw_dirs": 37991,
+      "visible_files": 265950,
+      "visible_dirs": 13930
+    },
+    "visible_files": 265950,
+    "chrome_executable_sha256": "4d7a44aee38b1a1aa1f8d52b13b76208c6230098dc9a29b47a65d3f3a9c42998",
+    "source_runtime": {
+      "uv.lock": "595586bb603c6b1e58ad6a6adf7cc90bce751d2a1808a6bcaf37e049c751aee1",
+      "uv.toml": "6de25a9f66870a314098b4fa93d6dc9b593075bf8c6acf27e93421b16ec2718c",
+      "package-lock.json": "8a64f6cd2ebe3fb10f0337709efdedefb15e3668ea21a7022c75c80feb598cbc",
+      "devtools/bench_serving.py": "a2be142c00dddbd14a6d56777c9f62371cdce7f0a5c0ded87c56136487d06327",
+      "devtools/web_performance.py": "530bfe792dedb9c70bfb487e752d6532f776f9e7a2a7a714c4f033293562a4cb",
+      "devtools/check_startup_scripts.py": "e17e89e0ce9df104b031688e75e3167e8f0c9505c5fb414a25bc7ae5b2c52c38",
+      "explorations/performance-loop/run.py": "e09923b8fa1bd1f100059b5f94ebb7dcb19ed6961caeb8ac2c388b52c8fd805f",
+      "explorations/performance-loop/capture-browser.js": "5bf5e4fcbcd515b46b8ed8890f821c4fe4feae65b4de570beb6ff04a6b223769",
+      "explorations/performance-loop/probe.js": "b684a37687d5b4f330384ea60be7124d84444429c01e09a9f208086c207c222b",
+      "explorations/performance-loop/performance-budgets.toml": "6b7ae3187d717df1e80d1b6c9944ee9105b3b56fe2e47e943ec03b6402301cd0"
+    }
+  },
+  "context": {
+    "run": 47501378123,
+    "aggregate_sha256": "c5f22a3d5c9d1555e1932652288a150acbee02dd0fa5ee1620f66179ad9aa899",
+    "outcomes": "Held 503 ms; paired published 309 ms. The 249 ms attributed formatters.js invocation has no recorded constructor or first-use boundary. Qualification run 47485900963 retains its 598 ms hard miss. Neither historical run counts as a study slot."
+  },
+  "schedule": [
+    {
+      "host": "h01",
+      "slots": [
+        {
+          "id": "h01-p01-s1",
+          "role": "A",
+          "source_commit": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+          "diagnostic_wheel_sha256": "5519b4f8a16344d7e6b8989ef74ffa73a94b66c6f7e9d8feb688afb4a065b5ff",
+          "formatter_asset_sha256": "56efebda98b25d77dacb430eadf4ef9ecc83019174a375a4c38be763f7952d53"
+        },
+        {
+          "id": "h01-p01-s2",
+          "role": "B",
+          "source_commit": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+          "diagnostic_wheel_sha256": "84e53f06a72789f03468a41c7cb773747716ee19c178ed03611ba2bde7e730da",
+          "formatter_asset_sha256": "0ce6282ea5a17574837d328fd70c3a73a8696f64740a9dd6739cdffb910cc725"
+        },
+        {
+          "id": "h01-p02-s1",
+          "role": "B",
+          "source_commit": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+          "diagnostic_wheel_sha256": "84e53f06a72789f03468a41c7cb773747716ee19c178ed03611ba2bde7e730da",
+          "formatter_asset_sha256": "0ce6282ea5a17574837d328fd70c3a73a8696f64740a9dd6739cdffb910cc725"
+        },
+        {
+          "id": "h01-p02-s2",
+          "role": "A",
+          "source_commit": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+          "diagnostic_wheel_sha256": "5519b4f8a16344d7e6b8989ef74ffa73a94b66c6f7e9d8feb688afb4a065b5ff",
+          "formatter_asset_sha256": "56efebda98b25d77dacb430eadf4ef9ecc83019174a375a4c38be763f7952d53"
+        }
+      ]
+    },
+    {
+      "host": "h02",
+      "slots": [
+        {
+          "id": "h02-p01-s1",
+          "role": "B",
+          "source_commit": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+          "diagnostic_wheel_sha256": "84e53f06a72789f03468a41c7cb773747716ee19c178ed03611ba2bde7e730da",
+          "formatter_asset_sha256": "0ce6282ea5a17574837d328fd70c3a73a8696f64740a9dd6739cdffb910cc725"
+        },
+        {
+          "id": "h02-p01-s2",
+          "role": "A",
+          "source_commit": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+          "diagnostic_wheel_sha256": "5519b4f8a16344d7e6b8989ef74ffa73a94b66c6f7e9d8feb688afb4a065b5ff",
+          "formatter_asset_sha256": "56efebda98b25d77dacb430eadf4ef9ecc83019174a375a4c38be763f7952d53"
+        },
+        {
+          "id": "h02-p02-s1",
+          "role": "A",
+          "source_commit": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+          "diagnostic_wheel_sha256": "5519b4f8a16344d7e6b8989ef74ffa73a94b66c6f7e9d8feb688afb4a065b5ff",
+          "formatter_asset_sha256": "56efebda98b25d77dacb430eadf4ef9ecc83019174a375a4c38be763f7952d53"
+        },
+        {
+          "id": "h02-p02-s2",
+          "role": "B",
+          "source_commit": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+          "diagnostic_wheel_sha256": "84e53f06a72789f03468a41c7cb773747716ee19c178ed03611ba2bde7e730da",
+          "formatter_asset_sha256": "0ce6282ea5a17574837d328fd70c3a73a8696f64740a9dd6739cdffb910cc725"
+        }
+      ]
+    }
+  ],
+  "variant_manifest_sha256": "0f3a4c60e3c5053933fd5c280f3d217bc05a42ea679c06d44141f60cc21bbdc1",
+  "treatment": "Run eight cold navigations in the fixed order. A creates the singleton at the original top-level position. B lazily creates the same singleton when the real formatInteger function first runs. Both call new Intl.NumberFormat(undefined, {maximumFractionDigits: 0}), use the original value normalization and the original formatFileCount behavior. The single true/false constant is their only differential payload. Instrumentation is otherwise identical. Do not instantiate a comparison formatter, change LANG or browser locale, or make synthetic formatting calls during a measured navigation.",
+  "setup": "Use a dedicated two-job, two-host, eight-slot workflow if separately authorized. Each host boots a fresh pinned hosted Linux VM. Reuse project-10 and the original server-only warm-up, quiet and HTTP readiness checks, Chrome navigation settle, nonce and cold profile, stock capture/record/cleanup and application options from the authenticated study. Install the declared derived wheel privately for every slot, including consecutive equal roles. Record stock pending, launch, corpus and RECORD-backed wheel attestations before serve and at record. Label the pending/ledger row formatter-cold-init-<slot>-<role>. Both roles use held source provenance and their distinct diagnostic wheel identity. Bind the 8 expected tuples, exact run/attempt/head and two different runner identities. Keep the original release wheel separate.",
+  "bytes": "For each executed script, preserve document.currentScript.src and its performance resource entry, same-origin measured document nonce, actual Linux /proc Chrome executable identity, and executed variant chronology. After the stock profile ends, refetch the single same-origin stamped formatter URL with cache:no-store; require status 200, no redirects, exact resource URL and SHA-256 of the decoded body equal the frozen role's formatter asset. Compare all 739 installed wheel member identities with the assigned derived wheel and confirm opposite-role digests disagree; reject mismatching labels at every handoff. Do not send a verification fetch or probe before measurement.",
+  "observations": {
+    "module": "Retain the formatter getter snapshot only after the stock endpoint. Require finite current-page performance marks, actual entry→exit, exactly one completed constructor and first use if reached. For A, constructor lies inside module evaluation. For B, constructor lies inside the first real formatInteger call. Preserve no-use or exception as incomplete, never manufacture a first use. Capture resolved browser language and platform metadata after measurement without constructing a formatter; compare formatted values in separate offline tests.",
+    "row": "Use stock renderTreeNodes:root first_end_ms and first_duration_ms; the first row remains exactly the stock first-row measure.",
+    "panel": "On document creation, install the same passive MutationObserver in A/B. Register before any application scripts. Timestamp the first connected #preview-pane .file-type-summary-table tbody row with nonempty numeric count content, using text/DOM state only and no layout read. Match the actually selected folder/root from the stock profile. Separately report the first finished fileNavigation:selectToReady for that same folder and the final non-error folder readiness. Capture both times without assuming an order between asynchronously populated summary and selectToReady. Do not treat skeleton, visible tabs, generic notice or stock driver row-detection time as file-count content.",
+    "host": "Start the bounded 50 ms Linux schedstat sampler before navigation, one sampler per slot, same in both roles. Retain current control/renderer tree, TID CPU, runnable-wait, sampler bounds, cgroup throttle/pressure and pre/post CDP-to-host calibration. Continue through the later of constructor end, first real format end, populated folder counts and stock folder-ready, with a fixed four-second sampling deadline. Retain the stock profile after that deadline regardless. Accept process timing interpretation only with validated clocks and samples bracketing actual interval boundaries. Report insufficient coverage for narrower-than-sampling, post-deadline, or ambiguous renderer events. Thread CPU is not function self time.",
+    "admission": "Leave stock capture exit, controlled input count, five minimum trusted inputs, 80% coverage and 350 ms first-row hard gate untouched. Keep actual recorder admission, hard misses, any refusal and all partial sidecars. Capture or stock refusal cannot become an admitted result through the diagnostic marks; still report the scheduled slot, actual nonce if assigned, reason, and whether the marks are individually usable. A host integrity stop retains all missing planned slots. Never retry or substitute."
+  },
+  "interpretation": "Report the three per-slot elapsed intervals (constructor, first-use, module), first-row, count content, folder-ready, long task/LoAF, coverage and available host CPU intervals. Compare only the four original within-host pairs, then direction across the two opposite host orders. A held 503 ms page does not establish an expensive constructor. Consider a prospective product change only if A demonstrates that mechanism and B improves row timing without displacing the cost into count formatting, panel readiness or a later blocking task, with equal locale output. No-recurrence in eight cannot exclude a rare episode or justify shipping.",
+  "why_no_workflow": "The current validated job binds held to its untouched release wheel, attests all installed bytes at serve and record, exports CSS/navigation and first-row clocks, and stops its process sampler at row detection. Implementing the diagnostic requires dual wheel identity and served-script proof, a passive folder-content observer and export, and a sampler that covers first use and panel readiness. This freeze contains the protocol and tested wheel fixtures, with no modification to the prior launcher and no dispatchable workflow."
+}

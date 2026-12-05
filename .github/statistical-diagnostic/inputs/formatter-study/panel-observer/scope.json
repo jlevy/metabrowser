@@ -1,0 +1,13 @@
+{
+  "stage": "passive first populated folder count",
+  "study": "cli-0170-formatter-cold-init-001",
+  "registration": "Use the identical observerSource in both roles via Page.addScriptToEvaluateOnNewDocument before navigation. Supply the actual slot nonce, exact scheduled loopback URL containing that nonce, and expected stock folder path. Read the receipt from that original document after all timed observations finish.",
+  "timestamp": "The first observer callback that sees connected active Overview content with a populated file-count metric in the committed preview for the selected folder. The shell commits the real pane and sets its rendered path synchronously before its paint wait. This is a DOM observation, not a paint mark. Its visibility owner remains the stock capture.",
+  "identity": "The observed URL must match the scheduled document when the observer starts and when the receipt is read. The empty root path is valid only when explicitly committed and returned by the navigation SDK. A non-root folder has a trailing slash in the SDK route, and the tree selection and pane commit both use its logical path. Verify explicit nonce, path, observed URLs, positive time origin and export clock against independent capture receipts. The retained value is a timestamp or an explicit absence, without text content.",
+  "integration_remaining": [
+    "Verify actual pre-navigation injection and post-timing export on the pinned Linux Chromium workflow, including exact production folder route and selected identity.",
+    "Join the independent stock fileNavigation:selectToReady receipt and final non-error folder state for that same path. The three times have no assumed order.",
+    "Bracket constructor, first use, populated count and stock folder readiness with the bounded host sampler in the two-host campaign. Retain missing or unbracketed observations.",
+    "Leave trusted-input admission, stock endpoints, hard limits and frozen roster unchanged. This offline component has consumed no slots."
+  ]
+}

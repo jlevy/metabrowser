@@ -1,0 +1,5 @@
+{
+  "component": "host-sampler-v2",
+  "reviewed_manifest_sha256": "272f3f3b734a20af82295abea5297c3613e874c720b8194f9ba04eb5e4000f2c",
+  "source": "Independent review confirmed all eight immutable members, four generated outputs and 21 component tests with authentic h01 evidence."
+}

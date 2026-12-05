@@ -17,6 +17,7 @@ async function prepare(session,chrome,url){
   const data={url,chrome_pid:chrome.pid,server_pid:server,driver_pid:process.pid,errors:[]};
   const collector=collectCDP(session,url,clock,process.env.CLOCK_ARM_ROLE);
   const sampler=cp.fork(path.join(__dirname,"host.cjs"),[chrome.pid,server,process.pid].map(String),{stdio:["ignore","ignore","ignore","ipc"]});
+  const finishWindow=require("./extension.cjs").attach(sampler,calibration,clock);
   let ready,stopped,readyTimer,stopTimer;
   const starting=new Promise(resolve=>{ready=resolve;readyTimer=setTimeout(()=>resolve(false),2000);});
   const done=new Promise(resolve=>{stopped=resolve;});
@@ -29,7 +30,7 @@ async function prepare(session,chrome,url){
     if(!await starting)data.errors.push("sampler did not reach first observation before navigation");
     data.before=await calibration(session);
   }finally {clearTimeout(readyTimer);}
-  return {data,begin(){data.navigate_send=stamp();},ack(reply){data.navigate_ack=stamp();data.loader_id=reply.loaderId;},
+  return {data,finishWindow:(options)=>finishWindow(session,options,data),begin(){data.navigate_send=stamp();},ack(reply){data.navigate_ack=stamp();data.loader_id=reply.loaderId;},
     stopRow(){
       if(data.cdp)return;
       data.observed_row=stamp();data.cdp=collector.finish();
@@ -44,7 +45,7 @@ async function prepare(session,chrome,url){
       }catch{data.errors.push("CDP_CALIBRATION_FAILED");}
       data.host=await Promise.race([done,new Promise(resolve=>{stopTimer=setTimeout(()=>resolve({error:"host sampler deadline"}),2000);})]);
       clearTimeout(stopTimer);
-      if(!sampler.killed && sampler.exitCode===null)sampler.kill("SIGTERM");
+      // The one extended sampler disconnects at its own deadline; its supervisor bounds termination.
       write(process.env.CLOCK_CDP,data);
     }};
 }

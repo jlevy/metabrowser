@@ -1,0 +1,66 @@
+{
+  "architecture": "arm64",
+  "dependencies": "private copy of existing local third-party dependencies; hosted lock verification pending",
+  "identity_receipts": [
+    {
+      "artifact_sha256": "d20f510bfb1d415f61a2a4b1780b9c20b8b635bbba06c90dbc1bfceec31e6dfb",
+      "derived_record_sha256": "b1198c46f3734e33116533469d9a799f58c694852da50c3de03ea48b6f044674",
+      "derived_wheel_sha256": "5519b4f8a16344d7e6b8989ef74ffa73a94b66c6f7e9d8feb688afb4a065b5ff",
+      "environment_sha256": "577d59ef9a0a65940e5c7ead78a47cec66aff1b48ca165e610ea9768825ef50b",
+      "installed_formatter_sha256": "56efebda98b25d77dacb430eadf4ef9ecc83019174a375a4c38be763f7952d53",
+      "installed_payload_members": 738,
+      "installed_record_bound_rows": 739,
+      "installed_record_sha256": "6b572fd8bcfce26dee0a07241773c5e7e8e04cc30040028202b95457d61a7749",
+      "launcher_sha256": "d00ddb9544926ba650df24536f132cd059a5d5f10b66da3894953028c34f95a0",
+      "metab_version": "metab 0.17.0.dev340+64f7afb",
+      "original_to_derived_members": 739,
+      "original_wheel_sha256": "86f3b67efe4df83060a08729ae7146dc0fb1b36ffeb0c595198ee0709cef2504",
+      "role": "A",
+      "slot": "h01-p01-s1",
+      "source_commit": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+      "stock_verifier_sha256": "a2be142c00dddbd14a6d56777c9f62371cdce7f0a5c0ded87c56136487d06327",
+      "study_freeze_sha256": "e02672a8b2fe445a912cf48baf0b2fd852c956417ff94e5d51235459e83c47f7"
+    },
+    {
+      "artifact_sha256": "d20f510bfb1d415f61a2a4b1780b9c20b8b635bbba06c90dbc1bfceec31e6dfb",
+      "derived_record_sha256": "2c7d1f67b761a8aec6e700aac4fb38ccf07f75a339845c12d333e94458e6a8a2",
+      "derived_wheel_sha256": "84e53f06a72789f03468a41c7cb773747716ee19c178ed03611ba2bde7e730da",
+      "environment_sha256": "577d59ef9a0a65940e5c7ead78a47cec66aff1b48ca165e610ea9768825ef50b",
+      "installed_formatter_sha256": "0ce6282ea5a17574837d328fd70c3a73a8696f64740a9dd6739cdffb910cc725",
+      "installed_payload_members": 738,
+      "installed_record_bound_rows": 739,
+      "installed_record_sha256": "c25b5c9164f62530edf554870a3a7846649bec79b7d4a9a64032dda6fadf03cb",
+      "launcher_sha256": "d00ddb9544926ba650df24536f132cd059a5d5f10b66da3894953028c34f95a0",
+      "metab_version": "metab 0.17.0.dev340+64f7afb",
+      "original_to_derived_members": 739,
+      "original_wheel_sha256": "86f3b67efe4df83060a08729ae7146dc0fb1b36ffeb0c595198ee0709cef2504",
+      "role": "B",
+      "slot": "h01-p01-s2",
+      "source_commit": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+      "stock_verifier_sha256": "a2be142c00dddbd14a6d56777c9f62371cdce7f0a5c0ded87c56136487d06327",
+      "study_freeze_sha256": "e02672a8b2fe445a912cf48baf0b2fd852c956417ff94e5d51235459e83c47f7"
+    }
+  ],
+  "install_order": [
+    "A",
+    "B",
+    "A"
+  ],
+  "platform": "Darwin",
+  "python": "3.14.7",
+  "regenerated_wheel_fixtures": true,
+  "rejections": [
+    "A swapped archive label",
+    "A stale same-version install",
+    "B swapped archive label",
+    "B stale same-version install",
+    "A swapped archive label",
+    "A stale same-version install",
+    "invented slot",
+    "changed payload",
+    "changed installed RECORD row"
+  ],
+  "restored_A_receipt_identical": true,
+  "scope": "offline private wheel-install identity smoke; study captures executed: 0",
+  "uv": "uv 0.12.8 (68209e5c6 2026-08-31 aarch64-apple-darwin)"
+}

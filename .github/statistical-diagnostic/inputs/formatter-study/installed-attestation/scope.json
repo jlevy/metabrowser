@@ -1,0 +1,14 @@
+{
+  "stage": "formatter derived-wheel archive and installation attestation",
+  "study": "cli-0170-formatter-cold-init-001",
+  "argv": ["attest.py", "<frozen slot id>", "<original 15918096123 ZIP>", "<derived wheel>", "<absolute private venv/bin/metab>", "<exact devtools/bench_serving.py>"],
+  "receipt_semantics": "An identically named and versioned artifact is accepted only when the scheduled role's exact derived archive, launcher, installed package bytes, and installed RECORD rows agree. The extra installer-owned metadata means that the installed RECORD has a separate observed digest. This check runs outside a measured navigation; receipt labels in local-replay.json exercise the contract and do not consume scheduled slots.",
+  "runtime": "Local evidence exercises the verifier with a macOS arm64 private CPython 3.14.7/uv 0.12.8 environment. An authorized Linux run still requires the original hosted toolchain, freshly installed locked dependencies, separate host identities, and independent pre-serve and record-time checks bound to the actual launcher, slot, nonce and run.",
+  "open_browser_evidence": [
+    "Bind document.currentScript.src and its observed resource entry to the executed same-origin stamped formatter URL, role, measured document nonce and instrumented marks. After stock capture, refetch with no store and no redirects, then compare decoded bytes with the accepted role digest. The refetch corroborates content; installation alone does not identify executing bytes.",
+    "Timestamp the first populated numeric file-count row for the actual selected folder with equal passive pre-document observers and no layout reads. Export its separate folder selectToReady and final non-error state; retain absence, exceptions or ambiguous cross-folder attribution.",
+    "Maintain one bounded same-clock host process sampler and calibration through the later constructor, first singleton use, populated count and folder-ready marks, under the frozen four-second deadline. Retain short, missed or unbracketed intervals as unresolved.",
+    "The independent direct Number.toLocaleString on the shell totals path has no boundary in these derived assets. Separate-call attribution would require a prospectively reviewed equal observer; timing the formatter does not establish the cost of the separate caller."
+  ],
+  "qualification": "Run 47508727550 remains refused at 78.6% trusted-input coverage. The separate non-admitted 157 ms row and 56.0-103.2 ms formatter script wall interval give no constructor/first-use attribution. The original 598 ms qualification miss and later 503 ms observation remain. No navigation, release claim or dispatch authority is supplied by this stage."
+}

@@ -58,7 +58,9 @@ for role in published earlier held; do
   test "$(git rev-parse "$commit^{tree}")" = "$tree"
 done
 test "$(git rev-parse 'v0.16.0^{commit}')" = "$published"
-test "$(git rev-parse 'HEAD^1')" = "$held"
+test "$(git rev-parse 'HEAD^1')" = "be70a85e860b638208a808510e8de228d6caabdd"
+test "$(git rev-parse 'HEAD^1^{tree}')" = "26200b695acf216ea49d2ed747294c7c557932d9"
+test "$(git rev-parse 'HEAD^1^1')" = "$held"
 test "$(git rev-parse "$corpus_commit^{tree}")" = "$corpus_tree"
 git diff --exit-code "$earlier" "$held" -- uv.lock uv.toml package-lock.json devtools/bench_serving.py explorations/performance-loop/probe.js explorations/performance-loop/run.py
 git worktree add --detach "$support/held" "$held"

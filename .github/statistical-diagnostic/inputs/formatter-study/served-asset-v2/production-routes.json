@@ -1,0 +1,18 @@
+{
+  "A": {
+    "path": "/static/formatters.js?v=5b03c53c39fbac2bc7aa450186d2e94c",
+    "bytes": 18126,
+    "sha256": "56efebda98b25d77dacb430eadf4ef9ecc83019174a375a4c38be763f7952d53",
+    "status": 200,
+    "encoding": "gzip",
+    "immutable": true
+  },
+  "B": {
+    "path": "/static/formatters.js?v=e48e9016c070276b16d0ae4b225fb7d3",
+    "bytes": 18127,
+    "sha256": "0ce6282ea5a17574837d328fd70c3a73a8696f64740a9dd6739cdffb910cc725",
+    "status": 200,
+    "encoding": "gzip",
+    "immutable": true
+  }
+}

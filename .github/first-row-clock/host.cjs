@@ -18,7 +18,8 @@ function pidState(pid) {
   return {pid, parent:Number(fields[1]), start_ticks:Number(fields[19])};
 }
 function processRoster(chrome, server, driver) {
-  const all = fs.readdirSync("/proc").filter(n => /^\d+$/.test(n)).map(n => pidState(Number(n))).filter(Boolean);
+  const states = fs.readdirSync("/proc").filter(n => /^\d+$/.test(n)).map(n => pidState(Number(n)));
+  const all=states.filter(Boolean),unreadable_state_count=states.length-all.length;
   const index = new Map(all.map(p => [p.pid,p]));
   function descendsFrom(p, root) {
     const seen = new Set();
@@ -36,12 +37,14 @@ function processRoster(chrome, server, driver) {
     else if(p.pid === chrome) role = "browser";
     else if(descendsFrom(p,chrome)) {
       const cmd = read("/proc/" + p.pid + "/cmdline") || "";
-      if(cmd.includes("--type=renderer")) role = "renderer";
+      if(!cmd) role="unknown-chrome-descendant";
+      else if(cmd.includes("--type=renderer")) role = "renderer";
       else if(cmd.includes("network.mojom.NetworkService")) role = "network-service";
     }
     if(role) out.push({...p,role});
   }
   assert(out.length <= 48, "observer process limit");
+  out.unreadable_state_count=unreadable_state_count;
   return out;
 }
 function cgroupDir() {
@@ -63,7 +66,8 @@ function sample(roster, cg) {
       const stats=numbers(root+tid+"/schedstat");
       return stats?.length===3 && stats.every(Number.isFinite) ? [[Number(tid),...stats]] : [];
     });
-    return [{...p,threads}];
+    if(pidState(p.pid)?.start_ticks!==p.start_ticks)return [];
+    return [{...p,threads,identity_verified:true}];
   });
   return {begin_ms,processes,system_cpu:read("/proc/stat")?.split("\n")[0],
     cpu_pressure:read("/proc/pressure/cpu"),cgroup_cpu:cg&&read(cg+"/cpu.stat"),cgroup_pressure:cg&&read(cg+"/cpu.pressure"),end_ms:clock()};
@@ -92,5 +96,5 @@ function main() {
   process.once("disconnect",()=>process.exit());
   tick();
 }
-if(require.main===module)main();
+if(require.main===module)require("./window.cjs").run({clock,cgroupDir,processRoster,sample,pidState});
 module.exports={clock,processRoster,sample};

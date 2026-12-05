@@ -1,0 +1,23 @@
+{
+  "schema": "formatter-host-sampler-v2-lineage",
+  "historical_run": 47501378123,
+  "historical_shard": "h01",
+  "original_sampler_sums_sha256": "9956a3ea0249a31cd38ae94a6bd40fddeba72eeb6afcd79a65243d7e9ee75799",
+  "inputs": {
+    "host.cjs": "b99f99b05471590fa201756aa1fe8c93f2cf4edefb775e3e001e4915592fb682",
+    "observe.cjs": "63b74b5a7c843f489368f89569811b149e639370bde9ac516a9b02593519eb27",
+    "clock-capture-browser.js": "6abc3675b29a474787b41abbbffa9ee9eb1c7b6b1bdadba47c0db0b7abd260a0",
+    "calibration.cjs": "8c8771f65c04da54a38686b0b9bb4e6d75de890f04abf8ef814f969630fb0885"
+  },
+  "output_sha256": {
+    "host.cjs": "29d3e42b3bdf4ce7e1aed4487fd4e40b49267978b5dac0f80235dc64738615e1",
+    "observe.cjs": "a1ab1e2cfa14a54be9064fd783dc2c2b2d38c273a2faf297a10fc5cf35d4c987",
+    "clock-capture-browser.js": "10d773b6553ccd86bd89e30f546423cd78f0cdc0e3b9ab92de0d4d03c7363f46",
+    "calibration.cjs": "8c8771f65c04da54a38686b0b9bb4e6d75de890f04abf8ef814f969630fb0885"
+  },
+  "historical_receipts": {
+    "h01-u01-s1.clock.json": "9abb689a27a2d6bb26077dadd89b2f78442848cd07a4a7465d670b5330e84570",
+    "h01-u01-s1.json.input-clock.json": "980bdf83f1255daa76cf5bb64e3aea2a4d3b907528f6cd003affa9d4c6c580a2"
+  },
+  "limitation": "Historical receipt provides lineage/calibration context only. No v2 prospective host sidecar exists. Common observer-only campaign integration remains separately reviewed."
+}

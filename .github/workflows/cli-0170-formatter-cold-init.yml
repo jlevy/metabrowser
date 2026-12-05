@@ -1,0 +1,80 @@
+name: CLI formatter cold initialization diagnostic
+
+on:
+  push:
+    branches: [codex/cli-0170-formatter-cold-init-001]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  UV_EXCLUDE_NEWER: "14 days"
+
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: [h01, h02]
+    env:
+      SHARD_ID: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39
+        with:
+          version: "0.11.26"
+          checksum: "6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0"
+          python-version: "3.13.14"
+          enable-cache: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: "24.18.0"
+      - name: Verify the exact private diagnostic inputs
+        run: sha256sum -c .github/formatter-private/SHA256SUMS
+      - name: Prepare exact wheels, locked corpus and Chrome
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/statistical-diagnostic/setup.sh
+      - name: Capture this fixed shard
+        timeout-minutes: 70
+        run: |
+          set -euo pipefail
+          support="$RUNNER_TEMP/mb-statistical"
+          diag="$GITHUB_WORKSPACE/.github/statistical-diagnostic"
+          study="$diag/inputs/formatter-study"
+          export TMPDIR="$support/tmp" UV_CACHE_DIR="$support/uv" CARGO_TARGET_DIR="$support/cargo/held" UV_PYTHON=3.13.14 PYTHONDONTWRITEBYTECODE=1
+          unset PYTHONPATH GH_TOKEN GITHUB_TOKEN METABROWSER_REQUEST_LOG
+          bash "$study/campaign-integration/setup-derived.sh" "$support" "$study"
+          node "$diag/formatter-campaign.cjs" --support "$support" --output "$support/evidence/campaign" --chrome "$(cat "$support/chrome/browser.path")" --shard "$SHARD_ID"
+      - name: Preserve missing slots and hash retained evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          support="$RUNNER_TEMP/mb-statistical"
+          mkdir -p "$support/evidence"
+          study=".github/statistical-diagnostic/inputs/formatter-study"
+          paths="$support/evidence/authenticated-source"
+          mkdir -p "$paths" "$support/evidence/campaign"
+          cp -R .github/first-row-clock .github/formatter-private "$paths/"
+          cp -R "$study" "$paths/"
+          cp .github/statistical-diagnostic/{formatter-campaign.cjs,setup.sh,pins.json,cleanup.cjs} .github/statistical-diagnostic/inputs/formatter-capture.js .github/workflows/cli-0170-formatter-cold-init.yml "$paths/"
+          node "$study/campaign-integration/finalize.cjs" "$support/evidence/campaign" "$SHARD_ID" > "$support/evidence/slot-inventory.json"
+          cd "$support/evidence"
+          find . -type f ! -path './SHA256SUMS' -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+      - name: Upload this shard regardless of outcome
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cli-0170-formatter-cold-init-${{ matrix.shard }}
+          path: ${{ runner.temp }}/mb-statistical/evidence
+          if-no-files-found: warn
+          retention-days: 30

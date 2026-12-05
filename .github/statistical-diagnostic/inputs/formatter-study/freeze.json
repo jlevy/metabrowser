@@ -1,0 +1,11 @@
+{
+  "status": "protocol-and-fixtures-only",
+  "files": {
+    "prepare.py": "96de2d9d49ddd3108e2e73f885c4cfefe849283a2e0b2b1824c192bffc0ce754",
+    "locale-check.cjs": "05c8c7ddfc74226f656104b742c8a91c2d477d024e1db14bf9cf21a9cbdb6e5e",
+    "protocol.json": "a76d9c41df96089637d1b96a31c196e2ad7a0dfeeedc923795664d16180154b9",
+    "variant-manifest.json": "0f3a4c60e3c5053933fd5c280f3d217bc05a42ea679c06d44141f60cc21bbdc1",
+    "variants/eager.js": "56efebda98b25d77dacb430eadf4ef9ecc83019174a375a4c38be763f7952d53",
+    "variants/lazy.js": "0ce6282ea5a17574837d328fd70c3a73a8696f64740a9dd6739cdffb910cc725"
+  }
+}

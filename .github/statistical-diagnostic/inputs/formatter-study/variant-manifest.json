@@ -1,0 +1,22 @@
+{
+  "source_wheel": "86f3b67efe4df83060a08729ae7146dc0fb1b36ffeb0c595198ee0709cef2504",
+  "source_asset_sha256": "aa26e3f1353b7a98e291e788d17aa99171691e9bc76bc1f469bff0b8219e0cbf",
+  "members": 739,
+  "asset_member": "metabrowser/static/formatters.js",
+  "roles": {
+    "A": {
+      "role": "A",
+      "asset_sha256": "56efebda98b25d77dacb430eadf4ef9ecc83019174a375a4c38be763f7952d53",
+      "wheel_sha256": "5519b4f8a16344d7e6b8989ef74ffa73a94b66c6f7e9d8feb688afb4a065b5ff",
+      "record_sha256": "b1198c46f3734e33116533469d9a799f58c694852da50c3de03ea48b6f044674",
+      "wheel_name": "metabrowser-0.17.0.dev340+64f7afb-py3-none-any.whl"
+    },
+    "B": {
+      "role": "B",
+      "asset_sha256": "0ce6282ea5a17574837d328fd70c3a73a8696f64740a9dd6739cdffb910cc725",
+      "wheel_sha256": "84e53f06a72789f03468a41c7cb773747716ee19c178ed03611ba2bde7e730da",
+      "record_sha256": "2c7d1f67b761a8aec6e700aac4fb38ccf07f75a339845c12d333e94458e6a8a2",
+      "wheel_name": "metabrowser-0.17.0.dev340+64f7afb-py3-none-any.whl"
+    }
+  }
+}
