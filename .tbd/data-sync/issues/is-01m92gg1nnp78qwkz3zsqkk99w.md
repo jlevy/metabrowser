@@ -5,7 +5,7 @@ title: Explain the final CLI cold first-row hard-budget miss
 kind: bug
 status: in_progress
 priority: 1
-version: 40
+version: 41
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47485900963/artifacts/15920730858
@@ -63,7 +63,7 @@ parent_id: is-01m92d6aqrfjc6gqzqc9kqq0vb
 hold: null
 hold_until: null
 created_at: 2026-12-05T07:08:03.627Z
-updated_at: 2026-12-05T23:10:04.746Z
+updated_at: 2026-12-05T23:11:32.137Z
 started_at: 2026-12-05T07:08:04.651Z
 ---
 Study 47485900963 supports practical equivalence on the prespecified first-byte and interaction endpoints but retains one exact candidate first-row miss (598 ms versus 350 ms). Preserve all 448 scheduled slots and the hard gate. Follow authenticated browser and server timing to distinguish the admitted pre-request and resource delivery delays from application work before proposing any corrective candidate and prospective validation.
@@ -125,3 +125,5 @@ Independent Astra V5 review verified all nine pinned files, reproduced the build
 Replay 95ed0e41 verified 11 shard manifests and all consumed profile/timing hashes across exact stock rehearsal and separate clock diagnostic. 442 stock rows, median 15 ms after final reported startup script. Original hold 598 ms, request start 270.4, app.js 581, remaining 17 ms. Distinct 503 ms diagnostic, request start 2.3, app.js 244, remaining 259 ms. Both root renders 4 ms. The latter does not reproduce the release failure shape. The historical Ubuntu job reports ubuntu-24.04/20261129.29.1 in both arms and runs capture unconditionally. No host closure attestation or rerun.
 
 Prospective public-safe no-browser host capability entry point 894b62ee verified inventory/profile collection separation and 15 offline cases. Inventory reports six readiness tools and startup ELF dependency closure. Capability wrapper refuses without independently approved boot/job-specific lease; dummy process can verify mechanics only. Exact runner capability still untested. Independent Astra review in progress.
+
+Independent Astra review of no-capture host preflight 894b62ee reproduced all 15 cases and seven manifest members. Clean inventory report removes job/path details, and capability CLI refuses before using caller input without external grant. Only smallest inventory on exact authorized image follows authenticated Python and loader. No capability probe until protected allocator evidence.
