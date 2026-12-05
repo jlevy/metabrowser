@@ -5,7 +5,7 @@ title: Explain the final CLI cold first-row hard-budget miss
 kind: bug
 status: in_progress
 priority: 1
-version: 10
+version: 12
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47485900963/artifacts/15920730858
@@ -29,6 +29,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47496874242/artifacts/15922438384
     at: 2026-12-05T08:07:45.831Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47498741325
+    at: 2026-12-05T08:26:06.224Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -36,7 +39,7 @@ parent_id: is-01m92d6aqrfjc6gqzqc9kqq0vb
 hold: null
 hold_until: null
 created_at: 2026-12-05T07:08:03.627Z
-updated_at: 2026-12-05T08:07:46.512Z
+updated_at: 2026-12-05T08:26:06.936Z
 started_at: 2026-12-05T07:08:04.651Z
 ---
 Study 47485900963 supports practical equivalence on the prespecified first-byte and interaction endpoints but retains one exact candidate first-row miss (598 ms versus 350 ms). Preserve all 448 scheduled slots and the hard gate. Follow authenticated browser and server timing to distinguish the admitted pre-request and resource delivery delays from application work before proposing any corrective candidate and prospective validation.
@@ -50,3 +53,5 @@ First pilot run 47495024976 was independently cleared and authenticated, 139 arc
 Independently reviewed v2 process and clock calibration observer. Hosted run 47496480165 authenticated all 25 retained members but did not reach setup or measurement: Linux mock used an 8 ms wall timer racing setImmediate. Recovery makes the mock deterministic while retaining the real validated close budget, browser and stock admission. Re-run only the isolated pilot after exact review.
 
 Mock recovery 47496874242 reached real Chrome and authenticated 148 archive members. First row 214 ms. Sentinel install 7.5 ms; first mouseMoved command waited 4,569 ms for CDP acknowledgment, then press 4.2 ms and release 9.2 ms. This localizes the v2 diagnostic input refusal, 72.3% coverage against frozen 80%. Browser closed cleanly in 62 ms. NetLog parsed 20,181 events and failed the global event-shape assertion without retaining raw content. No 36-slot release study allowed. Reviewing smallest defensible next probe for Chrome's input and NetLog structure separately.
+
+Read pinned Chromium sources: NetLog source and dependency IDs may serialize signed int32 values. Staged and independently reviewed strict signed source/edge shape, per-ID type consistency and only observed transits. Same-host four-cell descriptive panel 47498741325 tests pre-navigation CDP+host observation and NetLog flags; all cells preserve original trusted input/80% requirement. Existing branch matched exact approved tree 0c391127bff9240542948bb1b77f08cd489f5f9c. No causal claims from one fixed-order arm per cell and no release or 36-arm launch.

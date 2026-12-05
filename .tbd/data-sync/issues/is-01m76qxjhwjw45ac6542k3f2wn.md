@@ -5,7 +5,7 @@ title: "Binary view: WebKit's forced layout after each content-visibility chunk"
 kind: task
 status: in_progress
 priority: 2
-version: 12
+version: 13
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -34,7 +34,7 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-11-12T02:03:21.019Z
-updated_at: 2026-12-05T08:07:45.468Z
+updated_at: 2026-12-05T08:26:07.665Z
 started_at: 2026-12-05T03:46:02.886Z
 ---
 From the WebKit gate: after each chunk of content-visibility blocks, WebKit's forced layout takes 70-525 ms against Chrome's under 10 ms (open 1.86-1.99x, Load more 1.39-2.46x, accented 2.1-2.7x). No small fix found yet. Also: the binary view re-renders all loaded chunks 150 ms after the first, because the first ResizeObserver callback sees lastWidth 0.
@@ -52,3 +52,5 @@ Independently reviewed 84-capture cross-engine diagnostic staged and running as 
 All three exact fixture archives from 47495282240 authenticated (41 members each), each refused the first WebKit warm-up because the observer requested the unstamped Bytes module URL. No measured arm started; this is a diagnostic-observer error. Recovery will require executing import.meta.url to match the exact stamped route from the installed wheel, then verify the fresh response digest and retain all byte-range and timing checks.
 
 Recovery 47497414356 launched after independent review of exact tree 857ce2925d62424f1c204b0f53f5dbd2b8d3d438, 15 focused tests, and an external same-wheel runtime smoke. Actual production discovery and ASGI asset response agreed on the stamped URL and exact 21,604-byte Bytes overlay. Stock schedule, wheel, comparison rubric and outcomes unchanged. Await authenticated same-attempt trio.
+
+All three recovery archives authenticated (50, 43, 43 members), no measured pairs. Exact stamped-module observer worked in both 32 MiB WK warm-ups. Chrome 32 MiB in stock-arm warm-up matched text but window.find did not reveal selection; actual Chrome Find has a different code path. Both exact 8 MiB WK histories showed 3–4ms movement across repeated timeOrigin getter calls in one document with ordered relative clocks. Upstream source recomputes approximate WallTime on every getter and retains monotonic origin for durations. Next separately scoped behavior pilot only pins one document identity and samples real platform Find if eligibility is supported; no weakening or rerunning original 84.
