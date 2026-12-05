@@ -1,0 +1,62 @@
+{
+  "proof": {
+    "run": 47484432961,
+    "artifact": 15917866068,
+    "archive_sha256": "9fdf300eeef05fe152e3fe82ad854eab51e33c441f0bd7e3a2f70ae87438a87e"
+  },
+  "chrome": {
+    "requirement": "identifier \"com.google.Chrome\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"EQHXZ8M8AV\"",
+    "designated": "designated => (identifier \"com.google.Chrome\" or identifier \"com.google.Chrome.beta\" or identifier \"com.google.Chrome.dev\" or identifier \"com.google.Chrome.canary\") and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = EQHXZ8M8AV",
+    "cdhash": "ede4154aa77a542bf7581bff1f187ba0f6b30d35",
+    "version": "158.0.8127.89",
+    "codeResourcesSha256": "ba7945432776e39ac5e7bbf1c875879d2026d28fdf8ac29ddfc9caa499cc13b7",
+    "binaries": [
+      {
+        "path": "Contents/MacOS/Google Chrome",
+        "architectures": [
+          "x86_64",
+          "arm64"
+        ],
+        "sha256": "95b9ced609816ea3041af434028e772f7f0e4e1a400be86317027cfcab24f3d1"
+      },
+      {
+        "path": "Contents/Frameworks/Google Chrome Framework.framework/Versions/158.0.8127.89/Google Chrome Framework",
+        "architectures": [
+          "x86_64",
+          "arm64"
+        ],
+        "sha256": "a09d747a78dadfffba42638ecef095c03b363238b109805ce83e151b45b18f51"
+      }
+    ]
+  },
+  "runtime": {
+    "product": "Chrome/158.0.8127.89",
+    "revision": "@1de57fa19722fa6d6841d4f596c394d015580656",
+    "jsVersion": "15.8.62.31",
+    "loaded": [
+      "Contents/MacOS/Google Chrome",
+      "Contents/Frameworks/Google Chrome Framework.framework/Versions/158.0.8127.89/Google Chrome Framework"
+    ]
+  },
+  "swift_sha256": "8a63cc031d970b57f03741ae83becbfb26f2b913565ac212b81b80bdcb35600f",
+  "xcode": "Xcode 26.6\nBuild version 17F113",
+  "macos": "26.7.2 (25G332)",
+  "webkit": "21624.5.1.11.3",
+  "machine": "VirtualMac2,1, Apple M1 (Virtual), 7 GB",
+  "cores": 3,
+  "cases": [
+    "source-16mib",
+    "source-minified-2mib",
+    "binary-32mib",
+    "binary-8mib",
+    "binary-accent-8mib",
+    "highlight-512kib",
+    "diff-layout",
+    "diff-intraline",
+    "treemap-100k",
+    "clamp",
+    "diagnostic-append-text",
+    "diagnostic-append-split",
+    "diagnostic-append-blocks"
+  ]
+}
