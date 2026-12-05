@@ -1,0 +1,12 @@
+{
+  "formatter": {
+    "path": "/static/formatters.js?v=d626c261f4eff9c9f43eec6dc52b583c",
+    "bytes": 16996,
+    "sha256": "aa26e3f1353b7a98e291e788d17aa99171691e9bc76bc1f469bff0b8219e0cbf"
+  },
+  "shell": {
+    "path": "/static/app.js?v=808a253e104ef0553c8084495f640d43",
+    "bytes": 378503,
+    "sha256": "e4625669899dbb9057efcce549c5cda6c914d83a3c6c2fc5dd7b7e964e78ad0d"
+  }
+}

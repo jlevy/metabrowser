@@ -1,8 +1,8 @@
-name: CLI validated first-row browser clock diagnosis
+name: CLI held formatter timing feasibility
 
 on:
   push:
-    branches: [codex/cli-0170-first-row-clock-main-validated]
+    branches: [codex/cli-0170-formatter-observation-001]
 
 permissions:
   contents: read
@@ -17,9 +17,9 @@ jobs:
     timeout-minutes: 100
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 1
       matrix:
-        shard: [h01, h02, h03]
+        shard: [pilot]
     env:
       SHARD_ID: ${{ matrix.shard }}
     steps:
@@ -39,7 +39,7 @@ jobs:
       - name: Verify exact diagnostic overlay
         run: |
           node .github/first-row-clock/verify.cjs
-          node --test .github/first-row-clock/{clock.test,pilot.test,factors.test,main.test}.cjs
+          node --test .github/first-row-clock/formatter.test.cjs
       - name: Prepare exact wheels, locked corpus and Chrome
         timeout-minutes: 20
         env:
@@ -58,8 +58,8 @@ jobs:
           node .github/statistical-diagnostic/clock-finalize.cjs "$support" "$SHARD_ID"
           mkdir -p "$support/evidence/clock-inputs"
           cp -R .github/first-row-clock/. "$support/evidence/clock-inputs/"
-          cp .github/statistical-diagnostic/{clock-campaign,clock-finalize}.cjs .github/statistical-diagnostic/inputs/clock-capture-browser.js .github/workflows/cli-0170-first-row-clock.yml "$support/evidence/clock-inputs/"
-          node .github/first-row-clock/main-review.cjs "$support/evidence/campaign" "$SHARD_ID" || review_failed=1
+          cp .github/statistical-diagnostic/{clock-campaign,clock-finalize}.cjs .github/statistical-diagnostic/inputs/formatter-observation.js .github/workflows/cli-0170-first-row-clock.yml "$support/evidence/clock-inputs/"
+          node .github/first-row-clock/formatter-review.cjs "$support/evidence/campaign" || review_failed=1
           cd "$support/evidence"
           find . -type f ! -path './SHA256SUMS' -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
           exit "${review_failed:-0}"
@@ -67,7 +67,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: cli-0170-first-row-clock-main-${{ matrix.shard }}
+          name: cli-0170-formatter-observation-${{ matrix.shard }}
           path: ${{ runner.temp }}/mb-statistical/evidence
           if-no-files-found: warn
           retention-days: 30

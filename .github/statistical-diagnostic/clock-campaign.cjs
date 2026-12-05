@@ -4,8 +4,8 @@ const {stopOwnedGroup} = require("./cleanup.cjs");
 const pins = require("./pins.json");
 const frozen = require("./frozen-identities.json");
 const identitiesSHA = "9590112a84794711fbe290289e8465701f906f197921314f40df4ca5b8edb844";
-const experimentId = "cli-0170-first-row-clock-001";
-const SCHEDULE_SHA = "8707b8ac9bb74d1687546eee4242c0dd1f5402d00b4dfd670faf3593efc175a5";
+const experimentId = "cli-0170-formatter-observation-001";
+const SCHEDULE_SHA = "c2df68c209dceca7bf6b16a8eaa83f23a4a44f7249fe7363c97580d625d311a7";
 const sha = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
 const read = file => JSON.parse(fs.readFileSync(file));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -191,10 +191,10 @@ async function main(options) {
             env.CLOCK_CDP=stem+".clock.json";
             env.CLOCK_SERVER_PID=String(serverPid);env.CLOCK_ARM_ROLE=arm.role;
           }
-          const captured = await command("xvfb-run", ["-a", "-s", "-screen 0 1920x1200x24", process.execPath, path.join(__dirname, traced ? "inputs/clock-capture-browser.js" : "inputs/capture-browser.js"),
+          const captured = await command("xvfb-run", ["-a", "-s", "-screen 0 1920x1200x24", process.execPath, path.join(__dirname, "inputs/formatter-observation.js"),
             "--headed", "--chrome", options.chrome, "--width", "1600", "--height", "1040", "--probe", path.join(source, "explorations/performance-loop/probe.js"),
             "--url", pending.url, "--output", stem + ".json"], stem + ".capture");
-          write(stem+".clock-setup.json",{id:arm.id,nonce:arm.nonce,role:arm.role,kind:unit.kind,driver_sha256:sha(fs.readFileSync(path.join(__dirname,traced?"inputs/clock-capture-browser.js":"inputs/capture-browser.js"))),verbose_server:env.METABROWSER_REQUEST_LOG==="verbose",observer_cell:env.CLOCK_CELL??null,cdp_output_set:Boolean(env.CLOCK_CDP),netlog_output_set:Boolean(env.CLOCK_NETLOG)});
+          write(stem+".clock-setup.json",{id:arm.id,nonce:arm.nonce,role:arm.role,kind:unit.kind,driver_sha256:sha(fs.readFileSync(path.join(__dirname,"inputs/formatter-observation.js"))),verbose_server:env.METABROWSER_REQUEST_LOG==="verbose",observer_cell:env.CLOCK_CELL??null,cdp_output_set:Boolean(env.CLOCK_CDP),netlog_output_set:Boolean(env.CLOCK_NETLOG)});
           if(traced){
             try {
               require("../first-row-clock/observe.cjs").project(env.CLOCK_NETLOG,stem+".netlog.json",pending.url,arm.role,stem+".netlog-shape.json");
