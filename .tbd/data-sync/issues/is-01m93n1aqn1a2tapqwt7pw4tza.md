@@ -5,7 +5,7 @@ title: Trace macOS Source opening through response, WebKit tasks and paint
 kind: task
 status: in_progress
 priority: 1
-version: 9
+version: 10
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -19,7 +19,7 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-12-05T17:46:38.709Z
-updated_at: 2026-12-05T21:29:33.496Z
+updated_at: 2026-12-05T21:50:50.097Z
 started_at: 2026-12-05T17:47:48.974Z
 ---
 Account for seven Source failures in exact native qualification, keeping the minified and 16 MiB opening findings distinct from low-duration scroll and older Load more gutter work (mb-dl7d). Reuse real-source phase and async-order archives. Trace request, response completion, callback dispatch, decode, renderer work, layout and frame. Establish a plausible fix from attributed time and confirm on a prospective fixed independent host/pair design.
@@ -37,3 +37,5 @@ Stock Source admission preflight replays byte for byte and proves the exact inst
 Frozen Source marker supervisor V1 d76cbd55 passed the 23 offline refusal/cleanup cases. Independent review refused live use: requested port and approved binary identity must be bound, PID birth must survive reuse safely, foreground/engine and within-domain record ordering must hold, and extra partial stdout must refuse. V2 is underway. No source timing, host launch, or release change.
 
 Supervisor V2 c30e816a passes 33 offline refusal and 8 listener cases. The exact source inputs rebuilt; binary f2b32a3d is retained with static provenance manifest a5c28fd0 and differs from the discarded prior debug binary. Independent review and an explicit later pin are underway. The current console is locked with Low Power Mode. No native execution or timing admission.
+
+Supervisor V3 7e409e7b independently passed 34 refusal and 8 listener fixtures and pins the retained, reviewed driver f2b32a3d. It explicitly refuses non-object JSON and retains stdout, cleanup and cell.json. The candidate is approved for one untimed feasibility cell when the exact matching foreground host is eligible; current local console is locked with Low Power Mode. No live native sample.
