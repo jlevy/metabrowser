@@ -1,0 +1,81 @@
+name: Native hosted Chrome snapshot readiness
+on:
+  push:
+    branches: ["codex/cli-0170-native-chrome-pin"]
+permissions:
+  contents: read
+jobs:
+  readiness:
+    runs-on: macos-26
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Install the reviewed Node archive
+        run: bash devtools/install_node.sh 24.18.0
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: "24.18.0"
+          package-manager-cache: false
+      - name: Verify the identity checks and snapshot signed Chrome
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v24.18.0
+          printf '%s  %s\n' 43545997dfc078516646150f439985d5547f5c314c0a0867bfc952ae1759c3bb explorations/performance-loop/pr-cdp.mjs | shasum -a 256 -c -
+          node --test .github/native-chrome-pin/identity.test.mjs
+          bash .github/native-chrome-pin/pin.sh start
+      - name: Record the hosted toolchain and confirm the gate selects the snapshot
+        run: |
+          set -euo pipefail
+          node --input-type=module -e 'import { CHROME } from "./explorations/performance-loop/pr-cdp.mjs"; import assert from "node:assert/strict"; assert.equal(CHROME, process.env.CHROME_BIN);'
+          {
+            sw_vers
+            uname -m
+            node --version
+            xcodebuild -version
+            swiftc_path=$(xcrun --find swiftc)
+            "$swiftc_path" --version
+            swift_frontend=$(xcrun --find swift-frontend)
+            shasum -a 256 "$swiftc_path" "$swift_frontend"
+            printf 'runner image %s %s\n' "$ImageOS" "$ImageVersion"
+          } > "$RUNNER_TEMP/native-chrome-pin/evidence/toolchain.txt"
+      - name: Recheck bundle and runtime after a fresh browser launch
+        run: bash .github/native-chrome-pin/pin.sh end
+      - name: Detach the private read-only image
+        if: always()
+        run: bash .github/native-chrome-pin/pin.sh detach
+      - name: Checksum retained evidence and bind it to the run
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/native-chrome-pin/evidence"
+          mkdir -p "$evidence"
+          {
+            printf 'commit=%s\nrun=%s\nattempt=%s\nstatus=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$RESULT"
+            shasum -a 256 .github/native-chrome-pin/{identity.mjs,identity.test.mjs,pin.sh} .github/workflows/cli-0170-native-chrome-pin.yml explorations/performance-loop/pr-cdp.mjs
+          } > "$evidence/provenance.txt"
+          cd "$evidence"
+          members=(provenance.txt)
+          for file in source-{before,after}.json {start,end}-{files,runtime,process}.json toolchain.txt; do
+            if [[ "$RESULT" == success ]]; then test -s "$file"; fi
+            if [[ -f "$file" ]]; then members+=("$file"); fi
+          done
+          shasum -a 256 "${members[@]}" > SHA256SUMS
+          shasum -a 256 -c SHA256SUMS
+      - name: Retain identity evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-chrome-readiness
+          path: ${{ runner.temp }}/native-chrome-pin/evidence/
+          if-no-files-found: error
+          retention-days: 14
