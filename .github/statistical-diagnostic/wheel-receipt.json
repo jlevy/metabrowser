@@ -1,0 +1,15 @@
+{
+  "id": 15918096123,
+  "run": 47484951351,
+  "head": "9aef68c38d903fe2c9422abb0262dde31328d2b4",
+  "zip_sha256": "d20f510bfb1d415f61a2a4b1780b9c20b8b635bbba06c90dbc1bfceec31e6dfb",
+  "candidate_commit": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+  "candidate_tree": "51c88a83759c3068237d406201b765dc452992da",
+  "candidate_wheel_sha256": "86f3b67efe4df83060a08729ae7146dc0fb1b36ffeb0c595198ee0709cef2504",
+  "build_receipt_sha256": "e2becb93cb391ceb38c98ac39c39196abaeee043563c00aad1f1c4a74eb089ba",
+  "wheel_members": {
+    "published": "published/metabrowser-0.16.0-py3-none-any.whl",
+    "earlier": "earlier/metabrowser-0.17.0.dev302+3de43c9-py3-none-any.whl",
+    "held": "candidate/metabrowser-0.17.0.dev340+64f7afb-py3-none-any.whl"
+  }
+}

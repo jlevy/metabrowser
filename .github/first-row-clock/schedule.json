@@ -1,0 +1,164 @@
+{
+  "experiment": "cli-0170-first-row-clock-001",
+  "shards": [
+    {
+      "id": "h01",
+      "units": [
+        {
+          "id": "h01-u01",
+          "kind": "trace",
+          "roles": [
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h01-u02",
+          "kind": "ordinary",
+          "roles": [
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h01-u03",
+          "kind": "trace",
+          "roles": [
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h01-u04",
+          "kind": "trace",
+          "roles": [
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h01-u05",
+          "kind": "ordinary",
+          "roles": [
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h01-u06",
+          "kind": "trace",
+          "roles": [
+            "published",
+            "held"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h02",
+      "units": [
+        {
+          "id": "h02-u01",
+          "kind": "ordinary",
+          "roles": [
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h02-u02",
+          "kind": "trace",
+          "roles": [
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h02-u03",
+          "kind": "trace",
+          "roles": [
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h02-u04",
+          "kind": "ordinary",
+          "roles": [
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h02-u05",
+          "kind": "trace",
+          "roles": [
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h02-u06",
+          "kind": "trace",
+          "roles": [
+            "held",
+            "published"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h03",
+      "units": [
+        {
+          "id": "h03-u01",
+          "kind": "trace",
+          "roles": [
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h03-u02",
+          "kind": "trace",
+          "roles": [
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h03-u03",
+          "kind": "ordinary",
+          "roles": [
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h03-u04",
+          "kind": "trace",
+          "roles": [
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h03-u05",
+          "kind": "trace",
+          "roles": [
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h03-u06",
+          "kind": "ordinary",
+          "roles": [
+            "published",
+            "held"
+          ]
+        }
+      ]
+    }
+  ]
+}

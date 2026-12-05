@@ -1,0 +1,357 @@
+{
+  "run": 47495024976,
+  "zip_sha256": "0a4099fa6e5972bc4659a098dbb206a0d748fd1e02ac57df5aba7f1141cfc947",
+  "member_sha256": {
+    "pilot-u01-s1.clock.json": "361f8eb6a0b1cddb6d5e1d212dade7743f2878ad8598b37aeea002500a2771d8",
+    "timing/pilot-u01-s1.json": "2104c49a77dc7b78fb8c323465e4f13ee499b634b950c9c403939dd904238e56",
+    "pilot-u01-s1.json": "f019d453b470407af4608575fc2c05680214a8eebffff32bd54da1c050e539ef",
+    "server-logs/server-9031.log": "ca67b00335ff7a53091345a609543779008afe0e85a6dd00981587e00da49b98",
+    "pilot-u01-s1.pending.json": "e94120f6da9708d6d02913c22d5d40c175839f4512390966bf563d6064610d56",
+    "pilot-u01-s1.record.stderr": "8ef5ec420d239422decda0e5883437c5680907e478ea6378d2f42bd4faba2976",
+    "pilot-u01-s1.netlog-refusal.json": "226223c121433d4f9b48ce6217dd32db278e75a61647f1be2b601a744230ce02"
+  },
+  "clock": {
+    "url": "http://127.0.0.1:9031/view/?measurement_run_id=623c188e0a959a40bcce4c8d60797414",
+    "loader_id": "E4D04377E837E6F1382C11836603AE12",
+    "cdp": {
+      "rows": [
+        {
+          "method": "requestWillBeSent",
+          "id": "E4D04377E837E6F1382C11836603AE12",
+          "role": "document",
+          "url_sha256": "78d9a6e0e21e6cff0fa5eb5a606dfe294041fcecfcc547b97227dbc02fd47947",
+          "host_ms": 437083.549708,
+          "timestamp": 437.082243,
+          "wallTime": 1796456478.069103,
+          "loaderId": "E4D04377E837E6F1382C11836603AE12",
+          "redirect": false
+        },
+        {
+          "method": "responseReceived",
+          "id": "E4D04377E837E6F1382C11836603AE12",
+          "role": "document",
+          "url_sha256": "78d9a6e0e21e6cff0fa5eb5a606dfe294041fcecfcc547b97227dbc02fd47947",
+          "host_ms": 437096.511335,
+          "timestamp": 437.096253,
+          "loaderId": "E4D04377E837E6F1382C11836603AE12",
+          "response_url_sha256": "78d9a6e0e21e6cff0fa5eb5a606dfe294041fcecfcc547b97227dbc02fd47947",
+          "status": 200,
+          "connectionId": 117,
+          "reused": true,
+          "cache": false,
+          "timing": {
+            "requestTime": 437.083559,
+            "proxyStart": -1,
+            "proxyEnd": -1,
+            "dnsStart": -1,
+            "dnsEnd": -1,
+            "connectStart": -1,
+            "connectEnd": -1,
+            "sendStart": 0.383,
+            "sendEnd": 0.483,
+            "receiveHeadersStart": 11.667,
+            "receiveHeadersEnd": 11.764
+          }
+        },
+        {
+          "method": "dataReceived",
+          "id": "E4D04377E837E6F1382C11836603AE12",
+          "role": "document",
+          "url_sha256": "78d9a6e0e21e6cff0fa5eb5a606dfe294041fcecfcc547b97227dbc02fd47947",
+          "host_ms": 437110.464481,
+          "timestamp": 437.100343,
+          "encodedDataLength": 0,
+          "dataLength": 72944
+        },
+        {
+          "method": "requestWillBeSent",
+          "id": "4006.3",
+          "role": "tokens-style",
+          "url_sha256": "eb53744632b40144d3f360c738b6e842a8c2f9c18c3e7d5d5b8ef6a11bd6922b",
+          "host_ms": 437111.21517,
+          "timestamp": 437.101271,
+          "wallTime": 1796456478.088135,
+          "loaderId": "E4D04377E837E6F1382C11836603AE12",
+          "redirect": false
+        },
+        {
+          "method": "requestWillBeSent",
+          "id": "4006.4",
+          "role": "shell-style",
+          "url_sha256": "a743a39c7370083477bf3388bd41c0b4794716d950bb030a6019e92ea2a95473",
+          "host_ms": 437111.474676,
+          "timestamp": 437.101331,
+          "wallTime": 1796456478.088191,
+          "loaderId": "E4D04377E837E6F1382C11836603AE12",
+          "redirect": false
+        },
+        {
+          "method": "loadingFinished",
+          "id": "E4D04377E837E6F1382C11836603AE12",
+          "role": "document",
+          "url_sha256": "78d9a6e0e21e6cff0fa5eb5a606dfe294041fcecfcc547b97227dbc02fd47947",
+          "host_ms": 437114.630871,
+          "timestamp": 437.095781,
+          "encodedDataLength": 18986
+        },
+        {
+          "method": "responseReceived",
+          "id": "4006.3",
+          "role": "tokens-style",
+          "url_sha256": "eb53744632b40144d3f360c738b6e842a8c2f9c18c3e7d5d5b8ef6a11bd6922b",
+          "host_ms": 437115.464282,
+          "timestamp": 437.113576,
+          "loaderId": "E4D04377E837E6F1382C11836603AE12",
+          "response_url_sha256": "eb53744632b40144d3f360c738b6e842a8c2f9c18c3e7d5d5b8ef6a11bd6922b",
+          "status": 200,
+          "connectionId": 126,
+          "reused": true,
+          "cache": false,
+          "timing": {
+            "requestTime": 437.104988,
+            "proxyStart": -1,
+            "proxyEnd": -1,
+            "dnsStart": -1,
+            "dnsEnd": -1,
+            "connectStart": -1,
+            "connectEnd": -1,
+            "sendStart": 2.198,
+            "sendEnd": 2.292,
+            "receiveHeadersStart": 6.084,
+            "receiveHeadersEnd": 7.99
+          }
+        },
+        {
+          "method": "dataReceived",
+          "id": "4006.3",
+          "role": "tokens-style",
+          "url_sha256": "eb53744632b40144d3f360c738b6e842a8c2f9c18c3e7d5d5b8ef6a11bd6922b",
+          "host_ms": 437115.628811,
+          "timestamp": 437.113607,
+          "encodedDataLength": 0,
+          "dataLength": 8815
+        },
+        {
+          "method": "dataReceived",
+          "id": "4006.3",
+          "role": "tokens-style",
+          "url_sha256": "eb53744632b40144d3f360c738b6e842a8c2f9c18c3e7d5d5b8ef6a11bd6922b",
+          "host_ms": 437118.231331,
+          "timestamp": 437.116877,
+          "encodedDataLength": 3757,
+          "dataLength": 31699
+        },
+        {
+          "method": "dataReceived",
+          "id": "4006.3",
+          "role": "tokens-style",
+          "url_sha256": "eb53744632b40144d3f360c738b6e842a8c2f9c18c3e7d5d5b8ef6a11bd6922b",
+          "host_ms": 437118.431563,
+          "timestamp": 437.117978,
+          "encodedDataLength": 8928,
+          "dataLength": 0
+        },
+        {
+          "method": "loadingFinished",
+          "id": "4006.3",
+          "role": "tokens-style",
+          "url_sha256": "eb53744632b40144d3f360c738b6e842a8c2f9c18c3e7d5d5b8ef6a11bd6922b",
+          "host_ms": 437118.466935,
+          "timestamp": 437.116573,
+          "encodedDataLength": 13024
+        },
+        {
+          "method": "responseReceived",
+          "id": "4006.4",
+          "role": "shell-style",
+          "url_sha256": "a743a39c7370083477bf3388bd41c0b4794716d950bb030a6019e92ea2a95473",
+          "host_ms": 437137.925611,
+          "timestamp": 437.136234,
+          "loaderId": "E4D04377E837E6F1382C11836603AE12",
+          "response_url_sha256": "a743a39c7370083477bf3388bd41c0b4794716d950bb030a6019e92ea2a95473",
+          "status": 200,
+          "connectionId": 140,
+          "reused": false,
+          "cache": false,
+          "timing": {
+            "requestTime": 437.105482,
+            "proxyStart": -1,
+            "proxyEnd": -1,
+            "dnsStart": 0.298,
+            "dnsEnd": 0.316,
+            "connectStart": 0.316,
+            "connectEnd": 4.065,
+            "sendStart": 10.748,
+            "sendEnd": 10.817,
+            "receiveHeadersStart": 30.296,
+            "receiveHeadersEnd": 30.377
+          }
+        },
+        {
+          "method": "dataReceived",
+          "id": "4006.4",
+          "role": "shell-style",
+          "url_sha256": "a743a39c7370083477bf3388bd41c0b4794716d950bb030a6019e92ea2a95473",
+          "host_ms": 437139.149881,
+          "timestamp": 437.13635,
+          "encodedDataLength": 0,
+          "dataLength": 90747
+        },
+        {
+          "method": "dataReceived",
+          "id": "4006.4",
+          "role": "shell-style",
+          "url_sha256": "a743a39c7370083477bf3388bd41c0b4794716d950bb030a6019e92ea2a95473",
+          "host_ms": 437139.243369,
+          "timestamp": 437.136731,
+          "encodedDataLength": 65536,
+          "dataLength": 65536
+        },
+        {
+          "method": "dataReceived",
+          "id": "4006.4",
+          "role": "shell-style",
+          "url_sha256": "a743a39c7370083477bf3388bd41c0b4794716d950bb030a6019e92ea2a95473",
+          "host_ms": 437139.317386,
+          "timestamp": 437.136899,
+          "encodedDataLength": 0,
+          "dataLength": 50760
+        },
+        {
+          "method": "dataReceived",
+          "id": "4006.4",
+          "role": "shell-style",
+          "url_sha256": "a743a39c7370083477bf3388bd41c0b4794716d950bb030a6019e92ea2a95473",
+          "host_ms": 437139.38444,
+          "timestamp": 437.137246,
+          "encodedDataLength": 0,
+          "dataLength": 115482
+        },
+        {
+          "method": "dataReceived",
+          "id": "4006.4",
+          "role": "shell-style",
+          "url_sha256": "a743a39c7370083477bf3388bd41c0b4794716d950bb030a6019e92ea2a95473",
+          "host_ms": 437139.481367,
+          "timestamp": 437.137592,
+          "encodedDataLength": 49972,
+          "dataLength": 62883
+        },
+        {
+          "method": "loadingFinished",
+          "id": "4006.4",
+          "role": "shell-style",
+          "url_sha256": "a743a39c7370083477bf3388bd41c0b4794716d950bb030a6019e92ea2a95473",
+          "host_ms": 437142.083656,
+          "timestamp": 437.137633,
+          "encodedDataLength": 115882
+        }
+      ],
+      "overflow": false
+    },
+    "errors": [],
+    "after": {
+      "before": {
+        "mono_ms": 437344.64921,
+        "epoch_ms": 1796456478331
+      },
+      "cdp_s": 437.345284,
+      "after": {
+        "mono_ms": 437355.518157,
+        "epoch_ms": 1796456478342
+      }
+    },
+    "before": {
+      "before": {
+        "mono_ms": 437078.966606,
+        "epoch_ms": 1796456478065
+      },
+      "cdp_s": 437.079266,
+      "after": {
+        "mono_ms": 437079.741607,
+        "epoch_ms": 1796456478066
+      }
+    },
+    "observed_row": {
+      "mono_ms": 437344.320444,
+      "epoch_ms": 1796456478331
+    }
+  },
+  "side": {
+    "browser": {
+      "navigation": [
+        {
+          "name": "http://127.0.0.1:9031/view/?measurement_run_id=623c188e0a959a40bcce4c8d60797414",
+          "fetchStart": 0.6000000000349246,
+          "requestStart": 2.300000000046566,
+          "responseStart": 13.600000000034925,
+          "responseEnd": 14.200000000011642
+        }
+      ],
+      "css": [
+        {
+          "name": "http://127.0.0.1:9031/kpress-static/@d5d8f1b526343e97/v0.3.12/css/style-tokens.css",
+          "fetchStart": 19.70000000001164,
+          "requestStart": 25.600000000034925,
+          "responseStart": 29.5,
+          "responseEnd": 35,
+          "startup_style_by_probe_rule": true
+        },
+        {
+          "name": "http://127.0.0.1:9031/static/styles.css?v=5b9ffb9d875e21755424b14c1e931668",
+          "fetchStart": 19.70000000001164,
+          "requestStart": 34.600000000034925,
+          "responseStart": 54.20000000001164,
+          "responseEnd": 56,
+          "startup_style_by_probe_rule": true
+        }
+      ]
+    }
+  },
+  "server": [
+    {
+      "role": "document",
+      "url_sha256": "78d9a6e0e21e6cff0fa5eb5a606dfe294041fcecfcc547b97227dbc02fd47947",
+      "arrived_epoch_ms": 1796456478073,
+      "returned_epoch_ms": 1796456478082,
+      "duration_int_ms": 9,
+      "status": 200,
+      "bytes": 18759,
+      "start_ms": 9,
+      "end_ms": 9.4
+    },
+    {
+      "role": "tokens-style",
+      "url_sha256": "eb53744632b40144d3f360c738b6e842a8c2f9c18c3e7d5d5b8ef6a11bd6922b",
+      "arrived_epoch_ms": 1796456478095,
+      "returned_epoch_ms": 1796456478095,
+      "duration_int_ms": 0,
+      "status": 200,
+      "bytes": 12685,
+      "start_ms": 0,
+      "end_ms": 0.5
+    },
+    {
+      "role": "shell-style",
+      "url_sha256": "a743a39c7370083477bf3388bd41c0b4794716d950bb030a6019e92ea2a95473",
+      "arrived_epoch_ms": 1796456478104,
+      "returned_epoch_ms": 1796456478124,
+      "duration_int_ms": 20,
+      "status": 200,
+      "bytes": 115508,
+      "start_ms": 18,
+      "end_ms": 19.8
+    }
+  ],
+  "input": {
+    "time_origin_epoch_ms": 1796456478068.4,
+    "first_row_ms": 172,
+    "profile_started_at_ms": 0,
+    "window_ms": 18124,
+    "interaction_inputs": 50,
+    "interaction_input_first_ms": 4928,
+    "interaction_input_last_ms": 18020,
+    "interaction_input_span_ms": 13091,
+    "interaction_input_coverage_pct": 72.2
+  }
+}
