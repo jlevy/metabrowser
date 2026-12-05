@@ -175,6 +175,13 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             unmounted="the row's own guard, which this PR did not change",
         ),
     ),
+    "builtin_plugins/agents/conversation.js": (
+        Listener(
+            "Find in Conversation uses Enter and Shift-Enter and leaves browser chords alone",
+            _GUARD,
+            checks=("tests/dom/agents-conversation-chrome.mjs",),
+        ),
+    ),
     "builtin_plugins/agents/session.js": (
         Listener(
             "the Session presentation tabs' arrows, Home, and End",

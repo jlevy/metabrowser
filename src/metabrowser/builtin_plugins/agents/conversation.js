@@ -429,7 +429,10 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       drawSearch();
     });
     query.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+      if (event.key === "Enter" && !event.isComposing) {
         event.preventDefault();
         moveMatch(event.shiftKey ? -1 : 1);
       }
