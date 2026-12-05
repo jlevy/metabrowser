@@ -3,9 +3,9 @@ type: is
 id: is-01m93pjebbdjyfg2fv2wbjgh4k
 title: Publish the Agents stack guide and pinned engineering reviews
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 6
+version: 8
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: pr
@@ -17,6 +17,27 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1063#pullrequestreview-6205181475
     at: 2026-12-05T18:34:12.783Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1071#pullrequestreview-6205288010
+    at: 2026-12-05T18:52:43.099Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1073#pullrequestreview-6205288291
+    at: 2026-12-05T18:52:43.100Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1074#pullrequestreview-6205288592
+    at: 2026-12-05T18:52:43.100Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1081#pullrequestreview-6205288887
+    at: 2026-12-05T18:52:43.100Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1085#pullrequestreview-6205289135
+    at: 2026-12-05T18:52:43.100Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1090#pullrequestreview-6205289447
+    at: 2026-12-05T18:52:43.100Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1091#pullrequestreview-6205302145
+    at: 2026-12-05T18:52:43.100Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -26,9 +47,14 @@ child_order_hints:
   - is-01m93r3mkgjp4sbmpbve152wcz
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-05T18:13:28.038Z
-updated_at: 2026-12-05T18:40:20.078Z
+updated_at: 2026-12-05T18:52:46.082Z
 started_at: 2026-12-05T18:13:28.910Z
+closed_at: 2026-12-05T18:52:46.080Z
+close_reason: Published formal senior engineering review records at all ten exact draft heads. Repinned all individual guides and verified all twelve stack-guide steps and links through Metabrowser at e69acee25. Hosted qualification remains open through mb-ea6m and mb-0vpi.
+resolution: null
+duplicate_of: null
 ---
 Publish the whole-stack guide at #1091 and durable senior review evidence for each exact layer before promotion. Verify each step and formal stack membership. Prior review notes and guided-review bodies are not formal review records.
 
