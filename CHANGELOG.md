@@ -78,7 +78,15 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - **Startup stylesheet delivery:** Prepare the installed KPress token stylesheet before
   serving, so its first request does not repeat a file read or wait for compression
   alongside the inventory.
+
 - Reduce scheduling overhead for file inventory progress and directory reads.
+
+- Size the first Treemap draw after laying out its legend.
+  Preserve the map and hover state when resize notifications leave the drawing area
+  unchanged.
+
+- Keep the current Bytes preview when a pane resize leaves its line breaks and line
+  height unchanged. Reflow loaded bytes when the available layout changes.
 
 ### Guidelines and Content
 
