@@ -789,7 +789,8 @@ def test_record_rejects_a_stale_profile_and_changed_corpus(tmp_path: Path) -> No
             )
         )
 
-    source.write_text("after!\n", encoding="utf-8")
+    # A size change is visible even when both writes share one filesystem timestamp.
+    source.write_text("changed before recording\n", encoding="utf-8")
     current = {**stale, "measurement_run_id": "current"}
     with pytest.raises(SystemExit, match="corpus changed"):
         module.cmd_record(

@@ -362,7 +362,9 @@ launch baseline, provided a root-only marker shows the root unchanged since.
 `record` refuses a run whose root marker moved between `serve` and `record`, and a run
 whose fingerprint differs from its baseline.
 The baseline check catches a change below the root, including one during a series’ first
-recorded run.
+recorded run. Keep corpus files unchanged throughout the series.
+The fingerprints use metadata for ordinary files, so a same-size rewrite within one
+filesystem timestamp tick can keep the same fingerprint.
 
 The first run of a series has no recorded predecessor, so open every series with one
 unrecorded cycle: `serve` the first condition, then run `fingerprint`, which waits for
