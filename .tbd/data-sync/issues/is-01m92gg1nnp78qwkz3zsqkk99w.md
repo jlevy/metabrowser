@@ -5,12 +5,18 @@ title: Explain the final CLI cold first-row hard-budget miss
 kind: bug
 status: in_progress
 priority: 1
-version: 4
+version: 6
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47485900963/artifacts/15920730858
     title: Authenticated host h08 archive with the exact first-row breach
     at: 2026-12-05T07:08:11.657Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47495024976
+    at: 2026-12-05T07:45:27.861Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47495024976/artifacts/15922720707
+    at: 2026-12-05T07:45:27.862Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -18,7 +24,7 @@ parent_id: is-01m92d6aqrfjc6gqzqc9kqq0vb
 hold: null
 hold_until: null
 created_at: 2026-12-05T07:08:03.627Z
-updated_at: 2026-12-05T07:32:19.751Z
+updated_at: 2026-12-05T07:45:28.535Z
 started_at: 2026-12-05T07:08:04.651Z
 ---
 Study 47485900963 supports practical equivalence on the prespecified first-byte and interaction endpoints but retains one exact candidate first-row miss (598 ms versus 350 ms). Preserve all 448 scheduled slots and the hard gate. Follow authenticated browser and server timing to distinguish the admitted pre-request and resource delivery delays from application work before proposing any corrective candidate and prospective validation.
@@ -26,3 +32,5 @@ Study 47485900963 supports practical equivalence on the prespecified first-byte 
 ## Notes
 
 All 442 retained native capture receipts (Chrome on Linux) reproduce the joined h08 result: browser request start 270.4 ms, document response end 289.3 ms, application reported server work 15.1 ms, first row 598 ms, CSS bodies completed 156–168 ms after headers. One published reference on the host had 121.8 ms prior to sending; the other 440 captures sent by 5.3 ms. No evidence establishes a product-side cause. Separate 36-capture prospective diagnostic (not a strict-gate retry) is staged; independent review identified request identity, clock bounds and slot-completeness gaps plus a raw NetLog parse error privacy issue. Correcting those and adding a traced feasibility pilot before launch. No captured arm or budget changed.
+
+First pilot run 47495024976 was independently cleared and authenticated, 139 archive members. A real 172 ms first row is retained along with 18 CDP events and seven host samples. This single diagnostic pilot was refused by the unchanged stock recorder for 72.2% trusted-input span versus 80% required, and the private NetLog projection could not emit the needed redacted receipt. A follow-up is isolating the receipt and input issues without modifying the original or running the separate 36 slots. Current release qualification remains the original 598 ms observation.
