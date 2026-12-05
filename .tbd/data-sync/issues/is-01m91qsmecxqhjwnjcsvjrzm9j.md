@@ -5,7 +5,7 @@ title: Keep large agent homes usable while indexing
 kind: bug
 status: in_progress
 priority: 2
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-11-19-agent-operations-views.md
 refs:
   - kind: pr
@@ -18,11 +18,11 @@ parent_id: is-01m8yr5x0x42rba6z349yhjg4n
 hold: null
 hold_until: null
 created_at: 2026-12-04T23:56:23.372Z
-updated_at: 2026-12-05T00:20:34.616Z
+updated_at: 2026-12-05T00:38:03.622Z
 started_at: 2026-12-04T23:56:37.519Z
 ---
 Profile cold Codex home and deep session startup on a 500k-plus file tree. Separate shell and useful paint from background file inventory and agent catalog completion, retain progress and normal Files behavior, and provide a reusable performance measurement path and regression coverage.
 
 ## Notes
 
-Real Codex home: 536,642 indexed files on the prior preview. Baseline selected transcript: first conversation rows 36.8 s after navigation on one cold trace, and a catalog-related 409 retry. The updated direct-session and conversation routes returned in 48 and 49 ms with the catalog still scanning and the file index at 122,622 entries. Verified the new dashboard and selected conversation in the browser while both scans were in progress. A large JSONL envelope remains on the selected-file loading path; track deferring it with mb-df5u.
+Final preview at commit 514f1d83 served the real Codex dashboard, live meter, and selected conversation while the file index was still scanning. First baseline selected transcript showed rows at 36.8 s with catalog retries. A corrected direct conversation data read returned 40 rows in 49 ms with both indexes active. Measured file walk: 536,665 files in 373.579 s. The agent catalog eventually summarized 26,236 sessions. A fresh Chrome profile with indexes already built showed FCP at 652 ms, Files rows at 700 ms, dashboard frame at 945 ms, preview settled at 1014 ms, and live roster at 1139 ms. Controlled startup and nested conversation Chrome tests passed. Indexed-only rollouts retain catalog lineage. Defer the separate 3.5 MB JSONL projection via mb-df5u.
