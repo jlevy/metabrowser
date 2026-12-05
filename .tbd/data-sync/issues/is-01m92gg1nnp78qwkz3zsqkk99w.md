@@ -5,7 +5,7 @@ title: Explain the final CLI cold first-row hard-budget miss
 kind: bug
 status: in_progress
 priority: 1
-version: 23
+version: 24
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47485900963/artifacts/15920730858
@@ -63,7 +63,7 @@ parent_id: is-01m92d6aqrfjc6gqzqc9kqq0vb
 hold: null
 hold_until: null
 created_at: 2026-12-05T07:08:03.627Z
-updated_at: 2026-12-05T18:01:07.640Z
+updated_at: 2026-12-05T18:12:47.533Z
 started_at: 2026-12-05T07:08:04.651Z
 ---
 Study 47485900963 supports practical equivalence on the prespecified first-byte and interaction endpoints but retains one exact candidate first-row miss (598 ms versus 350 ms). Preserve all 448 scheduled slots and the hard gate. Follow authenticated browser and server timing to distinguish the admitted pre-request and resource delivery delays from application work before proposing any corrective candidate and prospective validation.
@@ -89,3 +89,7 @@ Independently reviewed 36-capture mechanism-only workflow 47501378123 launched f
 Three-host mechanism run 47501378123 completed with 36/36 admitted, 24/24 complete trace joins and 1518 members authenticated. Aggregate replays byte-for-byte SHA256 c5f22a3d5c9d1555e1932652288a150acbee02dd0fa5ee1620f66179ad9aa899. The original 270ms pre-request wait did not recur. New h01-u01-s1 stock failure admitted 503ms first row and 250ms long task. Document request started at 2.3ms, response ended 22ms, and two CSS response bodies took 6.1/9.7ms. Profiler associates 249ms elapsed with startup formatters.js (byte-identical in both builds) and first row rendered in 4ms. Host CPU/runqueue samples do not account for full elapsed time as active app code; no exact call attribution or validated product fix. h03-u01-s2 published independent stock stylesheet read miss 80.3ms vs75ms; first row284ms. Original 598/350 still a release failure. No production modification or replacement samples.
 
 Private controlled formatter follow-up registered as proposal freeze e02672a8b2fe445a912cf48baf0b2fd852c956417ff94e5d51235459e83c47f7. Eight fixed navigations, ABBA/BAAB on two fresh hosts, eager existing semantics versus memoized first use, exact warm/no-warm guard and same observation. Independent verification confirmed byte-identical wheel reproduction and identical formatter results for 15 inputs across en-US/de-DE/hi-IN/ar-EG. Study deliberately not dispatchable: distinct installed wheel attestation and actual served asset proof plus sampling through folder-panel readiness are genuine prerequisites. No lazy formatter product change or release approval inferred.
+
+Exact formatter mechanism run 47551021856 attempt 1, head b684aec609d4263f9af0ba96e6fe1b8ef29551d3 and tree ae7aedc52d8b734efbd4111048530b89c80d68f9. Original h01 archive 15945144304 SHA256 c3e257dc4e1f56c2fc1afc0c0b5b1b1ded241fa6c05a64d189fc5a3b08c070a0 and h02 archive 15945713769 SHA256 034673db4e6ec381229f483d55c048d2623be42f42a89701895eeef6da2ac13f matched the first-attempt upload logs and GitHub metadata. Verified 389 hashed members and 78 frozen source blobs per archive. Both slot inventories replayed byte-for-byte. Frozen offline audit replay SHA256 3f66d1357e87dbfd141e9931ce9d84d74ca09547b7f51cf555a09b9ec878e946; retained recovery manifest SHA256 036cfb65b4ffafef9d1af57b786d8960c13d31ecf5d10252e880ff755ce49491.
+
+Eight admitted stock profiles recorded first row at 148–244 ms on two Linux hosts. Both diagnostic variants recorded the same 221 KB script transfer budget miss against 220 KB. All eight diagnostics were partial (MILESTONES_UNAVAILABLE): first populated folder count was absent, and the path-bearing raw select-to-ready span was absent from the 500 retained raw entries, although each lifetime summary reported one occurrence. The original audit admits no complete formatter pair out of four. The earlier exact release qualification and original 598 ms observation remain open. https://github.com/jlevy/metabrowser/actions/runs/47551021856/attempts/1
