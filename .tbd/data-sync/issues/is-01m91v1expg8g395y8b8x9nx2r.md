@@ -3,9 +3,9 @@ type: is
 id: is-01m91v1expg8g395y8b8x9nx2r
 title: Preserve browser benchmark captures when profile cleanup races Chrome
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 9
+version: 11
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47455875992/artifacts/15903934401
@@ -25,6 +25,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47479602882
     at: 2026-12-05T05:13:58.841Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47484951351
+    at: 2026-12-05T05:41:28.147Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -33,9 +36,14 @@ child_order_hints:
   - is-01m928h9qf9fheqnv23rvgy328
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-05T00:53:05.588Z
-updated_at: 2026-12-05T05:13:58.842Z
+updated_at: 2026-12-05T05:41:28.910Z
 started_at: 2026-12-05T04:15:22.492Z
+closed_at: 2026-12-05T05:41:28.909Z
+close_reason: "Merged #1101 at 64f7afb8. The capture window is byte-identical, the bounded Chrome cleanup and error preservation are tested, and the exact revision passed both authenticated live Chrome shards. CLI qualification still uses a fresh separate campaign."
+resolution: null
+duplicate_of: null
 ---
 Hosted cadence run 47455875992 wrote the browser profile, trace, and server response for arm 5 before temporary Chrome profile removal failed with ENOTEMPTY. The measurement launcher aborted and did not produce the ordinary receipt for that arm. Preserve already-written measurement evidence and report cleanup separately, with bounded teardown, without accepting a capture that failed measurement validation. Keep the frozen cadence run and release qualification unchanged.
 
