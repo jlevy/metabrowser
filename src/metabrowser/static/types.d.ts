@@ -2214,6 +2214,8 @@ type MetabrowserSdk = {
     state: { printable: boolean; profile?: string; runtime?: string },
   ): void;
   renderTextTruncationWarning(data: Record<string, unknown>): string;
+  /** Create a delayed shape with an accessible name and no visible prose. */
+  createLoadingProgress(kind: "missing" | "updating", label: string): HTMLElement;
   /** Paint the shared Files-scan progress row. The caller controls visibility and live status. */
   renderIndexProgress(container: HTMLElement, message: string): void;
   renderTextLoadMoreFooter(data: Record<string, unknown>): string;
@@ -4636,6 +4638,7 @@ declare global {
     filterLabel: string | null;
     /** What the listing says of its pull requests; null with none. */
     pullRequests: MetabrowserSourceRefPullRequests | null;
+    progress: "missing" | "updating" | null;
     loading: boolean;
     switching: boolean;
     /** A checkout's working tree, the one entry of its tab: whether it is what the server
@@ -4734,6 +4737,8 @@ declare global {
     origin: HTMLElement;
     originAge: HTMLElement;
     originStatus: ReturnType<MetabrowserPublicSdk["mountOperationalStatus"]>;
+    missing: HTMLElement;
+    updating: HTMLElement;
     error: HTMLElement;
     /** The rows the list shows now and which of them are drawn; see `drawWindow`. */
     rows: MetabrowserSourceRefSelectorRows;

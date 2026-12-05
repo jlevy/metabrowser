@@ -21,6 +21,11 @@ class FakeElement {
     this.parentElement = null;
     this.tagName = tagName.toUpperCase();
     this.textContent = textContent;
+    this.classList = { add: (...names) => this.setAttribute("class", names.join(" ")) };
+  }
+
+  append(...children) {
+    this.children = children;
   }
 
   getAttribute(name) {
@@ -360,6 +365,7 @@ and second line ^block-id
   let tocTarget = null;
   let tocConfig = null;
   const mb = {
+    ...require("./sdk-ref-fixture.js").refHelpers(FAKE_DOCUMENT),
     fetchKpressRender: async (_ctx, _view, options) => {
       check(
         "selected source sent through KPress",

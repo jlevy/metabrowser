@@ -356,7 +356,7 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "rows": [
           "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design"
         ],
-        "note": "Some pull requests are still loading, so more branches may match.",
+        "note": "Some pull requests are unavailable to this search.",
         "origin": {
           "fetchedAt": "2026-09-17T12:00:05Z",
           "operation": null
@@ -381,7 +381,7 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "loading": false,
         "switching": false,
         "rows": [],
-        "note": "No branches match. Some pull requests are still loading, so more branches may match.",
+        "note": "No branches match. Some pull requests are unavailable to this search.",
         "origin": {
           "fetchedAt": "2026-09-17T12:00:05Z",
           "operation": null

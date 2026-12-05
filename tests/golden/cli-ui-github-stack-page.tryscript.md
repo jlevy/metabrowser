@@ -185,7 +185,7 @@ $ node tests/dom/github-stack-page-session.js
       "step": "before any answer",
       "guide": null,
       "tab": "",
-      "do": "wait",
+      "do": "notice",
       "drawn": null,
       "column": "reading"
     },
@@ -369,9 +369,7 @@ $ node tests/dom/github-stack-page-session.js
       "step": "looks different while 10 is fetched: held",
       "do": "keep",
       "drawn": "70",
-      "notices": [
-        "Waiting for #10 before its new comparison can be shown…"
-      ],
+      "notices": [],
       "since": "70"
     },
     {
@@ -431,80 +429,42 @@ $ node tests/dom/github-stack-page-session.js
     }
   ],
   "activity": {
-    "waiting": {
+    "missing": {
+      "do": "notice",
+      "notices": [],
+      "pending": true
+    },
+    "all_failed": {
       "do": "notice",
       "notices": [
         {
-          "kind": "waiting",
-          "text": "Waiting for #8 and #10 before the stack can be shown…",
-          "severity": null,
-          "action": null,
-          "delayed": true
+          "kind": "failed",
+          "text": "Could not fetch #8 and #10 from GitHub.",
+          "severity": "warning",
+          "action": "retry"
         }
-      ]
+      ],
+      "pending": false
     },
-    "fetching_and_waiting": {
-      "do": "notice",
+    "active_with_failure": {
+      "updating": true,
       "notices": [
         {
-          "kind": "fetching",
-          "text": "Fetching #8 before the stack can be shown…",
-          "severity": null,
-          "action": null,
-          "loading": true
-        },
-        {
-          "kind": "waiting",
-          "text": "Waiting for #10 before the stack can be shown…",
-          "severity": null,
-          "action": null,
-          "delayed": true
+          "kind": "failed",
+          "text": "Could not fetch #10 from GitHub.",
+          "severity": "warning",
+          "action": "retry"
         }
       ]
     },
-    "fetching_and_failed": [
-      {
-        "kind": "fetching",
-        "text": "Fetching #8 before its new comparison can be shown…",
-        "severity": null,
-        "action": null,
-        "loading": true
-      },
-      {
-        "kind": "failed",
-        "text": "Could not fetch #10 from GitHub.",
-        "severity": "warning",
-        "action": "retry"
-      }
-    ],
-    "offline": [
-      {
-        "kind": "waiting",
-        "text": "Waiting for #8 before its new comparison can be shown…",
-        "severity": null,
-        "action": null,
-        "delayed": true
-      },
-      {
-        "kind": "failed",
-        "text": "Could not fetch #10 from GitHub.",
-        "severity": "warning",
-        "action": "retry"
-      }
-    ],
+    "queued": false,
+    "offline": false,
     "unreadable": [
       {
         "kind": "read",
         "text": "Could not read this stack.",
         "severity": "warning",
         "action": null
-      },
-      {
-        "kind": "waiting",
-        "text": "Waiting for #8 before its new comparison can be shown…",
-        "severity": null,
-        "action": null,
-        "delayed": true
       },
       {
         "kind": "failed",
@@ -541,13 +501,6 @@ $ node tests/dom/github-stack-page-session.js
             "pulls": [
               7
             ]
-          },
-          {
-            "kind": "waiting",
-            "text": "Waiting for #8 and #10 before its new comparison can be shown…",
-            "severity": null,
-            "action": null,
-            "delayed": true
           }
         ]
       },
@@ -562,13 +515,6 @@ $ node tests/dom/github-stack-page-session.js
             "pulls": [
               7
             ]
-          },
-          {
-            "kind": "waiting",
-            "text": "Waiting for #10 before its new comparison can be shown…",
-            "severity": null,
-            "action": null,
-            "delayed": true
           }
         ]
       },
@@ -1370,7 +1316,8 @@ $ node tests/dom/github-stack-page-session.js
   "body": [
     {
       "step": "opened a file, nothing read",
-      "do": "wait",
+      "do": "notice",
+      "messages": [],
       "drawn": null,
       "column": "reading",
       "notices": []
@@ -1378,15 +1325,7 @@ $ node tests/dom/github-stack-page-session.js
     {
       "step": "pending",
       "do": "notice",
-      "messages": [
-        {
-          "kind": "waiting",
-          "text": "Waiting for #8 and #10 before the stack can be shown…",
-          "severity": null,
-          "action": null,
-          "delayed": true
-        }
-      ],
+      "messages": [],
       "drawn": null,
       "column": "reading",
       "notices": []
@@ -1426,9 +1365,7 @@ $ node tests/dom/github-stack-page-session.js
       "do": "keep",
       "drawn": "current",
       "column": "full pane",
-      "notices": [
-        "Waiting for #11 before its new comparison can be shown…"
-      ]
+      "notices": []
     },
     {
       "step": "its fetch failed",
@@ -1477,13 +1414,6 @@ $ node tests/dom/github-stack-page-session.js
       "step": "nothing drawn, a member's fetch failed",
       "do": "notice",
       "messages": [
-        {
-          "kind": "waiting",
-          "text": "Waiting for #8 before the stack can be shown…",
-          "severity": null,
-          "action": null,
-          "delayed": true
-        },
         {
           "kind": "failed",
           "text": "Could not fetch #10 from GitHub.",

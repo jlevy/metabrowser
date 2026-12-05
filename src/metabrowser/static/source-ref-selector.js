@@ -119,7 +119,7 @@
   const PULL_MORE_LIMIT = 5;
   // What the list says beside a filter's finds while the server has cached only some of the
   // repository's pull requests: a number or a title may match more branches than it lists.
-  const PULLS_INCOMPLETE = "Some pull requests are still loading, so more branches may match.";
+  const PULLS_INCOMPLETE = "Some pull requests are unavailable to this search.";
   // Rows drawn beyond the list's view on either side, so a scroll or a key finds the next
   // rows drawn already. The list draws the rows in its view and these, whatever the
   // listing holds, and places each by its index over a box as tall as all of them
@@ -341,14 +341,9 @@
             // How many the branch heads, of which the row lists the first few.
             pullsTotal: row.pulls_total ?? row.pulls?.length ?? 0,
           }));
-    // The working tree's entry is drawn from what the page knows, so its tab says nothing
-    // while its listing loads, and has no list to find empty.
+    // The working tree's entry is drawn from what the page knows and has no list to find empty.
     let note = "";
-    if (ofTree) {
-      note = "";
-    } else if (state.loading && listing === null) {
-      note = `Loading ${plural}…`;
-    } else if (listing !== null && listing.refs.length === 0) {
+    if (!ofTree && listing !== null && listing.refs.length === 0) {
       note =
         listing.query === ""
           ? `The ${checkout ? "checkout" : "mirror"} has no ${plural}.`
@@ -399,6 +394,18 @@
         ),
       };
     }
+    /** @type {MetabrowserSourceRefSelectorModel["progress"]} */
+    let progress = null;
+    if (!ofTree && state.open) {
+      if (state.loading && listing === null) {
+        progress = "missing";
+      } else if (
+        origin?.operation?.state !== "working" &&
+        (state.loading || (state.query !== "" && listing?.pull_requests?.refreshing === true))
+      ) {
+        progress = "updating";
+      }
+    }
     return {
       button:
         viewLabel === null ? refText : refText === "" ? viewLabel : `${viewLabel} · ${refText}`,
@@ -438,6 +445,7 @@
           ? `Filter ${plural} or pull requests`
           : `Filter ${plural}`,
       pullRequests: listing?.pull_requests ?? null,
+      progress,
       loading: state.loading,
       switching: state.switching,
       workingTree,
@@ -1724,6 +1732,8 @@
     }
     parts.list.setAttribute("aria-busy", String(model.loading || model.switching));
     paintRows(parts, model);
+    parts.missing.hidden = model.progress !== "missing";
+    parts.updating.hidden = model.progress !== "updating";
     parts.note.textContent = model.note;
     parts.note.hidden = model.note === "";
     const origin = model.origin;
@@ -1742,8 +1752,12 @@
           }),
         );
       }
-      parts.originStatus.update(origin.operation);
-      parts.origin.hidden = !Number.isFinite(at) && origin.operation === null;
+      const operation =
+        model.progress === "missing" && origin.operation?.state === "working"
+          ? null
+          : origin.operation;
+      parts.originStatus.update(operation);
+      parts.origin.hidden = !Number.isFinite(at) && operation === null;
     }
     parts.error.textContent = model.error ?? "";
     parts.error.hidden = model.error === null;
@@ -2370,6 +2384,10 @@
     sizer.setAttribute("role", "none");
     sizer.setAttribute("aria-hidden", "true");
     list.append(sizer);
+    const missing = window.metabrowser.createLoadingProgress("missing", "Loading revisions");
+    const updating = window.metabrowser.createLoadingProgress("updating", "Updating revisions");
+    missing.hidden = true;
+    updating.hidden = true;
     const note = document.createElement("p");
     note.className = "source-ref-selector-note";
     note.setAttribute("role", "status");
@@ -2414,7 +2432,18 @@
         delete workingTree.dataset.tipText;
       }
     });
-    panel.append(currentSource, kinds, workingTree, filter, list, note, origin, error);
+    panel.append(
+      currentSource,
+      kinds,
+      workingTree,
+      filter,
+      list,
+      missing,
+      updating,
+      note,
+      origin,
+      error,
+    );
     if (drawn === null) {
       element.replaceChildren(toggle);
     }
@@ -2444,6 +2473,8 @@
       list,
       sizer,
       note,
+      missing,
+      updating,
       origin,
       originAge,
       originStatus,

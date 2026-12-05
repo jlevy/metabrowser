@@ -1034,10 +1034,14 @@ async function main() {
   const drawnBody = page.bodyAnswered(page.NO_BODY, current, true, []);
   const sixMissing = { ...current, lacking: [218, 222, 224, 225, 226, 227] };
   const activity = {
-    waiting: page.bodyPlan(page.NO_BODY, pending, "changes", []).action,
-    fetching_and_waiting: page.bodyPlan(page.NO_BODY, activePending, "changes", []).action,
-    fetching_and_failed: page.statusNotices(activePending, drawnBody, null, [10], true),
-    offline: page.statusNotices(activePending, drawnBody, null, [10], true, false),
+    missing: page.bodyPlan(page.NO_BODY, pending, "changes", []).action,
+    all_failed: page.bodyPlan(page.NO_BODY, pending, "changes", [8, 10]).action,
+    active_with_failure: {
+      updating: page.stackUpdating(activePending, drawnBody, [10], true, true),
+      notices: page.statusNotices(activePending, drawnBody, null, [10], true),
+    },
+    queued: page.stackUpdating(pending, drawnBody, [], true, true),
+    offline: page.stackUpdating(activePending, drawnBody, [10], true, false),
     unreadable: page.statusNotices(activePending, drawnBody, page.UNREADABLE, [10], true),
     six_omissions: page.statusNotices(
       sixMissing,
@@ -1080,14 +1084,8 @@ async function main() {
   );
   assert.ok(activity.expired_with_failure.some((notice) => notice.action === "take"));
   assert.ok(activity.expired_with_failure.some((notice) => notice.action === "retry"));
-  assert.ok(activity.expired_with_failure.every((notice) => !notice.loading && !notice.delayed));
-
-  for (const notices of [activity.offline, activity.unreadable]) {
-    assert.ok(
-      notices.every((notice) => !notice.loading),
-      "unconfirmed activity has no progress",
-    );
-  }
+  assert.ok(activity.active_with_failure.updating);
+  assert.ok(!activity.queued && !activity.offline, "unconfirmed activity has no progress");
 
   const delays = {
     pending_visible: page.pollDelay(pending, true, true),

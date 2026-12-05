@@ -1,4 +1,4 @@
-// Stack status boxes and indeterminate progress in the production page. The stack route
+// Stack status boxes and shared loading states in the production page. The stack route
 // alone is scripted through CDP; the server, shell, styles, polling and navigation are real.
 import fs from "node:fs";
 import path from "node:path";
@@ -103,7 +103,7 @@ try {
   await send("Page.addScriptToEvaluateOnNewDocument", {
     source: `window.stackLoadingFirstPaint = null;
       new MutationObserver(() => {
-        const row = document.querySelector('.github-pull-stack-notice-row.mb-delayed-loading');
+        const row = document.querySelector('.github-pull-body > .mb-loading-block');
         if (row && window.stackLoadingFirstPaint === null) {
           window.stackLoadingFirstPaint = getComputedStyle(row).visibility;
         }
@@ -112,9 +112,8 @@ try {
   const inspect = () =>
     evaluate(`(() => {
     const page = document.querySelector('.github-pull-stack-page');
-    const progress = page?.querySelector('.notice-progress');
-    const notice = progress?.closest('.notice');
-    const row = progress?.closest('.notice-row');
+    const progress = page?.querySelector(':is(.mb-loading-block, .mb-loading-mark)');
+    const glyph = progress?.firstElementChild;
     return {
       boxes: [...(page?.querySelectorAll('.github-pull-stack-notice-row > .notice') ?? [])].map(n => ({
         text: n.textContent, severity: n.dataset.severity ?? null,
@@ -124,10 +123,11 @@ try {
         links: [...n.querySelectorAll('a')].map(a => a.getAttribute('href')),
       })),
       progress: progress ? {
-        tag: progress.tagName, value: progress.getAttribute('value'),
+        role: progress.getAttribute('role'), text: progress.innerText,
         name: progress.getAttribute('aria-label'),
-        animation: getComputedStyle(progress).animationName,
-        visibility: getComputedStyle(row).visibility,
+        animation: getComputedStyle(glyph).animationName,
+        visibility: getComputedStyle(progress).visibility,
+        inBody: progress.parentElement.classList.contains('github-pull-body'),
         width: progress.getBoundingClientRect().width,
         height: progress.getBoundingClientRect().height,
         same: progress === window.stackProgressBeforePoll,
@@ -151,9 +151,16 @@ try {
     fs.writeFileSync(path.join(process.env.SHOTS_DIR, `${name}.png`), Buffer.from(data, "base64"));
   };
   await send("Page.reload", { ignoreCache: true });
-  await waitFor("document.querySelector('.github-pull-stack-page .notice-progress') !== null");
-  await evaluate("window.stackProgressBeforePoll = document.querySelector('.notice-progress')");
+  await waitFor(
+    "document.querySelector('.github-pull-stack-page :is(.mb-loading-block, .mb-loading-mark)') !== null",
+  );
+  await evaluate(
+    "window.stackProgressBeforePoll = document.querySelector(':is(.mb-loading-block, .mb-loading-mark)')",
+  );
   await waitFor("document.querySelector('.notice-row > .github-pull-remedy') !== null");
+  await waitFor(
+    "getComputedStyle(document.querySelector('.github-pull-body > .mb-loading-block')).visibility === 'visible'",
+  );
   measured.initial = await inspect();
   check(
     "loading waits through the quiet period",
@@ -166,15 +173,16 @@ try {
     JSON.stringify(measured.initial),
   );
   check(
-    "native progress is named and indeterminate",
-    measured.initial.progress?.tag === "PROGRESS" &&
-      measured.initial.progress.value === null &&
+    "missing content has one accessible shape without loading prose",
+    measured.initial.progress?.role === "status" &&
+      measured.initial.progress.inBody &&
+      measured.initial.progress.text === "" &&
       !!measured.initial.progress.name,
     JSON.stringify(measured.initial),
   );
   check(
-    "loading and failure are separate boxes",
-    measured.initial.boxes.length === 2 &&
+    "the failure is a notice next to the loading shape",
+    measured.initial.boxes.length === 1 &&
       measured.initial.boxes.some((n) => n.severity === "warning"),
     JSON.stringify(measured.initial),
   );
@@ -189,7 +197,7 @@ try {
     JSON.stringify(measured.initial),
   );
   check(
-    "the bar has visible horizontal dimensions",
+    "the replacement shape reserves space in the body",
     measured.initial.progress?.width > measured.initial.progress?.height &&
       measured.initial.progress?.height > 0,
     JSON.stringify(measured.initial),
@@ -235,12 +243,14 @@ try {
   const drawnMissing = { ...current, members, states, lacking: omissions };
   answer = drawnMissing;
   await waitFor("document.querySelector('.github-pull-body > .github-pull-diff') !== null");
-  await waitFor("document.querySelector('.notice-progress') === null");
+  await waitFor("document.querySelector(':is(.mb-loading-block, .mb-loading-mark)') === null");
   await evaluate("document.querySelector('.github-pull-body').dataset.statusKept = 'yes'");
   answer = pending;
-  await waitFor("document.querySelector('.github-pull-status .notice-progress') !== null");
+  await waitFor(
+    "document.querySelector('.github-pull-status :is(.mb-loading-block, .mb-loading-mark)') !== null",
+  );
   await evaluate(
-    "window.stackProgressBeforePoll = document.querySelector('.notice-progress'); window.omissionLinkBeforePoll = document.querySelector('.github-pull-status .notice a'); window.omissionLinkBeforePoll.focus()",
+    "window.stackProgressBeforePoll = document.querySelector(':is(.mb-loading-block, .mb-loading-mark)'); window.omissionLinkBeforePoll = document.querySelector('.github-pull-status .notice a'); window.omissionLinkBeforePoll.focus()",
   );
   await waitFor("document.querySelector('.github-pull-status .github-pull-remedy') !== null");
   check(
@@ -322,25 +332,26 @@ try {
   await frames();
   measured.reduced = await inspect();
   check(
-    "reduced motion leaves a static activity bar",
+    "reduced motion leaves a static activity mark",
     measured.reduced.progress?.animation === "none" && measured.reduced.progress.width > 0,
     JSON.stringify(measured.reduced),
   );
   await evaluate(
     "Object.defineProperty(navigator, 'onLine', {configurable: true, value: false}); window.dispatchEvent(new Event('offline'))",
   );
-  await waitFor("document.querySelector('.notice-progress') === null");
+  await waitFor("document.querySelector(':is(.mb-loading-block, .mb-loading-mark)') === null");
   measured.offline = await inspect();
   check(
     "offline pending work has no animated progress",
-    measured.offline.progress === null &&
-      measured.offline.boxes.some((n) => n.text.startsWith("Waiting for")),
+    measured.offline.drawn && measured.offline.progress === null,
     JSON.stringify(measured.offline),
   );
-  const whileOffline = await evaluate("document.querySelector('.notice-progress') === null");
+  const whileOffline = await evaluate(
+    "document.querySelector(':is(.mb-loading-block, .mb-loading-mark)') === null",
+  );
   readFailure = true;
   await evaluate(
-    "delete navigator.onLine; window.dispatchEvent(new Event('online')); window.stackProgressImmediatelyOnline = !!document.querySelector('.notice-progress')",
+    "delete navigator.onLine; window.dispatchEvent(new Event('online')); window.stackProgressImmediatelyOnline = !!document.querySelector(':is(.mb-loading-block, .mb-loading-mark)')",
   );
   check(
     "reconnecting waits for a fresh confirmation",
@@ -351,10 +362,10 @@ try {
   );
   check("a failed reconnect keeps activity unconfirmed", (await inspect()).progress === null);
   readFailure = false;
-  await waitFor("document.querySelector('.notice-progress') !== null");
+  await waitFor("document.querySelector(':is(.mb-loading-block, .mb-loading-mark)') !== null");
   check("a later successful read reconfirms activity", (await inspect()).progress !== null);
   answer = { ...answer, members: answer.members.map((member) => ({ ...member, fetching: false })) };
-  await waitFor("document.querySelector('.notice-progress') === null");
+  await waitFor("document.querySelector(':is(.mb-loading-block, .mb-loading-mark)') === null");
   measured.idle = await inspect();
   check(
     "pending idle work has no animated progress",
@@ -363,7 +374,7 @@ try {
   );
   answer = pending;
   await evaluate("document.querySelector('.notice-row > .github-pull-remedy')?.click()");
-  await waitFor("document.querySelector('.notice-progress') !== null");
+  await waitFor("document.querySelector(':is(.mb-loading-block, .mb-loading-mark)') !== null");
   readFailure = true;
   await waitFor(
     "document.querySelector('.github-pull-status').textContent.includes('Could not read this stack.')",
@@ -385,7 +396,7 @@ try {
   readFailure = false;
   answer = drawnMissing;
   await waitFor(
-    "document.querySelector('.notice-progress') === null && document.querySelectorAll('.github-pull-stack-notice-row > .notice').length === 1",
+    "document.querySelector(':is(.mb-loading-block, .mb-loading-mark)') === null && document.querySelectorAll('.github-pull-stack-notice-row > .notice').length === 1",
   );
   const liveAfterFetch = await evaluate(
     "document.querySelector('.github-pull-stack-page > [aria-live]').textContent",

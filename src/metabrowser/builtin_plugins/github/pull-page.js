@@ -2087,7 +2087,7 @@ export function describePull(envelope, page) {
       model.status = "pending";
     }
     model.message = fetching
-      ? "Fetching the pull request…"
+      ? null
       : (page.error ?? ABSENCE[envelope.reason ?? ""] ?? ABSENCE.not_cached);
     // Nothing is shown to refresh: the skeleton or the message is all there is.
     model.revalidating = false;
@@ -5902,10 +5902,10 @@ export function mountPullPage(container, ctx, mb) {
   // has no slot.
   const readinessSlot = h("span", { class: "github-pull-readiness-slot" });
   const readinessSlotSizers = readinessSizers();
-  // The author's row can show a muted progress or connectivity notice. Before any record,
-  // "Fetching the pull request…" shares the row the author's sentence will occupy. The
-  // notice's DOM persists across paints, so refresh progress breathes continuously.
-  // Offline ages hold their width using `meta.sizer`; `pageHeaderParts` lays out the row.
+  // Keep the author's line in place while the first record is coming. The existing
+  // freshness line remains available for the age and connectivity notices.
+  const authorPending = mb.createLoadingProgress("missing", "Loading the pull request");
+  authorPending.classList.add("github-pull-author-pending");
   // The navigation's Refresh button reports the completed fetch.
   // The head and base branches (`branchesRow`) are on a line of their own under the author's
   // sentence: a line tall, the merge's arrow's, while no record is shown too.
@@ -7625,6 +7625,15 @@ export function mountPullPage(container, ctx, mb) {
     // The dot joins the note to the author's sentence, so it is there only after one; the
     // note's slot is as wide as its widest age only while it says the age.
     showNote(meta, noteText, { sized: noteText === model.freshness, after: pull !== null });
+    const authorMissing = noteRow && pull === null && model.status === "pending";
+    if (authorMissing) {
+      meta.note.hidden = false;
+      if (authorPending.parentNode !== meta.note) {
+        meta.note.append(authorPending);
+      }
+    } else {
+      authorPending.remove();
+    }
     paintRefreshing(model);
     const failureHelp = model.failureHelp;
     // Offers end the status line, so a message or failure changing its width moves nothing

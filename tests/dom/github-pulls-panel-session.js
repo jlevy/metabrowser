@@ -427,7 +427,7 @@ async function run() {
     if (index === 5) {
       const reading = page.observe("nearing the tail reads the next cached page", controller);
       assert(
-        reading.paint.progress === "Fetching pull requests…",
+        reading.paint.progress?.count === null,
         "a page on its way shows the crawl's indicator below the rows",
       );
       steps.push(reading);
@@ -1096,7 +1096,15 @@ function operationalStory() {
   const document = { activeElement: null, createElement: (tag) => new FakeElement(tag) };
   globalThis.document = document;
   try {
-    const { mountOperationalStatus } = require("./sdk-ref-fixture.js").refHelpers(document);
+    const { createLoadingProgress, mountOperationalStatus } =
+      require("./sdk-ref-fixture.js").refHelpers(document);
+    const missing = createLoadingProgress("missing", "Loading a list");
+    assert(
+      missing.childNodes.length === 1 &&
+        missing.textContent === "" &&
+        missing.getAttribute("aria-label") === "Loading a list",
+      "a missing-content shape reserves space and carries only an accessible label",
+    );
     const host = new FakeElement("div");
     const fallback = new FakeElement("button");
     let presses = 0;
@@ -1145,13 +1153,24 @@ function operationalStory() {
       "a hidden lazy scope cannot erase the active operational status",
     );
     replacement.update({ state: "working", text: "Loading files…", busy: true, action: null });
+    const pending = replacement.element.childNodes.at(-1);
+    replacement.update({ state: "working", text: "Loading files…", busy: true, action: null });
+    assert(
+      pending === replacement.element.childNodes.at(-1) &&
+        pending.getAttribute("aria-label") === "Loading files…" &&
+        pending.textContent === "" &&
+        replacement.element.firstElementChild.hidden,
+      "polling keeps one accessible progress mark and no message",
+    );
     first.dispose();
     first.update(failed);
     assert(
       host.firstElementChild === replacement.element && !host.hidden,
       "old disposal cannot erase a replacement scope",
     );
-    const delayed = replacement.element.firstElementChild.classList.contains("mb-delayed-loading");
+    const delayed = pending.classList.contains("mb-delayed-loading");
+    replacement.update(null);
+    assert(host.hidden && pending.hidden, "quick completion clears the indicator");
     replacement.dispose();
     assert(host.hidden && host.childNodes.length === 0, "disposal releases the shared host");
     return {
@@ -1375,10 +1394,10 @@ async function paintStory(panel, selection = false, visibility = false) {
     const connection = operationalHost.firstElementChild;
     const [connectionText] = connection.childNodes;
     const [spinner, message] = connectionText.childNodes;
-    assert(
-      !connection.hidden && message.textContent === "Fetching pull requests…",
-      "one fetch line",
-    );
+    const pending = container.childNodes.find((node) =>
+      node.classList?.contains("github-pulls-foot"),
+    )?.firstElementChild;
+    assert(connection.hidden && pending?.textContent === "", "the cold list has one shape");
     // The status line is there before the list answers, holding its line, so the list and
     // the connection line under it never move when it fills (they dropped 24 px).
     const statusLine = container.childNodes.find((node) =>
@@ -1391,13 +1410,6 @@ async function paintStory(panel, selection = false, visibility = false) {
     assert(
       !container.contains(connection) && operationalHost.contains(connection),
       "operational state is outside the list and count metadata",
-    );
-    assert(
-      !spinner.hidden &&
-        spinner.firstElementChild.classList.contains("spinner") &&
-        connectionText.classList.contains("mb-delayed-loading") &&
-        !spinner.classList.contains("mb-delayed-loading"),
-      "one shared spinner and delay for the first loading message",
     );
     // The list lends the page beside it and itself as it mounts; its own part, while the list
     // loads, asks the server nothing.
@@ -1412,12 +1424,10 @@ async function paintStory(panel, selection = false, visibility = false) {
     );
     const live = container.childNodes.filter((node) => node.getAttribute("aria-live") === "polite");
     assert(
-      live.length === 1 &&
-        live[0].textContent === "" &&
-        connectionText.getAttribute("role") === "status",
+      live.length === 1 && live[0].textContent === "" && pending.getAttribute("role") === "status",
       "one operational announcement",
     );
-    const loading = message.textContent;
+    const loading = pending.getAttribute("aria-label");
     const pane = new FakeElement("div");
     const beforeLanding = answers.length;
     panel.mountPullsLanding(pane);

@@ -366,7 +366,9 @@ $ node tests/dom/github-pulls-panel-session.js
           "canRefresh": false,
           "refreshing": true
         },
-        "progress": "Fetching pull requests…",
+        "progress": {
+          "count": null
+        },
         "live": "Pull requests of octo/demo: 6,000 pull requests",
         "rowsHeld": 500,
         "rows": [
@@ -1137,12 +1139,12 @@ $ node tests/dom/github-pulls-panel-second-session.js
         0
       ],
       "before": {
-        "message": "Fetching the pull request…",
+        "message": null,
         "canRefresh": false,
         "revalidating": false
       },
       "after": {
-        "message": "Fetching the pull request…",
+        "message": null,
         "canRefresh": false,
         "revalidating": false
       }
@@ -1158,12 +1160,12 @@ $ node tests/dom/github-pulls-panel-second-session.js
         0
       ],
       "before": {
-        "message": "Fetching the pull request…",
+        "message": null,
         "canRefresh": false,
         "revalidating": false
       },
       "after": {
-        "message": "Fetching the pull request…",
+        "message": null,
         "canRefresh": false,
         "revalidating": false
       }
@@ -1179,12 +1181,12 @@ $ node tests/dom/github-pulls-panel-second-session.js
         500
       ],
       "before": {
-        "message": "Fetching the pull request…",
+        "message": null,
         "canRefresh": false,
         "revalidating": false
       },
       "after": {
-        "message": "Fetching the pull request…",
+        "message": null,
         "canRefresh": false,
         "revalidating": false
       }
@@ -1199,12 +1201,12 @@ $ node tests/dom/github-pulls-panel-second-session.js
         500
       ],
       "before": {
-        "message": "Fetching the pull request…",
+        "message": null,
         "canRefresh": false,
         "revalidating": false
       },
       "after": {
-        "message": "Fetching the pull request…",
+        "message": null,
         "canRefresh": false,
         "revalidating": false
       },
@@ -1212,7 +1214,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
         "asked": [
           "POST /api/plugin/github/pull-refresh {\"number\":7,\"retry\":true,\"wait_core\":true}"
         ],
-        "message": "Fetching the pull request…",
+        "message": null,
         "revalidating": false
       }
     },
@@ -1227,7 +1229,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
         0
       ],
       "before": {
-        "message": "Fetching the pull request…",
+        "message": null,
         "canRefresh": false,
         "revalidating": false
       },

@@ -3666,6 +3666,34 @@
     return url ? new URL(url, global.location.href).href : null;
   }
 
+  /** @param {Document} document */
+  function indexProgressGlyph(document) {
+    const glyph = document.createElement("span");
+    glyph.className = "index-progress-spinner";
+    glyph.setAttribute("aria-hidden", "true");
+    return glyph;
+  }
+
+  /** @type {MetabrowserPublicSdk["createLoadingProgress"]} */
+  function createLoadingProgress(kind, label) {
+    const document = global.document;
+    const element = document.createElement("span");
+    element.classList.add(
+      "mb-delayed-loading",
+      kind === "missing" ? "mb-loading-block" : "mb-loading-mark",
+    );
+    element.setAttribute("role", "status");
+    element.setAttribute("aria-label", label);
+    const shape =
+      kind === "missing" ? document.createElement("span") : indexProgressGlyph(document);
+    if (kind === "missing") {
+      shape.className = "recent-loading";
+      shape.setAttribute("aria-hidden", "true");
+    }
+    element.append(shape);
+    return element;
+  }
+
   /**
    * Paint an inline index status with the same spinner and typography as the Files scan.
    * Repeated calls keep the nodes and change the live text only when needed.
@@ -3683,9 +3711,7 @@
     }
     container.setAttribute("role", "status");
     container.setAttribute("aria-live", "polite");
-    const spinner = container.ownerDocument.createElement("span");
-    spinner.className = "index-progress-spinner";
-    spinner.setAttribute("aria-hidden", "true");
+    const spinner = indexProgressGlyph(container.ownerDocument);
     const text = container.ownerDocument.createElement("span");
     text.className = "index-progress-text";
     text.textContent = message;
@@ -3709,9 +3735,8 @@
     const message = document.createElement("span");
     message.className = "operational-status-message";
     const spinner = document.createElement("span");
-    const glyph = document.createElement("span");
-    glyph.className = "spinner spinner-sm";
-    spinner.append(glyph);
+    spinner.className = "mb-loading-mark";
+    spinner.append(indexProgressGlyph(document));
     spinner.setAttribute("aria-hidden", "true");
     const text = document.createElement("span");
     text.className = "mb-refreshing-muted";
@@ -3722,7 +3747,8 @@
     const link = document.createElement("a");
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    element.append(message, retry, link);
+    const pending = createLoadingProgress("updating", "");
+    element.append(message, retry, link, pending);
     let disposed = false;
     /** @type {MetabrowserOperationalStatus | null} */
     let current = null;
@@ -3759,10 +3785,14 @@
       }
       const busy = model?.busy === true;
       const working = model?.state === "working";
-      message.classList.toggle("mb-delayed-loading", working);
+      pending.hidden = !working;
+      message.hidden = working;
       text.classList.toggle("mb-refreshing", busy && !working);
+      if (working && pending.getAttribute("aria-label") !== model.text) {
+        pending.setAttribute("aria-label", model.text);
+      }
       spinner.classList.toggle("mb-delayed-loading", model?.retrying === true);
-      spinner.hidden = !working && model?.retrying !== true;
+      spinner.hidden = model?.retrying !== true;
       const role = model?.state === "failed" ? "alert" : "status";
       if (message.getAttribute("role") !== role) {
         message.setAttribute("role", role);
@@ -3772,8 +3802,9 @@
       } else {
         message.removeAttribute("aria-busy");
       }
-      if (text.textContent !== (model?.text ?? "")) {
-        text.textContent = model?.text ?? "";
+      const copy = working ? "" : (model?.text ?? "");
+      if (text.textContent !== copy) {
+        text.textContent = copy;
       }
       const action = model?.action;
       retry.hidden = action == null || !!action.href;
@@ -3830,6 +3861,7 @@
   };
 
   Object.assign(mb, {
+    createLoadingProgress,
     mountOperationalStatus,
     mountStructuredNodeTable,
     createStructuredPageReader,

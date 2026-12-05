@@ -5424,8 +5424,8 @@ arrives later, except a navigation toolbar in a pane too narrow for it (below) a
 scoped [operational footer](#operational-status), because chrome that comes and goes
 moves the content beside or below it
 ([measurements](../explorations/performance-loop/design-rule-measurements.md#regions-that-moved)).
-The operational footer appears only while an action needs attention and resizes the list
-viewport; its header and count metadata stay fixed.
+An operational footer can show a longer update or an action that needs attention.
+Its header and count metadata stay fixed when it resizes the list viewport.
 So a region keeps its slot while its content is absent, and holds the height it will
 have: one toolbar slot at the top of the navigation that every main tab fills with its
 own toolbar at one height while each is one line (the Files filters, the Commits tally,
@@ -5465,13 +5465,9 @@ utility, whose length is `--loading-state-delay` in `styles.css`. The placeholde
 reserves its final layout immediately but stays invisible long enough for synchronous
 work and fast local requests to replace it before paint.
 
-**Loading chrome does not appear inside the quiet period.** This holds at every grain,
-not only for view- and panel-level placeholders: a subtree expanding under the cursor is
-exactly the case where the request usually beats the eye, and a spinner that appears and
-vanishes reads as a glitch rather than as progress.
-A spinner is the strongest form and has no reason to exist before the quiet period ends;
-below it, the most that may appear is the neutral pulsing block used by the navigation
-tally. Apply the utility rather than adding independent timers at each renderer.
+**Loading chrome does not appear inside the quiet period.** This holds at every grain.
+A subtree expanding under the cursor usually beats the eye, so give the request a chance
+to finish before drawing any progress.
 
 Selection feedback is distinct from loading chrome.
 When file or Git navigation can retain useful preview content, the shell immediately
@@ -5518,78 +5514,46 @@ High-churn navigational rows update hover, focus, and selection backgrounds with
 transition so the visible answer does not ease in behind the input.
 Motion belongs on the single incoming preview, not on each row crossed while scrolling.
 
-### Progress Spinners Stay Neutral
-
-A notice that reports active work can contain a native
-`<progress class="notice-progress">`. Omit `value` when no fraction is measured and give
-the element an accessible name.
-The shared bar uses `--spinner-track` and `--spinner-accent`; its indeterminate motion
-stops under reduced motion, leaving the activity mark visible.
-Put a transient loading notice inside `.mb-delayed-loading` and keep that node for the
-whole wait so polling does not restart the quiet period.
-A failure and its remedy do not wait for loading chrome.
-
-Loading and progress spinners use the shared neutral-gray track and accent tokens.
-They must not borrow link, status, file-type, or chart colors because a spinner conveys
-activity, not meaning.
-Prefer the shared spinner classes; custom sizes must still use the shared spinner tokens
-and keyframe.
-
-Use `renderIndexProgress` for a visible index status in a plugin.
-It shares the Files scan’s spinner, muted color and navigation type size.
-Name the work and show a count when one is known.
-A streaming scan can place the status alongside its partial results.
-A collection refresh that retains a published catalog or grid keeps that content
-visible.
-
 ### Loading States Are Shapes, Not Sentences
 
-A loading state says “this will be content” by taking the shape of the content.
-It does not announce itself in words.
-“Loading history…”, “Loading file types…”, and “Loading bytes…” are all the same
-sentence, they all say what the surface being replaced already implies, and a column of
-them reads as a page in trouble rather than a page working.
+1. **Quiet update.** Keep the current view steady for quick work and background
+   freshness checks that the reader is not waiting on.
+   Work that finishes within `--loading-state-delay` shows no loading chrome.
+2. **Missing content.** Reserve the page, section, row, or tally’s space and use
+   breathing placeholders while its content arrives.
+   Use a broad placeholder when only the region’s shape is known.
+   Reuse the neutral pulse of the navigation tally.
+3. **Visible content receiving updates.** Keep usable results in place.
+   Use one small, delayed Files-scan spinner in the surface’s status area or in the
+   initiating control while data fills in.
+   A crawl with a measured count can show that count in its status row.
 
-Two forms, and the choice between them is about whether the shape is known:
+Choose one case per surface for a given operation.
+A stack with some members fetching and others queued uses one mark while its comparison
+is usable. A chooser whose list has yet to arrive uses a placeholder in the list’s slot.
+Both use `createLoadingProgress` in `static/plugin-sdk-views.js`: `missing` builds the
+breathing rows and `updating` uses the Files-scan glyph.
+The caller supplies an accessible name, and the component keeps it out of visible copy.
+Keep the same node mounted while an operation reports more than one answer so it keeps
+its delay. A quick or passive update needs no visual node.
 
-- **Skeleton blocks are the default.** When the layout is known before the data (rows,
-  cells, a tally, a list), draw that layout as neutral blocks carrying the slow pulse
-  used by the navigation tally (`.tally-pending`, `tally-pending-pulse`). The block
-  reserves the real geometry, so arriving content replaces it without reflow, and the
-  pulse reads as “loading” rather than “blinking”.
-- **A spinner is for an indeterminate wait whose shape is unknown.** A document about to
-  render, a comparison whose file count is not yet known: a skeleton there would invent
-  a structure the result may not have.
-  The spinner says only that work is happening, which is all that is honestly known.
-
-Both forms observe the quiet period above: a state that resolves inside
-`--loading-state-delay` shows nothing at all.
-
-Screen-reader text is required and is not a violation of this rule.
-A spinner or a skeleton is invisible to a screen reader, so it carries an `sr-only`
-label or an `aria-label` naming what is loading.
-That text is not visible copy; the rule is about what is painted.
-
-Visible copy is for a state neither form can express (a scan still running behind an
-empty result, an index that failed), and it says what that state is rather than that
-something is loading.
-A background refresh of content already shown is neither form: it is
-[Refreshing Content](#refreshing-content).
+`mountOperationalStatus` uses the same mark for a working model in its scoped host.
+Paused and failed operations still show their state and remedy immediately.
+Use `renderIndexProgress` in that status slot when a scan has a factual count to show.
+Both share the neutral track and accent used for Files.
 
 ### Refreshing Content
 
-**Content already rendered is never covered by progress.** When a refresh checks data
-the reader can already see, such as a cached pull request, its changed files, or a Pulls
-list, the content stays as it is, at full size and in place, with no spinner and no
-progress or staleness sentence beside it.
-A spinner over rendered content is the strongest loading signal pointed at something
-that is not loading, and it drew the eye to a wait the reader was not making.
+Keep rendered content in place and usable while a refresh checks it.
+A passive check can stay quiet.
+A longer incremental load uses case 3 in its status slot, clear of the content.
 
-Instead, the text a refresh is checking **breathes**: its opacity eases down and back
-once every `--refreshing-text-period`, starting only after `--loading-state-delay`, so a
-refresh that lands within the quiet period shows nothing.
-A status text that breathes, such as a page’s age line or a retry notice, carries
-`aria-busy="true"` while it does.
+An age or the label of a record being rechecked can briefly **breathe** as freshness
+feedback.
+Its opacity eases down and back once every `--refreshing-text-period`, starting
+only after `--loading-state-delay`, so a refresh that lands within the quiet period
+shows nothing. A status text that breathes, such as a page’s age line or a retry notice,
+carries `aria-busy="true"` while it does.
 The navigation’s Refresh shows its own spinner after a press.
 Names and titles that breathe sit in rows that stay usable links and tree items, so
 their breathing is paint alone and nothing marks them busy.

@@ -59,8 +59,7 @@ const context = {
   document,
   location: { pathname: "/view/", assign() {} },
   metabrowser: {
-    mountOperationalStatus:
-      require("./sdk-ref-fixture.js").refHelpers(document).mountOperationalStatus,
+    ...require("./sdk-ref-fixture.js").refHelpers(document),
     formatTimestamp: (seconds) => new Date(seconds * 1000).toISOString(),
     mountRefMenus: () => () => {},
     refChip: (name, options) =>

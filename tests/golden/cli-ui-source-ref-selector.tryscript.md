@@ -65,7 +65,7 @@ $ node tests/dom/source-ref-selector-session.js
         "loading": true,
         "switching": false,
         "rows": [],
-        "note": "Loading branches…",
+        "note": "",
         "error": null
       }
     },
@@ -1189,7 +1189,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           "loading": true,
           "switching": false,
           "rows": [],
-          "note": "Loading tags…",
+          "note": "",
           "error": null
         },
         "tip": "The files on disk, live. HEAD is detached at 42382ea.",
