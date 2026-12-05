@@ -104,7 +104,17 @@ async function main() {
   const poller = await load("poller.js");
   const state = await load("session-list-state.js");
   const model = await load("home-model.js");
+  const home = await load("home.js");
   const rows = await load("session-rows.js");
+  const interrupted = state.toggleStatus(state.initialState(), "interrupted");
+  assert(
+    state.queryOf(interrupted, "", 1_800_000_000).status === "interrupted",
+    "interruptions filter",
+  );
+  assert(
+    rows.statusBadge("interrupted") !== rows.statusBadge("unknown"),
+    "an explicit interruption has a badge of its own",
+  );
   const session = await load("session.js");
   const transcript = {};
 
@@ -123,6 +133,7 @@ async function main() {
   };
   record("the list opens without automatic reviews, newest activity first", current);
   assert(!current.origins.includes("review"), "reviews are hidden by default");
+  assert(current.origins.includes("unknown"), "unrecognized source origins remain visible");
   assert(current.sort === "activity" && current.order === "desc", "starts newest first");
 
   record("showing reviews too asks for every origin", state.toggleOrigin(current, "review"));
@@ -451,6 +462,7 @@ async function main() {
   const row = (overrides) => ({
     agent: "claude",
     session_id: "s1",
+    home: ".claude",
     title: "A <b>title</b>",
     origin: "human",
     project: "~/work/alpha",
@@ -521,7 +533,7 @@ async function main() {
   const markup = {
     "no value a session holds reaches the row as markup": !hostile.includes("<i>"),
     "a linked row starts with the title, then its muted provider, then its age":
-      /agents-session-item"[^>]+data-agents-open="[^"]+"><div class="agents-row-line"><span class="agents-row-title">A &lt;b&gt;title&lt;\/b&gt;<\/span><span class="agents-row-provider agents-muted">Claude Code<\/span><span class="agents-row-age [^"]*">just now<\/span>/.test(
+      /agents-session-item"[^>]+data-agents-open="[^"]+"><div class="agents-row-line"><span class="agents-row-title">A &lt;b&gt;title&lt;\/b&gt;<\/span><span class="agents-row-provider agents-muted">Claude Code<\/span><span class="agents-row-age compact-timestamp"><span class="[^"]*">just now<\/span><\/span>/.test(
         items,
       ),
     "its second line is the status, the project, and the model, parted by the design's separator":
@@ -592,6 +604,130 @@ async function main() {
     }
   }
   transcript.markup = markup;
+
+  // The disclosure runs unchanged; these nodes expose only its DOM writes and events.
+  const doc = { createElement: () => new DisclosureNode() };
+  class DisclosureNode extends EventTarget {
+    constructor() {
+      super();
+      this.ownerDocument = doc;
+      this.children = [];
+      this.attributes = new Map();
+      this.classes = new Set();
+      this.classList = {
+        toggle: (name, on) => (on ? this.classes.add(name) : this.classes.delete(name)),
+      };
+      this.textContent = "";
+    }
+    setAttribute(name, value) {
+      this.attributes.set(name, value);
+    }
+    getAttribute(name) {
+      return this.attributes.get(name);
+    }
+    replaceChildren(...children) {
+      this.children = children;
+    }
+  }
+  const section = new DisclosureNode();
+  const heading = new DisclosureNode();
+  heading.textContent = "Active sessions";
+  const body = new DisclosureNode();
+  const mounted = { rows: 2 };
+  body.children.push(mounted);
+  const disposeDisclosure = home.bindSectionDisclosure(section, heading, body);
+  const [toggle] = heading.children;
+  const disclosureState = () => ({
+    expanded: toggle.getAttribute("aria-expanded") === "true",
+    hiddenFromInteraction: body.inert,
+    mountedRows: body.children[0].rows,
+    sameMountedContent: body.children[0] === mounted,
+  });
+  const disclosure = { opened: disclosureState() };
+  assert(disclosure.opened.expanded && !body.inert, "sections start expanded and interactive");
+  assert(
+    toggle.getAttribute("aria-controls") === body.id &&
+      section.getAttribute("aria-labelledby") === toggle.id,
+    "the toggle names its section and body",
+  );
+  toggle.dispatchEvent(new Event("click"));
+  mounted.rows = 5;
+  disclosure.updatedWhileCollapsed = disclosureState();
+  assert(
+    !disclosure.updatedWhileCollapsed.expanded &&
+      body.inert &&
+      disclosure.updatedWhileCollapsed.sameMountedContent,
+    "collapse preserves mounted content and its updates",
+  );
+  toggle.dispatchEvent(new Event("click"));
+  disclosure.reopened = disclosureState();
+  assert(
+    disclosure.reopened.expanded && disclosure.reopened.mountedRows === 5,
+    "reopening shows the updated mounted content",
+  );
+  disposeDisclosure();
+  toggle.dispatchEvent(new Event("click"));
+  disclosure.disposed = disclosureState();
+  assert(disclosure.disposed.expanded, "disposing removes the disclosure listener");
+  transcript["section disclosure"] = disclosure;
+
+  const groupedItems = ["automated", "human", "unknown", "human"].map((group, index) => ({
+    agent: "claude",
+    session_id: `session-${index}`,
+    home: ".claude",
+    group,
+    title: `Session ${index}`,
+    path: `sessions/${index}.jsonl`,
+    at: NOW,
+    project: null,
+    models: [],
+    status: null,
+  }));
+  const groupOptions = { label: "Recent sessions", empty: "No recent sessions.", now: NOW };
+  const readGroups = (html) =>
+    [...html.matchAll(/data-agents-group="([^"]+)"[^>]*>(.*?)<\/section>/gs)].map(
+      ([, group, content]) => ({
+        group,
+        sessions: [...content.matchAll(/data-session="([^"]+)"/g)].map(([, id]) => id),
+        links: [...content.matchAll(/data-agents-open=/g)].length,
+        empty: content.includes(groupOptions.empty),
+        unconfirmed: content.includes('class="agents-origin-unconfirmed"')
+          ? [
+              ...content
+                .slice(content.indexOf('class="agents-origin-unconfirmed"'))
+                .matchAll(/data-session="([^"]+)"/g),
+            ].map(([, id]) => id)
+          : [],
+      }),
+    );
+  const groups = readGroups(rows.sessionGroupsHtml(mb, groupedItems, groupOptions));
+  assert(
+    groups.flatMap((group) => group.sessions).length === groupedItems.length,
+    "every overview row remains visible in its origin group",
+  );
+  assert(groups[0].sessions.join() === "session-1,session-3", "groups preserve route ordering");
+  assert(
+    groups.length === 2 && groups[1].unconfirmed.join() === "session-2",
+    "unconfirmed rows stay explicitly labeled in the right column",
+  );
+  assert(
+    groups.every((group) => group.links === group.sessions.length),
+    "grouped rows keep file navigation",
+  );
+  const emptyGroups = readGroups(rows.sessionGroupsHtml(mb, [], groupOptions));
+  assert(
+    emptyGroups.length === 2 && emptyGroups.every((group) => group.empty),
+    "empty rosters keep both known groups and no unknown group",
+  );
+  const knownGroups = readGroups(
+    rows.sessionGroupsHtml(
+      mb,
+      groupedItems.filter((item) => item.group !== "unknown"),
+      groupOptions,
+    ),
+  );
+  assert(knownGroups.length === 2, "a fully classified roster has only two columns");
+  transcript["overview groups"] = { mixed: groups, empty: emptyGroups, classified: knownGroups };
 
   process.stdout.write(`${JSON.stringify(transcript, null, 2)}\n`);
 }

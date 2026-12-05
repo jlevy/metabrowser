@@ -39,6 +39,7 @@ from .model import (
     Home,
     LiveSession,
     SessionSummary,
+    Status,
     merge_drift,
     parse_timestamp,
 )
@@ -56,7 +57,7 @@ from .readers import (
 AGENT: Final = "codex"
 
 # The measure families a Codex summary holds, each with its schema version.
-FAMILY_VERSIONS: Final = {"session": 1, "drift": 1}
+FAMILY_VERSIONS: Final = {"session": 2, "drift": 1}
 
 # The most threads one discovery reads, newest first, by an indexed read that never scans.
 # Measured on the maintainer's machine (see `catalog.py`, "Measurements"): one real store
@@ -329,6 +330,19 @@ def _seconds(ms: object, seconds: object) -> float | None:
     return parse_timestamp(seconds)
 
 
+def _thread_origin(source: str | None, *, has_parent: bool) -> str:
+    """Classify the origin from Codex's stored source and observed lineage."""
+
+    if has_parent or source == "subagent":
+        return "subagent"
+    if source == "guardian_review":
+        return "review"
+    if source in ("pull_request_fix_automation", "agent_created_thread"):
+        return "automation"
+    # An absent source in a thread row is the legacy interactive default.
+    return "human" if not source or source in ("user", "vscode") else "unknown"
+
+
 def discover(
     home: Home,
     limit: int = DISCOVER_LIMIT,
@@ -445,14 +459,6 @@ def discover(
         for file in files:
             with contextlib.suppress(OSError):
                 size += file.stat().st_size
-        source = as_str(record.get("thread_source"))
-        origin = (
-            "subagent"
-            if thread_id in parents
-            else "review"
-            if source == "guardian_review"
-            else "human"
-        )
         model = as_str(record.get("model"))
         sessions.append(
             SessionSummary(
@@ -461,7 +467,9 @@ def discover(
                 title=as_str(record.get("name")) or as_str(record.get("title")),
                 parent_id=parents.get(thread_id),
                 child_ids=tuple(sorted(children.get(thread_id, ()))),
-                origin=origin,
+                origin=_thread_origin(
+                    as_str(record.get("thread_source")), has_parent=thread_id in parents
+                ),
                 cwd=as_str(record.get("cwd")),
                 git_branch=as_str(record.get("git_branch")),
                 started_at=_seconds(record.get("created_at_ms"), record.get("created_at")),
@@ -474,6 +482,58 @@ def discover(
         )
     sessions.sort(key=lambda s: (-(s.last_activity or 0.0), s.session_id))
     return sessions
+
+
+def file_summary(home: Home, file: Path, state: Path | None) -> SessionSummary | None:
+    """Read one addressed rollout and its thread metadata without discovering the home."""
+
+    if file.relative_to(home.path).parts[0] not in ("sessions", "archived_sessions"):
+        return None
+    identifier = rollout_thread_id(file.name)
+    if identifier is None:
+        return None
+    try:
+        info = file.stat()
+    except OSError:
+        return None
+
+    record: dict[str, object] = {}
+    conn = open_readonly(state) if state is not None else None
+    if conn is not None:
+        try:
+            actual = check_table(
+                conn, "state", "threads", THREADS_EXPECTED, THREADS_REQUIRED, DriftCollector()
+            )
+            if actual is not None:
+                columns = [column for column in _THREAD_COLUMNS if column in actual]
+                rows = _query(
+                    conn,
+                    f"SELECT {_select_list(columns)} FROM threads WHERE id = ? LIMIT 1",
+                    (identifier,),
+                )
+                if rows:
+                    record = dict(zip(columns, rows[0], strict=True))
+        finally:
+            conn.close()
+    model = as_str(record.get("model"))
+    return SessionSummary(
+        agent=AGENT,
+        session_id=identifier,
+        title=as_str(record.get("name")) or as_str(record.get("title")),
+        origin=(
+            _thread_origin(as_str(record.get("thread_source")), has_parent=False)
+            if record
+            else "unknown"
+        ),
+        cwd=as_str(record.get("cwd")),
+        git_branch=as_str(record.get("git_branch")),
+        started_at=_seconds(record.get("created_at_ms"), record.get("created_at")),
+        last_activity=_seconds(record.get("updated_at_ms"), record.get("updated_at"))
+        or info.st_mtime,
+        size_bytes=info.st_size,
+        models=(model,) if model else (),
+        source_paths=(str(file),),
+    )
 
 
 def schema_drift(home: Home) -> DriftSummary:
@@ -821,7 +881,8 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     """Stream the thread's events and its turns, and fill in what discovery left out.
 
     Status comes from the last turn: ``failed`` when it has an error, ``unknown`` while
-    it is ``inProgress`` (an orphan until :func:`live` says otherwise), else ``finished``.
+    it is ``inProgress`` (an orphan until :func:`live` says otherwise), ``interrupted``
+    when the source explicitly says so, else ``finished``.
     """
 
     drift = DriftCollector()
@@ -832,7 +893,7 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     turns, status = _turns(home, session, drift)
     updated = dataclasses.replace(
         session,
-        ended_at=session.last_activity if status in ("finished", "failed") else None,
+        ended_at=session.last_activity if status in ("finished", "interrupted", "failed") else None,
         records=records,
         turns=turns,
         status=status,
@@ -841,7 +902,7 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     return updated, merge_drift([drift.freeze(), schema_drift(home)])
 
 
-def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[int, str]:
+def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[int, Status]:
     """(turn count, status) from the thread's turns, segment by segment.
 
     Ordinals are not assumed to continue across segments, so turns are read per segment
@@ -878,6 +939,8 @@ def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[
         return len(rows), "failed"
     if last_status == "inProgress":
         return len(rows), "unknown"
+    if last_status == "interrupted":
+        return len(rows), "interrupted"
     return len(rows), "failed" if last_status == "failed" else "finished"
 
 

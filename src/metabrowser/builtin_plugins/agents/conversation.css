@@ -20,7 +20,6 @@
   margin-block-end: 0.5rem;
 }
 .agents-conversation-status,
-.agents-conversation-time,
 .agents-conversation-source-location,
 .agents-conversation-sources {
   color: var(--muted);
@@ -32,9 +31,11 @@
   flex: 1;
 }
 .agents-conversation-time {
+  margin: 0;
   text-align: end;
 }
 .agents-conversation-events,
+.agents-conversation-activity-events,
 .agents-conversation-family {
   list-style: none;
   padding: 0;
@@ -76,6 +77,10 @@
 .agents-conversation-message > .agents-conversation-text {
   display: inline;
 }
+.agents-conversation-message > .agents-conversation-markdown {
+  display: block;
+  white-space: normal;
+}
 .agents-conversation-prompt {
   --focus-ring-color: var(--bg);
   --section-disclosure-chevron-color: var(--bg);
@@ -109,6 +114,7 @@
   display: none;
 }
 .agents-conversation-work-body,
+.agents-conversation-activity-events,
 .agents-conversation-nested {
   border-inline-start: 1px solid var(--border);
   margin-block-start: 0.35rem;
@@ -175,4 +181,56 @@
   .agents-conversation-prompt {
     max-inline-size: 92%;
   }
+}
+
+.agents-conversation-find > .agents-conversation-toolbar {
+  margin-block: 0.35rem;
+}
+
+.agents-conversation-find input {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+}
+
+.agents-conversation [data-conversation-match] {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.agents-conversation-tool-metadata {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.25rem 0.75rem;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  margin: 0.5rem 0;
+}
+
+.agents-conversation-tool-metadata dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.agents-conversation-tool-paths {
+  margin-block: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.agents-conversation-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.35rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agents-conversation-attachments > li {
+  padding: 0.25rem 0.5rem;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-tag);
+  overflow-wrap: anywhere;
 }

@@ -64,12 +64,39 @@ def test_discover_tree_title_time_and_size(home: Home) -> None:
     assert all(s.status == "unknown" and s.records is None for s in found.values())
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("subagent", "subagent"),
+        ("pull_request_fix_automation", "automation"),
+        ("agent_created_thread", "automation"),
+        ("guardian_review", "review"),
+        ("user", "human"),
+        ("vscode", "human"),
+        (None, "human"),
+        ("", "human"),
+        ("unrecognized-source", "unknown"),
+    ],
+)
+def test_discovery_uses_explicit_sources_without_requiring_a_parent_edge(
+    home: Home, source: str | None, expected: str
+) -> None:
+    state = codex.state_db(home)
+    assert state is not None
+    with closing(sqlite3.connect(state)) as conn:
+        conn.execute("UPDATE threads SET thread_source = ? WHERE id = ?", (source, syn.T3))
+        conn.commit()
+    session = _by_id(home)[syn.T3]
+    assert session.parent_id is None
+    assert session.origin == expected
+
+
 def test_summarize_failed_thread(home: Home) -> None:
     summary, drift = codex.summarize(home, _by_id(home)[syn.T1])
     assert summary.records == 11
     assert summary.turns == 2
     assert summary.status == "failed"  # the last turn carries an error
-    assert summary.family_versions == {"drift": 1, "session": 1}
+    assert summary.family_versions == {"drift": 1, "session": 2}
     assert drift.unknown_types == {"thread_item/holographicThing": 1}
 
 
@@ -136,6 +163,23 @@ def test_orphaned_in_progress_turn_is_not_running(home: Home) -> None:
     summary, _ = codex.summarize(home, _by_id(home)[syn.T7])
     assert (summary.turns, summary.status) == (1, "unknown")
     assert syn.T7 not in {s.session_id for s in codex.live(home, syn.NOW)}
+
+
+@pytest.mark.parametrize("has_error", [False, True])
+def test_an_explicitly_interrupted_turn_is_terminal_and_preserves_errors(
+    home: Home, has_error: bool
+) -> None:
+    history = codex.history_db(home)
+    assert history is not None
+    with closing(sqlite3.connect(history)) as conn:
+        conn.execute(
+            "UPDATE thread_turns SET status = 'interrupted', error_json = ? WHERE thread_id = ?",
+            ('{"message":"failure"}' if has_error else None, syn.T7),
+        )
+        conn.commit()
+    summary, _ = codex.summarize(home, _by_id(home)[syn.T7])
+    assert summary.status == ("failed" if has_error else "interrupted")
+    assert summary.ended_at == summary.last_activity
 
 
 def test_plain_rollout_is_read_when_history_has_no_rows(home: Home) -> None:

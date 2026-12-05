@@ -221,7 +221,7 @@ counts is missing here; the asset routes are not counted.
 | Route | Serves | Contract |
 | --- | --- | --- |
 | `/api/file` | File or folder envelope. With `metadata=1`, returns a file’s size, available age timestamp, and any Markdown front-matter title without building a content preview | [Server and Content](arch-server-and-content.md) |
-| `/api/kpress/render`, `/api/kpress/export` | KPress rendering, reduced to inert HTML in the Markdown child under a deadline when active content is off, and export | [Server and Content](arch-server-and-content.md) |
+| `/api/kpress/render`, `/api/kpress/export` | KPress rendering and export. A bounded fragment POST and untrusted document renders use the inert Markdown child under a deadline | [Server and Content](arch-server-and-content.md) |
 | `/raw`, `/raw/<path>` | Bounded raw bytes with sandbox headers, and the document the HTML Preview frames | [Server and Content](arch-server-and-content.md) |
 | `/static/<path>`, `/plugin-static/<plugin>/<path>`, `/kpress-static/<path>` | Shell, plugin, and KPress assets at addresses stamped by content (`asset_stamps.py`) | [Server and Content](arch-server-and-content.md) |
 | `/api/routes` | Every route this build serves | [Server and Content](arch-server-and-content.md) |
@@ -292,12 +292,16 @@ current on a worker thread, `store.py` caches each summary, and `routes.py` serv
 | `sessions` | `folder`; filters `agent`, `origin`, `status`, `project`, `model`, `since`, `until`; `sort`, `order`, `limit`, `offset` | Matching rows, `total`, `next_offset`, and facets over the whole folder |
 | `session` | `agent` and `id`, or `path`, the session’s source file | One row, its parent, its children, and its drift |
 | `records` | the session as above; `kind`, `tool`, `locator`, `limit`, `cursor` | One page of the session’s normalized events, with `next_cursor`, which is null at the end and where the scan bound stopped (`truncated`) |
-| `usage` | `folder`, `range`, optional `now` | Trailing interval, clock-aligned buckets, latest metered response, agent and model subtotals, optional token breakdowns with reporting counts, and sampling coverage |
+| `usage` | `folder`, `range`, optional live `bucket` and `now` | Trailing interval, clock-aligned buckets, latest metered response, agent and model subtotals, optional token breakdowns with reporting counts, and sampling coverage |
 | `turn-activity` | `folder`, `range`, optional `now` and `sync` | Peak distinct Codex sessions with a recorded turn underway, agent-seconds per bucket, and coverage of the turn stores |
-| `live` | `folder` | Sessions a pid file, an active turn, or a recent update vouches for |
+| `live` | `folder` | Active sessions from process and native activity signals, and a bounded recent roster from the same catalog snapshot. Each row names its overview group. Recent excludes Active identities in the same agent home. |
 
 The live Usage hook samples the most recently active plain transcripts and rollouts in
-each home. Historical ranges index complete source generations on a background worker.
+each home. Without `bucket`, the live response covers the trailing minute for Model
+history’s shortest range.
+Explicit widths in `LIVE_BUCKETS` use `LIVE_INTERVALS` to set the trailing window while
+holding the same source and per-file limits.
+Historical ranges index complete source generations on a background worker.
 It selects sessions whose catalog activity overlaps the start of the requested window,
 then places each response by its recorded completion time.
 Gzip is supported on every interpreter and Zstandard uses Python’s native decoder when
@@ -312,6 +316,9 @@ home and agent. An echoed response keeps its first observed completion time.
 A later revision replaces its counts, and `revised_responses` reports how many responses
 in the requested window had conflicting totals or model assignments.
 Each token subclass carries the number of responses that reported it.
+The live hook’s `recent` list carries the latest `RECENT_REQUESTS` completions from the
+same sampled sources, oldest first, with opaque IDs that stay stable as counts are
+revised. The list is independent of the chart’s time window and per-bar segment cap.
 
 Paths in `folder` and `path` are served-root-relative and resolve through `plugin_api`;
 every path in a response is relative to the served root, and a project shows the user’s

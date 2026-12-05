@@ -9211,7 +9211,10 @@ async function applyNavigationTarget(target, context) {
       status: "opened",
     };
   }
-  await revealAddressedItem(route, { isCurrent: context.isCurrent });
+  // The Files bootstrap reveals a startup path when the tree is ready.
+  if (context.source !== "startup" || window.METABROWSER_SOURCE_KIND !== "filesystem") {
+    await revealAddressedItem(route, { isCurrent: context.isCurrent });
+  }
   // A held arrow key opens only the row its walk stops on.
   var walk = treeKeyboard?.walking(path);
   if (walk) {
@@ -10049,19 +10052,20 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.addEventListener("visibilitychange", resumeRootSummaryRefresh);
   var initialPath = initialTarget?.path.replace(/\/$/, "") || "";
   startIndexProgressPolling();
-  // The tree fetch always runs: it supplies the header path and root
-  // aggregates before any later recency selection repaints the panel
-  // from /api/recent.
-  await loadTree();
-  // The selected preview and its on-demand plugin assets share the local
-  // HTTP/1.1 connection pool with the tree. Start them after the first tree
-  // request so a folder renderer cannot delay the navigation's usable rows.
-  const started = navigationController.start().catch((error) => {
-    console.error("Could not initialize browser navigation", error);
-    settleUnclaimedPreview();
-  });
+  const treeReady = loadTree();
+  // Filesystem previews start after this startup event, alongside the Files read.
+  await (!initialTarget || isGitRevisionSource()
+    ? treeReady
+    : new Promise((resolve) => setTimeout(resolve, 0)));
+  const started = _perf
+    .measureAsync("startup:preview", () => navigationController.start())
+    .catch((error) => {
+      console.error("Could not initialize browser navigation", error);
+      settleUnclaimedPreview();
+    });
   // For metabrowser.whenIdle.
   started.finally(() => window.dispatchEvent(new Event("metabrowser:first-view-settled")));
+  await treeReady;
   // These application-lifetime controls are not prerequisites for a usable
   // tree. Start their ordered on-demand bundle only after the first tree
   // request settles, so eleven unrelated scripts cannot delay the inline row,
@@ -10082,12 +10086,11 @@ document.addEventListener("DOMContentLoaded", async () => {
     loadRecent(currentRecentFilterCursor());
   }
   initPaneResize("tree-resize", ".tree-pane", 180, null);
-  if (initialPath) {
-    const target = navigationController.current();
+  if (initialPath && addressedFilePath() === initialPath) {
     revealInTree(initialPath, {
       instant: false,
       isCurrent: () =>
-        navigationController.current() === target && (mainTabs?.active() ?? "files") === "files",
+        addressedFilePath() === initialPath && (mainTabs?.active() ?? "files") === "files",
     });
   }
   // /api/events is the single source for tree decoration and

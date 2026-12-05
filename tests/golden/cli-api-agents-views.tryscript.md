@@ -33,8 +33,8 @@ folder’s.
 ## Test: the session list as it opens
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation'
-api: /api/plugin/agents/sessions?sync=1&now=1800000000&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation
+$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation%2Cunknown'
+api: /api/plugin/agents/sessions?sync=1&now=1800000000&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation%2Cunknown
 status: 200
 {
   "folder": "",
@@ -45,7 +45,8 @@ status: 200
       "human",
       "scheduled",
       "subagent",
-      "automation"
+      "automation",
+      "unknown"
     ],
     "status": [],
     "project": null,

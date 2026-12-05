@@ -4,8 +4,9 @@
 
 **Author:** Codex
 
-**Status:** In implementation.
-Source inventory and documentation consolidation complete.
+**Status:** The shared layouts and Agents refinements are implemented in the draft
+stack. Integrated CI passed.
+Lower layers require fresh checks and review.
 
 ## Overview
 
@@ -33,7 +34,7 @@ A mixed page keeps its start edge as the reader moves between prose and data tab
 
 | Page or tab | What the reader will see | Phase |
 | --- | --- | --- |
-| Codex and Claude folders → Agents | Usage lines up with the folder header. The flow and latest response grid sit beside “Last 60 seconds” above the charts. Related models use shades of the Files Overview palette. Charts hold their frames during refresh, and the active and recent lists grow directly below them. | 1 |
+| Codex and Claude folders → Agents | Usage lines up with the folder header. Above the charts, the recent-request feed sits beside the flow diagram in the rate column. Related models use shades of the Files Overview palette. Charts hold their frames during refresh, and the active and recent lists grow directly below them. | 1 |
 | Codex and Claude folders → Sessions | The table and filters start at the same edge as Agents. The title comes first, followed by the provider in muted ink. Clicking a row opens its session when it has a destination. Wide tables scroll inside their own viewport. | 1 |
 | Individual agent Session → Conversation and event/log presentations | The conversation moves from its independent centered column to the Session’s start edge. Message text uses the shared character target for its sans face. Right-aligned prompts stay within the transcript. Facts, relatives, and event or log rows use the work area. | 1 |
 | Markdown → Document and folder → Overview | These are the reference reading views. The same README has the same prose measure in either place. In a wide pane, hiding navigation centers the reading group with its rail where applicable. A standalone wide table can use the documented wider space and scroll within its wrapper. | 1 |
@@ -360,9 +361,12 @@ dashboard and conversation fixtures exercise the implementation in that stack.
 
 | Layer | Work and evidence |
 | --- | --- |
-| Shared geometry and Agents | Pane and reading geometry `mb-9act`, usage and Sessions `mb-d4m1`, Session and Conversation `mb-ai2e`, inline active sessions `mb-4wpi`, entity rows `mb-defr`, model colors `mb-sb5z`, usage summary grid `mb-dvsg`, and direct Conversation `mb-e995` |
-| Review, diff, and data views | Commit, pull, and stack pages `mb-unke`, structured diffs `mb-zthx`, catalogs, databases, and records `mb-6zm9`, reference and loading coverage `mb-dt9r`, reviews and stack qualification `mb-0vpi` |
-| Agents usage follow-ups | Distinct model shades `mb-g7iz`, token flow `mb-5iwo`, and missing-value tooltips `mb-vu0z` |
+| Shared geometry and Agents [#1081](https://github.com/jlevy/metabrowser/pull/1081) | Pane and reading geometry `mb-9act`, usage and Sessions `mb-d4m1`, Session and Conversation `mb-ai2e`, inline active sessions `mb-4wpi`, entity rows `mb-defr`, model colors `mb-sb5z`, shared chart palette accessor `mb-gky9`, usage summary grid `mb-dvsg`, direct Conversation `mb-e995`, child fallback `mb-wguv`, and missing-value tooltips `mb-vu0z` |
+| Review, diff, and data views [#1085](https://github.com/jlevy/metabrowser/pull/1085) | Commit, pull, and stack pages `mb-unke`, structured diffs `mb-zthx`, catalogs, databases, and records `mb-6zm9`, reference and loading coverage `mb-dt9r`, reviews and stack qualification `mb-0vpi` |
+| Agents usage follow-ups [#1090](https://github.com/jlevy/metabrowser/pull/1090) and [#1091](https://github.com/jlevy/metabrowser/pull/1091) | Model colors `mb-75zv`, `mb-g7iz`, `mb-snvr`, `mb-wo8q`, and `mb-o6pn`; meter and scales `mb-a5f3`, `mb-rtpg`, `mb-p2ka`, `mb-1zej`, `mb-ujdl`, `mb-7dek`, `mb-3tpa`, `mb-c305`, and `mb-u0kn`; loading `mb-t6oj` and `mb-afqz`; token flow `mb-5iwo` and recent requests `mb-o63s` |
+| Agents session overview | Active groups `mb-8wy0`, Recent membership `mb-l8y7`, session row indicators `mb-23ug`, status palette `mb-kobi`, unknown-status evidence `mb-5eao`, explicit Interrupted status `mb-2zqo`, large session navigation `mb-clcj`, Files Overview section controls `mb-oxah`, and placement of unconfirmed session origins `mb-whlc` |
+| Startup and Conversation [#1091](https://github.com/jlevy/metabrowser/pull/1091) | Initial render during indexing `mb-vx6z`, compact ages `mb-zud2`, first tab `mb-22b0`, transcript regression review `mb-cf7s`, shared Markdown `mb-7o5a`, indexed and large-source Markdown `mb-4pu9`, Claude lineage cache `mb-gh12`, and cold child disclosure `mb-tu0f` |
+| Remaining follow-ups | Active scope in Sessions `mb-3lrh`, local verification timeouts `mb-4y3q`, and layout fixture’s cold start `mb-mse7`, rebase and review qualification `mb-ea6m` and `mb-0vpi`, and review publication `mb-jfzc` |
 
 ### Phase 1: Shared Geometry and Reference Surfaces
 
@@ -390,7 +394,7 @@ discovery bounds. A link spans each navigable row in Active and Latest sessions.
 The Sessions table keeps its sortable title and provider columns and uses the title
 link’s destination for a plain row click.
 
-The latest-response grid reserves its metric tracks before data arrives.
+The meter reserves room for the request feed and rate tallies before data arrives.
 The model legend and plots use the same theme colors supplied to Files Overview, with a
 stable shade for each model within its family and neutral ink for missing model names.
 Plot annotations use the shared small-text size.
@@ -420,7 +424,18 @@ The current `running` filter covers catalog rows and can omit those detections.
   Add no new visual cap without its measurement.
 - [x] Reconcile the architecture map’s SQLite duplicate, preserve its view coverage
   check, and record the width changes in the release queue.
-- [ ] Complete the required handoff gate and review the stacked changes (`mb-0vpi`).
+- [x] Run the hosted integrated handoff checks and focused browser review on the
+  overview with the latest request feed.
+  [Integrated CI](https://github.com/jlevy/metabrowser/actions/runs/47468682639)
+- [x] Rebase the ten-layer stack onto green main and repin the individual guides and
+  [complete stack guide](https://github.com/jlevy/metabrowser/pull/1091).
+- [ ] Complete fresh CI and review for each owning layer (`mb-0vpi`, `mb-ea6m`,
+  `mb-jfzc`). The separate local verification failure is tracked in `mb-4y3q`. The first
+  three layers have pinned GitHub reviews and green CI. The layout fixture now waits for
+  the actual catalog readiness check before navigation, with request context in failures
+  (`mb-mse7`). Its focused Chrome run passed.
+  The separate browser test for layout during an intentionally delayed request still
+  runs.
 
 Pull requests, stacks, and single commits keep their outer frame on the work gutter.
 Conversation cards, commit text, and guided commentary bound their prose inside that
@@ -431,6 +446,67 @@ Grid tables retain intrinsic column widths and scroll inside their viewport.
 Record fields wrap into a vertical label and value in a narrow pane.
 The existing Source, Raw, log, media, Treemap, and overlay layout roles in the inventory
 already match these rules and require no migration.
+
+### Agents Usage Follow-ups
+
+The model history applies [model colors](../../../design-system.md#model-colors)
+consistently across the legend and plots.
+Provider and model prefixes group related names, and a broader spread of Files Overview
+hues and shades keeps each series readable in a stack.
+The design uses the names as a rough size and cost cue alongside text labels.
+Series display the logged model name.
+A provider appears where a model name is absent or where providers report the same name.
+
+The live chart shares that palette for input and output tokens and for the diagram’s
+direction markers. Input rises and output falls in aligned time bins, with a small gap
+between their two zero lines.
+Each direction has a labeled scale that grows with new peaks and holds its range during
+quieter periods. The next chart counts completed requests in a single color.
+`LIVE_BUCKETS` and `LIVE_INTERVALS` in `usage.py` set each bar’s time interval and the
+duration of the live window.
+Making the bars longer covers more elapsed time while keeping the file sample bounded.
+The direction readings align to the right of their respective plots and divide the
+window’s totals by its actual length in minutes.
+The Model history range remains independent of the live bar interval.
+It counts a request when the log records its response.
+History shows which models contributed.
+For a positive token count whose height is less than one CSS pixel, an offset hairline
+marks its presence and the tooltip reports the exact count.
+
+The laptop and server diagram sits above the per-minute tallies.
+Small dots move in the direction of recorded input and output, colored by model.
+The recent-request feed scrolls beside it and fades at its top edge.
+It shows each model and its input and output tokens.
+The live hook supplies `RECENT_REQUESTS` from the bounded session sample independently
+of the chart interval.
+The feed and diagram tooltips give exact token counts from the session records.
+
+Agents loading progress uses the shell’s neutral loading spinner beside any progress bar
+for work still underway.
+The state line and charts retain their layout while the operation is active.
+
+### Agents Session Overview
+
+Active and Recent sessions share entity rows and two primary groups for human-started
+work and automation.
+Recent lists the newest sessions absent from the active roster.
+The columns stack in a narrow pane.
+The right column gives unconfirmed origins their own labeled subsection.
+The section heading supplies current or recent context.
+Top-level sections reuse the Files Overview disclosure controls and start expanded.
+The Sessions table, session header, and child conversations retain explicit
+[state badges](../../../design-system.md#session-state-badges).
+Codex’s native interrupted outcome takes the Interrupted badge.
+A session with no turn history or an old in-progress marker without an ending stays
+unknown.
+
+The overview Chrome fixture exercises aligned side-by-side groups in a wide pane and
+stacked groups in a narrow pane, with every active identity represented once.
+The catalog and interrupted CLI goldens check identity across provider and home, origin
+filters, and whether an interruption survives a cache reload.
+The Session action also opens a large recognized rollout from file metadata.
+Its bounded conversation source controls what it can show, even when the full-file
+projection reaches its separate budget.
 
 ## Testing Strategy
 

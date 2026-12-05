@@ -5,8 +5,10 @@
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
 **Status:** The agent homes, catalog, session, log, and chart views landed in Phases 1
-and 2 (#636, #639, #640, #648, #654, and #655). The later phases remain tracked under
-`mb-elct`.
+and 2 (#636, #639, #640, #648, #654, and #655). Live usage and nested Conversation are
+implemented in the
+[December draft stack](plan-2026-12-03-live-agent-sessions.md#delivery-and-beads).
+The remaining operations work is tracked under `mb-elct`.
 
 The design was reviewed in #623 and builds on the
 [agent home visibility research brief](../../research/research-2026-11-19-agent-home-visibility.md),
@@ -640,6 +642,13 @@ What the views settled, beyond the plan:
 
 ### Phase 3: Timeline and Live Events
 
+The December draft supplies cursor-paged session Conversation and nested child
+expansion. A Claude child can open from an explicit result record while the catalog
+scans. An indexed Codex reply can use the shared Markdown rendering.
+The [December plan](plan-2026-12-03-live-agent-sessions.md#delivery-and-beads) records
+the implementation and verification.
+The all-session timeline and resumable feed remain `mb-hfif`.
+
 - [ ] Measure timeline rendering in Chrome, and set the technique and its bounds from
   the measurement.
 - [ ] Build the timeline, with nested children.
@@ -652,22 +661,27 @@ appear in one tail.
 
 ### Phase 4: Usage and Tokens
 
-- [ ] Add zstd reading, as the owner decides under [Open Questions](#open-questions).
-  This is a prerequisite: rollouts are Codex’s only per-request token and rate-limit
-  source, and most of them are compressed.
-- [ ] Add the ownership index and the usage family.
+The [December implementation](plan-2026-12-03-live-agent-sessions.md#delivery-and-beads)
+adds the sampled live meter, CLI Usage goldens, a private history index, model history,
+and aggregate Codex activity.
+The spike and native follow-ups are indexed there.
+
+- [x] Read supported compressed rollouts for historical usage and pin live and
+  historical Usage models with CLI goldens in the draft stack.
+- [ ] Finish the ownership index, source reconciliation, and scope filters (`mb-46et`,
+  `mb-fubh`).
 - [ ] Build the Usage page and the home page’s usage panel, including Codex rate-limit
-  headroom.
+  headroom (`mb-46et`). The draft stack supplies the home meter and model history.
 - [ ] In `urollup`, add the incremental mode and publish its first release.
   Add `urollup` as a first-party tool to `SUPPLY-CHAIN-SECURITY.md`. Then, in
   Metabrowser, add `urollup` detection, the version floor, the optional-dependency
   doctor report, the CI install, and the equality test.
-- [ ] Add the `usage` goldens.
-
-**Done when:** tokens by model, project, origin, and day match the hand-computed numbers
-with or without `urollup`, and are faster with it.
+  **Done when:** tokens by model, project, origin, and day match the hand-computed
+  numbers with or without `urollup`, and are faster with it.
 
 ### Phase 5: Events, Tools, and Latency
+
+Bead `mb-4q63` tracks the remaining event, tool, latency, and error views.
 
 - [ ] Add the events family: two-level tallies, tool rollups, latency histograms, turn
   spans, and locators.
@@ -682,6 +696,10 @@ with or without `urollup`, and are faster with it.
 for one session or any group, each linked to its slowest instances.
 
 ### Phase 6: Agent-Specific Depth and Trust
+
+Bead `mb-b3ce` tracks this phase.
+Conversation child transcripts and Claude provider qualification are tracked in the
+[December plan](plan-2026-12-03-live-agent-sessions.md#delivery-and-beads).
 
 - [ ] Add the Children and Changes tabs.
 - [ ] Add the provider sections listed under

@@ -7,21 +7,24 @@ command line does; one that exercises the background worker calls the catalog di
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import os
+import sqlite3
 import stat
 import threading
 import time
 from collections.abc import Callable, Generator, Mapping
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlencode
 
 import pytest
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from metabrowser import server
+from metabrowser import jsonl_view, server
 from metabrowser.builtin_plugins.agents import catalog, claude, codex, routes, store
 from metabrowser.builtin_plugins.agents.model import (
     DriftCollector,
@@ -154,6 +157,81 @@ def test_a_second_process_loads_every_summary_from_the_cache(served: syn.Synthet
     catalog.reset()  # a new process: no memory, the same cache directory
     second = ok(routes.catalog_handler)["progress"]
     assert (second["from_cache"], second["read"]) == (13, 0)  # pyright: ignore[reportIndexIssue]
+
+
+@pytest.mark.parametrize("persisted", [False, True])
+def test_claude_lineage_refreshes_after_sidecar_and_child_directory_changes(
+    served: syn.SyntheticHomes, persisted: bool
+) -> None:
+    def refresh() -> dict[str, SessionSummary]:
+        if persisted:
+            catalog.reset()
+        home = catalog.catalog_for(served.claude)
+        assert home.complete(timeout=30)
+        return {entry.summary.session_id: entry.summary for entry in home.snapshot().entries}
+
+    before = refresh()
+    transcripts = {sid: Path(summary.source_paths[0]) for sid, summary in before.items()}
+    stats = {sid: path.stat() for sid, path in transcripts.items()}
+    child = transcripts[syn.AGENT_B]
+    sidecar = child.with_suffix(".meta.json")
+    meta = json.loads(sidecar.read_text(encoding="utf-8"))
+    meta.pop("parentAgentId")
+    sidecar.write_text(json.dumps(meta), encoding="utf-8")
+
+    reparented = refresh()
+    assert reparented[syn.AGENT_B].parent_id == syn.S1
+    assert reparented[syn.AGENT_A].child_ids == ()
+    assert set(reparented[syn.S1].child_ids) == {syn.AGENT_A, syn.AGENT_B}
+
+    added_id = "agent-new"
+    added = child.with_name(f"{added_id}.jsonl")
+    added.write_bytes(child.read_bytes())
+    added_sidecar = added.with_suffix(".meta.json")
+    added_sidecar.write_text(json.dumps({"parentAgentId": "aaa"}), encoding="utf-8")
+    arrived = refresh()
+    assert arrived[added_id].parent_id == syn.AGENT_A
+    assert arrived[syn.AGENT_A].child_ids == (added_id,)
+
+    added.unlink()
+    added_sidecar.unlink()
+    removed = refresh()
+    assert added_id not in removed
+    assert removed[syn.AGENT_A].child_ids == ()
+    for sid, path in transcripts.items():
+        assert (path.stat().st_size, path.stat().st_mtime_ns) == (
+            stats[sid].st_size,
+            stats[sid].st_mtime_ns,
+        )
+        assert removed[sid].records == before[sid].records
+        assert removed[sid].models == before[sid].models
+
+
+def test_a_late_summary_cannot_restore_lineage_from_before_discovery(
+    served: syn.SyntheticHomes,
+) -> None:
+    home = catalog.HomeCatalog(served.claude)
+    before = claude.discover(served.claude)
+    keyed = [(session, store.session_key(session, served.claude.path)) for session in before]
+    home._publish(keyed, DriftSummary(), NOW)  # pyright: ignore[reportPrivateUsage]
+    pending = [(claude.summarize(served.claude, session), key) for session, key in keyed]
+    child = next(session for session in before if session.session_id == syn.AGENT_B)
+    Path(child.source_paths[0]).with_suffix(".meta.json").write_text("{}", encoding="utf-8")
+    fresh = claude.discover(served.claude)
+    home._publish(  # pyright: ignore[reportPrivateUsage]
+        [(session, store.session_key(session, served.claude.path)) for session in fresh],
+        DriftSummary(),
+        NOW + 1,
+    )
+
+    for (summary, drift), key in pending:
+        home._record(  # pyright: ignore[reportPrivateUsage]
+            summary.session_id, key, summary, drift, False
+        )
+    summaries = {entry.summary.session_id: entry.summary for entry in home.snapshot().entries}
+    assert summaries[syn.AGENT_B].parent_id == syn.S1
+    assert summaries[syn.AGENT_A].child_ids == ()
+    assert set(summaries[syn.S1].child_ids) == {syn.AGENT_A, syn.AGENT_B}
 
 
 def test_an_append_rereads_only_the_session_that_grew(
@@ -387,6 +465,56 @@ def test_sessions_filters(served: syn.SyntheticHomes) -> None:
     assert syn.S1 in ids(modelled)
 
 
+def test_interrupted_sessions_reindex_old_summaries_filter_and_reload_from_cache(
+    served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    history = codex.history_db(served.codex)
+    assert history is not None
+    with sqlite3.connect(history) as conn:
+        conn.execute(
+            "UPDATE thread_turns SET status = 'interrupted' WHERE thread_id = ?", (syn.T7,)
+        )
+    summarize = codex.summarize
+
+    def previous_summary(
+        home: Home, session: SessionSummary
+    ) -> tuple[SessionSummary, DriftSummary]:
+        summary, drift = summarize(home, session)
+        if summary.status == "interrupted":
+            summary = dataclasses.replace(summary, status="finished")
+        return summary, drift
+
+    with monkeypatch.context() as previous:
+        previous.setattr(codex, "FAMILY_VERSIONS", {"session": 1, "drift": 1})
+        previous.setattr(codex, "summarize", previous_summary)
+        assert syn.T7 in ids(ok(routes.sessions_handler, status="finished"))
+    catalog.reset()
+    interrupted = ok(routes.sessions_handler, status="interrupted")
+    assert ids(interrupted) == [syn.T7]
+    assert rows(interrupted)[0]["ended_at"] is not None
+    catalog.reset()
+
+    def unexpected_summary(
+        _home: Home, _session: SessionSummary
+    ) -> tuple[SessionSummary, DriftSummary]:
+        raise AssertionError("an unchanged interrupted session must load from its cache")
+
+    monkeypatch.setattr(codex, "summarize", unexpected_summary)
+    assert ids(ok(routes.sessions_handler, status="interrupted")) == [syn.T7]
+
+
+def test_an_unrecognized_native_origin_can_be_filtered(served: syn.SyntheticHomes) -> None:
+    state = codex.state_db(served.codex)
+    assert state is not None
+    with sqlite3.connect(state) as conn:
+        conn.execute(
+            "UPDATE threads SET thread_source = 'future-agent-origin' WHERE id = ?", (syn.T3,)
+        )
+    body = ok(routes.sessions_handler, origin="unknown")
+    assert ids(body) == [syn.T3]
+    assert rows(body)[0]["origin"] == "unknown"
+
+
 def test_sessions_time_range_uses_start_then_last_activity(served: syn.SyntheticHomes) -> None:
     everything = ok(routes.sessions_handler)
     starts = sorted(float(str(r["started_at"] or r["last_activity"])) for r in rows(everything))
@@ -612,9 +740,50 @@ def test_records_bad_parameters(served: syn.SyntheticHomes) -> None:
 # -- live ---------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("catalogued", [True, False])
+def test_large_agent_logs_keep_session_and_tail_without_a_projection(
+    served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch, catalogued: bool
+) -> None:
+    if catalogued:
+        target = next((served.codex.path / "sessions").rglob(f"*-{syn.T8}.jsonl"))
+    else:
+        target = served.root / "export.jsonl"
+        target.write_text('{"type":"session_meta","payload":{}}\n')
+    # Cross the production branch with a small file. Its bounded adapter sniff and
+    # native session/conversation routes do not depend on the full-preview ceiling.
+    monkeypatch.setattr(jsonl_view, "_JSONL_PARSE_MAX_BYTES", 1)
+    path = target.relative_to(served.root).as_posix()
+    request = Request(
+        {"type": "http", "query_string": urlencode({"path": path}).encode(), "headers": []}
+    )
+    response = asyncio.run(server.api_file(request))
+    body = json.loads(bytes(response.body))
+    assert body["kind"] == "agent-log"
+    assert body["projection_limited"] is True and body["events"] == []
+    assert [(view["id"], view.get("default", False)) for view in body["views"]] == [
+        ("session", True),
+        ("tail", False),
+    ]
+    if catalogued:
+        assert ok(routes.session_handler, path=path)["session"]
+        assert ok(routes.conversation_handler, path=path)["source"]
+
+
+def test_large_unknown_jsonl_still_offers_only_tail(
+    served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (served.root / "unknown.jsonl").write_text('{"event":"ordinary log"}\n')
+    monkeypatch.setattr(jsonl_view, "_JSONL_PARSE_MAX_BYTES", 1)
+    request = Request({"type": "http", "query_string": b"path=unknown.jsonl", "headers": []})
+    response = asyncio.run(server.api_file(request))
+    body = json.loads(bytes(response.body))
+    assert body["kind"] == "unknown-jsonl" and body["projection_limited"] is True
+    assert [view["id"] for view in body["views"]] == ["tail"]
+
+
 def test_live_lists_what_a_probe_or_a_recent_update_vouches_for(served: syn.SyntheticHomes) -> None:
     body = ok(routes.live_handler)
-    assert list(body) == ["folder", "now", "total", "sessions"]
+    assert list(body) == ["folder", "now", "total", "sessions", "recent"]
     live = rows(body)
     assert {(r["agent"], r["session_id"]) for r in live} == {
         ("claude", syn.S1),
@@ -626,6 +795,102 @@ def test_live_lists_what_a_probe_or_a_recent_update_vouches_for(served: syn.Synt
     assert claude_row["title"] == "Synthetic session"  # joined from the catalog
     updated = [r["updated_at"] for r in live]
     assert updated == sorted(updated, reverse=True)  # pyright: ignore[reportArgumentType]
+
+
+def test_live_overview_groups_known_origins_and_keeps_unknown_rows(
+    served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listing = rows(ok(routes.sessions_handler, limit=routes.PAGE_MAX))
+    monkeypatch.setattr(
+        catalog.HomeCatalog,
+        "live",
+        lambda self, now: (
+            [
+                LiveSession(self.home.agent, str(row["session_id"]), "fixture", updated_at=now)
+                for row in listing
+                if row["agent"] == self.home.agent
+            ]
+            + [LiveSession(self.home.agent, "not-listed-yet", "fixture", updated_at=now)]
+        ),
+    )
+    active = rows(ok(routes.live_handler))
+    by_id = {str(row["session_id"]): row for row in active}
+    assert by_id[syn.S1]["group"] == "human"
+    assert by_id[syn.S2]["group"] == "automated"  # A scheduled Claude prompt.
+    assert by_id[syn.T3]["group"] == "automated"  # Codex guardian_review metadata.
+    assert by_id[syn.T2]["group"] == "automated"  # A recorded spawn edge.
+    assert by_id["not-listed-yet"]["group"] == "unknown"
+    assert len(active) == len(listing) + 2
+
+
+def test_recent_excludes_only_the_same_live_identity_and_refills_on_change(
+    served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = dataclasses.replace(
+        SessionSummary("codex", "shared"), last_activity=NOW, status="running"
+    )
+    sessions = [
+        (first, ".codex", True),
+        (first, "other/.codex", True),
+        (dataclasses.replace(first, agent="claude"), ".claude", True),
+    ] + [
+        (SessionSummary("codex", f"older-{i}", last_activity=NOW - i - 1), ".codex", True)
+        for i in range(routes.RECENT_ROWS + 1)
+    ]
+    scope = routes._Scope(  # pyright: ignore[reportPrivateUsage]
+        "",
+        NOW,
+        [],
+        {("codex", str(served.codex.path)): ".codex"},
+        [(served.codex, LiveSession("codex", "shared", "fixture", updated_at=NOW))],
+    )
+    monkeypatch.setattr(routes, "_scope", lambda *args, **kwargs: scope)
+    monkeypatch.setattr(routes._Scope, "sessions", lambda self: sessions)  # pyright: ignore[reportPrivateUsage]
+    body = ok(routes.live_handler)
+    recent = cast(dict[str, object], body["recent"])
+    assert len(rows(recent)) == routes.RECENT_ROWS
+    assert [(row["home"], row["session_id"]) for row in rows(recent)][:3] == [
+        (".claude", "shared"),
+        ("other/.codex", "shared"),
+        (".codex", "older-0"),
+    ]
+    scope.live.clear()
+    recent = cast(dict[str, object], ok(routes.live_handler)["recent"])
+    assert len(rows(recent)) == routes.RECENT_ROWS
+    assert {row["home"] for row in rows(recent)[:3]} == {".claude", ".codex", "other/.codex"}
+    scope.live.append((served.codex, LiveSession("codex", "shared", "fixture", updated_at=NOW)))
+    sessions[:] = [(first, ".codex", True)]
+    assert rows(cast(dict[str, object], ok(routes.live_handler)["recent"])) == []
+    scope.live.clear()
+    sessions.clear()
+    assert ok(routes.live_handler)["recent"] == {
+        "total": 0,
+        "limit": routes.RECENT_ROWS,
+        "sessions": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("session", "summarized", "group"),
+    [
+        (
+            SessionSummary("codex", "human", title="Automatic review", status="running"),
+            True,
+            "human",
+        ),
+        (SessionSummary("codex", "child", parent_id="parent"), False, "automated"),
+        (SessionSummary("codex", "automatic", origin="automation"), False, "automated"),
+        (SessionSummary("codex", "unknown", origin="unrecognized"), True, "unknown"),
+        (SessionSummary("claude", "pending"), False, "unknown"),
+        (SessionSummary("claude", "human"), True, "human"),
+        (SessionSummary("claude", "scheduled", origin="scheduled"), False, "automated"),
+        (None, False, "unknown"),
+    ],
+)
+def test_overview_origin_requires_evidence_not_a_title_or_recorded_status(
+    session: SessionSummary | None, summarized: bool, group: str
+) -> None:
+    assert routes._overview_group(session, summarized) == group  # pyright: ignore[reportPrivateUsage]
 
 
 def test_live_returns_every_session_counted_across_providers(
@@ -833,22 +1098,26 @@ def test_a_session_not_listed_yet_is_retryable_not_missing(
     """While the first pass is incomplete, an absent session may only be unlisted so far."""
 
     rollout = next(iter(_codex_rollouts(served)))
+    compressed = next(served.codex.path.glob("sessions/**/*.jsonl.zst"))
     with monkeypatch.context() as held:
         # A first pass that has not run: no request starts or waits for one.
         held.setattr(catalog.HomeCatalog, "refresh", lambda *_args, **_kwargs: None)
-        for handler in (routes.session_handler, routes.records_handler):
-            for params in (
-                {"path": f".claude/projects/-work-alpha/{syn.S1}.jsonl"},
-                {"path": rollout},
-                {"agent": "claude", "id": syn.S1},
-            ):
-                status, body = call(handler, **params)
-                assert status == 409, (handler.__name__, params, body)
-                assert body["code"] == "catalog_incomplete"
-                progress = body["progress"]
-                assert isinstance(progress, dict)
-                assert progress["state"] == "scanning"  # pyright: ignore[reportUnknownMemberType]
-                assert progress["complete"] is False  # pyright: ignore[reportUnknownMemberType]
+        by_id = {"agent": "claude", "id": syn.S1}
+        for handler, params in (
+            (routes.session_handler, by_id),
+            (routes.session_handler, {"path": compressed.relative_to(served.root).as_posix()}),
+            (routes.conversation_handler, {"path": compressed.relative_to(served.root).as_posix()}),
+            (routes.records_handler, by_id),
+            (routes.records_handler, {"path": f".claude/projects/-work-alpha/{syn.S1}.jsonl"}),
+            (routes.records_handler, {"path": rollout}),
+        ):
+            status, body = call(handler, **params)
+            assert status == 409, (handler.__name__, params, body)
+            assert body["code"] == "catalog_incomplete"
+            progress = body["progress"]
+            assert isinstance(progress, dict)
+            assert progress["state"] == "scanning"  # pyright: ignore[reportUnknownMemberType]
+            assert progress["complete"] is False  # pyright: ignore[reportUnknownMemberType]
     # Once the first pass has listed the home, a session it does not hold is missing.
     assert call(routes.session_handler, agent="claude", id="nope", sync=1, now=NOW)[0] == 404
     assert ok(routes.session_handler, agent="claude", id=syn.S1)["session"]

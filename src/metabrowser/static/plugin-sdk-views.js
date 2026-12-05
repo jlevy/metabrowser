@@ -805,6 +805,17 @@
   }
   const lineAnchors = definedLineAnchors;
   const { delegateOwnerAttribute, ownDelegate, escapeHtml, formatSize } = mb;
+  const viewNumberOptions = /** @type {const} */ ({
+    decimal: { maximumFractionDigits: 2 },
+    compact: { notation: "compact", maximumSignificantDigits: 3 },
+  });
+  /** @type {Partial<Record<keyof typeof viewNumberOptions, Intl.NumberFormat>>} */
+  const viewNumbers = {};
+  /** @type {Window["metabrowser"]["formatNumber"]} */
+  const formatNumber = (value, style = "decimal") => {
+    viewNumbers[style] ??= new Intl.NumberFormat(undefined, viewNumberOptions[style]);
+    return viewNumbers[style].format(value);
+  };
 
   /**
    * @typedef {{
@@ -3829,6 +3840,38 @@
     return mount(host, mb, options);
   };
 
+  /** @type {Window["metabrowser"]["mountMarkdownFragment"]} */
+  const mountMarkdownFragment = async (host, { path, sourceText, signal }) => {
+    const [rendered] = await Promise.all([
+      mb.fetchKpressRender({ path }, "document", {
+        sourceText,
+        signal,
+        dedupKey: host,
+        fragment: true,
+      }),
+      mb.ensureAsset("inert-html"),
+    ]);
+    signal?.throwIfAborted();
+    const inert = global.MetabrowserInertHtml;
+    if (!inert) {
+      throw new Error("The inert Markdown renderer is unavailable");
+    }
+    const doc = host.ownerDocument;
+    const wrapper = doc.createElement("div");
+    wrapper.className = "metabrowser-kpress-host";
+    const article = doc.createElement("article");
+    article.className = "kpress kpress-inert";
+    article.append(
+      inert.kpressProse(
+        inert.sanitizeHtml(rendered.html, null, false, { allowImages: false }),
+        doc,
+      ),
+    );
+    wrapper.append(article);
+    host.replaceChildren(wrapper);
+    return { dispose: () => wrapper.remove() };
+  };
+
   const zap = // Lucide `zap`
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>';
   const controls = mb.filterControls;
@@ -3857,6 +3900,7 @@
     mountStructuredNodeTable,
     createStructuredPageReader,
     mountStructuredExcerpt,
+    mountMarkdownFragment,
 
     actorIdentity,
     actorIdentityHtml,
@@ -3869,6 +3913,7 @@
     distributionColor,
     externalLinkMenuItems,
     forgetPreview,
+    formatNumber,
     giveAuthorTitlesBack,
     loadChangedFilesTree,
     loadRepositoryLinks,

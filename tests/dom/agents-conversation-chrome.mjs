@@ -16,6 +16,124 @@ const click = (css) => chrome.evaluate(`document.querySelector(${selector(css)})
 const text = (css) => chrome.evaluate(`document.querySelector(${selector(css)}).textContent`);
 const visibleFrame = ".agents-conversation-frame:not([hidden])";
 
+async function revealActivity(css) {
+  await chrome.evaluate(`(() => {
+    let node = document.querySelector(${selector(css)})?.parentElement;
+    while (node) {
+      if (node instanceof HTMLDetailsElement) node.open = true;
+      node = node.parentElement;
+    }
+  })()`);
+}
+
+async function checkActivitySuspendsChild(inline, nestedBranch) {
+  const childId = claudeChild
+    .split("/")
+    .at(-1)
+    .replace(/\.jsonl$/, "");
+  await chrome.evaluate(`(() => {
+    const mb = window.metabrowser;
+    const probe = window.activityChildProbe = {
+      watchFile: mb.watchFile, fetchPage: window.fetch, active: 0, requests: [],
+    };
+    mb.watchFile = (path, options) => {
+      if (path !== ${selector(claudeChild)}) return probe.watchFile(path, options);
+      probe.active += 1;
+      probe.change = options.onChange;
+      options.onState?.("live");
+      return () => { probe.active -= 1; };
+    };
+    window.fetch = async (input, options) => {
+      const url = new URL(input instanceof Request ? input.url : input, location.href);
+      if (url.pathname !== "/api/plugin/agents/conversation" ||
+          (url.searchParams.get("id") !== ${selector(childId)} &&
+           url.searchParams.get("path") !== ${selector(claudeChild)})) {
+        return probe.fetchPage(input, options);
+      }
+      const request = { after: url.searchParams.get("after"), done: false };
+      probe.requests.push(request);
+      try {
+        const response = await probe.fetchPage(input, options);
+        request.cursor = (await response.clone().json()).after;
+        return response;
+      } finally {
+        request.done = true;
+      }
+    };
+  })()`);
+  try {
+    await click(`${inline} > summary`);
+    await wait(`${nestedBranch} .agents-conversation-events > li`);
+    await chrome.waitFor(`window.activityChildProbe.active === 1 &&
+      window.activityChildProbe.requests.every(request => request.done)`);
+    const held = await chrome.evaluate(`(() => {
+      const probe = window.activityChildProbe;
+      probe.branch = document.querySelector(${selector(nestedBranch)});
+      probe.fold = document.querySelector(${selector(inline)});
+      probe.activity = probe.fold.closest(".agents-conversation-activity").querySelector(":scope > details");
+      return { cursor: probe.requests.at(-1).cursor, reads: probe.requests.length };
+    })()`);
+    const toggleActivity = (open) =>
+      chrome.evaluate(`new Promise(resolve => {
+        const activity = window.activityChildProbe.activity;
+        activity.addEventListener("toggle", resolve, { once: true });
+        activity.open = ${open};
+      })`);
+    await toggleActivity(false);
+    assert.equal(
+      await chrome.evaluate("window.activityChildProbe.active"),
+      0,
+      "collapsing Activity releases its expanded child's live watch",
+    );
+    const hiddenText = "Synthetic child reply appended while Activity is collapsed";
+    await appendFile(
+      resolve(root, claudeChild),
+      `${JSON.stringify({
+        type: "assistant",
+        timestamp: new Date().toISOString(),
+        isSidechain: true,
+        message: { role: "assistant", content: [{ type: "text", text: hiddenText }] },
+      })}\n`,
+    );
+    // Deliver a notification already queued at unwatch, then cross the read scheduler
+    // and one paint frame. A suspended branch must remain silent at both boundaries.
+    await chrome.evaluate(`(async () => {
+      window.activityChildProbe.change({ path: ${selector(claudeChild)} });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      await new Promise(requestAnimationFrame);
+    })()`);
+    assert.equal(await chrome.evaluate("window.activityChildProbe.requests.length"), held.reads);
+    assert.doesNotMatch(await text(nestedBranch), new RegExp(hiddenText));
+    assert.equal(await chrome.evaluate("window.activityChildProbe.fold.open"), true);
+    await toggleActivity(true);
+    await chrome.waitFor(
+      `document.querySelector(${selector(nestedBranch)})?.textContent.includes(${selector(hiddenText)}) &&
+       window.activityChildProbe.requests.every(request => request.done)`,
+    );
+    assert.deepEqual(
+      await chrome.evaluate(
+        `window.activityChildProbe.requests.slice(${held.reads}).map(request => request.after)`,
+      ),
+      [held.cursor],
+      "reopening Activity resumes once from the retained child's cursor",
+    );
+    assert.equal(
+      await chrome.evaluate(
+        `window.activityChildProbe.branch === document.querySelector(${selector(nestedBranch)})`,
+      ),
+      true,
+      "Activity keeps the existing expanded child branch",
+    );
+    assert.equal((await text(nestedBranch)).split(hiddenText).length, 2);
+  } finally {
+    await chrome.evaluate(`(() => {
+      const probe = window.activityChildProbe;
+      window.metabrowser.watchFile = probe.watchFile;
+      window.fetch = probe.fetchPage;
+    })()`);
+  }
+}
+
 async function open(path, checkAutomaticConversation) {
   await chrome.send("Page.navigate", { url: `${base}/view/${path}` });
   // The shell mounts a focus-inert copy while it reads the session's initial events.
@@ -28,6 +146,12 @@ async function open(path, checkAutomaticConversation) {
     await chrome.waitFor(
       `document.querySelector(${selector(mode)})?.getAttribute("aria-selected") === "true"`,
     );
+    assert.deepEqual(
+      await chrome.evaluate(
+        `[...document.querySelector(${selector(mode)}).parentElement.children].map(tab => tab.textContent)`,
+      ),
+      ["Conversation", "Events"],
+    );
     assert.equal(
       await chrome.evaluate(
         `performance.getEntriesByType("resource").some(entry => entry.name.includes("/api/plugin/agents/records?"))`,
@@ -36,12 +160,10 @@ async function open(path, checkAutomaticConversation) {
       "a readable session opens on Conversation before fetching Events",
     );
     await checkAutomaticConversation?.(mode);
-    await chrome.evaluate(
-      `document.querySelector(${selector(mode)}).previousElementSibling.click()`,
-    );
+    await chrome.evaluate(`document.querySelector(${selector(mode)}).nextElementSibling.click()`);
     const untouched = await chrome.evaluate(`(() => {
       const tab = document.querySelector(${selector(mode)});
-      const events = tab.previousElementSibling;
+      const events = tab.nextElementSibling;
       events.focus();
       const modified = ["altKey", "ctrlKey", "metaKey", "shiftKey"].every(modifier => {
         const key = new KeyboardEvent("keydown", {
@@ -68,6 +190,15 @@ async function open(path, checkAutomaticConversation) {
       true,
       "keyboard tab switch selects and focuses Conversation",
     );
+    for (const [key, code, expected] of [
+      ["End", 35, "Events"],
+      ["Home", 36, "Conversation"],
+    ]) {
+      const input = { key, code: key, windowsVirtualKeyCode: code };
+      await chrome.send("Input.dispatchKeyEvent", { type: "keyDown", ...input });
+      await chrome.send("Input.dispatchKeyEvent", { type: "keyUp", ...input });
+      assert.equal(await chrome.evaluate("document.activeElement.textContent"), expected);
+    }
   } catch (error) {
     const state = await chrome.evaluate(`({
       focused: document.activeElement?.outerHTML.slice(0, 160),
@@ -85,6 +216,12 @@ async function open(path, checkAutomaticConversation) {
 async function checkUnavailableChild(mode) {
   const details = ".agents-conversation-child > details";
   await wait(`${details}:not([open])`);
+  assert.equal(
+    await chrome.evaluate(`document.querySelector('.agents-conversation-activity > details').open`),
+    false,
+    "initial work is collapsed around the messages",
+  );
+  await revealActivity(details);
   assert.equal(
     await chrome.evaluate(`document.querySelectorAll(".agents-conversation-branch").length`),
     1,
@@ -169,6 +306,40 @@ try {
     );
   }
   await chrome.send("Emulation.clearDeviceMetricsOverride");
+  const find = ".agents-conversation-find";
+  await click(`${find} > summary`);
+  await chrome.waitFor(`document.activeElement === document.querySelector("${find} input")`);
+  await chrome.evaluate(`(() => {
+    const input = document.querySelector("${find} input");
+    input.value = "spawn_agent";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  assert.equal(
+    await chrome.evaluate(`(() => {
+      const input = document.querySelector("${find} input");
+      return ["altKey", "ctrlKey", "metaKey", "isComposing"].every(modifier => {
+        const event = new KeyboardEvent("keydown", {
+          key: "Enter", bubbles: true, cancelable: true, [modifier]: true,
+        });
+        return input.dispatchEvent(event) && !document.querySelector("[data-conversation-match]");
+      });
+    })()`),
+    true,
+    "Find leaves browser chords and composition alone",
+  );
+  await chrome.evaluate(`document.querySelector("${find} input").dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+  )`);
+  await wait("[data-conversation-match]");
+  assert.match(await text("[data-conversation-match]"), /spawn_agent/);
+  assert.equal(
+    await chrome.evaluate(
+      'document.querySelector("[data-conversation-match]").closest(".agents-conversation-activity > details").open',
+    ),
+    true,
+  );
+  await click(`${find} > summary`);
+  await chrome.waitFor('!document.querySelector("[data-conversation-match]")');
   assert.match(await text(".agents-conversation-prompt .visually-hidden"), /User/);
   assert.match(
     await text(".agents-conversation-message:not(.agents-conversation-prompt) .visually-hidden"),
@@ -180,14 +351,34 @@ try {
   await wait(".agents-conversation-nested .agents-conversation-events > li");
   const grandchild = `.agents-conversation-nested ${inline}`;
   await wait(`${grandchild}:not([open])`);
+  await revealActivity(grandchild);
   await click(`${grandchild} > summary`);
   const grandchildRows =
     ".agents-conversation-nested .agents-conversation-nested .agents-conversation-events";
   await wait(`${grandchildRows} > li`);
   assert.match(await text(grandchildRows), /nested Codex reply/);
+  await chrome.evaluate(
+    `document.querySelector(${selector(`${grandchildRows} .agents-conversation-text`)}).scrollIntoView({ block: "center" })`,
+  );
+  const indexedMarkdown = `${grandchildRows} .agents-conversation-markdown strong`;
+  await wait(indexedMarkdown);
+  assert.equal(await text(indexedMarkdown), "nested Codex reply");
   await click(`${grandchildRows} button.agents-conversation-json`);
   await wait(".agents-conversation-source-dialog[open] .structured-tree");
   assert.match(await text(".agents-conversation-source-location"), /thread_history_1\.sqlite/);
+  const sourceDisclosure = ".agents-conversation-source-dialog .modal-body > details";
+  assert.equal(
+    await chrome.evaluate(`document.querySelector(${selector(sourceDisclosure)}).open`),
+    false,
+    "source syntax highlighting is deferred until the reader expands it",
+  );
+  await click(`${sourceDisclosure} > summary`);
+  await wait(".agents-conversation-source-dialog pre code");
+  assert.deepEqual(
+    JSON.parse(await text(".agents-conversation-source-dialog pre code")),
+    { type: "agentMessage", text: "**nested Codex reply**" },
+    "Source and the YAML-styled Tree inspect the same retained original record",
+  );
   await click(
     ".agents-conversation-source-dialog .modal-close, .agents-conversation-source-dialog .modal-header button",
   );
@@ -202,11 +393,90 @@ try {
   );
   await wait(`${grandchild}[open]`);
 
+  const pairedActivity = [
+    {
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu_pair_chrome",
+            name: "Bash",
+            input: { command: "echo fixture" },
+          },
+        ],
+      },
+    },
+    {
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_pair_chrome",
+            content: "Fixture pairing output",
+          },
+        ],
+      },
+    },
+    {
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "image",
+            filename: "fixture-image.png",
+            source: { type: "url", url: "https://example.invalid/private-fixture.png" },
+          },
+        ],
+      },
+    },
+  ];
+  await appendFile(
+    resolve(root, claude),
+    pairedActivity
+      .map((record) => `${JSON.stringify({ ...record, timestamp: new Date().toISOString() })}\n`)
+      .join(""),
+  );
   await open(claude);
+  const attachments = '.agents-conversation-attachments[aria-label="Attachments"]';
+  await wait(attachments);
+  assert.match(await text(attachments), /fixture-image\.png/);
+  assert.equal(
+    await chrome.evaluate(
+      `document.querySelector(${selector(attachments)}).querySelector("img, a") === null`,
+    ),
+    true,
+    "attachment labels render without opening recorded sources",
+  );
+  const paired = `Array.from(document.querySelectorAll(".agents-conversation-tool-peer:not([hidden])"))
+    .find(button => button.parentElement.textContent.includes("echo fixture"))`;
+  await chrome.waitFor(`Boolean(${paired})`);
+  assert.equal(
+    await chrome.evaluate(`Array.from((${paired}).parentElement.querySelectorAll("details"))
+      .some(details => !details.open && details.querySelector("summary").textContent === "Arguments")`),
+    true,
+    "structured commands keep their full arguments one disclosure away",
+  );
+  await chrome.evaluate(`(() => {
+    const button = ${paired};
+    for (let node = button.parentElement; node; node = node.parentElement) {
+      if (node instanceof HTMLDetailsElement) node.open = true;
+    }
+    button.click();
+  })()`);
+  assert.equal(await chrome.evaluate("document.activeElement.textContent"), "Tool output");
+  assert.match(
+    await chrome.evaluate("document.activeElement.parentElement.textContent"),
+    /Fixture pairing output/,
+  );
   await wait(`${inline}:not([open])`);
-  await click(`${inline} > summary`);
+  await revealActivity(inline);
   const nestedBranch = ".agents-conversation-nested .agents-conversation-branch";
-  await wait(`${nestedBranch} .agents-conversation-events > li`);
+  await checkActivitySuspendsChild(inline, nestedBranch);
   const live = `${nestedBranch} .agents-conversation-toolbar button`;
   await click(live);
   const newText = "Synthetic child reply appended while paused";
@@ -217,7 +487,7 @@ try {
       type: "assistant",
       timestamp: current,
       isSidechain: true,
-      message: { role: "assistant", content: [{ type: "text", text: newText }] },
+      message: { role: "assistant", content: [{ type: "text", text: `**${newText}**` }] },
     })}\n`,
   );
   assert.equal(
@@ -233,6 +503,34 @@ try {
     (await text(nestedBranch)).split(newText).length,
     2,
     "the new child message appears once after resume",
+  );
+  const latestMessage = `${nestedBranch} .agents-conversation-events > li:last-child`;
+  await chrome.evaluate(
+    `document.querySelector(${selector(latestMessage)}).scrollIntoView({block: 'center'})`,
+  );
+  const emphasis = `${latestMessage} .agents-conversation-markdown strong`;
+  await wait(emphasis);
+  assert.equal(
+    await text(emphasis),
+    newText,
+    "visible assistant Markdown uses the shared inert fragment renderer",
+  );
+  await chrome.evaluate(
+    `window.conversationFragmentProbe = document.querySelector(${selector(emphasis)})`,
+  );
+  await click('#preview-pane > [data-active-view="true"] [data-agents-mode="events"]');
+  assert.equal(
+    await chrome.evaluate("window.conversationFragmentProbe.isConnected"),
+    true,
+    "a hidden conversation retains its finalized inert fragment",
+  );
+  await click('#preview-pane > [data-active-view="true"] [data-agents-mode="conversation"]');
+  assert.equal(
+    await chrome.evaluate(
+      `window.conversationFragmentProbe === document.querySelector(${selector(emphasis)})`,
+    ),
+    true,
+    "returning to Conversation preserves the rendered message node",
   );
   console.log("Nested Codex and Claude conversations, JSON Tree, focus and live resume passed");
 } finally {

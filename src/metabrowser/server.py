@@ -278,6 +278,7 @@ from metabrowser.source import (
     require_filesystem_hooks,
     require_filter_capabilities,
     require_source_capability,
+    resolve_content,
     resolve_session_identity,
     session_filesystem_root,
     unsupported_source_payload,
@@ -1739,7 +1740,8 @@ async def index(
     """
     # Every asset address on the page names the stamps taken here, in a thread for a live
     # tree, so this comes before the first one is written.
-    plugin_asset_config, kpress_prefix = await _shell_asset_config()
+    with server_timing.phase("shell-assets"):
+        plugin_asset_config, kpress_prefix = await _shell_asset_config()
 
     subject = get_source_session().subject
     pin = as_git_revision_subject(subject)
@@ -2156,22 +2158,23 @@ async def index(
         )
         try:
             runtime = _inventory_runtime_for(request)
-            initial_read = await runtime.coordinator.read(
-                ReadRequest(
-                    queries=(
-                        *(
-                            DirectoryQuery(
-                                query_id=f"initial-tree-{index}",
-                                path=path,
-                                max_depth=1,
-                                max_rows=_INLINE_INITIAL_TREE_ROWS,
-                            )
-                            for index, path in enumerate(["", *ancestors])
-                        ),
-                        EntryQuery(query_id="initial-root", path=""),
+            with server_timing.phase("inline-tree"):
+                initial_read = await runtime.coordinator.read(
+                    ReadRequest(
+                        queries=(
+                            *(
+                                DirectoryQuery(
+                                    query_id=f"initial-tree-{index}",
+                                    path=path,
+                                    max_depth=1,
+                                    max_rows=_INLINE_INITIAL_TREE_ROWS,
+                                )
+                                for index, path in enumerate(["", *ancestors])
+                            ),
+                            EntryQuery(query_id="initial-root", path=""),
+                        )
                     )
                 )
-            )
             root_entry = initial_read.result.completed_projection("initial-root")
             if not isinstance(root_entry, EntryProjection):
                 raise TypeError("the initial-root read returned the wrong projection")
@@ -4595,6 +4598,55 @@ def _frontmatter_detail(reason: str | None) -> dict[str, str]:
     return {} if reason is None else {"frontmatter_error_detail": reason}
 
 
+async def _kpress_fragment(request: Request, subpath: str, content: str, size: int) -> Response:
+    """Render supplied text with an existing source identity as its context."""
+    try:
+        source = await resolve_content(subpath)
+    except ContentReadError as exc:
+        return JSONResponse(content_error_wire(exc), status_code=exc.http_status)
+    if source is None:
+        return JSONResponse({"error": "Not found"}, status_code=404)
+    key = await asyncio.to_thread(text_identity, content)
+    try:
+        with server_timing.phase("render"):
+            rendered = await unless_disconnected(
+                request,
+                shared_worker().render_inert(
+                    InertRender(
+                        source_text=content,
+                        source_path=subpath,
+                        identity=key,
+                        kind="markdown",
+                        view="document",
+                        ext=".md",
+                        mtime_hash=key,
+                        size=size,
+                        include_toc="off",
+                    )
+                ),
+            )
+    except InertRenderRefused as refused:
+        return JSONResponse(
+            kpress_refusal_payload(refused, subpath),
+            status_code=refused.http_status,
+            headers={"cache-control": "no-cache"},
+        )
+    except kpress_adapter.KPressInvalidRequestError as exc:
+        return _kpress_render_refusal(str(exc))
+    except kpress_adapter.KPressRenderError as exc:
+        return JSONResponse(
+            {
+                "type": "kpress_render_error",
+                "error": kpress_adapter.RENDER_FAILED_MESSAGE,
+                "detail": str(exc),
+            },
+            status_code=502,
+        )
+    if rendered is None:
+        return Response(status_code=CLIENT_CLOSED)
+    return JSONResponse(rendered, headers={"cache-control": "no-cache"})
+
+
 @log_async_calls(if_slower_than=0.1)
 async def api_kpress_render(request: Request) -> Response:
     """Render a safe served-root-relative file through the KPress adapter."""
@@ -4622,12 +4674,14 @@ async def api_kpress_render(request: Request) -> Response:
         view = body.get("view", "document")
         profile_value = body.get("profile")
         source_override = body.get("source_text")
+        fragment = body.get("fragment", False)
         # Same JSON-type contract as export: an absent or null profile means
         # the default, and a present one must be a string. `false` or `0` is a
         # malformed body, not a request for the default.
         if (
             not all(isinstance(value, str) for value in (subpath, view))
             or not isinstance(source_override, str)
+            or not isinstance(fragment, bool)
             or (profile_value is not None and not isinstance(profile_value, str))
         ):
             return _kpress_render_refusal("Invalid render body fields")
@@ -4646,6 +4700,10 @@ async def api_kpress_render(request: Request) -> Response:
                 },
                 status_code=413,
             )
+        if fragment:
+            if view != "document" or profile is not None:
+                return _kpress_render_refusal("Fragments use the document view without a profile")
+            return await _kpress_fragment(request, subpath, source_override, source_size)
     else:
         subpath = request.query_params.get("path", "")
         view = request.query_params.get("view", "document")

@@ -54,6 +54,7 @@ function usage() {
     "  --timeout-ms N      Application-settle timeout (default 180000)",
     "  --width N           Viewport width (default 1600)",
     "  --height N          Viewport height (default 900)",
+    "  --startup-span NAME Wait for a named startup: span from the view before export",
     "  --scenario NAME     Interaction scenario: git-revisions, file-views, git-history-depth, or git-history-rebase",
     "  --history-rows N    Required target row count for git-history-depth",
   ].join("\n");
@@ -68,6 +69,7 @@ function parseArgs(argv) {
     output: "",
     probe: "",
     scenario: "",
+    startupSpan: "",
     timeoutMs: DEFAULT_TIMEOUT_MS,
     url: "",
     width: DEFAULT_VIEWPORT.width,
@@ -99,6 +101,8 @@ function parseArgs(argv) {
       options.probe = value;
     } else if (argument === "--scenario") {
       options.scenario = value;
+    } else if (argument === "--startup-span") {
+      options.startupSpan = value;
     } else if (argument === "--timeout-ms") {
       options.timeoutMs = Number(value);
     } else if (argument === "--url") {
@@ -136,6 +140,12 @@ function parseArgs(argv) {
     }
   } else if (options.historyRows !== 0) {
     throw new Error("--history-rows is only valid with --scenario git-history-depth");
+  }
+  if (
+    options.startupSpan &&
+    (options.scenario || !/^startup:[a-zA-Z0-9:-]+$/.test(options.startupSpan))
+  ) {
+    throw new Error("--startup-span requires a startup: label and no interaction scenario");
   }
   return options;
 }
@@ -2373,8 +2383,24 @@ async function capture(options) {
     // application state or adding application work to one side of a comparison.
     const inputPulse = await startTrustedInputPulse(session);
     let inputPulseCount;
+    let indexObservedMs;
     try {
-      await waitForIndex(options.url, options.timeoutMs);
+      const label = JSON.stringify(options.startupSpan);
+      [indexObservedMs] = await Promise.all([
+        waitForIndex(options.url, options.timeoutMs).then(() =>
+          evaluate(session, "Math.round(performance.now())"),
+        ),
+        options.startupSpan &&
+          waitFor(
+            () =>
+              evaluate(
+                session,
+                `window.metabrowser.perf.snapshot().label_totals.some(row => row.label === ${label})`,
+              ),
+            options.timeoutMs,
+            options.startupSpan,
+          ),
+      ]);
       // Completion can arm idle and timeout work (subtree warming, optional
       // assets). Let those callbacks become observable before declaring the
       // client quiet, then require a stable zero-in-flight window.
@@ -2404,6 +2430,7 @@ async function capture(options) {
     }
     assertControlledInputCount(payload.interaction_inputs, inputPulseCount);
     payload.page_exceptions = pageExceptions;
+    payload.file_index_observed_ms = indexObservedMs;
     // Close the responsiveness profile before forcing collection. Otherwise
     // measurement-only GC extends the profile after the input pulse stops,
     // dilutes its loading-window coverage, and can appear as product blocking.
