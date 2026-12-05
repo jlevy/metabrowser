@@ -75,7 +75,6 @@ async function run() {
     groupKey,
     meterCeilings,
     meterStartCeilings,
-    packetFlowScales,
     packetParts,
     perMinute,
   } = await import("../../src/metabrowser/builtin_plugins/agents/usage-model.js");
@@ -420,10 +419,6 @@ async function run() {
     expandedBoth,
   );
   assert.equal(bins.length, 13);
-  assert.deepEqual(packetFlowScales(null), { input: 0, output: 0 });
-  assert.deepEqual(packetFlowScales({ input: 400, output: 100 }), { input: 1, output: 0.5 });
-  assert.deepEqual(packetFlowScales({ input: 100, output: 400 }), { input: 0.5, output: 1 });
-  assert.deepEqual(packetFlowScales({ input: 0, output: 400 }), { input: 0, output: 1 });
   const parts = Object.fromEntries(
     ["responses", "input", "output"].map((metric) => {
       const packet = packetParts(bins.at(-1), metric);

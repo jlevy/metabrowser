@@ -196,7 +196,7 @@ export function mountHome(container, ctx, mb) {
     }
     /** @type {Array<[string, string[]]>} */
     const meterSections = [
-      ["agents-meter-head", ["agents-meter-latest", "agents-meter-lanes", "agents-meter-coverage"]],
+      ["agents-meter-head", ["agents-meter-lanes", "agents-meter-coverage"]],
       ["agents-meter-history-head", ["agents-meter-history", "agents-turn-activity"]],
     ];
     for (const [headerClass, contentClasses] of meterSections) {
