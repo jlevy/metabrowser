@@ -1,7 +1,7 @@
 name: Native hosted task and asset diagnosis
 on:
   push:
-    branches: ["codex/cli-0170-native-source-task"]
+    branches: ["codex/cli-0170-native-source-task-v2"]
 permissions:
   contents: read
 concurrency:
@@ -48,7 +48,9 @@ jobs:
         with:
           node-version: "24.18.0"
       - name: Verify frozen diagnostic sources
-        run: node .github/native-source-task/run-hosted.mjs --verify-only
+        run: |
+          node .github/native-source-task/run-hosted.mjs --verify-only
+          node --test .github/native-source-task/contract.test.mjs
       - name: Install the exact locked development runtime
         run: |
           uv python install

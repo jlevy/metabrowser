@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-export function phases(record) {
+export function phases(record, bodyBytes) {
   const d = record.source_open_diagnostic;
   assert.equal(d?.selected_is_unique_exact_request, true);
   assert.equal(d.exact_match_count, 1);
@@ -16,8 +16,8 @@ export function phases(record) {
   assert.equal(url.searchParams.get("path"), "minified-2mib.txt");
   assert.equal(request.initiator_type, "fetch");
   assert(request.start_ms <= request.response_start_ms && request.response_start_ms <= request.response_end_ms);
-  assert.equal(request.encoded_bytes, 2282096);
-  assert.equal(request.decoded_bytes, 2282096);
+  assert.equal(request.encoded_bytes, bodyBytes);
+  assert.equal(request.decoded_bytes, bodyBytes);
   const t = label => {
     const values = d.phases.filter(x => x.label === label);
     assert(values.length > 0, `missing ${label}`);

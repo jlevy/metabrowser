@@ -31,15 +31,21 @@ depend on measurements. All planned slots remain explicit when incomplete.
   opening, layout, frame, scroll and footprint metrics. Only additive markers and
   bounded diagnostic task callbacks change the measured page.
 
-The static control page uses the existing same-origin static mount: no proxy, alternate
-server, API route, decode path or cache warm-up is introduced. The fixture remains the
-stock 2 MiB single-line corpus generated from the pinned vendor source. The server
-corpus hash, page content hash, character and UTF-8 lengths, exact selected API request,
-and original 2,282,096-byte Resource Timing body counts must agree. The full parsed
-JSON's canonical hash must match across all admitted conditions. The prior experiment
-did not retain JSON response bytes, so this proves current semantic-payload equality and
-the original wire count, not an independently known prior wire digest. Hashing and
-serialization happen only after the timed page work.
+The static control page uses the existing same-origin static mount and the stock file
+API. The fixture remains the stock 2 MiB single-line corpus generated from the pinned
+vendor source. A single untimed request to the actual server before the three warm-ups
+records the uncompressed body length and digest. It verifies the fixture’s content hash
+and records the full parsed JSON’s canonical hash, including file metadata. All arms
+must report the same request URL, two Resource Timing body counts, fixture content and
+canonical JSON as that independent receipt. The JSON length can vary with file
+metadata across individual hosts. The same receipt applies to every arm on the host.
+Page-side hashing and serialization follow the timed work. If all three warm-ups fail
+admission, no measured arm starts.
+
+The first run archived all 21 receipts and failed its fixed body-size assertion before
+any result was admitted. The file metadata contributes to the JSON body, so a prior
+host’s byte length is not a fixture identity. Its failed verdict stays in the record.
+[First run](https://github.com/jlevy/metabrowser/actions/runs/47487003243).
 
 ## Task and asset receipts
 

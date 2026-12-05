@@ -45,6 +45,7 @@ import { Cleanup, cleanUpBeforeExit, startMetab, terminate, within } from "./pro
 import { BENCHMARK_ASSETS, startStatic } from "./static-server.mjs";
 import { median } from "./summary.mjs";
 import { CASE, EXPERIMENT, PAIRS, SCHEDULE, admissionErrors, requireHosted, summarizeForeground } from "../../../.github/native-source-task/contract.mjs";
+import { capturePayloadReceipt } from "../../../.github/native-source-task/payload.mjs";
 
 /**
  * @typedef {import("./summary.mjs").Metric} Metric
@@ -1351,6 +1352,7 @@ async function measure(options, caseNames, cleanup) {
     treemap = { origin: server.origin, ...(await awaitTreemapIndex(server.origin)) };
   }
   const servers = { metab: metab.origin, static: files.origin, treemap: treemap?.origin ?? null };
+  const expectedSourcePayload = await capturePayloadReceipt(servers.metab);
   /**
    * @type {RunMeta & {
    *   pairs: number, cases: string[], viewport: string, cores: number,
@@ -1368,6 +1370,7 @@ async function measure(options, caseNames, cleanup) {
     cases: caseNames,
     viewport: `${WIDTH} x ${HEIGHT}`,
     corpora: manifest,
+    expected_source_payload: expectedSourcePayload,
     ...(corpora.treemap && treemap
       ? {
           treemap_corpus: {
@@ -1444,7 +1447,7 @@ async function measure(options, caseNames, cleanup) {
           record,
           metrics,
         };
-        sample.refusals = admissionErrors(sample);
+        sample.refusals = admissionErrors(sample, expectedSourcePayload);
         samples.push(sample);
         fs.appendFileSync(samplesPath, `${JSON.stringify(sample)}\n`);
         console.error(
@@ -1452,6 +1455,9 @@ async function measure(options, caseNames, cleanup) {
             `${condition} in ${sample.wall_ms} ms at load ${load[0]}${locked ? ", screen locked" : ""}` +
             (error ? `: FAILED: ${error}` : ""),
         );
+      }
+      if (warmup && samples.every(sample => sample.refusals.length > 0)) {
+        throw Error("The three warm-ups all failed receipt admission; measured blocks were not started");
       }
     }
   }

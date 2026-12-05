@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import {EXPERIMENT, validateNative} from "./native-receipts.mjs";
 import {phases as stockPhases} from "./stock-phases.mjs";
+import {CONTENT_SHA256, FILE_API, validatePayloadReceipt} from "./payload.mjs";
 export {EXPERIMENT};
+export {CONTENT_SHA256};
 export const CASE="source-minified-2mib", PAIRS=6;
-export const CONTENT_SHA256="d67bc592959a08c003c61d2667c1e12b90d9fa6f41bd5124119a0aff36006fda";
 export const CONDITIONS=["bare","mount","app"];
 // Six balanced Latin-order blocks: every condition occupies each position twice.
 const ORDERS=[CONDITIONS,["mount","app","bare"],["app","bare","mount"],CONDITIONS,["mount","app","bare"],["app","bare","mount"]];
@@ -13,7 +14,7 @@ export function requireHosted(env=process.env,platform=process.platform){
   assert.equal(platform,"darwin");
   for(const [key,value] of Object.entries({GITHUB_ACTIONS:"true",RUNNER_ENVIRONMENT:"github-hosted",RUNNER_OS:"macOS",CI:"true",MB_NATIVE_FOREGROUND_EXPERIMENT:EXPERIMENT}))assert.equal(env[key],value,key);
 }
-export function taskPhases(record){
+export function taskPhases(record, expectedPayload){
   const d=record.source_task_diagnostic;
   assert.equal(d?.schema,"native-source-task-receipt/v1");assert.equal(d.dropped,0);
   assert(CONDITIONS.includes(d.condition));
@@ -22,6 +23,7 @@ export function taskPhases(record){
   assert.equal(page.origin,d.page_origin);assert.equal(page.protocol,"http:");assert.equal(page.hostname,"127.0.0.1");
   assert.equal(page.username,"");assert.equal(page.password,"");assert.equal(page.hash,"");assert.equal(page.search,"");
   assert.equal(page.pathname,d.condition==="app"?"/view/minified-2mib.txt":"/static/native-source-task-control.html");
+  const expected=validatePayloadReceipt(expectedPayload,page.origin);
   assert(Array.isArray(d.events)&&d.events.length<=128);
   for(const [i,event] of d.events.entries()){
     assert(typeof event.label==="string"&&Number.isFinite(event.at_ms)&&event.at_ms>=0);
@@ -32,15 +34,15 @@ export function taskPhases(record){
   const ordered=labels=>{const times=labels.map(t);for(let i=1;i<times.length;i++)assert(times[i]>=times[i-1],`phase order ${labels[i-1]} -> ${labels[i]}`);};
   assert.equal(d.request_count,1);assert.equal(d.requests.length,1);
   const r=d.requests[0],url=new URL(r.name);
-  assert.equal(r.name,new URL("/api/file?path=minified-2mib.txt",page).href);
+  assert.equal(r.name,new URL(FILE_API,page).href);
   assert.equal(url.origin,page.origin);assert.equal(url.pathname,"/api/file");assert.deepEqual([...url.searchParams],[['path','minified-2mib.txt']]);assert.equal(url.hash,"");
-  assert.equal(r.initiator_type,"fetch");assert.equal(r.encoded_bytes,2282096);assert.equal(r.decoded_bytes,2282096);
+  assert.equal(r.initiator_type,"fetch");assert.equal(r.encoded_bytes,expected.body_bytes);assert.equal(r.decoded_bytes,expected.body_bytes);
   for(const key of ["start_ms","response_start_ms","response_end_ms"])assert(Number.isFinite(r[key])&&r[key]>=0);
   assert(r.start_ms<=r.response_start_ms&&r.response_start_ms<=r.response_end_ms);
   ordered(["file.fetch.start","file.headers.resumed","file.json.start","file.json.resumed"]);
   assert(t("file.fetch.start")<=r.start_ms&&r.response_start_ms<=t("file.headers.resumed")&&r.response_end_ms<=t("file.json.resumed"));
   assert.equal(d.payload.content_chars,2097152);assert.equal(d.payload.content_utf8_bytes,2097152);
-  assert.equal(d.payload.content_sha256,CONTENT_SHA256);assert.match(d.payload.canonical_json_sha256,/^[a-f0-9]{64}$/);
+  assert.equal(d.payload.content_sha256,CONTENT_SHA256);assert.equal(d.payload.canonical_json_sha256,expected.canonical_json_sha256);
   const values={resource_total_ms:r.response_end_ms-r.start_ms,response_end_to_headers_ms:t("file.headers.resumed")-r.response_end_ms,
     json_ms:t("file.json.resumed")-t("file.json.start")};
   for(const phase of ["pre","post"]){
@@ -65,7 +67,7 @@ export function taskPhases(record){
       values[`asset_${name}_exit_to_load_ms`]=loaded-end;
     }
     const open=record.result.open,stock=record.source_open_diagnostic;
-    stockPhases(record);
+    stockPhases(record,expected.body_bytes);
     assert.equal(stock.time_origin_ms,d.time_origin_ms,"app observers have different document clocks");
     assert.equal(stock.path,page.pathname);
     for(const key of Object.keys(r))assert.equal(stock.selected_open_request[key],r[key],`selected request ${key} differs`);
@@ -118,7 +120,7 @@ export function taskPhases(record){
   }
   return values;
 }
-export function admissionErrors(sample){
+export function admissionErrors(sample, expectedPayload){
   try{
     assert.equal(sample.case,CASE);assert.equal(sample.engine,"webkit");assert(CONDITIONS.includes(sample.condition));
     assert.equal(sample.error,null);assert.equal(sample.screen_locked,false);
@@ -128,25 +130,27 @@ export function admissionErrors(sample){
     assert.equal(sample.record.engine?.occlusion_detection_disabled,true);
     assert(Number.isInteger(sample.record.web_process_pid)&&sample.record.web_process_pid>0);
     const d=sample.record.source_task_diagnostic;assert.equal(d.condition,sample.condition);assert.equal(d.slot,sample.slot);
-    taskPhases(sample.record);return [];
+    taskPhases(sample.record,expectedPayload);return [];
   }catch(error){return [String(error.message??error)];}
 }
 const median=values=>{const a=values.toSorted((a,b)=>a-b),i=Math.floor(a.length/2);return a.length?a.length%2?a[i]:(a[i-1]+a[i])/2:null;};
 export function summarizeForeground(meta,samples){
   const errors=[];
+  const expectedPayload=meta.expected_source_payload;
   const fixtureMatches=meta.corpora?.["minified-2mib.txt"]?.sha256===CONTENT_SHA256;
   if(!fixtureMatches)errors.push("fixture digest mismatch");
   if(samples.length!==SCHEDULE.length)errors.push(`retained ${samples.length} of ${SCHEDULE.length} slots`);
   const rows=SCHEDULE.map((slot,i)=>{
-    const s=samples[i],reasons=s?admissionErrors(s):["not_attempted_or_no_retained_sample"];
+    const s=samples[i],reasons=s?admissionErrors(s,expectedPayload):["not_attempted_or_no_retained_sample"];
     if(s&&(s.slot!==slot.id||s.condition!==slot.condition||s.pair!==slot.pair||s.warmup!==slot.warmup))reasons.push("schedule identity mismatch");
     if(reasons.length)errors.push(`${slot.id}: ${reasons.join("; ")}`);
-    return {...slot,admitted:reasons.length===0,refusals:reasons,phases:s&&reasons.length===0?taskPhases(s.record):null,
+    return {...slot,admitted:reasons.length===0,refusals:reasons,phases:s&&reasons.length===0?taskPhases(s.record,expectedPayload):null,
       payload_sha256:s?.record?.source_task_diagnostic?.payload?.canonical_json_sha256??null,
       stock_metrics:s?.metrics??[],load:s?.load_average??null};
   });
   const hashes=new Set(rows.filter(x=>x.admitted).map(x=>x.payload_sha256));
-  const payloadComparable=hashes.size===1&&fixtureMatches&&samples.length<=SCHEDULE.length;
+  const observedHashes=new Set(rows.map(x=>x.payload_sha256).filter(x=>x!==null));
+  const payloadComparable=hashes.size===1&&observedHashes.size===1&&fixtureMatches&&samples.length<=SCHEDULE.length;
   if(!payloadComparable)errors.push("campaign payload or roster identity is ambiguous; comparisons suppressed");
   const blocks=Array.from({length:PAIRS},(_,pair)=>{
     const arms=Object.fromEntries(CONDITIONS.map(c=>[c,rows.find(x=>!x.warmup&&x.pair===pair&&x.condition===c)]));
