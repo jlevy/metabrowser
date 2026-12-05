@@ -491,6 +491,176 @@ async function main() {
   check("an explicit complete search includes fallback providers", fallbackCalls === 2);
   fallbackController.dispose();
 
+  // A scan can yield while the catalog publishes several revisions. It keeps
+  // one successor, and progress from a retired scan cannot replace the batch.
+  const revisions = sandbox.MetabrowserSearch.createController();
+  const scans = [];
+  revisions.registerProvider({
+    id: "local-known-files",
+    search: (_request, context, signal) => {
+      const scan = { ...Promise.withResolvers(), context, signal };
+      scans.push(scan);
+      return scan.promise;
+    },
+  });
+  const revisionBatch = (revision, results = []) => ({
+    complete: false,
+    providerId: "local-known-files",
+    results,
+    revision,
+    truncated: false,
+  });
+  const localOnly = (query) => ({ query, match: "fuzzy", target: "file" });
+  const initialSearch = revisions.search(localOnly("docs"));
+  const firstRequestId = revisions.state().requestId;
+  revisions.refreshFiles(firstRequestId, 1);
+  revisions.refreshFiles(firstRequestId, 2);
+  check(
+    "a chunked scan keeps running across catalog growth",
+    scans.length === 1 && !scans[0].signal.aborted,
+  );
+  scans[0].resolve(revisionBatch(0));
+  await new Promise(setImmediate);
+  check("only the latest scheduled successor runs", scans.length === 2);
+  revisions.refreshFiles(firstRequestId, 1);
+  scans[1].resolve(revisionBatch(2, [fileResult("docs-new.md", 1)]));
+  const byRevision = await initialSearch;
+  scans[0].context.publishBatch(revisionBatch(0, [fileResult("docs-old.md", 1)]));
+  check("a retired scan cannot republish", revisions.state() === byRevision && scans.length === 2);
+  equal(
+    "the latest catalog revision owns the result",
+    byRevision.results.map((result) => result.path),
+    ["docs-new.md"],
+  );
+  const otherSearch = revisions.search(localOnly("notes"));
+  revisions.refreshFiles(firstRequestId, 3);
+  check("a catalog refresh cannot target a superseding query", scans.length === 3);
+  scans[2].resolve(revisionBatch(3, [fileResult("notes.md", 1)]));
+  await otherSearch;
+  revisions.dispose();
+
+  const dynamicFallback = sandbox.MetabrowserSearch.createController();
+  let localRevision = 0;
+  const fallbackStarted = Promise.withResolvers();
+  const fallbackRead = Promise.withResolvers();
+  dynamicFallback.registerProvider({
+    id: "local-known-files",
+    search: () => revisionBatch(localRevision, localRevision ? [fileResult("local.md", 1)] : []),
+  });
+  dynamicFallback.registerProvider({
+    activation: "fallback",
+    id: "remote-files",
+    search: (_request, _context, signal) => {
+      fallbackStarted.resolve(signal);
+      return fallbackRead.promise;
+    },
+  });
+  const emptyThenLocal = dynamicFallback.search(localOnly("local"));
+  const obsoleteFallback = await fallbackStarted.promise;
+  localRevision = 1;
+  dynamicFallback.refreshFiles(dynamicFallback.state().requestId, localRevision);
+  const currentLocal = await emptyThenLocal;
+  check("a local hit retires the implicit fallback", obsoleteFallback.aborted);
+  fallbackRead.resolve({ complete: true, results: [fileResult("remote.md", 1)], truncated: false });
+  await new Promise(setImmediate);
+  check(
+    "an obsolete fallback cannot change the current query",
+    dynamicFallback.state() === currentLocal,
+  );
+  dynamicFallback.dispose();
+
+  const reentrant = sandbox.MetabrowserSearch.createController();
+  let revisionFromObserver = 0;
+  reentrant.registerProvider({
+    id: "local-known-files",
+    search: () => revisionBatch(revisionFromObserver, [fileResult("stable.md", 1)]),
+  });
+  reentrant.subscribe((state) => {
+    if (state.phase === "complete" && revisionFromObserver === 0) {
+      revisionFromObserver = 1;
+      reentrant.refreshFiles(state.requestId, revisionFromObserver);
+    }
+  });
+  const staleDeliveries = [];
+  reentrant.subscribe((state) => {
+    if (state !== reentrant.state()) {
+      staleDeliveries.push(state);
+    }
+  });
+  const reentrantResult = await reentrant.search(localOnly("stable"));
+  equal("later subscribers see only current states", staleDeliveries, []);
+  equal("a reentrant refresh still completes", reentrantResult.batches[0]?.revision, 1);
+  reentrant.dispose();
+
+  // A renderer exception during asynchronous publication belongs to the
+  // current search completion, including a refresh after the first completion.
+  const failingController = sandbox.MetabrowserSearch.createController();
+  const sibling = Promise.withResolvers();
+  let siblingSignal;
+  let failingRevision = 0;
+  failingController.registerProvider({
+    id: "local-known-files",
+    search: async () => revisionBatch(failingRevision, [fileResult("visible.md", 1)]),
+  });
+  failingController.registerProvider({
+    id: "sibling",
+    supports: (request) => request.query === "pending",
+    search: (_request, _context, signal) => {
+      siblingSignal = signal;
+      return sibling.promise;
+    },
+  });
+  const subscriberError = new Error("fixture: could not render file row");
+  const rejectWhenFilesPublish = (state) => {
+    if (state.results.length > 0) {
+      throw subscriberError;
+    }
+  };
+  const unhandled = [];
+  const recordUnhandled = (error) => unhandled.push(error);
+  /** A detached failure must fail quickly even if it left the query unresolved. */
+  const completionError = (operation) =>
+    Promise.race([
+      operation?.then(
+        () => null,
+        (error) => error,
+      ),
+      new Promise((resolve) => setImmediate(() => setImmediate(resolve))),
+    ]);
+  process.on("unhandledRejection", recordUnhandled);
+  try {
+    const unsubscribeFailure = failingController.subscribe(rejectWhenFilesPublish);
+    const failingSearch = failingController.search(localOnly("pending"));
+    check(
+      "subscriber failure rejects the search and retires other jobs",
+      (await completionError(failingSearch)) === subscriberError && siblingSignal?.aborted,
+    );
+    unsubscribeFailure();
+    sibling.resolve({ complete: true, results: [], truncated: false });
+    const recovered = await failingController.search(localOnly("retry"));
+    const unsubscribeOnRefresh = failingController.subscribe((state) => {
+      if (state.batches.some((batch) => batch.revision === 1)) {
+        throw subscriberError;
+      }
+    });
+    failingRevision = 1;
+    const refresh = failingController.refreshFiles(recovered.requestId, failingRevision);
+    check(
+      "a late refresh delivers its subscriber failure",
+      (await completionError(refresh)) === subscriberError,
+    );
+    check(
+      "failed refresh retires its query before any further catalog change",
+      failingController.refreshFiles(recovered.requestId, 2) === undefined,
+    );
+    unsubscribeOnRefresh();
+    await new Promise(setImmediate);
+    equal("subscriber failures create no unhandled rejections", unhandled, []);
+  } finally {
+    process.off("unhandledRejection", recordUnhandled);
+    failingController.dispose();
+  }
+
   sandbox.MetabrowserNavigationRoute = {
     displayPath(path) {
       if (path === "g1-ZG9jcw/g1-bm90ZS50eHQ") {

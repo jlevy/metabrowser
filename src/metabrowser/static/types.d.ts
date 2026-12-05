@@ -3082,6 +3082,11 @@ type MetabrowserSearchState = Readonly<{
 type MetabrowserSearchController = Readonly<{
   cancel(): void;
   dispose(): void;
+  /** Refresh the local file batch. A refresh after completion has its own promise. */
+  refreshFiles(
+    requestId: number,
+    revision: number,
+  ): Promise<MetabrowserSearchState | null> | undefined;
   registerProvider(provider: MetabrowserSearchProvider): () => void;
   search(
     request: MetabrowserSearchRequest,
@@ -3143,7 +3148,12 @@ type MetabrowserSearchPaletteRuntime = Readonly<{
       error: unknown,
     ): Readonly<{ message: string; status: "error" | "unreachable" }>;
     document?: Document;
-    getCatalogSnapshot(): { complete: boolean; observedCount: number; truncated: boolean };
+    getCatalogSnapshot(): {
+      complete: boolean;
+      observedCount: number;
+      revision: number;
+      truncated: boolean;
+    };
     getFileIcon?(path: string): { cls?: string; svg?: string };
     maxRows?: number;
     onNotFound?(path: string): void | Promise<void>;
