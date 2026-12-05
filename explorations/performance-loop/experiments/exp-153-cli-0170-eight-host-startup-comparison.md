@@ -32,6 +32,8 @@ experiment:
     analysis:
     - path: exp-153-analysis/cli-0170-statistical-qualification-analysis/analyze.cjs
       sha256: f94b269e0aa3a6ed0ea2e3e2cf84f13c4853084b996726a99a384ab97dbb93b7
+      registered_sha256: 6306a571f29cae4472579f58d8e73f7cc04efa61828341233daceb9c997172e0
+      deviation: The committed replay follows repository lint rules and produces the archived output byte for byte.
     record: exp-153-outcomes.json.txt, exp-153-archives.json.txt, exp-153-admission-roster.json.txt, and ../results/runs.jsonl
       labels exp-153-
   results:
@@ -217,6 +219,15 @@ Labels identify the host, wheel role, and same-build controls.
 All measured fields and measurement IDs are preserved, and the archived runs retain the
 original labels.
 
+## Replay Packaging Deviation
+
+The committed replay scripts use the repository’s formatting and lint rules.
+Frozen JSON inputs keep their original bytes under a `.json.txt` extension.
+Both committed scripts reproduced their respective archived outputs byte for byte across
+all eight host archives.
+The registered protocol and its original analyzer hash are retained, and the changes
+leave the analysis and verdict unchanged.
+
 ## Reproducing the Analysis
 
 Verify each archived ZIP and its member checksums against the
@@ -225,7 +236,6 @@ Lay out the extracted directories by host and set `archives` to their absolute p
 directory. Run both analyzers from the experiment directory.
 The first command should produce the frozen JSON digest in the index, and the second
 independently verifies the results.
-The replay input files use the `.json.txt` extension to preserve their recorded bytes.
 
 The archive index records the GitHub Actions expiration times.
 After expiration, replay uses a retained copy of the original ZIPs with those same
