@@ -4618,9 +4618,6 @@ async function refreshIndexProgress(force) {
     }
     var wasScanning = indexScanActive;
     indexScanActive = indexProgressIsActive(meta);
-    if (wasScanning && !indexScanActive && meta?.complete === true) {
-      _perf.measure("startup:fileIndexObserved", () => {});
-    }
     if (shouldRenderIndexProgress(meta, force)) {
       renderIndexProgress(meta);
     }
@@ -4633,7 +4630,7 @@ async function refreshIndexProgress(force) {
         quickFileCatalogFeed?.onIndexComplete(meta.truncated === true);
       }
       if (wasScanning) {
-        announceScanCompletion();
+        _perf.measure("startup:fileIndexObserved", announceScanCompletion);
       }
       stopIndexProgressPolling();
       void refreshTreeIfPendingTallies();
@@ -9129,9 +9126,6 @@ async function addressedView(target, loading) {
     : null;
 }
 
-/** @type {Promise<unknown>} */
-let startupFilesTree = Promise.resolve();
-
 async function applyNavigationTarget(target, context) {
   if (context.source === "user") {
     mainTabIntent += 1;
@@ -9217,17 +9211,8 @@ async function applyNavigationTarget(target, context) {
       status: "opened",
     };
   }
-  if (context.source === "startup" && !isGitRevisionSource()) {
-    // The address already identifies the preview. Reveal its Files row when the
-    // sidebar can find it, without making the preview wait for an inventory read.
-    void startupFilesTree
-      .then(() => {
-        if (context.isCurrent()) {
-          return revealAddressedItem(route, { isCurrent: context.isCurrent });
-        }
-      })
-      .catch((error) => console.warn("Could not reveal the startup selection in Files", error));
-  } else {
+  // The Files bootstrap reveals a startup path when the tree is ready.
+  if (context.source !== "startup" || window.METABROWSER_SOURCE_KIND !== "filesystem") {
     await revealAddressedItem(route, { isCurrent: context.isCurrent });
   }
   // A held arrow key opens only the row its walk stops on.
@@ -10067,12 +10052,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.addEventListener("visibilitychange", resumeRootSummaryRefresh);
   var initialPath = initialTarget?.path.replace(/\/$/, "") || "";
   startIndexProgressPolling();
-  // Paint the inline Files rows and issue the authoritative tree read first.
-  // Filesystem previews start concurrently from the address, even during a scan.
-  startupFilesTree = loadTree();
-  if (isGitRevisionSource()) {
-    await startupFilesTree;
-  }
+  const treeReady = loadTree();
+  // Filesystem previews start after this startup event, alongside the Files read.
+  await (!initialTarget || isGitRevisionSource()
+    ? treeReady
+    : new Promise((resolve) => setTimeout(resolve, 0)));
   const started = _perf
     .measureAsync("startup:preview", () => navigationController.start())
     .catch((error) => {
@@ -10081,7 +10065,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   // For metabrowser.whenIdle.
   started.finally(() => window.dispatchEvent(new Event("metabrowser:first-view-settled")));
-  await startupFilesTree;
+  await treeReady;
   // These application-lifetime controls are not prerequisites for a usable
   // tree. Start their ordered on-demand bundle only after the first tree
   // request settles, so eleven unrelated scripts cannot delay the inline row,
@@ -10102,12 +10086,11 @@ document.addEventListener("DOMContentLoaded", async () => {
     loadRecent(currentRecentFilterCursor());
   }
   initPaneResize("tree-resize", ".tree-pane", 180, null);
-  if (initialPath && isGitRevisionSource()) {
-    const target = navigationController.current();
+  if (initialPath && addressedFilePath() === initialPath) {
     revealInTree(initialPath, {
       instant: false,
       isCurrent: () =>
-        navigationController.current() === target && (mainTabs?.active() ?? "files") === "files",
+        addressedFilePath() === initialPath && (mainTabs?.active() ?? "files") === "files",
     });
   }
   // /api/events is the single source for tree decoration and
