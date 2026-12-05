@@ -31,7 +31,7 @@ experiment:
       sha256: a7f400d8acedd22602f492171a47a86cfca123164b8e3fb0fe5e0028a0508447
     analysis:
     - path: exp-153-analysis/cli-0170-statistical-qualification-analysis/analyze.cjs
-      sha256: cf3bc8ca43c32cefabf6090e8fad9f77c5ef3aeae0b3bdd1700e8c7d2e037244
+      sha256: f94b269e0aa3a6ed0ea2e3e2cf84f13c4853084b996726a99a384ab97dbb93b7
     record: exp-153-outcomes.json.txt, exp-153-archives.json.txt, exp-153-admission-roster.json.txt, and ../results/runs.jsonl
       labels exp-153-
   results:
