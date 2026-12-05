@@ -113,6 +113,9 @@ class FakeElement {
   get className() {
     return this.attributes.class ?? "";
   }
+  get parentElement() {
+    return this.parentNode;
+  }
   set className(value) {
     this.attributes.class = String(value);
   }
@@ -1097,16 +1100,18 @@ function ownPointOf(cells, index) {
   global.ResizeObserver = class {
     constructor(callback) {
       this.callback = callback;
-      this.active = true;
+      this.targets = new Set();
       observers.push(this);
     }
-    observe() {}
-    disconnect() {
-      this.active = false;
+    observe(target) {
+      this.targets.add(target);
     }
-    deliver() {
-      if (this.active) {
-        this.callback();
+    disconnect() {
+      this.targets.clear();
+    }
+    deliver(target) {
+      if (this.targets.has(target)) {
+        this.callback([{ target, contentRect: target.getBoundingClientRect() }]);
       }
     }
   };
@@ -1126,12 +1131,14 @@ function ownPointOf(cells, index) {
     "the first map used the empty legend's available space",
   );
   const geometryObserver = observers.at(-1);
-  const geometryEntry = geometryContainer.querySelector(".tm-legend").children[0];
+  const geometryLegend = geometryContainer.querySelector(".tm-legend");
+  const geometryLegendRow = geometryLegend.parentElement;
+  const geometryEntry = geometryLegend.children[0];
   geometryEntry.emit("mouseenter");
   const firstMarks = [...geometryMap().marked];
   const firstTooltip = tooltip.anchor;
-  geometryObserver.deliver();
-  geometryObserver.deliver();
+  geometryObserver.deliver(geometryViewport);
+  geometryObserver.deliver(geometryLegendRow);
   assert(
     geometryMap().cells === firstCells &&
       JSON.stringify(geometryMap().marked) === JSON.stringify(firstMarks) &&
@@ -1144,21 +1151,21 @@ function ownPointOf(cells, index) {
     observerEchoKeepsCellsAndHover: true,
   };
   viewportBox.width -= 80;
-  geometryObserver.deliver();
+  geometryObserver.deliver(geometryViewport);
   const resizedCells = geometryMap().cells;
   assert(
     resizedCells !== firstCells && resizedCells[0].w === viewportBox.width,
     "a real width change did not redraw the map",
   );
   flowingViewport.legendGrowth += 19;
-  geometryObserver.deliver();
+  geometryObserver.deliver(geometryLegendRow);
   const tallerLegendCells = geometryMap().cells;
   assert(
     tallerLegendCells !== resizedCells && tallerLegendCells[0].h === resizedCells[0].h - 19,
     "a further legend wrap did not resize and redraw the map",
   );
   global.devicePixelRatio = 2;
-  geometryObserver.deliver();
+  geometryObserver.deliver(geometryViewport);
   const scaledCells = geometryMap().cells;
   assert(scaledCells !== tallerLegendCells, "a pixel-ratio change did not redraw the map");
   controls.set({ metric: "size" });
@@ -1167,13 +1174,13 @@ function ownPointOf(cells, index) {
   rollupAnswer(ROLLUP);
   assert(geometryMap().cells !== remeasuredCells, "fresh data at the same size did not redraw");
   const refreshedCells = geometryMap().cells;
-  geometryObserver.deliver();
+  geometryObserver.deliver(geometryViewport);
   assert(geometryMap().cells === refreshedCells, "the refreshed map redrew on its observer echo");
 
   // At the minimum height, another legend line moves the map without resizing it.
   // A stationary pointer then names a different cell in the same drawing.
   global.innerHeight = 540;
-  geometryObserver.deliver();
+  geometryObserver.deliver(geometryViewport);
   const clampedCells = geometryMap().cells;
   const beforeMove = geometryViewport.getBoundingClientRect();
   const displacement = 19;
@@ -1195,7 +1202,7 @@ function ownPointOf(cells, index) {
   });
   assert(geometryMap().hovered === stationary.before, "the pointer did not reach its first cell");
   flowingViewport.legendGrowth += displacement;
-  geometryObserver.deliver();
+  geometryObserver.deliver(geometryLegendRow);
   const afterMove = geometryViewport.getBoundingClientRect();
   assert(
     afterMove.height === beforeMove.height && afterMove.top === beforeMove.top + displacement,
@@ -1207,7 +1214,7 @@ function ownPointOf(cells, index) {
   );
   geometryReceipt.clampedOriginMoveRetargetsPointer = true;
   geometryView.dispose();
-  geometryObserver.deliver();
+  geometryObserver.deliver(geometryLegendRow);
   assert(geometryMap() === null, "the observer revived a disposed map");
   delete global.ResizeObserver;
   flowingViewport = null;
