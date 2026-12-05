@@ -5,7 +5,7 @@ title: Repair performance documentation and refresh the post-load baseline
 kind: task
 status: in_progress
 priority: 1
-version: 10
+version: 11
 spec_path: docs/project/specs/active/plan-2026-11-26-post-load-performance.md
 refs:
   - kind: pr
@@ -18,7 +18,7 @@ parent_id: is-01m8cs8jdw8yh0hvdy6449jm9j
 hold: null
 hold_until: null
 created_at: 2026-11-26T20:38:25.472Z
-updated_at: 2026-12-05T23:11:32.999Z
+updated_at: 2026-12-05T23:12:55.654Z
 started_at: 2026-11-26T20:41:36.385Z
 ---
 Measurement docs and runners are updated. The pinned public corpus produced a valid first-visit Files smoke, golden-backed HTTP results for Git, file, and seeded PR routes, and standalone Chrome rendering samples. The strict paired baseline still needs a quiet host and a stable Pulls convergence check (mb-orxx). See the post-load survey.
@@ -32,3 +32,5 @@ An Astra review found V1 could ignore competing foreign or stale replies in the 
 Astra independently verified V2 and all 17 offline checks and exact installed wheels. Reproduced V2 falsely attaching an earlier GET when a same-document GET wait_full_after or POST pull-refresh 200/202 can paint a later revision. The frozen production controller browserless fixture paints core and full from these paths on both published and held. V3 classification/refusal and regression staged, no browser cell. The chosen Changes line remains narrower than byte-for-byte whole served patch proof.
 
 New offline V3 0af92e2f proves one route-family entrance, and catches the three separate V2 stale-revision configurations at waiting GET or POST 200/202. All 21 tests passed. Both installed production controller versions demonstrate the ordinary core-to-full paint, which still deliberately refuses timing admission while material provenance is ambiguous. Independent delta review pending; no hosted/browser measurement.
+
+Independent Astra V3 review reproduced all 13 manifests and 21 tests on Node 24.18.0, confirmed both exact wheels and core/full production render dependency, and confirmed equivalent requests retain IDs while actual competing generations refuse admission. Next unresolved dependency is accepted-generation to actual painted element, still no live trial or claimed timing.
