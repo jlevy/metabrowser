@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "diagnostic_only": true,
+  "base": "49b0b47c0d0f731591f7716def6d434553210395",
+  "seed": "mb-binary-layout-2026-12-05-v1",
+  "hosts": ["h01", "h02", "h03", "h04"],
+  "cases": ["binary-32mib", "binary-accent-8mib"],
+  "engines": ["chrome", "webkit"],
+  "pairs_per_cell": 4,
+  "arms": ["A", "B"],
+  "source_sha256": {
+    "apps/macos/webkit-gate/run.mjs": "73c4bca44ebed680213a573e28ebfd466afc7c2349cdc7e4c8abf99672df25f9",
+    "apps/macos/webkit-gate/probe.js": "7350adb44e9d9ad544b0800a870b468e674c80c1234fd426a1177ba91c31944f",
+    "apps/macos/webkit-gate/processes.mjs": "5d448360beb9a564c8fe398848af63fbd6b96778cbe18a0251b7c4b187d5afd6",
+    "apps/macos/webkit-gate/driver/WebKitDriver.swift": "15a27f51b4cfa5f330dfd744965d2b59ce0d2dead786a98183181e9d417aaf8c",
+    "apps/macos/webkit-gate/driver/Drive.swift": "7c95553bec2e176c1546673473a6c3d5f7e979b663e05b280a6f4d000db2c053",
+    "src/metabrowser/builtin_plugins/binary/bytes-view.js": "20431576ad1c7968a6f02192946a2b5f7230b33d23351d7d6679f10b74d69d49",
+    "src/metabrowser/builtin_plugins/binary/byte-format.js": "82a163faef79f3acfa79c2b49c2c11948f799368424358babec1d185b183a590",
+    "src/metabrowser/builtin_plugins/binary/styles.css": "92daea93e83cd560a1d395a4bf958a0ad01fd50a111f7f6c718c43d917739fd8",
+    "explorations/performance-loop/pr-cdp.mjs": "43545997dfc078516646150f439985d5547f5c314c0a0867bfc952ae1759c3bb",
+    "uv.lock": "595586bb603c6b1e58ad6a6adf7cc90bce751d2a1808a6bcaf37e049c751aee1",
+    "package-lock.json": "8a64f6cd2ebe3fb10f0337709efdedefb15e3668ea21a7022c75c80feb598cbc"
+  },
+  "prior_evidence": {
+    "artifact": 15913241859,
+    "source": "a9685d185fa591f4a9011fcf1ff633c82c01df51"
+  },
+  "expected": {
+    "macos": "26.7.2 (25G332)",
+    "webkit": "21624.5.1.11.3",
+    "chrome": "Google Chrome 158.0.8127.89",
+    "chrome_product": "Chrome/158.0.8127.89",
+    "chrome_revision": "@1de57fa19722fa6d6841d4f596c394d015580656",
+    "viewport": {
+      "width": 1200,
+      "height": 820
+    },
+    "dpr": 1
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "root": false,
+  "$schema": "https://biomejs.dev/schemas/2.5.2/schema.json",
+  "files": { "includes": ["**/*.js", "**/*.mjs", "**/*.cjs", "**/*.json"] },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
+  "javascript": { "formatter": { "quoteStyle": "double", "semicolons": "always" } },
+  "linter": { "enabled": false },
+  "assist": { "enabled": false }
+}

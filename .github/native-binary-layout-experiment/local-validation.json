@@ -1,0 +1,29 @@
+{
+  "scope": "static/pure preparation only; no browser, Swift build, corpus generation or hosted launch",
+  "node": "v24.19.0",
+  "tests": {
+    "command": "node --test smoke.test.cjs",
+    "passed": 8,
+    "failed": 0
+  },
+  "checks": {
+    "node_syntax": "pass including generated overlays",
+    "bash_syntax": "pass including workflow run blocks",
+    "yaml": "parsed; four fixed host jobs; immutable action pins; fail-fast false; unconditional evidence",
+    "biome": "format passed",
+    "flowmark": "0.3.2 check passed with --no-cache",
+    "tracked_status": ""
+  },
+  "schedule_sha256": "485310c438d1bfe0b8b195d8db3e31482debd318cb9077a323ab2eeab62aca34",
+  "generated_sha256": {
+    "src/metabrowser/builtin_plugins/binary/bytes-view.js": "baabde9297a2ff7064f96f46f23c56bd24392378d3f2f2805069eb3b51ff9107",
+    "apps/macos/webkit-gate/probe.js": "76439e3cc63517b34da3927fe12365f0a76f9c58e785e9c6e235fa14f98d0dc2",
+    "apps/macos/webkit-gate/run.mjs": "40265c75c76fdc8fcd019a57d5f846eeb45d7b8ae4f8ea69c02fb4c0fbab13c4"
+  },
+  "limits": [
+    "Native engine rendering and find not observed",
+    "No native Find-menu evidence",
+    "Postcheck work makes stock footprint/final frame-interval unsuitable for performance contrast",
+    "Independent review required before any launch"
+  ]
+}

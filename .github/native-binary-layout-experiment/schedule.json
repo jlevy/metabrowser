@@ -1,0 +1,538 @@
+{
+  "schema": 1,
+  "seed": "mb-binary-layout-2026-12-05-v1",
+  "hosts": [
+    {
+      "id": "h01",
+      "units": [
+        {
+          "id": "h01-webkit-binary-accent-8mib-p3",
+          "host": "h01",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 3,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h01-webkit-binary-accent-8mib-p1",
+          "host": "h01",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 1,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h01-webkit-binary-32mib-p3",
+          "host": "h01",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 3,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h01-webkit-binary-32mib-p4",
+          "host": "h01",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 4,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h01-chrome-binary-accent-8mib-p2",
+          "host": "h01",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 2,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h01-chrome-binary-32mib-p1",
+          "host": "h01",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 1,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h01-webkit-binary-accent-8mib-p2",
+          "host": "h01",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 2,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h01-chrome-binary-accent-8mib-p4",
+          "host": "h01",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 4,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h01-webkit-binary-32mib-p1",
+          "host": "h01",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 1,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h01-chrome-binary-accent-8mib-p3",
+          "host": "h01",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 3,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h01-chrome-binary-32mib-p3",
+          "host": "h01",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 3,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h01-chrome-binary-32mib-p2",
+          "host": "h01",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 2,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h01-webkit-binary-32mib-p2",
+          "host": "h01",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 2,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h01-chrome-binary-accent-8mib-p1",
+          "host": "h01",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 1,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h01-chrome-binary-32mib-p4",
+          "host": "h01",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 4,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h01-webkit-binary-accent-8mib-p4",
+          "host": "h01",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 4,
+          "arms": ["B", "A"]
+        }
+      ]
+    },
+    {
+      "id": "h02",
+      "units": [
+        {
+          "id": "h02-webkit-binary-accent-8mib-p4",
+          "host": "h02",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 4,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h02-chrome-binary-32mib-p2",
+          "host": "h02",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 2,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h02-webkit-binary-accent-8mib-p3",
+          "host": "h02",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 3,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h02-chrome-binary-32mib-p1",
+          "host": "h02",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 1,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h02-chrome-binary-accent-8mib-p1",
+          "host": "h02",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 1,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h02-chrome-binary-accent-8mib-p3",
+          "host": "h02",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 3,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h02-webkit-binary-accent-8mib-p1",
+          "host": "h02",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 1,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h02-chrome-binary-accent-8mib-p4",
+          "host": "h02",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 4,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h02-webkit-binary-32mib-p2",
+          "host": "h02",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 2,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h02-webkit-binary-32mib-p1",
+          "host": "h02",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 1,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h02-chrome-binary-accent-8mib-p2",
+          "host": "h02",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 2,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h02-chrome-binary-32mib-p3",
+          "host": "h02",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 3,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h02-chrome-binary-32mib-p4",
+          "host": "h02",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 4,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h02-webkit-binary-32mib-p3",
+          "host": "h02",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 3,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h02-webkit-binary-accent-8mib-p2",
+          "host": "h02",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 2,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h02-webkit-binary-32mib-p4",
+          "host": "h02",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 4,
+          "arms": ["B", "A"]
+        }
+      ]
+    },
+    {
+      "id": "h03",
+      "units": [
+        {
+          "id": "h03-chrome-binary-32mib-p3",
+          "host": "h03",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 3,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h03-chrome-binary-accent-8mib-p4",
+          "host": "h03",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 4,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h03-webkit-binary-32mib-p1",
+          "host": "h03",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 1,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h03-chrome-binary-32mib-p1",
+          "host": "h03",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 1,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h03-webkit-binary-accent-8mib-p3",
+          "host": "h03",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 3,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h03-webkit-binary-32mib-p2",
+          "host": "h03",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 2,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h03-webkit-binary-32mib-p4",
+          "host": "h03",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 4,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h03-webkit-binary-accent-8mib-p2",
+          "host": "h03",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 2,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h03-chrome-binary-accent-8mib-p2",
+          "host": "h03",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 2,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h03-chrome-binary-accent-8mib-p3",
+          "host": "h03",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 3,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h03-webkit-binary-32mib-p3",
+          "host": "h03",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 3,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h03-chrome-binary-32mib-p2",
+          "host": "h03",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 2,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h03-webkit-binary-accent-8mib-p1",
+          "host": "h03",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 1,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h03-chrome-binary-32mib-p4",
+          "host": "h03",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 4,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h03-webkit-binary-accent-8mib-p4",
+          "host": "h03",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 4,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h03-chrome-binary-accent-8mib-p1",
+          "host": "h03",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 1,
+          "arms": ["B", "A"]
+        }
+      ]
+    },
+    {
+      "id": "h04",
+      "units": [
+        {
+          "id": "h04-chrome-binary-32mib-p2",
+          "host": "h04",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 2,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h04-webkit-binary-accent-8mib-p2",
+          "host": "h04",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 2,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h04-webkit-binary-accent-8mib-p1",
+          "host": "h04",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 1,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h04-webkit-binary-accent-8mib-p3",
+          "host": "h04",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 3,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h04-chrome-binary-accent-8mib-p2",
+          "host": "h04",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 2,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h04-chrome-binary-32mib-p4",
+          "host": "h04",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 4,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h04-webkit-binary-accent-8mib-p4",
+          "host": "h04",
+          "engine": "webkit",
+          "case": "binary-accent-8mib",
+          "pair": 4,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h04-chrome-binary-accent-8mib-p1",
+          "host": "h04",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 1,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h04-webkit-binary-32mib-p4",
+          "host": "h04",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 4,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h04-chrome-binary-accent-8mib-p4",
+          "host": "h04",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 4,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h04-chrome-binary-accent-8mib-p3",
+          "host": "h04",
+          "engine": "chrome",
+          "case": "binary-accent-8mib",
+          "pair": 3,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h04-chrome-binary-32mib-p3",
+          "host": "h04",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 3,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h04-webkit-binary-32mib-p3",
+          "host": "h04",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 3,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h04-webkit-binary-32mib-p2",
+          "host": "h04",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 2,
+          "arms": ["A", "B"]
+        },
+        {
+          "id": "h04-webkit-binary-32mib-p1",
+          "host": "h04",
+          "engine": "webkit",
+          "case": "binary-32mib",
+          "pair": 1,
+          "arms": ["B", "A"]
+        },
+        {
+          "id": "h04-chrome-binary-32mib-p1",
+          "host": "h04",
+          "engine": "chrome",
+          "case": "binary-32mib",
+          "pair": 1,
+          "arms": ["A", "B"]
+        }
+      ]
+    }
+  ]
+}
