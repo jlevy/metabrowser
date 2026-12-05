@@ -17,6 +17,8 @@ const DEFAULT_VIEWPORT = { width: 1600, height: 900 };
 const BROWSER_STARTUP_SETTLE_MS = 500;
 const CDP_COMMAND_TIMEOUT_MS = 15_000;
 const CHROME_EXIT_GRACE_MS = 2_000;
+const PROFILE_REMOVE_RETRIES = 5;
+const PROFILE_REMOVE_RETRY_DELAY_MS = 200;
 const CLIENT_COMPLETION_SETTLE_MS = 1_000;
 const DEEP_ROUTE_MEASUREMENT_TIMEOUT_MS = 30_000;
 // Keep the hydration probe bounded while allowing a moving history to put a
@@ -187,6 +189,91 @@ function launchChrome(executable, options, profileDirectory) {
   return childProcess.spawn(executable, chromeArgs, {
     stdio: ["ignore", "ignore", "pipe"],
   });
+}
+
+function chromeHasExited(chrome) {
+  return chrome.exitCode !== null || chrome.signalCode !== null;
+}
+
+/** Observe exit before signalling, including a child that has already exited. */
+function signalChromeAndWait(chrome, signal) {
+  if (chromeHasExited(chrome)) {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve, reject) => {
+    let timer;
+    const finish = (error, exited) => {
+      clearTimeout(timer);
+      chrome.removeListener("exit", onExit);
+      chrome.removeListener("error", onError);
+      if (error) {
+        reject(error);
+      } else {
+        resolve(exited);
+      }
+    };
+    const onExit = () => finish(null, true);
+    const onError = (error) => finish(error, false);
+    chrome.once("exit", onExit);
+    chrome.once("error", onError);
+    timer = setTimeout(() => finish(null, chromeHasExited(chrome)), CHROME_EXIT_GRACE_MS);
+    try {
+      chrome.kill(signal);
+    } catch (error) {
+      finish(error, false);
+    }
+  });
+}
+
+/** Stop only this capture's child; never remove its profile without known exit. */
+async function stopChrome(chrome) {
+  try {
+    if (
+      !(await signalChromeAndWait(chrome, "SIGTERM")) &&
+      !(await signalChromeAndWait(chrome, "SIGKILL"))
+    ) {
+      throw new Error("Chrome did not exit after SIGTERM and SIGKILL; retaining its profile");
+    }
+  } finally {
+    // A helper can outlive the browser while holding the stderr pipe open.
+    chrome.stderr?.destroy();
+  }
+}
+
+/** Helpers can finish profile writes after browser exit; retry only that owned tree. */
+async function removeChromeProfile(profileDirectory) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await fs.promises.rm(profileDirectory, { force: true, recursive: true });
+      return;
+    } catch (error) {
+      if (!["ENOTEMPTY", "EBUSY"].includes(error.code) || attempt >= PROFILE_REMOVE_RETRIES) {
+        throw error;
+      }
+      await delay(PROFILE_REMOVE_RETRY_DELAY_MS * (attempt + 1));
+    }
+  }
+}
+
+/** Retain a measurement failure even when closing or removing the profile also fails. */
+async function cleanupCapture(chrome, session, profileDirectory, captureErrors) {
+  const errors = [...captureErrors];
+  try {
+    session?.close();
+  } catch (error) {
+    errors.push(error);
+  }
+  try {
+    await stopChrome(chrome);
+    await removeChromeProfile(profileDirectory);
+  } catch (error) {
+    errors.push(error);
+  }
+  if (errors.length > captureErrors.length) {
+    // Include both messages in the CLI's stack output as well as retaining the
+    // original errors. Cleanup must not erase a measurement refusal.
+    throw new AggregateError(errors, `Chrome teardown failed: ${errors.map(String).join("; ")}`);
+  }
 }
 
 function activateHeadedChrome(executable, headed) {
@@ -2117,6 +2204,7 @@ async function capture(options) {
   const profileDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "metabrowser-chrome-"));
   const chrome = launchChrome(executable, options, profileDirectory);
   let session = null;
+  const captureErrors = [];
   try {
     const browserEndpoint = await devtoolsEndpoint(chrome, DEVTOOLS_START_TIMEOUT_MS);
     // The browser process is not the application. Let Chrome finish its own
@@ -2324,18 +2412,11 @@ async function capture(options) {
     fs.writeFileSync(options.output, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
     process.stdout.write(`${options.output}\n`);
     return payload;
+  } catch (error) {
+    captureErrors.push(error);
+    throw error;
   } finally {
-    session?.close();
-    chrome.kill("SIGTERM");
-    await Promise.race([
-      new Promise((resolve) => chrome.once("exit", resolve)),
-      delay(CHROME_EXIT_GRACE_MS),
-    ]);
-    if (chrome.exitCode === null) {
-      chrome.kill("SIGKILL");
-      await new Promise((resolve) => chrome.once("exit", resolve));
-    }
-    fs.rmSync(profileDirectory, { force: true, recursive: true });
+    await cleanupCapture(chrome, session, profileDirectory, captureErrors);
   }
 }
 

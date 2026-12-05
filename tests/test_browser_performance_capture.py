@@ -16,6 +16,180 @@ RUNNER = ROOT / "explorations" / "performance-loop" / "run.py"
 PROBE_CONTRACT = ROOT / "tests" / "dom" / "performance-probe-contract-behavior.js"
 
 
+def test_capture_browser_teardown_races_and_failures() -> None:
+    """Drive the real capture/finally with deterministic child, filesystem and clock edges."""
+    script = r"""
+const assert = require("node:assert/strict");
+const {EventEmitter} = require("node:events");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+
+async function run({exit = "signal", failures = [], measurementError, closeError,
+                    signalError, scenario = ""} = {}) {
+  const events = [], sleeps = [], timers = new Set();
+  const profile = path.join("owned", "metabrowser-chrome-test");
+  const output = path.join("evidence", "profile.json");
+  const chrome = new EventEmitter();
+  chrome.exitCode = exit === "already-code" ? 0 : null;
+  chrome.signalCode = exit === "already-signal" ? "SIGTERM" : null;
+  chrome.stderr = {destroy() {events.push("stderr closed");}};
+  chrome.kill = signal => {
+    events.push(signal);
+    if (signalError) {
+      if (exit === "error-event") chrome.emit("error", signalError);
+      else throw signalError;
+      return false;
+    }
+    if (exit === "never" || (exit === "kill" && signal === "SIGTERM")) return true;
+    const finish = () => {
+      chrome.exitCode = exit === "numeric" ? 0 : null;
+      chrome.signalCode = exit === "numeric" ? null : signal;
+      chrome.emit("exit", chrome.exitCode, chrome.signalCode);
+    };
+    // Both the immediate edge and the usual asynchronous event must be safe.
+    if (exit === "sync") finish(); else queueMicrotask(finish);
+    return true;
+  };
+  const stored = new Map();
+  const remove = directory => {
+    assert.equal(directory, profile, "cleanup escaped its own mkdtemp directory");
+    assert(chrome.exitCode !== null || chrome.signalCode !== null,
+           "profile removal began before known browser exit");
+    events.push("remove");
+    const code = failures.shift();
+    if (code) throw Object.assign(new Error(`${code}: owned profile`), {code});
+  };
+  const fakeFs = {
+    existsSync: () => true,
+    mkdtempSync: () => profile,
+    mkdirSync() {},
+    readFileSync: () => "probe",
+    writeFileSync(file, value) {stored.set(file, value); events.push("profile written");},
+    rmSync: remove,
+    promises: {rm: async directory => remove(directory)},
+  };
+  const context = vm.createContext({
+    module: {exports: {}}, WebSocket: function() {}, console,
+    process: {stdout: {write() {}}}, measurementError, closeError,
+    require: name => name === "node:fs" ? fakeFs : name === "node:child_process" ? {
+      spawn(_executable, args, options) {
+        assert(args.includes(`--user-data-dir=${profile}`));
+        assert.equal(options.detached, undefined);
+        return chrome;
+      },
+    } : require(name),
+    setTimeout(callback, ms) {
+      sleeps.push(ms);
+      const timer = setTimeout(() => {timers.delete(timer); callback();}, 0);
+      timers.add(timer);
+      return timer;
+    },
+    clearTimeout(timer) {timers.delete(timer); clearTimeout(timer);},
+  });
+  vm.runInContext(source, context);
+  // Stub the browser boundary, leaving capture's output and teardown paths intact.
+  vm.runInContext(`
+    devtoolsEndpoint = async () => "ws://test";
+    pageTarget = async () => ({webSocketDebuggerUrl: "ws://test"});
+    activateHeadedChrome = () => {};
+    CdpSession = class {
+      on() {}
+      async send() {return {usedSize: 1024 * 1024};}
+      close() {if (closeError) throw closeError;}
+    };
+    waitFor = async () => true;
+    waitForIndex = async () => {if (measurementError) throw measurementError;};
+    waitForClientQuiescence = async () => {};
+    startTrustedInputPulse = async () => ({stop: async () => 1});
+    evaluate = async () => JSON.stringify({fetches_in_flight: 0, interaction_inputs: 1});
+    runFileViewScenario = async () => ({scenario: "file-views"});
+  `, context);
+  let result, error;
+  try {
+    result = await context.module.exports.capture({chrome: "chrome", probe: "probe",
+      output, scenario, url: "http://127.0.0.1/view/", width: 1600, height: 900});
+  } catch (caught) {error = caught;}
+  assert.equal(timers.size, 0, "shutdown left a timeout keeping the driver alive");
+  assert.equal(chrome.listenerCount("exit"), 0, "shutdown left a stale exit waiter");
+  assert.equal(chrome.listenerCount("error"), 0);
+  assert(events.includes("stderr closed"));
+  return {events, sleeps, stored, output, result, error};
+}
+
+async function main() {
+  for (const exit of ["numeric", "signal", "sync", "already-code", "already-signal", "kill"]) {
+    const runResult = await run({exit, failures: ["ENOTEMPTY", "EBUSY"]});
+    assert.equal(runResult.error, undefined, exit);
+    assert.equal(JSON.parse(runResult.stored.get(runResult.output)).js_heap_after_gc_mb, 1);
+    assert.equal(runResult.result.interaction_inputs, 1);
+    assert(runResult.events.indexOf("profile written") < runResult.events.indexOf("remove"));
+    assert.deepEqual(runResult.events.filter(value => value.startsWith("SIG")),
+      exit.startsWith("already") ? [] : exit === "kill" ? ["SIGTERM", "SIGKILL"] : ["SIGTERM"]);
+    assert.equal(runResult.events.filter(value => value === "remove").length, 3);
+    const retries = runResult.sleeps.slice(-2);
+    assert(retries[0] > 0 && retries[1] > retries[0], "deletion retry needs backoff");
+  }
+  const scenario = await run({scenario: "file-views"});
+  assert.equal(scenario.error, undefined);
+  assert.equal(scenario.result.scenario, "file-views");
+
+  const measurementError = new Error("measurement refused");
+  const measured = await run({measurementError});
+  assert.equal(measured.error, measurementError, "successful cleanup replaced the capture error");
+  const both = await run({measurementError, failures: Array(20).fill("ENOTEMPTY")});
+  assert.equal(both.error.errors[0], measurementError);
+  assert.match(both.error.message, /measurement refused/);
+  assert.match(both.error.message, /ENOTEMPTY/);
+  const attempts = both.events.filter(value => value === "remove").length;
+  assert(attempts > 1 && attempts < 20, "persistent deletion failure must stop retrying");
+  assert.equal(both.stored.size, 0);
+
+  const saved = await run({failures: Array(20).fill("ENOTEMPTY")});
+  assert.match(saved.error.message, /ENOTEMPTY/);
+  assert(saved.stored.has(saved.output), "teardown erased the measured evidence");
+  const permanent = await run({failures: ["EIO"]});
+  assert.match(permanent.error.message, /EIO/);
+  assert.equal(permanent.events.filter(value => value === "remove").length, 1);
+
+  const closeError = new Error("CDP close failed");
+  const closing = await run({measurementError, closeError, failures: ["EIO"]});
+  assert.equal(closing.error.errors.length, 3);
+  assert.equal(closing.error.errors[0], measurementError);
+  assert.equal(closing.error.errors[1], closeError);
+  assert.match(closing.error.errors[2].message, /EIO/);
+  assert.match(closing.error.message, /CDP close failed/);
+  assert.match(closing.error.message, /EIO/);
+  assert(closing.events.includes("SIGTERM"), "CDP close failure skipped browser cleanup");
+
+  const signalError = new Error("signal permission denied");
+  for (const exit of ["error-event", "error-throw"]) {
+    const signalling = await run({exit, signalError});
+    assert.equal(signalling.error.errors[0], signalError);
+    assert(!signalling.events.includes("remove"));
+  }
+  const unknown = await run({exit: "never"});
+  assert.match(unknown.error.message, /Chrome.*exit/);
+  assert.deepEqual(unknown.events.filter(value => value.startsWith("SIG")), ["SIGTERM", "SIGKILL"]);
+  assert(!unknown.events.includes("remove"), "unconfirmed exit must retain the profile");
+  process.stdout.write("teardown races and failures passed\n");
+}
+// A missed exit event used to leave the production finally awaiting forever.
+const bound = setTimeout(() => {throw new Error("capture teardown did not finish");}, 2000);
+main().then(() => clearTimeout(bound), error => {clearTimeout(bound); throw error;});
+"""
+    result = subprocess.run(
+        [require_node(), "-e", script, str(CAPTURE)],
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "teardown races and failures passed\n"
+
+
 def test_capture_browser_argument_contract() -> None:
     node = require_node()
     script = f"""
