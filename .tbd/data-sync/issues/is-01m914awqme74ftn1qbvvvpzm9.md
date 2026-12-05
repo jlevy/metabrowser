@@ -3,9 +3,9 @@ type: is
 id: is-01m914awqme74ftn1qbvvvpzm9
 title: Review and verify both view-layout PR layers
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 23
+version: 24
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: pr
@@ -47,9 +47,14 @@ child_order_hints:
   - is-01m93q2r5ycemnj23gvjvbxy8r
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-04T18:16:17.394Z
-updated_at: 2026-12-05T19:07:40.270Z
+updated_at: 2026-12-05T19:26:06.323Z
 started_at: 2026-12-04T19:05:55.907Z
+closed_at: 2026-12-05T19:26:06.323Z
+close_reason: Formal GitHub stack 1064 has all ten exact draft heads green. Verified the native stack membership, pinned engineering reviews, individual guides, all twelve stack-guide steps and links, and the latest product integration at 22655e46ad (run 47557491427). Shared local and hosted fixture defects remain tracked separately.
+resolution: null
+duplicate_of: null
 ---
 Run browser design and functional review, record evidence in the plan spec, add changelog and guides, and verify the formal remote stack and both exact-head CI results.
 

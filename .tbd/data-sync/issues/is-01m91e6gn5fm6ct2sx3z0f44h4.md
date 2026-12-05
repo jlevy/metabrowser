@@ -3,9 +3,9 @@ type: is
 id: is-01m91e6gn5fm6ct2sx3z0f44h4
 title: Rebase the Agents stack after the CLI release
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 12
+version: 13
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: other
@@ -31,9 +31,14 @@ child_order_hints:
   - is-01m93tcjdm6bqg56836nyxmqd5
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-04T21:08:39.714Z
-updated_at: 2026-12-05T19:20:09.906Z
+updated_at: 2026-12-05T19:26:06.314Z
 started_at: 2026-12-04T21:09:32.367Z
+closed_at: 2026-12-05T19:26:06.313Z
+close_reason: Formal GitHub stack 1064 has all ten exact draft heads green. Verified the native stack membership, pinned engineering reviews, individual guides, all twelve stack-guide steps and links, and the latest product integration at 22655e46ad (run 47557491427). Shared local and hosted fixture defects remain tracked separately.
+resolution: null
+duplicate_of: null
 ---
 The final exact #1091 hosted run passed all 19 executed jobs, but ci-ok detected a merge conflict against main after #1096. The merge touches docs/design-system.md, the GitHub pull page, and the plugins CLI transcript. Resolve at the owning layers while retaining the formal stack and current working copies.
 
