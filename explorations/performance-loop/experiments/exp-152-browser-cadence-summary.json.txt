@@ -1,0 +1,304 @@
+{
+  "status": "refused-or-incomplete",
+  "browser": {
+    "protocolVersion": "1.3",
+    "product": "Chrome/158.0.8127.88",
+    "revision": "@0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e",
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "jsVersion": "15.8.62.31"
+  },
+  "corpus": {
+    "marker": {
+      "projects": 10,
+      "shape": 2,
+      "files": 393892,
+      "dirs": 38271
+    },
+    "recipe": {
+      "source_commit": "9a462dbf8d2407302185bd78c51c0beaaee5361c",
+      "source_tree": "2548ea6de7f23b32aab96929f129cc94f979de7a",
+      "files": {
+        "devtools/bench_serving.py": "a2be142c00dddbd14a6d56777c9f62371cdce7f0a5c0ded87c56136487d06327",
+        "uv.lock": "595586bb603c6b1e58ad6a6adf7cc90bce751d2a1808a6bcaf37e049c751aee1",
+        "uv.toml": "6de25a9f66870a314098b4fa93d6dc9b593075bf8c6acf27e93421b16ec2718c",
+        "package-lock.json": "8a64f6cd2ebe3fb10f0337709efdedefb15e3668ea21a7022c75c80feb598cbc"
+      },
+      "install_recipe": {
+        "python": "3.13.14",
+        "node": "v24.18.0",
+        "uv": "0.11.26",
+        "python_install": "uv --config-file uv.toml sync --locked --all-extras --all-groups",
+        "node_install": "npm ci",
+        "generator": "devtools.bench_serving.build_project_corpus(root, 10)"
+      },
+      "comparison_scope": "Same generator commit, locks, pinned installation recipe and structural counts; not the same physical tree"
+    },
+    "before": {
+      "fingerprint": "a762bbe2217844b113a322d2f32293228afef108a7b424e22166d1ae3d144413",
+      "launch_marker": "ebe01c63e84f76b7d867a1fa642fedc9232b39481d513309944b16734fc838e9"
+    },
+    "launch_checks": [
+      {
+        "arm": 1,
+        "epoch_ms": 1796431314396,
+        "launch_marker": "ebe01c63e84f76b7d867a1fa642fedc9232b39481d513309944b16734fc838e9",
+        "baseline_fingerprint": "a762bbe2217844b113a322d2f32293228afef108a7b424e22166d1ae3d144413"
+      },
+      {
+        "arm": 2,
+        "epoch_ms": 1796431346326,
+        "launch_marker": "ebe01c63e84f76b7d867a1fa642fedc9232b39481d513309944b16734fc838e9",
+        "baseline_fingerprint": "a762bbe2217844b113a322d2f32293228afef108a7b424e22166d1ae3d144413"
+      },
+      {
+        "arm": 3,
+        "epoch_ms": 1796431373296,
+        "launch_marker": "ebe01c63e84f76b7d867a1fa642fedc9232b39481d513309944b16734fc838e9",
+        "baseline_fingerprint": "a762bbe2217844b113a322d2f32293228afef108a7b424e22166d1ae3d144413"
+      },
+      {
+        "arm": 4,
+        "epoch_ms": 1796431405890,
+        "launch_marker": "ebe01c63e84f76b7d867a1fa642fedc9232b39481d513309944b16734fc838e9",
+        "baseline_fingerprint": "a762bbe2217844b113a322d2f32293228afef108a7b424e22166d1ae3d144413"
+      },
+      {
+        "arm": 5,
+        "epoch_ms": 1796431433159,
+        "launch_marker": "ebe01c63e84f76b7d867a1fa642fedc9232b39481d513309944b16734fc838e9",
+        "baseline_fingerprint": "a762bbe2217844b113a322d2f32293228afef108a7b424e22166d1ae3d144413"
+      }
+    ],
+    "historical_markers_are_not_admission": true,
+    "after": {
+      "fingerprint": "a762bbe2217844b113a322d2f32293228afef108a7b424e22166d1ae3d144413",
+      "launch_marker": "ebe01c63e84f76b7d867a1fa642fedc9232b39481d513309944b16734fc838e9"
+    }
+  },
+  "selected": [
+    {
+      "arm": 1,
+      "block": 1,
+      "version": "control",
+      "cadence": "stock",
+      "status": "retained",
+      "ttfb": 13,
+      "whole_observer_p95": 32,
+      "phase": "inferred",
+      "phase_resultant": 0.98,
+      "phase_quartiles": [
+        17,
+        0,
+        0,
+        0
+      ],
+      "fit_residual_p90_ms": [
+        1.534,
+        1.213
+      ],
+      "mean_gap_ms": 266.708,
+      "full_median_p90_max": [
+        16.313,
+        31.28,
+        32.454
+      ],
+      "first_four_median_max": [
+        16.313,
+        31.076
+      ],
+      "longest": {
+        "ordinal": 6,
+        "handling": 0.018,
+        "after": 32.34,
+        "endpoint": "presentation-feedback",
+        "overlaps_final_tally": false
+      },
+      "native_presentation_endpoints": 17,
+      "fixed_window_ms": 4367.331,
+      "render_spans_ms": {
+        "FunctionCall": 31.58,
+        "UpdateLayoutTree": 14.112,
+        "Layout": 13.941,
+        "PrePaint": 6.42,
+        "Paint": 2.801
+      }
+    },
+    {
+      "arm": 2,
+      "block": 1,
+      "version": "candidate",
+      "cadence": "swept",
+      "status": "retained",
+      "ttfb": 14,
+      "whole_observer_p95": 32,
+      "phase": "inferred",
+      "phase_resultant": 0.965,
+      "phase_quartiles": [
+        16,
+        0,
+        0,
+        1
+      ],
+      "fit_residual_p90_ms": [
+        1.654,
+        1.445
+      ],
+      "mean_gap_ms": 262.319,
+      "full_median_p90_max": [
+        16.341,
+        32.293,
+        32.884
+      ],
+      "first_four_median_max": [
+        32.173,
+        32.884
+      ],
+      "longest": {
+        "ordinal": 2,
+        "handling": 0.058,
+        "after": 32.684,
+        "endpoint": "presentation-feedback",
+        "overlaps_final_tally": false
+      },
+      "native_presentation_endpoints": 17,
+      "fixed_window_ms": 4297.11,
+      "render_spans_ms": {
+        "FunctionCall": 30.865,
+        "UpdateLayoutTree": 13.28,
+        "Layout": 10.092,
+        "PrePaint": 5.349,
+        "Paint": 2.146
+      }
+    },
+    {
+      "arm": 3,
+      "block": 1,
+      "version": "candidate",
+      "cadence": "stock",
+      "status": "retained",
+      "ttfb": 16,
+      "whole_observer_p95": 32,
+      "phase": "inferred",
+      "phase_resultant": 0.931,
+      "phase_quartiles": [
+        16,
+        1,
+        0,
+        0
+      ],
+      "fit_residual_p90_ms": [
+        1.981,
+        1.551
+      ],
+      "mean_gap_ms": 265.574,
+      "full_median_p90_max": [
+        15.442,
+        29.647,
+        31.197
+      ],
+      "first_four_median_max": [
+        15.344,
+        29.647
+      ],
+      "longest": {
+        "ordinal": 5,
+        "handling": 0.023,
+        "after": 31.089,
+        "endpoint": "presentation-feedback",
+        "overlaps_final_tally": true
+      },
+      "native_presentation_endpoints": 17,
+      "fixed_window_ms": 4349.19,
+      "render_spans_ms": {
+        "FunctionCall": 22.407,
+        "UpdateLayoutTree": 13.27,
+        "Layout": 11.175,
+        "PrePaint": 5.878,
+        "Paint": 2.22
+      }
+    },
+    {
+      "arm": 4,
+      "block": 1,
+      "version": "control",
+      "cadence": "swept",
+      "status": "retained",
+      "ttfb": 19,
+      "whole_observer_p95": 16,
+      "phase": "unavailable",
+      "phase_refusal": "Native presentation clock fit failed declared reliability checks",
+      "fit_residual_p90_ms": [
+        3.688,
+        2.875
+      ],
+      "mean_gap_ms": 263.536,
+      "full_median_p90_max": [
+        15.717,
+        16.536,
+        16.797
+      ],
+      "first_four_median_max": [
+        15.729,
+        15.967
+      ],
+      "longest": {
+        "ordinal": 7,
+        "handling": 0.014,
+        "after": 16.69,
+        "endpoint": "presentation-feedback",
+        "overlaps_final_tally": false
+      },
+      "native_presentation_endpoints": 17,
+      "fixed_window_ms": 4316.574,
+      "render_spans_ms": {
+        "FunctionCall": 23.141,
+        "UpdateLayoutTree": 13.069,
+        "Layout": 10.909,
+        "PrePaint": 5.66,
+        "Paint": 2.385
+      }
+    },
+    {
+      "arm": 5,
+      "block": 2,
+      "version": "control",
+      "cadence": "swept",
+      "status": "replayed-after-cleanup-failure",
+      "ttfb": 10,
+      "whole_observer_p95": 16,
+      "phase": "unavailable",
+      "phase_refusal": "Native presentation clock fit failed declared reliability checks",
+      "fit_residual_p90_ms": [
+        4.306,
+        3.653
+      ],
+      "mean_gap_ms": 261.347,
+      "full_median_p90_max": [
+        15.597,
+        16.396,
+        16.778
+      ],
+      "first_four_median_max": [
+        15.346,
+        15.597
+      ],
+      "longest": {
+        "ordinal": 13,
+        "handling": 0.035,
+        "after": 16.6,
+        "endpoint": "presentation-feedback",
+        "overlaps_final_tally": false
+      },
+      "native_presentation_endpoints": 17,
+      "fixed_window_ms": 4281.556,
+      "render_spans_ms": {
+        "FunctionCall": 31.572,
+        "UpdateLayoutTree": 14.622,
+        "Layout": 12.552,
+        "PrePaint": 6.331,
+        "Paint": 2.762
+      }
+    }
+  ],
+  "comparison": null
+}

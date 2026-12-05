@@ -1,0 +1,70 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const referenceCount = 17;
+const root = path.resolve(process.argv[2]);
+const archive = path.join(root, "browser-cadence");
+const read = file => JSON.parse(fs.readFileSync(file, "utf8"));
+const {analyze} = require(path.join(root, "prepared/analyze.cjs"));
+const {summarize} = require(path.join(root, "prepared/summarize.cjs"));
+const campaign = read(path.join(archive, "campaign.json"));
+const complete = campaign.status === "completed-diagnostic";
+
+assert.ok(complete || campaign.status === "refused-or-incomplete");
+assert.equal(campaign.capability.browser.revision, "@0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e");
+assert.equal(campaign.arms.length, complete ? 8 : 5);
+assert.deepEqual(campaign.corpus.before, campaign.corpus.after);
+assert.deepEqual(campaign.corpus.launch_checks.map(check => check.arm), campaign.arms.map(arm => arm.arm));
+assert.ok(campaign.corpus.launch_checks.every(check => check.launch_marker === campaign.corpus.before.launch_marker &&
+  check.baseline_fingerprint === campaign.corpus.before.fingerprint));
+
+const selected = [];
+const round = value => typeof value === "number" ? Math.round(value * 1000) / 1000 : value;
+for (const arm of campaign.arms) {
+  assert.equal(arm.captures.length, 1);
+  const capture = arm.captures[0];
+  const recovered = !complete && arm.arm === 5;
+  const originalStem = path.join(archive, capture.stem);
+  const stem = recovered ? path.join(path.resolve(process.argv[3]), capture.stem) : originalStem;
+  assert.equal(capture.status, recovered ? "started" : "retained");
+  if (recovered) {
+    const stdout = fs.readFileSync(originalStem + "-capture.stdout", "utf8");
+    assert.match(stdout, /Error: ENOTEMPTY, Directory not empty: .*metabrowser-chrome-/);
+    for (const suffix of [".json", ".json.cadence.json", ".json.frame-trace.json", ".json.network.json", ".json.trace.jsonl", ".server.json"]) {
+      assert.ok(fs.readFileSync(stem + suffix).equals(fs.readFileSync(originalStem + suffix)), suffix);
+    }
+  } else {
+    const seen = read(stem + ".receipt.json");
+    assert.deepEqual(seen, capture);
+  }
+  const result = analyze(stem);
+  assert.deepEqual(result, read(stem + ".dephased.json"));
+  if (!recovered) assert.deepEqual(result, capture.late_population);
+  assert.equal(result.gestures.length, referenceCount);
+  const gaps = result.gestures.slice(1).map((gesture, index) => gesture.native_click.start_ms - result.gestures[index].native_click.start_ms);
+  const lastLongest = result.gestures.reduce((previous, current) => current.selected.exact_ms >= previous.selected.exact_ms ? current : previous);
+  const render = Object.fromEntries(Object.entries(result.late_window.render_work).map(([name, work]) => [name, round(work.wall_union_ms)]));
+  selected.push({
+    arm: arm.arm, block: arm.block, version: arm.condition, cadence: arm.cadence, status: recovered ? "replayed-after-cleanup-failure" : "retained",
+    ttfb: round(read(stem + ".json").ttfb_ms), whole_observer_p95: read(stem + ".json").interaction_p95_ms,
+    phase: result.phase.status, phase_resultant: round(result.phase.input_resultant), phase_quartiles: result.phase.quartile_counts, phase_refusal: result.phase.reason,
+    fit_residual_p90_ms: [round(result.phase.calibration_residual_p90_ms), round(result.phase.late_residual_p90_ms)],
+    mean_gap_ms: round(gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length),
+    full_median_p90_max: [result.full_late.median_ms, result.full_late.p90_ms, result.full_late.max_ms].map(round),
+    first_four_median_max: [result.early_late.median_ms, result.early_late.max_ms].map(round),
+    longest: {ordinal: lastLongest.tail_ordinal, handling: round(lastLongest.selected.handling_ms),
+      after: round(lastLongest.selected.after_processing_ms), endpoint: lastLongest.selected.endpoint,
+      overlaps_final_tally: lastLongest.overlaps_final_tally_browser},
+    native_presentation_endpoints: result.full_late.endpoint_counts["presentation-feedback"],
+    fixed_window_ms: round(result.late_window.duration_ms), render_spans_ms: render,
+  });
+}
+
+const comparison = complete ? summarize(campaign) : null;
+if (complete) assert.deepEqual(comparison, read(path.join(archive, "comparison.json")));
+const {projects, shape, files, dirs} = campaign.corpus.marker;
+const corpus = {...campaign.corpus, marker: {projects, shape, files, dirs}};
+process.stdout.write(JSON.stringify({status: campaign.status, browser: campaign.capability.browser, corpus, selected, comparison}, null, 2) + "\n");

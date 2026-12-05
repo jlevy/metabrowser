@@ -400,6 +400,72 @@ The [replay script](exp-152-browser-attribution-derive.cjs.txt) checks capture n
 joins navigation requests by response ID, and recomputes both native input populations
 from the retained receipts.
 
+## Click Cadence Follow-up
+
+The follow-up held the late click count and total scheduled wait fixed while varying the
+gaps between clicks.
+It was meant to test whether the scripted clicks repeatedly reached the same phase of
+Chrome’s frame schedule.
+The analysis derives the phase from each native click’s timestamp and measures latency
+separately using the longest constituent event.
+[Protocol](https://github.com/jlevy/metabrowser/blob/28f355ae3fde4d6477132f5de9dab7ef0c945011/.github/browser-diagnostic/PROTOCOL.md).
+
+The first attempt stopped before starting a browser or server.
+It compared filesystem fingerprints from different runners, although those fingerprints
+include timestamps and inode identities.
+The corrected attempt verified the same generator, dependency locks, corpus shape, and
+visible counts. It checked the regenerated corpus at each launch and verified the full
+fingerprint again at the end.
+[Preflight artifact](https://github.com/jlevy/metabrowser/actions/runs/47454775653/artifacts/15903223427).
+
+The corrected attempt retained four complete captures.
+The fifth wrote its browser and server evidence before Chrome’s temporary profile
+cleanup failed with `ENOTEMPTY`. The campaign stopped as planned.
+Replay recovered the fifth trace for inspection.
+The final three arms have no observations, so the two-block comparison is incomplete.
+[Corrected run](https://github.com/jlevy/metabrowser/actions/runs/47455875992).
+
+| Arm | CLI | Click gaps | Late median | Late maximum | Phase concentration |
+| --- | --- | --- | ---: | ---: | --- |
+| 1 | Control | Fixed | 16.313 ms | 32.454 ms | 0.980 |
+| 2 | Candidate | Varied | 16.341 ms | 32.884 ms | 0.965 |
+| 3 | Candidate | Fixed | 15.442 ms | 31.197 ms | 0.931 |
+| 4 | Control | Varied | 15.717 ms | 16.797 ms | Frame fit refused |
+| 5, recovered | Control | Varied | 15.597 ms | 16.778 ms | Frame fit refused |
+
+Concentration near one means that clicks arrived at similar phases.
+The candidate’s varied gaps left 16 of 17 clicks in the same phase quartile.
+Both varied-gap control captures exceeded the protocol’s frame-fit residual limit.
+The run therefore provides no matched comparison in which the intervention changed the
+measured phase as intended.
+The results leave the cause of the earlier interaction gap unresolved and preserve the
+exp-152 release hold.
+
+An exploratory replay of arm 2 found that the driver started sending input at varying
+phases, with concentration 0.237. Native mouse-move handling concentrated at 0.993 and
+the ensuing clicks at 0.965. The driver waits for Chrome to acknowledge each mouse move
+before sending the press and release.
+The trace suggests that the click resumed at a similar point in the frame cycle after
+that wait.
+The driver recorded only the whole command group’s timing, so the trace cannot
+attribute this to an individual acknowledgement or explain the release comparison.
+A synthetic calibration would place the variable delay after the move acknowledgement
+and record each command separately.
+[Dispatch timings](exp-152-browser-cadence-dispatch.json.txt) and
+[dispatch replay](exp-152-browser-cadence-dispatch-replay.cjs.txt).
+
+All 294 listed member checksums passed for the
+[corrected artifact](https://github.com/jlevy/metabrowser/actions/runs/47455875992/artifacts/15903934401).
+Its ZIP SHA-256 is `a02b01c317786dea2cefafeb6f06c890a94e7aea5c5e550735eb6f404dd8e05e`.
+The [replay summary](exp-152-browser-cadence-summary.json.txt) keeps the recovered arm
+distinct and records the fixed click populations.
+To reproduce it, copy the fifth arm’s raw files to a separate directory and run the
+artifact’s `replay_receipts.py`, `replay_observer.py`, and `analyze.cjs` on the copied
+capture stem. Run the [summary replay](exp-152-browser-cadence-replay.cjs.txt) as
+`node - "$members" "$recovered" < "$replay"`, where `members` is the extracted artifact
+root, `recovered` is the directory containing the fifth arm replay, and `replay` is the
+summary replay file.
+
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
 -->
