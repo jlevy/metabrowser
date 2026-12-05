@@ -31,9 +31,15 @@ jobs:
         run: |
           set -euo pipefail
           scratch="$RUNNER_TEMP/metab-native-stability"
-          mkdir -p "$scratch"/{tmp,uv,cargo}
+          mkdir -p "$scratch"/{uv,cargo}
+          # Keep fixture paths outside the runner's home, as the normal CI
+          # environment does. Product output renders home paths with a tilde.
+          fixture_tmp=$(mktemp -d /tmp/metab-native-stability.XXXXXX)
+          case "$fixture_tmp" in
+            "$HOME"|"$HOME"/*) exit 2 ;;
+          esac
           {
-            echo "TMPDIR=$scratch/tmp"
+            echo "TMPDIR=$fixture_tmp"
             echo "UV_CACHE_DIR=$scratch/uv"
             echo "CARGO_TARGET_DIR=$scratch/cargo"
           } >> "$GITHUB_ENV"
