@@ -1246,6 +1246,8 @@ async function paintStory(panel, selection = false, visibility = false) {
     document,
     window: {
       addEventListener() {},
+      requestAnimationFrame: (paint) => setImmediate(paint),
+      cancelAnimationFrame: clearImmediate,
       setTimeout(callback, delayMs) {
         timers.set(nextTimer, { callback, delayMs });
         nextTimer += 1;
@@ -1398,6 +1400,10 @@ async function paintStory(panel, selection = false, visibility = false) {
       node.classList?.contains("github-pulls-foot"),
     )?.firstElementChild;
     assert(connection.hidden && pending?.textContent === "", "the cold list has one shape");
+    if (!selection) {
+      mounted.setShown(true);
+      assert(operationalHost.hidden, "restoring a cold tab does not resurrect another indicator");
+    }
     // The status line is there before the list answers, holding its line, so the list and
     // the connection line under it never move when it fills (they dropped 24 px).
     const statusLine = container.childNodes.find((node) =>

@@ -63,12 +63,6 @@ $ node tests/dom/github-pulls-panel-session.js
           "text": "Fetching pull requests…",
           "canRefresh": false
         },
-        "operation": {
-          "state": "working",
-          "text": "Fetching pull requests…",
-          "busy": true,
-          "action": null
-        },
         "live": "Fetching pull requests…"
       }
     },
@@ -89,12 +83,6 @@ $ node tests/dom/github-pulls-panel-session.js
           "text": "Fetching pull requests…",
           "canRefresh": false
         },
-        "operation": {
-          "state": "working",
-          "text": "Fetching pull requests…",
-          "busy": true,
-          "action": null
-        },
         "live": "Fetching pull requests…"
       }
     },
@@ -113,12 +101,6 @@ $ node tests/dom/github-pulls-panel-session.js
           "state": "working",
           "text": "Fetching pull requests…",
           "canRefresh": false
-        },
-        "operation": {
-          "state": "working",
-          "text": "Fetching pull requests…",
-          "busy": true,
-          "action": null
         },
         "live": "Fetching pull requests…"
       }
@@ -259,12 +241,6 @@ $ node tests/dom/github-pulls-panel-session.js
           "state": "working",
           "text": "Fetching pull requests…",
           "canRefresh": false
-        },
-        "operation": {
-          "state": "working",
-          "text": "Fetching pull requests…",
-          "busy": true,
-          "action": null
         },
         "live": "Fetching pull requests…"
       }

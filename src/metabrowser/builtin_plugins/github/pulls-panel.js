@@ -454,20 +454,23 @@ function watchPaused(envelope) {
  * @returns {MetabrowserOperationalStatus | null}
  */
 export function describeOperationalStatus(connection, holding) {
-  if (connection === null || connection.state === "connected" || connection.text === "") {
+  // The cold list owns its pending shape, including when a tab is restored without repainting.
+  if (
+    connection === null ||
+    connection.state === "working" ||
+    connection.state === "connected" ||
+    connection.text === ""
+  ) {
     return null;
   }
-  const working = connection.state === "working";
-  const busy = working || connection.retrying === true || connection.refreshing === true;
+  const busy = connection.retrying === true || connection.refreshing === true;
   const help = connection.help;
   return {
-    state: working
-      ? "working"
-      : holding
-        ? "degraded"
-        : connection.state === "paused" && !connection.canRefresh
-          ? "paused"
-          : "failed",
+    state: holding
+      ? "degraded"
+      : connection.state === "paused" && !connection.canRefresh
+        ? "paused"
+        : "failed",
     text: connection.text,
     busy,
     ...(connection.retrying ? { retrying: true } : {}),
@@ -478,7 +481,7 @@ export function describeOperationalStatus(connection, holding) {
             href: "https://cli.github.com/",
             disabled: false,
           }
-        : connection.canRefresh || (!working && busy)
+        : connection.canRefresh || busy
           ? {
               label: "Retry",
               disabled: !connection.canRefresh,
@@ -6292,8 +6295,8 @@ export function mountPullsPanel(container, ctx, mb) {
               : h("span", { class: "github-pulls-total-scope" }, mb.countPartsNodes(summary.scope)),
           ]),
     );
-    const listMissing = model.operation?.state === "working" && model.rows.length === 0;
-    operational.update(panelShown && !listMissing ? model.operation : null);
+    const listMissing = model.connection?.state === "working";
+    operational.update(panelShown ? model.operation : null);
     if (model.advisory === null) {
       advisory.remove();
     } else {
@@ -6346,7 +6349,7 @@ export function mountPullsPanel(container, ctx, mb) {
     if (!sameFoot) {
       foot.replaceChildren(...footChildren);
     }
-    const announcement = model.operation === null ? model.live : "";
+    const announcement = model.operation === null && !listMissing ? model.live : "";
     if (live.textContent !== announcement) {
       live.textContent = announcement;
     }

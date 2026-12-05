@@ -12,6 +12,9 @@ let readFailure = false;
 let posts = 0;
 const failures = [];
 let checks = 0;
+// The Pulls navigation can independently be adding rows while a stack settles.
+const findStackProgress =
+  "document.querySelector('.github-pull-stack-page :is(.mb-loading-block, .mb-loading-mark)')";
 const check = (label, ok, detail = "") => {
   checks += 1;
   if (!ok) {
@@ -31,7 +34,7 @@ try {
       return await chrome.waitFor(expression, 45000);
     } catch (failure) {
       throw new Error(
-        `${failure.message}\n${JSON.stringify(await evaluate("({body: document.body?.innerText, errors: window.stackStatusErrors ?? []})"))}\n${errors.join("\n")}`,
+        `${failure.message}\n${JSON.stringify(await evaluate(`({body: document.body?.innerText, progress: ${findStackProgress}?.outerHTML ?? null, errors: window.stackStatusErrors ?? []})`))}\n${errors.join("\n")}`,
       );
     }
   };
@@ -151,12 +154,8 @@ try {
     fs.writeFileSync(path.join(process.env.SHOTS_DIR, `${name}.png`), Buffer.from(data, "base64"));
   };
   await send("Page.reload", { ignoreCache: true });
-  await waitFor(
-    "document.querySelector('.github-pull-stack-page :is(.mb-loading-block, .mb-loading-mark)') !== null",
-  );
-  await evaluate(
-    "window.stackProgressBeforePoll = document.querySelector(':is(.mb-loading-block, .mb-loading-mark)')",
-  );
+  await waitFor(`${findStackProgress} !== null`);
+  await evaluate(`window.stackProgressBeforePoll = ${findStackProgress}`);
   await waitFor("document.querySelector('.notice-row > .github-pull-remedy') !== null");
   await waitFor(
     "getComputedStyle(document.querySelector('.github-pull-body > .mb-loading-block')).visibility === 'visible'",
@@ -243,14 +242,14 @@ try {
   const drawnMissing = { ...current, members, states, lacking: omissions };
   answer = drawnMissing;
   await waitFor("document.querySelector('.github-pull-body > .github-pull-diff') !== null");
-  await waitFor("document.querySelector(':is(.mb-loading-block, .mb-loading-mark)') === null");
+  await waitFor(`${findStackProgress} === null`);
   await evaluate("document.querySelector('.github-pull-body').dataset.statusKept = 'yes'");
   answer = pending;
   await waitFor(
     "document.querySelector('.github-pull-status :is(.mb-loading-block, .mb-loading-mark)') !== null",
   );
   await evaluate(
-    "window.stackProgressBeforePoll = document.querySelector(':is(.mb-loading-block, .mb-loading-mark)'); window.omissionLinkBeforePoll = document.querySelector('.github-pull-status .notice a'); window.omissionLinkBeforePoll.focus()",
+    `window.stackProgressBeforePoll = ${findStackProgress}; window.omissionLinkBeforePoll = document.querySelector('.github-pull-status .notice a'); window.omissionLinkBeforePoll.focus()`,
   );
   await waitFor("document.querySelector('.github-pull-status .github-pull-remedy') !== null");
   check(
@@ -339,19 +338,17 @@ try {
   await evaluate(
     "Object.defineProperty(navigator, 'onLine', {configurable: true, value: false}); window.dispatchEvent(new Event('offline'))",
   );
-  await waitFor("document.querySelector(':is(.mb-loading-block, .mb-loading-mark)') === null");
+  await waitFor(`${findStackProgress} === null`);
   measured.offline = await inspect();
   check(
     "offline pending work has no animated progress",
     measured.offline.drawn && measured.offline.progress === null,
     JSON.stringify(measured.offline),
   );
-  const whileOffline = await evaluate(
-    "document.querySelector(':is(.mb-loading-block, .mb-loading-mark)') === null",
-  );
+  const whileOffline = await evaluate(`${findStackProgress} === null`);
   readFailure = true;
   await evaluate(
-    "delete navigator.onLine; window.dispatchEvent(new Event('online')); window.stackProgressImmediatelyOnline = !!document.querySelector(':is(.mb-loading-block, .mb-loading-mark)')",
+    `delete navigator.onLine; window.dispatchEvent(new Event('online')); window.stackProgressImmediatelyOnline = !!${findStackProgress}`,
   );
   check(
     "reconnecting waits for a fresh confirmation",
@@ -362,10 +359,10 @@ try {
   );
   check("a failed reconnect keeps activity unconfirmed", (await inspect()).progress === null);
   readFailure = false;
-  await waitFor("document.querySelector(':is(.mb-loading-block, .mb-loading-mark)') !== null");
+  await waitFor(`${findStackProgress} !== null`);
   check("a later successful read reconfirms activity", (await inspect()).progress !== null);
   answer = { ...answer, members: answer.members.map((member) => ({ ...member, fetching: false })) };
-  await waitFor("document.querySelector(':is(.mb-loading-block, .mb-loading-mark)') === null");
+  await waitFor(`${findStackProgress} === null`);
   measured.idle = await inspect();
   check(
     "pending idle work has no animated progress",
@@ -374,7 +371,7 @@ try {
   );
   answer = pending;
   await evaluate("document.querySelector('.notice-row > .github-pull-remedy')?.click()");
-  await waitFor("document.querySelector(':is(.mb-loading-block, .mb-loading-mark)') !== null");
+  await waitFor(`${findStackProgress} !== null`);
   readFailure = true;
   await waitFor(
     "document.querySelector('.github-pull-status').textContent.includes('Could not read this stack.')",
@@ -396,7 +393,7 @@ try {
   readFailure = false;
   answer = drawnMissing;
   await waitFor(
-    "document.querySelector(':is(.mb-loading-block, .mb-loading-mark)') === null && document.querySelectorAll('.github-pull-stack-notice-row > .notice').length === 1",
+    `${findStackProgress} === null && document.querySelectorAll('.github-pull-stack-notice-row > .notice').length === 1`,
   );
   const liveAfterFetch = await evaluate(
     "document.querySelector('.github-pull-stack-page > [aria-live]').textContent",
