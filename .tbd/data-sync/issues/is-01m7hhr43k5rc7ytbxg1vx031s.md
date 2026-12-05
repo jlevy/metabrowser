@@ -5,7 +5,7 @@ title: Prepare the first signed Metabrowser macOS 0.1.0 release
 kind: task
 status: in_progress
 priority: 1
-version: 29
+version: 30
 spec_path: docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md
 refs:
   - kind: pr
@@ -60,7 +60,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-16T06:47:09.682Z
-updated_at: 2026-12-05T03:00:51.054Z
+updated_at: 2026-12-05T03:13:00.179Z
 started_at: 2026-11-29T04:04:10.809Z
 ---
 
@@ -163,3 +163,7 @@ Current readiness supersedes the earlier CLI version note above. CLI 0.16.0 is p
 User review scope excludes final signing, notarization, tag and publication. Exact isolated prospective main/#1058 merge a9685d185fa591f4a9011fcf1ff633c82c01df51 runs release-variant review rehearsal 47469200684 (NOTARIZE=0, ad hoc only, unchanged official native checks, checkout CLI). Separate hosted WebKit rehearsal 47469744895 uses the exact same source, temporary hosted display mode at 1600×1200, unchanged 1200×820 measurement and five-pair policy. Display capability artifact 15910303624 verifies that this mode exists. Native workflow outcome, published wheel qualification, and signing remain pending.
 
 Exact prospective macOS review checkout a9685d185fa591f4a9011fcf1ff633c82c01df51 passed hosted shell, CLI contract, and ad hoc release-package rehearsal at https://github.com/jlevy/metabrowser/actions/runs/47469200684. Checked all 25 artifact-member hashes, strict deep ad hoc signature, bundle version 0.1.0 and required metab 0.17.0. Arm64 review DMG SHA-256 daa818d2e55f83f71ece780b36c9e1967916477e7ee11383a86b9ded4daa979e; artifact https://github.com/jlevy/metabrowser/actions/runs/47469200684/artifacts/15911705105. Signing, published CLI qualification, tag, and app publication are owner review steps. WebKit hosted attempt https://github.com/jlevy/metabrowser/actions/runs/47469744895 achieved a 1600×1200 display but ended at quiet-load admission, with zero samples. Artifact 15911331844 verified. Keep WebKit gate pending.
+
+Load-admission-only recovery runs at https://github.com/jlevy/metabrowser/actions/runs/47470979859. The previously measured preflight recorded 50 seconds below the unchanged CPU-adjusted threshold at timeout, with zero browser observations. Astra reviewed manifest d5575924cb8fc098c48a73704b6f7a23d133f74526a9caa154fd69ec04e59086 and the retained zero-sample evidence. The hosted recovery extends the waiting window to 16 minutes, keeping the quiet criterion, display, source, five pairs, and gate unchanged.
+
+Release activation installation-doc patch SHA-256 53a4563c4b7ce5670685e6aabba527243350f1c4ea0a2a998f9f99a867208b31 at .bench/cli-0170-final-user-review/native/public-installation-docs/public-installation.patch. Astra approved the final patch. Forty-one install, user-guide value, docs links, and help-topic tests passed against the exact prospective source plus patch. It describes the DMG, checksum and update workflow and preserves the development build. Include it in the native activation commit after CLI publication and before the app is cut. The pending draft and published docs still describe the current preview.
