@@ -419,7 +419,17 @@ export async function mountBytesView(container, ctx, mb, options) {
     if (!content || loaded.length === 0) {
       return;
     }
-    metrics = measureSurface(content);
+    const nextMetrics = measureSurface(content);
+    // The observer's first notification can report the geometry already used
+    // to mount these bytes. Keep their DOM unless line breaks or block heights
+    // actually change, including when a width change still fits the same columns.
+    if (
+      nextMetrics.charsPerLine === metrics.charsPerLine &&
+      nextMetrics.lineHeightPx === metrics.lineHeightPx
+    ) {
+      return;
+    }
+    metrics = nextMetrics;
     // The accent decision is not re-derived here: it depends on the bytes,
     // which a resize does not change.
     renderAllLoaded();
