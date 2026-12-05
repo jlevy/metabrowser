@@ -5,7 +5,7 @@ title: Attribute the final CLI first-byte and interaction sampling hold
 kind: bug
 status: in_progress
 priority: 1
-version: 29
+version: 31
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47417570076/artifacts/15886431807
@@ -61,6 +61,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47460597083/artifacts/15905584237
     at: 2026-12-05T01:22:12.247Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47468653478/artifacts/15910701883
+    at: 2026-12-05T02:39:06.910Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -70,7 +73,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-04T20:44:13.326Z
-updated_at: 2026-12-05T02:23:43.406Z
+updated_at: 2026-12-05T02:39:06.911Z
 started_at: 2026-12-04T20:44:14.151Z
 ---
 Exp-152 has a registered release hold on TTFB pairs 2/3/6 and interaction p95 pairs 4/5. Hard gates and exact documented backend equivalence pass. Navigation timing places most first-byte increase inside server wall time while the rendering stack changed no server path. Prepare preregistered focused diagnosis to split shell metadata executor wait, inventory, assembly and interaction processing/frame timing without modifying release product or admission thresholds.
@@ -98,3 +101,5 @@ Final synthetic frame-source observability run 47460597083, pinned driver d4c7ae
 Parallel read-only Astra follow-up on the authenticated .88 artefact found full-width source and sequence in PipelineReporter. Its begin timestamp corroborates the scheduler frame timestamp, but consecutive reporter ticks bracket only 16 of 17 native clicks in each condition and the payload has no explicit interval. Existing calibration verdicts stand. A separate runtime audit found the root Files load and tally logic unchanged and no row-flash animation in the retained startup budget traces. New Files SVG icon translations are one isolated, unproven rendering hypothesis, not a fix or qualification.
 
 Compared the earlier passing 0.17.0 wheel source 3de43c92c72bdee07e7ae52a1a3a46b286cb5790 directly with held source 9a462dbf8d2407302185bd78c51c0beaaee5361c. app.js Git blob and Python/npm dependency locks match. The suggested Files SVG translations already exist on the earlier source. Production delta is confined to diff/GitHub plugin code, Markdown projection, and 11 CSS lines for inline PR chips. Four preserved product startup network traces request no GitHub/diff plugin assets or Mermaid. The earlier and final qualification runners were different CPUs, so their timings do not isolate the delta. Prioritize a same-host, order-reversed comparison of the two exact 0.17.0 wheels, with same-wheel variability as a control and equal startup work/late-click populations, over toggling a style shared by both. This is a diagnostic design, not release qualification or a cause claim.
+
+User requested autonomous statistical qualification and 20-minute checkpoints, then a final user review of both products. Prepare CLI and macOS only. App signing, notarization, release tags, and publication are reserved for after review. Statistical follow-up uses fixed randomized triplets of published 0.16.0, pre-final 3de43c9, and held 9a462db, with same-wheel controls. The measurement protocol and formal review are in progress. An isolated wheel preflight reproduced all three pinned bytes (47468653478, 15910701883, ZIP SHA-256 07cb39ce7a6b4ec173ecdaeb71188e36162a346953d1c9f5ca7add2876d09771). Verified all 10 visible payload files. The uploader omitted two generated wheel directory .gitignore files. No timings collected in preflight. Existing hold remains.

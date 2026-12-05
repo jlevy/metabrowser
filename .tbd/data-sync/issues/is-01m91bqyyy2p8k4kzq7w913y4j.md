@@ -5,7 +5,7 @@ title: Qualify the exact CLI runtime with the final rendered-comparison changes
 kind: task
 status: in_progress
 priority: 1
-version: 7
+version: 8
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47417570076
@@ -32,7 +32,7 @@ parent_id: is-01m8ywz3kvj56k7ksdgak8jvnn
 hold: null
 hold_until: null
 created_at: 2026-12-04T20:25:45.694Z
-updated_at: 2026-12-05T00:28:14.350Z
+updated_at: 2026-12-05T02:39:07.666Z
 started_at: 2026-12-04T20:25:46.640Z
 ---
 Frozen exp-152 compares reviewed source 9a462dbf8d2407302185bd78c51c0beaaee5361c, tree 2548ea6de7f23b32aab96929f129cc94f979de7a, with published 0.16.0 after the final in-scope visual changes. The exact workflow and thresholds reuse exp-151. Retain all results and accept only the known registry fingerprint/revision and intentional configurable inventory cap differences if all other tallies and all responsiveness gates pass.
@@ -40,3 +40,5 @@ Frozen exp-152 compares reviewed source 9a462dbf8d2407302185bd78c51c0beaaee5361c
 ## Notes
 
 Reviewed exp-152 evidence and absolute verification landed through #1097, runtime unchanged. The exact red-main-tested merge tree landed as b4f4eb553f. Exp-152 release hold remains unresolved in three first-byte and two interaction-p95 pairs. Exact full verification was green and active-walk HTTP attribution found shared inventory cost and scheduling variability without identifying a product cause. No tag or PyPI publication.
+
+For user final review, detached main 49b0b47c0d0f731591f7716def6d434553210395 produced unpublished 0.17.0.dev330 CLI wheel (sha256 4c68c67d0db6e52c288bc796152cec43bec9a35cd15355132bb2ecc0d484a9f0) and source package (sha256 3c3b6ed807b20cecf5ff0712cb245772aa4b8daecfda437aad3b851b8ed263bd). Package inspection and isolated install smokes passed. Pinned Node 24.18.0 and skills 1.5.20 installed the source-exported skill into a temporary project and matched its bytes. Staged files and logs are under .bench/cli-0170-final-user-review. Main CI 47458942283 passed. Statistical qualification pending. User retains final release cutting/publication approval.
