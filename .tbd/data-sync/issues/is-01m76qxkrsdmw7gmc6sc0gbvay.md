@@ -5,7 +5,7 @@ title: Rerun the WebKit gate under normal conditions
 kind: task
 status: in_progress
 priority: 1
-version: 18
+version: 20
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -35,6 +35,12 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47488914324
     at: 2026-12-05T06:28:08.932Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47486675451/artifacts/15919697427
+    at: 2026-12-05T06:39:41.321Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47489879026
+    at: 2026-12-05T06:39:41.322Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -44,7 +50,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-12T02:03:22.264Z
-updated_at: 2026-12-05T06:28:09.846Z
+updated_at: 2026-12-05T06:39:41.939Z
 started_at: 2026-12-03T22:34:59.613Z
 ---
 The gate ran with Low Power Mode on (WebKit drew at 30 fps), the screen locked, and load average 9-15 from other agents. An unlocked trial matched the source-view ratio. mb-551q landed in jlevy/metabrowser#367; after it the source view's first Load more on the gate's 16 MiB file still measured 2.25-2.46x Chrome (mb-dl7d). A clean run (make macos-webkit-gate, about 15 min, needs Chrome) with the screen unlocked and Low Power Mode off should confirm every verdict; the owner then decides whether the remaining failures call for the brief's Electron fallback (mb-gvtw).
@@ -74,3 +80,5 @@ Hosted Chrome readiness 47484432961 authenticated artifact 15917866068 ZIP SHA-2
 The first exact current gate 47485901178 retained the installed CLI and approved host identity, but its Darwin cleanup fixture stopped before any performance samples. The owned group returned EPERM for a signal-zero probe. The independently reviewed recovery accepts only ESRCH as absence, polls boundedly on EPERM, and keeps actual TERM/KILL permission failures fatal. Retry 47486675451 reached the stock measurement phase without changing product pins, schedule or thresholds. Independently reviewed Source task delivery diagnostic 47487003243 is running on a different host. The existing failed gate remains in the record.
 
 Source diagnostic 47487003243 retained all 21 browser receipts and refused all on the earlier fixed 2,282,096-byte JSON body assumption. Every captured arm reported an identical 2,282,095-byte body and matching fixture and canonical JSON digests. Corrected-count replay is exploratory and does not alter the first verdict. It locates a delayed callback in the app path and delayed script delivery with small execution spans. Retry 47488914324 verifies one untimed actual loopback identity-encoded response before the warm-ups, binds every resource and parsed payload to that receipt, and preserves the exact timed page and six blocks. Independent review and actual candidate HTTP preflight passed. Full native qualification remains separate.
+
+Exact native gate 47486675451 verified all 53 evidence files and 156 complete observations. Stock verdict failed 76 of 116 gated rows across nine cases, including 48 Bytes rows. Independent replay reproduced every verdict with identical signed Chrome identity at both ends. Native print produced document text in an eight-page PDF and both exact file/folder paths reached the app callback with no navigation. Load was above three virtual cores for all full-arm starts, with an engine/order imbalance observed after the existing pre-pilot quiet period. Scope qualification remains open. Reviewed Bytes grouping-only diagnostic 47489879026 has started, and Source callback receipt recovery 47488914324 remains separate. No performance threshold changed.
