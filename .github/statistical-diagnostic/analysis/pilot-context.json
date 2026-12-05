@@ -1,0 +1,191 @@
+{
+  "schema": "cli-0170-prior-variance-context/v1",
+  "no_new_observations": true,
+  "exp_152_pairs": [
+    {
+      "pair": 2,
+      "files": [
+        {
+          "name": "browser-control-2.json",
+          "sha256": "52571618687cf2922547eb1e757c43b82200ce21d9bb4ea2b6f2b8083f72f060"
+        },
+        {
+          "name": "browser-candidate-2.json",
+          "sha256": "bc4b9522e89968e798ab3a54e2e92bd44cfd8632a57ff1eaa9e269c2ae3ed81d"
+        }
+      ],
+      "metrics": {
+        "interaction_p95_ms": {
+          "published": 32,
+          "held": 16,
+          "log_ratio": -0.6931471805599453
+        },
+        "ttfb_ms": {
+          "published": 11,
+          "held": 15,
+          "log_ratio": 0.31015492830383945
+        }
+      }
+    },
+    {
+      "pair": 3,
+      "files": [
+        {
+          "name": "browser-control-3.json",
+          "sha256": "109d55c1b39a769716299f9ac72f5e21c310b625ea2d5bfcc16f2389f73616a8"
+        },
+        {
+          "name": "browser-candidate-3.json",
+          "sha256": "b58e9c33a1397da2d0daae1ddb396c57eb21dfa8a59888980e255bf820379461"
+        }
+      ],
+      "metrics": {
+        "interaction_p95_ms": {
+          "published": 32,
+          "held": 16,
+          "log_ratio": -0.6931471805599453
+        },
+        "ttfb_ms": {
+          "published": 9,
+          "held": 18,
+          "log_ratio": 0.6931471805599453
+        }
+      }
+    },
+    {
+      "pair": 4,
+      "files": [
+        {
+          "name": "browser-control-4.json",
+          "sha256": "8abea18a27e740b44d0f1856e60eed27e1d440348581b843727d1e9cbc2b55f3"
+        },
+        {
+          "name": "browser-candidate-4.json",
+          "sha256": "69d16e6d095703bc247384b050b4dd02f60b4cf5e251d140e416a30350826ff4"
+        }
+      ],
+      "metrics": {
+        "interaction_p95_ms": {
+          "published": 16,
+          "held": 32,
+          "log_ratio": 0.6931471805599453
+        },
+        "ttfb_ms": {
+          "published": 23,
+          "held": 25,
+          "log_ratio": 0.083381608939051
+        }
+      }
+    },
+    {
+      "pair": 5,
+      "files": [
+        {
+          "name": "browser-control-5.json",
+          "sha256": "58438b5aae365cd3a7ecf2f8d1d40e8db54d72864a6507270e1df37dbdb69bba"
+        },
+        {
+          "name": "browser-candidate-5.json",
+          "sha256": "7a86756891c42355169d6af7dd7d308a251970cd0c5f069d4f42cf3c4a04e0ac"
+        }
+      ],
+      "metrics": {
+        "interaction_p95_ms": {
+          "published": 16,
+          "held": 32,
+          "log_ratio": 0.6931471805599453
+        },
+        "ttfb_ms": {
+          "published": 12,
+          "held": 10,
+          "log_ratio": -0.1823215567939546
+        }
+      }
+    },
+    {
+      "pair": 6,
+      "files": [
+        {
+          "name": "browser-control-6.json",
+          "sha256": "ad387cd9a43becfc9a63e47fac2a13e011a0aff0289e5ab24e0e4ed74d74301f"
+        },
+        {
+          "name": "browser-candidate-6.json",
+          "sha256": "7f91251a5c622d2224379a3fe06aa13937d8cb4cfa56495e12416b1e0d3c8016"
+        }
+      ],
+      "metrics": {
+        "interaction_p95_ms": {
+          "published": 32,
+          "held": 24,
+          "log_ratio": -0.2876820724517809
+        },
+        "ttfb_ms": {
+          "published": 8,
+          "held": 15,
+          "log_ratio": 0.6286086594223741
+        }
+      }
+    }
+  ],
+  "sample_log_sd": {
+    "interaction_p95_ms": 0.7049859636051145,
+    "ttfb_ms": 0.36810041961822604
+  },
+  "prior_same_build_context": {
+    "run": 47443952084,
+    "artifact": 15898539041,
+    "pairs": [
+      {
+        "files": [
+          {
+            "name": "03-aa-candidate-a-startup.json",
+            "sha256": "363674b5c8e816430737680d1f1bf84f2922caa9969b7cf09ef4f6b88247ef3f"
+          },
+          {
+            "name": "04-aa-candidate-b-startup.json",
+            "sha256": "0249c6ac3658c99cda67cd5a0c54ce649a5041fd4aa84a1089e497a6ebf4ed10"
+          }
+        ],
+        "metrics": {
+          "interaction_p95_ms": {
+            "a": 32,
+            "b": 32,
+            "log_ratio": 0
+          },
+          "ttfb_ms": {
+            "a": 19,
+            "b": 8,
+            "log_ratio": -0.8649974374866046
+          }
+        }
+      },
+      {
+        "files": [
+          {
+            "name": "06-aa-candidate-a-startup.json",
+            "sha256": "e729605d3e15341539eaa610c655a9a73749a271a589b67f8878304f3c23bc73"
+          },
+          {
+            "name": "05-aa-candidate-b-startup.json",
+            "sha256": "03dd6fa44c0bf92624b6da2cb18f8133af5b8682ce341f199417c0c167779f18"
+          }
+        ],
+        "metrics": {
+          "interaction_p95_ms": {
+            "a": 32,
+            "b": 24,
+            "log_ratio": -0.2876820724517809
+          },
+          "ttfb_ms": {
+            "a": 19,
+            "b": 30,
+            "log_ratio": 0.4567584024957149
+          }
+        }
+      }
+    ]
+  },
+  "planning_log_sd": 0.75,
+  "limitations": "Five published/final pilot pairs and two same-build pairs are variance context only, not a reliable upper variance bound. No earlier/final observations are available."
+}
