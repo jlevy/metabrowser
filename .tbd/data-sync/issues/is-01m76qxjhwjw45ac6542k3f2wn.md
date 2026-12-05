@@ -5,7 +5,7 @@ title: "Binary view: WebKit's forced layout after each content-visibility chunk"
 kind: task
 status: in_progress
 priority: 2
-version: 13
+version: 15
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -27,6 +27,12 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47497414356
     at: 2026-12-05T08:07:44.767Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47500694998
+    at: 2026-12-05T08:48:26.733Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47500694998/artifacts/15924228119
+    at: 2026-12-05T08:48:26.735Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -34,7 +40,7 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-11-12T02:03:21.019Z
-updated_at: 2026-12-05T08:26:07.665Z
+updated_at: 2026-12-05T08:48:27.422Z
 started_at: 2026-12-05T03:46:02.886Z
 ---
 From the WebKit gate: after each chunk of content-visibility blocks, WebKit's forced layout takes 70-525 ms against Chrome's under 10 ms (open 1.86-1.99x, Load more 1.39-2.46x, accented 2.1-2.7x). No small fix found yet. Also: the binary view re-renders all loaded chunks 150 ms after the first, because the first ResizeObserver callback sees lastWidth 0.
@@ -54,3 +60,5 @@ All three exact fixture archives from 47495282240 authenticated (41 members each
 Recovery 47497414356 launched after independent review of exact tree 857ce2925d62424f1c204b0f53f5dbd2b8d3d438, 15 focused tests, and an external same-wheel runtime smoke. Actual production discovery and ASGI asset response agreed on the stamped URL and exact 21,604-byte Bytes overlay. Stock schedule, wheel, comparison rubric and outcomes unchanged. Await authenticated same-attempt trio.
 
 All three recovery archives authenticated (50, 43, 43 members), no measured pairs. Exact stamped-module observer worked in both 32 MiB WK warm-ups. Chrome 32 MiB in stock-arm warm-up matched text but window.find did not reveal selection; actual Chrome Find has a different code path. Both exact 8 MiB WK histories showed 3–4ms movement across repeated timeOrigin getter calls in one document with ordered relative clocks. Upstream source recomputes approximate WallTime on every getter and retains monotonic origin for durations. Next separately scoped behavior pilot only pins one document identity and samples real platform Find if eligibility is supported; no weakening or rerunning original 84.
+
+Isolated WK behavior pilot 47500694998 completed with 23 authenticated members. Real exact PageFind.search passed six offscreen target cases (128/256 lines, plain and accented and control); twelve fetches reconciled one document-local monotonic clock. One 256 accented case had scroll offset change at native callback before passive evidence; target Range was gated until the next frame, then proved reveal. Chrome Accessibility eligibility true without changing TCC; actual Chrome Find untested. This runtime behavior proof does not claim performance qualification or a fix to the earlier observer-clock refusals.
