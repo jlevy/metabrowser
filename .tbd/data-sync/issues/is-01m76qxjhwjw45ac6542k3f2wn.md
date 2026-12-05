@@ -5,7 +5,7 @@ title: "Binary view: WebKit's forced layout after each content-visibility chunk"
 kind: task
 status: in_progress
 priority: 2
-version: 10
+version: 12
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -24,6 +24,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47495282240
     at: 2026-12-05T07:45:28.873Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47497414356
+    at: 2026-12-05T08:07:44.767Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -31,7 +34,7 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-11-12T02:03:21.019Z
-updated_at: 2026-12-05T07:57:10.235Z
+updated_at: 2026-12-05T08:07:45.468Z
 started_at: 2026-12-05T03:46:02.886Z
 ---
 From the WebKit gate: after each chunk of content-visibility blocks, WebKit's forced layout takes 70-525 ms against Chrome's under 10 ms (open 1.86-1.99x, Load more 1.39-2.46x, accented 2.1-2.7x). No small fix found yet. Also: the binary view re-renders all loaded chunks 150 ms after the first, because the first ResizeObserver callback sees lastWidth 0.
@@ -47,3 +50,5 @@ Pinned WebKit 32 MiB diagnostic 47489879026 completed all 14 captures and six AB
 Independently reviewed 84-capture cross-engine diagnostic staged and running as 47495282240. Exact Darwin cleanup recovery restored; per-stage chunk origin, fixture, byte offset and receipt timeline required, with response-to-DOM work screened. Collector binds all three archives to one run, attempt, and SHA before comparisons. A first run with positive WebKit results alone is not a product decision.
 
 All three exact fixture archives from 47495282240 authenticated (41 members each), each refused the first WebKit warm-up because the observer requested the unstamped Bytes module URL. No measured arm started; this is a diagnostic-observer error. Recovery will require executing import.meta.url to match the exact stamped route from the installed wheel, then verify the fresh response digest and retain all byte-range and timing checks.
+
+Recovery 47497414356 launched after independent review of exact tree 857ce2925d62424f1c204b0f53f5dbd2b8d3d438, 15 focused tests, and an external same-wheel runtime smoke. Actual production discovery and ASGI asset response agreed on the stamped URL and exact 21,604-byte Bytes overlay. Stock schedule, wheel, comparison rubric and outcomes unchanged. Await authenticated same-attempt trio.

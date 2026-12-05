@@ -5,7 +5,7 @@ title: Explain the final CLI cold first-row hard-budget miss
 kind: bug
 status: in_progress
 priority: 1
-version: 8
+version: 10
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47485900963/artifacts/15920730858
@@ -23,6 +23,12 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47496480165/artifacts/15922638090
     at: 2026-12-05T07:57:08.873Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47496874242
+    at: 2026-12-05T08:07:45.830Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47496874242/artifacts/15922438384
+    at: 2026-12-05T08:07:45.831Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -30,7 +36,7 @@ parent_id: is-01m92d6aqrfjc6gqzqc9kqq0vb
 hold: null
 hold_until: null
 created_at: 2026-12-05T07:08:03.627Z
-updated_at: 2026-12-05T07:57:09.558Z
+updated_at: 2026-12-05T08:07:46.512Z
 started_at: 2026-12-05T07:08:04.651Z
 ---
 Study 47485900963 supports practical equivalence on the prespecified first-byte and interaction endpoints but retains one exact candidate first-row miss (598 ms versus 350 ms). Preserve all 448 scheduled slots and the hard gate. Follow authenticated browser and server timing to distinguish the admitted pre-request and resource delivery delays from application work before proposing any corrective candidate and prospective validation.
@@ -42,3 +48,5 @@ All 442 retained native capture receipts (Chrome on Linux) reproduce the joined 
 First pilot run 47495024976 was independently cleared and authenticated, 139 archive members. A real 172 ms first row is retained along with 18 CDP events and seven host samples. This single diagnostic pilot was refused by the unchanged stock recorder for 72.2% trusted-input span versus 80% required, and the private NetLog projection could not emit the needed redacted receipt. A follow-up is isolating the receipt and input issues without modifying the original or running the separate 36 slots. Current release qualification remains the original 598 ms observation.
 
 Independently reviewed v2 process and clock calibration observer. Hosted run 47496480165 authenticated all 25 retained members but did not reach setup or measurement: Linux mock used an 8 ms wall timer racing setImmediate. Recovery makes the mock deterministic while retaining the real validated close budget, browser and stock admission. Re-run only the isolated pilot after exact review.
+
+Mock recovery 47496874242 reached real Chrome and authenticated 148 archive members. First row 214 ms. Sentinel install 7.5 ms; first mouseMoved command waited 4,569 ms for CDP acknowledgment, then press 4.2 ms and release 9.2 ms. This localizes the v2 diagnostic input refusal, 72.3% coverage against frozen 80%. Browser closed cleanly in 62 ms. NetLog parsed 20,181 events and failed the global event-shape assertion without retaining raw content. No 36-slot release study allowed. Reviewing smallest defensible next probe for Chrome's input and NetLog structure separately.
