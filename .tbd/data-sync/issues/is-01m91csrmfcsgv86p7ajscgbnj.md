@@ -5,7 +5,7 @@ title: Attribute the final CLI first-byte and interaction sampling hold
 kind: bug
 status: in_progress
 priority: 1
-version: 17
+version: 18
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47417570076/artifacts/15886431807
@@ -43,6 +43,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47454775653/artifacts/15903223427
     at: 2026-12-05T00:34:07.615Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47455875992
+    at: 2026-12-05T00:39:26.326Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -50,7 +53,7 @@ parent_id: is-01m8ywz3kvj56k7ksdgak8jvnn
 hold: null
 hold_until: null
 created_at: 2026-12-04T20:44:13.326Z
-updated_at: 2026-12-05T00:34:07.616Z
+updated_at: 2026-12-05T00:39:26.327Z
 started_at: 2026-12-04T20:44:14.151Z
 ---
 Exp-152 has a registered release hold on TTFB pairs 2/3/6 and interaction p95 pairs 4/5. Hard gates and exact documented backend equivalence pass. Navigation timing places most first-byte increase inside server wall time while the rendering stack changed no server path. Prepare preregistered focused diagnosis to split shell metadata executor wait, inventory, assembly and interaction processing/frame timing without modifying release product or admission thresholds.
