@@ -917,6 +917,10 @@ Useful helpers include:
   groups in the order the app lists them for a reader, Documentation first, which a view
   that lists groups uses; compare a rollup’s `registry` identity before combining it
   with labels or colors from here;
+- `distributionColor(key)` for a frozen copy of the host palette’s `{light, dark}` CSS
+  colors for a distribution key, such as `family:go`. It returns `null` when the key or
+  host palette is absent.
+  Use this helper instead of reading shell settings;
 - `icons` and `icons.withClass`;
 - `filterControls` for the host’s accessible filter chips and menus, and for any
   exclusive choice among labelled values;

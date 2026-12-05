@@ -3881,6 +3881,12 @@
     };
   }
 
+  /** @type {MetabrowserPublicSdk["distributionColor"]} */
+  const distributionColor = (key) => {
+    const pair = global.METABROWSER_SETTINGS?.DISTRIBUTION_COLORS?.find((item) => item.key === key);
+    return pair ? Object.freeze({ light: pair.light, dark: pair.dark }) : null;
+  };
+
   Object.assign(mb, {
     createLoadingProgress,
     mountOperationalStatus,
@@ -3896,6 +3902,7 @@
     counterpartButton,
     decorateExternalLink,
     disposePreviews,
+    distributionColor,
     externalLinkMenuItems,
     forgetPreview,
     giveAuthorTitlesBack,
