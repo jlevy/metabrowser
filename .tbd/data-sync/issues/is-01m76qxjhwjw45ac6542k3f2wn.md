@@ -5,7 +5,7 @@ title: "Binary view: WebKit's forced layout after each content-visibility chunk"
 kind: task
 status: in_progress
 priority: 2
-version: 19
+version: 20
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -47,6 +47,10 @@ refs:
     url: https://github.com/jlevy/metabrowser/actions/runs/47510217416/artifacts/15929061011
     title: Authenticated Chrome AX discovery with unassociated Find window
     at: 2026-12-05T10:59:18.778Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47515346898
+    title: Reviewed stock accented Bytes one-fixture layout attribution run
+    at: 2026-12-05T11:38:05.893Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -54,7 +58,7 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-11-12T02:03:21.019Z
-updated_at: 2026-12-05T10:59:18.779Z
+updated_at: 2026-12-05T11:38:05.894Z
 started_at: 2026-12-05T03:46:02.886Z
 ---
 From the WebKit gate: after each chunk of content-visibility blocks, WebKit's forced layout takes 70-525 ms against Chrome's under 10 ms (open 1.86-1.99x, Load more 1.39-2.46x, accented 2.1-2.7x). No small fix found yet. Also: the binary view re-renders all loaded chunks 150 ms after the first, because the first ResizeObserver callback sees lastWidth 0.
