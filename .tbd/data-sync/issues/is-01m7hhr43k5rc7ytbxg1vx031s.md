@@ -5,7 +5,7 @@ title: Prepare the first signed Metabrowser macOS 0.1.0 release
 kind: task
 status: in_progress
 priority: 1
-version: 34
+version: 35
 spec_path: docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md
 refs:
   - kind: pr
@@ -64,7 +64,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-16T06:47:09.682Z
-updated_at: 2026-12-05T22:50:24.062Z
+updated_at: 2026-12-05T23:04:18.170Z
 started_at: 2026-11-29T04:04:10.809Z
 ---
 
@@ -177,3 +177,5 @@ Actual packaged app lifecycle passed on fresh hosted macOS in https://github.com
 2026-12-04 exact package rehearsal: source c1cd199b06a7dad2db45e8362603910afee98839 with isolated development metab 0.17.0.dev340+64f7afb (wheel SHA-256 86f3b67efe4df83060a08729ae7146dc0fb1b36ffeb0c595198ee0709cef2504). Run 47485783235 verified the arm64 review DMG (SHA-256 7e8f4048107831e560e875f5cd91096c2760ba811bed62b93baf796563696967), actual visible AppKit window, fixture serving and normal Quit. The process group returned ESRCH, the listener refused connections, and no fallback cleanup ran. This qualifies the package and lifecycle rehearsal only. Published-runtime validation and full native performance qualification remain open. The installed app and global CLI were untouched.
 
 Current offline signing doctor and GitHub settings readback preserved at manifest ac9f0eaf. The held CLI wheel, exact ad hoc review DMG, and review checklist still match their pinned digests. The dedicated release keychain, installed Developer ID G2 intermediate, and notary profile remain missing. The repository dedicated endpoint confirms immutable releases disabled and a ruleset read found no tag ruleset. CLI startup and native performance holds remain, and native still needs a published CLI compatibility rehearsal. No credentials, settings changes, signing, notarization, tags or publication.
+
+Direct Git tree readback 4d43ea98 proves the exact #1058 draft 92526da4 and ad hoc rehearsal c1cd199b have matching native app source, resources, packaged inputs and scripts. Only the webkit-gate subtree differs among 14 app-root entries. Exact draft ci-ok job 144671206604 green (15 green, two skipped). This does not qualify the final published CLI runtime, gate, or signatures.
