@@ -154,6 +154,52 @@ $ node tests/dom/agents-conversation-session.js
       "path": "review.jsonl"
     }
   ],
+  "search": [
+    [
+      "recent",
+      {
+        "active": true,
+        "count": 1,
+        "position": 1
+      }
+    ],
+    [
+      "prepended",
+      {
+        "active": true,
+        "count": 2,
+        "position": 2
+      }
+    ],
+    [
+      "earlier",
+      {
+        "active": true,
+        "count": 2,
+        "position": 1
+      }
+    ],
+    [
+      "latest",
+      {
+        "active": true,
+        "count": 3,
+        "position": 3
+      }
+    ],
+    [
+      "reset",
+      {
+        "active": true,
+        "count": 0,
+        "position": 0
+      }
+    ]
+  ],
+  "toolLinks": [
+    "result-row",
+    "call-row"
+  ],
   "groups": [
     [
       "message",
@@ -182,4 +228,5 @@ $ node tests/dom/agents-conversation-session.js
     ]
   ]
 }
+? 0
 ```

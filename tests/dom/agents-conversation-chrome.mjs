@@ -306,6 +306,25 @@ try {
     );
   }
   await chrome.send("Emulation.clearDeviceMetricsOverride");
+  const find = ".agents-conversation-find";
+  await click(`${find} > summary`);
+  await chrome.waitFor(`document.activeElement === document.querySelector("${find} input")`);
+  await chrome.evaluate(`(() => {
+    const input = document.querySelector("${find} input");
+    input.value = "spawn_agent";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  })()`);
+  await wait("[data-conversation-match]");
+  assert.match(await text("[data-conversation-match]"), /spawn_agent/);
+  assert.equal(
+    await chrome.evaluate(
+      'document.querySelector("[data-conversation-match]").closest(".agents-conversation-activity > details").open',
+    ),
+    true,
+  );
+  await click(`${find} > summary`);
+  await chrome.waitFor('!document.querySelector("[data-conversation-match]")');
   assert.match(await text(".agents-conversation-prompt .visually-hidden"), /User/);
   assert.match(
     await text(".agents-conversation-message:not(.agents-conversation-prompt) .visually-hidden"),
@@ -359,7 +378,80 @@ try {
   );
   await wait(`${grandchild}[open]`);
 
+  const pairedActivity = [
+    {
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu_pair_chrome",
+            name: "Bash",
+            input: { command: "echo fixture" },
+          },
+        ],
+      },
+    },
+    {
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_pair_chrome",
+            content: "Fixture pairing output",
+          },
+        ],
+      },
+    },
+    {
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "image",
+            filename: "fixture-image.png",
+            source: { type: "url", url: "https://example.invalid/private-fixture.png" },
+          },
+        ],
+      },
+    },
+  ];
+  await appendFile(
+    resolve(root, claude),
+    pairedActivity
+      .map((record) => `${JSON.stringify({ ...record, timestamp: new Date().toISOString() })}\n`)
+      .join(""),
+  );
   await open(claude);
+  const attachments = '.agents-conversation-attachments[aria-label="Attachments"]';
+  await wait(attachments);
+  assert.match(await text(attachments), /fixture-image\.png/);
+  assert.equal(
+    await chrome.evaluate(
+      `document.querySelector(${selector(attachments)}).querySelector("img, a") === null`,
+    ),
+    true,
+    "attachment labels render without opening recorded sources",
+  );
+  const paired = `Array.from(document.querySelectorAll(".agents-conversation-tool-peer:not([hidden])"))
+    .find(button => button.parentElement.textContent.includes("echo fixture"))`;
+  await chrome.waitFor(`Boolean(${paired})`);
+  await chrome.evaluate(`(() => {
+    const button = ${paired};
+    for (let node = button.parentElement; node; node = node.parentElement) {
+      if (node instanceof HTMLDetailsElement) node.open = true;
+    }
+    button.click();
+  })()`);
+  assert.equal(await chrome.evaluate("document.activeElement.textContent"), "Tool output");
+  assert.match(
+    await chrome.evaluate("document.activeElement.parentElement.textContent"),
+    /Fixture pairing output/,
+  );
   await wait(`${inline}:not([open])`);
   await revealActivity(inline);
   const nestedBranch = ".agents-conversation-nested .agents-conversation-branch";

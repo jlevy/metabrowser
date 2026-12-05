@@ -576,6 +576,26 @@ Native interaction details remain unverified until the matched desktop walkthrou
 | Live provider connection | Compare file-record follow with live item deltas, ownership, reconnect and replay behavior. Verify which new, resumed or externally owned sessions each provider can expose. | `mb-bq74` |
 | Interactive chat controls | Exercise compose and attach, queue or steer, stop and continue, approvals and questions. Expose resume, fork or rewind, and model, effort and permission controls per provider capability. Verify expired requests, reconnect and one response per request. | `mb-nvzl`, after `mb-bq74` |
 
+**Recorded Conversation delivery.** The first implementation adds case-insensitive Find
+within loaded records, with the selected match retained as pages arrive.
+Exact provider IDs link a tool call to its result when both are loaded.
+Activity disclosures show recorded execution details, plan text, task lists, turn
+outcomes and explicit patches.
+User messages show attachment type and name when recorded.
+The existing source viewer still opens the original record for each item.
+
+- Extend Find to the retained archive and indexed record sources.
+  Stable links need the source identity and generation plus a record locator.
+  Resolve the link against that exact source, page around it and report a missing or
+  replaced record explicitly (`mb-eu6a`, `mb-txl1`).
+- Extend paired activity to ordered output chunks and structured file, search and MCP
+  results. Reconcile task updates by recorded task identity.
+  Qualify parent and nested activity through a matched live walkthrough (`mb-osq1`,
+  `mb-3o2k`, `mb-yqoy`).
+- Open supported assets and recorded patches through shared preview and diff views after
+  resolving exact source ownership and revision.
+  Render a placeholder when the asset or revision is unavailable (`mb-lw24`, `mb-qcmm`).
+
 **Matched walkthrough.** Use disposable repositories and one session per provider.
 Send a multiline prompt, a file and an image.
 Ask the agent to plan, read a file, run a harmless command that fails, change a fixture
@@ -594,11 +614,29 @@ capabilities explicit.
 **Provider boundaries.** File replay follows recorded observations and their available
 timestamps. A provider connection can supply live deltas and can accept actions when its
 session and permissions allow them.
-Use the documented Codex App Server and evaluate Claude’s documented SDK capabilities
-separately. Treat approval, interruption and session branching as explicit capabilities.
-Compare adjacent side chats, terminals, previews and workspace switching separately
-during the walkthrough so they do not obscure gaps inside Conversation.
-[Codex App Server](https://learn.chatgpt.com/docs/app-server)
+Keep existing desktop sessions file-backed.
+The documented Codex history reads and Claude session reads expose persisted history.
+Live actions and deltas need an explicitly owned connection.
+
+- For Codex, qualify an owned App Server connection over stdio.
+  Exercise thread start and explicit resume of an idle owned thread, then scoped turn
+  and item notifications.
+  Keep the text-only queue distinct from steering a specific active turn.
+  [Codex App Server](https://learn.chatgpt.com/docs/app-server)
+- For Claude, qualify an owned Agent SDK streaming query with partial messages.
+  Check how completed subagent messages carry their parent tool identity, and exercise
+  permission callbacks and interruption through the owning client.
+  [Claude Agent SDK streaming](https://code.claude.com/docs/en/agent-sdk/streaming-output)
+  · [Claude Agent SDK sessions](https://code.claude.com/docs/en/agent-sdk/sessions)
+- Prove the adapter contract with a fake provider before disposable real-session runs.
+  Scope events to connection, session, turn and item.
+  Reconcile partial content with completed items, and expire pending actions on
+  disconnect. Reconnect by reading available state.
+  Require a new user action before issuing a mutation again (`mb-bq74`, ahead of
+  `mb-nvzl`).
+
+Compare adjacent side chats, terminals, previews and workspace switching in a separate
+pass.
 
 ### Phase 3. Complete History and Cross-Session Analysis
 

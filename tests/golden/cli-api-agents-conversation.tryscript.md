@@ -234,6 +234,24 @@ $ jq '{source:.source.kind, path:.source.watch_path, spawn:[.rows[] | select(.ch
 ? 0
 ```
 
+## Test: Retain Each Source for a Paired Tool Call
+
+A command’s invocation and result can appear in separate windows.
+Both carry the provider-backed call identity.
+Each row retains its own source.
+
+```console
+$ TARGET=.codex/sessions/2026/11/18/rollout-2026-11-18T04-00-00-00000000-0000-4000-8000-000000000008.jsonl && printf '%s\n' '{"type":"event_msg","payload":{"type":"exec_command_begin","call_id":"demo-count","command":["wc","demo.txt"],"cwd":"/fixture"}}' '{"type":"event_msg","payload":{"type":"exec_command_end","call_id":"demo-count","status":"completed","exit_code":0,"duration":{"secs":0,"nanos":10000000},"aggregated_output":"1 demo.txt"}}' >> "root/$TARGET" && METABROWSER_CACHE_DIR=$PWD/cache metab root --api "/api/plugin/agents/conversation?sync=1&now=1800000000&path=$TARGET&limit=2" --format json > tool-activity.json
+? 0
+```
+
+```console
+$ jq -c '.rows[] | {kind,tool_activity,source_type:.raw.payload.type}' tool-activity.json
+{"kind":"tool-call","tool_activity":{"id":"codex:exec:demo-count","phase":"call","command":"wc demo.txt","cwd":"/fixture"},"source_type":"exec_command_begin"}
+{"kind":"tool-result","tool_activity":{"id":"codex:exec:demo-count","phase":"result","status":"completed","exit_code":0,"duration_ms":10,"output":"1 demo.txt"},"source_type":"exec_command_end"}
+? 0
+```
+
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
 -->

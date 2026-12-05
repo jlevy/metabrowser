@@ -6,10 +6,11 @@ import binascii
 import hashlib
 import json
 import os
+import shlex
 import sqlite3
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass, replace
 from itertools import islice
 from pathlib import Path
@@ -25,8 +26,9 @@ from metabrowser.plugin_api import (
 )
 
 from . import codex
+from .conversation_attachments import AttachmentDescriptor, attachment_descriptors
 from .model import Home, SessionSummary, parse_timestamp
-from .readers import as_dict, as_list, as_str, open_readonly, table_columns
+from .readers import as_dict, as_int, as_list, as_str, open_readonly, table_columns
 
 DEFAULT_LIMIT: Final = 40
 MAX_LIMIT: Final = 200
@@ -96,6 +98,7 @@ class Record:
     timestamp: float | None = None
     item_type: str | None = None
     omitted: str | None = None
+    item_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,15 +278,16 @@ def _indexed_page(
         sign = ">" if after else "<"
         order = "ASC" if after else "DESC"
         point = cursor.offset if cursor else (1 << 63) - 1
+        identity_column = "item_id" if "item_id" in columns else "NULL"
         rows = conn.execute(
-            f"SELECT rollout_ordinal, created_at_ms, item_type, CASE WHEN length(CAST(item_json AS BLOB)) <= ? THEN item_json END "
+            f"SELECT rollout_ordinal, created_at_ms, item_type, {identity_column}, CASE WHEN length(CAST(item_json AS BLOB)) <= ? THEN item_json END "
             f"FROM thread_items WHERE thread_id=? AND rollout_ordinal {sign} ? ORDER BY rollout_ordinal {order} LIMIT ?",
             (FOLLOW_PAGE_BYTES, session.session_id, point, limit + 1),
         )
         records: list[Record] = []
         spent = 0
         overflow = False
-        for ordinal, created, item_type, raw in rows:
+        for ordinal, created, item_type, item_id, raw in rows:
             omitted = "record_too_large" if raw is None else None
             if isinstance(raw, str):
                 try:
@@ -304,6 +308,7 @@ def _indexed_page(
                     parse_timestamp(created),
                     as_str(item_type) or "",
                     omitted,
+                    as_str(item_id),
                 )
             )
     if not after:
@@ -406,21 +411,95 @@ class Presentation:
     tool: str | None = None
     child_ids: tuple[str, ...] = ()
     spawn: bool = False
+    tool_activity: dict[str, object] | None = None
+    tasks: tuple[dict[str, str], ...] = ()
+    attachments: tuple[AttachmentDescriptor, ...] = ()
 
 
-def _message(role: str, text: str) -> Presentation:
-    return Presentation("prompt" if role == "user" else "text", role, text=text)
+def _message(
+    role: str, text: str, attachments: Sequence[AttachmentDescriptor] = ()
+) -> Presentation:
+    return Presentation(
+        "prompt" if role == "user" else "text", role, text=text, attachments=tuple(attachments)
+    )
 
 
 def _name(value: object) -> str:
     return (as_str(value) or "").replace("_", "").lower()
 
 
-def _item(item: dict[str, object], reported_type: str | None) -> Presentation:
+def _duration_ms(data: dict[str, object]) -> int | None:
+    milliseconds = as_int(data.get("durationMs", data.get("duration_ms")))
+    if milliseconds is None:
+        duration = as_dict(data.get("duration")) or {}
+        seconds = as_int(duration.get("secs"))
+        nanoseconds = as_int(duration.get("nanos"))
+        if seconds is not None and nanoseconds is not None and 0 <= nanoseconds < 10**9:
+            milliseconds = seconds * 1000 + nanoseconds // 10**6 if seconds >= 0 else None
+    return milliseconds if milliseconds is not None and 0 <= milliseconds < 2**53 else None
+
+
+def _activity(
+    namespace: str,
+    identifier: object,
+    phase: str,
+    data: dict[str, object],
+    output: str | None = None,
+) -> dict[str, object]:
+    # Unknown IDs stay unpaired. A Codex command can occur in both the model
+    # transcript and execution events. Give each representation its own namespace.
+    key = as_str(identifier)
+    activity: dict[str, object] = {"id": f"{namespace}:{key}" if key else None, "phase": phase}
+    command = data.get("command")
+    arguments = as_list(command)
+    if arguments and all(isinstance(arg, str) for arg in arguments):
+        command = shlex.join(str(arg) for arg in arguments)
+    fields = {
+        "command": as_str(command),
+        "cwd": as_str(data.get("cwd")) or as_str(data.get("workdir")),
+        "status": as_str(data.get("status")),
+        "exit_code": as_int(data.get("exitCode", data.get("exit_code"))),
+        "duration_ms": _duration_ms(data),
+        "output": output,
+    }
+    activity.update({name: value for name, value in fields.items() if value is not None})
+    return activity
+
+
+def _tool_output(value: object) -> str | None:
+    # A caller has already bounded the source record. Compact JSON keeps nested
+    # results readable without expanding indentation at every depth.
+    if value is None:
+        return None
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def _item(
+    item: dict[str, object], reported_type: str | None, indexed_id: str | None = None
+) -> Presentation:
     item_type = _name(reported_type or item.get("type"))
+    if item_type == "plan":
+        return Presentation("plan", heading="Plan", text=as_str(item.get("text")))
+    if item_type == "todolist":
+        tasks: list[dict[str, str]] = []
+        for value in as_list(item.get("items")):
+            task = as_dict(value) or {}
+            text = as_str(task.get("text")) or as_str(task.get("content"))
+            if text is not None:
+                status = as_str(task.get("status"))
+                tasks.append({"text": text, "status": status} if status else {"text": text})
+        return Presentation("task-list", heading="Tasks", tasks=tuple(tasks))
+    if item_type == "error":
+        message = item.get("message") or item.get("error")
+        return Presentation("error", heading="Error", text=_tool_output(message))
     if item_type in ("usermessage", "agentmessage"):
         role = "user" if item_type == "usermessage" else "assistant"
-        return _message(role, _text_blocks(item.get("content")) or as_str(item.get("text")) or "")
+        content = item.get("content")
+        return _message(
+            role,
+            _text_blocks(content) or as_str(item.get("text")) or "",
+            attachment_descriptors(content, provider="codex") if role == "user" else (),
+        )
     if item_type == "reasoning":
         summary = _text_blocks(
             item.get("summary_text") or item.get("summaryText") or item.get("summary")
@@ -479,26 +558,47 @@ def _item(item: dict[str, object], reported_type: str | None) -> Presentation:
         "filechange",
         "imageview",
         "imagegeneration",
-        "plan",
-        "todolist",
     ):
         tool = as_str(item.get("tool")) or as_str(item.get("type")) or reported_type
-        details = (
-            item.get("aggregatedOutput")
-            or item.get("aggregated_output")
-            or item.get("result")
-            or item.get("changes")
-            or item.get("plan")
-            or item.get("command")
-            or item.get("arguments")
+        recorded_output = item.get("aggregatedOutput", item.get("aggregated_output"))
+        if recorded_output is None:
+            recorded_output = item.get("result")
+        output = _tool_output(recorded_output)
+        key = as_str(item.get("id"))
+        # A conflicting embedded ID cannot safely associate this row with another item.
+        identity = (key or indexed_id) if key is None or indexed_id in (None, key) else None
+        activity = _activity("codex:item", identity, "complete", item, output)
+        details = item.get("changes") or item.get("arguments") or item.get("error")
+        if item_type == "filechange":
+            paths: list[str] = []
+            patches: list[dict[str, str]] = []
+            for value in as_list(item.get("changes")):
+                change = as_dict(value) or {}
+                path = as_str(change.get("path"))
+                if path:
+                    paths.append(path)
+                    if patch := as_str(change.get("diff")):
+                        patches.append({"path": path, "text": patch})
+            if paths:
+                activity["paths"] = paths
+                details = None
+            if patches:
+                # Only explicitly recorded patches. No worktree or revision access
+                # is inferred from the recorded paths.
+                activity["patches"] = patches
+        return Presentation(
+            "tool-result",
+            heading=tool,
+            text=_tool_output(details),
+            tool=tool,
+            tool_activity=activity,
         )
-        return Presentation("tool-result", heading=tool, text=_body(details), tool=tool)
     return Presentation("context", heading=reported_type or as_str(item.get("type")))
 
 
-def _codex(record: dict[str, object], item_type: str | None) -> tuple[Presentation, ...]:
-    if item_type is not None:
-        return (_item(record, item_type),)
+def _codex(record: dict[str, object], entry: Record) -> tuple[Presentation, ...]:
+    if entry.item_type is not None:
+        return (_item(record, entry.item_type, entry.item_id),)
     raw_type = as_str(record.get("type"))
     payload = as_dict(record.get("payload")) or {}
     subtype = as_str(payload.get("type")) or ""
@@ -522,32 +622,79 @@ def _codex(record: dict[str, object], item_type: str | None) -> tuple[Presentati
                     .lstrip()
                     .startswith(("<environment_context>", "# AGENTS.md instructions for "))
                 ]
-                return (_message(role, _text_blocks(content)),) if content else ()
+                return (
+                    (
+                        _message(
+                            role,
+                            _text_blocks(content),
+                            attachment_descriptors(content, provider="codex"),
+                        ),
+                    )
+                    if content
+                    else ()
+                )
             return (_message(role, _text_blocks(payload.get("content"))),)
         if subtype == "reasoning":
             return (_item(payload, None),)
         if subtype.endswith("_call_output"):
-            return (
-                Presentation(
-                    "tool-result", heading="Tool output", text=_body(payload.get("output"))
-                ),
+            activity = _activity(
+                "codex:call",
+                payload.get("call_id"),
+                "result",
+                payload,
+                _tool_output(payload.get("output")),
             )
+            return (Presentation("tool-result", heading="Tool output", tool_activity=activity),)
         if subtype.endswith("_call"):
             tool = as_str(payload.get("name")) or subtype
             details = payload.get("arguments") or payload.get("input") or payload.get("action")
-            return (Presentation("tool-call", heading=tool, text=_body(details), tool=tool),)
+            args = as_dict(details)
+            if args is None and isinstance(details, str):
+                with suppress(ValueError, RecursionError):
+                    args = as_dict(json.loads(details))
+            return (
+                Presentation(
+                    "tool-call",
+                    heading=tool,
+                    text=_tool_output(details),
+                    tool=tool,
+                    tool_activity=_activity(
+                        "codex:call", payload.get("call_id"), "call", args or {}
+                    ),
+                ),
+            )
     if raw_type == "event_msg":
+        if subtype in ("exec_command_begin", "exec_command_end"):
+            opening = subtype == "exec_command_begin"
+            phase = "call" if opening else "result"
+            output = payload.get("aggregated_output", payload.get("output"))
+            if output is None and ("stdout" in payload or "stderr" in payload):
+                output = {name: payload[name] for name in ("stdout", "stderr") if name in payload}
+            return (
+                Presentation(
+                    "tool-call" if opening else "tool-result",
+                    heading="exec_command",
+                    tool="exec_command",
+                    tool_activity=_activity(
+                        "codex:exec", payload.get("call_id"), phase, payload, _tool_output(output)
+                    ),
+                ),
+            )
         if subtype == "item_completed" and (item := as_dict(payload.get("item"))) is not None:
             return (_item(item, None),)
         if subtype in ("user_message", "agent_message"):
             role = "user" if subtype == "user_message" else "assistant"
             return (_message(role, _text_blocks(payload.get("message"))),)
+        if subtype in ("task_started", "task_complete"):
+            title = "Turn started" if subtype == "task_started" else "Turn completed"
+            return (Presentation("context", heading=title),)
         if subtype in ("error", "turn_aborted"):
+            title = "Error" if subtype == "error" else "Turn interrupted"
             return (
                 Presentation(
                     "error",
-                    heading=subtype,
-                    text=_body(payload.get("message") or payload.get("reason")),
+                    heading=title,
+                    text=_tool_output(payload.get("message") or payload.get("reason")),
                 ),
             )
         if subtype in ("agent_reasoning", "agent_reasoning_section_break"):
@@ -566,8 +713,14 @@ def _claude(
     if not is_subagent and session and session != session_id:
         return ()
     raw_type = as_str(record.get("type"))
+    subtype = as_str(record.get("subtype"))
+    if raw_type == "system" and subtype == "compact_boundary":
+        return (Presentation("context", heading="Context compacted"),)
+    if raw_type == "system" and subtype == "api_error":
+        message = record.get("message") or record.get("content") or record.get("error")
+        return (Presentation("error", heading="API error", text=_tool_output(message)),)
     if raw_type not in ("user", "assistant"):
-        return (Presentation("context", heading=as_str(record.get("subtype")) or raw_type),)
+        return (Presentation("context", heading=subtype or raw_type),)
     message = as_dict(record.get("message")) or {}
     content = message.get("content")
     if isinstance(content, str):
@@ -582,10 +735,19 @@ def _claude(
             views.append(
                 Presentation("thinking", heading="Reasoning", text=as_str(block.get("thinking")))
             )
-        elif block_type == "tool_use":
+        elif block_type in ("tool_use", "server_tool_use"):
             tool = as_str(block.get("name"))
+            arguments = block.get("input")
             views.append(
-                Presentation("tool-call", heading=tool, text=_body(block.get("input")), tool=tool)
+                Presentation(
+                    "tool-call",
+                    heading=tool,
+                    text=_tool_output(arguments),
+                    tool=tool,
+                    tool_activity=_activity(
+                        "claude:tool", block.get("id"), "call", as_dict(arguments) or {}
+                    ),
+                )
             )
         elif block_type in ("tool_result", "server_tool_result"):
             result = as_dict(record.get("toolUseResult")) or {}
@@ -601,10 +763,24 @@ def _claude(
                 Presentation(
                     "tool-result",
                     heading="Tool output",
-                    text=_body(block.get("content")),
                     child_ids=(child_id,) if child_id else (),
+                    tool_activity=_activity(
+                        "claude:tool",
+                        block.get("tool_use_id"),
+                        "result",
+                        {"status": "failed"} if block.get("is_error") is True else {},
+                        _tool_output(block.get("content")),
+                    ),
                 )
             )
+    attachments = attachment_descriptors(content, provider="claude")
+    if attachments:
+        for index, view in enumerate(views):
+            if view.role == raw_type:
+                views[index] = replace(view, attachments=tuple(attachments))
+                break
+        else:
+            views.insert(0, _message(raw_type, "", attachments))
     return tuple(views)
 
 
@@ -624,7 +800,7 @@ def project_rows(
         if raw is None:
             views = (Presentation("unknown", heading="Record unavailable"),)
         elif session.agent == "codex":
-            views = _codex(raw, record.item_type)
+            views = _codex(raw, record)
         else:
             views = _claude(raw, session.session_id, session.origin == "subagent")
         source = (raw or {}).get("type")
@@ -651,7 +827,11 @@ def project_rows(
                 )
                 prior = messages.get(key)
                 if prior is not None and prior != source:
-                    view = Presentation("context", heading="Additional message source")
+                    view = (
+                        replace(view, text="")
+                        if view.attachments and view.role == "user"
+                        else Presentation("context", heading="Additional message source")
+                    )
                 messages[key] = str(source)
             children = [
                 descriptor
@@ -671,6 +851,13 @@ def project_rows(
                     "title": view.heading,
                     "text": view.text,
                     "tool_name": view.tool,
+                    **(
+                        {"tool_activity": view.tool_activity}
+                        if view.tool_activity is not None
+                        else {}
+                    ),
+                    **({"tasks": list(view.tasks)} if view.tasks else {}),
+                    **({"attachments": list(view.attachments)} if view.attachments else {}),
                     "locator": {
                         "source": page.kind,
                         "path": page.path,

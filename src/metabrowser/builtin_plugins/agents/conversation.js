@@ -1,5 +1,11 @@
 // File and indexed sessions share one transcript renderer, including descendants.
-import { childSubject, createConversationState, sessionKey } from "./conversation-state.js";
+import {
+  childSubject,
+  createConversationSearch,
+  createConversationState,
+  createConversationToolPairs,
+  sessionKey,
+} from "./conversation-state.js";
 import { browserClock, createPoller, LIVE_POLL_MS } from "./poller.js";
 import { statusBadge } from "./session-rows.js";
 import {
@@ -327,10 +333,108 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
     jump.hidden = true;
     toolbar.append(jump);
     const notices = element(doc, "p", "agents-conversation-status");
-    content.append(toolbar, source.details, family.details, retry, earlier, waiting, list, notices);
+    const find = disclosure(doc, "Find in loaded records");
+    const findControls = element(doc, "div", "agents-conversation-toolbar");
+    find.details.classList.add("agents-conversation-find");
+    const query = element(doc, "input");
+    query.type = "search";
+    query.setAttribute("aria-label", "Find in loaded records");
+    const previousMatch = button(doc, "Previous match", () => moveMatch(-1));
+    const nextMatch = button(doc, "Next match", () => moveMatch(1));
+    const count = element(doc, "p", "agents-conversation-status");
+    count.setAttribute("role", "status");
+    findControls.append(query, previousMatch, nextMatch);
+    find.details.append(findControls, count);
+    find.details.addEventListener("toggle", () => {
+      if (find.details.open) {
+        query.focus({ preventScroll: true });
+      } else {
+        query.value = "";
+        clearHighlight();
+        search.setQuery("");
+        drawSearch();
+      }
+    });
+    content.append(
+      toolbar,
+      find.details,
+      source.details,
+      family.details,
+      retry,
+      earlier,
+      waiting,
+      list,
+      notices,
+    );
     host.append(content);
     /** @type {Map<string, HTMLElement>} */
     const anchors = new Map();
+    const search = createConversationSearch();
+    const toolPairs = createConversationToolPairs();
+    /** @type {Map<string, HTMLButtonElement>} */
+    const toolLinks = new Map();
+    /** @type {Map<string, HTMLElement>} */
+    const recordNodes = new Map();
+    /** @type {HTMLElement | null} */
+    let highlighted = null;
+
+    function drawSearch() {
+      const { active, count: total, position } = search.state();
+      const older = !earlier.hidden ? " · Earlier records can be loaded" : "";
+      count.textContent = !active
+        ? ""
+        : total === 0
+          ? `No matches in loaded records${older}`
+          : `${position ? `${mb.formatInteger(position)} of ` : ""}${mb.formatInteger(total)} matches${older}`;
+      previousMatch.disabled = nextMatch.disabled = total === 0;
+    }
+
+    function clearHighlight() {
+      highlighted?.removeAttribute("data-conversation-match");
+      highlighted = null;
+    }
+
+    /** @param {-1 | 1} step */
+    function moveMatch(step) {
+      clearHighlight();
+      const id = search.move(step);
+      const target = id === null ? null : recordNodes.get(id);
+      if (target) {
+        revealRecord(target);
+        highlighted = target;
+        target.setAttribute("data-conversation-match", "");
+      }
+      drawSearch();
+    }
+
+    /** @param {HTMLElement} target */
+    function revealRecord(target) {
+      let ancestor = target.parentElement;
+      while (ancestor && ancestor !== list) {
+        if (ancestor instanceof HTMLDetailsElement) {
+          ancestor.open = true;
+        }
+        ancestor = ancestor.parentElement;
+      }
+      const detail = target.querySelector(":scope > details");
+      if (detail instanceof HTMLDetailsElement) {
+        detail.open = true;
+      }
+      target.scrollIntoView({ block: "center" });
+    }
+
+    query.addEventListener("input", () => {
+      clearHighlight();
+      search.setQuery(query.value);
+      drawSearch();
+    });
+    query.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        moveMatch(event.shiftKey ? -1 : 1);
+      }
+    });
+    drawSearch();
     /** @type {Set<{setActive(active: boolean): void, dispose(): void}>} */
     const inline = new Set();
     /** @type {Map<HTMLElement, number | null>} */
@@ -603,10 +707,36 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       return slot;
     }
 
+    /** @param {HTMLElement} node @param {Row} row */
+    function trackMarkdown(node, row) {
+      if (!row.text) {
+        return;
+      }
+      fragments.set(node, {
+        sourceText: row.text,
+        path: row.locator.path ?? path,
+        controller: null,
+        handle: null,
+        failed: false,
+      });
+      if (active) {
+        markdownObserver.observe(node);
+      }
+    }
+
+    /** @param {HTMLElement} parent @param {string} label @param {string} value */
+    function appendToolText(parent, label, value) {
+      const code = element(doc, "pre", "code-block");
+      code.setAttribute("aria-label", label);
+      code.append(element(doc, "code", "", value));
+      parent.append(element(doc, "p", "agents-conversation-status", label), code);
+    }
+
     /** @param {Row} row @param {ReadonlySet<string>} ancestry
      * @param {HTMLDetailsElement | null} activity */
     function eventRow(row, ancestry, activity) {
       const item = element(doc, "li", "agents-conversation-event");
+      recordNodes.set(row.id, item);
       const time = element(doc, "div", "agents-conversation-time compact-timestamp");
       drawAge(time, row.timestamp);
       const json = button(doc, "{}", () => void dialog.open(row, json));
@@ -615,17 +745,8 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       json.dataset.tipText = "Open JSON source";
       if (row.kind === "prompt" || (row.kind === "text" && row.role === "assistant")) {
         const text = element(doc, "div", "agents-conversation-text", row.text ?? row.title ?? "");
-        if (row.role === "assistant" && row.text) {
-          fragments.set(text, {
-            sourceText: row.text,
-            path: row.locator.path ?? path,
-            controller: null,
-            handle: null,
-            failed: false,
-          });
-          if (active) {
-            markdownObserver.observe(text);
-          }
+        if (row.role === "assistant") {
+          trackMarkdown(text, row);
         }
         const bubble = element(doc, "div", "agents-conversation-message");
         if (row.role === "user") {
@@ -636,6 +757,17 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
           text,
           json,
         );
+        if (row.attachments?.length) {
+          const attachments = element(doc, "ul", "agents-conversation-attachments");
+          attachments.setAttribute("aria-label", "Attachments");
+          for (const attachment of row.attachments) {
+            const kind = attachment.kind === "image" ? "Image attachment" : "Document attachment";
+            attachments.append(
+              element(doc, "li", "", attachment.name ? `${kind} · ${attachment.name}` : kind),
+            );
+          }
+          json.before(attachments);
+        }
         if (row.role === "user") {
           item.classList.add("agents-conversation-user");
           if (
@@ -657,6 +789,81 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
         item.classList.add("agents-conversation-action");
         const work = disclosure(doc, row.title || row.tool_name || row.kind.replace("-", " "));
         const details = element(doc, "div", "agents-conversation-work-body");
+        const tool = row.tool_activity;
+        if (tool) {
+          /** @type {[string, string | null | undefined][]} */
+          const fields = [
+            ["Working directory", tool.cwd],
+            ["Status", tool.status],
+            ["Exit code", tool.exit_code == null ? null : mb.formatInteger(tool.exit_code)],
+            [
+              "Duration",
+              tool.duration_ms == null ? null : `${mb.formatInteger(tool.duration_ms)} ms`,
+            ],
+          ];
+          const metadata = element(doc, "dl", "agents-conversation-tool-metadata");
+          for (const [label, value] of fields) {
+            if (value) {
+              metadata.append(element(doc, "dt", "", label), element(doc, "dd", "", value));
+            }
+          }
+          if (metadata.childElementCount) {
+            details.append(metadata);
+          }
+          if (tool.command) {
+            appendToolText(details, "Command", tool.command);
+          }
+          if (tool.paths?.length) {
+            const files = element(doc, "ul", "agents-conversation-tool-paths");
+            for (const file of tool.paths) {
+              const entry = element(doc, "li");
+              entry.append(element(doc, "code", "", file));
+              files.append(entry);
+            }
+            details.append(files);
+          }
+          for (const patch of tool.patches ?? []) {
+            const recorded = disclosure(doc, `Recorded patch · ${patch.path}`);
+            const code = element(doc, "pre", "code-block");
+            code.append(element(doc, "code", "", patch.text));
+            recorded.details.append(code);
+            details.append(recorded.details);
+          }
+          if (tool.output) {
+            appendToolText(details, "Output", tool.output);
+          }
+          if (tool.id && tool.phase !== "complete") {
+            const link = button(doc, tool.phase === "call" ? "Go to output" : "Go to call", () => {
+              const peer = toolPairs.peer(row.id);
+              const target = peer ? recordNodes.get(peer) : undefined;
+              if (target) {
+                revealRecord(target);
+                target.querySelector("summary")?.focus({ preventScroll: true });
+              }
+            });
+            link.hidden = true;
+            link.classList.add("agents-conversation-tool-peer");
+            toolLinks.set(row.id, link);
+            for (const id of toolPairs.add(row)) {
+              const control = toolLinks.get(id);
+              if (control) {
+                control.hidden = !toolPairs.peer(id);
+              }
+            }
+            details.append(link);
+          }
+        }
+        if (row.tasks?.length) {
+          const tasks = element(doc, "ol", "agents-conversation-tool-paths");
+          for (const task of row.tasks) {
+            const entry = element(doc, "li", "", task.text);
+            if (task.status) {
+              entry.append(element(doc, "span", "agents-conversation-status", ` · ${task.status}`));
+            }
+            tasks.append(entry);
+          }
+          details.append(tasks);
+        }
         if (row.text) {
           const toolPayload = row.kind === "tool-call" || row.kind === "tool-result";
           if (toolPayload) {
@@ -664,7 +871,11 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
             code.append(element(doc, "code", "", row.text));
             details.append(code);
           } else {
-            details.append(element(doc, "div", "agents-conversation-text", row.text));
+            const body = element(doc, "div", "agents-conversation-text", row.text);
+            if (row.kind === "plan") {
+              trackMarkdown(body, row);
+            }
+            details.append(body);
           }
         }
         details.append(json);
@@ -763,6 +974,11 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
         inline.clear();
         ages.clear();
         anchors.clear();
+        recordNodes.clear();
+        toolLinks.clear();
+        toolPairs.clear();
+        clearHighlight();
+        search.clear();
         list.replaceChildren();
         fresh = 0;
       }
@@ -791,7 +1007,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       } else {
         list.append(...children);
         if (direction === "after" && !page.reset && children.length) {
-          if (depth === 0 && atEnd && !selecting) {
+          if (depth === 0 && atEnd && !selecting && !search.state().active) {
             list.lastElementChild?.scrollIntoView({ block: "end" });
             fresh = 0;
           } else {
@@ -799,11 +1015,13 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
           }
         }
       }
+      search.add(rows, direction === "before" && !page.reset);
       ready = true;
       catalogWaiting = false;
       retry.hidden = true;
       earlier.hidden = state.state().before === null;
       earlier.textContent = depth ? "Load earlier child messages" : "Load earlier messages";
+      drawSearch();
       if (rows.length || !origin || page.reset) {
         notices.textContent = [
           ...(page.reset ? ["The source changed. Showing the latest records."] : []),
