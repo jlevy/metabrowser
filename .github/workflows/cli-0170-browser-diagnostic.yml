@@ -1,0 +1,323 @@
+name: Native WebKit release-review rehearsal
+on:
+  push:
+    branches: ["codex/cli-0170-webkit-quiet"]
+permissions:
+  contents: read
+concurrency:
+  group: cli-0170-webkit-quiet
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+env:
+  UV_EXCLUDE_NEWER: "14 days"
+  PYTEST_ADDOPTS: "-o tmp_path_retention_policy=failed -o tmp_path_retention_count=1"
+jobs:
+  diagnostic:
+    name: Full paired WebKit rehearsal
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - name: Check out the exact native draft
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: a9685d185fa591f4a9011fcf1ff633c82c01df51
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the approved toolchain and task storage
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.6.app
+          mkdir -p "$RUNNER_TEMP/native-webkit/tmp" "$RUNNER_TEMP/native-webkit/uv-cache" "$RUNNER_TEMP/native-webkit/cargo-target"
+          printf 'TMPDIR=%s\nUV_CACHE_DIR=%s\nCARGO_TARGET_DIR=%s\n' "$RUNNER_TEMP/native-webkit/tmp" "$RUNNER_TEMP/native-webkit/uv-cache" "$RUNNER_TEMP/native-webkit/cargo-target" >> "$GITHUB_ENV"
+          xcodebuild -version
+      - name: Install uv
+        run: bash devtools/install_uv.sh 0.11.26 8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6
+      - name: Set up uv
+        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39
+        with:
+          version: "0.11.26"
+          checksum: "8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6"
+          enable-cache: false
+          python-version: "3.13"
+      - name: Install Node
+        run: bash devtools/install_node.sh 24.18.0
+      - name: Set up Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: "24.18.0"
+      - name: Install the exact locked development runtime
+        run: |
+          uv python install
+          make install
+      - name: Prove host prerequisites then run the full protocol
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          evidence="$PWD/native-webkit-evidence"
+          mkdir -p "$evidence"
+          cat > "$TMPDIR/hold-review-display.swift" <<'REVIEW_DISPLAY_SWIFT'
+          import AppKit
+          import CoreGraphics
+          import Foundation
+          
+          let environment = ProcessInfo.processInfo.environment
+          guard environment["GITHUB_ACTIONS"] == "true",
+                environment["RUNNER_ENVIRONMENT"] == "github-hosted",
+                CommandLine.arguments.count == 2 else {
+              fatalError("The temporary display lease is only for this hosted rehearsal")
+          }
+          
+          let output = URL(fileURLWithPath: CommandLine.arguments[1])
+          let display = CGMainDisplayID()
+          guard let original = CGDisplayCopyDisplayMode(display),
+                let modes = CGDisplayCopyAllDisplayModes(display, nil) as? [CGDisplayMode],
+                let reviewMode = modes.first(where: {
+                    $0.width == 1600 && $0.height == 1200 &&
+                        $0.pixelWidth == 1600 && $0.pixelHeight == 1200 && $0.refreshRate == 60
+                }) else {
+              fatalError("The preflight's 1600×1200 logical mode at 60 Hz is unavailable")
+          }
+          let changed = CGDisplaySetDisplayMode(display, reviewMode, nil)
+          guard changed == .success else {
+              fatalError("The hosted display rejected the temporary mode with code \(changed.rawValue)")
+          }
+          
+          // The process holds the temporary mode while both engines run. Quartz restores the
+          // permanent display setting when the process exits, including on workflow cancellation.
+          for _ in 0..<40 {
+              if let active = CGDisplayCopyDisplayMode(display),
+                 active.width == 1600, active.height == 1200,
+                 let screen = NSScreen.screens.first,
+                 screen.visibleFrame.width >= 1200, screen.visibleFrame.height >= 842 {
+                  let data = try JSONSerialization.data(withJSONObject: [
+                      "display": display,
+                      "priorWidth": original.width, "priorHeight": original.height,
+                      "width": active.width, "height": active.height,
+                      "visibleWidth": screen.visibleFrame.width, "visibleHeight": screen.visibleFrame.height,
+                      "refreshHz": active.refreshRate, "scale": screen.backingScaleFactor,
+                  ], options: [.sortedKeys, .prettyPrinted])
+                  try data.write(to: output, options: .atomic)
+                  while true { Thread.sleep(forTimeInterval: 30) }
+              }
+              RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+          }
+          fatalError("The active display did not expose the full protocol window")
+          REVIEW_DISPLAY_SWIFT
+          swiftc "$TMPDIR/hold-review-display.swift" -o "$TMPDIR/hold-review-display"
+          "$TMPDIR/hold-review-display" "$evidence/display-admission.json" > "$evidence/display.log" 2>&1 &
+          display_pid=$!
+          cleanup_display() {
+            kill "$display_pid" 2>/dev/null || true
+            wait "$display_pid" 2>/dev/null || true
+          }
+          trap cleanup_display EXIT
+          for i in $(seq 1 40); do
+            if test -s "$evidence/display-admission.json"; then break; fi
+            if ! kill -0 "$display_pid" 2>/dev/null; then cat "$evidence/display.log"; exit 1; fi
+            sleep 0.25
+          done
+          test -s "$evidence/display-admission.json"
+          node --input-type=module - "$evidence/load-admission.jsonl" <<'WEBKIT_LOAD_ADMISSION'
+          import fs from "node:fs";
+          import os from "node:os";
+          import {setTimeout as delay} from "node:timers/promises";
+          let quiet = 0;
+          const maximum = os.cpus().length;
+          for (let sample = 0; sample < 97; ++sample) {
+            const load = os.loadavg();
+            fs.appendFileSync(process.argv[2], JSON.stringify({at: new Date().toISOString(), load, maximum}) + "\n");
+            quiet = load[0] <= maximum ? quiet + 1 : 0;
+            if (quiet >= 7) process.exit(0);
+            if (sample < 96) await delay(10_000);
+          }
+          throw Error("Hosted load never stayed within one runnable job per logical CPU for 60 seconds");
+          WEBKIT_LOAD_ADMISSION
+          kill -0 "$display_pid"
+          node --input-type=module <<'NATIVE_WEBKIT_DIAGNOSTIC'
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          import os from "node:os";
+          import path from "node:path";
+          import { execFileSync, spawn } from "node:child_process";
+          const root = process.cwd();
+          const evidence = path.join(root, "native-webkit-evidence");
+          const source = "a9685d185fa591f4a9011fcf1ff633c82c01df51";
+          fs.mkdirSync(evidence, { recursive: true });
+          function command(file, args) {
+            return execFileSync(file, args, { encoding: "utf8", timeout: 120000 }).trim();
+          }
+          function snapshot(label) {
+            const commands = [
+              ["os", "sw_vers", []], ["xcode", "xcodebuild", ["-version"]],
+              ["swift", "swift", ["--version"]], ["power", "pmset", ["-g", "custom"]],
+              ["powerSource", "pmset", ["-g", "batt"]],
+              ["display", "system_profiler", ["SPDisplaysDataType", "-json"]],
+              ["foreground", "osascript", ["-e", 'tell application "System Events" to get name of first application process whose frontmost is true']],
+              ["disk", "df", ["-h", root]],
+              ["chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", ["--version"]],
+            ];
+            const result = { label, at: new Date().toISOString(), cpu: os.cpus()[0]?.model,
+              cores: os.cpus().length, memory: os.totalmem(), load: os.loadavg(), commands: {} };
+            for (const [name, file, args] of commands) {
+              try { result.commands[name] = { output: command(file, args) }; }
+              catch (error) { result.commands[name] = { error: String(error) }; }
+            }
+            fs.writeFileSync(path.join(evidence, label + ".json"), JSON.stringify(result, null, 2));
+            console.log(JSON.stringify(result, null, 2));
+          }
+          function admitted(samples) {
+            assert.equal(samples.length, 2, "pilot must measure both engines once");
+            assert.deepEqual(new Set(samples.map(s => s.engine)), new Set(["chrome", "webkit"]));
+            for (const sample of samples) {
+              assert.equal(sample.error, null, "pilot sample failed");
+              assert.equal(sample.screen_locked, false, "pilot screen locked");
+              const env = sample.record?.environment;
+              assert.equal(env?.visibility, "visible", "page not initially visible");
+              assert.equal(env?.visibility_at_end, "visible", "page not visible at completion");
+              assert.deepEqual(env?.viewport, { width: 1200, height: 820 }, "viewport differs from protocol");
+              assert(Number.isFinite(env?.frame_interval_ms) && env.frame_interval_ms > 0, "no frame cadence");
+              assert(Number.isFinite(env?.device_pixel_ratio) && env.device_pixel_ratio > 0, "no pixel ratio");
+            }
+            assert.equal(samples[0].record.environment.device_pixel_ratio,
+              samples[1].record.environment.device_pixel_ratio, "pixel ratios differ");
+          }
+          const fixture = ["chrome", "webkit"].map(engine => ({ engine, error: null, screen_locked: false,
+            record: { environment: { visibility: "visible", visibility_at_end: "visible",
+              viewport: { width: 1200, height: 820 }, frame_interval_ms: 16.7, device_pixel_ratio: 2 } } }));
+          admitted(fixture);
+          assert.throws(() => admitted([]));
+          assert.throws(() => admitted(fixture.map((s, i) => i ? {...s, error: "no animation frame"} : s)));
+          assert.throws(() => admitted(fixture.map((s, i) => i ? {...s, screen_locked: true} : s)));
+          assert.throws(() => admitted(fixture.map((s, i) => i ? {...s, record: { environment:
+            {...s.record.environment, visibility_at_end: "hidden"} }} : s)));
+          assert.throws(() => admitted(fixture.map((s, i) => i ? {...s, record: { environment:
+            {...s.record.environment, device_pixel_ratio: 1} }} : s)));
+          console.log("Pilot admission positive and negative probes passed.");
+          assert.equal(command("git", ["rev-parse", "HEAD"]), source);
+          assert.equal(command("git", ["status", "--porcelain", "--untracked-files=no"]), "");
+          const runtime = command(path.join(root, ".venv/bin/metab"), ["--version"]);
+          assert.match(runtime, /^metab 0\.17\.0\.dev/, "expected the pinned development runtime");
+          fs.writeFileSync(path.join(evidence, "identity.json"), JSON.stringify({
+            source, runtime, purpose: "credential-free hosted rehearsal; not published-runtime qualification",
+            fullInvocation: ["node", "apps/macos/webkit-gate/run.mjs", "--pairs", "5", "--out", "native-webkit-evidence/full"],
+            thresholds: "unchanged from pinned source: every non-diagnostic pair below 1.3x and existing timer floor",
+          }, null, 2));
+          snapshot("host-before");
+          const swiftProbe = [
+            "import AppKit", "import Foundation",
+            'let value: [String: Any] = ["lowPowerMode": ProcessInfo.processInfo.isLowPowerModeEnabled,',
+            '"screens": NSScreen.screens.map { screen in ["width": screen.visibleFrame.width, "height": screen.visibleFrame.height, "scale": screen.backingScaleFactor] }]',
+            "let data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])",
+            "print(String(decoding: data, as: UTF8.self))"
+          ].join("\n");
+          const gui = JSON.parse(command("swift", ["-e", swiftProbe]));
+          fs.writeFileSync(path.join(evidence, "gui.json"), JSON.stringify(gui, null, 2));
+          assert.equal(gui.lowPowerMode, false, "Low Power Mode prevents the normal-conditions rerun");
+          assert(gui.screens.some(s => s.width >= 1200 && s.height >= 842),
+            "no visible display can contain the protocol window");
+          assert.equal(fs.statSync("/dev/console").uid, process.getuid(), "runner is not the console session");
+          command("launchctl", ["print", "gui/" + process.getuid()]);
+          let activeChild;
+          process.on("SIGTERM", () => activeChild?.kill("SIGTERM"));
+          process.on("SIGINT", () => activeChild?.kill("SIGINT"));
+          async function runGate(name, extra, limit) {
+            const directory = path.join(evidence, name);
+            const log = fs.openSync(path.join(evidence, name + ".log"), "w");
+            const child = spawn(process.execPath, ["apps/macos/webkit-gate/run.mjs", ...extra, "--out", directory],
+              { stdio: ["ignore", "pipe", "pipe"] });
+            activeChild = child;
+            const write = data => { fs.writeSync(log, data); process.stdout.write(data); };
+            child.stdout.on("data", write);
+            child.stderr.on("data", write);
+            const foreground = setInterval(() => {
+              let active;
+              try { active = execFileSync("osascript", ["-e",
+                'tell application "System Events" to get name of first application process whose frontmost is true'],
+                { encoding: "utf8", timeout: 3000 }).trim(); }
+              catch (error) { active = String(error); }
+              fs.appendFileSync(path.join(evidence, name + "-foreground.jsonl"),
+                JSON.stringify({ at: new Date().toISOString(), foreground: active, load: os.loadavg() }) + "\n");
+            }, 10000);
+            let deadline = false;
+            const timer = setTimeout(() => { deadline = true; child.kill("SIGTERM"); }, limit);
+            const code = await new Promise((resolve, reject) => {
+              child.on("error", reject);
+              child.on("exit", (code, signal) => resolve(signal ?? code));
+            }).finally(() => { clearInterval(foreground); clearTimeout(timer); fs.closeSync(log); activeChild = undefined; });
+            assert(!deadline, name + " exceeded its deadline; partial evidence retained");
+            assert.equal(code, 0, name + " harness process failed");
+            return directory;
+          }
+          const pilot = await runGate("pilot", ["--pairs", "1", "--warmup", "0", "--cases", "clamp"], 8 * 60 * 1000);
+          const pilotSamples = fs.readFileSync(path.join(pilot, "samples.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+          admitted(pilotSamples);
+          fs.writeFileSync(path.join(evidence, "pilot-admission.json"), JSON.stringify({
+            accepted: true, samples: pilotSamples.map(s => ({engine:s.engine, environment:s.record.environment})),
+            explanation: "Both real engines rendered visible pages at the same viewport and pixel ratio; GUI console owned by runner, Low Power Mode off.",
+          }, null, 2));
+          console.log("Host prerequisites proved. Starting all cases with five measured pairs and one warm-up pair.");
+          const full = await runGate("full", ["--pairs", "5"], 45 * 60 * 1000);
+          snapshot("host-after");
+          const results = JSON.parse(fs.readFileSync(path.join(full, "summary.json"), "utf8"));
+          assert.equal(results.meta.pairs, 5);
+          assert(results.meta.finished, "measurement did not finish");
+          assert.deepEqual(results.summary.map(s => s.case), results.meta.cases);
+          const errors = [];
+          const fullSamples = fs.readFileSync(path.join(full, "samples.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+          const samplePairs = new Map();
+          for (const sample of fullSamples) {
+            const key = sample.case + ":" + sample.warmup + ":" + sample.pair;
+            samplePairs.set(key, [...(samplePairs.get(key) ?? []), sample]);
+          }
+          for (const [key, samples] of samplePairs) {
+            try { admitted(samples); } catch (error) { errors.push(key + ": inadmissible environment: " + error); }
+          }
+          for (const item of results.summary) {
+            if (!item.complete) errors.push(item.case + ": incomplete");
+            if (item.failures.length) errors.push(...item.failures.map(x => item.case + ": " + x));
+            if (item.diagnostic) continue;
+            for (const row of item.rows) {
+              if (row.gated && row.verdict !== "pass" && row.verdict !== "under 5 ms")
+                errors.push(item.case + " / " + row.name + ": " + row.verdict);
+            }
+          }
+          fs.writeFileSync(path.join(evidence, "diagnostic-verdict.json"), JSON.stringify({
+            passed: errors.length === 0, errors,
+            scope: "Hosted rehearsal of native draft and development CLI; signed release and PyPI qualification remain separate.",
+          }, null, 2));
+          console.log(JSON.stringify({passed: errors.length === 0, errors}, null, 2));
+          if (errors.length) process.exitCode = 1;
+          
+          NATIVE_WEBKIT_DIAGNOSTIC
+      - name: Hash retained diagnostic evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p native-webkit-evidence
+          cd native-webkit-evidence
+          shopt -s nullglob
+          for artifact in *.json *.jsonl *.log {pilot,full}/{meta.json,samples.jsonl,summary.json,summary.md}; do
+            if [[ -f "$artifact" ]]; then shasum -a 256 "$artifact"; fi
+          done > SHA256SUMS
+      - name: Retain diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cli-0170-webkit-quiet
+          path: |
+            native-webkit-evidence/SHA256SUMS
+            native-webkit-evidence/*.json
+            native-webkit-evidence/*.jsonl
+            native-webkit-evidence/*.log
+            native-webkit-evidence/pilot/meta.json
+            native-webkit-evidence/pilot/samples.jsonl
+            native-webkit-evidence/pilot/summary.json
+            native-webkit-evidence/pilot/summary.md
+            native-webkit-evidence/full/meta.json
+            native-webkit-evidence/full/samples.jsonl
+            native-webkit-evidence/full/summary.json
+            native-webkit-evidence/full/summary.md
+          if-no-files-found: warn
+          retention-days: 30
