@@ -1,0 +1,51 @@
+name: Verify exact Chrome teardown patch
+on:
+  push:
+    branches: [codex/chrome-teardown-full-verify]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      UV_EXCLUDE_NEWER: 14 days
+      PYTEST_ADDOPTS: -o tmp_path_retention_policy=failed -o tmp_path_retention_count=1
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: 729fa8f86549c7e10eb81a9ad987d8dafa16bfd0
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm exact source and configure private scratch
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 729fa8f86549c7e10eb81a9ad987d8dafa16bfd0
+          test -z "$(git status --porcelain)"
+          task_scratch="$RUNNER_TEMP/chrome-teardown-verify"
+          mkdir -p "$task_scratch"/{uv,cargo}
+          fixture_tmp=$(mktemp -d /tmp/metab-chrome-teardown.XXXXXX)
+          case "$fixture_tmp" in
+            "$HOME"|"$HOME"/*) exit 2 ;;
+          esac
+          {
+            echo "TMPDIR=$fixture_tmp"
+            echo "UV_CACHE_DIR=$task_scratch/uv"
+            echo "CARGO_TARGET_DIR=$task_scratch/cargo"
+          } >> "$GITHUB_ENV"
+      - name: Install approved tools
+        run: |
+          set -euo pipefail
+          bash devtools/install_uv.sh 0.11.26 6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0
+          bash devtools/install_node.sh 24.18.0
+      - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39
+        with:
+          version: "0.11.26"
+          checksum: 6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0
+          python-version: "3.13.14"
+          enable-cache: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: "24.18.0"
+      - name: Run the full project gate
+        run: make verify
