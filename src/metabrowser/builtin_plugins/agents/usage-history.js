@@ -51,6 +51,9 @@ export function mountHistory(host, mb) {
   const doc = host.ownerDocument;
   const note = doc.createElement("p");
   note.className = "agents-muted agents-history-note";
+  const progress = doc.createElement("p");
+  progress.className = "agents-muted agents-history-progress";
+  progress.setAttribute("role", "status");
   const plots = doc.createElement("div");
   plots.className = "agents-history-plots";
   const legend = doc.createElement("div");
@@ -68,14 +71,12 @@ export function mountHistory(host, mb) {
     plots.append(wrapper);
     return { lane, title, box };
   });
-  const announcement = doc.createElement("span");
-  announcement.className = "sr-only";
-  announcement.setAttribute("role", "status");
-  host.append(note, plots, announcement);
+  host.append(note, progress, plots);
   /** @type {Array<ReturnType<MetabrowserPublicSdk["chart"]>>} */
   let charts = [];
   let generation = 0;
   let signature = "";
+  let settledRange = "";
   /** @type {Map<string,number>} */
   const tokenCeilings = new Map();
   // Keep a model's color when range or volume changes during this view's lifetime.
@@ -118,38 +119,63 @@ export function mountHistory(host, mb) {
   /** @param {string} message @param {boolean} [reading] */
   function status(message, reading = false) {
     plots.setAttribute("aria-busy", String(reading));
-    announcement.textContent = message;
-    if (!charts.length || !reading) {
-      note.textContent = message;
-    }
+    progress.textContent = message;
   }
 
   /** @param {Usage} usage */
   async function paint(usage) {
     const width = usage.bucket_seconds;
     const bins = clockBins(usage);
-    const key = JSON.stringify([
-      usage.range,
-      bins.map((b) => [b.start, b.groups]),
-      usage.groups,
-      usage.coverage,
-    ]);
+    const { responses, input, output } = usage.totals;
+    const count = mb.formatInteger;
+    const period = usage.range === "live" ? "1m" : usage.range;
+    const coverage = usage.coverage;
+    const indexing = coverage.history_state === "indexing";
+    const incomplete = coverage.history_state === "error";
+    const detail = [];
+    if (indexing) {
+      const total = coverage.history_files_total ?? 0;
+      detail.push(
+        total
+          ? `Indexing history… ${count(coverage.history_files_done ?? 0)} / ${count(total)} files.`
+          : "Finding history sources…",
+      );
+    } else if (incomplete) {
+      detail.push("History indexing stopped before completion.");
+    }
+    if (coverage.partial && usage.range !== "live" && !indexing) {
+      detail.push("Partial coverage.");
+    }
+    if (!indexing && coverage.oldest_response_at != null) {
+      detail.push(`Oldest: ${mb.formatTimestamp(coverage.oldest_response_at)}.`);
+    }
+    const message = detail.join(" ");
+    if (progress.textContent !== message) {
+      progress.textContent = message;
+    }
+    plots.setAttribute("aria-busy", String(indexing));
+    // Keep a complete chart visible while the same range refreshes. On the
+    // first scan of a different range, useful results can paint progressively.
+    if (indexing && charts.length && (responses === 0 || settledRange === usage.range)) {
+      return;
+    }
+    note.textContent =
+      discovering(usage) && !indexing
+        ? "Looking for metered sessions…"
+        : responses > 0
+          ? `${count(responses)} ${responses === 1 ? "response" : "responses"} · ${count(input)} input tokens · ${count(output)} output tokens over ${period} · ${intervalLabel(width)} intervals`
+          : indexing || incomplete
+            ? ""
+            : `No metered responses in the last ${period}.`;
+    // A file finishing without new observations only changes progress. Leave that
+    // chart and its tooltip mounted while the remaining files are read.
+    const key = JSON.stringify([usage.range, bins.map((b) => [b.start, b.groups]), usage.groups]);
+    settledRange = indexing || incomplete ? "" : usage.range;
     if (signature === key) {
-      plots.setAttribute("aria-busy", "false");
-      announcement.textContent = "";
       return;
     }
     signature = key;
     const version = ++generation;
-    const { responses, input, output } = usage.totals;
-    const count = mb.formatInteger;
-    const period = usage.range === "live" ? "1m" : usage.range;
-    const coverage = usage.coverage.partial && usage.range !== "live" ? " · Partial coverage" : "";
-    note.textContent = discovering(usage)
-      ? "Looking for metered sessions…"
-      : responses === 0
-        ? `No metered responses in the last ${period}.${coverage}`
-        : `${count(responses)} ${responses === 1 ? "response" : "responses"} · ${count(input)} input tokens · ${count(output)} output tokens over ${period} · ${intervalLabel(width)} intervals${coverage}`;
     try {
       await mb.ensureAsset("chart");
     } catch {
@@ -162,8 +188,6 @@ export function mountHistory(host, mb) {
     if (generation !== version) {
       return;
     }
-    plots.setAttribute("aria-busy", "false");
-    announcement.textContent = "";
     clearPlots();
     const groups = usage.groups;
     for (const group of groups) {
