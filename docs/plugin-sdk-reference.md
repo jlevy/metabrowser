@@ -254,7 +254,14 @@ kind declared by another plugin, which is useful for composing generic renderers
 `render_runtime` documents what renders the view; it is descriptive only, since the
 view’s registration still dispatches.
 A printable view declares a `print_profile`. The values each field accepts are its
-`Literal` in `ViewSpec`, in `src/metabrowser/plugin_loader/manifest.py`.
+`Literal` in `ViewSpec`, in `src/metabrowser/plugin_loader/manifest.py`. A file view may
+set `local_file = true` to require a directly readable, uncompressed filesystem file.
+The server omits the view on symbolic links, paths through linked directories, pinned
+Git blobs, and container entries.
+With this flag, `local_file_exts` can restrict the view to listed logical extensions
+without reading file content.
+A view that can mount from file metadata may set `accepts_metadata = true` to stay
+available when a decoded projection is unavailable.
 
 A view may set `offer = "module:function"`, a Python predicate that decides where the
 view is served; one that raises is logged and its view left out, and an operator
@@ -443,6 +450,14 @@ checks containment and supplies the correct identity.
 `directory.ancestor(depth)` opens an ancestor identified by its depth from the source
 root. Use `directory.relative_identity(relative_bytes)` to encode a known name for a
 source link without an extra lookup.
+For one actively written text file, `read_live_file(identity, after=cursor)` returns a
+bounded page of complete lines and a continuation cursor.
+Pass the page’s generation to `metabrowser.watchFile` and resume with the cursor on
+invalidation.
+A replacement or detected rewrite returns a new recent page with `reset`; a
+file that changes during the read raises `FollowChangedError` so a caller can retry.
+This helper reads uncompressed regular files on an attached filesystem.
+
 Read regular files through `read_content_window`. If the selected source changes during
 the request, directory and derived file reads fail with `source_changed`.
 
