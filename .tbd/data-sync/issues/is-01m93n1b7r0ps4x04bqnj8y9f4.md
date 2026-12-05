@@ -5,7 +5,7 @@ title: Attribute native Treemap startup and interaction delays
 kind: task
 status: in_progress
 priority: 2
-version: 6
+version: 7
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -19,7 +19,7 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-12-05T17:46:39.223Z
-updated_at: 2026-12-05T23:30:01.662Z
+updated_at: 2026-12-05T23:31:27.800Z
 started_at: 2026-12-05T17:50:17.194Z
 ---
 Review all failed Treemap rows from the exact native qualification and quiet replay. Separate tab-to-request, rollup response/body, label mounting, frame, font/geometry and hover work. Prioritize repeatable user-visible latency before DOM microbench ratios. Use existing traces where possible, instrument narrowly, and confirm material treatment with independent paired runs.
@@ -31,3 +31,5 @@ Review all failed Treemap rows from the exact native qualification and quiet rep
 Treemap clock V2 preserves the original preflight and requires per-arm raw clock evidence before returning paired estimates. It validates actual modeled four-slot joins, refuses zero/missing/out-of-order data, and applies a single drift bound to endpoint feasibility. All 28 pinned Node checks passed. No live Swift capture or independently calibrated drift/error bound. Final manifest 9d55981ba05fd03d12ecce1e1e98780a606492e16bce55ed5aff950429fdc8dd.
 
 Private Treemap handshake derivative now pauses before first measured switch while preserving original modeled results. Astra found uncertain-release path losing the recoverable stock reply; V2 44e8854e models bounded guarded recovery without resetting refusal, or touching changed navigation/owners. Author reports 20 draft and 28 unchanged clock cases pass; independent delta review underway. Real Swift callback/clock and host closure pending. No native launch.
+
+Astra independently confirmed Treemap V2 44e8854e, original preserved, four injections reproduced and ten recovery cases passed. Uncertain release evidence now preserves exact six-switch stock result under the old refusal. Focused actual Swift main-actor/page generation bridge is delegated as new private stage with no build/launch while local verification runs.
