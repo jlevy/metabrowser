@@ -5,7 +5,7 @@ import { appendFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
 
-const [base, codex, claude] = process.argv.slice(2);
+const [base, codex, claude, fixtureBudgetMs] = process.argv.slice(2);
 const chrome = await launchChrome(process.env.CHROME_BIN, {
   profiles: process.env.CHROME_PROFILES,
   width: 1280,
@@ -48,24 +48,31 @@ async function capture(name) {
 }
 
 async function discoverFixtureSources() {
-  const names = [basename(codex), basename(claude)];
-  const deadline = Date.now() + 40000;
-  // Discover both real files before starting the trailing-minute stream test.
-  // The independent layout probe controls the arrival of usage separately.
-  let sources = [];
-  do {
-    // The usage route advances fast discovery without joining the full summary pass.
-    const meter = await fetch(`${base}/api/plugin/agents/usage?range=live`, {
-      signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
-    });
-    assert.ok(meter.ok, `fixture usage returned ${meter.status}`);
-    sources = (await meter.json()).coverage.sources;
-    if (names.every((name) => sources.some((source) => source.endsWith(`/${name}`)))) {
-      return;
+  const signal = AbortSignal.timeout(Number(fixtureBudgetMs));
+  const started = Date.now();
+  async function readFixture(route) {
+    let status;
+    try {
+      const response = await fetch(`${base}/api/plugin/agents/${route}`, { signal });
+      status = response.status;
+      assert.ok(response.ok);
+      return await response.json();
+    } catch (cause) {
+      throw new Error(
+        `Fixture ${route} failed after ${Date.now() - started} ms (HTTP ${status ?? "pending"})`,
+        { cause },
+      );
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  } while (Date.now() < deadline);
-  assert.fail(`usage did not discover both fixture files: ${sources.join(", ")}`);
+  }
+  const catalog = await readFixture("catalog?sync=1");
+  assert.ok(catalog.progress.complete, "The fixture catalog did not complete");
+  const usage = await readFixture("usage?range=live");
+  const names = [basename(codex), basename(claude)];
+  const sources = usage.coverage.sources.map((source) => basename(source));
+  assert.ok(
+    names.every((name) => sources.includes(name)),
+    `Usage fixture sources: ${sources}`,
+  );
 }
 
 const overviewBoxes = `((initial = false) => {
