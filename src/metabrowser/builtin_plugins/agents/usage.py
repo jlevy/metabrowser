@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import math
+from bisect import insort
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, replace
+from hashlib import sha256
 from itertools import groupby
 from typing import Final
 
@@ -31,6 +34,8 @@ LIVE_BUCKETS: Final = {"5s": 5, "10s": 10, "30s": 30, "1m": 60}
 LIVE_INTERVALS: Final = 24
 # Beyond this the plot shows the full totals and an explicit omitted-segment count.
 LIVE_SEGMENTS_PER_BUCKET: Final = 128
+# The recent-requests feed shows five completions across the same bounded live sample.
+RECENT_REQUESTS: Final = 5
 
 
 def count(value: object) -> int | None:
@@ -229,13 +234,15 @@ def reduce_ordered(
     """
     duration, width = window or RANGES[period]
     start = now - duration
+    live = period == "live"
     aggregate = _Bin()
     bins: defaultdict[int, _Bin] = defaultdict(_Bin)
     segments: defaultdict[int, list[Response]] = defaultdict(list)
     first: float | None = None
     latest: Response | None = None
+    recent: list[tuple[float, tuple[str, Agent, str], Response]] = []
     revised = 0
-    for _, copies in groupby(observations, key=_identity):
+    for identity, copies in groupby(observations, key=_identity):
         row: Response | None = None
         conflict = False
         for _, copy in copies:
@@ -247,12 +254,18 @@ def reduce_ordered(
                 row.model and row.model != current.model
             )
             row = current
-        if row is None or not start < row.at <= now:
+        if row is None or not row.at <= now:
+            continue
+        if live and (len(recent) < RECENT_REQUESTS or row.at >= recent[0][0]):
+            insort(recent, (row.at, identity, row), key=lambda point: (point[0], point[1]))
+            if len(recent) > RECENT_REQUESTS:
+                recent.pop(0)
+        if row.at <= start:
             continue
         edge = math.floor(row.at / width) * width
         aggregate.add(row)
         bins[edge].add(row)
-        if period == "live":
+        if live:
             segments[edge].append(row)
         first = row.at if first is None else min(first, row.at)
         if latest is None or latest.at <= row.at:
@@ -260,7 +273,7 @@ def reduce_ordered(
         revised += int(conflict)
     buckets: list[dict[str, object]] = []
     for edge, bucket in sorted(bins.items()):
-        points = sorted(segments[edge], key=lambda r: r.at) if period == "live" else []
+        points = sorted(segments[edge], key=lambda r: r.at) if live else []
         buckets.append(
             {
                 "start": edge,
@@ -279,6 +292,16 @@ def reduce_ordered(
         "groups": aggregate.subtotals(),
         "buckets": buckets,
         "latest": asdict(latest) if latest else None,
+        **(
+            {
+                "recent": [
+                    {"id": sha256(json.dumps(identity).encode()).hexdigest()[:32], **asdict(row)}
+                    for _, identity, row in recent
+                ],
+            }
+            if live
+            else {}
+        ),
         "oldest_response_at": first,
         "revised_responses": revised,
     }

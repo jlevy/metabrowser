@@ -127,6 +127,11 @@ $ jq -n -c --slurpfile before live.json --slurpfile after wide-live.json '$after
 {"duration":240,"bucket_seconds":10,"responses":3,"models":["old-model","claude-synthetic","codex-synthetic"],"same_sources":true}
 ```
 
+```console
+$ jq -n -c --slurpfile before live.json --slurpfile after wide-live.json '{same_recent:($after[0].recent==$before[0].recent), most_recent:[$after[0].recent[-2:][] | {model,input,output}]}'
+{"same_recent":true,"most_recent":[{"model":"claude-synthetic","input":17,"output":9},{"model":"codex-synthetic","input":100,"output":22}]}
+```
+
 ## Test: six hours includes a completion beyond the live tail
 
 ```console

@@ -316,6 +316,9 @@ home and agent. An echoed response keeps its first observed completion time.
 A later revision replaces its counts, and `revised_responses` reports how many responses
 in the requested window had conflicting totals or model assignments.
 Each token subclass carries the number of responses that reported it.
+The live hook’s `recent` list carries the latest `RECENT_REQUESTS` completions from the
+same sampled sources, oldest first, with opaque IDs that stay stable as counts are
+revised. The list is independent of the chart’s time window and per-bar segment cap.
 
 Paths in `folder` and `path` are served-root-relative and resolve through `plugin_api`;
 every path in a response is relative to the served root, and a project shows the user’s
