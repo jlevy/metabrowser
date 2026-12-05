@@ -5,7 +5,7 @@ title: Explain the final CLI cold first-row hard-budget miss
 kind: bug
 status: in_progress
 priority: 1
-version: 16
+version: 18
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47485900963/artifacts/15920730858
@@ -41,6 +41,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47500004131/artifacts/15924267265
     at: 2026-12-05T08:44:04.012Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47501378123
+    at: 2026-12-05T08:53:51.579Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -48,7 +51,7 @@ parent_id: is-01m92d6aqrfjc6gqzqc9kqq0vb
 hold: null
 hold_until: null
 created_at: 2026-12-05T07:08:03.627Z
-updated_at: 2026-12-05T08:44:05.293Z
+updated_at: 2026-12-05T08:53:52.316Z
 started_at: 2026-12-05T07:08:04.651Z
 ---
 Study 47485900963 supports practical equivalence on the prespecified first-byte and interaction endpoints but retains one exact candidate first-row miss (598 ms versus 350 ms). Preserve all 448 scheduled slots and the hard gate. Follow authenticated browser and server timing to distinguish the admitted pre-request and resource delivery delays from application work before proposing any corrective candidate and prospective validation.
@@ -68,3 +71,5 @@ Read pinned Chromium sources: NetLog source and dependency IDs may serialize sig
 All 243 archive members authenticated and independently inspected. Real negative IDs validated: both 160 source and 10 dependency, NetLog-only 159 source and 9 dependency, zero invalid shapes. All three requests have validated URL projections in both traced captures. Both-first capture refused stock input count with initial mouse event 282.9ms at event clock and 5054.2ms first page listener; CDP wire waited 4772.0ms. Neither, observer-only and NetLog-only passed at first rows 178/179/165ms and 98.1/98.1/98.0% trusted coverage. Both-first factor and slot are inseparable in this one host study. Next narrow hosted check compares fixed reverse neither→both. Original release gate and preregistration unchanged.
 
 Reverse order 47500004131 with 182 authenticated members: first neither-observed cell refused trusted input count again. Page listener delay 4789.6 ms and same-clock CDP command 4791.0 ms. Both-observed second stock row accepted, first row 186 ms, input coverage 98.1%, event listener 6.9 ms, command 7.78 ms; complete 3-role CDP/NetLog/ResourceTiming/server join. Reversed result shows first-slot association on these hosts, not a product cause. It proves real observer transport feasibility; wire-compatible standalone 36-slot prospective mechanism probe being refrozen with original roster, exact archived failures and unchanged original release budget.
+
+Independently reviewed 36-capture mechanism-only workflow 47501378123 launched from exact tree 26200b695acf216ea49d2ed747294c7c557932d9. Preserved original schedule SHA 8707b8ac…, 24 traced and 12 ordinary, exact executable inputs, scripts and run identity. Rereview replayed authenticated pilot and rejected forged or missing NetLog sources, incorrect stock stylesheet set and contradictory coverage. Collector verifies each archive and retains all trace results and refusals outside disposable scratch. A failure to reproduce the rare request delay leaves its original cause open and does not authorize release.
