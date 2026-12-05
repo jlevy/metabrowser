@@ -1,0 +1,25 @@
+{
+  "schema": "source-clock-historical-refusal-replay/v1",
+  "run": 47458590235,
+  "artifact": 15906191628,
+  "verified_capture_members": 8,
+  "results": [
+    {
+      "condition": "stock",
+      "source_clock_status": "unavailable",
+      "reason": "scheduler-begin-frame-not-retained",
+      "presentation_status": "unavailable",
+      "presentation_late_residual_p90_ms": 3.6282166095526946,
+      "count": 17
+    },
+    {
+      "condition": "dephased",
+      "source_clock_status": "unavailable",
+      "reason": "scheduler-begin-frame-not-retained",
+      "presentation_status": "unavailable",
+      "presentation_late_residual_p90_ms": 3.4168693748346186,
+      "count": 17
+    }
+  ],
+  "no_prior_evidence_modified": true
+}

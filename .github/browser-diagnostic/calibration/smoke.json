@@ -1,0 +1,13 @@
+{
+  "status": "passed",
+  "synthetic_only": true,
+  "browser_launched": false,
+  "checks": [
+    "generated syntax",
+    "17 independent inputs per condition and equal four-second target span",
+    "each mouse command acknowledged sequentially; offset follows move acknowledgement",
+    "missed deadlines refuse catch-up",
+    "owned-group cleanup and persistent-process refusal without profile deletion",
+    "native spread and realized mean-spacing conditions refuse invalid calibration"
+  ]
+}

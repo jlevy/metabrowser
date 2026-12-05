@@ -1,0 +1,24 @@
+{
+  "schema": "source-clock-provenance/v1",
+  "source_run": 47458590235,
+  "artifact": 15906191628,
+  "source_head": "412f2c36dfee6036812f7db53648588545512bef",
+  "artifact_sha256": "ad87b75ee299bbc510e5d9a513b5a29f8f9ba146c0b13e2598691762a80154ed",
+  "source_member_manifest_sha256": "44a6a0eda015e16a238b8b2b30a2879cd6e9d3e45324c5e79012772d81475af1",
+  "copied": {
+    "timing.cjs": "7fb23f5b468c895b84f3bd26cc7a34a407bfc287b99f2e21813ac55df7fad147",
+    "cadence.cjs": "8cfd2dd847accbf77c959df2a574b29158841e21c13483f44be580083e5ec04e",
+    "analyze.cjs": "76ba7b0397e7bdb0e590f7907a1341da641e81070b892221cb91cd10054aad7f",
+    "replay_receipts.py": "3ef9e418ada95f15fae3cabc0b322c7629350076b277260f554fcfe5d4d6cddc",
+    "capability.cjs": "ebac4f2c739d577dbe82ac7ec3f204a0efeefd118332b1acbb3963a8bda11f4e",
+    "provenance.json": "c4bce365aa2d829d29bc035c61c89cf2fa583a3d9aa5888327a4c31cb2be83d0",
+    "prepared/frame-trace-hook.cjs": "6f2fdf3580a70828b3f9dccd05652a5127de4dee56e31862eaf00340987ae947",
+    "prepared/capture-browser.cjs": "398e31d166cda398317de505e72c7f44d991511efd9136dfc50d5fb61d537ceb",
+    "calibration/run.cjs": "6291d2f2f4d841adb0a5768971d01ea9594038e40a132df9e3b976f52e3ca9e9",
+    "calibration/capture.cjs": "8b2799dea18fd188f0990e1a168f224bd5df14e1262115d9e677d381356660c4",
+    "calibration/sequence.cjs": "cf00286e54eaef71f713db3c09ffe742f76098b79a49d5875109bffb8cdfd80f",
+    "calibration/cleanup.cjs": "7a9e597c56dabf1a5aa4cbfc1aed07344bb0109f4f49d2ec1a35dadec7e8ecad",
+    "calibration/analyze.cjs": "b88c4566abba3d92fc5ef50e6a2e6a65a89b3a50fb303f9398e9b3e31aa5bc8e",
+    "calibration/smoke.cjs": "68816c18f51b69cff9ee7b2e3576b7c6cc49cce710add6e84822eb9d2b833c15"
+  }
+}

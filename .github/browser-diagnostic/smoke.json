@@ -1,0 +1,16 @@
+{
+  "status": "passed",
+  "browser_launched": false,
+  "product_launched": false,
+  "checks": [
+    "authenticated input and exactly two runtime transformations",
+    "17+17 source-clock native-phase and unchanged comparison gates",
+    "presentation refusal remains separate",
+    "source frame time independent of trace execution timestamp and latency outcome",
+    "exact joins and identical duplicate collapse",
+    "missing fields, unsafe/zero IDs, wrong process, source change, conflicting duplicates refuse",
+    "every native click requires consecutive source-tick bracket",
+    "late missing frame identity and source progression over 3 ms refuse",
+    "unchanged original scheduling, cleanup, deadline and comparison mocks"
+  ]
+}

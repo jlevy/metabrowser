@@ -1,0 +1,32 @@
+{
+  "schema": "source-clock-readiness/v1",
+  "status": "local-mocks-passed-not-launched",
+  "entrypoint": "node calibration/run.cjs --chrome FILE --python FILE --output NEW_DIR",
+  "preparation": "node prepare.cjs",
+  "smoke": "node smoke.cjs",
+  "runtime": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.18.0",
+    "python": "3.13.14",
+    "python_launcher": "uv run --no-project --offline",
+    "browser": {
+      "product": "Chrome/158.0.8127.88",
+      "revision": "@0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e",
+      "jsVersion": "15.8.62.31"
+    }
+  },
+  "local_mock_node": "v24.19.0",
+  "authenticated_inputs": 14,
+  "changed_runtime_files": [
+    "prepared/frame-trace-hook.cjs",
+    "calibration/run.cjs"
+  ],
+  "new_runtime_file": "source-clock.cjs",
+  "capture_schedule_cleanup_and_presentation_analysis_unchanged": true,
+  "original_presentation_verdict_and_exit_unchanged": true,
+  "historical_refusal_replay": "historical-refusal-replay.json",
+  "source_clock_inference_requires_exact_nonzero_identity": true,
+  "known_capability_risk": "Legacy integer serialization may truncate native source 4294967296 to zero; refuse rather than recover by suffix.",
+  "hosted_launched": false
+}
