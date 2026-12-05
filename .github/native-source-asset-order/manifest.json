@@ -1,0 +1,44 @@
+{
+  "schema": "native-source-asset-order-launch/v1",
+  "experiment": "native-source-asset-order-001",
+  "diagnostic_only": true,
+  "base": "1116f6eeebb71566c0bd0a66b51c52957f29517b",
+  "base_tree": "a6123a510b6ca99ed4aaa533989163562d7e8c3e",
+  "branch": "codex/cli-0170-native-source-asset-order",
+  "files": {
+    ".github/native-source-asset-order/PROTOCOL.md": "98a4cc20a9f9aa203b124e676fe218e0c2da38f33fd3e14a30c5b3c7ad932157",
+    ".github/native-source-asset-order/contract.mjs": "b713a2ed9a5778f3952bed9c50fe04f1d8962718458afdcd788516f4aef6e5b5",
+    ".github/native-source-asset-order/contract.test.mjs": "e358b3f43f305b1837fd25e8e27a60585582f67fd81305ab1088cc346660882c",
+    ".github/native-source-asset-order/dependency.test.mjs": "f08b3632688fad964a00e5135c98112e1a4ef1d5c0356e0c6407d34e06b628ce",
+    ".github/native-source-asset-order/native-receipts.mjs": "a8de2871a0009488fb98c8a86962d44d639bb1bdaf51e84fd8314d18a044905e",
+    ".github/native-source-asset-order/observer.js": "696ae0b6a92bbbd361d3697a9e2b1f8cf09f0084940a6bb120fb08a3ed42ffc0",
+    ".github/native-source-asset-order/order-observer.js": "f007ed0371972411ffe8f29f821fda44587acbfe6fd0e0158c769c99ae9c9041",
+    ".github/native-source-asset-order/payload.mjs": "abba6d8bdfdf77b5077afba364fb59f9173ea7c7a4eae026fcdd9ca0ecfbb72f",
+    ".github/native-source-asset-order/run-hosted.mjs": "61543af8208c7d7a2f52a72645f7080cfcda9aaade7697bcf33d509d0f366ed5",
+    ".github/native-source-asset-order/stock-phases.mjs": "8d792c48e209a38a6ba6ce3027134143df22aa47adfb1d007079f86bb25098af",
+    ".github/native-source-asset-order/task-contract.mjs": "d41f9566509e5ab11e9a42e3124ffd77f53d39ae9ce83d7c55c4b2930945e4ae",
+    ".github/native-source-asset-order/test-fixture.mjs": "94ae81de8eb4ad0fb01a327a750ad32c9dc5be98cbcab5e6992769a6581c32cd",
+    ".github/workflows/cli-0170-native-source-asset-order.yml": "a79d226113b82a5d3f4db7b8e9b845bbb8d231d81383ef7eef7ac5662328131a",
+    "apps/macos/webkit-gate/driver/ForegroundExperiment.swift": "937af10da9ef0b1b5255b8b9aabbb7d795d875bdd0b743d0c2b203c991c8537f",
+    "apps/macos/webkit-gate/probe.js": "1c6cc0bb2308505e0555ff72751d7b9235a6febba82e5b9f9d48da15ae46bf9c",
+    "apps/macos/webkit-gate/run.mjs": "3a8973923f767d04d6cf647e3baa78f2e592545daa8b7a822f1178935a340c5e",
+    "src/metabrowser/static/app.js": "e57e4b1330969feaeee00665ead417bcf8aad522c993b47dfd0d6825999b331d",
+    "src/metabrowser/static/asset-loader.js": "06e8b755ec6df1b163613246fb155b4e064a36d966e72e686a21e8282406d40d",
+    "src/metabrowser/static/plugin-sdk-views.js": "ce7fb9e876ea7da3928a526b79a38fc7a922377e7d2fe76150bbb7ec95a0d434",
+    "src/metabrowser/static/view-composition.js": "f347dea21a581eb8446f6e87865c66c234ddd129396346c1b6690178c5ae680d",
+    "src/metabrowser/static/view-header.js": "735a514927b93a936f32d1e7388688ed3c840b418a25002613906ab9ba5e442c"
+  },
+  "unchanged_phase_files": {
+    "apps/macos/webkit-gate/driver/WebKitDriver.swift": "73b2c5f63f20c2236c2f12ca142636b4c1561c16b83564bf65cb55510896900e",
+    "src/metabrowser/server.py": "1a435ac803944062c0e0589d461942846c5dce2ccf47dd78bc8faff4e3a55ab5"
+  },
+  "input_manifest_sha256": "8241044b09dc8e489b6909f41c111a10db8632c6db4cb5ec74d394f89d5b32ac",
+  "completed_source_evidence": {
+    "run": 47488914324,
+    "head": "7d7267883731347d5569e26a1e58ab0eea43be71",
+    "artifact_id": 15919744205,
+    "zip_sha256": "ed36db2bfe4239fa27438a45b644b747c7066a94dfcb2d436f62ebd1fa52b983",
+    "members": 12,
+    "status": "complete_diagnostic"
+  }
+}

@@ -72,7 +72,9 @@
       // Sequenced, not parallel: a bundle's later scripts read globals its
       // earlier ones install.
       script.async = false;
+      global.__mbAssetOrderConfigure?.(script, entry);
       script.onload = () => {
+        global.__mbAssetOrderLoad?.(script.src, "enter");
         try {
           assertProvidedGlobal(entry);
         } catch (error) {
@@ -81,12 +83,14 @@
           return;
         }
         notifyLoaded(src);
+        global.__mbAssetOrderLoad?.(script.src, "resolve");
         resolve();
       };
       script.onerror = () => {
         script.remove();
         reject(new Error(`Failed to load asset: ${src}`));
       };
+      global.__mbAssetOrderInsert?.(script);
       global.document.head.appendChild(script);
     });
   }

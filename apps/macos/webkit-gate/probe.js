@@ -197,8 +197,10 @@
       );
       requestAnimationFrame(() => {
         sourceOpenMark?.("probe.raf.enter");
+        globalThis.__mbTaskRaf?.("post", true);
         setTimeout(() => {
           sourceOpenMark?.("probe.postRafTask.enter");
+          globalThis.__mbTaskTimer?.("post");
           clearTimeout(stalled);
           resolve(now());
         }, 0);
@@ -1023,6 +1025,7 @@
       result,
       chrome_js_heap_bytes: /** @type {any} */ (performance).memory?.usedJSHeapSize ?? null,
       source_open_diagnostic: gate.__mbSourceOpenFinish?.() ?? null,
+      source_task_diagnostic: await globalThis.__mbTaskFinish?.(),
     };
   })();
   // The driver awaits `done` and reports a rejection; this only keeps it from

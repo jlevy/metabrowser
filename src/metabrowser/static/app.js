@@ -6616,7 +6616,9 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
             status: "error",
           };
         }
+        globalThis.__mbTaskMark?.("preview.begin.start");
         var retainedPreview = beginPreviewNavigation(previewClaim);
+        globalThis.__mbTaskMark?.("preview.begin.end", undefined, {retained:retainedPreview});
         // The page's View on GitHub link is asked for while its file loads, so it can come
         // with the header (plugin-sdk-views.js, prefetchCounterpart). Only a page whose
         // repository is on github.com draws the button (view-header.js).
@@ -6663,13 +6665,16 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
           clearTimeout(loadingIndicatorTimer);
         }
         if (!retainedPreview) {
+          globalThis.__mbTaskMark?.("placeholder.scheduled");
           loadingIndicatorTimer = setTimeout(() => {
+            globalThis.__mbTaskMark?.("placeholder.callback.start");
             loadingIndicatorTimer = null;
             var loading =
               currentPath === path
                 ? previewPlaceholderHtml(previewPane.placeholder(previewClaim))
                 : null;
             if (loading === null) {
+              globalThis.__mbTaskMark?.("placeholder.callback.end");
               return;
             }
             disposeActivePluginViews();
@@ -6678,6 +6683,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
             preview.innerHTML = loading;
             finishRetainedPullPage();
             beginPreviewNavigation(previewClaim);
+            globalThis.__mbTaskMark?.("placeholder.callback.end");
           }, LOADING_INDICATOR_DELAY_MS);
         }
 
@@ -6697,6 +6703,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
           // the connection was refused. Mark it here, where it cannot be
           // confused with an HTTP error or a renderer exception.
           sourceOpenMark?.("file.fetch.start");
+          globalThis.__mbTaskMark?.("file.fetch.start");
           const resp = await fetch(`/api/file?path=${encodeURIComponent(path)}`, {
             headers: headers,
             signal: selectFileSignal,
@@ -6704,6 +6711,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
             throw window.MetabrowserNavigationRoute.requestFailure(error);
           });
           sourceOpenMark?.("file.headers.resumed");
+          globalThis.__mbTaskMark?.("file.headers.resumed");
           if (resp.status === 304 && cached) {
             // Server confirmed the cached payload is still fresh — zero-byte
             // body, render from memory.
@@ -6742,12 +6750,15 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
             });
           }
           sourceOpenMark?.("file.json.start");
+          globalThis.__mbTaskMark?.("file.json.start");
           const data = await _perf.measureAsync(
             "apiFile:json",
             () => resp.json().catch(bodyFailure),
             responsePerfMeta(resp, path),
           );
           sourceOpenMark?.("file.json.resumed");
+          globalThis.__mbTaskMark?.("file.json.resumed");
+          globalThis.__mbTaskPayload?.(data);
           const responseCommit = window.MetabrowserNavigationRoute.commitFreshFileResponse({
             data,
             etag: resp.headers.get("etag"),

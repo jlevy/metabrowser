@@ -44,7 +44,8 @@ import { CHROME, Connection, sleep } from "../../../explorations/performance-loo
 import { Cleanup, cleanUpBeforeExit, startMetab, terminate, within } from "./processes.mjs";
 import { BENCHMARK_ASSETS, startStatic } from "./static-server.mjs";
 import { median } from "./summary.mjs";
-import { CASE, EXPERIMENT, PAIRS, SCHEDULE, admissionErrors, requireHosted, summarizeForeground } from "../../../.github/native-foreground/contract.mjs";
+import { CASE, EXPERIMENT, PAIRS, SCHEDULE, admissionErrors, requireHosted, summarizeForeground } from "../../../.github/native-source-asset-order/contract.mjs";
+import { capturePayloadReceipt } from "../../../.github/native-source-asset-order/payload.mjs";
 
 /**
  * @typedef {import("./summary.mjs").Metric} Metric
@@ -1320,6 +1321,8 @@ async function measure(options, caseNames, cleanup) {
   const scratch = path.join(options.out, "scratch");
   fs.mkdirSync(scratch, { recursive: true });
   const probe = fs.readFileSync(path.join(HERE, "probe.js"), "utf8");
+  const taskObserver = fs.readFileSync(path.join(ROOT, ".github/native-source-asset-order/observer.js"), "utf8");
+  const orderObserver = fs.readFileSync(path.join(ROOT, ".github/native-source-asset-order/order-observer.js"), "utf8");
   // The treemap folder is written only for a run that has its case.
   const treemapRoot = caseNames.some((name) => CASES[name].treemapCorpus)
     ? path.join(options.out, "corpus-treemap")
@@ -1349,6 +1352,7 @@ async function measure(options, caseNames, cleanup) {
     treemap = { origin: server.origin, ...(await awaitTreemapIndex(server.origin)) };
   }
   const servers = { metab: metab.origin, static: files.origin, treemap: treemap?.origin ?? null };
+  const expectedSourcePayload = await capturePayloadReceipt(servers.metab);
   /**
    * @type {RunMeta & {
    *   pairs: number, cases: string[], viewport: string, cores: number,
@@ -1366,6 +1370,7 @@ async function measure(options, caseNames, cleanup) {
     cases: caseNames,
     viewport: `${WIDTH} x ${HEIGHT}`,
     corpora: manifest,
+    expected_source_payload: expectedSourcePayload,
     ...(corpora.treemap && treemap
       ? {
           treemap_corpus: {
@@ -1407,7 +1412,7 @@ async function measure(options, caseNames, cleanup) {
       for (const slot of order) {
         const engine = "webkit";
         const condition = slot.condition;
-        process.env.MB_NATIVE_FOREGROUND_CONDITION = condition;
+        process.env.MB_NATIVE_FOREGROUND_CONDITION = "confirmed";
         process.env.MB_NATIVE_FOREGROUND_SLOT = slot.id;
         const load = loadAverage();
         const locked = await screenLocked();
@@ -1420,7 +1425,9 @@ async function measure(options, caseNames, cleanup) {
         /** @type {Metric[]} */
         let metrics = [];
         try {
-          record = await webkitSample(driver, url, script, scratch, cleanup);
+          const sampleUrl = url;
+          const taskScript = "globalThis.__mbTaskConfig = " + JSON.stringify({condition:"app", arm:condition, slot:slot.id}) + ";\n" + orderObserver + "\n" + taskObserver + "\n";
+          record = await webkitSample(driver, sampleUrl, taskScript + script, scratch, cleanup);
           if (record.capture_error || record.foreground_refusal) throw Error(record.capture_error ?? "foreground refused before navigation");
           metrics = definition.metrics(record);
         } catch (caught) {
@@ -1440,7 +1447,7 @@ async function measure(options, caseNames, cleanup) {
           record,
           metrics,
         };
-        sample.refusals = admissionErrors(sample);
+        sample.refusals = admissionErrors(sample, expectedSourcePayload);
         samples.push(sample);
         fs.appendFileSync(samplesPath, `${JSON.stringify(sample)}\n`);
         console.error(
@@ -1448,6 +1455,9 @@ async function measure(options, caseNames, cleanup) {
             `${condition} in ${sample.wall_ms} ms at load ${load[0]}${locked ? ", screen locked" : ""}` +
             (error ? `: FAILED: ${error}` : ""),
         );
+      }
+      if (warmup && samples.some(sample => sample.refusals.length > 0)) {
+        throw Error("At least one fixed warm-up failed receipt admission; measured pairs were not started");
       }
     }
   }

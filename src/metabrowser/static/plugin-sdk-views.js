@@ -1,3 +1,4 @@
+globalThis.__mbTaskAsset?.("plugin-sdk-views", "enter", document.currentScript?.src ?? null);
 // View-phase code: what a view's renderer calls, and the first tree does not.
 //
 // plugin-sdk.js is a startup script, so every byte of it is fetched before the first
@@ -3885,3 +3886,5 @@
     moduleUrl,
   });
 })(/** @type {Window & typeof globalThis} */ (typeof window !== "undefined" ? window : globalThis));
+
+globalThis.__mbTaskAsset?.("plugin-sdk-views", "exit", document.currentScript?.src ?? null);
