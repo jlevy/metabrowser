@@ -803,6 +803,10 @@
   if (!definedLineAnchors) {
     throw new Error("plugin-sdk-views.js did not define the line anchors");
   }
+  const sourceOpenMark =
+    /** @type {typeof window & {__mbSourceOpenMark?: (label: string, at?: number) => void}} */ (
+      window
+    ).__mbSourceOpenMark;
   const lineAnchors = definedLineAnchors;
   const { delegateOwnerAttribute, ownDelegate, escapeHtml, formatSize } = mb;
 
@@ -2185,6 +2189,7 @@
    * @param {{parts?: ReadonlyArray<Readonly<{text: string, language: string}>>, lineStart?: number, signal?: AbortSignal}} [options]
    */
   function renderSourceView(container, data, options = {}) {
+    sourceOpenMark?.("source.format.start");
     const truncationWarning = renderTextTruncationWarning(data);
     const loadMoreFooter = renderTextLoadMoreFooter(data);
     const content = typeof data.content === "string" ? data.content : "";
@@ -2228,6 +2233,7 @@
     const codes = parts
       .map((part) => {
         const plain = normalize(part.text);
+        sourceOpenMark?.("source.escape.start");
         const body =
           lineStart === undefined
             ? escapeHtml(plain)
@@ -2239,6 +2245,7 @@
                     : `<span class="source-excerpt-line" data-line="${nextLine++}">${escapeHtml(line)}</span>`,
                 )
                 .join("\n");
+        sourceOpenMark?.("source.escape.end");
         return `<code class="${part.languageClass}">${body}</code>`;
       })
       .join("");
@@ -2251,8 +2258,11 @@
       lineStart === undefined
         ? `${payload}<pre class="code-block metabrowser-source-lines">${lineAnchors.gutterHtml(text)}${codes}</pre>`
         : `<pre class="code-block metabrowser-source-lines source-excerpt" style="--mb-excerpt-digits:${String(nextLine - 1).length}ch">${codes}</pre>`;
+    sourceOpenMark?.("source.format.end");
     container.classList.add("metabrowser-source-host");
+    sourceOpenMark?.("source.innerHTML.start");
     container.innerHTML = truncationWarning + wrapWithCopy(code) + loadMoreFooter;
+    sourceOpenMark?.("source.innerHTML.end");
     if (lineStart !== undefined) {
       const exact = container.ownerDocument.createElement("code");
       exact.hidden = true;
@@ -2278,6 +2288,7 @@
       truncated: !!data.content_truncated,
       navigation,
     });
+    sourceOpenMark?.("source.anchors.end");
   }
 
   // Destination marks are view-phase presentation only: they grant no trust or URL

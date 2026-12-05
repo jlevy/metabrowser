@@ -1,5 +1,10 @@
 // Metabrowser — client-side application
 
+const sourceOpenMark =
+  /** @type {typeof window & {__mbSourceOpenMark?: (label: string, at?: number) => void}} */ (
+    window
+  ).__mbSourceOpenMark;
+
 let currentPath = null;
 const activeFiles = new Map(); // path -> {pid_alive: bool|null}
 // Active SSE subscription for the currently-viewed live JSONL.
@@ -6629,6 +6634,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
         // the pane claim again before it prepares or mounts anything. Attach a
         // settled-result wrapper now because an HTTP failure may mean this
         // selection never reaches renderFile.
+        sourceOpenMark?.("composition.request");
         const viewComposition = beginViewCompositionLoad();
         const renderOptions = { viewComposition, refreshMounted };
 
@@ -6690,12 +6696,14 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
           // A rejected fetch received no response at all: the server stopped or
           // the connection was refused. Mark it here, where it cannot be
           // confused with an HTTP error or a renderer exception.
+          sourceOpenMark?.("file.fetch.start");
           const resp = await fetch(`/api/file?path=${encodeURIComponent(path)}`, {
             headers: headers,
             signal: selectFileSignal,
           }).catch((error) => {
             throw window.MetabrowserNavigationRoute.requestFailure(error);
           });
+          sourceOpenMark?.("file.headers.resumed");
           if (resp.status === 304 && cached) {
             // Server confirmed the cached payload is still fresh — zero-byte
             // body, render from memory.
@@ -6733,11 +6741,13 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
               summary: responseErrorSummary(text, "Could not open this file."),
             });
           }
+          sourceOpenMark?.("file.json.start");
           const data = await _perf.measureAsync(
             "apiFile:json",
             () => resp.json().catch(bodyFailure),
             responsePerfMeta(resp, path),
           );
+          sourceOpenMark?.("file.json.resumed");
           const responseCommit = window.MetabrowserNavigationRoute.commitFreshFileResponse({
             data,
             etag: resp.headers.get("etag"),
@@ -6966,12 +6976,14 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
   return _perf.measureAsync(
     `renderFile:${data.kind || data.type || "?"}`,
     async () => {
+      sourceOpenMark?.("renderFile.enter");
       const viewCompositionResult = options.viewComposition
         ? await options.viewComposition
         : {
             status: /** @type {"ready"} */ ("ready"),
             value: await loadViewComposition(),
           };
+      sourceOpenMark?.("composition.resumed");
       if (viewCompositionResult.status === "error") {
         throw viewCompositionResult.error;
       }
@@ -7012,6 +7024,7 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
           return renderIsCurrent();
         },
       });
+      sourceOpenMark?.("kind.assets.resumed");
       if (composition.status === "cancelled") {
         return false;
       }
@@ -7154,10 +7167,12 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
         const arrivalContent =
           stage.querySelector('[data-active-view="true"]') ?? stage.querySelector(".content-body");
         // Shown once the faces its text is set in land (view-composition.js#settleFaces).
+        sourceOpenMark?.("fonts.start");
         const facesSettled = viewComposition.composition.settleFaces(arrivalContent ?? stage);
         if (facesSettled) {
           await facesSettled;
         }
+        sourceOpenMark?.("fonts.resumed");
         if (!renderIsCurrent()) {
           return false;
         }
@@ -7166,7 +7181,9 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
         stopFolderHeaderSubscription();
         if (
           !stagedPluginLifecycle.commit(() => {
+            sourceOpenMark?.("stage.commit.start");
             preview.replaceChildren(...replacementNodes);
+            sourceOpenMark?.("stage.commit.end");
             // The view tab letters and the header's keys move with what the pane
             // commits, here and never while it is staged; a cancelled stage registered
             // nothing, so nothing of the keymap goes into stagedPluginDisposers, which

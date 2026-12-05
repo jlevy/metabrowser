@@ -1,0 +1,29 @@
+{
+  "schema": "native-source-open-overlay/v1",
+  "base": "49b0b47c0d0f731591f7716def6d434553210395",
+  "diagnostic_only": true,
+  "files": {
+    "src/metabrowser/static/app.js": {
+      "original_sha256": "e4625669899dbb9057efcce549c5cda6c914d83a3c6c2fc5dd7b7e964e78ad0d",
+      "patched_sha256": "cca705f0aae9e87dca555c40892827047be025f897a510e6d5b8e6fc91530849"
+    },
+    "src/metabrowser/static/plugin-sdk-views.js": {
+      "original_sha256": "da7fbf0751b771c9f8926000a29b685b3fd11a828baa9ae4c8832b3e2cb19364",
+      "patched_sha256": "3b799cb2cfaa41013e4cb86fbcea26c74dce2e3308135b3d783826bfa0d55cde"
+    },
+    "apps/macos/webkit-gate/probe.js": {
+      "original_sha256": "7350adb44e9d9ad544b0800a870b468e674c80c1234fd426a1177ba91c31944f",
+      "patched_sha256": "2f16c0ee09543b04adbf0612b99875f226edb5f7af3d7731298ec9f8f44b456c"
+    }
+  },
+  "patch_sha256": "ab1b7c3315b2874d0e8f46f8eb80c2a5999342b43f8ddb61411d9d754ac06694",
+  "support_files": {
+    "overlay.cjs": "850e63042ea122a36904d0b5df7419be4b725d26dbbc1fe62fde66caac0dff0a",
+    "prepare.cjs": "e7a27bf62af46dbbfdc1c75c6f5a6d511a53d821a4a5ca311073a9983e252e00",
+    "recorder.js": "915cfa8781680133750a1066925c356ad358e6dd59a76835ba05b79cb883b6cd",
+    "verify.cjs": "83116751533915218645eb2d83055ea7cfefc7f5333e1ac3ad3324768bdfa583",
+    "overlay.test.cjs": "79f0f86b50d6b07cc8d3044bde11d27b9744616dc880631b46e4356ae6da5444",
+    "check-types.cjs": "21369e2f18efee813bfeed3a7918c25c872c9fbb56a104eb1a095fc972f62921",
+    "PROTOCOL.md": "6fba9d5ba2738deaaff8c1c2ea86824cf6da060ed3251d67554ede16fad111a9"
+  }
+}

@@ -1,3 +1,129 @@
+// Diagnostic-only collector, prepended to the identical stock probe in both engines.
+(() => {
+  const scope = /** @type {typeof globalThis & {
+   * __webkitGateConfig?: {case?: string},
+   * __mbSourceOpenMark?: (label: string, at?: number) => void,
+   * __mbSourceOpenRequest?: (entry: PerformanceResourceTiming | undefined) => void,
+   * __mbSourceOpenFinish?: () => unknown
+   * }} */ (globalThis);
+  if (
+    scope.__webkitGateConfig?.case !== "source" ||
+    location.pathname !== "/view/minified-2mib.txt"
+  ) {
+    return;
+  }
+  const CAP = 128;
+  /** @type {{label: string, at_ms: number}[]} */
+  const phases = [];
+  let dropped = 0;
+  let closed = false;
+  /** @type {ReturnType<typeof resource> | null} */
+  let selected = null;
+  /** @param {PerformanceResourceTiming} entry */
+  function resource(entry) {
+    return {
+      name: entry.name,
+      initiator_type: entry.initiatorType,
+      start_ms: entry.startTime,
+      response_start_ms: entry.responseStart,
+      response_end_ms: entry.responseEnd,
+      transfer_bytes: entry.transferSize,
+      encoded_bytes: entry.encodedBodySize,
+      decoded_bytes: entry.decodedBodySize,
+    };
+  }
+  scope.__mbSourceOpenMark = (label, at = performance.now()) => {
+    if (closed) {
+      return;
+    }
+    if (phases.length < CAP) {
+      phases.push({ label, at_ms: at });
+    } else {
+      dropped += 1;
+    }
+  };
+  // Called by the stock request selector only after the open frame clock has stopped.
+  scope.__mbSourceOpenRequest = (entry) => {
+    selected = entry ? resource(entry) : null;
+  };
+  scope.__mbSourceOpenFinish = () => {
+    closed = true;
+    // All allocation, URL parsing, profiler export and resource enumeration is after
+    // the stock case, timer-resolution probe and frame-cadence readings have finished.
+    const entries = /** @type {PerformanceResourceTiming[]} */ (
+      performance.getEntriesByType("resource")
+    );
+    const broad = entries.filter(
+      (entry) => entry.name.includes("/api/file") && entry.startTime >= -1,
+    );
+    const exact = broad.filter((entry) => {
+      const url = new URL(entry.name, location.href);
+      return url.pathname === "/api/file" && url.searchParams.get("path") === "minified-2mib.txt";
+    });
+    const labels = new Set([
+      "apiFile:json",
+      "fileNavigation:viewComposition",
+      "fileNavigation:assets",
+      "renderFile:text",
+      "renderFile:mount",
+      "renderText:source",
+      "fileNavigation:activeView",
+      "fileNavigation:paintReady",
+      "highlightCode",
+    ]);
+    let profile = null;
+    let profileError = null;
+    try {
+      const snapshot = /** @type {{
+       * raw_measure?: {label: string, ts: number, duration_ms: number, threw?: boolean}[],
+       * label_totals?: {label: string}[], labels_overflowed?: number,
+       * resource_timing_buffer_full?: number
+       * } | undefined} */ (window.metabrowser?.perf?.snapshot?.());
+      if (snapshot) {
+        profile = {
+          measures: (snapshot.raw_measure ?? [])
+            .filter((row) => labels.has(row.label))
+            .map((row) => ({
+              label: row.label,
+              ts: row.ts,
+              duration_ms: row.duration_ms,
+              threw: row.threw ?? false,
+            })),
+          totals: (snapshot.label_totals ?? []).filter((row) => labels.has(row.label)),
+          labels_overflowed: snapshot.labels_overflowed ?? null,
+          resource_timing_buffer_full: snapshot.resource_timing_buffer_full ?? null,
+        };
+      } else {
+        profileError = "stock profiler snapshot unavailable";
+      }
+    } catch (error) {
+      profileError = String(error);
+    }
+    return {
+      schema: "native-source-open-phases/v1",
+      diagnostic_only: true,
+      path: location.pathname,
+      time_origin_ms: performance.timeOrigin,
+      phases: phases.slice(),
+      dropped_phases: dropped,
+      selected_open_request: selected,
+      broad_file_matches: broad.slice(0, CAP).map(resource),
+      exact_file_matches: exact.slice(0, CAP).map(resource),
+      broad_match_count: broad.length,
+      exact_match_count: exact.length,
+      request_overflow: broad.length > CAP,
+      selected_is_unique_exact_request:
+        exact.length === 1 &&
+        selected !== null &&
+        selected.name === exact[0].name &&
+        selected.start_ms === exact[0].startTime &&
+        selected.response_end_ms === exact[0].responseEnd,
+      profile,
+      profile_error: profileError,
+    };
+  };
+})();
+
 // The in-page half of the WebKit measurement gate (run.mjs), the same file in
 // Chrome and in the app's WKWebView.
 //
@@ -40,7 +166,10 @@
 (() => {
   const gate = /**
    * @type {typeof globalThis & {
-   *   __webkitGateConfig?: ProbeConfig, __webkitGate?: { done: Promise<unknown> }
+   *   __webkitGateConfig?: ProbeConfig, __webkitGate?: { done: Promise<unknown> },
+   *   __mbSourceOpenMark?: (label: string, at?: number) => void,
+   *   __mbSourceOpenRequest?: (entry: PerformanceResourceTiming | undefined) => void,
+   *   __mbSourceOpenFinish?: () => unknown
    * }}
    */ (globalThis);
   const config = gate.__webkitGateConfig;
@@ -50,6 +179,7 @@
 
   const TIMEOUT_MS = config.timeoutMs || 120_000;
   const now = () => performance.now();
+  const sourceOpenMark = gate.__mbSourceOpenMark;
   const round = (/** @type {number | null | undefined} */ value) =>
     typeof value === "number" && Number.isFinite(value) ? Math.round(value * 10) / 10 : null;
   const delay = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -65,12 +195,14 @@
         () => reject(new Error("no animation frame in 10 s: the page is not being displayed")),
         10_000,
       );
-      requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        sourceOpenMark?.("probe.raf.enter");
         setTimeout(() => {
+          sourceOpenMark?.("probe.postRafTask.enter");
           clearTimeout(stalled);
           resolve(now());
-        }, 0),
-      );
+        }, 0);
+      });
     });
 
   /**
@@ -114,6 +246,7 @@
         const value = test();
         if (value) {
           const at = now();
+          sourceOpenMark?.("probe.mutation.match", at);
           observer.disconnect();
           clearTimeout(timer);
           resolve({ value, at });
@@ -152,6 +285,9 @@
       performance.getEntriesByType("resource")
     ).filter((entry) => entry.name.includes(fragment) && entry.startTime >= since - 1);
     const last = entries[entries.length - 1];
+    if (fragment === "/api/file" && since === 0) {
+      gate.__mbSourceOpenRequest?.(last);
+    }
     return last ? { start: last.startTime, response_end: last.responseEnd } : null;
   }
 
@@ -242,9 +378,13 @@
    */
   async function openAndLoad(view) {
     const opened = await whenDom(() => document.querySelector(view.content));
+    sourceOpenMark?.("probe.dom.await.resumed");
+    sourceOpenMark?.("probe.forceLayout.start");
     forceLayout();
     const layoutAt = now();
+    sourceOpenMark?.("probe.forceLayout.end", layoutAt);
     const frameAt = /** @type {number} */ (await afterNextFrame());
+    sourceOpenMark?.("probe.frame.await.resumed", frameAt);
     const openRequest = request(view.request, 0);
     const open = {
       dom_ms: round(opened.at),
@@ -882,6 +1022,7 @@
       },
       result,
       chrome_js_heap_bytes: /** @type {any} */ (performance).memory?.usedJSHeapSize ?? null,
+      source_open_diagnostic: gate.__mbSourceOpenFinish?.() ?? null,
     };
   })();
   // The driver awaits `done` and reports a rejection; this only keeps it from
