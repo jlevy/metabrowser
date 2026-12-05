@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "experiment": "native-bytes-accent-layout-only-001",
+  "diagnostic_only": true,
+  "scope": "layout-only mechanism attribution; no Find or product decision",
+  "server_lifetime": "fresh per independent pair; shared only within pair",
+  "base": "c1cd199b06a7dad2db45e8362603910afee98839",
+  "base_tree": "cee891f8ab4275ed21f0ce89e8dd057d29f981ea",
+  "cli_commit": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+  "branch": "codex/cli-0170-native-bytes-accent-layout-only",
+  "pairs": 6,
+  "cases": {
+    "binary-accent-8mib": {
+      "bytes": 8388608,
+      "stages": [
+        1,
+        2,
+        4,
+        8
+      ],
+      "accent_dropped": false,
+      "seed": "0xc2b2ae35",
+      "sha256": "f3b83168b497dd165e38e6dcc20ed5b67fcbe1220431723d18a3567e5cbd0096"
+    }
+  },
+  "source_sha256": {
+    "apps/macos/webkit-gate/run.mjs": "73c4bca44ebed680213a573e28ebfd466afc7c2349cdc7e4c8abf99672df25f9",
+    "apps/macos/webkit-gate/probe.js": "0109b9e5bdbb37718e211a0e3dbc4d0c986a534210d54a344ab21f6221ec89c5",
+    "apps/macos/webkit-gate/driver/WebKitDriver.swift": "15a27f51b4cfa5f330dfd744965d2b59ce0d2dead786a98183181e9d417aaf8c",
+    "src/metabrowser/builtin_plugins/binary/bytes-view.js": "a49fd8ddcf39e7d948dd5185b96055e412a4ca75be28e678d410085ed16340ca",
+    "src/metabrowser/builtin_plugins/binary/byte-format.js": "82a163faef79f3acfa79c2b49c2c11948f799368424358babec1d185b183a590",
+    "src/metabrowser/builtin_plugins/binary/styles.css": "92daea93e83cd560a1d395a4bf958a0ad01fd50a111f7f6c718c43d917739fd8",
+    "src/metabrowser/asset_stamps.py": "1d60c8a9b9811e583a9603d4b9179fd38510c8ebd3ecd68336090d06033909da",
+    "src/metabrowser/plugin_loader/static_assets.py": "6a052f0357aee02415a865bb14f74ccbc500589db3fa30cde826c5ca88b1241f",
+    "src/metabrowser/static/plugin-sdk.js": "4e5bbe0a0b7f7b525144d982f4ffd2b55ca4a63f7707b4fbafd082ac6af11937",
+    "src/metabrowser/builtin_plugins/binary/index.js": "4389ac76fc2997ef359d1cb8a1bd7ca797ade2355b69c3e6804d4381d7bd6327",
+    "apps/macos/webkit-gate/processes.mjs": "5d448360beb9a564c8fe398848af63fbd6b96778cbe18a0251b7c4b187d5afd6"
+  },
+  "expected": {
+    "macos": "26.7.2 (25G332)",
+    "webkit": "21624.5.1.11.3",
+    "node": "v24.18.0",
+    "python": "Python 3.13.14",
+    "viewport": {
+      "width": 1200,
+      "height": 820
+    },
+    "dpr": 1,
+    "chrome": {
+      "product": "Chrome/158.0.8127.89",
+      "revision": "@1de57fa19722fa6d6841d4f596c394d015580656",
+      "jsVersion": "15.8.62.31",
+      "loaded": [
+        "Contents/MacOS/Google Chrome",
+        "Contents/Frameworks/Google Chrome Framework.framework/Versions/158.0.8127.89/Google Chrome Framework"
+      ]
+    }
+  },
+  "product": {
+    "native_commit": "c1cd199b06a7dad2db45e8362603910afee98839",
+    "native_tree": "cee891f8ab4275ed21f0ce89e8dd057d29f981ea",
+    "cli_commit": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+    "cli_tree": "51c88a83759c3068237d406201b765dc452992da",
+    "producer_run": 47484951351,
+    "producer_attempt": 1,
+    "producer_head": "9aef68c38d903fe2c9422abb0262dde31328d2b4",
+    "producer_branch": "codex/cli-0170-qualification-preflight",
+    "producer_workflow": ".github/workflows/cli-0170-qualification-preflight.yml",
+    "producer_job": 145564336648,
+    "artifact_id": 15918096123,
+    "artifact_name": "cli-0170-qualification-wheels",
+    "archive_sha256": "d20f510bfb1d415f61a2a4b1780b9c20b8b635bbba06c90dbc1bfceec31e6dfb",
+    "wheel_sha256": "86f3b67efe4df83060a08729ae7146dc0fb1b36ffeb0c595198ee0709cef2504",
+    "wheel_filename": "metabrowser-0.17.0.dev340+64f7afb-py3-none-any.whl"
+  },
+  "binary_overlay_sha256": "f20343e48c778757685acb58e5794ffd01a74b5a478ea502cb8bac6cecff2f02",
+  "corpus_recipe": {
+    "generator": "apps/macos/webkit-gate/run.mjs#writeCorpora",
+    "source_commit": "c1cd199b06a7dad2db45e8362603910afee98839"
+  },
+  "corpus_provenance": {
+    "run": 47489879026,
+    "artifact_id": 15920517883,
+    "archive_sha256": "aa15989a7d039cd5c63c5e3855d41f1ef9458ebf061e8dd4dc6e1b45322a998a",
+    "verified_members": 70,
+    "campaign_sha256": "5addd257911157c2a9301613607936f21aeee86ef0a253bc69317373add732f2",
+    "base": "c1cd199b06a7dad2db45e8362603910afee98839",
+    "files": {
+      "binary-32mib.bin": {
+        "bytes": 33554432,
+        "sha256": "c732ff3d6d6c6c15a86d61b9ff376493e85914fc32a1e5479c8885c67fe14961"
+      },
+      "binary-8mib.bin": {
+        "bytes": 8388608,
+        "sha256": "a6896f59cbefca46695888f39d8c7508ca6c476f6847a9fbebcb5449dda20bf5"
+      },
+      "binary-accent-8mib.bin": {
+        "bytes": 8388608,
+        "sha256": "f3b83168b497dd165e38e6dcc20ed5b67fcbe1220431723d18a3567e5cbd0096"
+      }
+    }
+  },
+  "prior_block_count_manifest_sha256": "acf40e5bbea1eb7bb283b8ab5370c5336fa822a928a292d9d0ca004385afab49"
+}

@@ -1,0 +1,17 @@
+{
+  "native_commit": "c1cd199b06a7dad2db45e8362603910afee98839",
+  "native_tree": "cee891f8ab4275ed21f0ce89e8dd057d29f981ea",
+  "cli_commit": "64f7afb88bd81d5b5eab77ba579d2e2f82ea1dd3",
+  "cli_tree": "51c88a83759c3068237d406201b765dc452992da",
+  "producer_run": 47484951351,
+  "producer_attempt": 1,
+  "producer_head": "9aef68c38d903fe2c9422abb0262dde31328d2b4",
+  "producer_branch": "codex/cli-0170-qualification-preflight",
+  "producer_workflow": ".github/workflows/cli-0170-qualification-preflight.yml",
+  "producer_job": 145564336648,
+  "artifact_id": 15918096123,
+  "artifact_name": "cli-0170-qualification-wheels",
+  "archive_sha256": "d20f510bfb1d415f61a2a4b1780b9c20b8b635bbba06c90dbc1bfceec31e6dfb",
+  "wheel_sha256": "86f3b67efe4df83060a08729ae7146dc0fb1b36ffeb0c595198ee0709cef2504",
+  "wheel_filename": "metabrowser-0.17.0.dev340+64f7afb-py3-none-any.whl"
+}

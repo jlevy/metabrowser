@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "experiment": "native-bytes-accent-layout-only-001",
+  "base": "c1cd199b06a7dad2db45e8362603910afee98839",
+  "base_tree": "cee891f8ab4275ed21f0ce89e8dd057d29f981ea",
+  "branch": "codex/cli-0170-native-bytes-accent-layout-only",
+  "files": {
+    ".github/native-bytes-accent-layout-only/ForegroundExperiment.swift": "97c32bc53cfeaa73cafea25f576a6c75c03b949da744a6f0a0c1fa85e53a41e5",
+    ".github/native-bytes-accent-layout-only/HoldDisplay.swift": "130731ceb3ca1e1d8915f63529d34437170aa1b751bd5da96b9cc5858fc2c38a",
+    ".github/native-bytes-accent-layout-only/PROTOCOL.md": "b3ccc7e61a84e2d80a5f55a0e1489316af6396e72dd26de79688feb87af1b75b",
+    ".github/native-bytes-accent-layout-only/WebKitDriver.swift": "73b2c5f63f20c2236c2f12ca142636b4c1561c16b83564bf65cb55510896900e",
+    ".github/native-bytes-accent-layout-only/analyze.mjs": "892a79b40327d76c03ec543f689f0a0e7b287f4861acc6d8e199dba7725a7c29",
+    ".github/native-bytes-accent-layout-only/binary-overlay.cjs": "6ccbb5a738f16082a4f56b4ab3d765d7ee840c5b28e0b7d0e34f11dbeab2d233",
+    ".github/native-bytes-accent-layout-only/campaign.mjs": "491fd7d5ec19de0276004afe382d201c0a292ce37bf163ceeb9b350d8fb38d8b",
+    ".github/native-bytes-accent-layout-only/chrome-capture.mjs": "de34ed992be7bfe51228060932b1c9b5c65c882bdafb7bfc409a3800bf8ad835",
+    ".github/native-bytes-accent-layout-only/chrome-capture.test.mjs": "be8eccee6733ae5cfdc7e08cf90d53277809610048969a89c34a49718f05fa69",
+    ".github/native-bytes-accent-layout-only/chunk-receipts.mjs": "6a91bf73d509fe7503f15c29f67b99395b76e1f3a910fdeb2637fa71ae6843a3",
+    ".github/native-bytes-accent-layout-only/clock-contract.mjs": "d823911751b22534fc0d6e6dcc2633c115bca2858552b0cd890623b2564efcaf",
+    ".github/native-bytes-accent-layout-only/clock.js": "b33ba273d36bcf7ff1bce7e1a7de256e3c13d8f820f60655b5d8b4d0693af715",
+    ".github/native-bytes-accent-layout-only/config.json": "57a24b840cf070b1616f083d5fcb01897fc7471035d65385ff596b37a74d315c",
+    ".github/native-bytes-accent-layout-only/contract.mjs": "40433cdd972b1243c83b448a18bb6e1a58fddae5f0323923ca7f34e4601fc069",
+    ".github/native-bytes-accent-layout-only/contract.test.mjs": "9f0e92e7f5a4a1134aeda9cbe5462a0969b923121b1b7fae1dc5f1e70ee6cd70",
+    ".github/native-bytes-accent-layout-only/finalize.mjs": "a6ad3e3c73aa51b546ad46be28eb1ef803edab9754366491bf11c7440af43e23",
+    ".github/native-bytes-accent-layout-only/host-run.sh": "17ba0d48526e539dc55285d08266b198f9e8c9f6f14484ba04bfa76544de7bed",
+    ".github/native-bytes-accent-layout-only/hosted-run.mjs": "063ac5891e0ce2b6933082ce38c2e75a3ca041052dbe812283eae132c1858cfa",
+    ".github/native-bytes-accent-layout-only/installed-overlay.mjs": "5637aae7248a162712a9004d7aac62ccc2de19647be94047710daa4569a97fb6",
+    ".github/native-bytes-accent-layout-only/module-proof.js": "f2e1f9bee899f6009df3c28bbadeded542485b88692535b60b8eef70312435bf",
+    ".github/native-bytes-accent-layout-only/module-stamp.py": "440e41a07e5835796fffffcae29a91bef7ff3828589a272c3315f9b9c97f3355",
+    ".github/native-bytes-accent-layout-only/native-receipts.mjs": "8c489b476486b45853a5a49929973442797ab51202f976a69fbec050be1e4df8",
+    ".github/native-bytes-accent-layout-only/overlays.cjs": "e4ef750fa45ab296eb015e1bcd6510014b4b4c729982d7ba3002b708548555d3",
+    ".github/native-bytes-accent-layout-only/postcheck.js": "92769e5389570bf045f1b26e4207479fb80b785eb65769c770326b02e1553a28",
+    ".github/native-bytes-accent-layout-only/refusals.mjs": "0c330d2fdd7fffdd5e9d564a4837762dc24ff4d6826ca5a554f8083fd4b8e263",
+    ".github/native-bytes-accent-layout-only/retain.mjs": "06320ef164cbd81e8362fdc399a5e4013f0aa11f15fcba4a39c4660f89d2a155",
+    ".github/native-bytes-accent-layout-only/schedule.json": "4e6d69c61b223e107170e43647899ecd6dfb90bc40d9861b903cc9fd45f0ac29",
+    ".github/native-bytes-accent-layout-only/scope.json": "944590de8750647c497676ec2f4cb25d4a4f5263302c0e35135233889ba26179",
+    ".github/native-bytes-accent-layout-only/semantics.js": "318ab9c57544e2404e4e3ec3698ebb1e25b24d733d414ad2e42c6e730e566c00",
+    ".github/native-bytes-accent-layout-only/verify.mjs": "d7c6a3b15e20f53baf77f5119eabdf78ce5e795511a6f9706f9348cdabf2d80c",
+    ".github/native-chrome-pin/identity.mjs": "cb30cc5c28b0f6a4e45ee3ad678ed32ebf1396dbd64fcdd66a1ad90bc117bba9",
+    ".github/native-chrome-pin/identity.test.mjs": "e4c5d08da737f755825851ebdf24e27aff477b382f55da9a62f637a567cf000b",
+    ".github/native-chrome-pin/pin.sh": "70246ac0ef84c69538165e4532836229ea5db5b3785c62091cabadfed53b36f1",
+    ".github/native-final/approved-host.json": "427f24af363737a43e4ed5c3ce30996be4935791a8541c8d49a9bd4217c53963",
+    ".github/native-final/check-installed.py": "3b6080ed00ac6c026decb55fec372a8fd751acd85ec15db2450b595c48bd6c0b",
+    ".github/native-final/extract-verified.py": "2dca91c0c070f68bff1628be84876f0283d05a486054bae97eb5cf569f356f8f",
+    ".github/native-final/product-pins.json": "c9934014354659d728af20fb6c6bba8792ebdd3579696049c5fe828a14606df1",
+    ".github/native-final/wheel.sh": "fd698bfda525da250a75ee38025db405134215f71fac2e708445b95652aa3e5a",
+    ".github/workflows/cli-0170-native-bytes-accent-layout-only.yml": "4ccf3743c513c6bc2a9203afada148908684d76438368248e7364643aba72fb6"
+  },
+  "inputs": {
+    "ref": "c1cd199b06a7dad2db45e8362603910afee98839",
+    "files": [
+      {
+        "path": "apps/macos/webkit-gate/run.mjs",
+        "sha": "c49088264bec37a20726e875c835fc3fcfd26fa0",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/apps/macos/webkit-gate/run.mjs"
+      },
+      {
+        "path": "apps/macos/webkit-gate/probe.js",
+        "sha": "fb468ff34fd6ddc65b67f8582495245ec07db74a",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/apps/macos/webkit-gate/probe.js"
+      },
+      {
+        "path": "apps/macos/webkit-gate/driver/WebKitDriver.swift",
+        "sha": "8fba7f0396a8fb137d9215493990562a95da6581",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/apps/macos/webkit-gate/driver/WebKitDriver.swift"
+      },
+      {
+        "path": "src/metabrowser/builtin_plugins/binary/bytes-view.js",
+        "sha": "c8f2a372873ec687d512131184c0c893de39bad1",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/builtin_plugins/binary/bytes-view.js"
+      },
+      {
+        "path": "src/metabrowser/builtin_plugins/binary/byte-format.js",
+        "sha": "ed1f09318d991e2fa5012c3454618ac3e0b53436",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/builtin_plugins/binary/byte-format.js"
+      },
+      {
+        "path": "src/metabrowser/builtin_plugins/binary/styles.css",
+        "sha": "61a8aaa21f62fb7e9257e253050942d8cf01cb30",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/builtin_plugins/binary/styles.css"
+      },
+      {
+        "path": "src/metabrowser/asset_stamps.py",
+        "sha": "c66484390560a581ed93c84e5d22c73610f03069",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/asset_stamps.py"
+      },
+      {
+        "path": "src/metabrowser/plugin_loader/static_assets.py",
+        "sha": "98e04cce9ea16c1a5ebec0bc614bb2d07fa85fe9",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/plugin_loader/static_assets.py"
+      },
+      {
+        "path": "src/metabrowser/static/plugin-sdk.js",
+        "sha": "f1d2b8256ed1c255a961728d87eadcc2e74b00f1",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/static/plugin-sdk.js"
+      },
+      {
+        "path": "src/metabrowser/builtin_plugins/binary/index.js",
+        "sha": "ca6039d10da2b471b6d822a796ed256b006234d2",
+        "url": "https://github.com/jlevy/metabrowser/blob/c1cd199b06a7dad2db45e8362603910afee98839/src/metabrowser/builtin_plugins/binary/index.js"
+      },
+      {
+        "path": "apps/macos/webkit-gate/processes.mjs",
+        "sha": "812e0687e2b6c6faeac8e613119d6ae35f1cd5fc",
+        "provenance": "authenticated 47497414356 binary-accent-8mib native-tree.txt"
+      }
+    ]
+  },
+  "reuse": {
+    "block_count_manifest_sha256": "acf40e5bbea1eb7bb283b8ab5370c5336fa822a928a292d9d0ca004385afab49",
+    "qualification_manifest_sha256": "7b1f06f900479ecd256507d1bfd175da3678620391bffd3825d14f9922b6b21e",
+    "byte_identical_helpers": {
+      ".github/native-chrome-pin/identity.mjs": "cb30cc5c28b0f6a4e45ee3ad678ed32ebf1396dbd64fcdd66a1ad90bc117bba9",
+      ".github/native-chrome-pin/identity.test.mjs": "e4c5d08da737f755825851ebdf24e27aff477b382f55da9a62f637a567cf000b",
+      ".github/native-chrome-pin/pin.sh": "70246ac0ef84c69538165e4532836229ea5db5b3785c62091cabadfed53b36f1",
+      ".github/native-final/approved-host.json": "427f24af363737a43e4ed5c3ce30996be4935791a8541c8d49a9bd4217c53963",
+      ".github/native-final/check-installed.py": "3b6080ed00ac6c026decb55fec372a8fd751acd85ec15db2450b595c48bd6c0b",
+      ".github/native-final/extract-verified.py": "2dca91c0c070f68bff1628be84876f0283d05a486054bae97eb5cf569f356f8f",
+      ".github/native-final/product-pins.json": "c9934014354659d728af20fb6c6bba8792ebdd3579696049c5fe828a14606df1",
+      ".github/native-final/wheel.sh": "fd698bfda525da250a75ee38025db405134215f71fac2e708445b95652aa3e5a"
+    },
+    "chrome_recovery": {
+      "run": 47486675451,
+      "manifest_sha256": "3ff4892985e48e6bd82cff39668c973875aeb63280475fc4d6e178bfbbeacfee",
+      "artifact_id": 15919697427,
+      "archive_sha256": "9a1f0ec461d70ee220436acedb73cead1b1bd7fca0786b28d73dcd01e817027b"
+    }
+  }
+}

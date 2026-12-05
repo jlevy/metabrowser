@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "original_screen": "native-binary-cross-engine-002",
+  "original_screen_unchanged": true,
+  "original_status": "incomplete/refused; no complete 84-slot result",
+  "excluded_runs": [
+    47495282240,
+    47497414356
+  ],
+  "sample_reuse": false,
+  "find_scope": "not exercised and not qualified here; original requirement unchanged",
+  "previous_recovery_manifest_sha256": "bd39d839390a4fc8111f938670f019341f7d2fe174961d9de741300cbb8c0335"
+}
