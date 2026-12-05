@@ -1,0 +1,44 @@
+name: Native Bytes clock and Find behavior pilot
+on:
+  push:
+    branches: ["codex/cli-0170-native-binary-behavior-pilot"]
+permissions:
+  contents: read
+concurrency:
+  group: cli-0170-native-binary-behavior-pilot
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  behavior:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select approved toolchain and task caches
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.6.app
+          mkdir -p "$RUNNER_TEMP/behavior-tools"/{tmp,uv,cargo,npm}
+          printf 'TMPDIR=%s\nUV_CACHE_DIR=%s\nCARGO_TARGET_DIR=%s\nnpm_config_cache=%s\n' "$RUNNER_TEMP/behavior-tools/tmp" "$RUNNER_TEMP/behavior-tools/uv" "$RUNNER_TEMP/behavior-tools/cargo" "$RUNNER_TEMP/behavior-tools/npm" >> "$GITHUB_ENV"
+      - name: Install pinned Node
+        run: bash devtools/install_node.sh 24.18.0
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: "24.18.0"
+      - name: Run one hosted WebKit behavior document
+        run: bash .github/native-binary-behavior/host-run.sh
+      - name: Retain complete and refused evidence
+        if: always()
+        run: node .github/native-binary-behavior/retain.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: native-binary-behavior-pilot
+          path: native-binary-behavior-evidence/
+          if-no-files-found: error
+          retention-days: 30

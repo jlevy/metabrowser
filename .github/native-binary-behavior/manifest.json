@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "experiment": "native-binary-behavior-001",
+  "diagnostic_only": true,
+  "base": "c1cd199b06a7dad2db45e8362603910afee98839",
+  "base_tree": "cee891f8ab4275ed21f0ce89e8dd057d29f981ea",
+  "branch": "codex/cli-0170-native-binary-behavior-pilot",
+  "files": {
+    ".github/native-binary-behavior/BehaviorDriver.swift": "6a4f94f911090ff3aa4369f3afe0ae1903f8b9c38b3bf2dae37ba282ce0b682e",
+    ".github/native-binary-behavior/ForegroundExperiment.swift": "8be78be6f7071f8612a4614d9c50fa4c1ea7dd86eddde8d88ff30901d11fa7a4",
+    ".github/native-binary-behavior/HoldDisplay.swift": "130731ceb3ca1e1d8915f63529d34437170aa1b751bd5da96b9cc5858fc2c38a",
+    ".github/native-binary-behavior/PROTOCOL.md": "a59b183f43c648586c36af56d758b7b0cd0ac63cbbd41be8a5fd98fb921e44ef",
+    ".github/native-binary-behavior/PageFind.swift": "39abf3ce379daa1de6a2acd41b1fe0e729d7fbe0817eb30155a2e59c85dcfc4d",
+    ".github/native-binary-behavior/clock-payload.txt": "f76c450bec057702d9969922c8b97b8a2fb45b5c0995e0cb15a879de148e1843",
+    ".github/native-binary-behavior/clock.js": "1dd021c6aa5c48278ca352f30e0507edd8cc77c0a9f13b030172f5653aabf575",
+    ".github/native-binary-behavior/contract.test.mjs": "43ece2cea82af50681892f781073fa2d13970d6f9444f1646f8fea671d233970",
+    ".github/native-binary-behavior/fixture.html": "6575817253f0555726785c4b2e010da14fa96a286be7c6db7e9cf149653bda86",
+    ".github/native-binary-behavior/fixture.js": "d94925e8e863e7c7b0ed8e6edcb1340fc287d036b8bbf2a7f4273d9dd00bb792",
+    ".github/native-binary-behavior/host-run.sh": "30522ffc913b397abc4b323c6fb17ac3e9fb3f8a2890357ee6c57ffa92de6e35",
+    ".github/native-binary-behavior/native-receipts.mjs": "eec94d85bfcb616eb3a87e754e746356f53cf8f7a73d908349c068fd39d7f666",
+    ".github/native-binary-behavior/passive-reveal.js": "cd90b1a3079b3ca4f45d715f45273692cb690fe0598139130edd89b5206288bd",
+    ".github/native-binary-behavior/provenance.json": "948eb453068f6c89f8077849efda9f246392d72dc60edfa9fdab29fa14674669",
+    ".github/native-binary-behavior/retain.mjs": "93abb3784cc4957e5a172d0c14c7e51c4ffea91e5ba86327bd2cfd910983ca48",
+    ".github/native-binary-behavior/run.mjs": "40e842df695bc99d6895abd86f508b74e66b91279a9b34a4f8cdf9e48cfe0744",
+    ".github/native-binary-behavior/validate.mjs": "de6b25d51034be231db32db13ee54284036199a9191cc5f180b8fc8b160cb48c",
+    ".github/native-binary-behavior/verify.mjs": "b80b4cf6dd0669650a80e8ef07450dee9e9135357a1ac5c1bb6f5caa8ae1db82",
+    ".github/workflows/cli-0170-native-binary-behavior.yml": "a6c49f06d70886634381a14d53db7d9646b21878079a62a503600f730b4a6fbe"
+  },
+  "provenance": {
+    "schema": 1,
+    "source_commit": "c1cd199b06a7dad2db45e8362603910afee98839",
+    "page_find": {
+      "path": "apps/macos/Sources/ShellCore/Web/PageFind.swift",
+      "git_blob": "d26ca3e00fddcc120815fb157ba005c1261500cc",
+      "sha256": "39abf3ce379daa1de6a2acd41b1fe0e729d7fbe0817eb30155a2e59c85dcfc4d"
+    },
+    "reused": {
+      "ForegroundExperiment.swift": {
+        "source_sha256": "2579647dd921e26122d6092b735acbf7c799fe65925a27653e0153c3909cc0e0",
+        "delta": "experiment identifier only"
+      },
+      "native-receipts.mjs": {
+        "source_sha256": "0ba33b2d0eb0056ea67cfe2b159a1e900efa44a6c4592709e3aa5ffd94f46829",
+        "delta": "experiment identifier only"
+      },
+      "HoldDisplay.swift": {
+        "source_sha256": "130731ceb3ca1e1d8915f63529d34437170aa1b751bd5da96b9cc5858fc2c38a",
+        "delta": "none"
+      }
+    },
+    "prior_refusals": [
+      {
+        "run": 47495282240,
+        "reason": "unstamped module lookup; zero measured starts"
+      },
+      {
+        "run": 47497414356,
+        "reason": "fresh timeOrigin equality and synthetic Find reveal; zero measured starts"
+      }
+    ]
+  }
+}

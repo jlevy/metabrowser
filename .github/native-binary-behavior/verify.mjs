@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+const manifest=JSON.parse(fs.readFileSync(new URL('./manifest.json',import.meta.url)));
+const git=args=>execFileSync('git',args,{encoding:'utf8'}).trim();
+assert.equal(git(['rev-parse','HEAD']),process.env.GITHUB_SHA);
+assert.equal(git(['rev-parse','HEAD^']),manifest.base);
+assert.equal(git(['rev-parse','HEAD^^{tree}']),manifest.base_tree);
+assert.equal(git(['status','--porcelain','--untracked-files=no']),'');
+assert.deepEqual(git(['diff-tree','--no-commit-id','--name-only','-r','HEAD']).split('\n').sort(),[...Object.keys(manifest.files),'.github/native-binary-behavior/manifest.json'].sort());
+for(const [file,sha]of Object.entries(manifest.files))assert.equal(createHash('sha256').update(fs.readFileSync(path.join(process.cwd(),file))).digest('hex'),sha,file);
+console.log('Exact hosted behavior pilot manifest verified.');

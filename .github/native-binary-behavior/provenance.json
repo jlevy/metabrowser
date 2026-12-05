@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "source_commit": "c1cd199b06a7dad2db45e8362603910afee98839",
+  "page_find": {
+    "path": "apps/macos/Sources/ShellCore/Web/PageFind.swift",
+    "git_blob": "d26ca3e00fddcc120815fb157ba005c1261500cc",
+    "sha256": "39abf3ce379daa1de6a2acd41b1fe0e729d7fbe0817eb30155a2e59c85dcfc4d"
+  },
+  "reused": {
+    "ForegroundExperiment.swift": {
+      "source_sha256": "2579647dd921e26122d6092b735acbf7c799fe65925a27653e0153c3909cc0e0",
+      "delta": "experiment identifier only"
+    },
+    "native-receipts.mjs": {
+      "source_sha256": "0ba33b2d0eb0056ea67cfe2b159a1e900efa44a6c4592709e3aa5ffd94f46829",
+      "delta": "experiment identifier only"
+    },
+    "HoldDisplay.swift": {
+      "source_sha256": "130731ceb3ca1e1d8915f63529d34437170aa1b751bd5da96b9cc5858fc2c38a",
+      "delta": "none"
+    }
+  },
+  "prior_refusals": [
+    {
+      "run": 47495282240,
+      "reason": "unstamped module lookup; zero measured starts"
+    },
+    {
+      "run": 47497414356,
+      "reason": "fresh timeOrigin equality and synthetic Find reveal; zero measured starts"
+    }
+  ]
+}
