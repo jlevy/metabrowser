@@ -5,7 +5,7 @@ title: Attribute the final CLI first-byte and interaction sampling hold
 kind: bug
 status: in_progress
 priority: 1
-version: 31
+version: 33
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47417570076/artifacts/15886431807
@@ -64,6 +64,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47468653478/artifacts/15910701883
     at: 2026-12-05T02:39:06.910Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47470053997
+    at: 2026-12-05T02:53:03.244Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -73,7 +76,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-04T20:44:13.326Z
-updated_at: 2026-12-05T02:39:06.911Z
+updated_at: 2026-12-05T02:53:04.135Z
 started_at: 2026-12-04T20:44:14.151Z
 ---
 Exp-152 has a registered release hold on TTFB pairs 2/3/6 and interaction p95 pairs 4/5. Hard gates and exact documented backend equivalence pass. Navigation timing places most first-byte increase inside server wall time while the rendering stack changed no server path. Prepare preregistered focused diagnosis to split shell metadata executor wait, inventory, assembly and interaction processing/frame timing without modifying release product or admission thresholds.
@@ -103,3 +106,5 @@ Parallel read-only Astra follow-up on the authenticated .88 artefact found full-
 Compared the earlier passing 0.17.0 wheel source 3de43c92c72bdee07e7ae52a1a3a46b286cb5790 directly with held source 9a462dbf8d2407302185bd78c51c0beaaee5361c. app.js Git blob and Python/npm dependency locks match. The suggested Files SVG translations already exist on the earlier source. Production delta is confined to diff/GitHub plugin code, Markdown projection, and 11 CSS lines for inline PR chips. Four preserved product startup network traces request no GitHub/diff plugin assets or Mermaid. The earlier and final qualification runners were different CPUs, so their timings do not isolate the delta. Prioritize a same-host, order-reversed comparison of the two exact 0.17.0 wheels, with same-wheel variability as a control and equal startup work/late-click populations, over toggling a style shared by both. This is a diagnostic design, not release qualification or a cause claim.
 
 User requested autonomous statistical qualification and 20-minute checkpoints, then a final user review of both products. Prepare CLI and macOS only. App signing, notarization, release tags, and publication are reserved for after review. Statistical follow-up uses fixed randomized triplets of published 0.16.0, pre-final 3de43c9, and held 9a462db, with same-wheel controls. The measurement protocol and formal review are in progress. An isolated wheel preflight reproduced all three pinned bytes (47468653478, 15910701883, ZIP SHA-256 07cb39ce7a6b4ec173ecdaeb71188e36162a346953d1c9f5ca7add2876d09771). Verified all 10 visible payload files. The uploader omitted two generated wheel directory .gitignore files. No timings collected in preflight. Existing hold remains.
+
+Preregistered diagnostic launched after independent review, workflow 47470053997 at 719e7f6e1574b4d6b23bdcc7a170b65188d1b7d9. Frozen launch manifest ed9343f116dcd06ef60c1e20e76007f17c8edcbd7ffa0e297a4ea617b976bf35, runner manifest 36882b0306641de7d252d7efc0edc73b9aad7c9faca3fe43253d93131d086804, analysis manifest 8b8551b45046fc3acbd3e925e7bc1724876be560359f3e82773831d7beb758fd, schedule 8012c2b5581ee42f56987cb457a0e87a6349d88f6bc02f899e9e09b0101d0108. Eight fixed hosts, 128 triplets, 32 same-wheel controls, 448 scheduled captures. Four simultaneous intervals. No adaptive stopping/replacements or interpretation before original attempt completes. Use .bench/cli-0170-statistical-results/collect.sh to verify all eight immutable artifacts and apply the reviewed analyzer once. Original release hold stands.
