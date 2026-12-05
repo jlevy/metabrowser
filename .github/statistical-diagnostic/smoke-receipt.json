@@ -1,0 +1,27 @@
+{
+  "workflow_head": "026469ab0bf95f179eaf643f4c629cfb86390da9",
+  "workflow_run": 47480592531,
+  "conclusion": "success",
+  "clean_capture_source_sha256": "5bf5e4fcbcd515b46b8ed8890f821c4fe4feae65b4de570beb6ff04a6b223769",
+  "capture_driver_sha256": "8e99137cf14f30ecc0839f5c15a4a96f21b54db18b8579cce82fbd0b3671aaa7",
+  "shards": [
+    {
+      "host": "s01",
+      "artifact": 15915694970,
+      "zip_sha256": "917f930a02c017680212d3c70254f96decdb7091d490c3110b601e9c5be4cb18",
+      "scheduled": 7,
+      "recorded": 7,
+      "technicalRefusals": [],
+      "hardMisses": []
+    },
+    {
+      "host": "s02",
+      "artifact": 15915374939,
+      "zip_sha256": "d7d21dcce5e407dfbcf169c26870b8e59bd400065dbc131dcb460cfb09a3e8c4",
+      "scheduled": 7,
+      "recorded": 7,
+      "technicalRefusals": [],
+      "hardMisses": []
+    }
+  ]
+}
