@@ -1,0 +1,17 @@
+{
+  "experiment": "cli-0170-first-row-clock-feasibility-002",
+  "shards": [
+    {
+      "id": "pilot",
+      "units": [
+        {
+          "id": "pilot-u01",
+          "kind": "trace",
+          "roles": [
+            "held"
+          ]
+        }
+      ]
+    }
+  ]
+}
