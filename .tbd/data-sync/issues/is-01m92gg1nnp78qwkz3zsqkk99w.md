@@ -5,7 +5,7 @@ title: Explain the final CLI cold first-row hard-budget miss
 kind: bug
 status: in_progress
 priority: 1
-version: 36
+version: 37
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47485900963/artifacts/15920730858
@@ -63,7 +63,7 @@ parent_id: is-01m92d6aqrfjc6gqzqc9kqq0vb
 hold: null
 hold_until: null
 created_at: 2026-12-05T07:08:03.627Z
-updated_at: 2026-12-05T22:50:23.253Z
+updated_at: 2026-12-05T22:52:24.103Z
 started_at: 2026-12-05T07:08:04.651Z
 ---
 Study 47485900963 supports practical equivalence on the prespecified first-byte and interaction endpoints but retains one exact candidate first-row miss (598 ms versus 350 ms). Preserve all 448 scheduled slots and the hard gate. Follow authenticated browser and server timing to distinguish the admitted pre-request and resource delivery delays from application work before proposing any corrective candidate and prospective validation.
@@ -117,3 +117,5 @@ Independent V3 review found two literal integration failures: the adapter writes
 Integrated V4 622a8edb, 14 offline cases, consumes the actual six-field Python producer receipt and checks fixed argv grammar through the original adapter verifier. Uses stock ready.sh and retains pinned readiness observations bound to pending and raw command results; offline tests ran exact shell through local curl double. Hosted mode still refuses. Exact independent V4 review in progress.
 
 Astra independently verified V4 manifest, reproduced exact nine emitted gate products and all 14 tests with the correct frozen adapter, and confirmed hosted refusal. Reviewed pinned readiness binding. Remaining live seam: independently attest allowed tool/environment closure and require EOF-specific stdin_eof exit 0 without signals rather than the historical reducer’s SIGTERM allowance. V5 delegated; no hosted capture.
+
+Prospective formatter V5 9d190db8 owns EOF-only composition and proves old bounded SIGTERM receipts cannot pass it. Six pinned readiness tools have pre/post identities and an explicit minimized environment. Sixteen modeled tests passed. Actual host inventory absent by construction, hosted mode refused, Astra verification of V5 delta in progress.
