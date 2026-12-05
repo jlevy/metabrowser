@@ -1102,7 +1102,9 @@ This is trusted host chrome, so never pass user-provided markup through it.
 - `fetchKpressRender(ctx, view, options)` requests a KPress-rendered view, and
   `loadKpressAssets()` loads the KPress browser assets once.
 - `mountMarkdownFragment(element, {path, sourceText, signal})` renders bounded Markdown
-  in the context of a served text file.
+  in the context of a served source path.
+  It uses the inert document renderer for the supplied text, including when that path
+  names binary or oversized content.
   It mounts KPress prose through the shared inert HTML allowlist and shows image links
   without fetching images.
   Abort when the fragment leaves the view and dispose the returned handle when removing

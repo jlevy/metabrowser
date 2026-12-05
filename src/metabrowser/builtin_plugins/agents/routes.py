@@ -737,7 +737,11 @@ def _locate(request: Request, *, qualified: bool = False, direct_file: bool = Fa
         thread = codex.rollout_thread_id(target.name)
         for snap in scope.snapshots:
             for entry in snap.entries:
-                if snap.home.agent == "claude" and entry.summary.session_id == stem:
+                if (
+                    not direct_file
+                    and snap.home.agent == "claude"
+                    and entry.summary.session_id == stem
+                ):
                     return replace(_located(scope, snap, entry), source=target)
                 if snap.home.agent == "codex" and entry.summary.session_id == thread:
                     return replace(_located(scope, snap, entry), source=target)
@@ -925,9 +929,18 @@ def conversation_handler(request: Request) -> dict[str, object]:
     page = conversation.read_page(home, session, paths, scope, cursor, limit, allowed)
     known = {item.session_id: item for item, _, _ in found.scope.rows(found.snap)}
     direct = frozenset(session.child_ids)
+    result_sources: dict[str, Path | None] = {}
 
-    def descriptor(identifier: str) -> dict[str, object]:
+    def descriptor(identifier: str, recovered: Path | None = None) -> dict[str, object]:
         summary = known.get(identifier)
+        mismatch = (
+            recovered is not None
+            and summary is not None
+            and str(recovered) not in summary.source_paths
+        )
+        if mismatch:
+            summary = None
+        sources = summary.source_paths if summary else (str(recovered),) if recovered else ()
         return {
             "agent": home.agent,
             "session_id": identifier,
@@ -935,29 +948,50 @@ def conversation_handler(request: Request) -> dict[str, object]:
             "title": _clipped(summary.title) if summary else None,
             "status": summary.status if summary else "unknown",
             "last_activity": summary.last_activity if summary else None,
-            "source_paths": _source_files(summary.source_paths) if summary else [],
-            "unavailable_reason": None if summary else "catalog_entry_unavailable",
+            "source_paths": _source_files(sources),
+            "unavailable_reason": None if summary or recovered else "catalog_entry_unavailable",
         }
 
     def observed_child(identifier: str, spawn: bool) -> dict[str, object] | None:
         if identifier == session.session_id:
             return None
+        recovered = None
         if identifier not in direct:
-            if home.agent != "codex" or not spawn or identifier in known:
-                return None
-            try:
-                if str(UUID(identifier)) != identifier:
+            if home.agent == "claude" and found.source is not None:
+                # Several result blocks may share one record's agent ID. Authorize
+                # each ID only once within the bounded record page.
+                if identifier not in result_sources:
+                    candidate = claude.result_child_source(home, found.source, identifier)
+                    try:
+                        candidate = (
+                            candidate if candidate is not None and allowed(candidate) else None
+                        )
+                    except OSError:
+                        candidate = None
+                    result_sources[identifier] = candidate
+                recovered = result_sources[identifier]
+                if recovered is None:
                     return None
-            except ValueError:
-                return None
+            else:
+                if home.agent != "codex" or not spawn or identifier in known:
+                    return None
+                try:
+                    if str(UUID(identifier)) != identifier:
+                        return None
+                except ValueError:
+                    return None
         return {
-            **descriptor(identifier),
+            **descriptor(identifier, recovered),
             "relation_kind": "spawn"
             if spawn
             else "reference"
             if home.agent == "codex"
             else "result",
-            "relation_source": "spawn_record" if spawn else "catalog_and_record",
+            "relation_source": "result_record"
+            if recovered is not None
+            else "spawn_record"
+            if spawn
+            else "catalog_and_record",
         }
 
     return {

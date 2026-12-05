@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -178,6 +179,28 @@ def file_summary(home: Home, file: Path) -> SessionSummary | None:
     ):
         return _fast(_Found(name.removesuffix(".jsonl"), file, parts[1], None), ())
     return None
+
+
+def result_child_source(home: Home, source: Path, identifier: str) -> Path | None:
+    """The exact same-bundle child path an explicit tool result names, without I/O.
+
+    The caller must authorize the candidate before inspecting it. A nested agent's
+    siblings share its root session's bundle; no other project or bundle is searched.
+    """
+
+    if re.fullmatch(r"agent-[A-Za-z0-9_-]+", identifier) is None:
+        return None
+    projects = home.path / "projects"
+    if source.suffix != ".jsonl" or not source.is_relative_to(projects):
+        return None
+    parts = source.relative_to(projects).parts
+    if len(parts) == 2:
+        bundle = source.with_suffix("")
+    elif len(parts) == 4 and parts[2] == "subagents" and source.name.startswith(_AGENT_PREFIX):
+        bundle = source.parent.parent
+    else:
+        return None
+    return bundle / "subagents" / f"{identifier}.jsonl"
 
 
 def _fast(item: _Found, child_ids: list[str] | tuple[str, ...]) -> SessionSummary:

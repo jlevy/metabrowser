@@ -14,7 +14,8 @@ const OPENING_PAGE_ROWS = "120";
  *   agent: string, session_id: string, home: string, title: string | null,
  *   origin?: string | null,
  *   status: string, last_activity: number | null, source_paths: string[],
- *   unavailable_reason: string | null, relation_kind?: "spawn" | "result" | "reference"
+ *   unavailable_reason: string | null, relation_kind?: "spawn" | "result" | "reference",
+ *   relation_source?: "result_record" | "spawn_record" | "catalog_and_record"
  * }} ConversationSession */
 
 /** @typedef {{
@@ -35,12 +36,18 @@ const OPENING_PAGE_ROWS = "120";
 
 /** @param {ConversationSession} child @returns {ConversationSubject} */
 export function childSubject(child) {
-  return { agent: child.agent, id: child.session_id, home: child.home };
+  const path = child.relation_source === "result_record" && child.source_paths[0];
+  return path ? { path } : qualifiedSubject(child);
+}
+
+/** @param {ConversationSession} session */
+function qualifiedSubject(session) {
+  return { agent: session.agent, id: session.session_id, home: session.home };
 }
 
 /** @param {ConversationSession} session */
 export function sessionKey(session) {
-  return JSON.stringify(childSubject(session));
+  return JSON.stringify(qualifiedSubject(session));
 }
 
 /** @param {ConversationSubject} subject

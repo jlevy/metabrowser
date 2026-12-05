@@ -461,30 +461,39 @@ diagnostics and test evidence.
 
 ### Delivery and Beads
 
-The November Operations plan records the baseline that has merged.
-The December stack adds the following capabilities in review.
-Its integrated build passed lint, unit, CLI golden, Chrome, and formal stack integration
-checks.
-The lower draft layers require fresh qualifying CI. Several lower exact-head runs
-fail the release-evidence link check.
-The correction is on main and at the stack tip.
-The rebase and review beads `mb-ea6m` and `mb-0vpi` track getting the lower layers to a
-qualifying base and through review.
+The November Operations plan records the merged baseline.
+The December draft stack adds the capabilities below.
+An earlier integrated build passed lint, unit, CLI golden, Chrome, and formal stack
+integration checks. All ten layers have since been rebased onto the green main revision
+that contains the release-evidence link correction.
+Bead `mb-ea6m` tracks fresh hosted qualification.
+The individual guides and the complete stack guide are on the draft pull requests.
+Beads `mb-0vpi` and `mb-jfzc` track the remaining layer reviews and review publication.
 [Integrated CI](https://github.com/jlevy/metabrowser/actions/runs/47468682639) ·
+[Complete stack guide](https://github.com/jlevy/metabrowser/pull/1091) ·
 [Shared layout and delivery](plan-2026-12-04-view-widths.md#implementation-plan)
 
 | Area | Implementation in the draft stack | Outstanding beads |
 | --- | --- | --- |
 | Native delivery and shared controls | The Agents plugin owns the meter and Conversation. Its date labels and disclosures use shared primitives. Tail, Agents, and SQLite use the shared Live control. [Plan #1061](https://github.com/jlevy/metabrowser/pull/1061), [foundation #1062](https://github.com/jlevy/metabrowser/pull/1062), [controls #1071](https://github.com/jlevy/metabrowser/pull/1071) | Integration and public follow boundary `mb-tmfs`, date and disclosure coverage `mb-3vlx`, shared Live control delivery `mb-ssqo` |
 | Following and Tail | Generation-aware bounded recent and resumed reads, file watches, and native Tail for local text and JSONL. [Foundation #1062](https://github.com/jlevy/metabrowser/pull/1062), [Tail #1063](https://github.com/jlevy/metabrowser/pull/1063) | Backward reads and multi-source recovery `mb-5x0c`, Tail qualification and remaining shared rendering `mb-216i` and `mb-cso0`, folder sources `mb-cugj`, deferred ordinary JSONL projection `mb-df5u`, performance comparison `mb-2r23` |
-| Live meter and history | Claude and Codex observations feed the default home meter with model colors, coverage and source details, historical backfill, and aggregate Codex turn activity. Startup, Conversation navigation, and the five-request feed are in the top layer. [Meter #1073](https://github.com/jlevy/metabrowser/pull/1073), [history #1074](https://github.com/jlevy/metabrowser/pull/1074), [scales #1090](https://github.com/jlevy/metabrowser/pull/1090), [overview #1091](https://github.com/jlevy/metabrowser/pull/1091) | Scope and attribution through the ledger `mb-46et`, per-session and catalog history lanes `mb-8z0x`, account and provider grouping `mb-fubh`, full catalog coverage `mb-50mb` |
-| Conversation | Session opens Conversation first. It pages supported records, follows writes, expands recorded children, renders supported Markdown, and opens available originals in Tree and JSON Source. [Conversation #1071](https://github.com/jlevy/metabrowser/pull/1071), [overview #1091](https://github.com/jlevy/metabrowser/pull/1091) | Child feature and remaining qualification `mb-r41a` and `mb-cchl`, Claude lineage and teams `mb-rqu7`, complete archive and structured-record pagination `mb-txl1`, indexed-only Markdown `mb-4pu9` |
-| Release qualification | Synthetic Claude and Codex fixtures, CLI parity, wide and narrow Chrome runs, and local Codex dashboard checks cover the implemented paths. [Integrated CI](https://github.com/jlevy/metabrowser/actions/runs/47468682639) | Controlled end-to-end qualification for both providers `mb-27v6`, full-stack review `mb-0vpi`, stack requalification `mb-ea6m`, local Git fixture timeouts `mb-4y3q` |
+| Live meter and history | Claude and Codex observations feed the default home meter with model colors, coverage and source details, historical backfill, and aggregate Codex turn activity. Startup, Conversation navigation, and the five-request feed are in the top layer. [Meter #1073](https://github.com/jlevy/metabrowser/pull/1073), [history #1074](https://github.com/jlevy/metabrowser/pull/1074), [scales #1090](https://github.com/jlevy/metabrowser/pull/1090), [overview #1091](https://github.com/jlevy/metabrowser/pull/1091) | Scope and attribution through the ledger `mb-46et`, per-session and catalog history lanes `mb-8z0x`, account and provider grouping `mb-fubh`, full catalog coverage `mb-50mb`, seconds-only cold history `mb-bga0` |
+| Conversation | Session opens Conversation first. It pages supported records, follows writes, expands recorded children, renders supported Markdown, and opens available originals in Tree and JSON Source. [Conversation #1071](https://github.com/jlevy/metabrowser/pull/1071), [overview #1091](https://github.com/jlevy/metabrowser/pull/1091) | Child feature and remaining qualification `mb-r41a` and `mb-cchl`, Claude lineage and teams `mb-rqu7`, complete archive and structured-record pagination `mb-txl1`, consistent Codex SQLite path policy `mb-8gcj` |
+| Release qualification | Synthetic Claude and Codex fixtures, CLI parity, wide and narrow Chrome runs, and local Codex dashboard checks cover the implemented paths. [Integrated CI](https://github.com/jlevy/metabrowser/actions/runs/47468682639) | Controlled end-to-end qualification for both providers `mb-27v6`, full-stack review `mb-0vpi`, review publication `mb-jfzc`, stack requalification `mb-ea6m`, local Git fixture timeouts `mb-4y3q` |
 
 The earlier prototype and Claude spike beads are `mb-4i3h` and `mb-ff79`. The native
 stack now supplies the shared Claude and Codex meter.
 The native gaps are tracked in the table.
-Bead `mb-uz8s` records this reconciliation.
+Conversation fragments use the shared bounded Markdown renderer with the source locator
+as their context. Indexed and large plain sources can display formatted replies through
+the same renderer. Bead `mb-4pu9` tracks this change.
+The catalog cache keys reused summaries on discovered family links, so a Claude sidecar
+or new child can update Conversation without an append to the parent transcript
+(`mb-gh12`). Before discovery finishes, an explicit child result can resolve its
+same-bundle transcript directly (`mb-tu0f`). Opening the child keeps that exact path
+even if catalog discovery later chooses another bundle with the same ID. The catalog
+still owns the family tree.
+Bead `mb-uz8s` records the initial reconciliation.
 The tracker retains the complete issue lists, including closed design and spike reviews,
 under the three linked specs:
 
