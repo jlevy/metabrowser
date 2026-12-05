@@ -5,7 +5,7 @@ title: Qualify Codex and Claude desktop chat UX parity
 kind: task
 status: in_progress
 priority: 2
-version: 15
+version: 16
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
 refs:
   - kind: pr
@@ -15,6 +15,10 @@ refs:
     url: https://github.com/jlevy/metabrowser/actions/runs/47562178957
     title: Hosted verification for the parity plan
     at: 2026-12-05T20:01:34.051Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47565256574
+    title: Recorded Conversation implementation verification
+    at: 2026-12-05T20:31:02.533Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -31,7 +35,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-05T19:48:06.776Z
-updated_at: 2026-12-05T20:01:34.052Z
+updated_at: 2026-12-05T20:31:02.534Z
 started_at: 2026-12-05T19:49:41.608Z
 ---
 Use the agent-chat parity workbook to verify Codex and Claude Code Desktop against Metabrowser on matched transcripts. Capture reader gaps separately from provider-native control capabilities. Track attachments, structured tool and diff cards, task state, transcript navigation and live lifecycle coverage.
