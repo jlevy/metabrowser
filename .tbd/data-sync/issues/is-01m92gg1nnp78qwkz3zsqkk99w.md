@@ -5,7 +5,7 @@ title: Explain the final CLI cold first-row hard-budget miss
 kind: bug
 status: in_progress
 priority: 1
-version: 32
+version: 33
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47485900963/artifacts/15920730858
@@ -63,7 +63,7 @@ parent_id: is-01m92d6aqrfjc6gqzqc9kqq0vb
 hold: null
 hold_until: null
 created_at: 2026-12-05T07:08:03.627Z
-updated_at: 2026-12-05T21:50:51.149Z
+updated_at: 2026-12-05T22:13:39.982Z
 started_at: 2026-12-05T07:08:04.651Z
 ---
 Study 47485900963 supports practical equivalence on the prespecified first-byte and interaction endpoints but retains one exact candidate first-row miss (598 ms versus 350 ms). Preserve all 448 scheduled slots and the hard gate. Follow authenticated browser and server timing to distinguish the admitted pre-request and resource delivery delays from application work before proposing any corrective candidate and prospective validation.
@@ -109,3 +109,5 @@ Hosted stock wiring is staged as a separate exact-driver overlay (manifest 8d9ee
 Two isolated slot phases are frozen at 11c3a708. The prospective capture trace overlay at 72eb16b4 passed 30 offline tests through the actual transformed stock driver, including two simulated valid roles. Independent review found the raw-versus-projected Browser.getVersion mismatch and the command-boundary versus wire-order distinction. A corrected freeze and real owned cleanup proof remain required before hosted feasibility. The original release hold remains.
 
 The reviewed 19-output diagnostic mode overlay f96fb107 and cleanup V3 7bd99e14 compose in an offline-only gate at 39ac04d9. All ten tests passed, including actual mode and cleanup verification on a synthetic boot-bound sample. A separately pinned live supervisor must retain slot/source/argv, same-scope Xvfb and direct child teardown. The proposed EOF wiring variant can change local compression, so it cannot qualify historical benchmark timings.
+
+The prospective EOF diagnostic runtime now integrates the pinned capture adapter (30 outputs; 95b4a5db) into the boot-bound mode, frames and process-cleanup verifier (b3bdadb8, 13 offline cases). It still refuses any hosted mode pending a pinned orchestration and eligible host. It does not emulate original local gzip/precompression; stages are wiring-only.
