@@ -5,7 +5,7 @@ title: Explain the final CLI cold first-row hard-budget miss
 kind: bug
 status: in_progress
 priority: 1
-version: 18
+version: 19
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47485900963/artifacts/15920730858
@@ -51,7 +51,7 @@ parent_id: is-01m92d6aqrfjc6gqzqc9kqq0vb
 hold: null
 hold_until: null
 created_at: 2026-12-05T07:08:03.627Z
-updated_at: 2026-12-05T08:53:52.316Z
+updated_at: 2026-12-05T09:15:49.215Z
 started_at: 2026-12-05T07:08:04.651Z
 ---
 Study 47485900963 supports practical equivalence on the prespecified first-byte and interaction endpoints but retains one exact candidate first-row miss (598 ms versus 350 ms). Preserve all 448 scheduled slots and the hard gate. Follow authenticated browser and server timing to distinguish the admitted pre-request and resource delivery delays from application work before proposing any corrective candidate and prospective validation.
@@ -73,3 +73,5 @@ All 243 archive members authenticated and independently inspected. Real negative
 Reverse order 47500004131 with 182 authenticated members: first neither-observed cell refused trusted input count again. Page listener delay 4789.6 ms and same-clock CDP command 4791.0 ms. Both-observed second stock row accepted, first row 186 ms, input coverage 98.1%, event listener 6.9 ms, command 7.78 ms; complete 3-role CDP/NetLog/ResourceTiming/server join. Reversed result shows first-slot association on these hosts, not a product cause. It proves real observer transport feasibility; wire-compatible standalone 36-slot prospective mechanism probe being refrozen with original roster, exact archived failures and unchanged original release budget.
 
 Independently reviewed 36-capture mechanism-only workflow 47501378123 launched from exact tree 26200b695acf216ea49d2ed747294c7c557932d9. Preserved original schedule SHA 8707b8ac…, 24 traced and 12 ordinary, exact executable inputs, scripts and run identity. Rereview replayed authenticated pilot and rejected forged or missing NetLog sources, incorrect stock stylesheet set and contradictory coverage. Collector verifies each archive and retains all trace results and refusals outside disposable scratch. A failure to reproduce the rare request delay leaves its original cause open and does not authorize release.
+
+Three-host mechanism run 47501378123 completed with 36/36 admitted, 24/24 complete trace joins and 1518 members authenticated. Aggregate replays byte-for-byte SHA256 c5f22a3d5c9d1555e1932652288a150acbee02dd0fa5ee1620f66179ad9aa899. The original 270ms pre-request wait did not recur. New h01-u01-s1 stock failure admitted 503ms first row and 250ms long task. Document request started at 2.3ms, response ended 22ms, and two CSS response bodies took 6.1/9.7ms. Profiler associates 249ms elapsed with startup formatters.js (byte-identical in both builds) and first row rendered in 4ms. Host CPU/runqueue samples do not account for full elapsed time as active app code; no exact call attribution or validated product fix. h03-u01-s2 published independent stock stylesheet read miss 80.3ms vs75ms; first row284ms. Original 598/350 still a release failure. No production modification or replacement samples.
