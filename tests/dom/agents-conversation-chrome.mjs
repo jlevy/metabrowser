@@ -313,8 +313,23 @@ try {
     const input = document.querySelector("${find} input");
     input.value = "spawn_agent";
     input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   })()`);
+  assert.equal(
+    await chrome.evaluate(`(() => {
+      const input = document.querySelector("${find} input");
+      return ["altKey", "ctrlKey", "metaKey", "isComposing"].every(modifier => {
+        const event = new KeyboardEvent("keydown", {
+          key: "Enter", bubbles: true, cancelable: true, [modifier]: true,
+        });
+        return input.dispatchEvent(event) && !document.querySelector("[data-conversation-match]");
+      });
+    })()`),
+    true,
+    "Find leaves browser chords and composition alone",
+  );
+  await chrome.evaluate(`document.querySelector("${find} input").dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+  )`);
   await wait("[data-conversation-match]");
   assert.match(await text("[data-conversation-match]"), /spawn_agent/);
   assert.equal(

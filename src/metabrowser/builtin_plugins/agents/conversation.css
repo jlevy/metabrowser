@@ -231,7 +231,6 @@
 .agents-conversation-attachments > li {
   padding: 0.25rem 0.5rem;
   border: 1px solid currentColor;
-  border-radius: var(--radius-sm);
-  font-size: var(--ui-small-font-size);
+  border-radius: var(--radius-tag);
   overflow-wrap: anywhere;
 }
