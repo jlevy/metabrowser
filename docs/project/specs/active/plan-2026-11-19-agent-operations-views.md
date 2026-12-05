@@ -643,7 +643,11 @@ What the views settled, beyond the plan:
 ### Phase 3: Timeline and Live Events
 
 The December draft supplies cursor-paged session Conversation and nested child
-expansion. The all-session event timeline and resumable feed remain `mb-hfif`.
+expansion. A Claude child can open from an explicit result record while the catalog
+scans. An indexed Codex reply can use the shared Markdown rendering.
+The [December plan](plan-2026-12-03-live-agent-sessions.md#delivery-and-beads) records
+the implementation and verification.
+The all-session timeline and resumable feed remain `mb-hfif`.
 
 - [ ] Measure timeline rendering in Chrome, and set the technique and its bounds from
   the measurement.
