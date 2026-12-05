@@ -753,24 +753,47 @@
         const pre = document.createElement("pre");
         pre.className = "code-block";
         const code = document.createElement("code");
-        code.className = `language-${language}`;
+        // The shell may schedule a document-wide highlight while this attached
+        // fixture waits for a frame. Keep that work out of the timed sample.
+        code.className = `language-${language} no-highlight`;
         code.textContent = text;
         pre.append(code);
         document.body.append(pre);
-        forceLayout();
-        await afterNextFrame();
-        const started = now();
-        hljs.highlightElement(code);
-        forceLayout();
-        const elapsed = now() - started;
-        samples.push({
-          language,
-          file,
-          characters: text.length,
-          elapsed_ms: round(elapsed),
-          token_spans: code.getElementsByTagName("span").length,
-        });
-        pre.remove();
+        try {
+          forceLayout();
+          await afterNextFrame();
+          if (
+            code.dataset.highlighted !== undefined ||
+            code.classList.contains("hljs") ||
+            code.getElementsByTagName("span").length !== 0 ||
+            code.textContent !== text
+          ) {
+            throw new Error(`highlight fixture was changed before timing: ${file}`);
+          }
+          // Do not yield between opting in and the one measured call.
+          code.classList.remove("no-highlight");
+          const started = now();
+          hljs.highlightElement(code);
+          forceLayout();
+          const elapsed = now() - started;
+          const tokenSpans = code.getElementsByTagName("span").length;
+          if (
+            code.dataset.highlighted !== "yes" ||
+            !code.classList.contains("hljs") ||
+            tokenSpans === 0
+          ) {
+            throw new Error(`highlight fixture did not produce tokens: ${file}`);
+          }
+          samples.push({
+            language,
+            file,
+            characters: text.length,
+            elapsed_ms: round(elapsed),
+            token_spans: tokenSpans,
+          });
+        } finally {
+          pre.remove();
+        }
         await delay(100);
       }
       return { samples };
