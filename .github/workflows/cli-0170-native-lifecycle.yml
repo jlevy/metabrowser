@@ -1,0 +1,113 @@
+name: Native package lifecycle rehearsal
+on:
+  push:
+    branches: [codex/cli-0170-native-lifecycle]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: native-lifecycle-${{ github.ref }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  lifecycle:
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      UV_EXCLUDE_NEWER: 14 days
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      PYTEST_ADDOPTS: -o tmp_path_retention_policy=failed -o tmp_path_retention_count=1
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          path: diagnostic
+      - name: Checkout the exact app source for its development CLI
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: a9685d185fa591f4a9011fcf1ff633c82c01df51
+          fetch-depth: 0
+          persist-credentials: false
+          path: candidate
+      - name: Isolate scratch and retain launch inputs
+        run: |
+          set -euo pipefail
+          scratch="$RUNNER_TEMP/native-lifecycle"
+          test ! -e "$scratch"
+          mkdir -p "$scratch"/{tmp,uv,cargo,evidence,download,application}
+          {
+            echo "TMPDIR=$scratch/tmp"
+            echo "UV_CACHE_DIR=$scratch/uv"
+            echo "CARGO_TARGET_DIR=$scratch/cargo"
+          } >> "$GITHUB_ENV"
+          cd diagnostic/.github/native-lifecycle
+          shasum -a 256 --check SHA256SUMS
+          ditto . "$scratch/evidence/source"
+          sw_vers > "$scratch/evidence/host.txt"
+          xcodebuild -version >> "$scratch/evidence/host.txt"
+          test "$(xcodebuild -version | head -1)" = 'Xcode 26.6'
+          test "$(uname -m)" = arm64
+          printf 'source=%s\nworkflow=%s\nrun=%s\n' a9685d185fa591f4a9011fcf1ff633c82c01df51 "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$scratch/evidence/context.txt"
+      - name: Authenticate the previously packaged app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          scratch="$RUNNER_TEMP/native-lifecycle"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15911705105" > "$scratch/evidence/package-metadata.json"
+          jq -e '.id == 15911705105 and .expired == false and .workflow_run.id == 47469200684 and .workflow_run.head_sha == "a9685d185fa591f4a9011fcf1ff633c82c01df51"' "$scratch/evidence/package-metadata.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15911705105/zip" > "$scratch/download/package.zip"
+          printf '%s  %s\n' eaa601294358ef01fb829b5d653b91dd2cb1f4d3ce43da927cbe0e5c14491dc9 "$scratch/download/package.zip" | shasum -a 256 --check
+          unset GH_TOKEN
+          unzip -p "$scratch/download/package.zip" Metabrowser-0.1.0-arm64-UNSIGNED-REVIEW.app.zip > "$scratch/download/app.zip"
+          printf '%s  %s\n' 2c41153a2952b7f5f9d0297e369b0fc3aee72dad9dc5d371d6e5f3af0641b180 "$scratch/download/app.zip" | shasum -a 256 --check
+          ditto -x -k "$scratch/download/app.zip" "$scratch/application"
+          shasum -a 256 "$scratch/download/package.zip" "$scratch/download/app.zip" > "$scratch/evidence/downloads.sha256"
+      - name: Install the same reviewed toolchain
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          bash devtools/install_uv.sh 0.11.26 8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6
+          bash devtools/install_node.sh 24.18.0
+      - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39
+        with:
+          version: 0.11.26
+          checksum: 8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6
+          enable-cache: false
+          python-version: "3.13"
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: 24.18.0
+      - name: Install exact source locks and verify the CLI contract
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          uv python install
+          make install
+          uv --config-file uv.toml run --frozen -m devtools.check_app_contract accepts "$PWD/.venv/bin/metab" > "$RUNNER_TEMP/native-lifecycle/evidence/runtime-contract.txt"
+          uv --config-file uv.toml pip freeze > "$RUNNER_TEMP/native-lifecycle/evidence/python-environment.txt"
+          { node --version; uv --version; uv run --frozen python --version; } > "$RUNNER_TEMP/native-lifecycle/evidence/tool-versions.txt"
+          node ../diagnostic/.github/native-lifecycle/smoke.cjs
+      - name: Launch the package, browse the fixture, and quit through AppKit
+        timeout-minutes: 4
+        run: |
+          bash diagnostic/.github/native-lifecycle/run.sh "$PWD/candidate" "$RUNNER_TEMP/native-lifecycle/application/Metabrowser.app" "$RUNNER_TEMP/native-lifecycle/evidence"
+      - name: Hash every retained member
+        if: always()
+        run: |
+          evidence="$RUNNER_TEMP/native-lifecycle/evidence"
+          mkdir -p "$evidence"
+          cd "$evidence"
+          # Include source/SHA256SUMS; only this outer manifest is excluded.
+          find . -type f ! -path './SHA256SUMS' -print0 | sort -z | xargs -0 shasum -a 256 > SHA256SUMS
+      - name: Retain success or refusal evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-package-lifecycle
+          path: ${{ runner.temp }}/native-lifecycle/evidence
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
