@@ -4630,7 +4630,7 @@ async function refreshIndexProgress(force) {
         quickFileCatalogFeed?.onIndexComplete(meta.truncated === true);
       }
       if (wasScanning) {
-        _perf.measure("startup:fileIndexObserved", announceScanCompletion);
+        announceScanCompletion();
       }
       stopIndexProgressPolling();
       void refreshTreeIfPendingTallies();

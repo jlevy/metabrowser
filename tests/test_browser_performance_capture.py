@@ -279,6 +279,7 @@ const parsed = capture.parseArgs([
   "--probe", "probe.js",
   "--output", "profile.json",
   "--headed",
+  "--startup-span", "startup:agentsOverview",
   "--width", "1600",
   "--height", "900"
 ]);
@@ -296,6 +297,7 @@ process.stdout.write(JSON.stringify(parsed));
     assert result.returncode == 0, result.stderr
     parsed = json.loads(result.stdout)
     assert parsed["headed"] is True
+    assert parsed["startupSpan"] == "startup:agentsOverview"
     assert parsed["width"] == 1600
     assert parsed["height"] == 900
     assert parsed["url"] == "http://127.0.0.1:8411/view/"
@@ -1155,10 +1157,16 @@ const parsedNetLog = captureModule.parseArgs([
   "--output", "out.json",
   "--net-log-file", "sidecar/raw-netlog.json",
   "--warmup-first",
+  "--startup-span", "startup:agentsConversation",
 ]);
 assert.equal(parsedNetLog.netLog, true);
 assert.equal(parsedNetLog.netLogFile, "sidecar/raw-netlog.json");
 assert.equal(parsedNetLog.warmupFirst, true);
+assert.equal(parsedNetLog.startupSpan, "startup:agentsConversation");
+assert.throws(
+  () => captureModule.parseArgs(["--warmup", "--startup-span", "startup:agentsConversation"]),
+  /cannot be used with --warmup/,
+);
 assert.throws(
   () => captureModule.parseArgs(["--warmup", "--warmup-first"]),
   /cannot be combined/,
@@ -1274,7 +1282,10 @@ vm.runInContext(`
   waitForIndex = async () => {};
   waitForClientQuiescence = async () => {};
   startTrustedInputPulse = async () => ({ stop: async () => 5 });
-  evaluate = async () => JSON.stringify({ fetches_in_flight: 0, interaction_inputs: 5 });
+  evaluate = async (_session, expression) =>
+    expression === "Math.round(performance.now())"
+      ? 123
+      : JSON.stringify({ fetches_in_flight: 0, interaction_inputs: 5 });
 `, context);
 context.dispatchedInputs = dispatchedInputs;
 
@@ -1289,6 +1300,7 @@ async function main() {
     output,
     probe: "probe",
     scenario: "",
+    startupSpan: "startup:agentsConversation",
     url: "http://127.0.0.1:8600/view/",
     warmupFirst: true,
     width: 1600,
@@ -1304,6 +1316,7 @@ async function main() {
 
   const written = JSON.parse(stored.get(output));
   assert.equal(written.interaction_inputs, 5);
+  assert.equal(written.file_index_observed_ms, 123);
   assert.equal(written.browser_warmup.warmed_up, true);
   assert.equal(written.browser_warmup.measured, false);
   assert.equal(written.netlog_summary.available, true);
