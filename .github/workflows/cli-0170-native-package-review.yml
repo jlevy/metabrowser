@@ -1,0 +1,64 @@
+name: Rehearse exact macOS review package and AppKit quit
+on:
+  push:
+    branches: ["codex/cli-0170-native-final-package-rehearsal"]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  package-and-quit:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      NOTARIZE: "0"
+      SIGN_IDENTITY: "-"
+      UV_EXCLUDE_NEWER: "14 days"
+      PYTEST_ADDOPTS: "-o tmp_path_retention_policy=failed -o tmp_path_retention_count=1"
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact product trees and create private scratch
+        run: bash .github/native-package-review/prepare.sh
+      - name: Install the pinned uv archive
+        run: bash devtools/install_uv.sh 0.11.26 8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6
+      - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39
+        with:
+          version: "0.11.26"
+          checksum: "8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6"
+          enable-cache: false
+          python-version: "3.13.14"
+      - name: Authenticate and install the attested wheel against its lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/native-package-review/wheel.sh
+      - name: Build and check the ad hoc image and copy out its packaged app
+        run: bash .github/native-package-review/package.sh
+      - name: Launch the exact packaged app with the private CLI and quit normally
+        timeout-minutes: 5
+        run: bash .github/native-package-review/run.sh "$NATIVE_FINAL/native" "$NATIVE_FINAL/application/Metabrowser.app" "$NATIVE_FINAL/evidence"
+      - name: Retain the outcome and checksums
+        if: always()
+        env:
+          OUTCOME: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/native-package-review/evidence"
+          mkdir -p "$evidence"
+          cd "$evidence"
+          printf '%s\n' "$OUTCOME" > job-status.txt
+          find . -type f ! -path './SHA256SUMS' -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 > SHA256SUMS
+      - name: Upload the diagnostic review artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-010-final-package-rehearsal
+          path: ${{ runner.temp }}/native-package-review/evidence/
+          if-no-files-found: error
+          retention-days: 30
