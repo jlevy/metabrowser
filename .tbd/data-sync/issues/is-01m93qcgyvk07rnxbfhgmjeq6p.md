@@ -3,9 +3,9 @@ type: is
 id: is-01m93qcgyvk07rnxbfhgmjeq6p
 title: Diagnose cold Agents usage fixture timeout in hosted Chrome
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 12
+version: 13
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: other
@@ -35,10 +35,10 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-05T18:27:42.682Z
-updated_at: 2026-12-05T19:07:40.681Z
+updated_at: 2026-12-05T19:15:45.696Z
 started_at: 2026-12-05T18:28:11.797Z
-closed_at: null
-close_reason: null
+closed_at: 2026-12-05T19:15:45.695Z
+close_reason: "Moved the deterministic catalog readiness check to the test’s originating history layer. Focused Chrome and exact hosted CI passed at ce87208b4 on #1074."
 resolution: null
 duplicate_of: null
 ---
