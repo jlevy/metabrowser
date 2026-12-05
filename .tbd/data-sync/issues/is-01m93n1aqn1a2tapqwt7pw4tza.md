@@ -5,7 +5,7 @@ title: Trace macOS Source opening through response, WebKit tasks and paint
 kind: task
 status: in_progress
 priority: 1
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -19,7 +19,11 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-12-05T17:46:38.709Z
-updated_at: 2026-12-05T17:47:50.116Z
+updated_at: 2026-12-05T19:18:04.667Z
 started_at: 2026-12-05T17:47:48.974Z
 ---
 Account for seven Source failures in exact native qualification, keeping the minified and 16 MiB opening findings distinct from low-duration scroll and older Load more gutter work (mb-dl7d). Reuse real-source phase and async-order archives. Trace request, response completion, callback dispatch, decode, renderer work, layout and frame. Establish a plausible fix from attributed time and confirm on a prospective fixed independent host/pair design.
+
+## Notes
+
+2026-12-05 Source request join contract prepared for the exact stock minified fixture. It joins request identity, complete ASGI body dispatch, the application return and a bounded browser/server clock alignment. The offline receipt reproduced with two synthetic joins, 30 refusals and two pinned historical captures lacking required evidence. Host capture and overhead remain open. Evidence under .bench/cli-0170-final-user-review/native/source-request-join.

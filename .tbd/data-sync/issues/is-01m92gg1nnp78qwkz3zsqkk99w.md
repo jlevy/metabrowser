@@ -5,7 +5,7 @@ title: Explain the final CLI cold first-row hard-budget miss
 kind: bug
 status: in_progress
 priority: 1
-version: 24
+version: 25
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47485900963/artifacts/15920730858
@@ -63,7 +63,7 @@ parent_id: is-01m92d6aqrfjc6gqzqc9kqq0vb
 hold: null
 hold_until: null
 created_at: 2026-12-05T07:08:03.627Z
-updated_at: 2026-12-05T18:12:47.533Z
+updated_at: 2026-12-05T19:18:02.520Z
 started_at: 2026-12-05T07:08:04.651Z
 ---
 Study 47485900963 supports practical equivalence on the prespecified first-byte and interaction endpoints but retains one exact candidate first-row miss (598 ms versus 350 ms). Preserve all 448 scheduled slots and the hard gate. Follow authenticated browser and server timing to distinguish the admitted pre-request and resource delivery delays from application work before proposing any corrective candidate and prospective validation.
@@ -93,3 +93,5 @@ Private controlled formatter follow-up registered as proposal freeze e02672a8b2f
 Exact formatter mechanism run 47551021856 attempt 1, head b684aec609d4263f9af0ba96e6fe1b8ef29551d3 and tree ae7aedc52d8b734efbd4111048530b89c80d68f9. Original h01 archive 15945144304 SHA256 c3e257dc4e1f56c2fc1afc0c0b5b1b1ded241fa6c05a64d189fc5a3b08c070a0 and h02 archive 15945713769 SHA256 034673db4e6ec381229f483d55c048d2623be42f42a89701895eeef6da2ac13f matched the first-attempt upload logs and GitHub metadata. Verified 389 hashed members and 78 frozen source blobs per archive. Both slot inventories replayed byte-for-byte. Frozen offline audit replay SHA256 3f66d1357e87dbfd141e9931ce9d84d74ca09547b7f51cf555a09b9ec878e946; retained recovery manifest SHA256 036cfb65b4ffafef9d1af57b786d8960c13d31ecf5d10252e880ff755ce49491.
 
 Eight admitted stock profiles recorded first row at 148–244 ms on two Linux hosts. Both diagnostic variants recorded the same 221 KB script transfer budget miss against 220 KB. All eight diagnostics were partial (MILESTONES_UNAVAILABLE): first populated folder count was absent, and the path-bearing raw select-to-ready span was absent from the 500 retained raw entries, although each lifetime summary reported one occurrence. The original audit admits no complete formatter pair out of four. The earlier exact release qualification and original 598 ms observation remain open. https://github.com/jlevy/metabrowser/actions/runs/47551021856/attempts/1
+
+2026-12-05 offline triage of authenticated attempt 1 for run 47551021856 found two independent collection failures. The numeric-only observer rejects the production N file(s) count label in A and B, and the retained late ring has zero route-bearing ready spans for all eight captures. The frozen audit replay matched byte for byte after verifying 795 files. A synthetic count-only control exposes the second refusal on every capture. The four formatter pairs remain incomplete. Report and executable probe under .bench/cli-0170-final-user-review/formatter-join-triage.
