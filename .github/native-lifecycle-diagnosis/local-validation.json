@@ -1,0 +1,25 @@
+{
+  "schema": "native-lifecycle-diagnosis-preparation/v1",
+  "date": "2026-12-04",
+  "baseline_manifest_sha256": "22ec239d4ac9dc9581c644559c0dfc6938b4fac15edbfab023e806c055644e1b",
+  "application_launched": false,
+  "hosted_workflow_launched": false,
+  "product_files_modified": false,
+  "checks": [
+    {"command": "xcrun swiftc -typecheck -module-cache-path <task-cache> Lifecycle.swift", "exit": 0},
+    {"command": "xcrun swiftc -module-cache-path <task-cache> Lifecycle.swift -o <task-binary>", "exit": 0},
+    {"command": "<task-binary> --self-test", "exit": 0, "coverage": "exact product directory argument versus canonical stdout; Foundation legacy versus decoded path; different log hashes; duplicate/wrong-runtime/wrong-origin launch refusal; stop statuses; process-group absence"},
+    {"command": "env -u GITHUB_ACTIONS <task-binary>", "exit": 2, "expected": "refusal before app launch"},
+    {"command": "GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted <task-binary>", "exit": 2, "expected": "refusal before app launch"},
+    {"command": "node smoke.cjs", "exit": 0, "coverage": "existing launch/source pins and guards; actual supplementary collector functions with exited stand-in; capability unavailable and exit retained while core continuation is reached"},
+    {"command": "bash -n run.sh", "exit": 0},
+    {"command": "uv run --no-project --offline --python <existing-runtime> python <ruamel.yaml structural check>", "exit": 0, "coverage": "macos-26, read-only permissions, diagnosis branch, unchanged native-package-lifecycle artifact name"},
+    {"command": "compare app/server fallback signal block against authenticated original source", "exit": 0, "result": "byte-identical"},
+    {"command": "xcrun swift-format format -i Lifecycle.swift", "exit": 0},
+    {"command": "biome format --stdin-file-path=smoke.cjs", "exit": 0},
+    {"command": "make -f ../../../Makefile format-markdown <exact flowmark-rs 0.3.2 override>", "exit": 0}
+  ],
+  "bundle_members": ["Lifecycle.swift", "PROTOCOL.md", "cli-0170-native-lifecycle.yml", "local-validation.json", "run.sh", "smoke.cjs"],
+  "supplementary_log_capability": "Actual unified-log access remains a hosted observation; local command help was unavailable inside the sandbox. An exited collector was mock-tested and does not prevent the core lifecycle.",
+  "limitation": "Static preparation and offline mocks only. Prior operational replay remains outside this source bundle. No retrospective pass, product fix, benchmark rerun, or release-gate change."
+}
