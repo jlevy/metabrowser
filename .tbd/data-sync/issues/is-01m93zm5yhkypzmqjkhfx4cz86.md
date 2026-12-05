@@ -5,7 +5,7 @@ title: Keep cold filename results independent of pull request polling
 kind: bug
 status: in_progress
 priority: 1
-version: 14
+version: 15
 spec_path: docs/project/specs/active/plan-2026-07-17-scalable-file-search.md
 refs:
   - kind: pr
@@ -28,7 +28,7 @@ parent_id: is-01kxnx9waq2h69ey9kb0mcg5hq
 hold: null
 hold_until: null
 created_at: 2026-12-05T20:51:42.160Z
-updated_at: 2026-12-05T22:50:22.470Z
+updated_at: 2026-12-05T23:10:03.340Z
 started_at: 2026-12-05T20:53:03.041Z
 ---
 Held 0.17.0 wheel on an isolated public direct PR view with about 15,000 files. The stock catalog completed about 75 ms after trusted query input, but one actionable file row appeared only about 6.39 seconds after input, near the completed filename candidate batch. Warm plain-folder wiring returned in 29.6 ms in a separate one-sample pilot. The direct-PR warm follow-up refused on input handling and supplies no paired comparison. The held palette defers catalog refresh while the mixed search is searching, and PR lookup can recheck on 180/400/800/1600/3000 ms delays. Verify the precise boundary with provider events and make catalog-backed file refresh independent of the PR provider without restarting its polling or breaking selection, cancellation, or fallback. Keep performance inference distinct from single-path reproduction. Scope as focused stabilization, separate from the held release artifacts.
@@ -52,3 +52,5 @@ All 171 local goldens, 1266 commands, passed on larger external-backed APFS, and
 Separate no-browser /usr/bin/true Seatbelt control confirms host sandbox-exec nesting refusal. Same inner profile forbids networking. Direct application succeeded and nested application failed EPERM from both a permissive allow-default outer policy and the original loopback outer policy. This controls for specific network restrictions in the API test but does not observe Chrome’s exact syscall. Manifest a57b115b. Next only an about:blank-only control on an independently isolated eligible host.
 
 Exact Chrome version maps to public Chromium 79460ebe. GPU source policies use sandbox_init_with_parameters. Trivial no-network C probe of the same Apple API succeeded directly, and reproduced the precise Chrome sandbox initialization permission error inside either a default outer profile or the frozen loopback outer profile. Manifest a28adfab. The diagnostic failure is explained without loading any product code; protected independent host isolation is needed before another live cell.
+
+Browserless isolated ranking 923c1a72 ran exact CPU-side wheel providers with completed memory catalogs, four warmups and 24 same-host alternate-order pairs per size. Matching result hashes across arms. Median held/candidate 9.3/8.5 ms at 15K generated paths and 54.7/54.5 ms at 100K. High load, one host, no catalog delivery or browser first-row coverage. This further localizes the observed multi-second pause outside the ranking component at representative 15K scale; independent UI timing remains open.
