@@ -5,7 +5,7 @@ title: Rerun the WebKit gate under normal conditions
 kind: task
 status: in_progress
 priority: 1
-version: 9
+version: 10
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -15,10 +15,12 @@ delegate: codex@spud10.local
 labels: []
 dependencies: []
 parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
+child_order_hints:
+  - is-01m924vgxh4tmf9zs8rv9veyv3
 hold: null
 hold_until: null
 created_at: 2026-11-12T02:03:22.264Z
-updated_at: 2026-12-05T03:44:03.013Z
+updated_at: 2026-12-05T03:44:36.783Z
 started_at: 2026-12-03T22:34:59.613Z
 ---
 The gate ran with Low Power Mode on (WebKit drew at 30 fps), the screen locked, and load average 9-15 from other agents. An unlocked trial matched the source-view ratio. mb-551q landed in jlevy/metabrowser#367; after it the source view's first Load more on the gate's 16 MiB file still measured 2.25-2.46x Chrome (mb-dl7d). A clean run (make macos-webkit-gate, about 15 min, needs Chrome) with the screen unlocked and Low Power Mode off should confirm every verdict; the owner then decides whether the remaining failures call for the brief's Electron fallback (mb-gvtw).
