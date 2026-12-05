@@ -1,7 +1,7 @@
 // The model history uses the shell's Chart.js renderer and tooltip. A chart's invisible
 // anchor spans its plot height so either placement chosen by the shell clears the bars.
-import { agentLabel } from "./support.js";
-import { modelTone, paintUsageTone } from "./usage-colors.js";
+import { agentLabel, paintIndexStatus } from "./support.js";
+import { paintUsageTone } from "./usage-colors.js";
 import { clockBins, discovering, expandedCeiling, groupKey, LANES } from "./usage-model.js";
 
 /** @typedef {import('./usage-model.js').Usage} Usage */
@@ -46,8 +46,9 @@ export function timeInterval(start, end, width, showDay = false) {
   return `${includeDate ? `${date(begins)} ` : ""}${format.format(begins)} – ${includeDate ? `${date(ends)} ` : ""}${format.format(ends)}`;
 }
 
-/** @param {HTMLElement} host @param {MetabrowserPublicSdk} mb */
-export function mountHistory(host, mb) {
+/** @param {HTMLElement} host @param {MetabrowserPublicSdk} mb
+ * @param {ReturnType<typeof import("./usage-colors.js").createModelTones>} modelTones */
+export function mountHistory(host, mb, modelTones) {
   const doc = host.ownerDocument;
   const note = doc.createElement("p");
   note.className = "agents-muted agents-history-note";
@@ -64,7 +65,7 @@ export function mountHistory(host, mb) {
     const wrapper = doc.createElement("section");
     const title = doc.createElement("h5");
     title.className = "agents-chart-heading";
-    title.textContent = `${lane.label} by model`;
+    title.textContent = `${lane.key === "responses" ? "Completed requests" : lane.label} by model`;
     const box = doc.createElement("div");
     box.className = "agents-history-canvas";
     wrapper.append(title, box);
@@ -90,10 +91,10 @@ export function mountHistory(host, mb) {
       box.replaceChildren();
     }
   }
-  /** @param {string} message @param {boolean} [reading] */
-  function status(message, reading = false) {
+  /** @param {string} message @param {boolean} [_preserveCharts] @param {boolean} [reading] */
+  function status(message, _preserveCharts = false, reading = false) {
     plots.setAttribute("aria-busy", String(reading));
-    progress.textContent = message;
+    paintIndexStatus(progress, mb, message, reading);
   }
 
   /** @param {Usage} usage */
@@ -124,9 +125,7 @@ export function mountHistory(host, mb) {
       detail.push(`Oldest: ${mb.formatTimestamp(coverage.oldest_response_at)}.`);
     }
     const message = detail.join(" ");
-    if (progress.textContent !== message) {
-      progress.textContent = message;
-    }
+    paintIndexStatus(progress, mb, message, indexing);
     plots.setAttribute("aria-busy", String(indexing));
     // Keep a complete chart visible while the same range refreshes. On the
     // first scan of a different range, useful results can paint progressively.
@@ -137,7 +136,7 @@ export function mountHistory(host, mb) {
       discovering(usage) && !indexing
         ? "Looking for metered sessions…"
         : responses > 0
-          ? `${count(responses)} ${responses === 1 ? "response" : "responses"} · ${count(input)} input tokens · ${count(output)} output tokens over ${period} · ${intervalLabel(width)} intervals`
+          ? `${count(responses)} completed ${responses === 1 ? "request" : "requests"} · ${count(input)} input tokens · ${count(output)} output tokens over ${period} · ${intervalLabel(width)} intervals`
           : indexing || incomplete
             ? ""
             : `No metered responses in the last ${period}.`;
@@ -164,13 +163,14 @@ export function mountHistory(host, mb) {
     }
     clearPlots();
     const groups = usage.groups;
+    const tones = modelTones.assign(groups);
     /** @type {Map<string, HTMLElement>} */
     const marks = new Map();
     for (const group of groups) {
       const entry = doc.createElement("span");
       const mark = doc.createElement("i");
       mark.className = "agents-model-mark";
-      paintUsageTone(mark, modelTone(group));
+      paintUsageTone(mark, tones.get(groupKey(group)) ?? null);
       marks.set(groupKey(group), mark);
       entry.append(mark, label(group));
       legend.append(entry);

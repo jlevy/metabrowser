@@ -144,18 +144,50 @@ $ node tests/dom/agents-usage-session.js
   ],
   "parts": {
     "responses": [
-      1,
-      1,
-      1
+      {
+        "model": "claude-test",
+        "amount": 1,
+        "combined": false
+      },
+      {
+        "model": "gpt-omitted",
+        "amount": 1,
+        "combined": true
+      },
+      {
+        "model": "gpt-test",
+        "amount": 1,
+        "combined": false
+      }
     ],
     "input": [
-      4,
-      3
+      {
+        "model": "gpt-omitted",
+        "amount": 3,
+        "combined": true
+      },
+      {
+        "model": "gpt-test",
+        "amount": 4,
+        "combined": false
+      }
     ],
     "output": [
-      3,
-      6,
-      2
+      {
+        "model": "claude-test",
+        "amount": 6,
+        "combined": false
+      },
+      {
+        "model": "gpt-omitted",
+        "amount": 2,
+        "combined": true
+      },
+      {
+        "model": "gpt-test",
+        "amount": 3,
+        "combined": false
+      }
     ]
   }
 }
