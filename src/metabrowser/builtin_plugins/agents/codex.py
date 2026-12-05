@@ -330,6 +330,19 @@ def _seconds(ms: object, seconds: object) -> float | None:
     return parse_timestamp(seconds)
 
 
+def _thread_origin(source: str | None, *, has_parent: bool) -> str:
+    """Classify the origin from Codex's stored source and observed lineage."""
+
+    if has_parent or source == "subagent":
+        return "subagent"
+    if source == "guardian_review":
+        return "review"
+    if source in ("pull_request_fix_automation", "agent_created_thread"):
+        return "automation"
+    # An absent source in a thread row is the legacy interactive default.
+    return "human" if not source or source in ("user", "vscode") else "unknown"
+
+
 def discover(
     home: Home,
     limit: int = DISCOVER_LIMIT,
@@ -446,19 +459,6 @@ def discover(
         for file in files:
             with contextlib.suppress(OSError):
                 size += file.stat().st_size
-        source = as_str(record.get("thread_source"))
-        # A missing source is the legacy interactive default; new named sources stay unknown.
-        origin = (
-            "subagent"
-            if thread_id in parents or source == "subagent"
-            else "review"
-            if source == "guardian_review"
-            else "automation"
-            if source in ("pull_request_fix_automation", "agent_created_thread")
-            else "human"
-            if not source or source in ("user", "vscode")
-            else "unknown"
-        )
         model = as_str(record.get("model"))
         sessions.append(
             SessionSummary(
@@ -467,7 +467,9 @@ def discover(
                 title=as_str(record.get("name")) or as_str(record.get("title")),
                 parent_id=parents.get(thread_id),
                 child_ids=tuple(sorted(children.get(thread_id, ()))),
-                origin=origin,
+                origin=_thread_origin(
+                    as_str(record.get("thread_source")), has_parent=thread_id in parents
+                ),
                 cwd=as_str(record.get("cwd")),
                 git_branch=as_str(record.get("git_branch")),
                 started_at=_seconds(record.get("created_at_ms"), record.get("created_at")),
@@ -480,6 +482,58 @@ def discover(
         )
     sessions.sort(key=lambda s: (-(s.last_activity or 0.0), s.session_id))
     return sessions
+
+
+def file_summary(home: Home, file: Path, state: Path | None) -> SessionSummary | None:
+    """Read one addressed rollout and its thread metadata without discovering the home."""
+
+    if file.relative_to(home.path).parts[0] not in ("sessions", "archived_sessions"):
+        return None
+    identifier = rollout_thread_id(file.name)
+    if identifier is None:
+        return None
+    try:
+        info = file.stat()
+    except OSError:
+        return None
+
+    record: dict[str, object] = {}
+    conn = open_readonly(state) if state is not None else None
+    if conn is not None:
+        try:
+            actual = check_table(
+                conn, "state", "threads", THREADS_EXPECTED, THREADS_REQUIRED, DriftCollector()
+            )
+            if actual is not None:
+                columns = [column for column in _THREAD_COLUMNS if column in actual]
+                rows = _query(
+                    conn,
+                    f"SELECT {_select_list(columns)} FROM threads WHERE id = ? LIMIT 1",
+                    (identifier,),
+                )
+                if rows:
+                    record = dict(zip(columns, rows[0], strict=True))
+        finally:
+            conn.close()
+    model = as_str(record.get("model"))
+    return SessionSummary(
+        agent=AGENT,
+        session_id=identifier,
+        title=as_str(record.get("name")) or as_str(record.get("title")),
+        origin=(
+            _thread_origin(as_str(record.get("thread_source")), has_parent=False)
+            if record
+            else "unknown"
+        ),
+        cwd=as_str(record.get("cwd")),
+        git_branch=as_str(record.get("git_branch")),
+        started_at=_seconds(record.get("created_at_ms"), record.get("created_at")),
+        last_activity=_seconds(record.get("updated_at_ms"), record.get("updated_at"))
+        or info.st_mtime,
+        size_bytes=info.st_size,
+        models=(model,) if model else (),
+        source_paths=(str(file),),
+    )
 
 
 def schema_drift(home: Home) -> DriftSummary:

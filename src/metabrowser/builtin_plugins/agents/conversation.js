@@ -436,7 +436,12 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
         }
       },
     });
-    const state = createConversationState(subject, read, paint);
+    const state = createConversationState(subject, read, (page, rows, direction, openingOlder) => {
+      mb.perf.measure(
+        depth === 0 && !ready ? "startup:agentsConversation" : "agents:conversationUpdate",
+        () => paint(page, rows, direction, openingOlder),
+      );
+    });
 
     /** @param {Record<string, string>} query @param {AbortSignal} signal */
     async function read(query, signal) {
