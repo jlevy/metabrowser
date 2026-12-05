@@ -5,7 +5,7 @@ title: Map and strengthen the release performance loop across CLI and macOS
 kind: task
 status: in_progress
 priority: 1
-version: 7
+version: 8
 spec_path: docs/project/specs/active/plan-2026-11-26-post-load-performance.md
 refs:
   - kind: other
@@ -21,7 +21,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-05T17:47:46.615Z
-updated_at: 2026-12-05T22:05:05.687Z
+updated_at: 2026-12-05T22:44:41.136Z
 started_at: 2026-12-05T17:50:17.215Z
 ---
 Use the existing installed-wheel, browser, HTTP, filename search, Git/PR, post-load navigation, content, native and trace probes as one coverage map. Record exact build, hardware, scenario, timing boundary, intervals, applicability and missing evidence. Review CLI first-row maximum as a user-visible goal and characterize tail incidence with a prospective fixed independent design. Cross-link mb-5v9u, mb-ip18, mb-hzl6, mb-md00 and mb-3tjb. Reuse shared records and comparisons. Begin with authentic evidence and only add measurements to answer a named gap.
@@ -33,3 +33,5 @@ Use the existing installed-wheel, browser, HTTP, filename search, Git/PR, post-l
 Held wheel unpacked from exact SHA 86f3b67e… and all 733 package members independently matched. The stock local warmed filename runner reached complete 15,000-file coverage, 938 matches, and 100 displayed. One retained same-host input observed 29.6ms to the actionable row and 18.6ms to provider completion; correctness/wiring only, not tail or target qualification. Exact reported repo tree metadata scale is 14,982 tracked paths and 201 literal basename matches. Direct PR setup intentionally holds the feed until palette open, motivating separate cold-catalog attribution. Local evidence manifest fe40a5ea7929d97357fd9eb50ea7b18b68be55dc80325cfaa3555dbc4cd5528c.
 
 Cold filename confirmation contract separates the measured mechanism from inference. The isolated held trace has no candidate population estimate. The plan pins trusted input, catalog availability, original PR identity at first actionable file, same-document warm result, enough independent counterbalanced hosts for binomial reporting around 100ms, and censored/missing outcomes. No new threshold or release change.
+
+Prospective filename study sensitivity artifact 079f5c12 replays exact binomial planning. With 32 independent pairs and a >500 ms practical win, 22 wins reject in the one-sided calculation. Power about 96/85/64 percent at assumed 80/75/70 percent win probability, respectively. This sensitivity is not an empirical estimate. The separate 100 ms success lower bound is about 91 percent even if 32 of 32 succeed. Freeze assumptions only after instrumentation is viable and before new observations.

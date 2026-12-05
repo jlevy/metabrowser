@@ -5,7 +5,7 @@ title: "Binary view: WebKit's forced layout after each content-visibility chunk"
 kind: task
 status: in_progress
 priority: 2
-version: 30
+version: 31
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -70,7 +70,7 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-11-12T02:03:21.019Z
-updated_at: 2026-12-05T22:38:28.528Z
+updated_at: 2026-12-05T22:44:42.261Z
 started_at: 2026-12-05T03:46:02.886Z
 ---
 From the WebKit gate: after each chunk of content-visibility blocks, WebKit's forced layout takes 70-525 ms against Chrome's under 10 ms (open 1.86-1.99x, Load more 1.39-2.46x, accented 2.1-2.7x). No small fix found yet. Also: the binary view re-renders all loaded chunks 150 ms after the first, because the first ResizeObserver callback sees lastWidth 0.
@@ -108,3 +108,5 @@ Bytes admission V2 requires connected mounted nodes after scrolling and refuses 
 Bytes V4 ec459409 closes excess DOM node, uncorroborated physical width, and control-only isolation gaps. Historical seven B traces still replay, and live-only width admission requires fresh mounted evidence. Offline 17-file manifest; eligible foreground control cell and fresh executable approval pending, no measured run or changed release hold.
 
 Astra independently reproduced the V4 offline receipt 13452e72 and verified all 17 pinned members. One foreground control is admissible on the pinned hosted Mac, pending exact dispatch feasibility. Local Mac build 25F84 is ineligible. Neither a candidate timing nor a release verdict follows from this review.
+
+Reviewed V4 host preflight ad4f980a confirms reference GitHub macos-26-arm64 image 20261130.0538.1, 25G332, Xcode 26.6/17F113, and both original nonexpired artifacts. The local host version is ineligible. No existing workflow has a V4 control-only input path. Reproduced the exact stock 8 MiB fixture without a running app. Private transport and actual runner confirmation remain before the single live control.
