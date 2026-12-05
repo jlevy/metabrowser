@@ -2215,7 +2215,11 @@ type MetabrowserSdk = {
   ): void;
   renderTextTruncationWarning(data: Record<string, unknown>): string;
   /** Create a delayed shape with an accessible name and no visible prose. */
-  createLoadingProgress(kind: "missing" | "updating", label: string): HTMLElement;
+  createLoadingProgress(
+    kind: "missing" | "updating",
+    label: string,
+    document?: Document,
+  ): HTMLElement;
   /** Paint the shared Files-scan progress row. The caller controls visibility and live status. */
   renderIndexProgress(container: HTMLElement, message: string): void;
   renderTextLoadMoreFooter(data: Record<string, unknown>): string;
@@ -4588,6 +4592,8 @@ declare global {
     kind: MetabrowserSourceListKind;
     query: string;
     listing: MetabrowserSourceRefListing | null;
+    /** A failed observation leaves the rows but no longer confirms their work is active. */
+    listingConfirmed: boolean;
     loading: boolean;
     switching: boolean;
     error: string | null;

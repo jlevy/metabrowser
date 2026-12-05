@@ -19,6 +19,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { FakeElement } = require("./pulls-test-dom.js");
+const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const plugin = path.join(repoRoot, "src/metabrowser/builtin_plugins/sqlite");
@@ -27,6 +28,9 @@ const { answers } = JSON.parse(
 );
 
 globalThis.document = { createElement: (tag) => new FakeElement(tag) };
+const sandbox = createSdkSandbox();
+sandbox.document = globalThis.document;
+const { createLoadingProgress } = sandbox.metabrowser;
 
 const formatInteger = (value) => value.toLocaleString("en-US");
 
@@ -59,9 +63,6 @@ function shown(container) {
         return `${label.textContent}: ${value.textContent}${marks.length ? `  {${marks.join(" ")}}` : ""}`;
       });
     }
-    if (element.classes.has("sqlite-info-loading")) {
-      out.loading = element.textContent;
-    }
   }
   return out;
 }
@@ -77,6 +78,7 @@ function page(answer) {
     asked,
     release: () => release(),
     sdk: {
+      createLoadingProgress,
       formatInteger,
       fetchPluginData(pluginName, route, params, options) {
         asked.push({ pluginName, route, params, signal: Boolean(options?.signal) });
@@ -108,14 +110,17 @@ async function main() {
     const host = page(answer);
     const container = new FakeElement("div");
     const view = mountInfo(container, { path: name }, host.sdk);
-    assert.equal(shown(container).loading, "Reading this database…");
+    const progress = container.firstChild.firstChild;
+    assert.equal(progress.getAttribute("role"), "status");
+    assert.ok(progress.getAttribute("aria-label"));
+    assert.equal(container.textContent, "", "the initial wait adds no visible copy");
     host.release();
     await view.ready;
     assert.deepEqual(host.asked, [
       { pluginName: "sqlite", route: "info", params: { path: name }, signal: true },
     ]);
     const drawn = shown(container);
-    assert.equal(drawn.loading, undefined, "the answer replaces the loading line");
+    assert.equal(container.contains(progress), false, "the answer replaces the placeholder");
     // What is drawn is the model, notice for notice and row for row.
     const model = infoModel(answer.body, { formatInteger });
     assert.equal(drawn.notices.length, model.notices.length);
@@ -155,11 +160,13 @@ async function main() {
   const late = page(Object.values(answers)[0]);
   const lateHost = new FakeElement("div");
   const lateView = mountInfo(lateHost, { path: "app.db" }, late.sdk);
+  const lateProgress = lateHost.firstChild.firstChild;
   lateView.dispose();
   late.release();
   await lateView.ready;
   const lateShown = shown(lateHost);
   assert.deepEqual(lateShown.sections, {}, "a disposed view draws nothing from its answer");
+  assert.equal(lateHost.contains(lateProgress), false, "disposal removes the placeholder");
   transcript["a view disposed before its answer"] = lateShown;
 
   process.stdout.write(`${JSON.stringify(transcript, null, 2)}\n`);

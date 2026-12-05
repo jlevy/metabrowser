@@ -403,6 +403,8 @@ async function run() {
     },
   };
   const mb = {
+    createLoadingProgress:
+      require("./sdk-ref-fixture.js").refHelpers(document).createLoadingProgress,
     titleNodes: (title) => [title],
     // The shell's actor identity, as its name alone.
     actorIdentity(name, { nameClass = "" } = {}) {

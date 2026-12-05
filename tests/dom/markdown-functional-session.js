@@ -2,7 +2,8 @@
 
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { createSdkSandbox, linkCardRegistration } = require("./sdk-sandbox.js");
+const { linkCardRegistration } = require("./sdk-sandbox.js");
+const { refHelpers } = require("./sdk-ref-fixture.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const markdownRoot = path.join(repoRoot, "src/metabrowser/builtin_plugins/markdown");
@@ -348,13 +349,15 @@ async function pdfEmbedSession(renderedMarkdown, wikiParser, printReady) {
   /** Mount the document, with the plugin's load answered by *load*. */
   async function mount(load) {
     const container = new FakeContainer([]);
+    const { createLoadingProgress, decorateExternalLink } = refHelpers(container.ownerDocument);
     const loads = [];
     const opened = [];
     const handle = renderedMarkdown.mountRenderedMarkdown(
       container,
       { path: "papers/notes.md", raw: { content: "notes", content_truncated: false } },
       {
-        decorateExternalLink: createSdkSandbox().metabrowser.decorateExternalLink,
+        createLoadingProgress,
+        decorateExternalLink,
         errors: { isAbortError: (error) => error?.name === "AbortError" },
         escapeHtml: String,
         fetchKpressRender: async () => ({ diagnostics: [], html }),
@@ -742,6 +745,7 @@ async function pdfEmbedSession(renderedMarkdown, wikiParser, printReady) {
   const nestedHtml =
     '<span data-mb-wiki-action="navigate" data-mb-wiki-target="Starved">Starved</span>';
   const rootContainer = new FakeContainer([]);
+  const { createLoadingProgress, decorateExternalLink } = refHelpers(rootContainer.ownerDocument);
   let fetchCount = 0;
   let tocDisposals = 0;
   globalThis.Element = FakeElement;
@@ -757,7 +761,8 @@ async function pdfEmbedSession(renderedMarkdown, wikiParser, printReady) {
     rootContainer,
     { path: "root.md", raw: { content: "![[Embedded]]", content_truncated: false } },
     {
-      decorateExternalLink: createSdkSandbox().metabrowser.decorateExternalLink,
+      createLoadingProgress,
+      decorateExternalLink,
       errors: { isAbortError: (error) => error?.name === "AbortError" },
       escapeHtml: String,
       fetchKpressRender: async (ctx) => ({

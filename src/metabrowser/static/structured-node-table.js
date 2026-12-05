@@ -249,6 +249,8 @@ export function mountNodeTable(host, readPage, options = {}) {
     const notice = doc.createElement("div");
     content.append(notice);
     const more = addPaging(content, () => void load(), options.context);
+    /** @type {HTMLElement | undefined} */
+    let progress;
 
     function render() {
       if (!options.visible() || next === null) {
@@ -267,22 +269,14 @@ export function mountNodeTable(host, readPage, options = {}) {
       more.setAttribute("aria-disabled", String(loading));
       cell.setAttribute("aria-busy", String(loading));
       if (failure) {
-        notice.removeAttribute("role");
         showFailure(notice, failure, address);
       } else if (loading) {
-        notice.setAttribute("role", "status");
-        const delayed = doc.createElement("div");
-        delayed.className = "mb-delayed-loading";
-        const spinner = doc.createElement("div");
-        spinner.className = "spinner spinner-sm";
-        spinner.setAttribute("aria-hidden", "true");
-        const label = doc.createElement("span");
-        label.className = "sr-only";
-        label.textContent = "Loading more rows…";
-        delayed.append(spinner);
-        notice.replaceChildren(delayed, label);
+        const sdk = doc.defaultView?.metabrowser ?? window.metabrowser;
+        progress ??= sdk.createLoadingProgress("updating", "Loading more rows", doc);
+        if (progress.parentNode !== notice) {
+          notice.replaceChildren(progress);
+        }
       } else {
-        notice.removeAttribute("role");
         notice.replaceChildren();
       }
     }

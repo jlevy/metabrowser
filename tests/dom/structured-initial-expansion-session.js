@@ -77,6 +77,7 @@ async function main() {
   let valuesHandle;
   let treePolicy;
   const mb = {
+    createLoadingProgress: require("./sdk-ref-fixture.js").refHelpers().createLoadingProgress,
     perf: { measure: (_name, action) => action() },
     icons: {},
     registerView: (_kind, id, view) => views.set(id, view),

@@ -1,3 +1,3 @@
-- Use shared breathing placeholders and quiet progress marks for stacks, pull requests,
-  revision lists, and embedded notes. Keep existing results and actionable notices
-  visible as updates arrive.
+- Use shared breathing placeholders and quiet progress marks across GitHub, file views,
+  collection scans, and diagnostics.
+  Keep existing results, scan counts, and actionable notices visible as updates arrive.

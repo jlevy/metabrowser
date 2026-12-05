@@ -61,6 +61,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "working_tree",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [],
@@ -87,6 +88,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "branch",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -116,6 +118,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "remote",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -158,6 +161,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "remote",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -198,6 +202,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "remote",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -241,6 +246,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "tag",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -280,6 +286,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "remote",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -324,6 +331,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "remote",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -361,6 +369,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "remote",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -399,6 +408,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "remote",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -441,6 +451,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "remote",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -484,6 +495,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "remote",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -540,6 +552,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "remote",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": true,
         "rows": [
@@ -575,6 +588,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "remote",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": true,
         "rows": [
@@ -617,6 +631,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "remote",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -656,6 +671,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "remote",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -697,6 +713,7 @@ $ node tests/dom/source-ref-selector-origin-session.js
         ],
         "kind": "remote",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [

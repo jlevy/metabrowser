@@ -401,7 +401,10 @@
         progress = "missing";
       } else if (
         origin?.operation?.state !== "working" &&
-        (state.loading || (state.query !== "" && listing?.pull_requests?.refreshing === true))
+        (state.loading ||
+          (state.query !== "" &&
+            state.listingConfirmed &&
+            listing?.pull_requests?.refreshing === true))
       ) {
         progress = "updating";
       }
@@ -803,6 +806,7 @@
       kind: openKind(options.shown ?? null, checkout),
       query: "",
       listing: null,
+      listingConfirmed: false,
       loading: false,
       switching: false,
       error: null,
@@ -943,8 +947,9 @@
     function watchPulls() {
       clearPullsTimer();
       const filling =
-        state.listing?.pull_requests?.refreshing === true ||
-        state.listing?.origin?.refreshing === true;
+        state.listingConfirmed &&
+        (state.listing?.pull_requests?.refreshing === true ||
+          state.listing?.origin?.refreshing === true);
       if (disposed || !state.open || !filling) {
         return;
       }
@@ -1041,6 +1046,11 @@
       if (quiet) {
         // A refusal leaves the rows.
         if (listing === null) {
+          const wasUpdating =
+            state.listingConfirmed &&
+            state.query !== "" &&
+            state.listing?.pull_requests?.refreshing === true;
+          state.listingConfirmed = false;
           if (
             error !== null &&
             (state.originRequesting || state.listing?.origin?.refreshing) &&
@@ -1051,6 +1061,8 @@
               text: "Origin refresh status is unavailable.",
             };
             render();
+          } else if (wasUpdating) {
+            render();
           }
           // A failed observation is terminal: keep cached rows and the shared Retry
           // action instead of polling an unconfirmed operation indefinitely.
@@ -1059,12 +1071,17 @@
         // Nothing moved, so nothing is drawn: the rows keep their focus, their tooltips,
         // and a press in progress (mb-tjbm review A2).
         const recovered = state.originError?.source === "status";
+        const resumed =
+          !state.listingConfirmed &&
+          state.query !== "" &&
+          listing.pull_requests?.refreshing === true;
+        state.listingConfirmed = true;
         if (recovered) {
           state.originError = null;
         }
         if (sameListing(state.listing, listing)) {
           takeHead(listing, filesCovered);
-          if (recovered) {
+          if (recovered || resumed) {
             render();
           }
           consumeOriginEntry();
@@ -1073,6 +1090,7 @@
         }
       }
       state.loading = false;
+      state.listingConfirmed = listing !== null;
       if (listing !== null && state.originError?.source === "status") {
         state.originError = null;
       }

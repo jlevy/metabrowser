@@ -29,7 +29,9 @@ arrives late, and a file the server refuses is said so in an alert.
 $ node tests/dom/event-log-view-session.js
 {
   "mounted, the answer not yet arrived": {
-    "body": "event-log-body preview-empty mb-delayed-loading",
+    "progress": "status",
+    "accessibleLabel": "Reading the event log",
+    "content": "",
     "filters": 0
   },
   "the timeline's first page": {
@@ -88,6 +90,10 @@ $ node tests/dom/event-log-view-session.js
     ],
     "rows shown": 20,
     "the last line": "[Show more (24 left)]"
+  },
+  "while Show more reads": {
+    "action": "Show more (24 left)",
+    "busy": "true"
   },
   "Show more reads the next page": {
     "requests": [
@@ -545,7 +551,7 @@ $ node tests/dom/event-log-view-session.js
       "kinds?outcome=failed&path=events-20261119T220000Z-p7007-000.jsonl",
       "slowest?outcome=failed&path=events-20261119T220000Z-p7007-000.jsonl"
     ],
-    "body": "event-log-body preview-empty mb-delayed-loading",
+    "keptPending": true,
     "rows": []
   },
   "a duration reads in the unit a person reads": {

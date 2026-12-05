@@ -62,6 +62,7 @@ $ node tests/dom/source-ref-selector-session.js
         "open": true,
         "kind": "branch",
         "query": "",
+        "progress": "missing",
         "loading": true,
         "switching": false,
         "rows": [],
@@ -81,6 +82,7 @@ $ node tests/dom/source-ref-selector-session.js
         "open": true,
         "kind": "branch",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -104,6 +106,7 @@ $ node tests/dom/source-ref-selector-session.js
         "open": true,
         "kind": "branch",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -129,6 +132,7 @@ $ node tests/dom/source-ref-selector-session.js
         "open": true,
         "kind": "branch",
         "query": "feat",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -155,6 +159,7 @@ $ node tests/dom/source-ref-selector-session.js
         "open": true,
         "kind": "branch",
         "query": "feat",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -179,6 +184,7 @@ $ node tests/dom/source-ref-selector-session.js
         "open": true,
         "kind": "branch",
         "query": "zzz",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [],
@@ -204,6 +210,7 @@ $ node tests/dom/source-ref-selector-session.js
         "open": true,
         "kind": "tag",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -228,6 +235,7 @@ $ node tests/dom/source-ref-selector-session.js
         "open": true,
         "kind": "tag",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [],
@@ -267,6 +275,7 @@ $ node tests/dom/source-ref-selector-session.js
         "open": true,
         "kind": "branch",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": true,
         "rows": [
@@ -290,6 +299,7 @@ $ node tests/dom/source-ref-selector-session.js
         "open": true,
         "kind": "branch",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": true,
         "rows": [
@@ -352,6 +362,7 @@ $ node tests/dom/source-ref-selector-session.js
         "open": true,
         "kind": "branch",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -528,6 +539,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "working_tree",
           "query": "",
+          "progress": null,
           "loading": true,
           "switching": false,
           "rows": [],
@@ -551,6 +563,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "working_tree",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [],
@@ -576,6 +589,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "branch",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [
@@ -605,6 +619,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "remote",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [
@@ -633,6 +648,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "tag",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [
@@ -661,6 +677,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "working_tree",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [],
@@ -686,6 +703,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "branch",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": true,
           "rows": [
@@ -713,6 +731,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "branch",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": true,
           "rows": [
@@ -754,6 +773,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "branch",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [
@@ -783,6 +803,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "working_tree",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [],
@@ -808,6 +829,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "branch",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": true,
           "rows": [
@@ -849,6 +871,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "branch",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [
@@ -878,6 +901,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "branch",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": true,
           "rows": [
@@ -905,6 +929,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "branch",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": true,
           "rows": [
@@ -970,6 +995,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "branch",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [
@@ -1043,6 +1069,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "working_tree",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [],
@@ -1070,6 +1097,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "working_tree",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [],
@@ -1097,6 +1125,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "working_tree",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [],
@@ -1124,6 +1153,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "branch",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [
@@ -1155,6 +1185,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "branch",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [
@@ -1186,6 +1217,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "tag",
           "query": "",
+          "progress": "missing",
           "loading": true,
           "switching": false,
           "rows": [],
@@ -1213,6 +1245,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "tag",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [
@@ -1267,6 +1300,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "working_tree",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [],
@@ -1323,6 +1357,7 @@ $ node tests/dom/source-ref-selector-checkout-session.js
           ],
           "kind": "branch",
           "query": "",
+          "progress": null,
           "loading": false,
           "switching": false,
           "rows": [],

@@ -8800,9 +8800,7 @@ export function mountPullPage(container, ctx, mb) {
     const reading = new AbortController();
     detailsOpen = { button, reading };
     button.setAttribute("aria-expanded", "true");
-    detailsPanel.replaceChildren(
-      h("p", { class: "event-log-details-note" }, ["Reading the event log…"]),
-    );
+    detailsPanel.replaceChildren(mb.createLoadingProgress("missing", "Reading the event log"));
     header.append(detailsPanel);
     loadEventReports()
       .then(() => {

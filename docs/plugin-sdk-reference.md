@@ -739,8 +739,14 @@ Nothing checks the list for another plugin yet.
 
 Useful helpers include:
 
-- `renderIndexProgress(element, message)` for an index status element.
-  It shares the Files scan’s spinner and type and preserves them as the message changes.
+- `createLoadingProgress("missing" | "updating", label, document?)` creates a delayed
+  breathing placeholder or Files-scan mark with an accessible name.
+  Keep the returned node in the same slot throughout the operation and remove or hide it
+  when work ends. See
+  [Loading States Are Shapes, Not Sentences](design-system.md#loading-states-are-shapes-not-sentences).
+- `renderIndexProgress(element, message)` paints a measured index count in the Files
+  status style. It shares the Files scan’s spinner and type and preserves them as the
+  message changes.
 - `mountStructuredNodeTable(element, readPage, options)` for the core structured-data
   table. Provide a reader that accepts a document index, typed path, page offset,
   requested depth and abort signal.

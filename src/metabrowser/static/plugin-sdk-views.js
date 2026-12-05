@@ -3675,8 +3675,7 @@
   }
 
   /** @type {MetabrowserPublicSdk["createLoadingProgress"]} */
-  function createLoadingProgress(kind, label) {
-    const document = global.document;
+  function createLoadingProgress(kind, label, document = global.document) {
     const element = document.createElement("span");
     element.classList.add(
       "mb-delayed-loading",

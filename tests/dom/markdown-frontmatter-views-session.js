@@ -512,6 +512,7 @@ async function main() {
         },
       },
       metabrowser: {
+        createLoadingProgress: require("./sdk-ref-fixture.js").refHelpers().createLoadingProgress,
         icons: {},
         ownDelegate() {},
         showCopyResult(_button, writing) {

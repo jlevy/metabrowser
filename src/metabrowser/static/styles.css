@@ -7501,6 +7501,10 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .mb-loading-block > .recent-loading {
   display: block;
 }
+.mb-loading-block {
+  inline-size: var(--loading-block-inline-size, 100%);
+  min-inline-size: 0;
+}
 .mb-loading-mark {
   display: inline-flex;
   align-items: center;

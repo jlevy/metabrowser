@@ -1691,10 +1691,12 @@
   color: var(--muted);
   line-height: 1.2;
 }
+.github-pull-author-pending {
+  --loading-block-inline-size: 12ch;
+}
 .github-pull-author-pending > .recent-loading {
   height: var(--ui-row-height);
   margin: 0;
-  width: 12ch;
 }
 .github-pulls-foot a {
   color: var(--link);

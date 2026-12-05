@@ -11,6 +11,7 @@ import { infoModel } from "./info-model.js";
  * @typedef {object} InfoSdk
  * @property {(plugin: string, route: string, params: Record<string, unknown>, options?: {signal?: AbortSignal}) => Promise<unknown>} fetchPluginData
  * @property {(value: number) => string} formatInteger
+ * @property {MetabrowserPublicSdk["createLoadingProgress"]} createLoadingProgress
  */
 
 /**
@@ -83,7 +84,8 @@ export function drawInfo(root, model) {
  */
 export function mountInfo(container, ctx, sdk) {
   const root = element("div", "sqlite-info");
-  root.append(element("p", "sqlite-info-loading", "Reading this database…"));
+  const progress = sdk.createLoadingProgress("missing", "Loading database info");
+  root.append(progress);
   container.replaceChildren(root);
   const controller = new AbortController();
   let disposed = false;
@@ -114,6 +116,7 @@ export function mountInfo(container, ctx, sdk) {
     dispose() {
       disposed = true;
       controller.abort();
+      progress.remove();
     },
   };
 }
