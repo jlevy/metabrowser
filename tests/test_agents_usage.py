@@ -53,6 +53,23 @@ def test_revisions_keep_first_completion_and_home_identity() -> None:
     ] == [("different", 50), ("observed", 60)]
 
 
+def test_recent_metered_requests_outlive_chart_bins_and_include_capped_segments() -> None:
+    now = 1000.0
+    response = usage.Response(now - 1, "codex", "meter", 0, 5, None, None, None)
+    total = usage.LIVE_SEGMENTS_PER_BUCKET + 6
+    observations = [
+        ("home", usage.Observation(f"{index:04}", replace(response, input=index)))
+        for index in range(total)
+    ]
+    live = usage.reduce_usage(observations, "live", now)
+    recent = [row for item in as_list(live["recent"]) if (row := as_dict(item)) is not None]
+    assert [row["input"] for row in recent] == list(range(total - usage.RECENT_REQUESTS, total))
+    assert len({row["id"] for row in recent}) == usage.RECENT_REQUESTS
+    after = usage.reduce_usage(reversed(observations), "live", now + 60)
+    assert after["buckets"] == []
+    assert after["recent"] == recent
+
+
 @pytest.mark.parametrize("choice", usage.LIVE_BUCKETS)
 def test_live_bucket_ignores_its_left_boundary_and_conserves_totals(choice: str) -> None:
     width = usage.LIVE_BUCKETS[choice]

@@ -49,7 +49,7 @@ async function capture(name) {
 
 const overviewBoxes = `(() => {
   const home = document.querySelector("${committedPane} .agents-home");
-  const elements = home?.querySelectorAll(".agents-section:not(.agents-recent,.agents-live), .agents-meter-lanes, .agents-meter-latest, .agents-meter-history-head, .agents-history-note, .agents-history-legend, .agents-history-canvas, .agents-bars, .agents-histogram") || [];
+  const elements = home?.querySelectorAll(".agents-section:not(.agents-recent,.agents-live), .agents-meter-lanes, .agents-meter-feed, .agents-meter-history-head, .agents-history-note, .agents-history-legend, .agents-history-canvas, .agents-bars, .agents-histogram") || [];
   return [...elements].map(el => {
     const r = el.getBoundingClientRect();
     // Session lists grow independently below these landmarks.
@@ -239,6 +239,8 @@ async function inspectWidths() {
           return [bin.dataset.start, left, right];
         });
         return {layout: edges(layout), requests: edges(requests), tokens: edges(tokens), readings, rulers,
+          flow: edges(layout.querySelector(".agents-meter-flow")),
+          feed: edges(layout.querySelector(".agents-meter-feed")),
           requestSlots: slots(requests), tokenSlots: slots(tokens),
           surrounding: [layout, requests, tokens].map(element => getComputedStyle(element).backgroundColor)};
       })()`);
@@ -258,6 +260,9 @@ async function inspectWidths() {
         ),
       );
       const [requests, input, output] = grid.readings;
+      assert.ok(grid.flow.bottom <= requests.top, "the flow is above the per-minute readings");
+      assert.ok(grid.flow.left >= requests.left && grid.flow.right <= requests.right);
+      assert.ok(grid.feed.right <= grid.flow.left, "requests scroll to the left of the diagram");
       const near = (a, b) => Math.abs(a - b) < 1;
       assert.ok(
         near(requests.top, grid.requests.top) && near(requests.bottom, grid.requests.bottom),
@@ -427,9 +432,9 @@ async function inspectLiveIntervals() {
           `the chooser selected ${choice}`,
         );
         if (release) {
-          const scope = `${meter}.querySelector(".agents-meter-scope")`;
-          await chrome.waitFor(`${scope}.querySelector(".index-progress-spinner")`);
-          assert.match(await chrome.evaluate(`${scope}.textContent`), /Loading 10s bars/);
+          const scale = `${meter}.querySelector(".agents-meter-scale")`;
+          await chrome.waitFor(`${scale}.querySelector(".index-progress-spinner")`);
+          assert.match(await chrome.evaluate(`${scale}.textContent`), /Loading 10s bars/);
           assert.match(
             await chrome.evaluate(`${plot}.getAttribute("aria-label")`),
             /per 5 seconds/,
@@ -446,8 +451,10 @@ async function inspectLiveIntervals() {
         60000,
       );
       assert.match(
-        await chrome.evaluate(`${meter}.querySelector(".agents-meter-scope").textContent`),
-        new RegExp(`^Last ${windowMinutes} min`),
+        await chrome.evaluate(
+          `${meter}.querySelector(".agents-meter-reading strong").dataset.tipText`,
+        ),
+        new RegExp(`in the last ${windowMinutes} min`),
       );
       const after = await chrome.evaluate(measure);
       assert.deepEqual(after.frame, before.frame, `choosing ${choice} resized the chart`);
@@ -592,6 +599,10 @@ async function inspectModelStack() {
     const segments = [...${meter}.querySelectorAll(".agents-meter-token-plot .agents-meter-segment")];
     return ${JSON.stringify(models)}.every(model => segments.some(mark => mark.dataset.model === model));
   })()`);
+  assert.equal(
+    await chrome.evaluate(`${meter}.querySelectorAll(".agents-meter-feed li").length`),
+    5,
+  );
   const modelAxes = await chrome.evaluate(`(() => {
     return [...${meter}.querySelectorAll(".agents-history-model-bars canvas")].map(canvas => {
       const chart = Chart.getChart(canvas);
@@ -660,16 +671,13 @@ async function inspectModelStack() {
     const transfer =
       await chrome.evaluate(`[...${meter}.querySelectorAll(".agents-flow-arrows > span")]
       .map(mark => {
-        const circle = getComputedStyle(mark, "::before");
-        return {model:mark.dataset.model, color:circle.backgroundColor, opacity:Number(circle.opacity)};
+        const dot = getComputedStyle(mark.querySelector("i"));
+        return {model:mark.dataset.model, color:dot.backgroundColor};
       })`);
     const current = stacked.find((mark) => mark.model === transfer[0].model);
     assert.ok(current, "the transfer markers identify the model from the latest completion");
     assert.ok(
-      transfer.every(
-        ({ model, color, opacity }) =>
-          model === current.model && color === current.legend && opacity === 1,
-      ),
+      transfer.every(({ model, color }) => model === current.model && color === current.legend),
     );
     const requestPaint = await chrome.evaluate(`[...${meter}.querySelectorAll(
       '.agents-meter-lane[data-metric="responses"] .agents-meter-segment'
@@ -804,15 +812,10 @@ try {
       },
     },
   ]);
-  await chrome.waitFor(
-    `${meter}?.querySelector(".agents-meter-latest")?.textContent.includes("codex-meter")`,
-    60000,
-  );
+  const newestRequest = `${meter}?.querySelector(".agents-meter-feed li:last-child")`;
+  await chrome.waitFor(`${newestRequest}?.textContent.includes("codex-meter")`, 60000);
   assert.equal(await chrome.evaluate(`${radio("15m")}.getAttribute("aria-checked")`), "true");
-  assert.match(
-    await chrome.evaluate(`${meter}.querySelector(".agents-meter-scope").textContent`),
-    /^Last 2 min/,
-  );
+  assert.doesNotMatch(await chrome.evaluate(`${meter}.innerText`), /Latest response|Last 2 min/);
   const packetLayout = `(() => {
     const root = ${meter};
     const box = (el) => {
@@ -820,36 +823,42 @@ try {
       return [x,y,width,height].map(Math.round);
     };
     return {
-      beforePlots: root.querySelector('.agents-meter-latest').nextElementSibling.matches('.agents-meter-lanes'),
-      boxes: [...root.querySelectorAll('.agents-meter-packet-values > div, .agents-meter-flow, .agents-meter-lanes')].map(box),
-      labels: [...root.querySelectorAll('.agents-meter-packet-values dt')].map(el => el.textContent),
+      boxes: [...root.querySelectorAll('.agents-meter-feed, .agents-meter-flow, .agents-meter-lanes')].map(box),
+      fade: getComputedStyle(root.querySelector('.agents-meter-feed ol')).maskImage,
       scaleFont: getComputedStyle(root.querySelector('.agents-meter-scale')).fontSize,
       smallFont: getComputedStyle(root).getPropertyValue('--ui-small-font-size').trim(),
     };
   })()`;
   const beforePacket = await chrome.evaluate(packetLayout);
-  assert.ok(beforePacket.beforePlots);
   assert.equal(beforePacket.scaleFont, beforePacket.smallFont);
-  assert.deepEqual(beforePacket.labels, [
-    "Input",
-    "Output",
-    "Reused input",
-    "Stored input",
-    "Reasoning",
-  ]);
-  assert.equal(
-    await chrome.evaluate(
-      `${meter}.querySelectorAll(".agents-meter-packet-values dd")[3].dataset.tipText`,
-    ),
-    "Unreported",
+  assert.match(beforePacket.fade, /linear-gradient/);
+  assert.match(
+    await chrome.evaluate(`${newestRequest}.getAttribute("aria-label")`),
+    /codex-meter, 1,100,050 input tokens, 7,009 output tokens/,
   );
+  const requestCenter = await chrome.evaluate(`(async () => {
+    const row = ${newestRequest};
+    await Promise.all(row.getAnimations().map(animation => animation.finished));
+    const {x, y, width, height} = row.getBoundingClientRect();
+    return [x + width / 2, y + height / 2];
+  })()`);
+  await hover(...requestCenter);
+  await chrome.waitFor(`${tip}?.textContent.includes("1,100,050 input tokens")`);
+  assert.deepEqual(await chrome.evaluate(`${tip}.innerText.split("\\n")`), [
+    "codex-meter",
+    "1,100,050 input tokens",
+    "7,009 output tokens",
+    "10 reused input tokens",
+    "4 reasoning output tokens",
+  ]);
+  await hover(1, 1);
   const direction = `(() => {
     const flow = ${meter}.querySelector(".agents-meter-flow");
     return {
       label: flow.getAttribute("aria-label"),
       tooltip: flow.dataset.tipText,
-      diameters: [...flow.querySelectorAll(".agents-flow-arrows > span")].map(mark =>
-        parseFloat(getComputedStyle(mark, "::before").width)),
+      diameters: [...flow.querySelectorAll(".agents-flow-arrows i")].map(dot =>
+        parseFloat(getComputedStyle(dot).width)),
       device: flow.querySelector("svg").getBoundingClientRect().width,
       glyph: parseFloat(getComputedStyle(flow).getPropertyValue("--icon-glyph")),
     };
@@ -861,23 +870,43 @@ try {
     /1,100,050 input tokens to the server.*7,009 output tokens to the laptop/,
   );
   assert.ok(firstFlow.device > firstFlow.glyph);
-  assert.ok(firstFlow.diameters[0] > firstFlow.diameters[1] && firstFlow.diameters[1] > 0);
+  assert.equal(firstFlow.diameters[0], firstFlow.diameters[1]);
+  assert.ok(firstFlow.diameters[0] > 0 && firstFlow.diameters[0] < firstFlow.glyph);
   await capture("live");
-  await append(claude, [assistant("second", "claude-meter", 0, 23, 6)]);
-  await chrome.waitFor(
-    `${meter}?.querySelector(".agents-meter-latest")?.textContent.includes("claude-meter")`,
-    60000,
-  );
+  await chrome.evaluate(`(() => {
+    const animate = Element.prototype.animate;
+    window.requestArrivals = [];
+    Element.prototype.animate = function(frames, options) {
+      if (this.matches(".agents-meter-feed li, .agents-flow-arrows i")) {
+        window.requestArrivals.push(frames[0].transform);
+      }
+      return animate.call(this, frames, options);
+    };
+    window.restoreRequestAnimation = () => { Element.prototype.animate = animate; };
+  })()`);
+  try {
+    await append(claude, [assistant("second", "claude-meter", 0, 23, 6)]);
+    await chrome.waitFor(
+      `${newestRequest}?.getAttribute("aria-label").includes("claude-meter, 30 input tokens")`,
+      60000,
+    );
+    const arrivals = await chrome.evaluate("window.requestArrivals");
+    assert.ok(arrivals.includes("translateY(100%)"), "new rows come in from below");
+    assert.ok(arrivals.includes("translateY(6px)") && arrivals.includes("translateY(-6px)"));
+  } finally {
+    await chrome.evaluate("window.restoreRequestAnimation()");
+  }
   assert.deepEqual(
     await chrome.evaluate(packetLayout),
     beforePacket,
-    "new readings preserve the header grid",
+    "new readings preserve the feed window and chart positions",
   );
   const nextFlow = await chrome.evaluate(direction);
   assert.match(nextFlow.label, /30 input tokens to the server.*6 output tokens to the laptop/);
-  assert.ok(
-    Math.abs((nextFlow.diameters[0] / nextFlow.diameters[1]) ** 2 - 30 / 6) < 0.1,
-    "marker areas encode relative input and output token amounts",
+  assert.deepEqual(
+    nextFlow.diameters,
+    firstFlow.diameters,
+    "dot size does not encode token volume",
   );
   // Two input streams: 1,100,050 (including 10 cached) from Codex, then 20 and 30
   // (including cache reads/writes) from Claude. All three observations are recent.

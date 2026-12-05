@@ -9,9 +9,10 @@
 /** @typedef {"cached_input" | "cache_write_input" | "reasoning_output"} Subclass */
 /** @typedef {Counts & {agent:string, model:string|null,details:Record<Subclass,{tokens:number,reported:number}>}} Group */
 /** @typedef {{at:number, agent:string, model:string|null, input:number, output:number, cached_input:number|null, cache_write_input:number|null, reasoning_output:number|null}} Packet */
+/** @typedef {Packet & {id:string}} RecentPacket */
 /** @typedef {Counts & {start:number, groups:Group[], segments:Packet[], segments_omitted:number}} Bucket */
 /** @typedef {{partial:boolean,notes:string[],sampled_files:number,pending_homes:number,sources:string[],history_state?:"indexing"|"ready"|"error",history_files_done?:number,history_files_total?:number,oldest_response_at?:number|null}} Coverage */
-/** @typedef {{range:string, start:number, now:number, bucket_seconds:number, totals:Counts, groups:Group[], buckets:Bucket[], latest:Packet|null, coverage:Coverage}} Usage */
+/** @typedef {{range:string, start:number, now:number, bucket_seconds:number, totals:Counts, groups:Group[], buckets:Bucket[], latest:Packet|null, recent?:RecentPacket[], coverage:Coverage}} Usage */
 
 /** @param {Usage} usage */
 export function discovering(usage) {
@@ -158,20 +159,6 @@ export function packetParts(bin, key) {
     const b = groupKey(right.group);
     return a < b ? -1 : a > b ? 1 : 0;
   });
-}
-
-// Diameter scales preserve the input/output area ratio within one response.
-// Small positive counts retain a visible quarter-diameter marker; zero has no marker.
-const MIN_FLOW_MARKER_SCALE = 0.25;
-
-/** @param {Pick<Packet, "input" | "output"> | null} packet */
-export function packetFlowScales(packet) {
-  const input = packet?.input ?? 0;
-  const output = packet?.output ?? 0;
-  const maximum = Math.max(input, output);
-  const scale = (/** @type {number} */ amount) =>
-    amount > 0 ? Math.max(MIN_FLOW_MARKER_SCALE, Math.sqrt(amount / maximum)) : 0;
-  return { input: scale(input), output: scale(output) };
 }
 
 /** @param {ModelIdentity} group */

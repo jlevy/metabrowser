@@ -33,7 +33,7 @@ A mixed page keeps its start edge as the reader moves between prose and data tab
 
 | Page or tab | What the reader will see | Phase |
 | --- | --- | --- |
-| Codex and Claude folders → Agents | Usage lines up with the folder header. The flow and latest response grid sit beside the live window label above the charts. Related models use shades of the Files Overview palette. Charts hold their frames during refresh, and the active and recent lists grow directly below them. | 1 |
+| Codex and Claude folders → Agents | Usage lines up with the folder header. Above the charts, the recent-request feed sits beside the flow diagram in the rate column. Related models use shades of the Files Overview palette. Charts hold their frames during refresh, and the active and recent lists grow directly below them. | 1 |
 | Codex and Claude folders → Sessions | The table and filters start at the same edge as Agents. The title comes first, followed by the provider in muted ink. Clicking a row opens its session when it has a destination. Wide tables scroll inside their own viewport. | 1 |
 | Individual agent Session → Conversation and event/log presentations | The conversation moves from its independent centered column to the Session’s start edge. Message text uses the shared character target for its sans face. Right-aligned prompts stay within the transcript. Facts, relatives, and event or log rows use the work area. | 1 |
 | Markdown → Document and folder → Overview | These are the reference reading views. The same README has the same prose measure in either place. In a wide pane, hiding navigation centers the reading group with its rail where applicable. A standalone wide table can use the documented wider space and scroll within its wrapper. | 1 |
@@ -459,12 +459,13 @@ History shows which models contributed.
 For a positive token count whose height is less than one CSS pixel, an offset hairline
 marks its presence and the tooltip reports the exact count.
 
-The larger laptop and server diagram shows the observed input and output tokens in the
-latest completed response.
-The response sets the scale for the circle areas in both directions.
-Exact values are in the diagram tooltip.
-These are metered tokens from the session records.
-The diagram has no network byte or individual request timing source.
+The laptop and server diagram sits above the per-minute tallies.
+Small dots move in the direction of recorded input and output, colored by model.
+The recent-request feed scrolls beside it and fades at its top edge.
+It shows each model and its input and output tokens.
+The live hook supplies `RECENT_REQUESTS` from the bounded session sample independently
+of the chart interval.
+The feed and diagram tooltips give exact token counts from the session records.
 
 Agents loading progress uses the shell’s neutral loading spinner beside any progress bar
 for work still underway.
