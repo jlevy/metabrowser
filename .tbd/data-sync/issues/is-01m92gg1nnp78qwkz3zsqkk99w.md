@@ -5,7 +5,7 @@ title: Explain the final CLI cold first-row hard-budget miss
 kind: bug
 status: in_progress
 priority: 1
-version: 29
+version: 30
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47485900963/artifacts/15920730858
@@ -63,7 +63,7 @@ parent_id: is-01m92d6aqrfjc6gqzqc9kqq0vb
 hold: null
 hold_until: null
 created_at: 2026-12-05T07:08:03.627Z
-updated_at: 2026-12-05T20:29:59.004Z
+updated_at: 2026-12-05T20:33:41.169Z
 started_at: 2026-12-05T07:08:04.651Z
 ---
 Study 47485900963 supports practical equivalence on the prespecified first-byte and interaction endpoints but retains one exact candidate first-row miss (598 ms versus 350 ms). Preserve all 448 scheduled slots and the hard gate. Follow authenticated browser and server timing to distinguish the admitted pre-request and resource delivery delays from application work before proposing any corrective candidate and prospective validation.
@@ -103,3 +103,5 @@ Eight admitted stock profiles recorded first row at 148–244 ms on two Linux ho
 Local Chrome wiring pilot only. Verified document/frame/default world, exact pre-document injection and four production asset digests in both roles. One retained ready event, connected 4-files Overview and app locale call per role. Both refused final qualification: nine pre-controller navigation.current exceptions each and the non-Git fixture could not exercise the required ignored-count site. Next bounded fixes are readiness-safe observation and a committed tiny Git fixture with a positive ignored count. No timings compared. All children stopped. Nine-member local evidence manifest SHA-256 fb9e352fa38ab52762f08f1dd686f91c7856f8534556e4d278795d1fce86db3c.
 
 Corrected V3 passed one real local Chrome arrival per role and Astra independently replayed all 15 manifest members, four regressions, and the receipt. Both cases reached the positive ignored-count site with input 1, one retained ready, a connected 1-file Overview, and zero runtime exceptions. Exact executable asset provenance and cleanup passed. Manifest 62671d978f661a004e7717597472f3d6f0d016078e55dfbd6dd995ee2f48108a. Local wiring only. Hosted stock driver integration and independent observer-cost controls are next; no change to the original hard miss or release hold.
+
+Hosted stock wiring is staged as a separate exact-driver overlay (manifest 8d9eeca4ef1ad735582af8989705d41edf189c689fb483ea90caa306b5ba1697). Eight dry-run cases retain genuine stock write ownership and refuse wrong loader/context, missing commit, and early export. Independent review started. Before a hosted admission, freeze a fresh roster using authenticated V3 installed wheels and verify real Chrome retains body/runtime evidence through the stock endpoint. No launch or timing.
