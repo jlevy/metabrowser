@@ -5,7 +5,7 @@ title: Attribute the final CLI first-byte and interaction sampling hold
 kind: bug
 status: in_progress
 priority: 1
-version: 18
+version: 20
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47417570076/artifacts/15886431807
@@ -46,6 +46,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47455875992
     at: 2026-12-05T00:39:26.326Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47455875992/artifacts/15903934401
+    at: 2026-12-05T00:49:28.225Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -53,7 +56,7 @@ parent_id: is-01m8ywz3kvj56k7ksdgak8jvnn
 hold: null
 hold_until: null
 created_at: 2026-12-04T20:44:13.326Z
-updated_at: 2026-12-05T00:39:26.327Z
+updated_at: 2026-12-05T00:49:28.226Z
 started_at: 2026-12-04T20:44:14.151Z
 ---
 Exp-152 has a registered release hold on TTFB pairs 2/3/6 and interaction p95 pairs 4/5. Hard gates and exact documented backend equivalence pass. Navigation timing places most first-byte increase inside server wall time while the rendering stack changed no server path. Prepare preregistered focused diagnosis to split shell metadata executor wait, inventory, assembly and interaction processing/frame timing without modifying release product or admission thresholds.
@@ -69,3 +72,5 @@ Native browser capability verified in run 47443168435, artifact 15897159414, ZIP
 Completed headed-browser campaign 47443952084, artifact 15898539041, ZIP SHA-256 667f87b999cd9e9d851eaf9a192e00b58e5b48b1ca28ba3a785a48f8426ce76b. All 501 listed hashes, 8 server arms, 16 captures and 16 fixed native populations verified. Startup A/B first bytes reversed direction (19.5→9.8 and 13.0→20.2 ms); identical candidate runs ranged 7.7–29.9 ms. Startup observer p95 reproduced the candidate increase in both orders (16→24 and 16→32 ms); full native p95 17.206→25.021 and 16.909→31.224 ms. First-24 native p95 nearly tied (15.844→16.181, 15.398→15.790). The candidate's selected p95 clicks occur near the end (66/69 and 75/75), with 24.815/31.130 ms after handling, 0.031/0.017 ms handling. Late 266.7 ms nominal spacing appears in both wheels, as do multiframe clusters. Phase sweep under preparation as a separate diagnostic. Exp-152 remains held.
 
 The reviewed cadence driver, run 47454775653 at 33a3fc2bc9256ffb4dfe8db5715ae2a28cf285ea, stopped at corpus identity preflight before capability or any server arm. Authenticated artifact 15903223427, ZIP SHA-256 b76dbbe2d908c268012a06f84e4e233343211d3d33b4e05c5b2dd1173d770c7e, verifies 67 members and zero observations. The full fingerprint includes fresh entry mtimes and the launch marker includes device/inodes. These are useful within one corpus lifetime but cannot equal historical filesystem IDs on a new runner. Preserve the failed archive and correct only corpus admission, with verified historical generator and locks and current-run mutation detection. Schedule, wheels, Chrome revision, interpretation and release hold remain fixed.
+
+Browser attribution evidence PR 1098 merged at 14a5a9372f5a9bd107e2cb2f7b400827e749cdd1 after exact-head CI 47454484873 and two finding-free Astra reviews. Main 47455340532 passed. Corrected cadence run 47455875992 at 28f355ae3fde4d6477132f5de9dab7ef0c945011 retained four arms, and stopped when Chrome temporary profile cleanup reported ENOTEMPTY after raw evidence was written for arm 5. Artifact 15903934401, ZIP SHA-256 a02b01c317786dea2cefafeb6f06c890a94e7aea5c5e550735eb6f404dd8e05e, all 294 listed member hashes verified. Arm 5 replay is descriptive, arms 6–8 have no data. Independent replay confirmed all five analyses and no reproduction of a phase-spread intervention. Candidate stock R .931 and swept R .965 (16/17 in one quartile), with phase-fit refusal on both swept control traces. No replacement captures and existing release hold remains.
