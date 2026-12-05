@@ -3696,11 +3696,16 @@
   /**
    * Paint an inline index status with the same spinner and typography as the Files scan.
    * Repeated calls keep the nodes and change the live text only when needed.
+   * A dedicated count slot can opt into the quiet period when it first mounts.
    * @param {HTMLElement} container
    * @param {string} message
+   * @param {{ delayed?: boolean }} [options]
    */
-  function renderIndexProgress(container, message) {
+  function renderIndexProgress(container, message, options) {
     container.classList.add("index-progress");
+    if (options?.delayed) {
+      container.classList.add("mb-delayed-loading");
+    }
     const previous = container.querySelector(".index-progress-text");
     if (previous) {
       if (previous.textContent !== message) {

@@ -744,9 +744,10 @@ Useful helpers include:
   Keep the returned node in the same slot throughout the operation and remove or hide it
   when work ends. See
   [Loading States Are Shapes, Not Sentences](design-system.md#loading-states-are-shapes-not-sentences).
-- `renderIndexProgress(element, message)` paints a measured index count in the Files
-  status style. It shares the Files scan’s spinner and type and preserves them as the
-  message changes.
+- `renderIndexProgress(element, message, options?)` paints a measured index count in the
+  Files status style. Use `{ delayed: true }` on a dedicated status slot to give a newly
+  started count the same quiet period.
+  Keep the slot mounted as the count changes and hide it when the operation settles.
 - `mountStructuredNodeTable(element, readPage, options)` for the core structured-data
   table. Provide a reader that accepts a document index, typed path, page offset,
   requested depth and abort signal.

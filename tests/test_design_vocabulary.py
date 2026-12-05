@@ -32,6 +32,21 @@ def _rule(css: str, selector: str) -> str:
     return match.group(1)
 
 
+def test_only_the_sdk_constructs_browser_progress_markup() -> None:
+    """A new view takes the component's delay, shape, and accessible label together."""
+    private_classes = re.compile(r"\b(?:mb-loading-(?:block|mark)|index-progress-spinner)\b")
+    constructor = STATIC / "plugin-sdk-views.js"
+    browser_sources = [*STATIC.rglob("*.js"), *(REPO_ROOT / BUILTIN_PLUGINS).rglob("*.js")]
+    bypasses = [
+        str(path.relative_to(REPO_ROOT))
+        for path in browser_sources
+        if path != constructor and private_classes.search(path.read_text(encoding="utf-8"))
+    ]
+    assert not bypasses, "Use createLoadingProgress or renderIndexProgress in " + ", ".join(
+        sorted(bypasses)
+    )
+
+
 def test_disclosure_chevron_is_one_glyph_everywhere() -> None:
     icons = (STATIC / "icons.js").read_text(encoding="utf-8")
     styles = (STATIC / "styles.css").read_text(encoding="utf-8")

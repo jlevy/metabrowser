@@ -2221,7 +2221,11 @@ type MetabrowserSdk = {
     document?: Document,
   ): HTMLElement;
   /** Paint the shared Files-scan progress row. The caller controls visibility and live status. */
-  renderIndexProgress(container: HTMLElement, message: string): void;
+  renderIndexProgress(
+    container: HTMLElement,
+    message: string,
+    options?: { delayed?: boolean },
+  ): void;
   renderTextLoadMoreFooter(data: Record<string, unknown>): string;
   loadStructuredTree(): Promise<StructuredPreviewGlobal & StructuredTreeGlobal>;
   mountStructuredNodeTable(

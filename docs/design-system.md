@@ -5516,14 +5516,14 @@ Motion belongs on the single incoming preview, not on each row crossed while scr
 
 ### Loading States Are Shapes, Not Sentences
 
-1. **Quiet update.** Keep the current view steady for quick work and background
+1. **Case 1, quiet update.** Keep the current view steady for quick work and background
    freshness checks that the reader is not waiting on.
    Work that finishes within `--loading-state-delay` shows no loading chrome.
-2. **Missing content.** Reserve the page, section, row, or tally’s space and use
+2. **Case 2, missing content.** Reserve the page, section, row, or tally’s space and use
    breathing placeholders while its content arrives.
    Use a broad placeholder when only the region’s shape is known.
    Reuse the neutral pulse of the navigation tally.
-3. **Visible content receiving updates.** Keep usable results in place.
+3. **Case 3, visible content receiving updates.** Keep usable results in place.
    Use one small, delayed Files-scan spinner in the surface’s status area or in the
    initiating control while data fills in.
    A crawl with a measured count can show that count in its status row.
@@ -5536,6 +5536,12 @@ breathing rows and `updating` uses the Files-scan glyph.
 The caller supplies an accessible name, and the component keeps it out of visible copy.
 Keep the same node mounted while an operation reports more than one answer so it keeps
 its delay. A quick or passive update needs no visual node.
+
+Shell and plugin scripts use the shared helpers to build the loading chrome.
+Views own the status slot and the amount of space it reserves.
+`test_only_the_sdk_constructs_browser_progress_markup` in
+`tests/test_design_vocabulary.py` keeps the shared component’s internal classes out of
+view scripts.
 
 `mountOperationalStatus` uses the same mark for a working model in its scoped host.
 Paused and failed operations still show their state and remedy immediately.
