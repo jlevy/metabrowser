@@ -3,9 +3,9 @@ type: is
 id: is-01m93qcgyvk07rnxbfhgmjeq6p
 title: Diagnose cold Agents usage fixture timeout in hosted Chrome
 kind: bug
-status: closed
+status: in_progress
 priority: 2
-version: 7
+version: 9
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: other
@@ -27,10 +27,10 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-05T18:27:42.682Z
-updated_at: 2026-12-05T19:00:56.889Z
+updated_at: 2026-12-05T19:03:35.227Z
 started_at: 2026-12-05T18:28:11.797Z
-closed_at: 2026-12-05T19:00:56.888Z
-close_reason: The layout layer now checks catalog and fixture readiness before navigation. The focused local Chrome run and exact hosted CI on fbcfba777 both passed.
+closed_at: null
+close_reason: null
 resolution: null
 duplicate_of: null
 ---
