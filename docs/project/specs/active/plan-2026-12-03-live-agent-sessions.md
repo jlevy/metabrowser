@@ -4,7 +4,11 @@
 
 **Author:** Codex, for owner review
 
-**Status:** Draft
+**Status:** Native implementation in review on
+[stack #1064](https://github.com/jlevy/metabrowser/pull/1091). The integrated draft has
+single-file Tail, the Agents meter and historical charts, and paged Conversation.
+Folder-wide following, provider qualification, and complete historical analysis remain
+open.
 
 ## Overview
 
@@ -110,7 +114,12 @@ Keep both in traces and test recovery independently.
 
 ### Existing Surfaces and Migration
 
-The first integration registers new view IDs and links them from existing views.
+The implementation in review keeps the overview and its meter in `agents`, the sortable
+catalog in Sessions, and Conversation in Session.
+The standalone `log-tail` plugin contributes Tail to eligible files.
+The proposed separate Usage registration, cross-view links, and `live-agents` package
+boundary listed below remain design work.
+Preserve the existing entry points as those capabilities are added.
 Keep file navigation, bookmarked view IDs and CLI query semantics through the
 transition. Change built-in consumers together when removing internal code.
 Introduce a compatibility wrapper only when a released external consumer requires one.
@@ -450,49 +459,88 @@ diagnostics and test evidence.
 
 ## Implementation Plan
 
+### Delivery and Beads
+
+The November Operations plan records the baseline that has merged.
+The December stack adds the following capabilities in review.
+Its integrated build passed lint, unit, CLI golden, Chrome, and formal stack integration
+checks.
+The lower draft layers require fresh qualifying CI. Several lower exact-head runs
+fail the release-evidence link check.
+The correction is on main and at the stack tip.
+The rebase and review beads `mb-ea6m` and `mb-0vpi` track getting the lower layers to a
+qualifying base and through review.
+[Integrated CI](https://github.com/jlevy/metabrowser/actions/runs/47468682639) ·
+[Shared layout and delivery](plan-2026-12-04-view-widths.md#implementation-plan)
+
+| Area | Implementation in the draft stack | Outstanding beads |
+| --- | --- | --- |
+| Native delivery and shared controls | The Agents plugin owns the meter and Conversation. Its date labels and disclosures use shared primitives. Tail, Agents, and SQLite use the shared Live control. [Plan #1061](https://github.com/jlevy/metabrowser/pull/1061), [foundation #1062](https://github.com/jlevy/metabrowser/pull/1062), [controls #1071](https://github.com/jlevy/metabrowser/pull/1071) | Integration and public follow boundary `mb-tmfs`, date and disclosure coverage `mb-3vlx`, shared Live control delivery `mb-ssqo` |
+| Following and Tail | Generation-aware bounded recent and resumed reads, file watches, and native Tail for local text and JSONL. [Foundation #1062](https://github.com/jlevy/metabrowser/pull/1062), [Tail #1063](https://github.com/jlevy/metabrowser/pull/1063) | Backward reads and multi-source recovery `mb-5x0c`, Tail qualification and remaining shared rendering `mb-216i` and `mb-cso0`, folder sources `mb-cugj`, deferred ordinary JSONL projection `mb-df5u`, performance comparison `mb-2r23` |
+| Live meter and history | Claude and Codex observations feed the default home meter with model colors, coverage and source details, historical backfill, and aggregate Codex turn activity. Startup, Conversation navigation, and the five-request feed are in the top layer. [Meter #1073](https://github.com/jlevy/metabrowser/pull/1073), [history #1074](https://github.com/jlevy/metabrowser/pull/1074), [scales #1090](https://github.com/jlevy/metabrowser/pull/1090), [overview #1091](https://github.com/jlevy/metabrowser/pull/1091) | Scope and attribution through the ledger `mb-46et`, per-session and catalog history lanes `mb-8z0x`, account and provider grouping `mb-fubh`, full catalog coverage `mb-50mb` |
+| Conversation | Session opens Conversation first. It pages supported records, follows writes, expands recorded children, renders supported Markdown, and opens available originals in Tree and JSON Source. [Conversation #1071](https://github.com/jlevy/metabrowser/pull/1071), [overview #1091](https://github.com/jlevy/metabrowser/pull/1091) | Child feature and remaining qualification `mb-r41a` and `mb-cchl`, Claude lineage and teams `mb-rqu7`, complete archive and structured-record pagination `mb-txl1`, indexed-only Markdown `mb-4pu9` |
+| Release qualification | Synthetic Claude and Codex fixtures, CLI parity, wide and narrow Chrome runs, and local Codex dashboard checks cover the implemented paths. [Integrated CI](https://github.com/jlevy/metabrowser/actions/runs/47468682639) | Controlled end-to-end qualification for both providers `mb-27v6`, full-stack review `mb-0vpi`, stack requalification `mb-ea6m`, local Git fixture timeouts `mb-4y3q` |
+
+The earlier prototype and Claude spike beads are `mb-4i3h` and `mb-ff79`. The native
+stack now supplies the shared Claude and Codex meter.
+The native gaps are tracked in the table.
+Bead `mb-uz8s` records this reconciliation.
+The tracker retains the complete issue lists, including closed design and spike reviews,
+under the three linked specs:
+
+```sh
+tbd list --all --spec plan-2026-12-03-live-agent-sessions.md
+tbd list --all --spec plan-2026-11-19-agent-operations-views.md
+tbd list --all --spec plan-2026-12-04-view-widths.md
+```
+
 ### Phase 1. Shared File Following and Tail
 
-- [ ] Extract generation-aware recent/before/after reads and expose a disposable SDK
-  consumer on the current live-delivery path.
-  Implement CLI parity and recovery tests.
-- [ ] Ship lazy `log-tail` for a single text or JSONL file.
-  The initial implementation registers Tail in the native shell, reads a bounded recent
-  window, and follows appends through Metabrowser’s watch with a resumable cursor.
-  Qualify it with the repository verification suite before release.
+- [x] Implement generation-aware recent and resumed reads, a disposable SDK observer,
+  and scoped CLI parity and recovery tests (`mb-5x0c`).
+- [x] Implement lazy `log-tail` for a single text or JSONL file.
+  It loads a bounded recent window and resumes appends (`mb-216i`).
+- [ ] Qualify the Tail layer for release and finish bounded backward reads and
+  multi-source recovery (`mb-5x0c`, `mb-216i`).
 - [ ] Follow bounded selected folder sources and refresh rewritten structured files
-  through their own renderer.
+  through their own renderer (`mb-cugj`, `mb-cso0`).
 - [ ] Move the shared generic row and raw renderer and update its known consumers.
   Release when current logs, downstream extension fixtures and plain-folder load costs
-  pass, and tail parity is measured.
+  pass, and tail parity is measured (`mb-cso0`, `mb-2r23`).
 
 ### Phase 2. Native Usage and Conversation on Recent Data
 
 The Agents overview uses the Usage route to show the live meter and model history.
-The first native meter samples the recent plain JSONL sources in scope, reports which
-files it read, and marks incomplete coverage.
+The live meter samples recent plain JSONL sources in scope, reports which files it read,
+and marks incomplete coverage.
+Model history backfills separately and can read supported compressed rollouts.
+Conversation can show indexed thread items when a readable rollout is absent, with
+source limitations labeled.
 Metered responses are timed at completion.
-Durable archive indexing, compressed metering sources, and legacy counters belong to the
-historical phase.
 
-- [ ] Extend Agents with versioned Claude/Codex observations, identity reconciliation, a
-  cursor-paged turn model and exact source drill-down.
-  Pin the route and CLI models.
-- [ ] Put the live speedometer on the existing Agents overview and link to detailed
-  Usage. Keep Conversation on the session file.
-  Deliver the chooser, scope, connection details, native typography and disclosures, and
-  chat paging and pause/resume.
+- [x] Put the live speedometer, recent requests, model history, and source coverage on
+  the Agents overview.
+  Pin the usage and activity models in CLI goldens (`mb-7zqx`, `mb-tr4m`, `mb-oipj`,
+  `mb-6b19`, `mb-o63s`).
+- [x] Render cursor-paged Conversation from supported sources, with child expansion,
+  follow, shared reading components, and available exact records.
+  Pin the Conversation route in a CLI golden (`mb-8sm8`, `mb-sq2y`, `mb-wnhy`,
+  `mb-7o5a`).
+- [ ] Finish the shared scope, session-level Usage, interactive source drill-down,
+  launcher and provider coverage (`mb-tmfs`, `mb-46et`, `mb-50mb`, `mb-cchl`).
 - [ ] Release for supported sources with clearly stated recent coverage.
   Retain the Agents overview as the default agent-home view.
   Require provider fixtures and a controlled live write-to-paint check for each
-  supported provider.
+  supported provider (`mb-27v6`).
 
 ### Phase 3. Complete History and Cross-Session Analysis
 
-- [ ] Add durable archive discovery, private incremental indexing, compression support,
-  restart recovery, cache management and reconciliation of copied histories.
-- [ ] Complete archive pagination, recursive child transcripts, historical usage ranges,
-  provider/model/account grouping and time-windowed activity lanes across the catalog.
-  Integrate an accelerator only after parity and cost measurements.
+- [x] Implement historical usage backfill, a private usage index, supported compressed
+  sources, and aggregate Codex turn activity for the home view (`mb-oipj`, `mb-6b19`).
+- [ ] Complete archive discovery and pagination, reconciliation across copied histories,
+  index coverage and recovery, provider/model/account grouping, and time-windowed
+  activity lanes across the catalog (`mb-txl1`, `mb-46et`, `mb-fubh`, `mb-8z0x`).
+  Integrate an accelerator after parity and cost measurements.
 - [ ] Release each historical query with coverage, source drill-down and measured cold/
   warm performance. Offer a new default only after the navigation and parity review.
 

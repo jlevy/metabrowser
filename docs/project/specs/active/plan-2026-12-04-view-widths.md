@@ -4,8 +4,9 @@
 
 **Author:** Codex
 
-**Status:** In implementation.
-Source inventory and documentation consolidation complete.
+**Status:** The shared layouts and Agents refinements are implemented in the draft
+stack. Integrated CI passed.
+Lower layers require fresh checks and review.
 
 ## Overview
 
@@ -362,8 +363,10 @@ dashboard and conversation fixtures exercise the implementation in that stack.
 | --- | --- |
 | Shared geometry and Agents [#1081](https://github.com/jlevy/metabrowser/pull/1081) | Pane and reading geometry `mb-9act`, usage and Sessions `mb-d4m1`, Session and Conversation `mb-ai2e`, inline active sessions `mb-4wpi`, entity rows `mb-defr`, model colors `mb-sb5z`, usage summary grid `mb-dvsg`, direct Conversation `mb-e995`, child fallback `mb-wguv`, and missing-value tooltips `mb-vu0z` |
 | Review, diff, and data views [#1085](https://github.com/jlevy/metabrowser/pull/1085) | Commit, pull, and stack pages `mb-unke`, structured diffs `mb-zthx`, catalogs, databases, and records `mb-6zm9`, reference and loading coverage `mb-dt9r`, reviews and stack qualification `mb-0vpi` |
-| Agents usage follow-ups | Model color design `mb-75zv`, distinct model shades `mb-g7iz`, token flow `mb-5iwo`, loading progress `mb-t6oj`, live model colors `mb-snvr`, shared token chart `mb-a5f3`, completed requests `mb-rtpg`, wider model color separation `mb-wo8q`, independent token scales `mb-p2ka`, a longer live window and aligned readings `mb-1zej`, a bar interval chooser `mb-ujdl`, and model-only labels `mb-o6pn` |
+| Agents usage follow-ups [#1090](https://github.com/jlevy/metabrowser/pull/1090) and [#1091](https://github.com/jlevy/metabrowser/pull/1091) | Model colors `mb-75zv`, `mb-g7iz`, `mb-snvr`, `mb-wo8q`, and `mb-o6pn`; meter and scales `mb-a5f3`, `mb-rtpg`, `mb-p2ka`, `mb-1zej`, `mb-ujdl`, `mb-7dek`, `mb-3tpa`, `mb-c305`, and `mb-u0kn`; loading `mb-t6oj` and `mb-afqz`; token flow `mb-5iwo` and recent requests `mb-o63s` |
 | Agents session overview | Active groups `mb-8wy0`, Recent membership `mb-l8y7`, session row indicators `mb-23ug`, status palette `mb-kobi`, unknown-status evidence `mb-5eao`, explicit Interrupted status `mb-2zqo`, large session navigation `mb-clcj`, Files Overview section controls `mb-oxah`, and placement of unconfirmed session origins `mb-whlc` |
+| Startup and Conversation [#1091](https://github.com/jlevy/metabrowser/pull/1091) | Initial render during indexing `mb-vx6z`, compact ages `mb-zud2`, first tab `mb-22b0`, transcript regression review `mb-cf7s`, and shared Markdown `mb-7o5a` |
+| Remaining follow-ups | Active scope in Sessions `mb-3lrh`, indexed-only Markdown `mb-4pu9`, local verification timeouts `mb-4y3q`, and rebase and review qualification `mb-ea6m` and `mb-0vpi` |
 
 ### Phase 1: Shared Geometry and Reference Surfaces
 
@@ -391,7 +394,7 @@ discovery bounds. A link spans each navigable row in Active and Latest sessions.
 The Sessions table keeps its sortable title and provider columns and uses the title
 link’s destination for a plain row click.
 
-The latest-response grid reserves its metric tracks before data arrives.
+The meter reserves room for the request feed and rate tallies before data arrives.
 The model legend and plots use the same theme colors supplied to Files Overview, with a
 stable shade for each model within its family and neutral ink for missing model names.
 Plot annotations use the shared small-text size.
@@ -421,7 +424,11 @@ The current `running` filter covers catalog rows and can omit those detections.
   Add no new visual cap without its measurement.
 - [x] Reconcile the architecture map’s SQLite duplicate, preserve its view coverage
   check, and record the width changes in the release queue.
-- [ ] Complete the required handoff gate and review the stacked changes (`mb-0vpi`).
+- [x] Run the hosted integrated handoff checks and focused browser review on the
+  overview with the latest request feed.
+  [Integrated CI](https://github.com/jlevy/metabrowser/actions/runs/47468682639)
+- [ ] Complete fresh CI and review for each owning layer (`mb-0vpi`, `mb-ea6m`). Keep
+  the separate local verification failure tracked in `mb-4y3q`.
 
 Pull requests, stacks, and single commits keep their outer frame on the work gutter.
 Conversation cards, commit text, and guided commentary bound their prose inside that
