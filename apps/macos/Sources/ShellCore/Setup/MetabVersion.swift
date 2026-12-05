@@ -48,7 +48,7 @@ public nonisolated struct MetabVersion: Equatable, Sendable, CustomStringConvert
 /// "Choosing a Version" in `docs/dev-publishing.md` describes the release process, and
 /// `tests/test_macos_app_pins.py` checks the declared values.
 public nonisolated enum MetabRequirement {
-    public static let minimumRelease = [0, 16, 0]
+    public static let minimumRelease = [0, 17, 0]
 
     /// The flags a `metab` must take that its number cannot show (`flagShortfall`), oldest
     /// first: `RuntimeDiscovery.validate` passes them all with `--version`. `--exit-on-eof`
@@ -62,7 +62,7 @@ public nonisolated enum MetabRequirement {
     /// it is, setup reports that the required version is pending on PyPI.
     /// Set it with the release that publishes `minimum`, and
     /// back to false whenever `minimumRelease` is raised to an unpublished release.
-    public static let isReleased = true
+    public static let isReleased = false
 
     /// A pre-release or development build of the minimum counts as the minimum. A source
     /// checkout reports the next release with `.devN`, which PEP 440 orders before that
