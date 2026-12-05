@@ -5,17 +5,19 @@ title: Qualify native child conversations with provider and browser fixtures
 kind: task
 status: in_progress
 priority: 2
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
 delegate: codex@spud10
 labels:
   - streaming
 dependencies: []
 parent_id: is-01m8ytevpx9qxv7ndgp4y1fvk7
+child_order_hints:
+  - is-01m93vzqzt68kxhh13tfkr5vva
 hold: null
 hold_until: null
 created_at: 2026-12-04T08:03:53.182Z
-updated_at: 2026-12-04T08:31:54.660Z
+updated_at: 2026-12-05T19:48:06.776Z
 started_at: 2026-12-04T08:14:30.992Z
 ---
 Pin nested and multi-receiver cases, older or missing spawn records, partial and indexed history, repaired generations, pause, focus, and coverage. Verify Codex independently and gate Claude on its provider evidence in mb-rqu7. Measure branch fan-out, viewport behavior, open subscriptions, and family usage deduplication.
