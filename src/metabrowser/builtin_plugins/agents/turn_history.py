@@ -54,10 +54,6 @@ _cache = TTLCache[CacheKey, Answer](len(usage.RANGES), ttl=REFRESH_SECONDS)
 def _connection(path: Path | None, home: Home, allowed: Allowed) -> sqlite3.Connection | None:
     if path is None or allowed(path, home) is None:
         return None
-    for suffix in ("-wal", "-shm"):
-        side = path.with_name(path.name + suffix)
-        if side.is_symlink() or (side.exists() and allowed(side, home) is None):
-            return None
     return open_readonly(path)
 
 

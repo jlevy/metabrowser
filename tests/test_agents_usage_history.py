@@ -8,8 +8,10 @@ import os
 import sqlite3
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,7 @@ from metabrowser import server
 from metabrowser.builtin_plugins.agents import (
     catalog,
     claude,
+    codex,
     routes,
     usage,
     usage_history,
@@ -28,6 +31,77 @@ from metabrowser.builtin_plugins.agents.readers import as_dict
 from tests import agents_synthetic_home as syn
 from tests import agents_usage_fixture as fixture
 from tests.test_agents_catalog import call, ok
+
+
+@pytest.mark.parametrize(
+    ("since", "limit", "expected"),
+    [
+        (None, 2, [syn.T3, syn.T2]),
+        (syn.NOW - 2, 3, [syn.T3, syn.T2, syn.T1]),
+        (syn.NOW - 1, 3, [syn.T3, syn.T2]),
+    ],
+)
+def test_codex_discovery_limits_by_effective_timestamp(
+    tmp_path: Path, since: float | None, limit: int, expected: list[str]
+) -> None:
+    home = syn.build(tmp_path).codex
+    with closing(sqlite3.connect(home.path / "state_5.sqlite")) as db, db:
+        db.execute("UPDATE threads SET updated_at_ms=0, updated_at=0")
+        db.executemany(
+            "UPDATE threads SET updated_at_ms=?, updated_at=? WHERE id=?",
+            [
+                ((syn.NOW - 2) * 1000 + 999, syn.NOW, syn.T1),
+                (None, syn.NOW - 1, syn.T2),
+                ((syn.NOW - 1) * 1000 + 500, syn.NOW - 2, syn.T3),
+                (None, syn.NOW - 3, syn.T4),
+            ],
+        )
+    sessions = codex.discover(home, since=since, limit=limit)
+    assert [session.session_id for session in sessions] == expected
+    assert sessions[0].last_activity == syn.NOW - 0.5
+
+
+def test_cold_codex_history_matches_warm_history_with_seconds_only_timestamp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    homes = fixture.build(tmp_path / "served")
+    with closing(sqlite3.connect(homes.codex.path / "state_5.sqlite")) as db, db:
+        db.execute(
+            "UPDATE threads SET updated_at_ms=NULL, updated_at=? WHERE id=?",
+            (syn.NOW, syn.T8),
+        )
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "cache"))
+    server._set_root_dir(homes.root)  # pyright: ignore[reportPrivateUsage]
+    cold = catalog.HomeCatalog(homes.codex).snapshot()
+    entries = tuple(catalog.CatalogEntry(row, "") for row in codex.discover(homes.codex))
+    warm = replace(cold, fast_at=syn.NOW, entries=entries, total=len(entries))
+    results: list[dict[str, object]] = []
+
+    def allowed(path: Path, _home: Home) -> str:
+        return path.relative_to(homes.root).as_posix()
+
+    try:
+        for snapshot in (cold, warm):
+            result = usage_history.query(
+                homes.root,
+                ".codex",
+                "60m",
+                syn.NOW,
+                True,
+                [snapshot],
+                set(),
+                allowed,
+                Counter(pending_homes=int(snapshot.fast_at is None)),
+                30,
+            )
+            assert (as_dict(result["coverage"]) or {})["history_state"] == "ready"
+            results.append(result)
+            usage_history.reset()
+        assert results[0]["totals"] == results[1]["totals"]
+        assert (as_dict(results[0]["totals"]) or {})["responses"] == 2
+    finally:
+        usage_history.reset()
+        catalog.reset()
 
 
 def test_history_range_includes_old_response_before_large_payload(

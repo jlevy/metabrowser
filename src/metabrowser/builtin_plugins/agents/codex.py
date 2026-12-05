@@ -358,21 +358,52 @@ def discover(
         if actual is None:
             return []
         wanted = [c for c in _THREAD_COLUMNS if c in actual]
-        order = next((c for c in ("updated_at_ms", "updated_at") if c in actual), "rowid")
-        bounded = since is not None and order != "rowid"
-        where = f" WHERE {order} >= ?" if bounded else ""
-        params = (
-            (since * (1000 if order == "updated_at_ms" else 1), limit)
-            if since is not None and bounded
-            else (limit,)
-        )
-        rows = _query(
-            conn,
-            f"SELECT {_select_list(wanted)} FROM threads{where} ORDER BY {order} DESC LIMIT ?",
-            params,
-            drift,
-            "state.threads",
-        )
+        if {"updated_at_ms", "updated_at"} <= actual:
+            # Match _seconds: a NULL millisecond clock falls back to seconds. Limit
+            # each disjoint, timestamp-ordered branch before merging so the final
+            # sort sees at most twice the limit, without sorting the whole catalog
+            # by a COALESCE expression that cannot use either timestamp index.
+            milliseconds = " AND updated_at_ms >= ?" if since is not None else ""
+            seconds = " AND updated_at >= ?" if since is not None else ""
+            params = (
+                (since * 1000, limit, since, limit, limit)
+                if since is not None
+                else (limit, limit, limit)
+            )
+            rows = [
+                row[:-1]
+                for row in _query(
+                    conn,
+                    f"""SELECT * FROM (
+                            SELECT {_select_list(wanted)}, updated_at_ms AS discovery_time
+                            FROM threads WHERE updated_at_ms IS NOT NULL{milliseconds}
+                            ORDER BY updated_at_ms DESC LIMIT ?
+                        ) UNION ALL SELECT * FROM (
+                            SELECT {_select_list(wanted)}, updated_at * 1000 AS discovery_time
+                            FROM threads WHERE updated_at_ms IS NULL{seconds}
+                            ORDER BY updated_at DESC LIMIT ?
+                        ) ORDER BY discovery_time DESC LIMIT ?""",
+                    params,
+                    drift,
+                    "state.threads",
+                )
+            ]
+        else:
+            order = next((c for c in ("updated_at_ms", "updated_at") if c in actual), "rowid")
+            bounded = since is not None and order != "rowid"
+            where = f" WHERE {order} >= ?" if bounded else ""
+            params = (
+                (since * (1000 if order == "updated_at_ms" else 1), limit)
+                if since is not None and bounded
+                else (limit,)
+            )
+            rows = _query(
+                conn,
+                f"SELECT {_select_list(wanted)} FROM threads{where} ORDER BY {order} DESC LIMIT ?",
+                params,
+                drift,
+                "state.threads",
+            )
         parents: dict[str, str] = {}
         children: dict[str, list[str]] = {}
         edge_cols = check_table(
