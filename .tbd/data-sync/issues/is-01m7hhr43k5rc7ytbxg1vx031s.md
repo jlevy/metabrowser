@@ -5,7 +5,7 @@ title: Prepare the first signed Metabrowser macOS 0.1.0 release
 kind: task
 status: in_progress
 priority: 1
-version: 28
+version: 29
 spec_path: docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md
 refs:
   - kind: pr
@@ -60,7 +60,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-16T06:47:09.682Z
-updated_at: 2026-12-05T02:53:04.690Z
+updated_at: 2026-12-05T03:00:51.054Z
 started_at: 2026-11-29T04:04:10.809Z
 ---
 
@@ -161,3 +161,5 @@ by this work.
 Current readiness supersedes the earlier CLI version note above. CLI 0.16.0 is published. Draft native PR #1058 pins the intended CLI 0.17.0 floor with isReleased=false. At exact head 92526da4c8be5b0b9dd0a3341106f9c4f27d026e, primary CI 47222282732 and native CI 47222282663 both passed, including checkout-runtime live tests, app and DMG builds, ad hoc release rehearsal, and both downloader checks. The native hosted WebKit pilot stopped before collecting measurements because its visible display could not fit the fixed window. Final qualification against the published 0.17.0 wheel remains dependent on the CLI performance hold. Signing host and owner prerequisites can be checked independently.
 
 User review scope excludes final signing, notarization, tag and publication. Exact isolated prospective main/#1058 merge a9685d185fa591f4a9011fcf1ff633c82c01df51 runs release-variant review rehearsal 47469200684 (NOTARIZE=0, ad hoc only, unchanged official native checks, checkout CLI). Separate hosted WebKit rehearsal 47469744895 uses the exact same source, temporary hosted display mode at 1600×1200, unchanged 1200×820 measurement and five-pair policy. Display capability artifact 15910303624 verifies that this mode exists. Native workflow outcome, published wheel qualification, and signing remain pending.
+
+Exact prospective macOS review checkout a9685d185fa591f4a9011fcf1ff633c82c01df51 passed hosted shell, CLI contract, and ad hoc release-package rehearsal at https://github.com/jlevy/metabrowser/actions/runs/47469200684. Checked all 25 artifact-member hashes, strict deep ad hoc signature, bundle version 0.1.0 and required metab 0.17.0. Arm64 review DMG SHA-256 daa818d2e55f83f71ece780b36c9e1967916477e7ee11383a86b9ded4daa979e; artifact https://github.com/jlevy/metabrowser/actions/runs/47469200684/artifacts/15911705105. Signing, published CLI qualification, tag, and app publication are owner review steps. WebKit hosted attempt https://github.com/jlevy/metabrowser/actions/runs/47469744895 achieved a 1600×1200 display but ended at quiet-load admission, with zero samples. Artifact 15911331844 verified. Keep WebKit gate pending.
