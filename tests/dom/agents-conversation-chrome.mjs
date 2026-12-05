@@ -440,6 +440,12 @@ try {
   const paired = `Array.from(document.querySelectorAll(".agents-conversation-tool-peer:not([hidden])"))
     .find(button => button.parentElement.textContent.includes("echo fixture"))`;
   await chrome.waitFor(`Boolean(${paired})`);
+  assert.equal(
+    await chrome.evaluate(`Array.from((${paired}).parentElement.querySelectorAll("details"))
+      .some(details => !details.open && details.querySelector("summary").textContent === "Arguments")`),
+    true,
+    "structured commands keep their full arguments one disclosure away",
+  );
   await chrome.evaluate(`(() => {
     const button = ${paired};
     for (let node = button.parentElement; node; node = node.parentElement) {

@@ -869,7 +869,13 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
           if (toolPayload) {
             const code = element(doc, "pre", "code-block");
             code.append(element(doc, "code", "", row.text));
-            details.append(code);
+            if (row.kind === "tool-call" && tool?.command) {
+              const args = disclosure(doc, "Arguments");
+              args.details.append(code);
+              details.append(args.details);
+            } else {
+              details.append(code);
+            }
           } else {
             const body = element(doc, "div", "agents-conversation-text", row.text);
             if (row.kind === "plan") {
