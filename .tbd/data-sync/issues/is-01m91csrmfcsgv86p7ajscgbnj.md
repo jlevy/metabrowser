@@ -5,7 +5,7 @@ title: Attribute the final CLI first-byte and interaction sampling hold
 kind: bug
 status: in_progress
 priority: 1
-version: 11
+version: 13
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47417570076/artifacts/15886431807
@@ -31,6 +31,9 @@ refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47443952084
     at: 2026-12-04T23:06:40.982Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47443952084/artifacts/15898539041
+    at: 2026-12-05T00:09:13.732Z
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -38,7 +41,7 @@ parent_id: is-01m8ywz3kvj56k7ksdgak8jvnn
 hold: null
 hold_until: null
 created_at: 2026-12-04T20:44:13.326Z
-updated_at: 2026-12-04T23:06:40.983Z
+updated_at: 2026-12-05T00:09:14.708Z
 started_at: 2026-12-04T20:44:14.151Z
 ---
 Exp-152 has a registered release hold on TTFB pairs 2/3/6 and interaction p95 pairs 4/5. Hard gates and exact documented backend equivalence pass. Navigation timing places most first-byte increase inside server wall time while the rendering stack changed no server path. Prepare preregistered focused diagnosis to split shell metadata executor wait, inventory, assembly and interaction processing/frame timing without modifying release product or admission thresholds.
@@ -50,3 +53,5 @@ Hosted diagnostic 47426883223 completed all 54 requests on exact exp-152 wheels 
 User requested continuation with the same Astra investigator. Prepare a preregistered exact-wheel headed-browser attribution experiment using reversed release-candidate pairs and interleaved same-wheel control pairs. Reuse the prior exact Chromium endpoint replay and request-scoped server phases. Compare the same trusted gestures, record scan coverage, and isolate an intervention only if the staged evidence warrants it. Keep the existing release comparison and hold unchanged.
 
 Native browser capability verified in run 47443168435, artifact 15897159414, ZIP SHA-256 a1959ea4fb65ea040045132588580aae173d961b2ca5d6af55044f1256b8bf14. Exact original Google Chrome stable version 158.0.8127.88, revision @0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e, admitted 12 trusted clicks including four native events below observer threshold. Prior setup attempts 47442286392 and 47442527152 are retained; neither collected product observations. Full attribution remains separate from release qualification.
+
+Completed headed-browser campaign 47443952084, artifact 15898539041, ZIP SHA-256 667f87b999cd9e9d851eaf9a192e00b58e5b48b1ca28ba3a785a48f8426ce76b. All 501 listed hashes, 8 server arms, 16 captures and 16 fixed native populations verified. Startup A/B first bytes reversed direction (19.5→9.8 and 13.0→20.2 ms); identical candidate runs ranged 7.7–29.9 ms. Startup observer p95 reproduced the candidate increase in both orders (16→24 and 16→32 ms); full native p95 17.206→25.021 and 16.909→31.224 ms. First-24 native p95 nearly tied (15.844→16.181, 15.398→15.790). The candidate's selected p95 clicks occur near the end (66/69 and 75/75), with 24.815/31.130 ms after handling, 0.031/0.017 ms handling. Late 266.7 ms nominal spacing appears in both wheels, as do multiframe clusters. Phase sweep under preparation as a separate diagnostic. Exp-152 remains held.
