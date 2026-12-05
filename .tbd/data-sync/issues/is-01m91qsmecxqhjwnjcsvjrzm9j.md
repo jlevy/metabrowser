@@ -3,9 +3,9 @@ type: is
 id: is-01m91qsmecxqhjwnjcsvjrzm9j
 title: Keep large agent homes usable while indexing
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 5
+version: 6
 spec_path: docs/project/specs/active/plan-2026-11-19-agent-operations-views.md
 refs:
   - kind: pr
@@ -17,9 +17,14 @@ dependencies: []
 parent_id: is-01m8yr5x0x42rba6z349yhjg4n
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-04T23:56:23.372Z
-updated_at: 2026-12-05T00:38:03.622Z
+updated_at: 2026-12-05T00:52:00.192Z
 started_at: 2026-12-04T23:56:37.519Z
+closed_at: 2026-12-05T00:52:00.191Z
+close_reason: Verified both live dashboard and plain conversation on the 536k-file Codex home during indexing. Focused Chrome and lifecycle tests passed. Final head 514f1d83 passed all 28 hosted checks in run 47455468019. Local full gate was stopped after repeated unrelated Git-fixture timeouts. Deferred JSONL projection remains tracked in mb-df5u.
+resolution: null
+duplicate_of: null
 ---
 Profile cold Codex home and deep session startup on a 500k-plus file tree. Separate shell and useful paint from background file inventory and agent catalog completion, retain progress and normal Files behavior, and provide a reusable performance measurement path and regression coverage.
 
