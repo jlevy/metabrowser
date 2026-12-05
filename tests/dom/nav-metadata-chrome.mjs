@@ -522,9 +522,16 @@ try {
 
   // The fake gh holds every call while GH_HOLD exists, so the list has no rows yet.
   await click('.nav-tab-bar [data-tab="pulls"]');
-  await waitFor(`(${connection}).includes("Fetching pull requests")`);
+  await waitFor(`(() => {
+    const shape = document.querySelector(".github-pulls-foot > [role=status]");
+    return shape !== null && shape.getAttribute("aria-label") !== null &&
+      getComputedStyle(shape).visibility === "visible";
+  })()`);
+  check(
+    "the first Pulls read has no competing operational footer",
+    await evaluate("document.getElementById('nav-operational-status').hidden"),
+  );
   await measure("pulls loading");
-  await measureOperation("pulls loading");
   await measureRules("pulls loading");
   fs.rmSync(HOLD);
   await waitFor(

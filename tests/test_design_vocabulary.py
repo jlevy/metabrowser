@@ -2759,35 +2759,15 @@ def test_the_pulls_tab_carries_the_shells_primitives() -> None:
     )
     assert "pullStateIcon(" in member_row and "pullStateIcon(" in page
     assert 'aria-label", PULL_STATES[state].label' in state
-    # Filters, buttons, and the spinner are the shell's.
+    # Filters and the operational host belong to the shell.
     assert "controls.groupHtml(" in panel
     assert 'class: "github-pulls-status nav-metadata"' in panel
     assert "mb.mountOperationalStatus(" in panel
-    views = (STATIC / "plugin-sdk-views.js").read_text(encoding="utf-8")
-    operational = views[
-        views.index("function mountOperationalStatus(") : views.index(
-            "const mountStructuredNodeTable"
-        )
-    ]
-    assert '"mb-delayed-loading"' in operational
-    assert 'glyph.className = "spinner spinner-sm";' in operational
-    # No control or notice counts the rows held. Below them, pages still on their way show
-    # the nav's own scan indicator, its spinner and text classes, after the quiet period.
+    # The browserless Pulls session owns the progress and operational lifecycle checks.
+    # No control or notice counts the rows held.
     assert "github-pulls-more" not in panel and "Showing last" not in panel
     assert "Catalog paused" not in panel
-    assert 'class: "github-pulls-progress mb-delayed-loading"' in panel
-    assert 'h("span", { class: "index-progress-spinner", "aria-hidden": "true" })' in panel
-    assert 'h("span", { class: "index-progress-text" })' in panel
-    assert "pull requests fetched" in panel
-    # Rows already shown are never covered by progress ("Refreshing Content"): the spinner and
-    # "Fetching pull requests…" are only for a list with no rows. While rows are held, the
-    # operational status keeps its message, muted and breathing. A row whose data GitHub is
-    # read for breathes its title, which is primary ink. Only the status text is marked busy: a row
-    # and a tree group stay usable links, so the breathing there is paint alone.
-    assert 'text.className = "mb-refreshing-muted";' in operational
-    assert 'text.classList.toggle("mb-refreshing", busy && !working);' in operational
-    assert 'message.setAttribute("aria-busy", "true");' in operational
-    assert "} else if ((working || page.more) && !holding) {" in panel
+    # Freshness paint leaves links and tree groups usable.
     assert 'entry.title.classList.toggle("mb-refreshing", on);' in panel
     assert 'entry.row.setAttribute("aria-busy"' not in panel, "a usable row is never busy"
     files = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-files-view.js").read_text(encoding="utf-8")

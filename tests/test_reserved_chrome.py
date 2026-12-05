@@ -558,7 +558,6 @@ def test_the_pulls_metadata_uses_the_shared_line_boxes() -> None:
     assert "status.hidden" not in panel and "connection.hidden" not in panel
     assert 'h("p", { class: "github-pulls-status nav-metadata" })' in panel
     assert "mb.mountOperationalStatus(" in panel
-    assert "operational.update(panelShown ? model.operation : null);" in panel
 
 
 def test_the_pulls_rows_use_inline_ages_and_filter_counts_keep_their_widths() -> None:

@@ -5540,7 +5540,11 @@ its delay. A quick or passive update needs no visual node.
 `mountOperationalStatus` uses the same mark for a working model in its scoped host.
 Paused and failed operations still show their state and remedy immediately.
 Use `renderIndexProgress` in that status slot when a scan has a factual count to show.
-Both share the neutral track and accent used for Files.
+
+### Progress Spinners Stay Neutral
+
+The Files scan and shared activity mark use the same gray track and accent tokens.
+Reduced motion leaves the activity mark visible and still.
 
 ### Refreshing Content
 

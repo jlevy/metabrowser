@@ -12,6 +12,8 @@ const root = path.resolve(import.meta.dirname, "../..");
 const html = `<!doctype html><html><head><meta charset="utf-8">
 <link rel="stylesheet" href="/static/styles.css">
 <script src="/static/icons.js"></script>
+<script>window.metabrowser = { icons: window.MetabrowserIcons, ownDelegate() {}, registerView() {} };</script>
+<script src="/static/plugin-sdk-views.js"></script>
 <script type="module">
 import {mountNodeTable} from '/static/structured-node-table.js';
 window.mountNodeTable = mountNodeTable;
