@@ -5,7 +5,7 @@ title: "test_nothing_in_the_files_panel_moves_from_document_start_to_settled: a 
 kind: bug
 status: in_progress
 priority: 3
-version: 5
+version: 6
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47555474843/job/145784674100
@@ -18,7 +18,7 @@ parent_id: is-01m7wysdnvzch4gb5zvqwvn04e
 hold: null
 hold_until: null
 created_at: 2026-11-26T21:33:20.755Z
-updated_at: 2026-12-05T18:57:03.223Z
+updated_at: 2026-12-05T19:00:58.573Z
 started_at: 2026-12-05T18:56:33.837Z
 ---
 CI on https://github.com/jlevy/metabrowser/pull/891 at d9463651 (run 45897013864, attempt 1, chrome 1/6): tests/test_files_totals_stable_chrome.py failed one of its 31 cases, 'ignored slow 180px light', with a layout shift of 4.4e-05 at 103 ms whose sources were button#nav-refresh.icon-btn.nav-refresh and div#root-details.root-details. The PR touches no Files panel code; the same test passed 3/3 locally at that head and on the job's one re-run. Find what moves the refresh button and root details by a fraction of a pixel on a slow, narrow pane, rather than loosening the zero-shift bound.
@@ -28,3 +28,5 @@ CI on https://github.com/jlevy/metabrowser/pull/891 at d9463651 (run 45897013864
 Recurred 2026-11-27 on https://github.com/jlevy/metabrowser/pull/912 at a9ddb1cd (run 45925705141, attempt 1, chrome 1/6): case 'none unknown slow 300px dark', shift 2.77e-5 at 94 ms, source button#nav-refresh alone, before the panel's first frame (105 ms). At the 1280x900 window and the 24 px icon button that score is a move of roughly 30 px. The pane is at its default 300 px here, so the width script cannot explain it. Passed 3/3 locally at that head. The session now records each source's previousRect/currentRect and the viewport (tests/dom/files-totals-stable-chrome.mjs), so the next failure says which way it moved.
 
 Recurred on #1071 (2677518b0) run 47555474843 job 145784674100. Case ignored slow 300px dark at 94 ms. The 24px refresh button moved from x=263 to x=231, with no other contributing source. Scope is the inherited Files navigation layout test. Retried the failed shard once on the same revision.
+
+Static review confirms the involved Files header markup, stylesheet and test are unchanged from main. The 32px movement matches the reserved settings control and gap. The leading hypothesis is an incremental HTML paint before the following settings element has been parsed. A deterministic split response would verify this. Consider reserving both trailing controls in one server-rendered wrapper if confirmed.
