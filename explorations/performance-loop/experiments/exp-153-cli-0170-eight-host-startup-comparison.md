@@ -31,7 +31,7 @@ experiment:
       sha256: a7f400d8acedd22602f492171a47a86cfca123164b8e3fb0fe5e0028a0508447
     analysis:
     - path: exp-153-analysis/cli-0170-statistical-qualification-analysis/analyze.cjs
-      sha256: 6306a571f29cae4472579f58d8e73f7cc04efa61828341233daceb9c997172e0
+      sha256: cf3bc8ca43c32cefabf6090e8fad9f77c5ef3aeae0b3bdd1700e8c7d2e037244
     record: exp-153-outcomes.json.txt, exp-153-archives.json.txt, exp-153-admission-roster.json.txt, and ../results/runs.jsonl
       labels exp-153-
   results:
@@ -225,6 +225,7 @@ Lay out the extracted directories by host and set `archives` to their absolute p
 directory. Run both analyzers from the experiment directory.
 The first command should produce the frozen JSON digest in the index, and the second
 independently verifies the results.
+The replay input files use the `.json.txt` extension to preserve their recorded bytes.
 
 The archive index records the GitHub Actions expiration times.
 After expiration, replay uses a retained copy of the original ZIPs with those same
@@ -232,7 +233,7 @@ digests.
 
 ```shell
 analysis=exp-153-analysis/cli-0170-statistical-qualification-analysis
-node "$analysis/analyze.cjs" "$analysis/frozen-identities.json" \
+node "$analysis/analyze.cjs" "$analysis/frozen-identities.json.txt" \
   "$archives"/h0{1,2,3,4,5,6,7,8}/members/campaign/campaign.json > statistical-report.json
 node exp-153-analysis/independent/review.mjs --compare statistical-report.json \
   "$archives"/h0{1,2,3,4,5,6,7,8}/members/campaign/campaign.json
