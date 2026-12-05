@@ -5,7 +5,7 @@ title: Repair performance documentation and refresh the post-load baseline
 kind: task
 status: in_progress
 priority: 1
-version: 7
+version: 8
 spec_path: docs/project/specs/active/plan-2026-11-26-post-load-performance.md
 refs:
   - kind: pr
@@ -18,7 +18,7 @@ parent_id: is-01m8cs8jdw8yh0hvdy6449jm9j
 hold: null
 hold_until: null
 created_at: 2026-11-26T20:38:25.472Z
-updated_at: 2026-12-05T20:54:34.726Z
+updated_at: 2026-12-05T21:20:25.713Z
 started_at: 2026-11-26T20:41:36.385Z
 ---
 Measurement docs and runners are updated. The pinned public corpus produced a valid first-visit Files smoke, golden-backed HTTP results for Git, file, and seeded PR routes, and standalone Chrome rendering samples. The strict paired baseline still needs a quiet host and a stable Pulls convergence check (mb-orxx). See the post-load survey.
@@ -26,3 +26,5 @@ Measurement docs and runners are updated. The pinned public corpus produced a va
 ## Notes
 
 Executable Pulls admission staged offline, both exact installed-wheel inventories and pinned provider blobs verified. 67 stock browserless checks and 10 focused checks passed. Manifest bef7fd8e3ff999e838d50f0d2f50f05e01ab7d5c57797687f107bfd6b7fe504c. Independent review pending, then a live four-arm wiring feasibility run with observed revision/body/hunk joins. No timing or production implications yet.
+
+An Astra review found V1 could ignore competing foreign or stale replies in the same apparent Pulls journey. V2 8d572079 passed 17 offline tests and refuses all three reproduced false admissions. Pending independent delta review and a single excluded feasibility host with controlled first-origin-warm and warm-server order. Neither version contributes new release timing.
