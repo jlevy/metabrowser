@@ -5,7 +5,7 @@ title: Explain the final CLI cold first-row hard-budget miss
 kind: bug
 status: in_progress
 priority: 1
-version: 27
+version: 28
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47485900963/artifacts/15920730858
@@ -63,7 +63,7 @@ parent_id: is-01m92d6aqrfjc6gqzqc9kqq0vb
 hold: null
 hold_until: null
 created_at: 2026-12-05T07:08:03.627Z
-updated_at: 2026-12-05T19:46:30.167Z
+updated_at: 2026-12-05T20:13:40.498Z
 started_at: 2026-12-05T07:08:04.651Z
 ---
 Study 47485900963 supports practical equivalence on the prespecified first-byte and interaction endpoints but retains one exact candidate first-row miss (598 ms versus 350 ms). Preserve all 448 scheduled slots and the hard gate. Follow authenticated browser and server timing to distinguish the admitted pre-request and resource delivery delays from application work before proposing any corrective candidate and prospective validation.
@@ -99,3 +99,5 @@ Eight admitted stock profiles recorded first row at 148–244 ms on two Linux ho
 2026-12-05 independent offline review verified all ten V2 components, exact 7/7 pinned Node tests and 12 extended recorder cases. Historical four pairs stay incomplete. V2 DOM simulation accepted 64 held-model count cases where V1 refused. Both pre-row locale-call sites now have pinned offline grafts with 7/7 tests for identical markup and call semantics. Two private diagnostic wheels deterministically repackage the four assets from the held wheel, with all 738 installed payload members per role checked and eight actual in-process compressed/identity stamped ASGI responses per role. Real browser admission, hosted provenance, overhead, and fixed pair confirmation remain open. Receipts in the formatter-join-v2 folders of the review checkpoint.
 
 2026-12-05 V2 pre-document bootstrap joins the three reviewed component interfaces in a pinned VM fixture for the stock root route. 11b15da23aa3b0cc702a8c7ebba00e92517aa90d156c878ee07a02f613f0997d manifest. Actual CDP registration, browser capture ownership, measurement horizon and observer cost still need review and feasibility.
+
+Local Chrome wiring pilot only. Verified document/frame/default world, exact pre-document injection and four production asset digests in both roles. One retained ready event, connected 4-files Overview and app locale call per role. Both refused final qualification: nine pre-controller navigation.current exceptions each and the non-Git fixture could not exercise the required ignored-count site. Next bounded fixes are readiness-safe observation and a committed tiny Git fixture with a positive ignored count. No timings compared. All children stopped. Nine-member local evidence manifest SHA-256 fb9e352fa38ab52762f08f1dd686f91c7856f8534556e4d278795d1fce86db3c.

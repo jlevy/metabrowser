@@ -5,7 +5,7 @@ title: "Binary view: WebKit's forced layout after each content-visibility chunk"
 kind: task
 status: in_progress
 priority: 2
-version: 25
+version: 26
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: pr
@@ -70,7 +70,7 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-11-12T02:03:21.019Z
-updated_at: 2026-12-05T19:18:07.505Z
+updated_at: 2026-12-05T20:13:41.971Z
 started_at: 2026-12-05T03:46:02.886Z
 ---
 From the WebKit gate: after each chunk of content-visibility blocks, WebKit's forced layout takes 70-525 ms against Chrome's under 10 ms (open 1.86-1.99x, Load more 1.39-2.46x, accented 2.1-2.7x). No small fix found yet. Also: the binary view re-renders all loaded chunks 150 ms after the first, because the first ResizeObserver callback sees lastWidth 0.
@@ -98,3 +98,5 @@ One-fixture native Chrome Find proof 47504031732 authenticated 39 members. Exact
 Authenticated stock-128 WebKit append diagnostic 47551073216, exact head 53b7d0584b4fafb2ed44a5657fa7f92d9ef84e77, attempt 1, completed successfully. Artifact 15946152024 SHA256 2a7247c07cede121d4b017addb212a009150f78de5d05ab72c6781959fcb455d: all 99 members verified and frozen analyzer full verdict reproduced. All 14 captures, including six measured AB/BA pairs, passed source, corpus, semantic, geometry, visibility, clock and cleanup guards. Final 4 MiB append B phase medians: response-to-apply 5ms; blocksHtml 138.5ms; insertAdjacentHTML 150ms; other apply 41.5ms; full apply 339ms; forced layout 515.5ms; response-to-layout 859ms. Every measured B capture proved ResizeObserver armed, four callbacks, one early geometry-unchanged rebreak of 1-3ms at 1 MiB, no rebuild and no final-append overlap or pending timer. These observations rule out a late resize rebuild for this fixture/run, while formatting, insertion and forced layout remain substantial. The observer-disabled/enabled final response-to-layout medians were 890.5/859ms, paired median -24ms (4/6 faster); forced-layout medians 508.5/515.5ms, paired -2.5ms (3/6 faster). Six pairs on one host do not establish observer equivalence or population benefit; elapsed spans include scheduling/preemption and are not CPU self time. Keep 128. The original 84-slot screen remains inconclusive, Find is unmeasured here, and both release holds remain unchanged. No product change selected; this bead remains open.
 
 2026-12-05 candidate next intervention removes a whole-run HTML join whose only production caller uses the lines and builds existing 128-line blocks. In-memory differential retained exact markup across 96 combinations. The observed forced-layout delay remains a separate question. No product intervention was measured. Receipt under .bench/cli-0170-final-user-review/native/bytes-layout-next.
+
+Private Bytes candidate is installed and replayed offline. Authenticated 8 MiB fixture produces byte-identical production HTML in both arms. Both existing Node contracts, 594 formatter comparisons, and installed asset bytes/stamps passed. Offline manifest df11c36d19457bb85a3cb8926d829381428f20edbfb51805202340e4fcc430f6. Live WebKit behavior and latency remain unmeasured. Existing holds and capacity 128 preserved.
