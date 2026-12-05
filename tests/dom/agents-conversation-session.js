@@ -1,9 +1,13 @@
 const assert = require("node:assert/strict");
 
 async function main() {
-  const { childSubject, createConversationState, sessionKey } = await import(
-    "../../src/metabrowser/builtin_plugins/agents/conversation-state.js"
-  );
+  const {
+    childSubject,
+    createConversationSearch,
+    createConversationState,
+    createConversationToolPairs,
+    sessionKey,
+  } = await import("../../src/metabrowser/builtin_plugins/agents/conversation-state.js");
   const { conversationGroups } = await import(
     "../../src/metabrowser/builtin_plugins/agents/conversation.js"
   );
@@ -154,6 +158,50 @@ async function main() {
     ["message", "message", "activity", "message"],
   );
 
+  const search = createConversationSearch();
+  const searchStates = [];
+  search.add(
+    [
+      { id: "recent", text: "A later café" },
+      { id: "raw-only", raw: { contents: "café" } },
+    ],
+    false,
+  );
+  search.setQuery("  CAFE\u0301  ");
+  searchStates.push([search.move(1), search.state()]);
+  search.add([{ id: "earlier", title: "Café setup" }], true);
+  searchStates.push(["prepended", search.state()]);
+  searchStates.push([search.move(1), search.state()]);
+  search.add([{ id: "latest", tool_name: "café" }], false);
+  searchStates.push([search.move(-1), search.state()]);
+  search.clear();
+  searchStates.push(["reset", search.state()]);
+  assert.deepEqual(searchStates, [
+    ["recent", { active: true, count: 1, position: 1 }],
+    ["prepended", { active: true, count: 2, position: 2 }],
+    ["earlier", { active: true, count: 2, position: 1 }],
+    ["latest", { active: true, count: 3, position: 3 }],
+    ["reset", { active: true, count: 0, position: 0 }],
+  ]);
+
+  const pairs = createConversationToolPairs();
+  const call = { id: "call-row", tool_activity: { id: "claude:tool:1", phase: "call" } };
+  const result = { id: "result-row", tool_activity: { id: "claude:tool:1", phase: "result" } };
+  const unknown = { id: "unknown", tool_activity: { id: null, phase: "result" } };
+  pairs.add(result);
+  pairs.add(unknown);
+  assert.equal(pairs.peer(result.id), undefined);
+  pairs.add(call);
+  const toolLinks = [pairs.peer(call.id), pairs.peer(result.id)];
+  assert.deepEqual(toolLinks, [result.id, call.id]);
+  pairs.add(call);
+  assert.equal(pairs.peer(call.id), result.id);
+  pairs.add({ ...result, id: "second-result" });
+  assert.equal(pairs.peer(call.id), undefined, "an ambiguous result loses the link");
+  pairs.clear();
+  pairs.add(result);
+  assert.equal(pairs.peer(result.id), undefined, "reset cannot retain a call");
+
   console.log(
     JSON.stringify(
       {
@@ -163,6 +211,8 @@ async function main() {
         opening: openingTranscript,
         canceledOpening: canceledPaint,
         automatedOpening: reviewReads,
+        search: searchStates,
+        toolLinks,
         groups: groups.map(({ kind, rows }) => [kind, rows.map(({ id }) => id)]),
       },
       null,

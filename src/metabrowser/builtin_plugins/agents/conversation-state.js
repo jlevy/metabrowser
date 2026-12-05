@@ -19,11 +19,18 @@ const OPENING_PAGE_ROWS = "120";
  * }} ConversationSession */
 
 /** @typedef {{
+ *   id: string | null, phase: "call" | "result" | "complete",
+ *   command?: string, cwd?: string, status?: string, exit_code?: number,
+ *   duration_ms?: number, output?: string, paths?: string[], patches?: {path: string, text: string}[]
+ * }} ConversationToolActivity */
+/** @typedef {{
  *   id: string, kind: string, role: "user" | "assistant" | null,
  *   message_id?: string | null,
  *   timestamp: number | null, title: string | null, text: string | null, tool_name: string | null,
  *   locator: {source: string, path: string | null, ordinal: number | null, offset: number | null},
- *   raw: unknown, raw_omitted?: string | null, children: ConversationSession[]
+ *   raw: unknown, raw_omitted?: string | null, children: ConversationSession[],
+ *   tool_activity?: ConversationToolActivity, tasks?: {text: string, status?: string}[],
+ *   attachments?: {kind: "image" | "document", name?: string}[]
  * }} ConversationRow */
 
 /** @typedef {{
@@ -200,6 +207,141 @@ export function createConversationState(subject, read, paint) {
     dispose() {
       disposed = true;
       this.cancel();
+    },
+  };
+}
+
+/** @param {string} text */
+function searchable(text) {
+  return text.normalize("NFC").toLowerCase();
+}
+
+/** Search only materialized records, in transcript order. Source payloads and
+ * nested branches have their own inspection surfaces and are not searched here. */
+export function createConversationSearch() {
+  /** @type {{ id: string, text: string }[]} */
+  let records = [];
+  /** @type {string[]} */
+  let matches = [];
+  /** @type {string | null} */
+  let selected = null;
+  let query = "";
+
+  function refresh() {
+    matches = query ? records.filter(({ text }) => text.includes(query)).map(({ id }) => id) : [];
+    if (selected !== null && !matches.includes(selected)) {
+      selected = null;
+    }
+  }
+
+  return {
+    /** @param {ConversationRow[]} rows @param {boolean} prepend */
+    add(rows, prepend) {
+      const batch = rows.map(
+        ({ id, title, text, tool_name: name, tool_activity: tool, tasks, attachments }) => ({
+          id,
+          text: searchable(
+            [
+              title,
+              text,
+              name,
+              tool?.command,
+              tool?.cwd,
+              tool?.output,
+              ...(tool?.paths ?? []),
+              ...(attachments ?? []).map(({ kind, name }) => name ?? kind),
+              ...(tasks ?? []).flatMap(({ text, status }) => [text, status]),
+            ]
+              .filter(Boolean)
+              .join("\n"),
+          ),
+        }),
+      );
+      if (prepend) {
+        records = batch.concat(records);
+      } else {
+        records.push(...batch);
+      }
+      if (batch.length) {
+        refresh();
+      }
+    },
+    clear() {
+      records = [];
+      refresh();
+    },
+    /** @param {string} value */
+    setQuery(value) {
+      query = searchable(value.trim());
+      selected = null;
+      refresh();
+    },
+    /** @param {-1 | 1} step */
+    move(step) {
+      if (!matches.length) {
+        return null;
+      }
+      const current = selected === null ? -1 : matches.indexOf(selected);
+      const start = current < 0 ? (step === 1 ? -1 : 0) : current;
+      selected = matches[(start + step + matches.length) % matches.length];
+      return selected;
+    },
+    state: () => ({
+      active: Boolean(query),
+      count: matches.length,
+      position: selected === null ? 0 : matches.indexOf(selected) + 1,
+    }),
+  };
+}
+
+/** Exact one-to-one links between loaded call and result records in one branch.
+ * If a provider repeats an ID for distinct calls or results, remove the link
+ * rather than claiming which record was its peer. */
+export function createConversationToolPairs() {
+  /** @type {Map<string, { call?: string, result?: string } | null>} */
+  const activity = new Map();
+  /** @type {Map<string, string>} */
+  const peers = new Map();
+
+  return {
+    /** @param {ConversationRow} row @returns {string[]} */
+    add(row) {
+      const tool = row.tool_activity;
+      if (!tool?.id || tool.phase === "complete") {
+        return [];
+      }
+      const existing = activity.get(tool.id);
+      if (existing === null) {
+        return [];
+      }
+      const pair = existing ?? {};
+      if (pair[tool.phase] === row.id) {
+        return [];
+      }
+      if (pair[tool.phase]) {
+        const previous = [pair.call, pair.result].filter((id) => typeof id === "string");
+        for (const id of previous) {
+          peers.delete(id);
+        }
+        activity.set(tool.id, null);
+        return previous;
+      }
+      pair[tool.phase] = row.id;
+      activity.set(tool.id, pair);
+      if (pair.call && pair.result) {
+        peers.set(pair.call, pair.result);
+        peers.set(pair.result, pair.call);
+        return [pair.call, pair.result];
+      }
+      return [];
+    },
+    /** @param {string} rowID */
+    peer(rowID) {
+      return peers.get(rowID);
+    },
+    clear() {
+      peers.clear();
+      activity.clear();
     },
   };
 }
