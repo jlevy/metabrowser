@@ -5,7 +5,7 @@ title: Attribute the final CLI first-byte and interaction sampling hold
 kind: bug
 status: in_progress
 priority: 1
-version: 28
+version: 29
 refs:
   - kind: other
     url: https://github.com/jlevy/metabrowser/actions/runs/47417570076/artifacts/15886431807
@@ -70,7 +70,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-04T20:44:13.326Z
-updated_at: 2026-12-05T01:25:28.608Z
+updated_at: 2026-12-05T02:23:43.406Z
 started_at: 2026-12-04T20:44:14.151Z
 ---
 Exp-152 has a registered release hold on TTFB pairs 2/3/6 and interaction p95 pairs 4/5. Hard gates and exact documented backend equivalence pass. Navigation timing places most first-byte increase inside server wall time while the rendering stack changed no server path. Prepare preregistered focused diagnosis to split shell metadata executor wait, inventory, assembly and interaction processing/frame timing without modifying release product or admission thresholds.
@@ -96,3 +96,5 @@ Cadence evidence PR 1099 merged at 49b0b47c0d0f731591f7716def6d434553210395 afte
 Final synthetic frame-source observability run 47460597083, pinned driver d4c7ae9c34fe9b9ba27b313bb7cc2bded2989572, retained both 17-click populations with clean browser teardown. Artifact 15905584237 ZIP SHA-256 a802b84b5694dc76431d001afadc91cc7c7b2c74d053a1e8be998c682803e6b2, all 82 listed member checksums passed. Both presentation fits still refused. Passive cc tracing retained 241 renderer Scheduler::BeginFrame records per condition with explicit frame times and intervals, but every scheduler record serialized source_id as 0 while renderer AnimationFrame reports 4294967296. An exact source join is unavailable in this representation. Replay independently reproduces both refusals. The legacy trace cannot establish click frame phase or justify a candidate change. No further replacement captures. To resume causal testing, a separately validated full-width compositor source clock would be needed. Exp-152 remains blocked.
 
 Parallel read-only Astra follow-up on the authenticated .88 artefact found full-width source and sequence in PipelineReporter. Its begin timestamp corroborates the scheduler frame timestamp, but consecutive reporter ticks bracket only 16 of 17 native clicks in each condition and the payload has no explicit interval. Existing calibration verdicts stand. A separate runtime audit found the root Files load and tally logic unchanged and no row-flash animation in the retained startup budget traces. New Files SVG icon translations are one isolated, unproven rendering hypothesis, not a fix or qualification.
+
+Compared the earlier passing 0.17.0 wheel source 3de43c92c72bdee07e7ae52a1a3a46b286cb5790 directly with held source 9a462dbf8d2407302185bd78c51c0beaaee5361c. app.js Git blob and Python/npm dependency locks match. The suggested Files SVG translations already exist on the earlier source. Production delta is confined to diff/GitHub plugin code, Markdown projection, and 11 CSS lines for inline PR chips. Four preserved product startup network traces request no GitHub/diff plugin assets or Mermaid. The earlier and final qualification runners were different CPUs, so their timings do not isolate the delta. Prioritize a same-host, order-reversed comparison of the two exact 0.17.0 wheels, with same-wheel variability as a control and equal startup work/late-click populations, over toggling a style shared by both. This is a diagnostic design, not release qualification or a cause claim.
