@@ -58,7 +58,9 @@ const overviewBoxes = `(() => {
 })`;
 const layouts = {};
 let pauseRequest;
-chrome.on("Fetch.requestPaused", ({ requestId }) => pauseRequest?.(requestId));
+chrome.on("Fetch.requestPaused", ({ requestId, request }) =>
+  pauseRequest?.(requestId, request.url),
+);
 const usageReplies = [];
 chrome.on("Network.responseReceived", ({ response }) => {
   const url = new URL(response.url);
@@ -67,17 +69,18 @@ chrome.on("Network.responseReceived", ({ response }) => {
   }
 });
 
-async function delayRequest(pattern) {
+async function delayRequest(...patterns) {
   const held = [];
-  pauseRequest = (requestId) => held.push(requestId);
-  await chrome.send("Fetch.enable", { patterns: [{ urlPattern: pattern }] });
+  pauseRequest = (requestId, url) => held.push({ requestId, url });
+  await chrome.send("Fetch.enable", { patterns: patterns.map((urlPattern) => ({ urlPattern })) });
   return async () => {
-    for (const requestId of held) {
+    for (const { requestId } of held) {
       await chrome.send("Fetch.continueRequest", { requestId });
     }
     await chrome.send("Fetch.disable");
     pauseRequest = null;
-    assert.ok(held.length, `No request matched ${pattern}`);
+    assert.ok(held.length, `No request matched ${patterns.join(", ")}`);
+    return held.map(({ url }) => new URL(url).pathname);
   };
 }
 
@@ -124,6 +127,7 @@ async function inspectInitialLayout() {
   })()`);
   try {
     assert.equal(requested, true, "the first live response was held");
+    await chrome.waitFor(`document.querySelector("${committedPane} .agents-home .agents-bars")`);
     layouts.initial = { waiting: await chrome.evaluate(`${overviewBoxes}(true)`) };
     await capture("layout-initial-pending");
   } finally {
@@ -767,11 +771,20 @@ async function inspectChartTip() {
 
 try {
   await chrome.send("Network.enable");
-  await chrome.send("Page.navigate", { url: `${base}/view/` });
-  await chrome.waitFor(
-    `Boolean(${meter}?.closest(".agents-home").querySelector(".agents-recent"))`,
-    45000,
-  );
+  const releaseStartup = await delayRequest("*/api/tree*", "*/api/plugin/agents/catalog*");
+  try {
+    await chrome.send("Page.navigate", { url: `${base}/view/` });
+    await chrome.waitFor(
+      `Boolean(${meter}?.closest(".agents-home").querySelector(".agents-progress .index-progress-spinner"))`,
+      45000,
+    );
+    await chrome.waitFor(
+      `/\\d/.test(${meter}?.closest(".agents-home").querySelector(".agents-active-count")?.textContent ?? "")`,
+    );
+  } finally {
+    const heldPaths = await releaseStartup();
+    assert.ok(heldPaths.includes("/api/tree") && heldPaths.includes("/api/plugin/agents/catalog"));
+  }
   await append(claude, [assistant("first", "claude-meter", -5000, 13, 7)]);
   const context = { turn_id: "meter-turn", model: "codex-meter" };
   await append(codex, [

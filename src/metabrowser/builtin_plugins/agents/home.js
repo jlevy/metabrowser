@@ -139,9 +139,7 @@ export function mountHome(container, ctx, mb) {
   container.replaceChildren();
   const root = document.createElement("div");
   root.className = "agents-home";
-  root.innerHTML =
-    '<div class="agents-loading mb-delayed-loading" aria-hidden="true"></div>' +
-    '<div class="agents-sections" hidden></div>';
+  root.innerHTML = '<div class="agents-sections"></div>';
   container.append(root);
   const sections = /** @type {HTMLElement} */ (root.querySelector(".agents-sections"));
 
@@ -221,6 +219,37 @@ export function mountHome(container, ctx, mb) {
     }
   }
 
+  slot("head", "agents-head").innerHTML =
+    '<h2 class="agents-title page-heading">Agents</h2><ul class="agents-homes"></ul>';
+  const homeFacts = /** @type {HTMLElement} */ (root.querySelector(".agents-homes"));
+
+  function paintTotals() {
+    const esc = (/** @type {string} */ value) => mb.escapeHtml(value);
+    const totals = catalog?.totals;
+    const stat = (/** @type {string} */ label, /** @type {string} */ value) =>
+      '<div class="agents-stat">' +
+      `<span class="agents-stat-label">${esc(label)}</span>` +
+      `<span class="agents-stat-value">${value}</span></div>`;
+    const byAgent = Object.entries(totals?.by_agent ?? {}).map(
+      ([agent, count]) => `${agentLabel(agent)} ${mb.formatInteger(count)}`,
+    );
+    slot("totals", "agents-totals").innerHTML =
+      '<div class="agents-stats">' +
+      stat("Sessions", totals ? esc(mb.formatInteger(totals.sessions)) : "—") +
+      stat(
+        "Active",
+        `<span class="agents-active-count">${liveTotal === null ? "—" : esc(mb.formatInteger(liveTotal))}</span>`,
+      ) +
+      stat("Size on disk", totals ? esc(mb.formatSize(totals.size_bytes)) : "—") +
+      stat(
+        "By agent",
+        byAgent.length
+          ? `<span data-tip-text="${esc(byAgent.join(", "))}">${byAgent.map(esc).join(separatorHtml(mb))}</span>`
+          : "—",
+      ) +
+      "</div>";
+  }
+
   function paintCatalog() {
     if (!catalog) {
       return;
@@ -228,7 +257,6 @@ export function mountHome(container, ctx, mb) {
     const answer = catalog;
     meter?.showTurnActivity(answer.homes.some((home) => home.agent === "codex"));
     const esc = (/** @type {string} */ value) => mb.escapeHtml(value);
-    const totals = answer.totals;
     // The served folder's own home has the path "", which names nothing to show.
     const homes = answer.homes
       .map((home) => {
@@ -252,32 +280,8 @@ export function mountHome(container, ctx, mb) {
         );
       })
       .join("");
-    slot("head", "agents-head").innerHTML =
-      `<h2 class="agents-title page-heading">Agents</h2><ul class="agents-homes">${homes}</ul>`;
-
-    const stat = (/** @type {string} */ label, /** @type {string} */ value) =>
-      '<div class="agents-stat">' +
-      `<span class="agents-stat-label">${esc(label)}</span>` +
-      `<span class="agents-stat-value">${value}</span></div>`;
-    const byAgent = Object.entries(totals.by_agent).map(
-      ([agent, count]) => `${agentLabel(agent)} ${mb.formatInteger(count)}`,
-    );
-    slot("totals", "agents-totals").innerHTML =
-      '<div class="agents-stats">' +
-      stat("Sessions", esc(mb.formatInteger(totals.sessions))) +
-      stat(
-        "Active",
-        `<span class="agents-active-count">${liveTotal === null ? "—" : esc(mb.formatInteger(liveTotal))}</span>`,
-      ) +
-      stat("Size on disk", esc(mb.formatSize(totals.size_bytes))) +
-      stat(
-        "By agent",
-        byAgent.length
-          ? `<span data-tip-text="${esc(byAgent.join(", "))}">${byAgent.map(esc).join(separatorHtml(mb))}</span>`
-          : "—",
-      ) +
-      "</div>";
-
+    homeFacts.innerHTML = homes;
+    paintTotals();
     paintProgress(answer);
 
     const activity = activityBars(answer.per_day, answer.now);
@@ -310,15 +314,17 @@ export function mountHome(container, ctx, mb) {
             .join("") +
           "</ol>";
     paintRecent();
-    reveal();
+    reorder();
   }
 
-  function paintProgress(/** @type {CatalogAnswer} */ answer) {
-    const view = progressView(answer.progress, mb.formatInteger);
-    const fresh = answer.freshness.summary_pass_at;
+  function paintProgress(/** @type {CatalogAnswer | null} */ answer) {
+    const view = answer
+      ? progressView(answer.progress, mb.formatInteger)
+      : { phase: "scanning", text: "Reading session catalog…" };
+    const fresh = answer?.freshness.summary_pass_at;
     const busy = view.phase === "scanning" || view.phase === "summarizing";
     const freshness =
-      view.phase === "complete" && fresh ? ` Checked ${ageText(fresh, answer.now)}.` : "";
+      view.phase === "complete" && fresh && answer ? ` Checked ${ageText(fresh, answer.now)}.` : "";
     const element = slot("progress", "agents-progress");
     element.setAttribute("data-phase", view.phase);
     if (!element.firstElementChild) {
@@ -329,7 +335,7 @@ export function mountHome(container, ctx, mb) {
     const status = /** @type {HTMLElement} */ (element.firstElementChild);
     const cacheNotice = /** @type {HTMLElement} */ (element.lastElementChild);
     paintIndexStatus(status, mb, view.text + freshness, busy);
-    cacheNotice.hidden = answer.cache.state !== "unavailable";
+    cacheNotice.hidden = answer?.cache.state !== "unavailable";
   }
 
   /** @param {HTMLElement} list @param {string} rows */
@@ -356,6 +362,7 @@ export function mountHome(container, ctx, mb) {
     );
     list.classList.add("agents-recent-rows");
     const now = liveNow;
+    const checkingCatalog = recent.length === 0 && !catalog?.progress.complete;
     const rows =
       liveTotal === null
         ? `<p class="agents-empty">${liveKnown ? "Recent sessions unavailable." : "Checking recent sessions…"}</p>`
@@ -373,7 +380,11 @@ export function mountHome(container, ctx, mb) {
               models: row.models,
               status: null,
             })),
-            { label: "Recent sessions", empty: "No recent sessions.", now },
+            {
+              label: "Recent sessions",
+              empty: checkingCatalog ? "Reading session catalog…" : "No recent sessions.",
+              now,
+            },
           );
     updateSessionRows(list, rows);
   }
@@ -435,20 +446,12 @@ export function mountHome(container, ctx, mb) {
     }
   }
 
-  function reveal() {
-    reorder();
-    sections.hidden = false;
-    root.querySelector(".agents-loading")?.remove();
-  }
-
   /** @param {unknown} error */
   function paintError(error) {
     if (disposed || controller.signal.aborted) {
       return;
     }
     const { message } = refusal(error);
-    sections.hidden = false;
-    root.querySelector(".agents-loading")?.remove();
     slot("error", "agents-error").innerHTML =
       `<div class="notice" data-severity="error" role="alert">${mb.escapeHtml(message)}</div>`;
   }
@@ -463,7 +466,10 @@ export function mountHome(container, ctx, mb) {
     liveNow = catalog.now;
     slots.get("error")?.remove();
     slots.delete("error");
-    paintCatalog();
+    mb.perf.measure(
+      catalog.progress.complete ? "startup:agentsCatalogComplete" : "startup:agentsCatalogPartial",
+      paintCatalog,
+    );
     return catalog;
   }
 
@@ -485,11 +491,10 @@ export function mountHome(container, ctx, mb) {
     }
     liveKnown = true;
     liveNow = typeof answer.now === "number" ? answer.now : Date.now() / 1000;
-    paintLive();
-    // The recent table's ages and the progress line's follow the same clock.
-    if (catalog) {
+    mb.perf.measure("startup:agentsLiveRoster", () => {
+      paintLive();
       paintRecent();
-    }
+    });
   }
 
   const progressPoll = createPoller({
@@ -497,15 +502,8 @@ export function mountHome(container, ctx, mb) {
     isVisible: visible,
     subscribeVisibility: subscribe,
     intervalMs: PROGRESS_POLL_MS,
-    // Also the retry of a first load that failed: a failed tick backs off, and the first
-    // answer to arrive starts the live strip the failure held back.
-    run: progressRun(async (signal) => {
-      const answer = await loadCatalog(signal);
-      if (answer) {
-        startLiveOnce();
-      }
-      return answer;
-    }),
+    // A failed first load can use the same polling path as a partial catalog.
+    run: progressRun(loadCatalog),
   });
   const livePoll = createPoller({
     ...clock,
@@ -515,13 +513,14 @@ export function mountHome(container, ctx, mb) {
     run: (signal) => loadLive(signal),
   });
 
-  // The page is ready when the catalog has painted; the live strip fills in after, and its
-  // poll starts once its first answer, or its failure, is in.
+  // The live strip has its own data and can fill in while the catalog runs.
   async function startLive() {
     try {
       await loadLive(controller.signal);
     } catch (_error) {
-      // The strip is a convenience: the page already shows the catalog.
+      if (disposed) {
+        return;
+      }
       liveKnown = true;
       paintLive();
       paintRecent();
@@ -531,15 +530,24 @@ export function mountHome(container, ctx, mb) {
     }
   }
 
-  let liveStarted = false;
-  function startLiveOnce() {
-    if (!liveStarted && !disposed) {
-      liveStarted = true;
-      void startLive();
+  async function startCatalog() {
+    try {
+      const answer = await loadCatalog(controller.signal);
+      if (answer && !answer.progress.complete) {
+        progressPoll.start();
+      }
+    } catch (error) {
+      paintError(error);
+      if (isRetryable(error)) {
+        progressPoll.start();
+      } else if (!disposed) {
+        slots.get("progress")?.remove();
+        slots.delete("progress");
+      }
     }
   }
 
-  const ready = (async () => {
+  const ready = mb.perf.measureAsync("startup:agentsOverview", async () => {
     await ensureViewStyles();
     if (disposed) {
       return;
@@ -550,21 +558,14 @@ export function mountHome(container, ctx, mb) {
       subscribeVisibility: subscribe,
     });
     discloseMeter();
+    paintTotals();
+    paintProgress(null);
     paintLive();
-    try {
-      const answer = await loadCatalog(controller.signal);
-      if (answer && !answer.progress.complete) {
-        progressPoll.start();
-      }
-    } catch (error) {
-      paintError(error);
-      if (isRetryable(error)) {
-        progressPoll.start();
-      }
-      return;
-    }
-    startLiveOnce();
-  })();
+    paintRecent();
+    reorder();
+    void startCatalog();
+    void startLive();
+  });
 
   /** @param {MouseEvent} event */
   function onClick(event) {
