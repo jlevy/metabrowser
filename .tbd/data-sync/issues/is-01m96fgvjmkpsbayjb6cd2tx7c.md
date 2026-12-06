@@ -5,7 +5,7 @@ title: Do not run ci-ok on cancelled workflow runs to eliminate phantom PR failu
 kind: bug
 status: in_progress
 priority: 1
-version: 2
+version: 3
 spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
 delegate: claude-code@spud10.local
 labels: []
@@ -14,7 +14,11 @@ parent_id: is-01m7wysgm9rg3fdch55nst1wrn
 hold: null
 hold_until: null
 created_at: 2026-12-06T20:07:59.312Z
-updated_at: 2026-12-06T20:09:27.568Z
+updated_at: 2026-12-06T20:18:56.335Z
 started_at: 2026-12-06T20:09:27.545Z
 ---
 ci-ok uses if: always() in .github/workflows/ci.yml, so when cancel-in-progress cancels a duplicate/superseded pull_request run on the same head_sha (common on gh stacks), ci-ok still runs, sees all upstream jobs cancelled, exits 1 (FAILURE), delays the replacement run by ~1 minute, and leaves a phantom red ci-ok: FAILURE in statusCheckRollup alongside the passing run's ci-ok: SUCCESS. Switch ci-ok to if: ${{ !cancelled() }} (or if: ${{ always() && !cancelled() }} if needed for skipped upstream jobs), update devtools/check_ci.py, tests/test_check_ci.py, and docs, and verify live on GitHub Actions that (1) ci-ok still runs when upstream jobs fail or are legitimately skipped, and (2) cancelled runs do not emit ci-ok: FAILURE.
+
+## Notes
+
+Opened PR #1109 at head daefb8615007b4565d954c4e54fcf7c39cc92e36; running Review A and live GitHub Actions verification.
