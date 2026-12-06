@@ -3,19 +3,31 @@ type: is
 id: is-01m967mp7arcb2geawh1m0b9ck
 title: Populate the live Codex token meter before full catalog discovery
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 3
+version: 5
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1091
+    at: 2026-12-06T17:58:48.817Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47681647250
+    at: 2026-12-06T17:58:48.820Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
 parent_id: is-01m8yr5wga253svk4kg25p8kj0
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-06T17:50:16.296Z
-updated_at: 2026-12-06T17:53:28.584Z
+updated_at: 2026-12-06T17:58:51.292Z
 started_at: 2026-12-06T17:50:45.213Z
+closed_at: 2026-12-06T17:58:51.286Z
+close_reason: "Fixed in draft #1091 at cc3e0fa88. Cold real-home browser, targeted local tests, CLI goldens and all 20 hosted checks passed. Local aggregate was stopped as external scratch approached capacity."
+resolution: null
+duplicate_of: null
 ---
 Measure first populated token numbers separately from first paint and roster. Read a bounded, authorized set of recent Codex records during catalog discovery and preserve source coverage.
 
