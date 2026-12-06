@@ -10,7 +10,7 @@ import shlex
 import sqlite3
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import closing, suppress
+from contextlib import closing
 from dataclasses import dataclass, replace
 from itertools import islice
 from pathlib import Path
@@ -650,8 +650,7 @@ def _codex(record: dict[str, object], entry: Record) -> tuple[Presentation, ...]
             details = payload.get("arguments") or payload.get("input") or payload.get("action")
             args = as_dict(details)
             if args is None and isinstance(details, str):
-                with suppress(ValueError, RecursionError):
-                    args = as_dict(json.loads(details))
+                args = decode_json_object(details)
             return (
                 Presentation(
                     "tool-call",
