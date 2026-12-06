@@ -22,7 +22,7 @@ import {
 /** @typedef {{
  *   sourceText: string, path: string, controller: AbortController | null,
  *   handle: {dispose(): void} | null, failed: boolean
- * }} MarkdownFragment */
+ * }} MessageFragment */
 
 /** The CSS depth that stays readable in the view pane. Open deeper branches as a
  * conversation to give them the full width. The ancestry guard follows them there. */
@@ -78,6 +78,19 @@ function scrollingParent(node) {
 function age(mb, host, timestamp) {
   host.innerHTML = mb.ageLabelHtml(timestamp, { style: "relative", now: Date.now() / 1000 });
   host.hidden = !host.firstElementChild;
+}
+
+/** @param {string} source @returns {object | null} */
+export function structuredMessage(source) {
+  const start = source.trimStart()[0];
+  if (start !== "{" && start !== "[") {
+    return null;
+  }
+  try {
+    return JSON.parse(source);
+  } catch {
+    return null;
+  }
 }
 
 /** @param {Session} session */
@@ -325,8 +338,14 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
     const retry = button(doc, "Retry", () => void load("latest"));
     retry.hidden = true;
     const list = element(doc, "ol", "agents-conversation-events");
+    /** @type {Element | null} */
+    let followedLatest = null;
+    function followLatest() {
+      followedLatest = list.lastElementChild;
+      followedLatest?.scrollIntoView({ block: "end" });
+    }
     const jump = button(doc, "Jump to latest", () => {
-      list.lastElementChild?.scrollIntoView({ block: "end" });
+      followLatest();
       fresh = 0;
       drawStatus();
     });
@@ -442,7 +461,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
     const inline = new Set();
     /** @type {Map<HTMLElement, number | null>} */
     const ages = new Map();
-    /** @type {Map<HTMLElement, MarkdownFragment>} */
+    /** @type {Map<HTMLElement, MessageFragment>} */
     const fragments = new Map();
     let active = false;
     let paused = false;
@@ -465,61 +484,102 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
     /** @type {number | undefined} */
     let timer;
 
-    const markdownObserver = new IntersectionObserver((entries) => {
+    /** @param {Element | null} latest @param {Element | null} scroller */
+    function canFollowTail(latest, scroller) {
+      if (!latest || !scroller || search.state().active) {
+        return false;
+      }
+      const selection = doc.getSelection();
+      if (selection && !selection.isCollapsed && content.contains(selection.anchorNode)) {
+        return false;
+      }
+      const bounds = scroller.getBoundingClientRect();
+      const pageScroll = scroller === doc.scrollingElement;
+      const end = pageScroll ? doc.documentElement.clientHeight : bounds.bottom;
+      const bottom = latest.getBoundingClientRect().bottom;
+      return bottom <= end + 4 && bottom > (pageScroll ? 0 : bounds.top);
+    }
+
+    // Only visible rows spend work parsing JSON or requesting a Markdown render.
+    const fragmentObserver = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         if (entry.isIntersecting && entry.target instanceof HTMLElement) {
           const fragment = fragments.get(entry.target);
           if (fragment) {
-            void renderMarkdown(entry.target, fragment);
+            void renderFragment(entry.target, fragment);
           }
         }
       }
     });
 
-    /** @param {HTMLElement} text @param {MarkdownFragment} fragment */
-    async function renderMarkdown(text, fragment) {
+    /** @param {HTMLElement} text @param {MessageFragment} fragment */
+    async function renderFragment(text, fragment) {
       if (!alive || !active || fragment.controller || fragment.handle || fragment.failed) {
         return;
       }
       const controller = new AbortController();
       fragment.controller = controller;
       try {
-        const handle = await mb.mountMarkdownFragment(text, {
-          path: fragment.path,
-          sourceText: fragment.sourceText,
-          signal: controller.signal,
-        });
+        const value = structuredMessage(fragment.sourceText);
+        const outlet = element(doc, "div");
+        const structured = value ? await mb.loadStructuredTree() : null;
+        const markdown = structured
+          ? null
+          : await mb.mountMarkdownFragment(outlet, {
+              path: fragment.path,
+              sourceText: fragment.sourceText,
+              signal: controller.signal,
+            });
         if (fragment.controller !== controller || !alive || !active) {
-          handle.dispose();
+          markdown?.dispose();
           return;
         }
+        // Capture the tail position immediately before the formatted reply changes its height.
+        const tail =
+          followedLatest === list.lastElementChild &&
+          canFollowTail(followedLatest, scrollingParent(list))
+            ? followedLatest
+            : null;
+        if (structured && value) {
+          outlet.className = "structured-tree-mount";
+          text.replaceChildren(outlet);
+          const tree = structured.renderInlineTree(outlet, value, { initialExpansion: "embedded" });
+          fragment.handle = { dispose: () => tree?.dispose?.() };
+        } else {
+          text.replaceChildren(...outlet.childNodes);
+          fragment.handle = markdown;
+        }
         fragment.controller = null;
-        fragment.handle = handle;
-        text.classList.add("agents-conversation-markdown");
-        markdownObserver.unobserve(text);
+        tail?.scrollIntoView({ block: "end" });
+        text.classList.add(
+          value ? "agents-conversation-structured" : "agents-conversation-markdown",
+        );
+        text.removeAttribute("aria-busy");
+        fragmentObserver.unobserve(text);
       } catch {
         if (fragment.controller === controller) {
           fragment.controller = null;
           fragment.failed = true;
-          text.textContent = fragment.sourceText;
-          markdownObserver.unobserve(text);
+          text.removeAttribute("aria-busy");
+          text.classList.remove("agents-conversation-rich-text");
+          text.replaceChildren(
+            element(doc, "div", "agents-conversation-status", "Formatted message unavailable"),
+            doc.createTextNode(fragment.sourceText),
+          );
+          fragmentObserver.unobserve(text);
         }
       }
     }
 
     /** @param {boolean} [dispose] */
-    function stopMarkdown(dispose = false) {
-      markdownObserver.disconnect();
-      for (const [text, fragment] of fragments) {
+    function stopFragments(dispose = false) {
+      fragmentObserver.disconnect();
+      for (const fragment of fragments.values()) {
         fragment.controller?.abort();
         fragment.controller = null;
         if (dispose) {
           fragment.handle?.dispose();
           fragment.handle = null;
-        }
-        if (!fragment.handle) {
-          text.classList.remove("agents-conversation-markdown");
-          text.textContent = fragment.sourceText;
         }
       }
     }
@@ -711,10 +771,15 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
     }
 
     /** @param {HTMLElement} node @param {Row} row */
-    function trackMarkdown(node, row) {
+    function trackFragment(node, row) {
       if (!row.text) {
         return;
       }
+      node.classList.add("chrome-prose", "agents-conversation-rich-text");
+      node.setAttribute("aria-busy", "true");
+      node.replaceChildren(
+        element(doc, "span", "agents-conversation-status mb-delayed-loading", "Rendering message…"),
+      );
       fragments.set(node, {
         sourceText: row.text,
         path: row.locator.path ?? path,
@@ -723,7 +788,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
         failed: false,
       });
       if (active) {
-        markdownObserver.observe(node);
+        fragmentObserver.observe(node);
       }
     }
 
@@ -749,7 +814,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       if (row.kind === "prompt" || (row.kind === "text" && row.role === "assistant")) {
         const text = element(doc, "div", "agents-conversation-text", row.text ?? row.title ?? "");
         if (row.role === "assistant") {
-          trackMarkdown(text, row);
+          trackFragment(text, row);
         }
         const bubble = element(doc, "div", "agents-conversation-message");
         if (row.role === "user") {
@@ -882,7 +947,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
           } else {
             const body = element(doc, "div", "agents-conversation-text", row.text);
             if (row.kind === "plan") {
-              trackMarkdown(body, row);
+              trackFragment(body, row);
             }
             details.append(body);
           }
@@ -975,7 +1040,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       const unavailable = !ready && page.source.kind === "unavailable";
       const ancestry = new Set(parents).add(sessionKey(page.session));
       if (page.reset) {
-        stopMarkdown(true);
+        stopFragments(true);
         fragments.clear();
         for (const child of inline) {
           child.dispose();
@@ -989,24 +1054,13 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
         clearHighlight();
         search.clear();
         list.replaceChildren();
+        followedLatest = null;
         fresh = 0;
       }
       const scroller = scrollingParent(list);
       const previousScrollHeight = scroller?.scrollHeight ?? 0;
       const top = scroller?.scrollTop ?? 0;
-      const latest = list.lastElementChild;
-      const selection = doc.getSelection();
-      const scrollerEnd =
-        scroller === doc.scrollingElement
-          ? doc.documentElement.clientHeight
-          : (scroller?.getBoundingClientRect().bottom ?? 0);
-      const atEnd =
-        latest !== null &&
-        latest.getBoundingClientRect().bottom <= scrollerEnd + 4 &&
-        latest.getBoundingClientRect().bottom >
-          (scroller === doc.scrollingElement ? 0 : (scroller?.getBoundingClientRect().top ?? 0));
-      const selecting =
-        selection && !selection.isCollapsed && content.contains(selection.anchorNode);
+      const atEnd = depth === 0 && canFollowTail(list.lastElementChild, scroller);
       const children = conversationGroups(rows).map((group) => groupRow(group, ancestry));
       if (direction === "before" && !page.reset) {
         list.prepend(...children);
@@ -1016,8 +1070,8 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       } else {
         list.append(...children);
         if (direction === "after" && !page.reset && children.length) {
-          if (depth === 0 && atEnd && !selecting && !search.state().active) {
-            list.lastElementChild?.scrollIntoView({ block: "end" });
+          if (atEnd) {
+            followLatest();
             fresh = 0;
           } else {
             fresh += rows.length;
@@ -1071,8 +1125,10 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
         }
         active = on;
         if (active) {
-          for (const text of fragments.keys()) {
-            markdownObserver.observe(text);
+          for (const [text, fragment] of fragments) {
+            if (!fragment.handle && !fragment.failed) {
+              fragmentObserver.observe(text);
+            }
           }
           poll.start();
           if (!started || !ready) {
@@ -1082,7 +1138,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
             queueRead();
           }
         } else {
-          stopMarkdown();
+          stopFragments();
           poll.stop();
           state.cancel();
           doc.defaultView?.clearTimeout(timer);
@@ -1096,7 +1152,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       dispose() {
         alive = false;
         this.setActive(false);
-        stopMarkdown(true);
+        stopFragments(true);
         fragments.clear();
         for (const child of inline) {
           child.dispose();

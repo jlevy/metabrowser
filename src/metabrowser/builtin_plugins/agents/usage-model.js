@@ -53,6 +53,16 @@ export function meterStartCeilings(bucketSeconds) {
   };
 }
 
+const requestRate = new Intl.NumberFormat(undefined, {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+/** @param {number} rate */
+export function formatRequestRate(rate) {
+  return requestRate.format(rate);
+}
+
 /** @param {number} total @param {Pick<Usage, "start" | "now">} window */
 export function perMinute(total, window) {
   const seconds = window.now - window.start;

@@ -8,9 +8,17 @@ async function main() {
     createConversationToolPairs,
     sessionKey,
   } = await import("../../src/metabrowser/builtin_plugins/agents/conversation-state.js");
-  const { conversationGroups } = await import(
+  const { conversationGroups, structuredMessage } = await import(
     "../../src/metabrowser/builtin_plugins/agents/conversation.js"
   );
+  assert.deepEqual(structuredMessage('  {"outcome":"allow","facts":[1]}'), {
+    outcome: "allow",
+    facts: [1],
+  });
+  assert.deepEqual(structuredMessage("[1,2]"), [1, 2]);
+  for (const text of ["[link](https://example.com)", "{incomplete", "42", '"quoted"']) {
+    assert.equal(structuredMessage(text), null);
+  }
   const identity = { agent: "codex", session_id: "child", home: ".codex" };
   const recovered = {
     agent: "claude",

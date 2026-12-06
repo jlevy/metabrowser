@@ -8,6 +8,7 @@ import {
   clockBins,
   DEFAULT_LIVE_BUCKET,
   discovering,
+  formatRequestRate,
   groupKey,
   historyRangeLabel,
   LIVE_BUCKETS,
@@ -336,7 +337,7 @@ export function mountMeter(root, mb, folder, clock) {
     }
     for (const { key, value } of readings) {
       const rate = perMinute(answer.totals[key], answer);
-      const average = key === "responses" ? formatNumber(rate) : count(Math.round(rate));
+      const average = key === "responses" ? formatRequestRate(rate) : count(Math.round(rate));
       value.textContent = pending ? "—" : average;
       const label = key === "responses" ? "completed requests" : `${key} tokens`;
       value.dataset.tipText = pending

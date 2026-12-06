@@ -3783,6 +3783,7 @@ _DOCUMENT_FACES = {
 }
 # Every element that holds chrome prose, by the file that builds it.
 _CHROME_PROSE_BUILDERS = {
+    "builtin_plugins/agents/conversation.js": 1,  # message prose only
     "static/git-panel.js": 1,  # a commit's body
     "builtin_plugins/github/pull-page.js": 1,  # textBlock: a pull request's every text
     "builtin_plugins/github/guided-review.js": 1,  # proseHost: a guide step's title and note

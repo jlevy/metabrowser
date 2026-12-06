@@ -77,7 +77,7 @@
 .agents-conversation-message > .agents-conversation-text {
   display: inline;
 }
-.agents-conversation-message > .agents-conversation-markdown {
+.agents-conversation-text.agents-conversation-rich-text {
   display: block;
   white-space: normal;
 }

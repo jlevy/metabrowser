@@ -107,8 +107,14 @@ async function checkActivitySuspendsChild(inline, nestedBranch) {
     assert.equal(await chrome.evaluate("window.activityChildProbe.fold.open"), true);
     await toggleActivity(true);
     await chrome.waitFor(
-      `document.querySelector(${selector(nestedBranch)})?.textContent.includes(${selector(hiddenText)}) &&
+      `window.activityChildProbe.requests.length > ${held.reads} &&
        window.activityChildProbe.requests.every(request => request.done)`,
+    );
+    await chrome.evaluate(
+      `document.querySelector(${selector(nestedBranch)})?.querySelector(".agents-conversation-events > li:last-child")?.scrollIntoView({block: "center"})`,
+    );
+    await chrome.waitFor(
+      `document.querySelector(${selector(nestedBranch)})?.textContent.includes(${selector(hiddenText)})`,
     );
     assert.deepEqual(
       await chrome.evaluate(
@@ -356,7 +362,6 @@ try {
   const grandchildRows =
     ".agents-conversation-nested .agents-conversation-nested .agents-conversation-events";
   await wait(`${grandchildRows} > li`);
-  assert.match(await text(grandchildRows), /nested Codex reply/);
   await chrome.evaluate(
     `document.querySelector(${selector(`${grandchildRows} .agents-conversation-text`)}).scrollIntoView({ block: "center" })`,
   );
@@ -480,6 +485,7 @@ try {
   const live = `${nestedBranch} .agents-conversation-toolbar button`;
   await click(live);
   const newText = "Synthetic child reply appended while paused";
+  const tallerMarkdown = [`**${newText}**`, ...Array(10).fill("Another paragraph.")].join("\n\n");
   const current = new Date().toISOString();
   await appendFile(
     resolve(root, claudeChild),
@@ -487,7 +493,7 @@ try {
       type: "assistant",
       timestamp: current,
       isSidechain: true,
-      message: { role: "assistant", content: [{ type: "text", text: `**${newText}**` }] },
+      message: { role: "assistant", content: [{ type: "text", text: tallerMarkdown }] },
     })}\n`,
   );
   assert.equal(
@@ -495,25 +501,89 @@ try {
     "false",
   );
   assert.doesNotMatch(await text(nestedBranch), new RegExp(newText));
-  await click(live);
-  await chrome.waitFor(
-    `document.querySelector(${selector(nestedBranch)})?.textContent.includes(${selector(newText)})`,
-  );
-  assert.equal(
-    (await text(nestedBranch)).split(newText).length,
-    2,
-    "the new child message appears once after resume",
-  );
   const latestMessage = `${nestedBranch} .agents-conversation-events > li:last-child`;
-  await chrome.evaluate(
-    `document.querySelector(${selector(latestMessage)}).scrollIntoView({block: 'center'})`,
+  const transcriptList = `${nestedBranch} .agents-conversation-events`;
+  const beforeAppend = await chrome.evaluate(
+    `document.querySelector(${selector(transcriptList)}).childElementCount`,
   );
+  await chrome.evaluate(`(() => {
+    const fetchPage = window.fetch;
+    const list = document.querySelector(${selector(transcriptList)});
+    // Make the appended row offscreen even on a viewport that fits this small transcript.
+    list.style.paddingBlockStart = "150vh";
+    document.querySelector(${selector(live)}).scrollIntoView({block: "center"});
+    const probe = { count: 0, restore: () => { window.fetch = fetchPage; } };
+    window.fragmentProbe = probe;
+    window.fetch = async (url, options) => {
+      if (new URL(url, location.href).pathname === "/api/kpress/render" &&
+          options?.body?.includes(${selector(newText)})) {
+        probe.count++;
+        await new Promise(resolve => { probe.release = resolve; });
+      }
+      return fetchPage(url, options);
+    };
+  })()`);
+  try {
+    await click(live);
+    await chrome.waitFor(
+      `document.querySelector(${selector(transcriptList)})?.childElementCount > ${beforeAppend}`,
+    );
+    await chrome.evaluate(
+      "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+    );
+    assert.equal(
+      await chrome.evaluate("window.fragmentProbe.count"),
+      0,
+      "offscreen text defers rendering",
+    );
+    const jump = `${nestedBranch} .agents-conversation-toolbar button:not([hidden])`;
+    await chrome.evaluate(`(() => {
+      const jump = [...document.querySelectorAll(${selector(jump)})]
+        .find(button => button.textContent.startsWith("Jump to latest"));
+      if (!jump) throw new Error("Jump to latest is unavailable");
+      jump.click();
+    })()`);
+    await chrome.waitFor("Boolean(window.fragmentProbe.release)");
+    assert.doesNotMatch(await text(latestMessage), new RegExp(newText));
+    assert.equal(
+      await chrome.evaluate(
+        `document.querySelector(${selector(latestMessage)})?.querySelector('[aria-busy="true"]') !== null`,
+      ),
+      true,
+    );
+  } finally {
+    await chrome.evaluate("window.fragmentProbe.release?.(); window.fragmentProbe.restore()");
+  }
   const emphasis = `${latestMessage} .agents-conversation-markdown strong`;
   await wait(emphasis);
   assert.equal(
     await text(emphasis),
     newText,
     "visible assistant Markdown uses the shared inert fragment renderer",
+  );
+  assert.equal(
+    await chrome.evaluate(`(() => {
+      const latest = document.querySelector(${selector(latestMessage)});
+      const bottom = latest.getBoundingClientRect().bottom;
+      let scroller = latest.parentElement;
+      while (scroller && !["auto", "scroll"].includes(getComputedStyle(scroller).overflowY)) {
+        scroller = scroller.parentElement;
+      }
+      const viewportBottom = scroller?.getBoundingClientRect().bottom ?? innerHeight;
+      return bottom <= viewportBottom + 4;
+    })()`),
+    true,
+    "a formatted reply keeps the reader at the end after Jump to latest",
+  );
+  assert.equal((await text(nestedBranch)).split(newText).length, 2);
+  assert.equal(
+    await chrome.evaluate(`(() => {
+      const strong = document.querySelector(${selector(emphasis)});
+      const prose = strong.closest(".chrome-prose");
+      return !!prose && getComputedStyle(strong).fontFamily === getComputedStyle(prose).fontFamily;
+    })()`),
+    true,
+    "Markdown computes the same sans face as the shared chrome prose role",
   );
   await chrome.evaluate(
     `window.conversationFragmentProbe = document.querySelector(${selector(emphasis)})`,
@@ -531,6 +601,33 @@ try {
     ),
     true,
     "returning to Conversation preserves the rendered message node",
+  );
+  const verdict = { risk_level: "low", result: { outcome: "allow" } };
+  const structuredRecord = {
+    type: "assistant",
+    timestamp: new Date().toISOString(),
+    isSidechain: true,
+    message: { role: "assistant", content: [{ type: "text", text: JSON.stringify(verdict) }] },
+  };
+  const countBeforeVerdict = await chrome.evaluate(
+    `document.querySelector(${selector(transcriptList)}).childElementCount`,
+  );
+  await appendFile(resolve(root, claudeChild), `${JSON.stringify(structuredRecord)}\n`);
+  await chrome.waitFor(
+    `document.querySelector(${selector(transcriptList)})?.childElementCount > ${countBeforeVerdict}`,
+  );
+  await chrome.evaluate(
+    `document.querySelector(${selector(latestMessage)}).scrollIntoView({block: "center"})`,
+  );
+  const outputTree = `${latestMessage} .agents-conversation-structured .structured-tree`;
+  await wait(outputTree);
+  assert.match(await text(outputTree), /risk_level/);
+  assert.doesNotMatch(await text(latestMessage), /\{"risk_level":/);
+  await click(`${latestMessage} button.agents-conversation-json`);
+  await wait(".agents-conversation-source-dialog[open] .structured-tree");
+  assert.match(
+    await text(".agents-conversation-source-dialog[open] .structured-tree"),
+    /assistant/,
   );
   console.log("Nested Codex and Claude conversations, JSON Tree, focus and live resume passed");
 } finally {

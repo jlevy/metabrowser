@@ -487,6 +487,13 @@ The native gaps are tracked in the table.
 Conversation fragments use the shared bounded Markdown renderer with the source locator
 as their context. Indexed and large plain sources can display formatted replies through
 the same renderer. Bead `mb-4pu9` tracks this change.
+Conversation mounts visible replies first and publishes formatted content in a single
+update. It retains mounted replies across tab switches (`mb-o3up`). Replies that consist
+of a JSON object or array use the shared expandable Tree and keep the original log
+record in JSON Source (`mb-tutm`). Conversation prose uses the shared sans-serif role.
+The meter shows requests per minute to one decimal place and token rates as whole
+numbers (`mb-6n00`).
+
 The catalog cache keys reused summaries on discovered family links, so a Claude sidecar
 or new child can update Conversation without an append to the parent transcript
 (`mb-gh12`). Before discovery finishes, an explicit child result can resolve its

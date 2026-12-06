@@ -837,6 +837,21 @@ try {
     /codex-meter, 1,100,050 input tokens, 7,009 output tokens/,
   );
   assert.match(await chrome.evaluate(`${newestRequest}.innerText`), /↑ 1,100,050\s+↓ 7,009/);
+  const requestReading = await chrome.evaluate(`(() => {
+    const reading = ${meter}.querySelector('.agents-meter-reading[data-metric="responses"] strong');
+    const decimal = new Intl.NumberFormat().formatToParts(1.5)
+      .find((part) => part.type === "decimal").value;
+    return { value: reading.textContent, tooltip: reading.dataset.tipText, decimal };
+  })()`);
+  const [wholeRequests, fractionalRequests, extra] = requestReading.value.split(
+    requestReading.decimal,
+  );
+  assert.match(wholeRequests, /\p{Decimal_Number}/u);
+  assert.match(fractionalRequests, /^\p{Decimal_Number}$/u);
+  assert.equal(extra, undefined);
+  assert.ok(
+    requestReading.tooltip.startsWith(`${requestReading.value} completed requests per minute`),
+  );
   const tokenReadouts = await chrome.evaluate(`[...${meter}.querySelectorAll(
       '.agents-meter-reading[data-metric="input"] strong, .agents-meter-reading[data-metric="output"] strong, .agents-meter-ruler [data-axis="limit"]'
     )].map(element => element.textContent.trim())`);
