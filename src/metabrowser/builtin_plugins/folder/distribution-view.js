@@ -154,6 +154,11 @@ export function mountDistributionView(
     detailsBody: /** @type {HTMLElement | null} */ (null),
     metric: /** @type {"files" | "size"} */ ("files"),
     status: /** @type {HTMLElement | null} */ (null),
+    scanPending: window.metabrowser.createLoadingProgress(
+      "updating",
+      "Scanning the folder",
+      document,
+    ),
     mode: "",
   };
   handle.unsubscribeHover = hover.subscribe(() => drawHover(handle));
@@ -250,10 +255,15 @@ export function updateDistributionView(handle, model) {
   handle.status.hidden = false;
   setStatusNotice(handle.status, null);
   if (model.scanning && model.state !== "truncated" && !model.indexFailed) {
-    window.metabrowser.renderIndexProgress(
-      handle.status,
-      model.indexedFilesText ? `~${model.indexedFilesText} files scanned` : "Scanning…",
-    );
+    if (model.indexedFilesText) {
+      window.metabrowser.renderIndexProgress(
+        handle.status,
+        `~${model.indexedFilesText} files scanned`,
+      );
+    } else if (handle.scanPending.parentNode !== handle.status) {
+      handle.status.classList.remove("index-progress");
+      handle.status.replaceChildren(handle.scanPending);
+    }
     return;
   }
   handle.status.replaceChildren();
@@ -772,4 +782,4 @@ function updateRows(handle, motion = null) {
 /** @typedef {{key: string, closing: boolean, rows: SummaryRowHandle[], animations: Animation[]}} FamilyMotion */
 /** @typedef {import("./distribution-hover.js").DistributionHover} DistributionHover */
 /** @typedef {import("./distribution-legend.js").DistributionLegend} DistributionLegend */
-/** @typedef {{body: HTMLElement, container: HTMLElement, root: HTMLElement, palette: Palette, metricClasses: MetricClasses, fileTypeIcon: FileTypeIconResolver, categoryIcon: CategoryIconResolver, hover: DistributionHover, legendView: DistributionLegend | null, hovered: Array<HTMLElement>, unsubscribeHover: () => void, idPrefix: string, rows: Map<string, SummaryRowHandle>, groups: Map<string, SummaryGroupHandle>, expandedFamilies: Set<string>, familyMotion: FamilyMotion | null, lastRows: ReadonlyArray<SummaryRow>, lastGroupOrder: ReadonlyArray<SummaryGroup>, table: HTMLTableElement | null, metricHeader: HTMLTableCellElement | null, caption: HTMLElement | null, detailsToggle: HTMLButtonElement | null, detailsBody: HTMLElement | null, detailsExpanded: boolean, metric: "files" | "size", status: HTMLElement | null, mode: string}} DistributionHandle */
+/** @typedef {{body: HTMLElement, container: HTMLElement, root: HTMLElement, palette: Palette, metricClasses: MetricClasses, fileTypeIcon: FileTypeIconResolver, categoryIcon: CategoryIconResolver, hover: DistributionHover, legendView: DistributionLegend | null, hovered: Array<HTMLElement>, unsubscribeHover: () => void, idPrefix: string, rows: Map<string, SummaryRowHandle>, groups: Map<string, SummaryGroupHandle>, expandedFamilies: Set<string>, familyMotion: FamilyMotion | null, lastRows: ReadonlyArray<SummaryRow>, lastGroupOrder: ReadonlyArray<SummaryGroup>, table: HTMLTableElement | null, metricHeader: HTMLTableCellElement | null, caption: HTMLElement | null, detailsToggle: HTMLButtonElement | null, detailsBody: HTMLElement | null, detailsExpanded: boolean, metric: "files" | "size", status: HTMLElement | null, scanPending: HTMLElement, mode: string}} DistributionHandle */

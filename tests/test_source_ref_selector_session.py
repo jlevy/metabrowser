@@ -679,11 +679,15 @@ def test_the_session_draws_only_what_an_ask_for_pull_requests_moved() -> None:
     assert waiting["requests"] == [] and waiting["filterPending"] and waiting["pullsPending"]
     found = by_name["the filter finds what is cached, and the list says it may find more"]
     assert found["requests"] == ["GET /api/source/refs?kind=branch&q=try"]
-    assert found["paint"]["note"].startswith("Some pull requests are still loading")
+    assert found["paint"]["note"] == "Some pull requests are unavailable to this search."
+    assert found["paint"]["progress"] == "updating"
+    failed = by_name["a failed observation stops progress and retains the matches"]
+    assert failed["paint"]["progress"] is None and not failed.get("pullsPending")
+    assert failed["paint"]["rows"] == found["paint"]["rows"]
     # What a filter finds in a catalog still filling is said not to be all of it (review A8).
     nothing = by_name["a filter that finds nothing says so, and that it may find more later"]
-    assert nothing["paint"]["note"].startswith(
-        "No branches match. Some pull requests are still loading"
+    assert nothing["paint"]["note"] == (
+        "No branches match. Some pull requests are unavailable to this search."
     )
     # Where the list scrolls to when its rows move: the top row stays where it was, the foot
     # stays the foot, and a focused row stays in view (review A1).

@@ -2858,18 +2858,16 @@ async function headerShape(page) {
     "failed, still current": "Could not reach GitHub.DetailsRetry",
     "a checkout at the head":
       "This checkout’s HEAD is this pull request’s head. Browse the checkout",
-    "on its way, its last refresh failed":
-      "Fetching the pull request…Could not reach GitHub.Details",
+    "on its way, its last refresh failed": "Could not reach GitHub.Details",
   };
   /** What each variant's status line offers as its remedy, or none (mb-ablv). */
   const REMEDY = {
     "failed, still current": "Retry",
   };
-  /** What each variant's note says when there is progress or an issue. */
+  /** What each variant's note says when there is an issue. */
   const NOTE = {
     "stale, changed on GitHub": /^Refreshing…$/,
     "held by a rate limit": /^GitHub rate limit reached\. Next attempt after /,
-    "on its way": /^(Fetching the pull request…|This pull request has not been fetched yet\.)$/,
     "no GitHub repository": /^This server serves no GitHub repository\.$/,
   };
   const more = {
@@ -2974,7 +2972,10 @@ async function headerShape(page) {
         meta,
         `${name} ${tab}: the note is on the author's row`,
       );
-      if (NOTE[name] === undefined) {
+      if (name.startsWith("on its way")) {
+        const progress = note.querySelector('[role="status"]');
+        assert.ok(!note.hidden && progress !== null && !progress.textContent);
+      } else if (NOTE[name] === undefined) {
         assert.equal(note.hidden, true, `${name} ${tab}: no note`);
       } else {
         assert.ok(note.hidden !== true, `${name} ${tab}: the note says something`);

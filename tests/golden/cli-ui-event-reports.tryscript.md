@@ -668,9 +668,7 @@ $ node tests/dom/event-reports-session.js
       }
     ],
     "panel": {
-      "while it reads": [
-        "event-log-details-note: Reading the event log…"
-      ],
+      "kept opener’s pending node while reading": true,
       "asked": [
         {
           "route": "/api/event-log/failures?since=2026-11-19T21%3A00%3A00Z",
@@ -713,9 +711,7 @@ $ node tests/dom/event-reports-session.js
       "in the app, the menu item": [
         "event-log-details-open: Browse the whole log in Metabrowser: Help > Open Event Log"
       ],
-      "closed before the answers": [
-        "event-log-details-note: Reading the event log…"
-      ],
+      "left opener’s pending node after abort": true,
       "the routes unreachable, no page": [
         "The event log could not be read",
         "links: Failures as JSON -> /api/event-log/failures (_blank, noopener)"

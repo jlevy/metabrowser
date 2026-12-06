@@ -106,6 +106,15 @@ export function mountHome(container, ctx, mb) {
     '<div class="agents-sections" hidden></div>';
   container.append(root);
   const sections = /** @type {HTMLElement} */ (root.querySelector(".agents-sections"));
+  const summaryPending = mb.createLoadingProgress("updating", "Checking session details");
+  const summaryCount = document.createElement("span");
+  const summaryResult = document.createElement("span");
+  summaryResult.setAttribute("role", "status");
+  /** @type {HTMLElement | null} */
+  let activeSummaryProgress = null;
+  const cacheNote = document.createElement("span");
+  cacheNote.className = "agents-muted";
+  cacheNote.textContent = "Summaries are not saved, so they are read again after a restart.";
 
   const visible = () => clock.isVisible() && mb.viewState.isActive(container);
   const subscribe = (/** @type {() => void} */ listener) => {
@@ -216,24 +225,32 @@ export function mountHome(container, ctx, mb) {
 
   function paintProgress(/** @type {CatalogAnswer} */ answer) {
     const view = progressView(answer.progress, mb.formatInteger);
-    const esc = (/** @type {string} */ value) => mb.escapeHtml(value);
     const fresh = answer.freshness.summary_pass_at;
     const busy = view.phase === "scanning" || view.phase === "summarizing";
     const freshness =
       view.phase === "complete" && fresh ? ` Checked ${ageText(fresh, answer.now)}.` : "";
-    const parts = [
-      busy ? '<span class="index-progress-spinner" aria-hidden="true"></span>' : "",
-      `<span>${esc(view.text + freshness)}</span>`,
-    ];
-    if (answer.cache.state === "unavailable") {
-      parts.push(
-        '<span class="agents-muted">Summaries are not saved, so they are read again after a restart.</span>',
-      );
-    }
     const element = slot("progress", "agents-progress");
-    element.setAttribute("role", "status");
     element.setAttribute("data-phase", view.phase);
-    element.innerHTML = parts.join(" ");
+    const measured = busy && answer.progress.total > 0;
+    summaryResult.hidden = busy;
+    cacheNote.hidden = answer.cache.state !== "unavailable";
+    if (!busy && summaryResult.textContent !== view.text + freshness) {
+      summaryResult.textContent = view.text + freshness;
+    }
+    if (!summaryResult.parentNode) {
+      element.append(summaryResult, cacheNote);
+    }
+    if (measured) {
+      mb.renderIndexProgress(summaryCount, view.text, { delayed: true });
+    }
+    const next = measured ? summaryCount : busy ? summaryPending : null;
+    if (next !== activeSummaryProgress) {
+      activeSummaryProgress?.remove();
+      if (next) {
+        cacheNote.before(next);
+      }
+      activeSummaryProgress = next;
+    }
   }
 
   function paintRecent() {

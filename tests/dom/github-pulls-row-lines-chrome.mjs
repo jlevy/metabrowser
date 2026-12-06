@@ -362,7 +362,7 @@ function serve() {
 
 // In the page: mount the panel at *width* in *theme* on the recorded answers, each summary read
 // held until `window.__release()`. `fresh` clears what the document keeps of earlier mounts.
-const MOUNT = `async (width, theme, fresh = true) => {
+const MOUNT = `async (width, theme, fresh = true, holdList = false) => {
   window.__panel?.dispose();
   if (fresh) {
     // On a build with no row lines there is nothing to clear, and no row waits for one.
@@ -399,7 +399,10 @@ const MOUNT = `async (width, theme, fresh = true) => {
       const number = Number(url.searchParams.get("number"));
       return respond({ ...answers.files, number, generation: summed.get(number)?.generation ?? answers.files.generation });
     }
-    if (url.pathname === "/api/plugin/github/pulls") return respond(answers.list);
+    if (url.pathname === "/api/plugin/github/pulls") {
+      if (holdList) await new Promise((resolve) => held.push(resolve));
+      return respond(answers.list);
+    }
     if (url.pathname === "/api/plugin/github/stacks") return respond(answers.stacks);
     if (url.pathname === "/api/plugin/github/pulls-prefetch") return respond({ prefetch: "not_due" });
     return respond(null, 404);
@@ -857,6 +860,23 @@ async function main() {
       `Promise.all([...document.fonts].map((face) => face.load().catch(() => null))).then(() => document.fonts.ready).then(() => true)`,
     );
     lap("the page loaded");
+    await browser.evaluate(`(${MOUNT})(${DEFAULT_PANE}, "light", true, true)`);
+    await browser.waitFor(`(() => {
+      const pending = document.querySelector(".github-pulls-foot > [role=status]");
+      return pending !== null && getComputedStyle(pending).visibility === "visible";
+    })()`);
+    const cold = await browser.evaluate(`(() => {
+      const pending = document.querySelector(".github-pulls-foot > [role=status]");
+      const shape = pending.firstElementChild.getBoundingClientRect();
+      return { width: shape.width, height: shape.height, foot: pending.parentNode.clientWidth, text: pending.innerText };
+    })()`);
+    check(
+      "the cold list fills its slot with a visible, uncaptioned placeholder",
+      cold.width > cold.foot / 2 && cold.height > 0 && cold.text === "",
+      JSON.stringify(cold),
+    );
+    await browser.evaluate("window.__release()");
+    await browser.waitFor(`document.querySelector("a.github-pulls-row") !== null`);
     for (const theme of THEMES) {
       for (const width of WIDTHS) {
         const at = `${width} px ${theme}`;

@@ -7,11 +7,6 @@
   background: var(--hover-bg);
 }
 
-.metabrowser-wiki-transclusion[data-metabrowser-transclusion-status="loading"] {
-  color: var(--muted);
-  font-family: var(--font-sans);
-}
-
 .metabrowser-transclusion-notice {
   margin-block: 1rem;
 }

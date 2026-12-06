@@ -933,6 +933,7 @@ async function testDisclosureOwnership(mountNodeTable) {
 
 async function main() {
   const { mountNodeTable } = await import("../../src/metabrowser/static/structured-node-table.js");
+  global.window = { metabrowser: require("./sdk-ref-fixture.js").refHelpers() };
   global.document = {
     createElement: (tag) => new FakeElement(tag),
     createComment: () => new FakeElement("#comment"),

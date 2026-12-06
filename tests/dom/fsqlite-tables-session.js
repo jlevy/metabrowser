@@ -20,6 +20,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { FakeElement } = require("./pulls-test-dom.js");
+const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const plugins = path.join(repoRoot, "src/metabrowser/builtin_plugins");
@@ -28,6 +29,9 @@ const { answers } = JSON.parse(
 );
 
 globalThis.document = { createElement: (tag) => new FakeElement(tag) };
+const sandbox = createSdkSandbox();
+sandbox.document = globalThis.document;
+const { createLoadingProgress } = sandbox.metabrowser;
 
 const formatInteger = (value) => value.toLocaleString("en-US");
 
@@ -64,6 +68,7 @@ function page(sqlite, renderTableCatalog, { load } = {}) {
     loaded,
     aborted,
     sdk: {
+      createLoadingProgress,
       formatInteger,
       navigation: {
         href: (target) => `/view/${target.path}`,

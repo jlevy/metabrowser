@@ -11,7 +11,7 @@ if (!mb) {
 /** @typedef {typeof import("../table/index.js")} TableExports */
 /** @typedef {(host: HTMLElement, value: unknown) => ({dispose?: () => void} | undefined)} RenderRecordValue */
 
-const INDEXING = "Indexing collection…";
+const INDEXING = "Indexing the collection";
 const INDEX_POLL_MS = 350;
 const REFRESH_POLL_MS = 3000;
 
@@ -90,16 +90,18 @@ mb.registerView("folder", "table", {
     /** @type {string | null} */
     let catalogGeneration = null;
     let revision = 0;
-    const progress = document.createElement("div");
-    progress.className = "mb-delayed-loading";
-    mb.renderIndexProgress(progress, INDEXING);
+    const initial = mb.createLoadingProgress("missing", INDEXING);
+    const progress = document.createElement("span");
+    progress.className = "index-progress mb-delayed-loading";
+    progress.setAttribute("role", "status");
+    progress.hidden = true;
     const status = document.createElement("p");
     status.className = "table-status";
     status.setAttribute("role", "status");
     status.hidden = true;
     const content = document.createElement("div");
     content.className = "table-view-mount";
-    container.replaceChildren(progress, status, content);
+    container.replaceChildren(initial, progress, status, content);
 
     /** @param {{path: string, query: string}} target */
     function open(target) {
@@ -209,6 +211,7 @@ mb.registerView("folder", "table", {
 
     function showFailure() {
       if (!abort.signal.aborted) {
+        initial.hidden = true;
         progress.hidden = true;
         setStatus("The collection could not be read.", "error");
       }
@@ -226,16 +229,17 @@ mb.registerView("folder", "table", {
         }
         current = answer;
         const cold = answer.state === "indexing" && answer.summary === null;
-        progress.hidden = !cold;
+        initial.hidden = !cold;
+        const checked = answer.paths_checked;
+        const paths = checked === 1 ? "path" : "paths";
+        const count = cold && checked > 0 ? `${mb.formatInteger(checked)} ${paths} checked` : "";
+        progress.hidden = count === "";
+        if (progress.textContent !== count) {
+          progress.textContent = count;
+        }
         if (answer.state === "failed") {
           setStatus("The collection index could not be refreshed.", "error");
         } else if (cold) {
-          const checked = answer.paths_checked;
-          const paths = checked === 1 ? "path" : "paths";
-          mb.renderIndexProgress(
-            progress,
-            checked > 0 ? `${INDEXING} ${mb.formatInteger(checked)} ${paths} checked` : INDEXING,
-          );
           setStatus("");
         } else if (!answer.complete) {
           if (!warning || warningGeneration !== answer.generation) {

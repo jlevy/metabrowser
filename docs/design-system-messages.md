@@ -32,7 +32,7 @@ This guide sits beside the [design system](design-system.md), whose
 | Kind | Says | Example | Box and role |
 | --- | --- | --- | --- |
 | Empty state | What is absent | “No files were modified during the selected time range.” | `.preview-empty`, `.recent-empty`, `.git-panel-empty`; no severity |
-| Loading | What is coming | “Loading charts…” | Shared delayed progress, governed by [Motion](design-system.md#motion) |
+| Loading | Which content is absent or receiving updates | “Loading charts” as an accessible label | [Shared progress](design-system.md#loading-states-are-shapes-not-sentences) |
 | Content advisory | A document, file, pull request, or result is partial, stale, or degraded | “This review describes an earlier version of the pull request.” | Bordered `.notice[data-severity="warning"]` beside the affected content, `role="status"` |
 | Content error | The selected content could not be opened or drawn | “Could not load this file.” | Bordered `.notice[data-severity="error"]` or the preview pane’s `.preview-error`, `role="alert"` |
 | Operational status | An action is running, paused, or failed while the view remains usable | “Could not reach GitHub. Showing the pull requests last loaded.” | Shared status area belonging to the action; navigation actions use the footer |
@@ -107,7 +107,6 @@ Calm and plain, and never blaming.
   Never end a statement with a colon that introduces detail.
   A short status on a control, such as “Link copied” or “Copy failed,” is a label rather
   than a sentence, and takes none.
-- **A loading line ends with an ellipsis character**, “…”, not three periods.
 - **Typographic quotes and apostrophes**, as the rest of the interface’s copy uses.
 
 ## Layout

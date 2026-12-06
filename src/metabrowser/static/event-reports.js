@@ -978,9 +978,9 @@
   }
 
   /**
-   * Fill *panel* with the Details for *query*: a note while the log is read, then its
-   * lines and links to the records as JSON. Resolves when painted; an aborted *signal*
-   * leaves the panel as it is.
+   * Fill *panel* with the Details for *query*, including links to the records as JSON.
+   * The opener owns pending progress across both asset and log reads. Resolves when
+   * painted; an aborted *signal* leaves the panel as it is.
    *
    * @param {HTMLElement} panel
    * @param {MetabrowserEventDetailsQuery} query
@@ -998,7 +998,6 @@
     }
     const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     const routes = detailRoutes(query);
-    panel.replaceChildren(element("p", "event-log-details-note", ["Reading the event log…"]));
     /** @param {string} route */
     const read = async (route) => {
       try {

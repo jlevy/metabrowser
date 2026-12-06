@@ -653,10 +653,11 @@ export function mountEventLogView(container, ctx, mb, view) {
     parts.body.replaceChildren();
   };
 
-  /** What shows while a read is out: nothing, with a note for assistive technology. */
+  const pendingLog = mb.createLoadingProgress("missing", "Reading the event log");
   const loading = () => {
-    parts.body.className = "event-log-body preview-empty mb-delayed-loading";
-    parts.body.replaceChildren(make("span", "sr-only", ["Reading the event log…"]));
+    if (pendingLog.parentNode !== parts.body) {
+      parts.body.replaceChildren(pendingLog);
+    }
   };
 
   // ── Timeline ──────────────────────────────────────────────────────────────────
@@ -705,12 +706,14 @@ export function mountEventLogView(container, ctx, mb, view) {
     }
     if (line.kind === "more") {
       const more = make("button", "btn event-log-more", [
-        line.loading ? "Reading…" : `Show more (${mb.formatInteger(line.remaining)} left)`,
+        `Show more (${mb.formatInteger(line.remaining)} left)`,
       ]);
       more.setAttribute("type", "button");
       more.style.setProperty("--event-log-depth", String(line.depth));
       if (line.loading) {
         more.setAttribute("disabled", "");
+        more.setAttribute("aria-busy", "true");
+        more.append(mb.createLoadingProgress("updating", "Reading more log entries"));
       }
       more.addEventListener(
         "click",

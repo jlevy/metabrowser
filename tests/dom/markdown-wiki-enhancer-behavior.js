@@ -21,6 +21,11 @@ class FakeElement {
     this.parentElement = null;
     this.tagName = tagName.toUpperCase();
     this.textContent = textContent;
+    this.classList = { add: (...names) => this.setAttribute("class", names.join(" ")) };
+  }
+
+  append(...children) {
+    this.children = children;
   }
 
   getAttribute(name) {
@@ -248,7 +253,9 @@ async function loadModule() {
     },
   };
   const registered = [];
+  const { createLoadingProgress } = require("./sdk-ref-fixture.js").refHelpers(FAKE_DOCUMENT);
   const mb = {
+    createLoadingProgress,
     fetchKpressRender: async () => ({ html: '<article class="kpress">Embedded</article>' }),
     fetchText: async () => "# Embedded note\n",
     fileCatalog: {
@@ -588,6 +595,7 @@ async function loadModule() {
     transitionContainer,
     "docs/current.md",
     {
+      createLoadingProgress,
       fetchKpressRender: async () => {
         transitionRenders += 1;
         return { html: "<p>stale</p>" };
@@ -825,6 +833,7 @@ async function loadModule() {
     movedContainer,
     "docs/current.md",
     {
+      createLoadingProgress,
       fetchKpressRender: async () => ({ html: "<p>moved</p>" }),
       fetchText: async ({ path: filePath }) => {
         movedPaths.push(filePath);
@@ -903,6 +912,7 @@ async function loadModule() {
       staggeredContainer,
       "docs/current.md",
       {
+        createLoadingProgress,
         fetchKpressRender: async () => ({ html: "<p>embedded</p>" }),
         fetchText: async () => "# Embedded\n",
         fileCatalog: {

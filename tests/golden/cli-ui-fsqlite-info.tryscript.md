@@ -138,14 +138,12 @@ $ node tests/dom/fsqlite-info-session.js
       "at least 1,200 committed envelopes waiting for the next reconcile; at least 3 uncommitted envelopes, in flight or torn",
       "Not counted: too many entries"
     ],
-    "disposed before its answer": [
-      "(Reading this store…)"
-    ],
+    "disposed before its answer": [],
     "a refused request": [
       "[error alert] Unreadable store: This is not an fsqlite store's marker."
     ],
     "the SQLite plugin failed to load": [
-      "(Could not load this view. Reload the page to try again.)"
+      "[error alert] Could not load this view. Reload the page to try again."
     ]
   }
 }
