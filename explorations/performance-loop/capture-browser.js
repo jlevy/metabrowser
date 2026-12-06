@@ -47,6 +47,7 @@ const CHROME_CANDIDATES = [
 function usage() {
   return [
     "Usage: capture-browser.js --url URL --probe FILE --output FILE [options]",
+    "       capture-browser.js --warmup [options]",
     "",
     "Options:",
     "  --chrome FILE       Chrome or Chromium executable",
@@ -54,6 +55,10 @@ function usage() {
     "  --timeout-ms N      Application-settle timeout (default 180000)",
     "  --width N           Viewport width (default 1600)",
     "  --height N          Viewport height (default 900)",
+    "  --net-log           Capture an out-of-band Chrome NetLog (Default mode) and attach a redacted timing summary",
+    "  --net-log-file FILE Keep the raw Chrome NetLog at FILE (outside committed paths) and attach the redacted summary",
+    "  --warmup            Run one unmeasured Chrome/Xvfb + CDP input warmup pass against about:blank and exit",
+    "  --warmup-first      Run one unmeasured warmup pass before the measured capture and record warmup metadata",
     "  --scenario NAME     Interaction scenario: git-revisions, file-views, git-history-depth, or git-history-rebase",
     "  --history-rows N    Required target row count for git-history-depth",
   ].join("\n");
@@ -65,11 +70,15 @@ function parseArgs(argv) {
     headed: false,
     height: DEFAULT_VIEWPORT.height,
     historyRows: 0,
+    netLog: false,
+    netLogFile: "",
     output: "",
     probe: "",
     scenario: "",
     timeoutMs: DEFAULT_TIMEOUT_MS,
     url: "",
+    warmup: false,
+    warmupFirst: false,
     width: DEFAULT_VIEWPORT.width,
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -80,6 +89,18 @@ function parseArgs(argv) {
     }
     if (argument === "--headed") {
       options.headed = true;
+      continue;
+    }
+    if (argument === "--net-log") {
+      options.netLog = true;
+      continue;
+    }
+    if (argument === "--warmup") {
+      options.warmup = true;
+      continue;
+    }
+    if (argument === "--warmup-first") {
+      options.warmupFirst = true;
       continue;
     }
     const value = argv[index + 1];
@@ -93,6 +114,9 @@ function parseArgs(argv) {
       options.height = Number(value);
     } else if (argument === "--history-rows") {
       options.historyRows = Number(value);
+    } else if (argument === "--net-log-file") {
+      options.netLog = true;
+      options.netLogFile = value;
     } else if (argument === "--output") {
       options.output = value;
     } else if (argument === "--probe") {
@@ -112,9 +136,17 @@ function parseArgs(argv) {
   if (options.help) {
     return options;
   }
-  for (const field of ["url", "probe", "output"]) {
-    if (!options[field]) {
-      throw new Error(`--${field} is required`);
+  if (options.warmup && options.warmupFirst) {
+    throw new Error("--warmup and --warmup-first cannot be combined");
+  }
+  if (options.warmup && options.scenario) {
+    throw new Error("--scenario cannot be used with --warmup");
+  }
+  if (!options.warmup) {
+    for (const field of ["url", "probe", "output"]) {
+      if (!options[field]) {
+        throw new Error(`--${field} is required`);
+      }
     }
   }
   for (const field of ["height", "timeoutMs", "width"]) {
@@ -171,7 +203,31 @@ async function waitFor(check, timeoutMs, description) {
   throw new Error(`timed out waiting for ${description}${suffix}`);
 }
 
-function launchChrome(executable, options, profileDirectory) {
+function loadNetLogSummaryModule() {
+  if (typeof __dirname === "string") {
+    return require(path.join(__dirname, "netlog-summary.js"));
+  }
+  return require(path.resolve("explorations", "performance-loop", "netlog-summary.js"));
+}
+
+function summarizeCapturedNetLog(rawNetLogPath, targetUrl) {
+  const { NETLOG_CAPTURE_MODE, NETLOG_SUMMARY_SCHEMA, summarizeNetLogText } =
+    loadNetLogSummaryModule();
+  try {
+    const rawText = fs.readFileSync(rawNetLogPath, "utf8");
+    return summarizeNetLogText(rawText, { targetOrigin: targetUrl });
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+    return {
+      available: false,
+      capture_mode: NETLOG_CAPTURE_MODE,
+      error: code ? `netlog read failed (${code})` : "netlog read failed",
+      schema: NETLOG_SUMMARY_SCHEMA,
+    };
+  }
+}
+
+function launchChrome(executable, options, profileDirectory, netLogPath = "") {
   const chromeArgs = [
     `--user-data-dir=${profileDirectory}`,
     "--remote-debugging-port=0",
@@ -182,6 +238,9 @@ function launchChrome(executable, options, profileDirectory) {
     "--disable-sync",
     `--window-size=${options.width},${options.height}`,
   ];
+  if (netLogPath) {
+    chromeArgs.push(`--log-net-log=${netLogPath}`, "--net-log-capture-mode=Default");
+  }
   if (!options.headed) {
     chromeArgs.push("--headless=new", "--hide-scrollbars");
   }
@@ -260,18 +319,39 @@ async function removeChromeProfile(profileDirectory) {
 }
 
 /** Retain a measurement failure even when closing or removing the profile also fails. */
-async function cleanupCapture(chrome, session, profileDirectory, captureErrors) {
+async function cleanupCapture(
+  chrome,
+  session,
+  profileDirectory,
+  captureErrors,
+  afterChromeExit = null,
+) {
   const errors = [...captureErrors];
   try {
     session?.close();
   } catch (error) {
     errors.push(error);
   }
+  let chromeStopped = false;
   try {
     await stopChrome(chrome);
-    await removeChromeProfile(profileDirectory);
+    chromeStopped = true;
   } catch (error) {
     errors.push(error);
+  }
+  if (chromeStopped) {
+    if (typeof afterChromeExit === "function") {
+      try {
+        await afterChromeExit();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    try {
+      await removeChromeProfile(profileDirectory);
+    } catch (error) {
+      errors.push(error);
+    }
   }
   if (errors.length > captureErrors.length) {
     // Include both messages in the CLI's stack output as well as retaining the
@@ -2200,14 +2280,79 @@ function assertControlledInputCount(observed, expected) {
   }
 }
 
+/**
+ * Launch and cleanly close Chrome against about:blank with one synthetic CDP
+ * input cycle so cold Xvfb/Chrome display and input initialization (~4.8 s on
+ * fresh Linux hosts in exp-153) happens outside every measured slot.
+ */
+async function warmupBrowser(options) {
+  if (typeof WebSocket !== "function") {
+    throw new Error("this Node runtime does not provide WebSocket");
+  }
+  const startedAt = Date.now();
+  const executable = chromeExecutable(options.chrome);
+  const profileDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "metabrowser-chrome-warmup-"));
+  const chrome = launchChrome(executable, options, profileDirectory);
+  let session = null;
+  const warmupErrors = [];
+  let inputWarmupMs = null;
+  try {
+    const browserEndpoint = await devtoolsEndpoint(chrome, DEVTOOLS_START_TIMEOUT_MS);
+    await delay(BROWSER_STARTUP_SETTLE_MS);
+    const target = await pageTarget(browserEndpoint, "about:blank");
+    activateHeadedChrome(executable, options.headed);
+    session = new CdpSession(target.webSocketDebuggerUrl);
+    await session.send("Page.enable");
+    await session.send("Runtime.enable");
+    await session.send("Emulation.setDeviceMetricsOverride", {
+      deviceScaleFactor: 1,
+      height: options.height,
+      mobile: false,
+      width: options.width,
+    });
+    const inputStarted = Date.now();
+    await dispatchTrustedClickAtPoint(session, { x: 1, y: 1 });
+    inputWarmupMs = Date.now() - inputStarted;
+  } catch (error) {
+    warmupErrors.push(error);
+    throw error;
+  } finally {
+    await cleanupCapture(chrome, session, profileDirectory, warmupErrors);
+  }
+  return {
+    elapsed_ms: Date.now() - startedAt,
+    headed: Boolean(options.headed),
+    height: options.height,
+    input_warmup_ms: inputWarmupMs,
+    measured: false,
+    schema: "browser-warmup/v1",
+    warmed_up: true,
+    width: options.width,
+  };
+}
+
 async function capture(options) {
   if (typeof WebSocket !== "function") {
     throw new Error("this Node runtime does not provide WebSocket");
   }
+  let warmupReceipt = null;
+  if (options.warmupFirst) {
+    warmupReceipt = await warmupBrowser(options);
+  }
   const executable = chromeExecutable(options.chrome);
   const profileDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "metabrowser-chrome-"));
-  const chrome = launchChrome(executable, options, profileDirectory);
+  let rawNetLogPath = "";
+  if (options.netLog || options.netLogFile) {
+    rawNetLogPath = options.netLogFile
+      ? path.resolve(options.netLogFile)
+      : path.join(profileDirectory, "chrome-netlog.json");
+    if (options.netLogFile) {
+      fs.mkdirSync(path.dirname(rawNetLogPath), { recursive: true });
+    }
+  }
+  const chrome = launchChrome(executable, options, profileDirectory, rawNetLogPath);
   let session = null;
+  let capturedPayload = null;
   const captureErrors = [];
   try {
     const browserEndpoint = await devtoolsEndpoint(chrome, DEVTOOLS_START_TIMEOUT_MS);
@@ -2361,6 +2506,10 @@ async function capture(options) {
       await session.send("HeapProfiler.collectGarbage");
       const heapUsage = await session.send("Runtime.getHeapUsage");
       payload.js_heap_after_gc_mb = Number((heapUsage.usedSize / (1024 * 1024)).toFixed(1));
+      if (warmupReceipt) {
+        payload.browser_warmup = warmupReceipt;
+      }
+      capturedPayload = payload;
       fs.mkdirSync(path.dirname(options.output), { recursive: true });
       fs.writeFileSync(options.output, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
       process.stdout.write(`${options.output}\n`);
@@ -2412,6 +2561,10 @@ async function capture(options) {
     await session.send("HeapProfiler.collectGarbage");
     const heapUsage = await session.send("Runtime.getHeapUsage");
     payload.js_heap_after_gc_mb = Number((heapUsage.usedSize / (1024 * 1024)).toFixed(1));
+    if (warmupReceipt) {
+      payload.browser_warmup = warmupReceipt;
+    }
+    capturedPayload = payload;
     fs.mkdirSync(path.dirname(options.output), { recursive: true });
     fs.writeFileSync(options.output, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
     process.stdout.write(`${options.output}\n`);
@@ -2420,7 +2573,18 @@ async function capture(options) {
     captureErrors.push(error);
     throw error;
   } finally {
-    await cleanupCapture(chrome, session, profileDirectory, captureErrors);
+    const afterChromeExit =
+      rawNetLogPath && capturedPayload
+        ? () => {
+            capturedPayload.netlog_summary = summarizeCapturedNetLog(rawNetLogPath, options.url);
+            fs.writeFileSync(
+              options.output,
+              `${JSON.stringify(capturedPayload, null, 2)}\n`,
+              "utf8",
+            );
+          }
+        : null;
+    await cleanupCapture(chrome, session, profileDirectory, captureErrors, afterChromeExit);
   }
 }
 
@@ -2428,6 +2592,15 @@ async function main(argv) {
   const options = parseArgs(argv);
   if (options.help) {
     process.stdout.write(`${usage()}\n`);
+    return;
+  }
+  if (options.warmup) {
+    const receipt = await warmupBrowser(options);
+    if (options.output) {
+      fs.mkdirSync(path.dirname(options.output), { recursive: true });
+      fs.writeFileSync(options.output, `${JSON.stringify(receipt, null, 2)}\n`, "utf8");
+    }
+    process.stdout.write(`${JSON.stringify(receipt)}\n`);
     return;
   }
   await capture(options);
@@ -2454,6 +2627,7 @@ module.exports = {
   dispatchTrustedClickForSelector,
   dispatchTrustedGitSelection,
   fetchesAfterGitSelection,
+  launchChrome,
   parseArgs,
   runFileViewScenario,
   runGitFilesRoundTrip,
@@ -2461,6 +2635,8 @@ module.exports = {
   runGitHistoryRebaseScenario,
   runGitRevisionScenario,
   startTrustedInputPulse,
+  summarizeCapturedNetLog,
   usage,
   waitForClientQuiescence,
+  warmupBrowser,
 };

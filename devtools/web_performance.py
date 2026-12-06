@@ -12,9 +12,11 @@ import math
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from statistics import median
 from typing import Any, Literal, cast
 
 BudgetPolicy = Literal["gate", "target"]
+BudgetAggregation = Literal["every_run", "series_tail"]
 IssueKind = Literal["invalid", "budget"]
 CONFIG_SCHEMA = "web-performance-budgets/v1"
 
@@ -29,6 +31,9 @@ class MetricBudget:
     policy: BudgetPolicy
     required: bool
     description: str
+    aggregation: BudgetAggregation = "every_run"
+    p95_maximum: float | None = None
+    paired_ratio_maximum: float | None = None
 
 
 @dataclass(frozen=True)
@@ -62,7 +67,7 @@ class PerformanceConfig:
 
 @dataclass(frozen=True)
 class PerformanceIssue:
-    """One reason a run is invalid or exceeds an absolute budget."""
+    """One reason a run or series is invalid or exceeds a budget."""
 
     kind: IssueKind
     code: str
@@ -71,6 +76,7 @@ class PerformanceIssue:
     actual: float | None = None
     maximum: float | None = None
     policy: BudgetPolicy | None = None
+    aggregation: BudgetAggregation = "every_run"
 
 
 def _table(raw: object, name: str) -> dict[str, Any]:
@@ -178,6 +184,41 @@ def load_performance_config(path: Path) -> PerformanceConfig:
             or not math.isfinite(float(maximum))
         ):
             raise ValueError(f"metrics.{metric}.maximum must be a finite number")
+        aggregation_raw = item.get("aggregation", "every_run")
+        if aggregation_raw not in ("every_run", "series_tail"):
+            raise ValueError(f"metrics.{metric}.aggregation must be 'every_run' or 'series_tail'")
+        p95_raw = item.get("p95_maximum")
+        p95_maximum: float | None = None
+        if p95_raw is not None:
+            if aggregation_raw != "series_tail":
+                raise ValueError(
+                    f"metrics.{metric}.p95_maximum is only valid when aggregation = 'series_tail'"
+                )
+            if (
+                not isinstance(p95_raw, (int, float))
+                or isinstance(p95_raw, bool)
+                or not math.isfinite(float(p95_raw))
+            ):
+                raise ValueError(f"metrics.{metric}.p95_maximum must be a finite number")
+            p95_maximum = float(p95_raw)
+        paired_ratio_raw = item.get("paired_ratio_maximum")
+        paired_ratio_maximum: float | None = None
+        if paired_ratio_raw is not None:
+            if aggregation_raw != "series_tail":
+                raise ValueError(
+                    f"metrics.{metric}.paired_ratio_maximum is only valid when "
+                    "aggregation = 'series_tail'"
+                )
+            if (
+                not isinstance(paired_ratio_raw, (int, float))
+                or isinstance(paired_ratio_raw, bool)
+                or not math.isfinite(float(paired_ratio_raw))
+                or float(paired_ratio_raw) <= 0
+            ):
+                raise ValueError(
+                    f"metrics.{metric}.paired_ratio_maximum must be a positive finite number"
+                )
+            paired_ratio_maximum = float(paired_ratio_raw)
         budgets.append(
             MetricBudget(
                 metric=metric,
@@ -186,6 +227,9 @@ def load_performance_config(path: Path) -> PerformanceConfig:
                 policy=policy,
                 required=bool(item.get("required", False)),
                 description=str(item.get("description", "")),
+                aggregation=aggregation_raw,
+                p95_maximum=p95_maximum,
+                paired_ratio_maximum=paired_ratio_maximum,
             )
         )
     return PerformanceConfig(requirements=requirements, budgets=tuple(budgets))
@@ -372,8 +416,26 @@ def validity_issues(payload: dict[str, Any], config: PerformanceConfig) -> list[
     return issues
 
 
+def nearest_rank_percentile(values: list[float], percentile: float) -> float:
+    """Return the exact nearest-rank percentile of a non-empty list of numbers.
+
+    For ``percentile = 95``, at least 95% of observed values are at or below the
+    returned rank. On small samples (``n < 20``), ``ceil(0.95 * n) == n``, so
+    p95 naturally equals the maximum; on multi-run campaigns (``n >= 20``), an
+    isolated shared-VM outlier no longer trips the gate while any >5% tail
+    regression still fails.
+    """
+    if not values:
+        raise ValueError("nearest_rank_percentile requires at least one value")
+    if not 0 < percentile <= 100:
+        raise ValueError("percentile must be in (0, 100]")
+    ordered = sorted(values)
+    rank = max(1, min(len(ordered), math.ceil((percentile / 100.0) * len(ordered))))
+    return ordered[rank - 1]
+
+
 def budget_issues(payload: dict[str, Any], config: PerformanceConfig) -> list[PerformanceIssue]:
-    """Report every absent required metric and every exceeded upper bound."""
+    """Report every absent required metric and every exceeded upper bound on one run."""
     issues: list[PerformanceIssue] = []
     for budget in config.budgets:
         actual = _number(payload.get(budget.metric))
@@ -387,30 +449,201 @@ def budget_issues(payload: dict[str, Any], config: PerformanceConfig) -> list[Pe
                         metric=budget.metric,
                         maximum=budget.maximum,
                         policy=budget.policy,
+                        aggregation=budget.aggregation,
                     )
                 )
             continue
         if actual > budget.maximum:
+            if budget.aggregation == "series_tail":
+                issues.append(
+                    PerformanceIssue(
+                        kind="budget",
+                        code="series-tail-exceedance",
+                        message=(
+                            f"{budget.metric} is {actual:g}; "
+                            f"series median/p95 budget is <= {budget.maximum:g} "
+                            "(judged across runs by compare)"
+                        ),
+                        metric=budget.metric,
+                        actual=actual,
+                        maximum=budget.maximum,
+                        policy=budget.policy,
+                        aggregation=budget.aggregation,
+                    )
+                )
+            else:
+                issues.append(
+                    PerformanceIssue(
+                        kind="budget",
+                        code="budget-exceeded",
+                        message=f"{budget.metric} is {actual:g}; budget is <= {budget.maximum:g}",
+                        metric=budget.metric,
+                        actual=actual,
+                        maximum=budget.maximum,
+                        policy=budget.policy,
+                        aggregation=budget.aggregation,
+                    )
+                )
+    return issues
+
+
+def series_budget_issues(
+    candidate_runs: list[dict[str, Any]],
+    config: PerformanceConfig,
+    *,
+    control_runs: list[dict[str, Any]] | None = None,
+) -> list[PerformanceIssue]:
+    """Evaluate budgets across a candidate condition, respecting per-metric aggregation.
+
+    - ``every_run`` metrics (responsiveness freezes, correctness, startup script
+      size) fail if any single candidate run exceeds ``maximum``.
+    - ``series_tail`` metrics (such as ``first_row_ms`` on shared-VM multi-run
+      campaigns) enforce:
+        1. ``median(candidate) <= maximum``
+        2. ``p95(candidate) <= p95_maximum`` (nearest-rank p95; defaults to
+           ``maximum``)
+        3. ``paired_ratio <= paired_ratio_maximum`` when ``control_runs`` are
+           provided and ``paired_ratio_maximum`` is configured.
+    """
+    issues: list[PerformanceIssue] = []
+    for budget in config.budgets:
+        if budget.aggregation == "every_run":
+            for run in candidate_runs:
+                actual = _number(run.get(budget.metric))
+                if actual is None:
+                    if budget.required:
+                        issues.append(
+                            PerformanceIssue(
+                                kind="invalid",
+                                code="metric-missing",
+                                message=f"required performance metric {budget.metric!r} is missing",
+                                metric=budget.metric,
+                                maximum=budget.maximum,
+                                policy=budget.policy,
+                                aggregation=budget.aggregation,
+                            )
+                        )
+                    continue
+                if actual > budget.maximum:
+                    issues.append(
+                        PerformanceIssue(
+                            kind="budget",
+                            code="budget-exceeded",
+                            message=(
+                                f"{budget.metric} is {actual:g}; budget is <= {budget.maximum:g}"
+                            ),
+                            metric=budget.metric,
+                            actual=actual,
+                            maximum=budget.maximum,
+                            policy=budget.policy,
+                            aggregation=budget.aggregation,
+                        )
+                    )
+            continue
+
+        values: list[float] = []
+        for run in candidate_runs:
+            actual = _number(run.get(budget.metric))
+            if actual is None:
+                if budget.required:
+                    issues.append(
+                        PerformanceIssue(
+                            kind="invalid",
+                            code="metric-missing",
+                            message=f"required performance metric {budget.metric!r} is missing",
+                            metric=budget.metric,
+                            maximum=budget.maximum,
+                            policy=budget.policy,
+                            aggregation=budget.aggregation,
+                        )
+                    )
+                continue
+            values.append(actual)
+        if not values:
+            continue
+
+        med = float(median(values))
+        p95 = nearest_rank_percentile(values, 95.0)
+        p95_limit = budget.p95_maximum if budget.p95_maximum is not None else budget.maximum
+        if med > budget.maximum:
             issues.append(
                 PerformanceIssue(
                     kind="budget",
-                    code="budget-exceeded",
-                    message=f"{budget.metric} is {actual:g}; budget is <= {budget.maximum:g}",
+                    code="series-median-exceeded",
+                    message=(
+                        f"{budget.metric} median is {med:g} (n={len(values)}); "
+                        f"budget is <= {budget.maximum:g}"
+                    ),
                     metric=budget.metric,
-                    actual=actual,
+                    actual=med,
                     maximum=budget.maximum,
                     policy=budget.policy,
+                    aggregation=budget.aggregation,
                 )
             )
+        if p95 > p95_limit:
+            issues.append(
+                PerformanceIssue(
+                    kind="budget",
+                    code="series-p95-exceeded",
+                    message=(
+                        f"{budget.metric} p95 is {p95:g} (n={len(values)}, max={max(values):g}); "
+                        f"tail budget is <= {p95_limit:g}"
+                    ),
+                    metric=budget.metric,
+                    actual=p95,
+                    maximum=p95_limit,
+                    policy=budget.policy,
+                    aggregation=budget.aggregation,
+                )
+            )
+        if budget.paired_ratio_maximum is not None and control_runs:
+            control_values = [
+                val for run in control_runs if (val := _number(run.get(budget.metric))) is not None
+            ]
+            ratio: float | None = None
+            ratio_kind = "condition median ratio"
+            if len(values) == len(candidate_runs) == len(control_runs) == len(
+                control_values
+            ) and all(val > 0 for val in control_values):
+                ratio = float(
+                    median(cand / ctrl for cand, ctrl in zip(values, control_values, strict=True))
+                )
+                ratio_kind = "paired median ratio"
+            elif control_values:
+                control_med = float(median(control_values))
+                if control_med > 0:
+                    ratio = med / control_med
+            if ratio is not None and ratio > budget.paired_ratio_maximum:
+                issues.append(
+                    PerformanceIssue(
+                        kind="budget",
+                        code="series-paired-ratio-exceeded",
+                        message=(
+                            f"{budget.metric} {ratio_kind} is {ratio:.3f}x; "
+                            f"budget is <= {budget.paired_ratio_maximum:g}x"
+                        ),
+                        metric=budget.metric,
+                        actual=round(ratio, 4),
+                        maximum=budget.paired_ratio_maximum,
+                        policy=budget.policy,
+                        aggregation=budget.aggregation,
+                    )
+                )
     return issues
 
 
 def blocking_issues(issues: list[PerformanceIssue]) -> list[PerformanceIssue]:
-    """Return invalid evidence and exceeded hard gates, not roadmap targets."""
+    """Return invalid evidence and exceeded hard gates, not roadmap targets or single-run tail notes."""
     return [
         issue
         for issue in issues
-        if issue.kind == "invalid" or (issue.kind == "budget" and issue.policy == "gate")
+        if issue.kind == "invalid"
+        or (
+            issue.kind == "budget"
+            and issue.policy == "gate"
+            and issue.code != "series-tail-exceedance"
+        )
     ]
 
 

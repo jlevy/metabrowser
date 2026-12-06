@@ -65,11 +65,19 @@ sys.path.insert(0, str(REPO))
 
 from devtools.bench_serving import MetabBuild, attest_installed_wheel, resolve_metab_build
 from devtools.check_startup_scripts import RESOURCE_TIMING_HEADER_BYTES
+from devtools.host_telemetry import (
+    HostTelemetrySample,
+    diff_host_telemetry,
+    format_contention_brief,
+    sample_host_telemetry,
+)
 from devtools.web_performance import (
     blocking_issues,
     budget_issues,
     format_issues,
     load_performance_config,
+    nearest_rank_percentile,
+    series_budget_issues,
     validity_issues,
 )
 from metabrowser.delivery import sent_size
@@ -1187,6 +1195,7 @@ def _serve_root(args: argparse.Namespace, root: Path, corpus_label: str, files: 
     else:
         raise SystemExit(f"server did not come up on {port}; see {log}")
 
+    host_telemetry_before = sample_host_telemetry(process.pid).to_dict()
     PENDING.write_text(
         json.dumps(
             {
@@ -1199,6 +1208,7 @@ def _serve_root(args: argparse.Namespace, root: Path, corpus_label: str, files: 
                 "corpus_launch_marker": corpus_launch_marker,
                 "corpus_shape": _corpus_shape(root),
                 **provenance,
+                "host_telemetry_before": host_telemetry_before,
                 "inventory_provider_requested": args.provider,
                 "note": args.note,
                 "server_executable": str(build.executable),
@@ -1377,6 +1387,19 @@ def cmd_record(args: argparse.Namespace) -> int:
         "inventory_provider": inventory_provider,
         "inventory_contract": inventory_contract,
     }
+    if "host_telemetry" not in run:
+        before_raw: object = pending.get("host_telemetry_before")
+        before_sample = HostTelemetrySample.from_dict(before_raw)
+        if before_sample is not None:
+            server_pid = pending.get("server_pid")
+            target_pid = (
+                server_pid
+                if isinstance(server_pid, int) and not isinstance(server_pid, bool)
+                else before_sample.pid
+            )
+            run["host_telemetry"] = diff_host_telemetry(
+                before_sample, sample_host_telemetry(target_pid)
+            )
     if not is_server_sample:
         # What the page was sent on loopback is kept beside the gate's number, which is
         # what the remote path sends (_startup_script_transfer_kb).
@@ -1418,21 +1441,55 @@ def cmd_record(args: argparse.Namespace) -> int:
     hard: list[Any] = []
     if config is not None:
         misses = [issue for issue in budget_issues(run, config) if issue.kind == "budget"]
-        hard = [issue for issue in misses if issue.policy == "gate"]
+        hard = blocking_issues(misses)
+        tail_notes = [issue for issue in misses if issue.code == "series-tail-exceedance"]
         targets = [issue for issue in misses if issue.policy == "target"]
         print(
             f"performance budgets: {len(hard)} hard-gate miss(es), "
+            f"{len(tail_notes)} series-tail exceedance(s), "
             f"{len(targets)} roadmap-target miss(es)"
         )
+        if tail_notes:
+            print(
+                "series-tail exceedance(s) retained as evidence (judged across runs by `compare`):"
+            )
+            print(format_issues(tail_notes))
         if hard:
             print("run retained as evidence, but its hard performance gate failed:")
             print(format_issues(hard))
     return 1 if hard else 0
 
 
+def cmd_warmup(args: argparse.Namespace) -> int:
+    """Run one unmeasured Chrome/Xvfb + CDP input warmup pass outside the ledger."""
+    node = shutil.which("node")
+    if node is None:
+        raise SystemExit("node is required for browser warmup")
+    command = [
+        node,
+        str(CAPTURE_BROWSER),
+        "--warmup",
+        "--width",
+        str(args.width),
+        "--height",
+        str(args.height),
+    ]
+    if args.chrome:
+        command.extend(["--chrome", args.chrome])
+    if args.headed:
+        command.append("--headed")
+    if args.output:
+        command.extend(["--output", str(Path(args.output).expanduser().resolve())])
+    result = subprocess.run(command, cwd=REPO, check=False)
+    return result.returncode
+
+
 def cmd_capture(args: argparse.Namespace) -> int:
     """Capture one Chrome profile with trusted input, then optionally record it."""
     scenario = getattr(args, "scenario", "")
+    net_log = bool(getattr(args, "net_log", False))
+    net_log_file = str(getattr(args, "net_log_file", "") or "")
+    warmup_first = bool(getattr(args, "warmup_first", False))
     if args.record and not args.headed:
         raise SystemExit("--headed is required when --record creates acceptance evidence")
     if args.record and scenario:
@@ -1471,11 +1528,29 @@ def cmd_capture(args: argparse.Namespace) -> int:
         command.extend(["--chrome", args.chrome])
     if args.headed:
         command.append("--headed")
+    if net_log:
+        command.append("--net-log")
+    if net_log_file:
+        command.extend(["--net-log-file", str(Path(net_log_file).expanduser().resolve())])
+    if warmup_first:
+        command.append("--warmup-first")
     if scenario:
         command.extend(["--scenario", scenario])
     if scenario == "git-history-depth":
         command.extend(["--history-rows", str(args.history_rows)])
+    server_pid = pending.get("server_pid")
+    telemetry_pid = (
+        server_pid if isinstance(server_pid, int) and not isinstance(server_pid, bool) else None
+    )
+    telemetry_before = sample_host_telemetry(telemetry_pid)
     result = subprocess.run(command, cwd=REPO, check=False)
+    telemetry_after = sample_host_telemetry(telemetry_pid)
+    if result.returncode == 0 and output.is_file():
+        with suppress(OSError, ValueError):
+            captured = json.loads(output.read_text(encoding="utf-8"))
+            if isinstance(captured, dict):
+                captured["host_telemetry"] = diff_host_telemetry(telemetry_before, telemetry_after)
+                output.write_text(f"{json.dumps(captured, indent=2)}\n", encoding="utf-8")
     if result.returncode != 0 or not args.record:
         return result.returncode
     return cmd_record(
@@ -1741,14 +1816,49 @@ def cmd_compare(args: argparse.Namespace) -> int:
             if invalid:
                 evidence_errors.append(f"{label} run {index}:\n{format_issues(invalid)}")
 
+    control_label = labels[0]
+    candidate_runs = browser_by_label[candidate_label]
+    control_runs = browser_by_label[control_label] if control_label != candidate_label else None
     candidate_issues = [
         issue
-        for run in browser_by_label[candidate_label]
-        for issue in budget_issues(run, config)
+        for issue in series_budget_issues(candidate_runs, config, control_runs=control_runs)
         if issue.kind == "budget"
     ]
     hard_failures = blocking_issues(candidate_issues)
     target_misses = [issue for issue in candidate_issues if issue.policy == "target"]
+    tail_observations: list[str] = []
+    for budget in config.budgets:
+        if budget.aggregation != "series_tail":
+            continue
+        values = [
+            float(run[budget.metric])
+            for run in candidate_runs
+            if isinstance(run.get(budget.metric), (int, float))
+            and not isinstance(run.get(budget.metric), bool)
+        ]
+        if not values:
+            continue
+        outliers = [
+            run
+            for run in candidate_runs
+            if isinstance(run.get(budget.metric), (int, float))
+            and not isinstance(run.get(budget.metric), bool)
+            and float(run[budget.metric]) > budget.maximum
+        ]
+        if outliers:
+            p95 = nearest_rank_percentile(values, 95.0)
+            detail = (
+                f"{budget.metric}: {len(outliers)}/{len(values)} run(s) exceeded "
+                f"{budget.maximum:g} (median={median(values):g}, p95={p95:g}, max={max(values):g})"
+            )
+            contention_notes = [
+                brief
+                for run in outliers
+                if (brief := format_contention_brief(run.get("host_telemetry"))) is not None
+            ]
+            if contention_notes:
+                detail += f" [{'; '.join(contention_notes[:3])}]"
+            tail_observations.append(detail)
 
     print()
     print(f"Performance gate ({candidate_label} is the candidate):")
@@ -1761,6 +1871,10 @@ def cmd_compare(args: argparse.Namespace) -> int:
         print(format_issues(hard_failures))
     if not evidence_errors and not hard_failures:
         print("  PASS — evidence is admissible and every hard responsiveness budget passed")
+    if tail_observations:
+        print("  Series-tail observations:")
+        for note in tail_observations:
+            print(f"  - {note}")
     if target_misses:
         unique_targets = sorted({issue.message for issue in target_misses})
         print("  Roadmap targets still open:")
@@ -2315,6 +2429,25 @@ def main(argv: list[str] | None = None) -> int:
     )
     record.set_defaults(func=cmd_record)
 
+    warmup = sub.add_parser(
+        "warmup",
+        help="run one unmeasured Chrome/Xvfb + CDP input warmup pass before a schedule starts",
+    )
+    warmup.add_argument("--chrome", default="", help="Chrome or Chromium executable")
+    warmup.add_argument(
+        "--headed",
+        action="store_true",
+        help="warm up headed Chrome (recommended on Xvfb before chronological slot 1)",
+    )
+    warmup.add_argument("--width", type=int, default=1600)
+    warmup.add_argument("--height", type=int, default=900)
+    warmup.add_argument(
+        "--output",
+        default="",
+        help="optional path to write the unmeasured warmup metadata receipt JSON",
+    )
+    warmup.set_defaults(func=cmd_warmup)
+
     capture = sub.add_parser(
         "capture",
         help="capture a fresh Chrome profile with trusted input for the pending serve run",
@@ -2325,6 +2458,21 @@ def main(argv: list[str] | None = None) -> int:
         "--headed",
         action="store_true",
         help="show and foreground Chrome; required for acceptance-quality visual timing",
+    )
+    capture.add_argument(
+        "--net-log",
+        action="store_true",
+        help="capture an out-of-band Chrome NetLog (Default mode) and attach a redacted summary",
+    )
+    capture.add_argument(
+        "--net-log-file",
+        default="",
+        help="keep the raw Chrome NetLog at this sidecar path (implies --net-log)",
+    )
+    capture.add_argument(
+        "--warmup-first",
+        action="store_true",
+        help="run one unmeasured Chrome/Xvfb warmup pass before the measured capture",
     )
     capture.add_argument("--timeout-ms", type=int, default=180_000)
     capture.add_argument("--width", type=int, default=1600)
