@@ -5,7 +5,7 @@ title: Qualify Codex and Claude desktop chat UX parity
 kind: task
 status: in_progress
 priority: 2
-version: 17
+version: 18
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
 refs:
   - kind: pr
@@ -32,10 +32,11 @@ child_order_hints:
   - is-01m93w61zvfd585g9h70tjmr9x
   - is-01m93w631q5jes576rtz9q1wy0
   - is-01m93w6eqxfp0kgehssfd48ms7
+  - is-01m96ehwjg4e03q0d7aqm3e8rm
 hold: null
 hold_until: null
 created_at: 2026-12-05T19:48:06.776Z
-updated_at: 2026-12-05T20:32:20.109Z
+updated_at: 2026-12-06T19:51:04.527Z
 started_at: 2026-12-05T19:49:41.608Z
 ---
 Use the agent-chat parity workbook to verify Codex and Claude Code Desktop against Metabrowser on matched transcripts. Capture reader gaps separately from provider-native control capabilities. Track attachments, structured tool and diff cards, task state, transcript navigation and live lifecycle coverage.
