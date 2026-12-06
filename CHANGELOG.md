@@ -72,13 +72,25 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - Plugin data hooks send `X-Content-Type-Options: nosniff`. Hooks that serve JavaScript
   or CSS must send the matching media type.
   See [Python Data Hooks](docs/plugin-sdk-reference.md#http-headers).
+- Quick Search shows newly indexed file matches while pull requests are still loading.
+- Use shared breathing placeholders and quiet progress marks across GitHub, file views,
+  collection scans, and diagnostics.
+  Keep existing results, scan counts, and actionable notices visible as updates arrive.
 
 ### Performance
 
 - **Startup stylesheet delivery:** Prepare the installed KPress token stylesheet before
   serving, so its first request does not repeat a file read or wait for compression
   alongside the inventory.
+
 - Reduce scheduling overhead for file inventory progress and directory reads.
+
+- Size the first Treemap draw after laying out its legend.
+  Preserve the map and hover state when resize notifications leave the drawing area
+  unchanged.
+
+- Keep the current Bytes preview when a pane resize leaves its line breaks and line
+  height unchanged. Reflow loaded bytes when the available layout changes.
 
 ### Guidelines and Content
 
