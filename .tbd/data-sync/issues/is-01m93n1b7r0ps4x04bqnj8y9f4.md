@@ -5,7 +5,7 @@ title: Attribute native Treemap startup and interaction delays
 kind: task
 status: in_progress
 priority: 2
-version: 8
+version: 9
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -19,7 +19,7 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-12-05T17:46:39.223Z
-updated_at: 2026-12-05T23:41:12.395Z
+updated_at: 2026-12-06T17:55:05.701Z
 started_at: 2026-12-05T17:50:17.194Z
 ---
 Review all failed Treemap rows from the exact native qualification and quiet replay. Separate tab-to-request, rollup response/body, label mounting, frame, font/geometry and hover work. Prioritize repeatable user-visible latency before DOM microbench ratios. Use existing traces where possible, instrument narrowly, and confirm material treatment with independent paired runs.
@@ -35,3 +35,5 @@ Private Treemap handshake derivative now pauses before first measured switch whi
 Astra independently confirmed Treemap V2 44e8854e, original preserved, four injections reproduced and ten recovery cases passed. Uncertain release evidence now preserves exact six-switch stock result under the old refusal. Focused actual Swift main-actor/page generation bridge is delegated as new private stage with no build/launch while local verification runs.
 
 Private Swift bridge draft 75c665cc generated exact reversible archived native source with callback tick/location binding and stock evidence store. Independent static review active. Native compilation, driver coordination, independent process/suspend observation and pinned foreground control are pending.
+
+Exact Swift V3 at manifest 39eabe24ec9aca35f0650613f5080ddca8d904f4130cb77d595c467778217402 compiled WebKitDriver with Xcode 26.6 and Swift 6.3.3 in 55.86 s. Includes independent-source-reviewed termination path. No runtime or performance conclusion. Compile receipt in external evidence manifest 86dc8b376eead559c45201235e63d820f58816b8acbd7876612129c930ed552a.

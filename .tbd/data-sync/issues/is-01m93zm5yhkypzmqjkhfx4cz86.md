@@ -5,7 +5,7 @@ title: Keep cold filename results independent of pull request polling
 kind: bug
 status: in_progress
 priority: 1
-version: 20
+version: 21
 spec_path: docs/project/specs/active/plan-2026-07-17-scalable-file-search.md
 refs:
   - kind: pr
@@ -35,7 +35,7 @@ parent_id: is-01kxnx9waq2h69ey9kb0mcg5hq
 hold: null
 hold_until: null
 created_at: 2026-12-05T20:51:42.160Z
-updated_at: 2026-12-05T23:34:18.108Z
+updated_at: 2026-12-06T17:55:04.819Z
 started_at: 2026-12-05T20:53:03.041Z
 ---
 Held 0.17.0 wheel on an isolated public direct PR view with about 15,000 files. The stock catalog completed about 75 ms after trusted query input, but one actionable file row appeared only about 6.39 seconds after input, near the completed filename candidate batch. Warm plain-folder wiring returned in 29.6 ms in a separate one-sample pilot. The direct-PR warm follow-up refused on input handling and supplies no paired comparison. The held palette defers catalog refresh while the mixed search is searching, and PR lookup can recheck on 180/400/800/1600/3000 ms delays. Verify the precise boundary with provider events and make catalog-backed file refresh independent of the PR provider without restarting its polling or breaking selection, cancellation, or fallback. Keep performance inference distinct from single-path reproduction. Scope as focused stabilization, separate from the held release artifacts.
@@ -67,3 +67,5 @@ Equivalent focused Chrome fixture fails held parent: rows empty while one origin
 Focused exact normal Chrome red/green evidence archived as ff4d0ad8 with matching final fixture byte hashes and original Chrome start records. Pytest output is retained as exact tool-result excerpts, no raw pytest file existed. Installed CLI guide evidence fc4fa73e verifies all five steps against test-only head 472d82bf. Separate full verify passed the lint, startup budget and parity stage and is running parallel tests; hosted CI remains pending.
 
 Exact 472d82bf test-only PR head finished hosted CI with 20 successful jobs and one expected skip; ci-ok 145871429171 green. Local full gate still running on external APFS with standard lint and startup budget already passed. Product latency, draft state and release holds remain unchanged.
+
+Exact local full verification reported two unit failures in unchanged files, a parity worker watchdog and a delimited cursor assertion. Both selected cases passed together in isolation at 472d82bf. Exact hosted CI 47582435019 remains green. The frozen one-host sparse synthetic V1 refused all cells because of fixture omissions; V2 with exact wheel scheduler and local warm no-op observed all four with clean teardown. Held rows appeared at 1299.4 and 1271.0 ms after original Pulls reply. Candidate one opened before original reply (201.7 ms row, 219.4 ms open). Candidate two row appeared at 1572.0 ms after the fixture published at 1556.8 ms; no population or qualification inference. All evidence preserved, full protected confirmation remains pending.
