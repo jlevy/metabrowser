@@ -245,7 +245,7 @@ def resolve_service_cgroup_dir(cgroup_root: Path, cgroup_path: str) -> Path | No
     Never falls back to *cgroup_root* when *cgroup_path* names a nested service
     slice or escapes the hierarchy via ``..``.
     """
-    if not cgroup_path.startswith("/"):
+    if not cgroup_path.startswith("/") or "\x00" in cgroup_path:
         return None
     relative_parts = [part for part in cgroup_path.split("/") if part and part != "."]
     if any(part == ".." for part in relative_parts):

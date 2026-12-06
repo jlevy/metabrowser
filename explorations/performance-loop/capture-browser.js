@@ -332,14 +332,26 @@ async function cleanupCapture(
   } catch (error) {
     errors.push(error);
   }
+  let chromeStopped = false;
   try {
     await stopChrome(chrome);
-    if (typeof afterChromeExit === "function") {
-      await afterChromeExit();
-    }
-    await removeChromeProfile(profileDirectory);
+    chromeStopped = true;
   } catch (error) {
     errors.push(error);
+  }
+  if (chromeStopped) {
+    if (typeof afterChromeExit === "function") {
+      try {
+        await afterChromeExit();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    try {
+      await removeChromeProfile(profileDirectory);
+    } catch (error) {
+      errors.push(error);
+    }
   }
   if (errors.length > captureErrors.length) {
     // Include both messages in the CLI's stack output as well as retaining the

@@ -242,3 +242,67 @@ def test_snapshot_dict_roundtrip_and_parsers(tmp_path: Path) -> None:
     )
     assert parse_proc_stat_cpu("cpu  10 20 30 40 5 1 2 7\n") is not None
     assert parse_proc_stat_cpu("cpu  10 20 30\n") is None
+
+
+def test_cgroup_nul_byte_and_edge_deltas_degrade_safely(tmp_path: Path) -> None:
+    cgroup_root = tmp_path / "cgroup"
+    cgroup_root.mkdir()
+    # Embedded NUL byte must return None cleanly without raising ValueError in Path.resolve().
+    assert resolve_service_cgroup_dir(cgroup_root, "/system.slice/bad\x00service") is None
+
+    proc_root = tmp_path / "proc"
+    _write_fake_linux_proc(
+        proc_root,
+        cgroup_root,
+        pid=500,
+        cgroup_rel_path="/system.slice/slice-a.service",
+        usage_usec=10_000,
+        nr_throttled=5,
+        throttled_usec=5_000,
+        psi_cpu_some=500,
+        steal_ticks=10,
+        total_other_ticks=990,
+    )
+    before = sample_host_telemetry(500, proc_root=proc_root, cgroup_root=cgroup_root, clk_tck=100)
+
+    # Same cgroup, zero total tick delta, and counter reset (after < before) on usage/psi.
+    _write_fake_linux_proc(
+        proc_root,
+        cgroup_root,
+        pid=500,
+        cgroup_rel_path="/system.slice/slice-a.service",
+        usage_usec=2_000,
+        nr_throttled=2,
+        throttled_usec=1_000,
+        psi_cpu_some=100,
+        steal_ticks=10,
+        total_other_ticks=990,
+    )
+    after_reset = sample_host_telemetry(
+        500, proc_root=proc_root, cgroup_root=cgroup_root, clk_tck=100
+    )
+    reset_delta = diff_host_telemetry(before, after_reset)
+    assert reset_delta["cgroup_v2"]["usage_usec_delta"] is None
+    assert reset_delta["cgroup_v2"]["nr_throttled_delta"] is None
+    assert reset_delta["cgroup_v2"]["throttled_usec_delta"] is None
+    assert reset_delta["psi"]["cpu"]["some_total_usec_delta"] is None
+    assert reset_delta["cpu_stat"]["total_ticks_delta"] == 0
+    assert reset_delta["cpu_stat"]["steal_pct"] is None
+
+    # Cgroup path change between before and after must mark cgroup_v2 unavailable.
+    _write_fake_linux_proc(
+        proc_root,
+        cgroup_root,
+        pid=500,
+        cgroup_rel_path="/system.slice/slice-b.service",
+        usage_usec=20_000,
+        nr_throttled=6,
+        throttled_usec=6_000,
+    )
+    after_moved = sample_host_telemetry(
+        500, proc_root=proc_root, cgroup_root=cgroup_root, clk_tck=100
+    )
+    moved_delta = diff_host_telemetry(before, after_moved)
+    assert moved_delta["cgroup_v2"]["available"] is False
+    assert moved_delta["cgroup_v2"]["reason"] == "cgroup-path-changed"
+    assert moved_delta["cgroup_v2"]["usage_usec_delta"] is None

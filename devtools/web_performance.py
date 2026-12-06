@@ -190,6 +190,10 @@ def load_performance_config(path: Path) -> PerformanceConfig:
         p95_raw = item.get("p95_maximum")
         p95_maximum: float | None = None
         if p95_raw is not None:
+            if aggregation_raw != "series_tail":
+                raise ValueError(
+                    f"metrics.{metric}.p95_maximum is only valid when aggregation = 'series_tail'"
+                )
             if (
                 not isinstance(p95_raw, (int, float))
                 or isinstance(p95_raw, bool)
@@ -200,6 +204,11 @@ def load_performance_config(path: Path) -> PerformanceConfig:
         paired_ratio_raw = item.get("paired_ratio_maximum")
         paired_ratio_maximum: float | None = None
         if paired_ratio_raw is not None:
+            if aggregation_raw != "series_tail":
+                raise ValueError(
+                    f"metrics.{metric}.paired_ratio_maximum is only valid when "
+                    "aggregation = 'series_tail'"
+                )
             if (
                 not isinstance(paired_ratio_raw, (int, float))
                 or isinstance(paired_ratio_raw, bool)
@@ -594,7 +603,9 @@ def series_budget_issues(
             ]
             ratio: float | None = None
             ratio_kind = "condition median ratio"
-            if len(control_values) == len(values) and all(val > 0 for val in control_values):
+            if len(values) == len(candidate_runs) == len(control_runs) == len(
+                control_values
+            ) and all(val > 0 for val in control_values):
                 ratio = float(
                     median(cand / ctrl for cand, ctrl in zip(values, control_values, strict=True))
                 )

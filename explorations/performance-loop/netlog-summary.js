@@ -12,13 +12,18 @@ const MAX_SLOWEST_REQUESTS = 10;
 const NETLOG_SUMMARY_SCHEMA = "chrome-netlog-summary/v1";
 const NETLOG_CAPTURE_MODE = "Default";
 
-const DNS_EVENT_NAMES = new Set([
-  "HOST_RESOLVER_IMPL_REQUEST",
-  "HOST_RESOLVER_MANAGER_REQUEST",
-  "HOST_RESOLVER_SYSTEM_TASK",
-]);
+// Ordered from outer Chromium envelope to inner task fallback so nested
+// spans (e.g. TCP_CONNECT wrapping TCP_CONNECT_ATTEMPT, or HOST_RESOLVER_*_REQUEST
+// wrapping HOST_RESOLVER_SYSTEM_TASK) are never double-counted.
+const DNS_EVENT_TIERS = [
+  ["HOST_RESOLVER_MANAGER_REQUEST"],
+  ["HOST_RESOLVER_IMPL_REQUEST"],
+  ["HOST_RESOLVER_SYSTEM_TASK"],
+];
 
-const CONNECT_EVENT_NAMES = new Set(["TCP_CONNECT", "TCP_CONNECT_ATTEMPT"]);
+const CONNECT_EVENT_TIERS = [["TCP_CONNECT"], ["TCP_CONNECT_ATTEMPT"]];
+
+const TRACKED_SUBPHASE_EVENTS = new Set([...DNS_EVENT_TIERS.flat(), ...CONNECT_EVENT_TIERS.flat()]);
 
 function isSignedInt32(value) {
   return Number.isInteger(value) && value >= INT32_MIN && value <= INT32_MAX;
@@ -50,6 +55,9 @@ function sanitizeUrlPath(rawUrl, targetOrigin) {
   try {
     parsed = new URL(rawUrl);
   } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return null;
   }
   if (targetOrigin && parsed.origin !== targetOrigin) {
@@ -120,12 +128,24 @@ function summarizeNetLogObject(document, options = {}) {
   }
 
   let targetOrigin = "";
-  if (options.targetOrigin) {
-    try {
-      targetOrigin = new URL(options.targetOrigin).origin;
-    } catch {
-      targetOrigin = "";
+  if (
+    options.targetOrigin !== undefined &&
+    options.targetOrigin !== null &&
+    options.targetOrigin !== ""
+  ) {
+    if (typeof options.targetOrigin !== "string") {
+      return unavailableSummary("invalid target origin");
     }
+    let parsedTarget;
+    try {
+      parsedTarget = new URL(options.targetOrigin);
+    } catch {
+      return unavailableSummary("invalid target origin");
+    }
+    if (parsedTarget.protocol !== "http:" && parsedTarget.protocol !== "https:") {
+      return unavailableSummary("invalid target origin");
+    }
+    targetOrigin = parsedTarget.origin;
   }
 
   const eventTypeByCode = invertNameMap(constants.logEventTypes);
@@ -140,9 +160,7 @@ function summarizeNetLogObject(document, options = {}) {
     let record = sourceRecords.get(sourceId);
     if (!record) {
       record = {
-        connectMs: 0,
         dependencies: new Set(),
-        dnsMs: 0,
         firstTimeMs: null,
         headersEndMs: null,
         id: sourceId,
@@ -234,35 +252,18 @@ function summarizeNetLogObject(document, options = {}) {
         record.lastBodyEndMs = timeMs;
       }
       sumSpanMs(record.openPhases, eventName, phaseName, timeMs, record.phaseTotals);
-    } else if (DNS_EVENT_NAMES.has(eventName) || CONNECT_EVENT_NAMES.has(eventName)) {
+    } else if (TRACKED_SUBPHASE_EVENTS.has(eventName)) {
       sumSpanMs(record.openPhases, eventName, phaseName, timeMs, record.phaseTotals);
     }
   }
 
-  const directPhaseSum = (record, names) => {
-    let total = 0;
-    let found = false;
-    for (const name of names) {
-      if (record.phaseTotals.has(name)) {
-        total += record.phaseTotals.get(name);
-        found = true;
-      }
-    }
-    return found ? total : null;
-  };
-
-  const linkedPhaseSum = (rootRecord, names) => {
+  const collectLinkedRecords = (rootRecord) => {
     const visited = new Set([rootRecord.id]);
     const queue = [rootRecord];
-    let total = 0;
-    let found = false;
+    const records = [];
     while (queue.length > 0) {
       const current = queue.shift();
-      const local = directPhaseSum(current, names);
-      if (local !== null) {
-        total += local;
-        found = true;
-      }
+      records.push(current);
       for (const depId of current.dependencies) {
         if (!visited.has(depId)) {
           visited.add(depId);
@@ -273,7 +274,26 @@ function summarizeNetLogObject(document, options = {}) {
         }
       }
     }
-    return found ? total : null;
+    return records;
+  };
+
+  const linkedTieredPhaseSum = (linkedRecords, tiers) => {
+    for (const tierNames of tiers) {
+      let total = 0;
+      let found = false;
+      for (const current of linkedRecords) {
+        for (const name of tierNames) {
+          if (current.phaseTotals.has(name)) {
+            total += current.phaseTotals.get(name);
+            found = true;
+          }
+        }
+      }
+      if (found) {
+        return total;
+      }
+    }
+    return null;
   };
 
   const requests = [];
@@ -292,8 +312,9 @@ function summarizeNetLogObject(document, options = {}) {
       startMs !== null && record.sendRequestBeginMs !== null
         ? Math.max(0, record.sendRequestBeginMs - startMs)
         : null;
-    const dnsMs = linkedPhaseSum(record, DNS_EVENT_NAMES);
-    const socketConnectMs = linkedPhaseSum(record, CONNECT_EVENT_NAMES);
+    const linkedRecords = collectLinkedRecords(record);
+    const dnsMs = linkedTieredPhaseSum(linkedRecords, DNS_EVENT_TIERS);
+    const socketConnectMs = linkedTieredPhaseSum(linkedRecords, CONNECT_EVENT_TIERS);
     const sendRequestMs = record.phaseTotals.get("HTTP_TRANSACTION_SEND_REQUEST") ?? null;
     const readHeadersMs = record.phaseTotals.get("HTTP_TRANSACTION_READ_HEADERS") ?? null;
 

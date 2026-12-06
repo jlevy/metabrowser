@@ -1328,3 +1328,149 @@ main().catch((error) => {
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == "warmup and netlog lifecycle ok\n"
+
+
+def test_netlog_nested_envelopes_fail_closed_origin_and_cleanup_on_post_exit_error() -> None:
+    """Cover Review A1-A3 hardening: nested NetLog spans, fail-closed targetOrigin, scheme filtering, and teardown cleanup."""
+    netlog_module = ROOT / "explorations" / "performance-loop" / "netlog-summary.js"
+    script = r"""
+const assert = require("node:assert/strict");
+const {EventEmitter} = require("node:events");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const netlog = require(process.argv[1]);
+const captureSource = fs.readFileSync(process.argv[2], "utf8");
+
+// 1. Nested TCP_CONNECT wrapping TCP_CONNECT_ATTEMPT and HOST_RESOLVER_MANAGER_REQUEST
+// wrapping HOST_RESOLVER_SYSTEM_TASK must NOT double-count (~2x).
+const nestedDoc = {
+  constants: {
+    logEventTypes: {
+      REQUEST_ALIVE: 1,
+      URL_REQUEST_START_JOB: 2,
+      HOST_RESOLVER_MANAGER_REQUEST: 3,
+      HOST_RESOLVER_SYSTEM_TASK: 4,
+      TCP_CONNECT: 5,
+      TCP_CONNECT_ATTEMPT: 6,
+      HTTP_TRANSACTION_SEND_REQUEST: 7,
+    },
+    logEventPhase: { PHASE_NONE: 0, PHASE_BEGIN: 1, PHASE_END: 2 },
+    logSourceType: { URL_REQUEST: 10, SOCKET: 11, HOST_RESOLVER_IMPL_JOB: 12 },
+  },
+  events: [
+    // Request 1: outer envelopes wrap inner tasks on linked sources.
+    { source: { id: 1, type: 10 }, type: 1, phase: 1, time: "100.0", params: { url: "http://127.0.0.1:8600/outer" } },
+    { source: { id: 1, type: 10 }, type: 2, phase: 0, time: "101.0", params: { source_dependency: { id: 2, type: 11 } } },
+    { source: { id: 2, type: 11 }, type: 5, phase: 1, time: "102.0", params: { source_dependency: { id: 3, type: 12 } } },
+    { source: { id: 2, type: 11 }, type: 6, phase: 1, time: "102.2" },
+    { source: { id: 2, type: 11 }, type: 6, phase: 2, time: "104.2" },
+    { source: { id: 2, type: 11 }, type: 5, phase: 2, time: "104.5" },
+    { source: { id: 3, type: 12 }, type: 3, phase: 1, time: "101.0" },
+    { source: { id: 3, type: 12 }, type: 4, phase: 1, time: "101.1" },
+    { source: { id: 3, type: 12 }, type: 4, phase: 2, time: "101.8" },
+    { source: { id: 3, type: 12 }, type: 3, phase: 2, time: "102.0" },
+    { source: { id: 1, type: 10 }, type: 7, phase: 1, time: "105.0" },
+    { source: { id: 1, type: 10 }, type: 1, phase: 2, time: "110.0" },
+    // Request 2: only inner fallback tasks present (no outer envelope).
+    { source: { id: 21, type: 10 }, type: 1, phase: 1, time: "200.0", params: { url: "http://127.0.0.1:8600/fallback" } },
+    { source: { id: 21, type: 10 }, type: 2, phase: 0, time: "201.0", params: { source_dependency: { id: 22, type: 11 } } },
+    { source: { id: 22, type: 11 }, type: 6, phase: 1, time: "202.0", params: { source_dependency: { id: 23, type: 12 } } },
+    { source: { id: 22, type: 11 }, type: 6, phase: 2, time: "205.0" },
+    { source: { id: 23, type: 12 }, type: 4, phase: 1, time: "201.0" },
+    { source: { id: 23, type: 12 }, type: 4, phase: 2, time: "202.5" },
+    { source: { id: 21, type: 10 }, type: 7, phase: 1, time: "206.0" },
+    { source: { id: 21, type: 10 }, type: 1, phase: 2, time: "212.0" },
+    // Non-HTTP(S) URLs must never leak payloads or local paths even with no targetOrigin.
+    { source: { id: 31, type: 10 }, type: 1, phase: 1, time: "300.0", params: { url: "data:text/plain;base64,U0VDUkVU" } },
+    { source: { id: 31, type: 10 }, type: 1, phase: 2, time: "305.0" },
+    { source: { id: 32, type: 10 }, type: 1, phase: 1, time: "300.0", params: { url: "file:///private/local/secret.txt" } },
+    { source: { id: 32, type: 10 }, type: 1, phase: 2, time: "305.0" },
+  ],
+};
+
+const summary = netlog.summarizeNetLogObject(nestedDoc);
+assert.equal(summary.available, true);
+assert.equal(summary.requests_matched, 2);
+const byPath = Object.fromEntries(summary.slowest_requests.map((item) => [item.path, item]));
+assert.equal(byPath["/outer"].socket_connect_ms, 2.5);
+assert.equal(byPath["/outer"].dns_ms, 1);
+assert.equal(byPath["/fallback"].socket_connect_ms, 3);
+assert.equal(byPath["/fallback"].dns_ms, 1.5);
+assert.ok(!JSON.stringify(summary).includes("U0VDUkVU"));
+assert.ok(!JSON.stringify(summary).includes("secret.txt"));
+
+// 2. Non-empty invalid or non-HTTP(S) targetOrigin must fail closed.
+const badOrigin = netlog.summarizeNetLogObject(nestedDoc, { targetOrigin: "not-a-valid-url" });
+assert.equal(badOrigin.available, false);
+assert.equal(badOrigin.error, "invalid target origin");
+
+const fileOrigin = netlog.summarizeNetLogObject(nestedDoc, { targetOrigin: "file:///tmp/x" });
+assert.equal(fileOrigin.available, false);
+assert.equal(fileOrigin.error, "invalid target origin");
+
+assert.equal(netlog.sanitizeUrlPath("data:text/html,hello", ""), null);
+assert.equal(netlog.sanitizeUrlPath("file:///etc/passwd", ""), null);
+
+// 3. cleanupCapture must still remove profileDirectory even if afterChromeExit throws.
+async function testCleanupIsolation() {
+  const events = [];
+  const chrome = new EventEmitter();
+  chrome.exitCode = null;
+  chrome.signalCode = null;
+  chrome.stderr = { destroy() { events.push("stderr"); } };
+  chrome.unref = () => {};
+  chrome.kill = (signal) => {
+    events.push(signal);
+    queueMicrotask(() => {
+      chrome.signalCode = signal;
+      chrome.emit("exit", null, signal);
+    });
+    return true;
+  };
+  const fakeFs = {
+    promises: {
+      rm: async (dir) => {
+        events.push(`rm:${dir}`);
+      },
+    },
+  };
+  const context = vm.createContext({
+    module: { exports: {} },
+    require: (name) => (name === "node:fs" ? fakeFs : require(name)),
+    process: { stdout: { write() {} } },
+    setTimeout: (cb) => setTimeout(cb, 0),
+    clearTimeout,
+  });
+  vm.runInContext(captureSource, context);
+
+  const postExitError = new Error("disk full rewriting profile");
+  let caught = null;
+  try {
+    await context.cleanupCapture(chrome, { close() {} }, "owned/profile", [], async () => {
+      events.push("afterChromeExit");
+      throw postExitError;
+    });
+  } catch (error) {
+    caught = error;
+  }
+  assert.equal(caught?.name, "AggregateError");
+  assert.equal(caught.errors.length, 1);
+  assert.equal(caught.errors[0], postExitError);
+  assert.deepEqual(events, ["SIGTERM", "stderr", "afterChromeExit", "rm:owned/profile"]);
+  process.stdout.write("review A1-A3 checks ok\n");
+}
+
+testCleanupIsolation().catch((error) => {
+  process.stderr.write(String(error.stack || error) + "\n");
+  process.exitCode = 1;
+});
+"""
+    result = subprocess.run(
+        [require_node(), "-e", script, str(netlog_module), str(CAPTURE)],
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "review A1-A3 checks ok\n"

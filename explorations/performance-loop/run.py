@@ -1818,7 +1818,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
 
     control_label = labels[0]
     candidate_runs = browser_by_label[candidate_label]
-    control_runs = browser_by_label[control_label]
+    control_runs = browser_by_label[control_label] if control_label != candidate_label else None
     candidate_issues = [
         issue
         for issue in series_budget_issues(candidate_runs, config, control_runs=control_runs)
