@@ -96,6 +96,17 @@ export function ensureConversationStyles(doc) {
   return ensureSheet("conversation.css", doc);
 }
 
+/** @param {MetabrowserPublicSdk} mb @param {Record<string, string>} query @param {AbortSignal} signal */
+export async function readConversation(mb, query, signal) {
+  return /** @type {import("./conversation-state.js").ConversationPage} */ (
+    /** @type {unknown} */ (
+      await mb.perf.measureAsync("agents:conversationRead", () =>
+        mb.fetchPluginData("agents", "conversation", query, { signal }),
+      )
+    )
+  );
+}
+
 /** @param {Document} doc @param {string} label */
 export function conversationLoadingIndicator(doc, label) {
   const node = doc.createElement("div");

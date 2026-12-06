@@ -12,6 +12,7 @@ import {
   conversationLoadingIndicator,
   ensureConversationStyles,
   paintIndexStatus,
+  readConversation,
   refusal,
 } from "./support.js";
 
@@ -20,8 +21,8 @@ import {
 /** @typedef {import("./conversation-state.js").ConversationRow} Row */
 /** @typedef {import("./conversation-state.js").ConversationPage} Page */
 /** @typedef {{
- *   sourceText: string, path: string, controller: AbortController | null,
- *   handle: {dispose(): void} | null, failed: boolean
+ *   sourceText: string, path: string, prose: boolean, controller: AbortController | null,
+ *   handle: {dispose(): void} | null, settled: boolean
  * }} MessageFragment */
 
 /** The CSS depth that stays readable in the view pane. Open deeper branches as a
@@ -80,17 +81,30 @@ function age(mb, host, timestamp) {
   host.hidden = !host.firstElementChild;
 }
 
+/** @param {string} source */
+function mayBeStructured(source) {
+  return /^(?:[[{]|(?:`{3,}|~{3,})[ \t]*json[ \t]*\r?\n)/i.test(source.trimStart());
+}
+
 /** @param {string} source @returns {object | null} */
 export function structuredMessage(source) {
-  const start = source.trimStart()[0];
-  if (start !== "{" && start !== "[") {
+  if (!mayBeStructured(source)) {
     return null;
   }
+  const fence = /^(`{3,}|~{3,})[ \t]*json[ \t]*\r?\n([\s\S]*?)\r?\n\1$/i.exec(source.trim());
   try {
-    return JSON.parse(source);
+    const value = JSON.parse(fence?.[2] ?? source);
+    return value !== null && typeof value === "object" ? value : null;
   } catch {
     return null;
   }
+}
+
+/** @param {Document} doc @param {string} value */
+function toolCode(doc, value) {
+  const code = element(doc, "pre", "code-block");
+  code.append(element(doc, "code", "", value));
+  return code;
 }
 
 /** @param {Session} session */
@@ -224,7 +238,7 @@ function makeSourceDialog(host, mb) {
     });
     body.append(sourceView.details);
     try {
-      const structured = await mb.plugins.load("structured");
+      const structured = await mb.loadStructuredTree();
       if (token === request && dialog.open) {
         const outlet = element(doc, "div", "structured-tree-mount");
         waiting?.replaceWith(outlet);
@@ -249,8 +263,9 @@ function makeSourceDialog(host, mb) {
 /** @param {HTMLElement} host @param {HTMLElement} viewHost @param {MetabrowserPublicSdk} mb
  * @param {string} path
  * @param {() => void} onUnavailable Called if the root session has no readable conversation source.
+ * @param {Promise<Page | null>} [openingPage] The root read started with the header.
  */
-export async function mountConversation(host, viewHost, mb, path, onUnavailable) {
+export async function mountConversation(host, viewHost, mb, path, onUnavailable, openingPage) {
   await ensureConversationStyles(host.ownerDocument);
   const doc = host.ownerDocument;
   const panel = element(doc, "div", "agents-conversation");
@@ -514,7 +529,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
 
     /** @param {HTMLElement} text @param {MessageFragment} fragment */
     async function renderFragment(text, fragment) {
-      if (!alive || !active || fragment.controller || fragment.handle || fragment.failed) {
+      if (!alive || !active || fragment.controller || fragment.settled) {
         return;
       }
       const controller = new AbortController();
@@ -523,13 +538,14 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
         const value = structuredMessage(fragment.sourceText);
         const outlet = element(doc, "div");
         const structured = value ? await mb.loadStructuredTree() : null;
-        const markdown = structured
-          ? null
-          : await mb.mountMarkdownFragment(outlet, {
-              path: fragment.path,
-              sourceText: fragment.sourceText,
-              signal: controller.signal,
-            });
+        const markdown =
+          !structured && fragment.prose
+            ? await mb.mountMarkdownFragment(outlet, {
+                path: fragment.path,
+                sourceText: fragment.sourceText,
+                signal: controller.signal,
+              })
+            : null;
         if (fragment.controller !== controller || !alive || !active) {
           markdown?.dispose();
           return;
@@ -545,26 +561,30 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
           text.replaceChildren(outlet);
           const tree = structured.renderInlineTree(outlet, value, { initialExpansion: "embedded" });
           fragment.handle = { dispose: () => tree?.dispose?.() };
-        } else {
+          text.classList.add("agents-conversation-structured");
+        } else if (markdown) {
           text.replaceChildren(...outlet.childNodes);
           fragment.handle = markdown;
+          text.classList.add("agents-conversation-markdown");
+        } else {
+          text.replaceChildren(toolCode(doc, fragment.sourceText));
         }
+        fragment.settled = true;
         fragment.controller = null;
         tail?.scrollIntoView({ block: "end" });
-        text.classList.add(
-          value ? "agents-conversation-structured" : "agents-conversation-markdown",
-        );
         text.removeAttribute("aria-busy");
         fragmentObserver.unobserve(text);
       } catch {
         if (fragment.controller === controller) {
           fragment.controller = null;
-          fragment.failed = true;
+          fragment.settled = true;
           text.removeAttribute("aria-busy");
           text.classList.remove("agents-conversation-rich-text");
           text.replaceChildren(
             element(doc, "div", "agents-conversation-status", "Formatted message unavailable"),
-            doc.createTextNode(fragment.sourceText),
+            fragment.prose
+              ? doc.createTextNode(fragment.sourceText)
+              : toolCode(doc, fragment.sourceText),
           );
           fragmentObserver.unobserve(text);
         }
@@ -612,11 +632,16 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
 
     /** @param {Record<string, string>} query @param {AbortSignal} signal */
     async function read(query, signal) {
-      return /** @type {Page} */ (
-        /** @type {unknown} */ (
-          await mb.fetchPluginData("agents", "conversation", query, { signal })
-        )
-      );
+      if (openingPage && query.path === path && !query.before && !query.after) {
+        const first = openingPage;
+        openingPage = undefined;
+        const page = await first;
+        signal.throwIfAborted();
+        if (page?.source.kind && page.source.kind !== "unavailable") {
+          return page;
+        }
+      }
+      return readConversation(mb, query, signal);
     }
 
     function drawStatus() {
@@ -770,34 +795,39 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       return slot;
     }
 
-    /** @param {HTMLElement} node @param {Row} row */
-    function trackFragment(node, row) {
-      if (!row.text) {
+    /** @param {HTMLElement} node @param {Row} row @param {string | null} [sourceText] @param {boolean} [prose] */
+    function trackFragment(node, row, sourceText = row.text, prose = true) {
+      if (!sourceText) {
         return;
       }
-      node.classList.add("chrome-prose", "agents-conversation-rich-text");
+      if (prose) {
+        node.classList.add("chrome-prose", "agents-conversation-rich-text");
+      }
       node.setAttribute("aria-busy", "true");
       node.replaceChildren(
         element(doc, "span", "agents-conversation-status mb-delayed-loading", "Rendering message…"),
       );
       fragments.set(node, {
-        sourceText: row.text,
+        sourceText,
         path: row.locator.path ?? path,
+        prose,
         controller: null,
         handle: null,
-        failed: false,
+        settled: false,
       });
       if (active) {
         fragmentObserver.observe(node);
       }
     }
 
-    /** @param {HTMLElement} parent @param {string} label @param {string} value */
-    function appendToolText(parent, label, value) {
-      const code = element(doc, "pre", "code-block");
-      code.setAttribute("aria-label", label);
-      code.append(element(doc, "code", "", value));
-      parent.append(element(doc, "p", "agents-conversation-status", label), code);
+    /** @param {Row} row @param {string} value */
+    function toolOutput(row, value) {
+      if (!mayBeStructured(value)) {
+        return toolCode(doc, value);
+      }
+      const host = element(doc, "div");
+      trackFragment(host, row, value, false);
+      return host;
     }
 
     /** @param {Row} row @param {ReadonlySet<string>} ancestry
@@ -879,7 +909,9 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
             details.append(metadata);
           }
           if (tool.command) {
-            appendToolText(details, "Command", tool.command);
+            const command = toolCode(doc, tool.command);
+            command.setAttribute("aria-label", "Command");
+            details.append(element(doc, "p", "agents-conversation-status", "Command"), command);
           }
           if (tool.paths?.length) {
             const files = element(doc, "ul", "agents-conversation-tool-paths");
@@ -898,7 +930,9 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
             details.append(recorded.details);
           }
           if (tool.output) {
-            appendToolText(details, "Output", tool.output);
+            const output = toolOutput(row, tool.output);
+            output.setAttribute("aria-label", "Output");
+            details.append(element(doc, "p", "agents-conversation-status", "Output"), output);
           }
           if (tool.id && tool.phase !== "complete") {
             const link = button(doc, tool.phase === "call" ? "Go to output" : "Go to call", () => {
@@ -935,8 +969,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
         if (row.text) {
           const toolPayload = row.kind === "tool-call" || row.kind === "tool-result";
           if (toolPayload) {
-            const code = element(doc, "pre", "code-block");
-            code.append(element(doc, "code", "", row.text));
+            const code = toolOutput(row, row.text);
             if (row.kind === "tool-call" && tool?.command) {
               const args = disclosure(doc, "Arguments");
               args.details.append(code);
@@ -1126,7 +1159,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
         active = on;
         if (active) {
           for (const [text, fragment] of fragments) {
-            if (!fragment.handle && !fragment.failed) {
+            if (!fragment.settled) {
               fragmentObserver.observe(text);
             }
           }

@@ -20,9 +20,11 @@ import { statusBadge } from "./session-rows.js";
 import {
   agentLabel,
   conversationLoadingIndicator,
+  ensureConversationStyles,
   ensureViewStyles,
   joinGroups,
   openSessionLink,
+  readConversation,
   refusal,
   sessionFile,
   sessionLinkHtml,
@@ -241,6 +243,16 @@ export function mountSession(container, ctx, mb, withHeader) {
   let showConversation = false;
   let automaticConversation = false;
   let conversationLoading = false;
+
+  // Session already has the file address. Fetch its first bounded page as the
+  // independent header and presentation assets load. The header still selects the view.
+  let openingPage = withHeader
+    ? readConversation(mb, { path }, controller.signal).catch(() => null)
+    : undefined;
+  if (withHeader) {
+    void ensureConversationStyles(container.ownerDocument);
+    void import("./conversation.js").catch(() => {});
+  }
 
   container.replaceChildren();
   const root = document.createElement("div");
@@ -528,11 +540,20 @@ export function mountSession(container, ctx, mb, withHeader) {
         return;
       }
       conversationHost.replaceChildren();
-      const mounted = await mountConversation(conversationHost, container, mb, path, () => {
-        if (automaticConversation && showConversation) {
-          void selectMode(false);
-        }
-      });
+      const firstPage = openingPage;
+      openingPage = undefined;
+      const mounted = await mountConversation(
+        conversationHost,
+        container,
+        mb,
+        path,
+        () => {
+          if (automaticConversation && showConversation) {
+            void selectMode(false);
+          }
+        },
+        firstPage,
+      );
       if (disposed) {
         mounted.dispose();
         return;

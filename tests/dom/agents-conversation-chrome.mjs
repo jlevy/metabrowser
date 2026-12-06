@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile } from "node:fs/promises";
+import { appendFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
 
@@ -15,6 +15,28 @@ const wait = (css) => chrome.waitFor(`Boolean(document.querySelector(${selector(
 const click = (css) => chrome.evaluate(`document.querySelector(${selector(css)}).click()`);
 const text = (css) => chrome.evaluate(`document.querySelector(${selector(css)}).textContent`);
 const visibleFrame = ".agents-conversation-frame:not([hidden])";
+
+async function checkTreeDirections(tree) {
+  const root = `${tree} .srow-container[data-path="$"]`;
+  const glyph = `${root} .srow-chevron > svg`;
+  const direction = () =>
+    chrome.evaluate(`(async () => {
+    const icon = document.querySelector(${selector(glyph)});
+    const wrapper = icon.parentElement;
+    await new Promise(requestAnimationFrame);
+    await Promise.all([...icon.getAnimations(), ...wrapper.getAnimations()].map(a => a.finished));
+    const matrix = node => new DOMMatrixReadOnly(getComputedStyle(node).transform === "none"
+      ? undefined : getComputedStyle(node).transform);
+    const angle = matrix(wrapper).multiply(matrix(icon));
+    return [Math.round(angle.a), Math.round(angle.b)];
+  })()`);
+  await wait(`${root}[aria-expanded="true"]`);
+  assert.deepEqual(await direction(), [0, 1], "expanded chevron points down");
+  await click(root);
+  await wait(`${root}[aria-expanded="false"]`);
+  assert.deepEqual(await direction(), [1, 0], "collapsed chevron points right");
+  await click(root);
+}
 
 async function revealActivity(css) {
   await chrome.evaluate(`(() => {
@@ -421,7 +443,7 @@ try {
           {
             type: "tool_result",
             tool_use_id: "toolu_pair_chrome",
-            content: "Fixture pairing output",
+            content: JSON.stringify({ result: "Fixture pairing output" }),
           },
         ],
       },
@@ -474,6 +496,7 @@ try {
     button.click();
   })()`);
   assert.equal(await chrome.evaluate("document.activeElement.textContent"), "Tool output");
+  await wait('.agents-conversation-structured[aria-label="Output"] .structured-tree');
   assert.match(
     await chrome.evaluate("document.activeElement.parentElement.textContent"),
     /Fixture pairing output/,
@@ -607,7 +630,10 @@ try {
     type: "assistant",
     timestamp: new Date().toISOString(),
     isSidechain: true,
-    message: { role: "assistant", content: [{ type: "text", text: JSON.stringify(verdict) }] },
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text: `~~~json\n${JSON.stringify(verdict)}\n~~~` }],
+    },
   };
   const countBeforeVerdict = await chrome.evaluate(
     `document.querySelector(${selector(transcriptList)}).childElementCount`,
@@ -623,12 +649,42 @@ try {
   await wait(outputTree);
   assert.match(await text(outputTree), /risk_level/);
   assert.doesNotMatch(await text(latestMessage), /\{"risk_level":/);
+  await checkTreeDirections(outputTree);
   await click(`${latestMessage} button.agents-conversation-json`);
   await wait(".agents-conversation-source-dialog[open] .structured-tree");
   assert.match(
     await text(".agents-conversation-source-dialog[open] .structured-tree"),
     /assistant/,
   );
+  // An already-indexed fixture can reuse the opening read without a catalog retry.
+  await chrome.send("Page.navigate", { url: `${base}/view/${codex}` });
+  await wait(".agents-conversation-events > li");
+  const startup = await chrome.evaluate(`(() => {
+    const requests = performance.getEntriesByType("resource");
+    const header = requests.find(request =>
+      new URL(request.name).pathname === "/api/plugin/agents/session");
+    const pages = requests.filter(request => {
+      const url = new URL(request.name);
+      return url.pathname === "/api/plugin/agents/conversation" &&
+        !url.searchParams.has("before") && !url.searchParams.has("after");
+    });
+    return {
+      openingBeforeHeader: Boolean(header && pages[0] && pages[0].startTime < header.responseEnd),
+      openingRequests: pages.length,
+    };
+  })()`);
+  assert.deepEqual(startup, { openingBeforeHeader: true, openingRequests: 1 });
+  for (const [path, source] of [
+    ["shape.json", '{"result":{"outcome":"allow"}}'],
+    ["shape.yaml", "result:\n  outcome: allow"],
+  ]) {
+    await writeFile(resolve(root, path), source);
+    await chrome.send("Page.navigate", { url: `${base}/view/${path}` });
+    const treeTab = '#preview-pane > .tab-bar [data-tab="tree"]';
+    await wait(treeTab);
+    await click(treeTab);
+    await checkTreeDirections('#preview-pane [data-active-view="true"] .structured-tree');
+  }
   console.log("Nested Codex and Claude conversations, JSON Tree, focus and live resume passed");
 } finally {
   await chrome.close();

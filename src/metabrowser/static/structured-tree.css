@@ -111,6 +111,11 @@
   color: var(--muted);
 }
 
+/* Tree replaces whole rows, so the wrapper owns the disclosure animation. */
+.srow-chevron > svg.toggle-chevron {
+  transform: none;
+}
+
 .srow-collapsed .srow-chevron {
   transform: rotate(0deg);
 }

@@ -494,6 +494,16 @@ record in JSON Source (`mb-tutm`). Conversation prose uses the shared sans-serif
 The meter shows requests per minute to one decimal place and token rates as whole
 numbers (`mb-6n00`).
 
+Conversation uses the file viewer’s Tree for JSON tool inputs, outputs, and replies,
+including replies consisting of a JSON code fence.
+The shared Tree owns the chevron rotation, and JSON Source retains the original record
+(`mb-xk1z`). Session starts the bounded Conversation read and its assets while it reads
+the header. It consumes a successful opening page once.
+Browser timing records the transcript read separately from the paint (`mb-pq00`). One
+local rollout trace showed the generic file response was 4.7 MB, followed by a 141 KB
+bounded Conversation response.
+The generic file projection happens before Session and is tracked in `mb-m9uk`.
+
 The catalog cache keys reused summaries on discovered family links, so a Claude sidecar
 or new child can update Conversation without an append to the parent transcript
 (`mb-gh12`). Before discovery finishes, an explicit child result can resolve its

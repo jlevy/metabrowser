@@ -16,6 +16,9 @@ async function main() {
     facts: [1],
   });
   assert.deepEqual(structuredMessage("[1,2]"), [1, 2]);
+  assert.deepEqual(structuredMessage('~~~json\n{"result":true}\n~~~'), { result: true });
+  assert.equal(structuredMessage("~~~json\n42\n~~~"), null);
+  assert.equal(structuredMessage("~~~json\n{}\n~~~\nThis is also prose."), null);
   for (const text of ["[link](https://example.com)", "{incomplete", "42", '"quoted"']) {
     assert.equal(structuredMessage(text), null);
   }
