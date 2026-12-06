@@ -5,8 +5,18 @@ title: Keep Agents request-rate precision and Conversation typography consistent
 kind: bug
 status: in_progress
 priority: 2
-version: 4
+version: 6
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1091
+    at: 2026-12-06T20:10:41.179Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47695716120
+    at: 2026-12-06T20:10:41.660Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/pull/1091#pullrequestreview-6212898860
+    at: 2026-12-06T20:10:41.661Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -17,7 +27,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-06T19:51:04.527Z
-updated_at: 2026-12-06T19:58:36.360Z
+updated_at: 2026-12-06T20:10:41.661Z
 started_at: 2026-12-06T19:54:33.112Z
 ---
 Show request rates to one decimal place, keep token readings whole, and use shared sans-serif typography for Conversation prose, including Markdown.
