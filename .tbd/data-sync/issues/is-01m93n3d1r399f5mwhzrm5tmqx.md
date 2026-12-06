@@ -5,7 +5,7 @@ title: Map and strengthen the release performance loop across CLI and macOS
 kind: task
 status: in_progress
 priority: 1
-version: 9
+version: 10
 spec_path: docs/project/specs/active/plan-2026-11-26-post-load-performance.md
 refs:
   - kind: other
@@ -21,7 +21,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-05T17:47:46.615Z
-updated_at: 2026-12-05T23:10:04.049Z
+updated_at: 2026-12-06T17:57:55.121Z
 started_at: 2026-12-05T17:50:17.215Z
 ---
 Use the existing installed-wheel, browser, HTTP, filename search, Git/PR, post-load navigation, content, native and trace probes as one coverage map. Record exact build, hardware, scenario, timing boundary, intervals, applicability and missing evidence. Review CLI first-row maximum as a user-visible goal and characterize tail incidence with a prospective fixed independent design. Cross-link mb-5v9u, mb-ip18, mb-hzl6, mb-md00 and mb-3tjb. Reuse shared records and comparisons. Begin with authentic evidence and only add measurements to answer a named gap.
@@ -37,3 +37,5 @@ Cold filename confirmation contract separates the measured mechanism from infere
 Prospective filename study sensitivity artifact 079f5c12 replays exact binomial planning. With 32 independent pairs and a >500 ms practical win, 22 wins reject in the one-sided calculation. Power about 96/85/64 percent at assumed 80/75/70 percent win probability, respectively. This sensitivity is not an empirical estimate. The separate 100 ms success lower bound is about 91 percent even if 32 of 32 succeed. Freeze assumptions only after instrumentation is viable and before new observations.
 
 Reusable standalone filename provider component evidence 923c1a72 captures populated-catalog scoring on 15K and 100K paths across exact wheels, posted yields and matched results. Its warm provider medians are separate from the keyboard-to-actionable browser objective, which remains pending. Do not pool repeated host measurements or extrapolate to million-file corpora.
+
+The sparse public synthetic Quick Search feasibility covered 15K paths/two exact hits in two counterbalanced pairs. Both held inputs waited for the first Pulls response. Candidate one row and normal keyboard open preceded it; candidate two received its catalog at 1557ms and mounted the row 15ms later. Two pairs on one host, no statistical conclusion or 100ms qualification. All four initial fixture refusals and all four corrected runs retained. The real 201-match corpus, other navigation journeys, and independent hosts remain separate.
