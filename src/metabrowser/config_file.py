@@ -325,7 +325,7 @@ def _parse_portable_yaml_fast(text: str, loader: Any) -> object:
                         return _FALLBACK
                     line = get_lines()[start.line]
                     rest = line[end.column :].lstrip(" ")
-                    if not rest.startswith(":"):
+                    if not rest.startswith(":") or rest[1:2] not in ("", " ", "\r"):
                         return _FALLBACK
                     colon_col = len(line) - len(rest)
                     if colon_col - start.column > _PORTABLE_MAX_KEY_CODE_POINTS:

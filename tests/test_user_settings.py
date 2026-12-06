@@ -115,6 +115,8 @@ def test_portable_fast_path_agrees_with_softschema_across_edge_cases() -> None:
     def exact_equal(left: object, right: object) -> bool:
         if type(left) is not type(right):
             return False
+        if isinstance(left, float) and isinstance(right, float):
+            return left.hex() == right.hex()
         if isinstance(left, dict) and isinstance(right, dict):
             return list(left) == list(right) and all(
                 exact_equal(left[key], right[key]) for key in left
@@ -187,6 +189,11 @@ def test_portable_fast_path_agrees_with_softschema_across_edge_cases() -> None:
         "a: []#comment\n",
         "a: {}#comment\n",
         'a: ["b":1]\n',
+        "a: {b:[1]}\n",
+        "a: {b:{}}\n",
+        "a: {b:{c: 1}}\n",
+        "a: {? b:[1]}\n",
+        "{a:[1]}\n",
         "a: [-]\n",
         "a: [?a]\n",
         f"a: {'[' * 65}{']' * 65}\n",
