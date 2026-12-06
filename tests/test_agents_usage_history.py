@@ -28,6 +28,7 @@ from metabrowser.builtin_plugins.agents import (
 )
 from metabrowser.builtin_plugins.agents.model import Home, SessionSummary
 from metabrowser.builtin_plugins.agents.readers import as_dict
+from metabrowser.plugin_api import PluginCacheUnavailableError
 from tests import agents_synthetic_home as syn
 from tests import agents_usage_fixture as fixture
 from tests.test_agents_catalog import call, ok
@@ -184,8 +185,9 @@ def test_index_reuses_append_checkpoint_retracts_rewrites_and_rejects_links(
 
 
 @pytest.mark.parametrize("suffix", [".gz", ".zst"])
+@pytest.mark.parametrize("trailing_lf", [True, False])
 def test_archive_reads_all_completions_and_malformed_streams_roll_back(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str, trailing_lf: bool
 ) -> None:
     root = tmp_path / "served"
     root.mkdir()
@@ -193,6 +195,8 @@ def test_archive_reads_all_completions_and_malformed_streams_roll_back(
     server._set_root_dir(root)  # pyright: ignore[reportPrivateUsage]
     path = root / f"session.jsonl{suffix}"
     data = _record("one", 100) + _record("two", 110)
+    if not trailing_lf:
+        data = data.rstrip(b"\n")
     source = usage_index.Source(path.name, "", "claude", 110)
     stop = threading.Event()
     with closing(usage_index.Index(root).connect()) as db:
@@ -270,3 +274,135 @@ def test_cold_claude_joins_a_running_mixed_range_once(
         finally:
             usage_history.reset()
             catalog.reset()
+
+
+@pytest.mark.parametrize("suffix", ["", ".gz"])
+def test_unterminated_mutable_records_and_archive_cap_fragments_are_deferred(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    root = tmp_path / "served"
+    root.mkdir()
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "cache"))
+    server._set_root_dir(root)  # pyright: ignore[reportPrivateUsage]
+    path = root / f"session.jsonl{suffix}"
+    first = _record("one", 100)
+    second = _record("two", 110).rstrip(b"\n")
+    data = first + second
+    if suffix:
+        # The byte cap lands on a valid JSON prefix of an invalid record. It is
+        # neither an archive EOF nor a complete record and must not be metered.
+        monkeypatch.setattr(usage_index, "ARCHIVE_BYTES", len(data))
+        data += b"not-json\n"
+    if suffix == ".gz":
+        data = gzip.compress(data)
+    path.write_bytes(data)
+    source = usage_index.Source(path.name, "", "claude", 110)
+    with closing(usage_index.Index(root).connect()) as db:
+        scan = usage_index.index_source(db, source, threading.Event())
+        assert _ids(db) == {"one"}
+        assert scan.limited == bool(suffix)
+        if not suffix:
+            assert scan.offset == len(first)
+            with path.open("ab") as stream:
+                stream.write(b"\n")
+            usage_index.index_source(db, source, threading.Event())
+            assert _ids(db) == {"one", "two"}
+
+
+@pytest.mark.parametrize("memory", [False, True])
+@pytest.mark.parametrize("replace_first", [False, True])
+def test_concurrent_scopes_share_one_writer_and_round_robin_without_mixing_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, memory: bool, replace_first: bool
+) -> None:
+    root = tmp_path / "served"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "cache"))
+    cache = tmp_path / "cache"
+    cache.mkdir(mode=0o700)
+
+    def private_cache(_name: str) -> Path:
+        if memory:
+            raise PluginCacheUnavailableError("not available")
+        # This test owns its temporary cache; ancestor-permission checks belong
+        # to the cache API tests, rather than deciding which writer we exercise.
+        return cache
+
+    monkeypatch.setattr(usage_index, "plugin_cache_directory", private_cache)
+    snapshots: list[catalog.Snapshot] = []
+    for name, count in (("alpha", 2), ("beta", 3)):
+        home = Home("claude", root / name)
+        project = home.path / "projects" / "project"
+        project.mkdir(parents=True)
+        entries: list[catalog.CatalogEntry] = []
+        for i in range(count):
+            path = project / f"{i}.jsonl"
+            path.write_bytes(_record(f"{name}-{i}", 100 + i))
+            summary = SessionSummary(
+                "claude", str(i), last_activity=100 + i, source_paths=(str(path),)
+            )
+            entries.append(catalog.CatalogEntry(summary, ""))
+        snapshots.append(
+            replace(catalog.HomeCatalog(home).snapshot(), fast_at=120, entries=tuple(entries))
+        )
+    server._set_root_dir(root)  # pyright: ignore[reportPrivateUsage]
+    entered, release = threading.Event(), threading.Event()
+    order: list[str] = []
+    worker_threads: set[int] = set()
+    stops: list[tuple[str, threading.Event]] = []
+    index_source = usage_index.index_source
+
+    def capture(
+        db: sqlite3.Connection, source: usage_index.Source, stop: threading.Event
+    ) -> usage_index.Scan:
+        order.append(source.home)
+        stops.append((source.home, stop))
+        worker_threads.add(threading.get_ident())
+        if len(order) == 1:
+            entered.set()
+            assert release.wait(10), "the second folder never joined the scheduler"
+        return index_source(db, source, stop)
+
+    def allowed(path: Path, home: Home) -> str | None:
+        return path.relative_to(root).as_posix() if path.is_relative_to(home.path) else None
+
+    def query(snapshot: catalog.Snapshot, wait: float, now: float = 120) -> dict[str, object]:
+        return usage_history.query(
+            root,
+            snapshot.home.path.name,
+            "6h",
+            now,
+            True,
+            [snapshot],
+            set(),
+            allowed,
+            Counter(),
+            wait,
+        )
+
+    monkeypatch.setattr(usage_index, "index_source", capture)
+    try:
+        query(snapshots[0], 0)
+        assert entered.wait(10), "the first folder never started indexing"
+        query(snapshots[1], 0)
+        if replace_first:
+            query(snapshots[0], 0, 121)
+            assert stops[0][1].is_set()
+        release.set()
+        results = [query(snapshots[0], 10, 121 if replace_first else 120), query(snapshots[1], 10)]
+        assert len(worker_threads) == 1
+        turns = order[1:] if replace_first else order
+        assert turns[:4] == [
+            "alpha",
+            "beta",
+            "alpha",
+            "beta",
+        ]
+        assert all(not stop.is_set() for home, stop in stops if home == "beta")
+        for result, count in zip(results, (2, 3), strict=True):
+            coverage = as_dict(result["coverage"]) or {}
+            assert coverage["history_state"] == "ready"
+            assert coverage["history_cache"] == ("memory" if memory else "disk")
+            assert coverage["history_files_done"] == count
+            assert (as_dict(result["totals"]) or {})["responses"] == count
+    finally:
+        release.set()
+        usage_history.reset()

@@ -84,7 +84,7 @@ MEMORY_INDEX_BYTES: Final = 128 * 1024**2
 
 
 class Index:
-    """Private disk cache, or a shared memory cache for this served scope."""
+    """Private disk cache, or a shared memory cache for this served root."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -102,7 +102,8 @@ class Index:
         try:
             directory = plugin_cache_directory("agents")
             key = hashlib.sha256(os.fsencode(self.root)).hexdigest()[:24]
-            path = directory / f"meter-history-v2-{key}.sqlite"
+            # v3 includes final archive records without a line terminator.
+            path = directory / f"meter-history-v3-{key}.sqlite"
             fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             os.close(fd)
             db = sqlite3.connect(path, timeout=3)
@@ -152,7 +153,7 @@ def _stream(fd: int, suffix: str) -> Generator[IO[bytes]]:
 
 
 def _lines(
-    stream: IO[bytes], scan: Scan, limit: int, stopped: threading.Event
+    stream: IO[bytes], scan: Scan, limit: int, stopped: threading.Event, *, finalized: bool
 ) -> Iterator[list[bytes]]:
     batch: list[bytes] = []
     used = 0
@@ -173,8 +174,10 @@ def _lines(
                 if not raw:
                     break
             continue
-        if not raw.endswith(b"\n"):
-            break  # A concurrent append may finish this record on the next pass.
+        if not raw.endswith(b"\n") and (not finalized or scan.offset + len(raw) >= limit):
+            # Mutable files resume this record after an append. Archives may end
+            # without LF, but reaching the byte cap is not evidence of EOF.
+            break
         scan.offset += len(raw)
         batch.append(raw)
         used += len(raw)
@@ -229,7 +232,13 @@ def index_source(db: sqlite3.Connection, source: Source, stopped: threading.Even
         with _stream(fd, suffix) as stream:
             if append:
                 stream.seek(scan.offset)
-            for batch in _lines(stream, scan, ARCHIVE_BYTES if compressed else st.st_size, stopped):
+            for batch in _lines(
+                stream,
+                scan,
+                ARCHIVE_BYTES if compressed else st.st_size,
+                stopped,
+                finalized=compressed,
+            ):
                 facts, legacy, invalid = parse_meter_lines(batch, source.agent, models)
                 scan.invalid += invalid
                 scan.legacy |= legacy

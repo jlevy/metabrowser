@@ -186,6 +186,8 @@ def _scan(index: usage_index.Index, job: Job) -> Generator[None]:
     job.snapshots = ()
     sources = deque(_candidates(index.root, job, initial))
     initial.clear()
+    # Each job owns its connection and temporary source selection; the root
+    # scheduler advances just one job at a time, serializing all index writes.
     with closing(index.connect()) as db:
         db.set_progress_handler(lambda: int(job.stop.is_set()), 25000)
         job.cache_mode = "disk" if db.execute("PRAGMA database_list").fetchone()[2] else "memory"
@@ -233,18 +235,19 @@ def _scan(index: usage_index.Index, job: Job) -> Generator[None]:
 
 
 class Scheduler:
-    """One worker per scope. Each requested range gets one source per turn."""
+    """One writer per root. Each folder and range gets one source per turn."""
 
     def __init__(self, root: Path) -> None:
         self.index = usage_index.Index(root)
         self.lock = threading.Lock()
-        self.jobs: dict[str, Job] = {}
+        self.jobs: dict[tuple[str, str], Job] = {}
         self.queue: deque[tuple[Job, Generator[None]]] = deque()
         self.stop = threading.Event()
         self.started = False
 
     def request(
         self,
+        folder: str,
         period: str,
         now: float,
         fixed: bool,
@@ -254,7 +257,8 @@ class Scheduler:
         counts: Counter[str],
     ) -> Job:
         with self.lock:
-            job = self.jobs.get(period)
+            key = folder, period
+            job = self.jobs.get(key)
             if (
                 job
                 and (not fixed or job.now == now)
@@ -264,7 +268,7 @@ class Scheduler:
             if job and job.completed is None:
                 job.stop.set()
             job = Job(period, now, snapshots, running, allowed, counts)
-            self.jobs[period] = job
+            self.jobs[key] = job
             # Explicit CLI clocks are arbitrary; retain only recent completed jobs.
             for old, entry in list(self.jobs.items()):
                 if (
@@ -318,7 +322,7 @@ class Scheduler:
                     self.queue.append((job, scan))
 
 
-_schedulers: dict[tuple[Path, str], Scheduler] = {}
+_schedulers: dict[Path, Scheduler] = {}
 _lock = threading.Lock()
 
 
@@ -335,11 +339,10 @@ def query(
     wait: float,
 ) -> dict[str, object]:
     with _lock:
-        key = root, folder
-        if key not in _schedulers or _schedulers[key].stop.is_set():
-            _schedulers[key] = Scheduler(root)
-        scheduler = _schedulers[key]
-    job = scheduler.request(period, now, fixed, snapshots, running, allowed, counts)
+        if root not in _schedulers or _schedulers[root].stop.is_set():
+            _schedulers[root] = Scheduler(root)
+        scheduler = _schedulers[root]
+    job = scheduler.request(folder, period, now, fixed, snapshots, running, allowed, counts)
     if wait > 0:
         job.finished.wait(wait)
     return job.wire()
