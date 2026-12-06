@@ -807,6 +807,7 @@
   const { delegateOwnerAttribute, ownDelegate, escapeHtml, formatSize } = mb;
   const viewNumberOptions = /** @type {const} */ ({
     decimal: { maximumFractionDigits: 2 },
+    "one-decimal": { minimumFractionDigits: 1, maximumFractionDigits: 1 },
     compact: { notation: "compact", maximumSignificantDigits: 3 },
   });
   /** @type {Partial<Record<keyof typeof viewNumberOptions, Intl.NumberFormat>>} */

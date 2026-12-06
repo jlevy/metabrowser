@@ -2141,7 +2141,7 @@ type MetabrowserSdk = {
   formatFileCount(value: number): string;
   formatInteger(value: number): string;
   /** Localized fractional readings or compact chart labels. Use formatInteger for exact counts. */
-  formatNumber(value: number, style?: "decimal" | "compact"): string;
+  formatNumber(value: number, style?: "decimal" | "one-decimal" | "compact"): string;
   getRegisteredView(kind: string, view: string): MetabrowserViewSpec | undefined;
   icons: MetabrowserIconRegistry;
   highlightSyntax(

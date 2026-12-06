@@ -860,7 +860,8 @@ Useful helpers include:
   `2h ago`, while its default compact style suits dense navigation, and its label is for
   words, such as an accessible name; `{now}` tells an age as of a time in epoch seconds
   rather than the clock’s;
-- `formatNumber(value)` for a localized fractional reading and
+- `formatNumber(value)` for a localized fractional reading,
+  `formatNumber(value, "one-decimal")` to show exactly one fractional digit, and
   `formatNumber(value, "compact")` for a short chart label.
   Use `formatInteger` for exact counts, including the counts behind compact labels;
 - `ageLabel(epochSeconds, options)` and `ageLabelHtml(epochSeconds, options)` for an age

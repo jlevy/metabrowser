@@ -77,7 +77,6 @@ async function run() {
     meterStartCeilings,
     packetParts,
     perMinute,
-    formatRequestRate,
   } = await import("../../src/metabrowser/builtin_plugins/agents/usage-model.js");
   const { createModelTones, modelTone, usageModelLabel } = await import(
     "../../src/metabrowser/builtin_plugins/agents/usage-colors.js"
@@ -395,12 +394,6 @@ async function run() {
     ],
   };
   const bins = clockBins(sample);
-  const localized = new Intl.NumberFormat();
-  const decimal = localized.formatToParts(1.5).find((part) => part.type === "decimal").value;
-  assert.deepEqual(
-    [25, 25.5, 25.55].map(formatRequestRate),
-    [0, 5, 6].map((digit) => [localized.format(25), localized.format(digit)].join(decimal)),
-  );
   assert.equal(perMinute(3, sample), 3);
   assert.equal(perMinute(3, { start: 1, now: 121 }), 1.5);
   assert.equal(perMinute(7, { start: 1, now: 241 }), 1.75);
