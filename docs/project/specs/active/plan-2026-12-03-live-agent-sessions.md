@@ -522,7 +522,13 @@ tbd list --all --spec plan-2026-12-04-view-widths.md
 The Agents overview uses the Usage route to show the live meter and model history.
 The live meter samples recent plain JSONL sources in scope, reports which files it read,
 and marks incomplete coverage.
-Model history backfills separately and can read supported compressed rollouts.
+During Codex catalog discovery, the live meter samples a bounded set of recent sources
+through the same scoped reader and marks the first result as partial (`mb-2idw`).
+Measure first populated meter readings separately from the shell, active roster, history
+charts, and completion of the background catalog.
+Token axes and recent requests show grouped whole counts.
+Token rates round only at display time (`mb-0esg`). Model history backfills separately
+and can read supported compressed rollouts.
 Conversation can show indexed thread items when a readable rollout is absent, with
 source limitations labeled.
 Metered responses are timed at completion.

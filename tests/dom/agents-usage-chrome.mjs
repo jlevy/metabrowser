@@ -836,6 +836,14 @@ try {
     await chrome.evaluate(`${newestRequest}.getAttribute("aria-label")`),
     /codex-meter, 1,100,050 input tokens, 7,009 output tokens/,
   );
+  assert.match(await chrome.evaluate(`${newestRequest}.innerText`), /↑ 1,100,050\s+↓ 7,009/);
+  const tokenReadouts = await chrome.evaluate(`[...${meter}.querySelectorAll(
+      '.agents-meter-reading[data-metric="input"] strong, .agents-meter-reading[data-metric="output"] strong, .agents-meter-ruler [data-axis="limit"]'
+    )].map(element => element.textContent.trim())`);
+  assert.equal(tokenReadouts.length, 4);
+  for (const reading of tokenReadouts) {
+    assert.match(reading, /^(?:[↑↓] )?\d+(?:,\d{3})*$/);
+  }
   const requestCenter = await chrome.evaluate(`(async () => {
     const row = ${newestRequest};
     await Promise.all(row.getAnimations().map(animation => animation.finished));

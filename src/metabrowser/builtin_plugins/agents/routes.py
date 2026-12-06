@@ -1116,10 +1116,20 @@ def usage_handler(request: Request) -> dict[str, object]:
         if period != "live":
             continue
         running = {item.session_id for home, item in scope.live if home == snap.home}
+        entries = [entry.summary for entry in snap.entries]
+        if snap.fast_at is None and snap.home.agent == "codex":
+            # The startup meter can sample the newest sources while the full
+            # catalog is still discovering. Keep coverage partial until it publishes.
+            entries = codex.discover(
+                snap.home,
+                limit=usage_sources.FILES_PER_HOME,
+                since=scope.now - usage.LIVE_INTERVALS * max(usage.LIVE_BUCKETS.values()),
+                allowed=_home_source,
+            )
         facts.extend(
             usage_sources.sample_home(
                 snap.home,
-                [entry.summary for entry in snap.entries],
+                entries,
                 running,
                 _home_source,
                 covered,

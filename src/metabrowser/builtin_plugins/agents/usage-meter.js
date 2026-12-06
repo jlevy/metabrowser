@@ -136,10 +136,10 @@ export function mountMeter(root, mb, folder, clock) {
     '<section class="agents-meter-lane" data-metric="tokens">' +
     '<h4 class="section-heading agents-heading">Tokens</h4>' +
     '<div class="agents-meter-ruler" aria-hidden="true">' +
-    `<span data-metric="input" data-axis="limit">↑ ${mb.escapeHtml(formatNumber(ceilings.input, "compact"))}</span>` +
+    `<span data-metric="input" data-axis="limit">↑ ${mb.escapeHtml(count(ceilings.input))}</span>` +
     '<span class="agents-meter-ruler-zero" data-metric="input" data-axis="zero">0</span>' +
     '<span class="agents-meter-ruler-zero" data-metric="output" data-axis="zero">0</span>' +
-    `<span data-metric="output" data-axis="limit">↓ ${mb.escapeHtml(formatNumber(ceilings.output, "compact"))}</span></div>` +
+    `<span data-metric="output" data-axis="limit">↓ ${mb.escapeHtml(count(ceilings.output))}</span></div>` +
     `<div class="agents-meter-plot agents-meter-token-plot" data-input-ceiling="${ceilings.input}" data-output-ceiling="${ceilings.output}" role="list">` +
     '<span class="agents-meter-zero" data-metric="input" aria-hidden="true"></span>' +
     '<span class="agents-meter-zero" data-metric="output" aria-hidden="true"></span></div>' +
@@ -205,8 +205,8 @@ export function mountMeter(root, mb, folder, clock) {
       row.setAttribute("aria-label", `${label}, ${input}, ${output}`);
       row.innerHTML =
         `<span class="agents-meter-feed-model"><i class="agents-model-mark" aria-hidden="true"></i>${mb.escapeHtml(label)}</span>` +
-        `<span aria-hidden="true">↑ ${mb.escapeHtml(formatNumber(packet.input, "compact"))}</span>` +
-        `<span aria-hidden="true">↓ ${mb.escapeHtml(formatNumber(packet.output, "compact"))}</span>`;
+        `<span aria-hidden="true">↑ ${mb.escapeHtml(count(packet.input))}</span>` +
+        `<span aria-hidden="true">↓ ${mb.escapeHtml(count(packet.output))}</span>`;
       paintUsageTone(row, tones.get(groupKey(packet)) ?? null);
       nextSlots.set(packet.id, index - packets.length);
       return row;
@@ -335,7 +335,8 @@ export function mountMeter(root, mb, folder, clock) {
       );
     }
     for (const { key, value } of readings) {
-      const average = formatNumber(perMinute(answer.totals[key], answer));
+      const rate = perMinute(answer.totals[key], answer);
+      const average = key === "responses" ? formatNumber(rate) : count(Math.round(rate));
       value.textContent = pending ? "—" : average;
       const label = key === "responses" ? "completed requests" : `${key} tokens`;
       value.dataset.tipText = pending
@@ -352,7 +353,7 @@ export function mountMeter(root, mb, folder, clock) {
         for (const key of view.keys) {
           const limit = ruler.querySelector(`[data-metric="${key}"][data-axis="limit"]`);
           if (limit) {
-            limit.textContent = `${key === "input" ? "↑" : "↓"} ${formatNumber(ceilings[key], "compact")}`;
+            limit.textContent = `${key === "input" ? "↑" : "↓"} ${count(ceilings[key])}`;
           }
         }
         plot.dataset.inputCeiling = String(ceilings.input);

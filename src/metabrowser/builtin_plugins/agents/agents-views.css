@@ -562,7 +562,7 @@ th[aria-sort="descending"] .agents-sort::after {
   --agents-meter-plot-band: calc(2 * var(--icon-btn-size));
   --agents-meter-token-break: 6px;
   display: grid;
-  grid-template-columns: 6ch minmax(0, 1fr) clamp(14ch, 24cqi, 22ch);
+  grid-template-columns: 11ch minmax(0, 1fr) clamp(14ch, 24cqi, 22ch);
   column-gap: 6px;
   row-gap: 8px;
 }
@@ -781,7 +781,7 @@ th[aria-sort="descending"] .agents-sort::after {
 }
 .agents-meter-feed > ol > li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) repeat(2, min(7ch, 27%));
+  grid-template-columns: minmax(0, 1fr) repeat(2, min(12ch, 30%));
   align-items: center;
   column-gap: 8px;
   white-space: nowrap;

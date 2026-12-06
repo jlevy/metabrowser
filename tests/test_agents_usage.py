@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from collections import Counter
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -12,8 +14,8 @@ from pathlib import Path
 import pytest
 
 from metabrowser import server
-from metabrowser.builtin_plugins.agents import catalog, routes, usage, usage_sources
-from metabrowser.builtin_plugins.agents.model import Home, SessionSummary
+from metabrowser.builtin_plugins.agents import catalog, codex, routes, usage, usage_sources
+from metabrowser.builtin_plugins.agents.model import DriftCollector, Home, SessionSummary
 from metabrowser.builtin_plugins.agents.readers import as_dict, as_list
 from tests import agents_synthetic_home as syn
 from tests import agents_usage_fixture as fixture
@@ -154,6 +156,46 @@ def test_alias_rewrite_and_scope_authorization(
         assert call(routes.usage_handler, range="6h", bucket="1m")[0] == 400
         assert call(routes.usage_handler, now="nan")[0] == 400
     finally:
+        catalog.reset()
+
+
+def test_cold_codex_meter_returns_records_while_the_catalog_is_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    homes = fixture.build(tmp_path / "served")
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "cache"))
+    server._set_root_dir(homes.root)  # pyright: ignore[reportPrivateUsage]
+    full_pass = threading.Event()
+    release = threading.Event()
+    discover = codex.discover
+
+    def hold_catalog(
+        home: Home,
+        limit: int = codex.DISCOVER_LIMIT,
+        drift: DriftCollector | None = None,
+        *,
+        since: float | None = None,
+        allowed: Callable[[Path, Home], str | None] | None = None,
+    ) -> list[SessionSummary]:
+        if since is None:
+            full_pass.set()
+            release.wait()
+        return discover(home, limit, drift, since=since, allowed=allowed)
+
+    monkeypatch.setattr(codex, "discover", hold_catalog)
+    try:
+        status, early = call(
+            routes.usage_handler, range="live", bucket="5s", folder=".codex", now=syn.NOW
+        )
+        assert status == 200, early
+        assert full_pass.wait(5)
+        coverage = as_dict(early["coverage"])
+        assert coverage and coverage["pending_homes"] == 1 and coverage["partial"]
+        assert isinstance(coverage["sampled_files"], int) and coverage["sampled_files"] > 0
+        latest = as_dict(early["latest"])
+        assert latest and latest["model"] == "codex-synthetic"
+    finally:
+        release.set()
         catalog.reset()
 
 
