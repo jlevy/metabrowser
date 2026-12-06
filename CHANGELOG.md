@@ -73,6 +73,9 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   or CSS must send the matching media type.
   See [Python Data Hooks](docs/plugin-sdk-reference.md#http-headers).
 - Quick Search shows newly indexed file matches while pull requests are still loading.
+- Use shared breathing placeholders and quiet progress marks across GitHub, file views,
+  collection scans, and diagnostics.
+  Keep existing results, scan counts, and actionable notices visible as updates arrive.
 
 ### Performance
 
