@@ -5,7 +5,7 @@ title: Publish the Agents stack guide and pinned engineering reviews
 kind: task
 status: closed
 priority: 2
-version: 10
+version: 11
 spec_path: docs/project/specs/active/plan-2026-12-04-view-widths.md
 refs:
   - kind: pr
@@ -60,11 +60,12 @@ parent_id: is-01m914awqme74ftn1qbvvvpzm9
 child_order_hints:
   - is-01m93qxse2vnq0t91bq8k3yvnw
   - is-01m93r3mkgjp4sbmpbve152wcz
+  - is-01m968sddwwqvahhxva5a8ssgg
 hold: null
 hold_until: null
 review: null
 created_at: 2026-12-05T18:13:28.038Z
-updated_at: 2026-12-05T19:07:39.501Z
+updated_at: 2026-12-06T18:10:19.705Z
 started_at: 2026-12-05T18:13:28.910Z
 closed_at: 2026-12-05T18:52:46.080Z
 close_reason: Published formal senior engineering review records at all ten exact draft heads. Repinned all individual guides and verified all twelve stack-guide steps and links through Metabrowser at e69acee25. Hosted qualification remains open through mb-ea6m and mb-0vpi.
