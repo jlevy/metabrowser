@@ -284,7 +284,15 @@ def _indexed_page(
         spent = 0
         overflow = False
         for ordinal, created, item_type, raw in rows:
-            size = len(raw.encode()) if raw is not None else 0
+            omitted = "record_too_large" if raw is None else None
+            if isinstance(raw, str):
+                try:
+                    raw = raw.encode("utf-8")
+                except UnicodeError:
+                    raw, omitted = None, "invalid_json"
+            elif raw is not None and not isinstance(raw, bytes):
+                raw, omitted = None, "invalid_json"
+            size = len(raw) if raw is not None else 0
             if len(records) == limit or (records and spent + size > FOLLOW_PAGE_BYTES):
                 overflow = True
                 break
@@ -294,8 +302,8 @@ def _indexed_page(
                     ordinal,
                     raw,
                     parse_timestamp(created),
-                    item_type,
-                    "record_too_large" if raw is None else None,
+                    as_str(item_type) or "",
+                    omitted,
                 )
             )
     if not after:
@@ -352,18 +360,25 @@ def _non_json_number(_: str) -> object:
     raise ValueError("invalid JSON number")
 
 
+def decode_json_object(raw: bytes | str) -> dict[str, object] | None:
+    """Decode an object only if it can be represented as finite UTF-8 wire JSON."""
+    try:
+        text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        value: object = json.loads(text, parse_constant=_non_json_number)
+        obj = as_dict(value)
+        if obj is not None:
+            json.dumps(obj, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            return obj
+    except (ValueError, UnicodeError, RecursionError):
+        pass
+    return None
+
+
 def _decode(record: Record) -> tuple[dict[str, object] | None, str | None]:
     if record.raw is None:
         return None, record.omitted
-    try:
-        value: object = json.loads(record.raw, parse_constant=_non_json_number)
-        obj = as_dict(value)
-        if obj is not None:
-            json.dumps(obj, ensure_ascii=False).encode()
-            return obj, None
-    except (ValueError, UnicodeError, RecursionError):
-        pass
-    return None, "invalid_json"
+    obj = decode_json_object(record.raw)
+    return (obj, None) if obj is not None else (None, "invalid_json")
 
 
 def _body(value: object) -> str:
@@ -585,7 +600,11 @@ def project_rows(
     raw_budget = FOLLOW_PAGE_BYTES
     for record in page.records:
         raw, omitted = _decode(record)
-        raw_size = len(record.raw.encode() if isinstance(record.raw, str) else record.raw or b"")
+        raw_size = (
+            len(record.raw.encode() if isinstance(record.raw, str) else record.raw or b"")
+            if raw is not None
+            else 0
+        )
         if raw is None:
             views = (Presentation("unknown", heading="Record unavailable"),)
         elif session.agent == "codex":
