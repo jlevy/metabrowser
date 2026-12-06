@@ -5,7 +5,7 @@ title: Attribute native Treemap startup and interaction delays
 kind: task
 status: in_progress
 priority: 2
-version: 10
+version: 11
 spec_path: docs/project/specs/active/plan-2026-11-10-native-macos-app.md
 refs:
   - kind: other
@@ -19,7 +19,7 @@ parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 hold: null
 hold_until: null
 created_at: 2026-12-05T17:46:39.223Z
-updated_at: 2026-12-06T18:00:09.208Z
+updated_at: 2026-12-06T18:03:37.539Z
 started_at: 2026-12-05T17:50:17.194Z
 ---
 Review all failed Treemap rows from the exact native qualification and quiet replay. Separate tab-to-request, rollup response/body, label mounting, frame, font/geometry and hover work. Prioritize repeatable user-visible latency before DOM microbench ratios. Use existing traces where possible, instrument narrowly, and confirm material treatment with independent paired runs.
@@ -39,3 +39,5 @@ Private Swift bridge draft 75c665cc generated exact reversible archived native s
 Exact Swift V3 at manifest 39eabe24ec9aca35f0650613f5080ddca8d904f4130cb77d595c467778217402 compiled WebKitDriver with Xcode 26.6 and Swift 6.3.3 in 55.86 s. Includes independent-source-reviewed termination path. No runtime or performance conclusion. Compile receipt in external evidence manifest 86dc8b376eead559c45201235e63d820f58816b8acbd7876612129c930ed552a.
 
 Exact arm64 synthetic host class proven by archived 47486675451 (25G332, Xcode 26.6 17F113), but no approved private dispatch route for V3. Default macOS CI builds and runs offline gate tests and offers no isolated WebKit-only capture. V3 build --target compiled only. Before a private untimed one-cell diagnostic: link --product WebKitDriver, hash executable and exact probe plus data packages, wire admission before AppKit app.run, pin independent three-owner PID/birth/listener checks and loss-detecting sleep/wake plus awake/continuous time bracket, reuse the source supervisor for OS identity, bind live WK original response/ETag evidence, and retain refusal through EOF/exit. No profile or fixture transmitted.
+
+Exact V3 Swift driver also linked as explicit WebKitDriver product in 2.56s; arm64 executable SHA 9a0095ecbbafbd54c1cff54ffb79231c04189a2ef1da898a7ddc85a580c72eba, receipt manifest 51f0efc8430d6e4db6c3bf014adc683865e8ebcfba71331aff37372a17e49f37. Still needs coordinator wiring, independent owner/clock and original response capture, and a qualified private live route. No execution or release qualification.
