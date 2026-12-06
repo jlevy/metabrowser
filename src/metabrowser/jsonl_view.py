@@ -58,7 +58,11 @@ def sniff_jsonl_file_adapter(filepath: Path) -> str:
         prefix = stream.read(_MAX_LINE_LEN)
     complete = prefix.rpartition(b"\n")[0]
     lines = (line.decode(errors="replace").strip() for line in io.BytesIO(complete))
-    return detect_adapter(list(islice((line for line in lines if line), 20)))
+    try:
+        return detect_adapter(list(islice((line for line in lines if line), 20)))
+    except RecursionError:
+        # Classification is optional. Tail can still display the raw records.
+        return "unknown"
 
 
 def parse_jsonl_bytes(data: bytes) -> dict[str, Any]:
