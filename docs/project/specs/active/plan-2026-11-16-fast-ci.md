@@ -858,8 +858,11 @@ time.
   job. Run 44037230262, made before the stack was linked, tested the head merged into its
   base alone, found the trees different, and ran all eight; seven passed, and the eighth
   failed on the two tests above.
-- **A cancelled run still runs its `ci-ok`**, which is `always()`, and the newer run
-  starts only after it: run 44038762653 waited 1.1 minutes so.
+- **A cancelled run previously still ran its `ci-ok`** while it used `always()`, so run
+  44038762653 waited 1.1 minutes behind it and cancelled runs on the same head SHA left
+  a phantom `ci-ok` failure.
+  Changing `ci-ok` to `if: ${{ !cancelled() }}` (`mb-t60c`) skips `ci-ok` on cancelled
+  workflow runs while still running it after upstream failures, timeouts, and skips.
 - **The third run, 44041984874 at `e3851c64`, went green in 11.2 minutes** from its
   push, with waits for a runner of up to 5.3. Its 30 jobs ran 0.1 to 4.7 minutes, the
   longest `unit (3.14t, 2/2)`; its critical path was that part and `ci-ok`, 4.8 minutes

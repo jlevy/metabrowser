@@ -351,8 +351,18 @@ def test_the_verdict_must_need_every_job(tmp_path: Path) -> None:
     )
 
 
-def test_the_verdict_must_run_whatever_the_jobs_did(tmp_path: Path) -> None:
-    assert "ci-ok must run if: always()" in _errors(tmp_path, "if: always()", "if: success()")
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "    if: success()\n    needs:",
+        "    if: always()\n    needs:",
+        "    if: ${{ always() }}\n    needs:",
+        "    needs:",
+    ],
+)
+def test_the_verdict_must_run_whatever_the_jobs_did(tmp_path: Path, replacement: str) -> None:
+    errors = _errors(tmp_path, "    if: ${{ !cancelled() }}\n    needs:", replacement)
+    assert "ci-ok must run if: ${{ !cancelled() }}" in errors
 
 
 def test_fail_fast_must_be_off(tmp_path: Path) -> None:

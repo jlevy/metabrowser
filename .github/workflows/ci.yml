@@ -26,8 +26,8 @@ permissions:
 
 # A newer push to a pull request supersedes its running jobs. A push to main is a group
 # of its own, its commit, so every commit on main keeps its verdict and none is cancelled.
-# A cancelled run still runs its ci-ok, which is always(), and the newer run starts once
-# that has: about a minute on run 44038762653, behind a full queue.
+# Cancelled runs do not run ci-ok (which uses `!cancelled()`), avoiding both the ~1-minute
+# stall behind a cancelled run's verdict and phantom ci-ok failures on superseded commits.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -635,9 +635,10 @@ jobs:
   ci-ok:
     # The one verdict a ruleset requires: it fails unless every job above succeeded,
     # and while main is red it writes the line AGENTS.md (Git) merges by
-    # (devtools/ci_verdict.sh). always() runs it when a job it needs failed or was
-    # skipped, so that a missing job reads as a failure, not as a skipped check.
-    if: always()
+    # (devtools/ci_verdict.sh). `!cancelled()` runs it when an upstream job failed,
+    # timed out, or was skipped so a missing job reads as a failure, while skipping
+    # ci-ok on cancelled workflow runs (no stall or phantom failure on the commit).
+    if: ${{ !cancelled() }}
     needs: [plan, lint, distribution, demo, unit, goldens, chrome, admitted-git, stack-integration]
     runs-on: ubuntu-latest
     # 0.1 minutes on runs 44037230262 and 44038762653.

@@ -34,8 +34,8 @@ verdict. The fast CI plan (``docs/project/specs/active/plan-2026-11-16-fast-ci.m
   target names, and ``SHARD=I/N``. No other ``make`` step takes an expression. No job
   or step has ``continue-on-error``. A job's ``if:`` is one of ``JOB_IFS``. A step's is ``SERIAL_IF`` on the step that runs ``make
   test-serial``, or ``CACHE_MISS_IF`` on an ``admitted-git`` step that runs no ``make``,
-  and no other. ``ci-ok`` needs every other job, runs ``always()``, and runs only
-  ``VERDICT_RUN`` with ``RESULTS: ${{ toJSON(needs) }}``.
+  and no other. ``ci-ok`` needs every other job, runs ``if: ${{ !cancelled() }}``, and
+  runs only ``VERDICT_RUN`` with ``RESULTS: ${{ toJSON(needs) }}``.
 - **Limits.** Every matrix job has ``fail-fast: false``, every job a ``timeout-minutes``,
   and only a pull request's run is cancelled by a newer one. The ``plan`` job checks out
   with ``fetch-depth: 0``, which ``tests-red`` and ``git merge-tree`` need.
@@ -148,7 +148,7 @@ REQUIRED_JOBS: Final = {
 # reads as success, so only two kinds may have one: the serial tier's make step, which
 # runs after a failed golden too, and the admitted Git build's cache-miss steps, which
 # run no make. A step of ci-ok has none.
-VERDICT_IF: Final = frozenset({"always()", "${{ always() }}"})
+VERDICT_IF: Final = frozenset({"${{ !cancelled() }}"})
 JOB_IFS: Final = {
     STACK_JOB: frozenset({"needs.plan.outputs.integration == 'needed'"}),
     CHROME_JOB: frozenset({CHROME_IF}),
@@ -617,7 +617,7 @@ def check_ci(workflow: Json, expected: list[str]) -> list[str]:
                 f"ci.yml {VERDICT_JOB} must need every other job; it leaves out {missing}"
             )
         if verdict.get("if") not in VERDICT_IF:
-            errors.append(f"ci.yml {VERDICT_JOB} must run if: always()")
+            errors.append(f"ci.yml {VERDICT_JOB} must run if: ${{{{ !cancelled() }}}}")
         commands = [
             (str(step["run"]).strip(), _mapping(step.get("env")).get("RESULTS"))
             for step in steps(verdict)
