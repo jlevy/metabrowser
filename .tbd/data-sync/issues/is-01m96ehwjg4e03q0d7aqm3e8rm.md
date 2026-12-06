@@ -3,9 +3,9 @@ type: is
 id: is-01m96ehwjg4e03q0d7aqm3e8rm
 title: Keep Agents request-rate precision and Conversation typography consistent
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 7
+version: 8
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
 refs:
   - kind: pr
@@ -32,8 +32,13 @@ child_order_hints:
   - is-01m96er9he6wgpcdv71nhzs493
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-06T19:51:04.527Z
-updated_at: 2026-12-06T20:18:54.605Z
+updated_at: 2026-12-06T20:26:46.873Z
 started_at: 2026-12-06T19:54:33.112Z
+closed_at: 2026-12-06T20:26:46.873Z
+close_reason: "Implemented and reviewed in PR #1091 at 694056f43. All hosted test jobs, including six Chrome shards, passed in run 47696664137. The final verdict reports a separate main integration conflict that reproduces at the pre-feedback head."
+resolution: null
+duplicate_of: null
 ---
 Show request rates to one decimal place, keep token readings whole, and use shared sans-serif typography for Conversation prose, including Markdown.
