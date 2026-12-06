@@ -20,6 +20,7 @@
    * @typedef {object} PaletteSearchState
    * @property {"idle" | "searching" | "complete"} phase
    * @property {Readonly<{query: string}> | null} request
+   * @property {number} requestId
    * @property {readonly PaletteResult[]} results
    * @property {readonly string[]} errors
    * @property {string} statusMessage
@@ -29,6 +30,7 @@
   /**
    * @typedef {object} PaletteController
    * @property {() => void} cancel
+   * @property {(requestId: number, revision: number) => Promise<PaletteSearchState | null> | undefined} refreshFiles
    * @property {(request: {target: "all" | "file", match: "fuzzy", query: string}) =>
    *   Promise<PaletteSearchState | null>} search
    * @property {(listener: (state: PaletteSearchState) => void) => () => void} subscribe
@@ -105,7 +107,7 @@
    *   controller: PaletteController,
    *   describeOpenFailure: (error: unknown) => {message: string, status: "error" | "unreachable"},
    *   document?: Document,
-   *   getCatalogSnapshot: () => {complete: boolean, observedCount: number, truncated: boolean},
+   *   getCatalogSnapshot: () => {complete: boolean, observedCount: number, revision: number, truncated: boolean},
    *   subscribeCatalog?: (listener: () => void) => () => void,
    *   getFileIcon?: (path: string) => {cls?: string, svg?: string},
    *   maxRows?: number,
@@ -237,41 +239,14 @@
     // The query whose results are currently painted. Diverges from input.value
     // only while rows are held through a pending search.
     let renderedQuery = "";
-    /** @type {ReturnType<typeof setTimeout> | null} */
-    let catalogRefreshTimer = null;
+    let renderedRequestId = 0;
+    /** @type {{immediate: boolean, timer: ReturnType<typeof setTimeout> | null} | null} */
+    let catalogRefresh = null;
     /** @type {ReturnType<typeof setTimeout> | null} */
     let pickTimer = null;
-    let catalogRefreshPending = false;
-
-    // File coverage can change in bursts. Coalesce them, and let a mixed
-    // search finish its PR reads before replacing its file snapshot.
+    // Coalesce bursts while users can already act on file results. With no
+    // actionable files, the first results only wait for this turn's updates.
     const CATALOG_REFRESH_WINDOW_MS = 150;
-
-    function searchHoldsCatalogRefresh() {
-      return includesPulls && searchState?.phase === "searching";
-    }
-
-    function scheduleCatalogRefresh() {
-      if (!catalogRefreshPending || catalogRefreshTimer !== null || searchHoldsCatalogRefresh()) {
-        return;
-      }
-      catalogRefreshTimer = setTimeout(() => {
-        catalogRefreshTimer = null;
-        if (disposed || overlay.hidden || opening) {
-          catalogRefreshPending = false;
-          return;
-        }
-        if (searchHoldsCatalogRefresh()) {
-          return;
-        }
-        catalogRefreshPending = false;
-        if (input.value.trim()) {
-          runSearch(true);
-        } else {
-          renderStatus();
-        }
-      }, CATALOG_REFRESH_WINDOW_MS);
-    }
 
     function onCatalogChanged() {
       if (
@@ -282,16 +257,49 @@
       ) {
         return;
       }
-      catalogRefreshPending = true;
-      scheduleCatalogRefresh();
+      const query = input.value;
+      const immediate =
+        Boolean(query.trim()) && !(rowsMatchQuery() && results.some((row) => row.kind === "file"));
+      if (catalogRefresh && (catalogRefresh.immediate || !immediate)) {
+        return;
+      }
+      clearCatalogRefresh();
+      /** @type {NonNullable<typeof catalogRefresh>} */
+      const scheduled = { immediate, timer: null };
+      catalogRefresh = scheduled;
+      const refresh = () => {
+        if (catalogRefresh !== scheduled) {
+          return;
+        }
+        catalogRefresh = null;
+        if (disposed || overlay.hidden || opening) {
+          return;
+        }
+        if (searchState?.request?.query === query && input.value === query) {
+          const requestId = searchState.requestId;
+          options.controller
+            .refreshFiles(requestId, options.getCatalogSnapshot().revision)
+            ?.catch((error) => {
+              if (requestId === searchState?.requestId) {
+                showSearchFailure(error, query);
+              }
+            });
+        } else if (!input.value.trim()) {
+          renderStatus();
+        }
+      };
+      if (immediate) {
+        queueMicrotask(refresh);
+      } else {
+        scheduled.timer = setTimeout(refresh, CATALOG_REFRESH_WINDOW_MS);
+      }
     }
 
     function clearCatalogRefresh() {
-      catalogRefreshPending = false;
-      if (catalogRefreshTimer !== null) {
-        clearTimeout(catalogRefreshTimer);
-        catalogRefreshTimer = null;
+      if (catalogRefresh && catalogRefresh.timer !== null) {
+        clearTimeout(catalogRefresh.timer);
       }
+      catalogRefresh = null;
     }
 
     /** Rendered rows describe the query in the box, so acting on them is safe. */
@@ -564,13 +572,23 @@
       if (overlay.hidden || state === searchState || state.request?.query !== input.value) {
         return;
       }
-      searchState = state;
-      const sameQuery = rowsMatchQuery();
-      const previousSelection = selectedResultId;
-      // Hold the painted rows through the empty first composition. On a
-      // same-query refresh, also keep the selection while its provider waits.
       if (
         state.phase === "searching" &&
+        searchState?.phase === "complete" &&
+        state.requestId === searchState.requestId
+      ) {
+        scheduleSearchingStatus();
+      }
+      searchState = state;
+      const sameQuery = rowsMatchQuery();
+      const sameRequest = state.requestId === renderedRequestId;
+      const previousSelection = selectedResultId;
+      // Hold painted rows through a new request's empty first composition.
+      // Within one request the controller retains each batch until replaced,
+      // so a missing selection in that request really has gone away.
+      if (
+        state.phase === "searching" &&
+        !sameRequest &&
         results.length > 0 &&
         (state.results.length === 0 ||
           (includesPulls &&
@@ -583,18 +601,22 @@
       }
       if (state.phase === "complete") {
         clearSearchingStatus();
-        scheduleCatalogRefresh();
       }
       const previousIndex = sameQuery ? activeIndex : -1;
+      const keepEmptySelection = sameRequest && results.length > 0 && activeIndex < 0;
       const scrollTop = sameQuery ? listbox.scrollTop : 0;
       results = state.results.slice(0, maxRows);
       renderedQuery = state.request?.query ?? "";
+      renderedRequestId = state.requestId;
       activeIndex = previousSelection
         ? results.findIndex((result) => result.id === previousSelection)
-        : results.length > 0
-          ? 0
-          : -1;
-      if (activeIndex < 0 && results.length > 0) {
+        : -1;
+      if (
+        activeIndex < 0 &&
+        results.length > 0 &&
+        !keepEmptySelection &&
+        !(sameRequest && previousSelection)
+      ) {
         activeIndex = 0;
       }
       renderResults();
@@ -606,6 +628,16 @@
         syncActiveOption(true);
       }
       renderStatus();
+    }
+
+    /** @param {unknown} error @param {string} query */
+    function showSearchFailure(error, query) {
+      if (!overlay.hidden && input.value === query) {
+        clearSearchingStatus();
+        console.warn("Quick Search search failed", error);
+        actionStatus = "Could not complete the search. Try again.";
+        renderStatus();
+      }
     }
 
     /** @param {boolean} [preserveActionStatus] */
@@ -620,6 +652,7 @@
         searchState = null;
         results = [];
         renderedQuery = query;
+        renderedRequestId = 0;
         activeIndex = -1;
         selectedResultId = null;
         renderResults();
@@ -631,18 +664,7 @@
       renderStatus();
       options.controller
         .search({ match: "fuzzy", query, target: includesPulls ? "all" : "file" })
-        .then((state) => {
-          if (state) {
-            consumeState(state);
-          }
-        })
-        .catch((error) => {
-          if (!overlay.hidden && input.value === query) {
-            console.warn("Quick Search search failed", error);
-            actionStatus = "Could not complete the search. Try again.";
-            renderStatus();
-          }
-        });
+        .catch((error) => showSearchFailure(error, query));
     }
 
     /** @param {number} index */
@@ -788,9 +810,7 @@
       if (/** @type {{isComposing?: boolean}} */ (event).isComposing) {
         return;
       }
-      if (includesPulls) {
-        clearCatalogRefresh();
-      }
+      clearCatalogRefresh();
       runSearch();
     }
 

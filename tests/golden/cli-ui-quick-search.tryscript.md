@@ -22,8 +22,9 @@ in its `span.title-prefix`, and a word the query matches in both parts is marked
 each, at its own place.
 Bare digits look up the exact PR alongside file matches.
 In a plain folder, a hash remains part of the filename query.
-File indexing leaves explicit PR searches alone and refreshes mixed results once they
-settle. An obsolete response cannot replace a newer query.
+File indexing leaves explicit PR searches alone.
+In a mixed search, newly indexed files are actionable while the original PR lookup is
+still running. An obsolete response cannot replace a newer query.
 A cold catalog starts one shared refresh and the standing query finds the result when it
 reaches disk.
 
@@ -47,18 +48,19 @@ $ node tests/dom/quick-search-pulls-session.js
   "grown": [
     "render.js",
     "src/renderer.js",
+    "z/render-guide.md",
+    "z/render-notes.md",
     "Render the latest state, pull request #124, Closed",
     "Fix <em>renderer</em>, pull request #123, Merged"
   ],
   "selectedAfterGrowth": "Fix <em>renderer</em>, pull request #123, Merged",
-  "truncatedStatus": "2 matching files in 3 indexed files. Scanning continues. 2 pull requests shown. Showing the top matches.",
+  "truncatedStatus": "4 matching files in 5 indexed files. Scanning continues. 2 pull requests shown. Showing the top matches.",
   "mixedKeptReading": true,
   "afterFileGrowth": [
     "render.js",
     "src/renderer.js",
     "z/render-guide.md",
     "z/render-notes.md",
-    "Render the latest state, pull request #124, Closed",
     "Fix <em>renderer</em>, pull request #123, Merged"
   ],
   "selectedAfterFileGrowth": "Fix <em>renderer</em>, pull request #123, Merged",
@@ -119,7 +121,6 @@ $ node tests/dom/quick-search-pulls-session.js
   "exactKeptReading": true,
   "pullOpenFailure": "Could not open this pull request. Try again.",
   "requests": [
-    "GET /api/plugin/github/pulls?q=render",
     "GET /api/plugin/github/pulls?q=render",
     "GET /api/plugin/github/pulls?q=render",
     "GET /api/plugin/github/pulls?q=older",

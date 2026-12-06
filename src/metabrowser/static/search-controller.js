@@ -682,7 +682,7 @@
     const listeners = new Set();
     let requestSerial = 0;
     let disposed = false;
-    /** @type {{controller: AbortController, requestId: number} | null} */
+    /** @type {{cancel: () => void, requestId: number, refreshFiles: (revision: number) => Promise<MetabrowserSearchState | null> | undefined} | null} */
     let active = null;
     /** @type {MetabrowserSearchState} */
     let currentState = Object.freeze({
@@ -701,6 +701,9 @@
     function publish(state) {
       currentState = state;
       for (const listener of listeners) {
+        if (currentState !== state) {
+          break;
+        }
         listener(state);
       }
     }
@@ -759,11 +762,9 @@
       if (disposed) {
         throw new Error("Search controller is disposed");
       }
-      active?.controller.abort();
+      cancel();
       requestSerial += 1;
       const requestId = requestSerial;
-      const controller = new AbortController();
-      active = { controller, requestId };
       const request = Object.freeze({
         match: rawRequest.match,
         query: rawRequest.query,
@@ -781,17 +782,58 @@
       const fallback = supported.filter(
         ({ activation }) => activation === PROVIDER_ACTIVATION_FALLBACK,
       );
-      /** @type {typeof supported} */
-      const started = [];
+      const ordered = [...immediate, ...fallback];
+      const localFiles = immediate.find(({ provider }) => provider.id === LOCAL_FILE_PROVIDER_ID);
+      /** @type {Set<string>} */
+      const started = new Set();
+      /** @type {Map<string, AbortController>} */
+      const pending = new Map();
       /** @type {Map<string, MetabrowserSearchBatch>} */
       const batches = new Map();
       /** @type {Map<string, string>} */
       const errors = new Map();
+      let requestedFileRevision = -1;
+      let startedFileRevision = -1;
+      /** @type {{resolve: (state: MetabrowserSearchState | null) => void, reject: (error: unknown) => void} | null} */
+      let completion = null;
+      const isCurrent = () => active?.requestId === requestId;
+
+      /** @param {MetabrowserSearchState | null} state */
+      function finish(state) {
+        const finished = completion;
+        completion = null;
+        finished?.resolve(state);
+      }
+
+      /** @param {unknown} error */
+      function fail(error) {
+        if (isCurrent()) {
+          const failed = completion;
+          completion = null;
+          cancel();
+          failed?.reject(error);
+        }
+      }
+
+      /** @param {() => void} step @returns {Promise<MetabrowserSearchState | null>} */
+      function run(step) {
+        return new Promise((resolve, reject) => {
+          completion = { resolve, reject };
+          try {
+            step();
+          } catch (error) {
+            fail(error);
+          }
+        });
+      }
 
       /** @param {"searching" | "complete"} phase */
       function publishComposition(phase) {
+        if (!isCurrent()) {
+          return null;
+        }
         const composition = composeResults(batches, registrations, maxResults);
-        const batchMetadata = started.flatMap(({ provider }) => {
+        const batchMetadata = ordered.flatMap(({ provider }) => {
           const batch = batches.get(provider.id);
           return batch
             ? [
@@ -807,127 +849,209 @@
               ]
             : [];
         });
-        const orderedErrors = started.flatMap(({ provider }) => {
+        const orderedErrors = ordered.flatMap(({ provider }) => {
           const error = errors.get(provider.id);
           return error ? [error] : [];
         });
         const statusMessages = batchMetadata
           .map((batch) => batch.statusMessage)
           .filter((message) => typeof message === "string" && message);
-        publish(
-          Object.freeze({
-            batches: Object.freeze(batchMetadata),
-            complete:
-              phase === "complete" &&
-              orderedErrors.length === 0 &&
-              batchMetadata.length === started.length &&
-              batchMetadata.every((batch) => batch.complete),
-            errors: Object.freeze(orderedErrors),
-            phase,
-            request,
-            requestId,
-            results: composition.results,
-            statusMessage:
-              orderedErrors.length > 0 ? orderedErrors.join(" ") : statusMessages.join(" "),
-            truncated:
-              composition.resultLimitTruncated || batchMetadata.some((batch) => batch.truncated),
-          }),
-        );
+        const state = Object.freeze({
+          batches: Object.freeze(batchMetadata),
+          complete:
+            phase === "complete" &&
+            orderedErrors.length === 0 &&
+            batchMetadata.length === started.size &&
+            batchMetadata.every((batch) => batch.complete),
+          errors: Object.freeze(orderedErrors),
+          phase,
+          request,
+          requestId,
+          results: composition.results,
+          statusMessage:
+            orderedErrors.length > 0 ? orderedErrors.join(" ") : statusMessages.join(" "),
+          truncated:
+            composition.resultLimitTruncated || batchMetadata.some((batch) => batch.truncated),
+        });
+        try {
+          publish(state);
+        } catch (error) {
+          fail(error);
+          return null;
+        }
+        return state;
       }
 
       /** @param {typeof supported} providers */
-      async function runProviders(providers) {
-        if (providers.length === 0) {
+      function startProviders(providers) {
+        const jobs = providers.map(({ provider }) => {
+          const job = new AbortController();
+          pending.set(provider.id, job);
+          started.add(provider.id);
+          errors.delete(provider.id);
+          return { job, provider };
+        });
+        publishComposition("searching");
+        for (const { job, provider } of jobs) {
+          void runProvider(provider, job).catch(fail);
+        }
+      }
+
+      /** @param {MetabrowserSearchProvider} provider @param {AbortController} job */
+      async function runProvider(provider, job) {
+        const currentJob = () => isCurrent() && pending.get(provider.id) === job;
+        if (!currentJob()) {
           return;
         }
-        started.push(...providers);
-        publishComposition("searching");
-        await Promise.all(
-          providers.map(async ({ provider }) => {
-            let acceptingProgress = true;
-            const isCurrent = () => !controller.signal.aborted && active?.requestId === requestId;
 
-            /** @param {MetabrowserSearchBatch} batch */
-            function publishBatch(batch) {
-              if (!isCurrent()) {
-                return;
-              }
-              batches.set(
-                provider.id,
-                Object.freeze({
-                  ...batch,
-                  complete: batch.complete === true,
-                  providerId: provider.id,
-                  results: Array.isArray(batch.results) ? batch.results : [],
-                  truncated: batch.truncated === true,
-                }),
-              );
-              publishComposition("searching");
+        /** @param {MetabrowserSearchBatch} batch */
+        function publishBatch(batch) {
+          if (!currentJob()) {
+            return;
+          }
+          const previousRevision = batches.get(provider.id)?.revision;
+          if (
+            batch.revision !== undefined &&
+            previousRevision !== undefined &&
+            batch.revision < previousRevision
+          ) {
+            return;
+          }
+          batches.set(
+            provider.id,
+            Object.freeze({
+              ...batch,
+              complete: batch.complete === true,
+              providerId: provider.id,
+              results: Array.isArray(batch.results) ? batch.results : [],
+              truncated: batch.truncated === true,
+            }),
+          );
+          publishComposition("searching");
+        }
+
+        try {
+          const context = Object.freeze({ requestId, publishBatch });
+          publishBatch(await provider.search(request, context, job.signal));
+        } catch (error) {
+          if (currentJob()) {
+            // The state names the provider; the exception goes to the console
+            // (docs/design-system-messages.md).
+            console.error(`metabrowser search: the ${provider.id} provider failed`, error);
+            errors.set(provider.id, provider.id);
+            publishComposition("searching");
+          }
+        } finally {
+          if (currentJob()) {
+            pending.delete(provider.id);
+            if (!startFileRefresh()) {
+              settleProviders();
             }
+          }
+        }
+      }
 
-            try {
-              const context = Object.freeze({
-                requestId,
-                /** @param {MetabrowserSearchBatch} batch */
-                publishBatch: (batch) => {
-                  if (acceptingProgress) {
-                    publishBatch(batch);
-                  }
-                },
-              });
-              const batch = await provider.search(request, context, controller.signal);
-              publishBatch(batch);
-            } catch (error) {
-              if (isCurrent()) {
-                // The state names the provider that failed; the palette says only that the
-                // search could not complete, and the exception goes to the console
-                // (docs/design-system-messages.md).
-                console.error(`metabrowser search: the ${provider.id} provider failed`, error);
-                errors.set(provider.id, provider.id);
-                publishComposition("searching");
-              }
-            } finally {
-              acceptingProgress = false;
+      function settleProviders() {
+        if (!isCurrent() || immediate.some(({ provider }) => pending.has(provider.id))) {
+          return;
+        }
+        if (fallback.length > 0) {
+          const immediateBatches = new Map();
+          let coverageIncomplete = immediate.length === 0;
+          for (const { provider } of immediate) {
+            const batch = batches.get(provider.id);
+            coverageIncomplete ||= errors.has(provider.id) || batch?.complete !== true;
+            if (batch) {
+              immediateBatches.set(provider.id, batch);
             }
-          }),
-        );
+          }
+          const shouldRunFallback =
+            searchOptions.includeFallback === true ||
+            (coverageIncomplete &&
+              composeResults(immediateBatches, registrations, maxResults).results.length === 0);
+          if (shouldRunFallback) {
+            const remaining = fallback.filter(({ provider }) => !started.has(provider.id));
+            if (remaining.length > 0) {
+              startProviders(remaining);
+              return;
+            }
+          } else {
+            for (const { provider } of fallback) {
+              const job = pending.get(provider.id);
+              pending.delete(provider.id);
+              started.delete(provider.id);
+              batches.delete(provider.id);
+              errors.delete(provider.id);
+              job?.abort();
+            }
+          }
+        }
+        if (pending.size === 0) {
+          const state = publishComposition("complete");
+          if (isCurrent() && pending.size === 0) {
+            finish(state);
+          }
+        }
       }
 
-      if (supported.length === 0) {
-        publishComposition("complete");
-        active = null;
-        return currentState;
+      function startFileRefresh() {
+        const publishedRevision = batches.get(LOCAL_FILE_PROVIDER_ID)?.revision ?? -1;
+        if (
+          !localFiles ||
+          pending.has(LOCAL_FILE_PROVIDER_ID) ||
+          requestedFileRevision <= Math.max(publishedRevision, startedFileRevision)
+        ) {
+          return false;
+        }
+        startedFileRevision = requestedFileRevision;
+        startProviders([localFiles]);
+        return true;
       }
 
-      await runProviders(immediate);
-
-      if (controller.signal.aborted || active?.requestId !== requestId) {
-        return null;
-      }
-      const immediateComposition = composeResults(batches, registrations, maxResults);
-      const immediateCoverageIncomplete =
-        immediate.length === 0 ||
-        errors.size > 0 ||
-        immediate.some(({ provider }) => batches.get(provider.id)?.complete !== true);
-      const shouldRunFallback =
-        searchOptions.includeFallback === true ||
-        (immediateComposition.results.length === 0 && immediateCoverageIncomplete);
-      if (shouldRunFallback) {
-        await runProviders(fallback);
-      }
-
-      if (controller.signal.aborted || active?.requestId !== requestId) {
-        return null;
-      }
-      publishComposition("complete");
-      active = null;
-      return currentState;
+      // A catalog revision replaces only the file job in this query. Other
+      // jobs retain their progress batches, request identity, and abort signal.
+      // Let a chunked scan finish and keep only its latest requested successor.
+      active = {
+        cancel() {
+          for (const job of pending.values()) {
+            job.abort();
+          }
+          pending.clear();
+          finish(null);
+        },
+        requestId,
+        refreshFiles(revision) {
+          requestedFileRevision = Math.max(requestedFileRevision, revision);
+          if (completion) {
+            startFileRefresh();
+            return;
+          }
+          return run(() => {
+            if (!startFileRefresh()) {
+              finish(currentState);
+            }
+          });
+        },
+      };
+      return run(() => {
+        if (immediate.length > 0) {
+          startProviders(immediate);
+        } else {
+          settleProviders();
+        }
+      });
     }
 
     function cancel() {
-      if (active) {
-        active.controller.abort();
-        active = null;
+      const previous = active;
+      active = null;
+      previous?.cancel();
+    }
+
+    /** @param {number} requestId @param {number} revision */
+    function refreshFiles(requestId, revision) {
+      if (active?.requestId === requestId) {
+        return active.refreshFiles(revision);
       }
     }
 
@@ -942,7 +1066,15 @@
       disposed = true;
     }
 
-    return Object.freeze({ cancel, dispose, registerProvider, search, state, subscribe });
+    return Object.freeze({
+      cancel,
+      dispose,
+      refreshFiles,
+      registerProvider,
+      search,
+      state,
+      subscribe,
+    });
   }
 
   window.MetabrowserSearch = Object.freeze({

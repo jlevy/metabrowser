@@ -13,7 +13,11 @@ its own. The second is the cascade, which only a browser resolves:
 headless Chrome and reads the computed weight, face, size, and ink of a prefix and of the
 rest of its title, and of a title with no prefix, on each.
 
-Without Chrome the second skips (``require_chrome`` in ``tests/required_tools.py``).
+The same production Quick Search fixture also holds one pull response while its real
+in-memory catalog gains files. Native input, hit testing, focus, and Enter prove those
+new rows are visible and open the selected file before that response settles.
+
+Without Chrome the browser test skips (``require_chrome`` in ``tests/required_tools.py``).
 """
 
 from __future__ import annotations
