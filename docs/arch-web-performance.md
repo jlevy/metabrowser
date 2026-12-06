@@ -148,8 +148,18 @@ scripts out of the shell’s tags;
 [Asset Loading Tiers](project/architecture/arch-browser-shell.md#asset-loading-tiers)
 explains the tiers.
 
-The comparison checks every candidate run against the gates, not the median, so one
-freeze fails even if two clean runs would hide it.
+The comparison checks every candidate run against per-run hard gates
+(`aggregation = "every_run"`, the default), so one freeze or correctness failure still
+fails even if other runs are clean.
+Wall-clock arrival budgets that declare `aggregation = "series_tail"` (such as
+`first_row_ms` in `performance-budgets.toml`) are evaluated across the candidate series
+by median, nearest-rank p95, and paired ratio against the control
+(`series_budget_issues` in `devtools/web_performance.py`), so an isolated shared-VM
+pre-request stall cannot trip a single-maximum rule while typical, tail, and paired
+performance stay within budget.
+Out-of-band host contention (`devtools/host_telemetry.py`) and opt-in redacted Chrome
+NetLog summaries (`explorations/performance-loop/netlog-summary.js`) stay outside
+`src/metabrowser/static/` and add zero bytes to startup scripts.
 Each condition needs `minimum_runs_per_condition` admissible runs before `compare`
 succeeds, and the primary metric still needs a mechanism and non-overlapping ranges: the
 budget gate is a constraint beside the experiment’s accept rule, not a substitute.

@@ -476,12 +476,18 @@ From a cold start of each condition, report:
 - browser `first_row_ms` from the headed captures.
 
 A candidate whose first rows regress past the tolerance below, or cross the
-`first_row_ms` hard gate in `performance-budgets.toml`, is not accepted.
-exp-032 is why this is written down: it used the synthetic corpus, where first rows took
-about 0.1 s, while a real repository waited 9-34 s for a whole-repository `.gitignore`
-pre-walk, a delay present since v0.1.0. `tests/test_gitignore_hierarchical.py` pins the
-structural half in `make verify`: root rows land while a deeper directory has not been
-read.
+`first_row_ms` gate in `performance-budgets.toml` (`aggregation = "series_tail"`: series
+median, nearest-rank p95, and paired ratio against the control), is not accepted.
+For `first_row_ms`, evaluating median, nearest-rank p95, and paired ratio across the
+condition replaces the brittle single-capture maximum rule on shared VMs (in exp-153,
+one isolated host-h08 pre-request VM stall tripped single-max despite stronger median
+and p95), while responsiveness freezes, correctness counts, and startup-script ceilings
+stay per-run hard gates.
+exp-032 is why `first_row_ms` is a required release metric: it used the synthetic
+corpus, where first rows took about 0.1 s, while a real repository waited 9-34 s for a
+whole-repository `.gitignore` pre-walk, a delay present since v0.1.0.
+`tests/test_gitignore_hierarchical.py` pins the structural half in `make verify`: root
+rows land while a deeper directory has not been read.
 
 **Label the round, not the side.** `--label release` or `--label v0.8.0` pools with
 every earlier round that used the same word, and the ledger is append-only across rounds
@@ -629,6 +635,26 @@ visible Chrome profile, applies the evidence and budget policy, and appends the
 normalized record to the ledger.
 Open the series with the unrecorded warm-up cycle: the first `serve` below, then
 `run.py fingerprint` in place of its capture, then that `serve` again.
+Before the first measured browser slot on a fresh host or Xvfb display, also run
+`run.py warmup --headed` (or pass `--warmup-first` to `capture`, and `--warmup` to
+`compare_builds`): it launches and cleanly closes Chrome against `about:blank` with one
+CDP mouse event outside the ledger so cold Xvfb/Chrome display and input initialization
+does not land in chronological slot 1, as happened on six of eight hosts in exp-153.
+
+To capture out-of-band network and host contention diagnostics with zero bytes added to
+startup JavaScript:
+
+- `run.py capture`, `run.py record`, and `devtools/compare_builds.py` automatically
+  sample service-scoped Linux cgroup v2 `cpu.stat` (resolved from `/proc/<pid>/cgroup`,
+  never falling back to root `/sys/fs/cgroup`), `/proc/pressure/{cpu,io,memory}` PSI
+  deltas, `/proc/stat` CPU steal ticks, and load averages via
+  `devtools/host_telemetry.py`, degrading gracefully to `available: false` on macOS.
+- Pass `--net-log` (or `--net-log-file FILE` to retain the raw sidecar outside committed
+  paths) to `run.py capture` or `capture-browser.js` to run Chrome with `--log-net-log`
+  and `--net-log-capture-mode=Default`, project only a redacted timing summary
+  (`netlog-summary.js`: pre-request delay, DNS, socket connect, header read, and
+  loopback body stall by sanitized URL pathname) into the profile JSON, and delete the
+  disposable raw log on teardown.
 
 ```shell
 use_wheel "$CONTROL_WHEEL"

@@ -1764,3 +1764,173 @@ def test_a_startup_script_cut_short_is_refused() -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_warmup_subcommand_invokes_unmeasured_driver_without_touching_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _runner()
+    module.RESULTS = tmp_path / "runs.jsonl"
+    module.PENDING = tmp_path / "pending.json"
+    monkeypatch.setattr(
+        module.shutil, "which", lambda name: "/usr/bin/node" if name == "node" else None
+    )
+    calls: list[list[str]] = []
+
+    class Result:
+        returncode = 0
+
+    def fake_run(command: list[str], **_kwargs: object) -> Result:
+        calls.append(command)
+        return Result()
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+    receipt = tmp_path / "warmup.json"
+
+    assert (
+        module.cmd_warmup(
+            argparse.Namespace(
+                chrome="",
+                headed=True,
+                height=900,
+                output=str(receipt),
+                width=1600,
+            )
+        )
+        == 0
+    )
+    assert len(calls) == 1
+    assert "--warmup" in calls[0]
+    assert "--headed" in calls[0]
+    assert str(receipt.resolve()) in calls[0]
+    assert not module.RESULTS.exists()
+    assert not module.PENDING.exists()
+
+
+def test_capture_forwards_netlog_and_warmup_first_and_attaches_host_telemetry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _runner()
+    module.PENDING = tmp_path / "pending.json"
+    module.PENDING.write_text(
+        json.dumps(
+            {
+                "port": 8642,
+                "server_pid": 4242,
+                "url": "http://127.0.0.1:8642/view/?measurement_run_id=test",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        module.shutil, "which", lambda name: "/usr/bin/node" if name == "node" else None
+    )
+    output = tmp_path / "profile.json"
+    sidecar = tmp_path / "raw-netlog.json"
+    calls: list[list[str]] = []
+
+    class Result:
+        returncode = 0
+
+    def fake_run(command: list[str], **_kwargs: object) -> Result:
+        calls.append(command)
+        output.write_text(json.dumps({"first_row_ms": 158}) + "\n", encoding="utf-8")
+        return Result()
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+
+    result = module.cmd_capture(
+        argparse.Namespace(
+            budgets=str(BUDGETS),
+            chrome="",
+            headed=True,
+            height=900,
+            label="",
+            net_log=True,
+            net_log_file=str(sidecar),
+            note="",
+            output=str(output),
+            record=False,
+            timeout_ms=30_000,
+            warmup_first=True,
+            width=1600,
+        )
+    )
+
+    assert result == 0
+    assert len(calls) == 1
+    assert "--net-log" in calls[0]
+    assert "--net-log-file" in calls[0]
+    assert str(sidecar.resolve()) in calls[0]
+    assert "--warmup-first" in calls[0]
+    enriched = json.loads(output.read_text(encoding="utf-8"))
+    assert enriched["host_telemetry"]["schema"] == "host-contention-telemetry/v1"
+    assert enriched["host_telemetry"]["pid"] == 4242
+
+
+def test_record_retains_isolated_first_row_tail_exceedance_for_series_comparison(
+    tmp_path: Path, capsys: Any
+) -> None:
+    module = _runner()
+    _corpus, payload = _recordable_run(module, tmp_path)
+    payload["first_row_ms"] = 598
+
+    assert _record(module, payload) == 0
+    recorded = json.loads(module.RESULTS.read_text(encoding="utf-8"))
+    assert recorded["first_row_ms"] == 598
+    assert "series-tail exceedance(s)" in capsys.readouterr().out
+
+
+def test_compare_passes_exp153_shared_vm_tail_and_fails_on_median_p95_or_paired_regression(
+    capsys: Any,
+) -> None:
+    module = _runner()
+    # Reproduces exp-153's shared-VM shape: 20 paired runs, median 158 vs 165 ms,
+    # p95 271 vs 285 ms, and 1 isolated h08 host-stall outlier at 598 ms.
+    before = [_run("before", first_row_ms=165, measurement_run_id=f"b-{i}") for i in range(18)] + [
+        _run("before", first_row_ms=285, measurement_run_id="b-18"),
+        _run("before", first_row_ms=313, measurement_run_id="b-19"),
+    ]
+    after = [_run("after", first_row_ms=158, measurement_run_id=f"a-{i}") for i in range(18)] + [
+        _run("after", first_row_ms=271, measurement_run_id="a-18"),
+        _run(
+            "after",
+            first_row_ms=598,
+            measurement_run_id="a-19",
+            host_telemetry={
+                "cpu_stat": {"available": True, "steal_pct": 14.5, "steal_ticks_delta": 29},
+                "cgroup_v2": {
+                    "available": True,
+                    "nr_throttled_delta": 2,
+                    "throttled_usec_delta": 18_000,
+                },
+            },
+        ),
+    ]
+
+    assert _compare(module, [*before, *after]) == 0
+    output = capsys.readouterr().out
+    assert "PASS" in output
+    assert "Series-tail observations:" in output
+    assert "1/20 run(s) exceeded 350" in output
+    assert "steal=14.5% (29 ticks)" in output
+
+    # Multiple arms breaching 350 ms (2/20 -> p95 > 350 ms) fails.
+    after_two_breaches = [
+        *after[:-2],
+        _run("after", first_row_ms=390, measurement_run_id="a-18"),
+        _run("after", first_row_ms=598, measurement_run_id="a-19"),
+    ]
+    assert _compare(module, [*before, *after_two_breaches]) == 1
+
+    # Median regression (> 350 ms) fails.
+    after_slow_median = [
+        _run("after", first_row_ms=365, measurement_run_id=f"m-{i}") for i in range(20)
+    ]
+    assert _compare(module, [*before, *after_slow_median]) == 1
+
+    # Paired regression (> 1.3x control) fails even while every run stays <= 350 ms.
+    after_paired_regression = [
+        _run("after", first_row_ms=245, measurement_run_id=f"p-{i}") for i in range(20)
+    ]
+    assert _compare(module, [*before, *after_paired_regression]) == 1

@@ -80,6 +80,8 @@ from typing import Any, cast
 
 from strif import atomic_output_file
 
+from devtools.host_telemetry import diff_host_telemetry, sample_host_telemetry
+
 SETTLE_KEY = "tally_cache_status"
 SETTLE_VALUE = "done"
 
@@ -261,6 +263,7 @@ def run_once(command: list[str], tree: str, poll: float, deadline_s: float) -> d
             out["error"] = "server never accepted a connection"
             return out
         out["spawn_to_serving"] = round(serving - spawned, 3)
+        telemetry_before = sample_host_telemetry(process.pid)
 
         first = get(port, ROW_ENDPOINT)
         # A poll key that is not in the payload cannot fail -- it waits. Fail now.
@@ -297,6 +300,9 @@ def run_once(command: list[str], tree: str, poll: float, deadline_s: float) -> d
         tallies = get(port, TALLY_ENDPOINT)
         out["final_tally_wall_ns"] = [tally_started_ns, time.time_ns()]
         out["final"] = {"rows": rows, "tallies": tallies}
+        out["host_telemetry"] = diff_host_telemetry(
+            telemetry_before, sample_host_telemetry(process.pid)
+        )
         err = b""
         if process.stderr is not None and process.poll() is not None:
             err = process.stderr.read() or b""
@@ -498,6 +504,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--deadline", type=float, default=300.0)
     p.add_argument("--corpus-name", default="")
     p.add_argument(
+        "--warmup",
+        action="store_true",
+        help="run one unmeasured warmup pass per build before pair 1 and exclude it from results",
+    )
+    p.add_argument(
         "--output",
         type=Path,
         help="write the complete validated report as JSON",
@@ -565,6 +576,35 @@ def main(argv: list[str] | None = None) -> int:
         flush=True,
     )
 
+    warmup_meta: dict[str, Any] = {
+        "enabled": bool(args.warmup),
+        "runs_per_build": 1 if args.warmup else 0,
+        "excluded_from_measurements": True,
+        "completed": {},
+    }
+    if args.warmup:
+        for name, command in builds.items():
+            warmup_started = time.monotonic()
+            warmup_run = run_once(command, str(tree), args.poll, args.deadline)
+            warmup_entry: dict[str, Any] = {
+                "ok": "error" not in warmup_run,
+                "elapsed_ms": round((time.monotonic() - warmup_started) * 1000.0, 1),
+                "spawn_to_serving": warmup_run.get("spawn_to_serving"),
+                "first_row": warmup_run.get("first_row"),
+                "index_done": warmup_run.get("index_done"),
+            }
+            if "error" in warmup_run:
+                warmup_entry["error"] = warmup_run["error"]
+            warmup_meta["completed"][name] = warmup_entry
+            print(
+                f"  warmup {name:9s} "
+                f"start={warmup_run.get('spawn_to_serving')}s "
+                f"first_row={warmup_run.get('first_row')}s "
+                f"index_done={warmup_run.get('index_done')}s "
+                "(excluded from measurements)",
+                flush=True,
+            )
+
     results: dict[str, list[dict[str, Any]]] = {"baseline": [], "candidate": []}
     pairs: list[dict[str, Any]] = []
     for index in range(args.runs):
@@ -595,6 +635,7 @@ def main(argv: list[str] | None = None) -> int:
         "resolved": resolved,
         "row_endpoint": ROW_ENDPOINT,
         "tally_endpoint": TALLY_ENDPOINT,
+        "warmup": warmup_meta,
         "runs": results,
         "corpus_before": before,
         "corpus_after": after,

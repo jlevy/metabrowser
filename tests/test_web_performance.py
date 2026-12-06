@@ -9,6 +9,8 @@ from devtools.web_performance import (
     blocking_issues,
     budget_issues,
     load_performance_config,
+    nearest_rank_percentile,
+    series_budget_issues,
     validity_issues,
 )
 
@@ -318,3 +320,59 @@ def test_incomplete_deferred_file_catalog_fails() -> None:
     issues = budget_issues(_valid_run(file_catalog_incomplete=1), config)
 
     assert {issue.metric for issue in blocking_issues(issues)} == {"file_catalog_incomplete"}
+
+
+def test_first_row_series_tail_gate_passes_isolated_vm_outlier_and_fails_real_regressions() -> None:
+    config = load_performance_config(BUDGETS)
+
+    # Single-run budget_issues emits a non-blocking series-tail-exceedance for first_row_ms.
+    single = budget_issues(_valid_run(first_row_ms=598), config)
+    assert [issue.code for issue in single] == ["series-tail-exceedance"]
+    assert blocking_issues(single) == []
+
+    # Shared-VM campaign shape matching exp-153: median 158 vs 165 ms, p95 271 vs 285 ms,
+    # and 1 isolated 598 ms host-stall outlier out of 20 runs passes the prospective gate.
+    control_runs = [_valid_run(first_row_ms=165) for _ in range(18)] + [
+        _valid_run(first_row_ms=285),
+        _valid_run(first_row_ms=310),
+    ]
+    candidate_runs = [_valid_run(first_row_ms=158) for _ in range(18)] + [
+        _valid_run(first_row_ms=271),
+        _valid_run(first_row_ms=598),
+    ]
+    issues = series_budget_issues(candidate_runs, config, control_runs=control_runs)
+    assert blocking_issues(issues) == []
+    assert nearest_rank_percentile([float(r["first_row_ms"]) for r in candidate_runs], 95.0) == 271
+
+    # Multiple arms breaching 350 ms (2/20 = 10% -> p95 > 350 ms) still fails.
+    two_breaches = [
+        *candidate_runs[:-2],
+        _valid_run(first_row_ms=410),
+        _valid_run(first_row_ms=598),
+    ]
+    p95_issues = series_budget_issues(two_breaches, config, control_runs=control_runs)
+    assert {issue.code for issue in blocking_issues(p95_issues)} == {"series-p95-exceeded"}
+
+    # Median regression above 350 ms fails both median and p95.
+    slow_median = [_valid_run(first_row_ms=360) for _ in range(20)]
+    med_issues = series_budget_issues(slow_median, config, control_runs=control_runs)
+    assert {"series-median-exceeded", "series-p95-exceeded", "series-paired-ratio-exceeded"} <= {
+        issue.code for issue in blocking_issues(med_issues)
+    }
+
+    # Paired regression above 1.3x fails even while staying below 350 ms absolute.
+    regressed_paired = [_valid_run(first_row_ms=240) for _ in range(20)]
+    paired_issues = series_budget_issues(regressed_paired, config, control_runs=control_runs)
+    assert {issue.code for issue in blocking_issues(paired_issues)} == {
+        "series-paired-ratio-exceeded"
+    }
+
+    # On small local runs (n = 3), nearest-rank p95 equals max, so 1/3 at 598 ms fails.
+    small_control = [_valid_run(first_row_ms=165) for _ in range(3)]
+    small_candidate = [
+        _valid_run(first_row_ms=158),
+        _valid_run(first_row_ms=160),
+        _valid_run(first_row_ms=598),
+    ]
+    small_issues = series_budget_issues(small_candidate, config, control_runs=small_control)
+    assert {issue.code for issue in blocking_issues(small_issues)} == {"series-p95-exceeded"}
