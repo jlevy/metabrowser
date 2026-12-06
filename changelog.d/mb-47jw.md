@@ -1,1 +1,0 @@
-- Quick Search shows newly indexed file matches while pull requests are still loading.

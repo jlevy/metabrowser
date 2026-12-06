@@ -72,6 +72,7 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - Plugin data hooks send `X-Content-Type-Options: nosniff`. Hooks that serve JavaScript
   or CSS must send the matching media type.
   See [Python Data Hooks](docs/plugin-sdk-reference.md#http-headers).
+- Quick Search shows newly indexed file matches while pull requests are still loading.
 
 ### Performance
 
