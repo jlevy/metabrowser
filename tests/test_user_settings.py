@@ -67,15 +67,33 @@ assert not any(name == 'metabrowser.cache' or name.startswith('metabrowser.cache
     assert result.returncode == 0, result.stderr
 
 
-def test_present_override_loads_no_cache_contracts(tmp_path: Path) -> None:
+def test_present_override_loads_no_schema_or_cache_contracts(tmp_path: Path) -> None:
     directory = tmp_path / "config"
-    update_setting("inventory_max_files", "7", directory=directory)
+    update_setting("inventory_max_files", "250000", directory=directory)
+    path = directory / CONFIG_RECORD
+    path.write_text(
+        "# operator note\n"
+        + path.read_text()
+        + "  open_in: browser # preferred delivery\n"
+        + "  present_browser: false\n"
+        + "  custom: {theme: quiet, nested: [1, true, null, 1.5]}\n"
+    )
     script = """
+import os
 import sys
 from pathlib import Path
+
+directory = Path(sys.argv[1])
+os.environ["METABROWSER_CONFIG_DIR"] = str(directory)
+from metabrowser.inventory_engine.runtime import default_inventory_config
 from metabrowser.user_settings import inventory_max_files
-assert inventory_max_files(Path(sys.argv[1])) == 7
+
+assert inventory_max_files(directory) == 250000
+assert default_inventory_config().budget.max_files == 250000
+assert not any(name == 'softschema' or name.startswith('softschema.') for name in sys.modules)
+assert not any(name == 'ruamel' or name.startswith('ruamel.') for name in sys.modules)
 assert not any(name == 'metabrowser.cache' or name.startswith('metabrowser.cache.') for name in sys.modules)
+assert 'jsonschema' not in sys.modules
 assert 'metabrowser.plugin_loader.artifact_contracts' not in sys.modules
 """
     result = subprocess.run(
@@ -86,6 +104,112 @@ assert 'metabrowser.plugin_loader.artifact_contracts' not in sys.modules
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_portable_fast_path_agrees_with_softschema_across_edge_cases() -> None:
+    import yaml
+    from softschema.validate import parse_yaml_text
+
+    from metabrowser.config_file import _FALLBACK, _parse_portable_yaml_fast
+
+    def exact_equal(left: object, right: object) -> bool:
+        if type(left) is not type(right):
+            return False
+        if isinstance(left, float) and isinstance(right, float):
+            return left.hex() == right.hex()
+        if isinstance(left, dict) and isinstance(right, dict):
+            return list(left) == list(right) and all(
+                exact_equal(left[key], right[key]) for key in left
+            )
+        if isinstance(left, list) and isinstance(right, list):
+            return len(left) == len(right) and all(
+                exact_equal(a, b) for a, b in zip(left, right, strict=True)
+            )
+        return left == right
+
+    must_hit_fast_path = [
+        (
+            "softschema:\n"
+            "  contract: metabrowser.config:ApplicationConfig/v1\n"
+            "  envelope: config\n"
+            "  status: permissive\n"
+            "config:\n"
+            "  format: f01\n"
+            "  written_by: 0.17.0\n"
+            "  upgrades:\n"
+            "    - version: 0.16.0\n"
+            "      at: 2026-11-30T12:00:00Z\n"
+            "  inventory_max_files: 250000\n"
+            "  open_in: browser # comment\n"
+            "  present_browser: false\n"
+            "  custom: {theme: quiet, count: 3, ratio: 1.5, flag: true, empty: null}\n"
+        ),
+        "a: 010\nb: 0o10\nc: 0x10\nd: +10\ne: -10\nf: 0\ng: 1.5\nh: 1e3\ni: 1:20\nj: yes\n",
+        "\"inventory_max_files\": 250000\n'open_in': 'browser'\nempty:\nnull_val: ~\n",
+        "a: 9007199254740991\nb: -9007199254740991\nc: 2026-01-01\nd: =\n",
+        "a: 1\r\nb: 2",
+    ]
+    edge_and_invalid_cases = [
+        # Malformed YAML and non-mapping roots
+        "config: [\n",
+        "",
+        "- 1\n- 2\n",
+        "just-a-scalar\n",
+        # Duplicate keys (root, nested, and config)
+        "a: 1\na: 2\n",
+        "config:\n  inventory_max_files: 8\n  inventory_max_files: 9\n",
+        # Non-portable numbers, negative zero, out-of-range integers
+        "a: -0\n",
+        "a: -0.0\n",
+        "a: 1_000\n",
+        "a: 0b101\n",
+        "a: -0x10\n",
+        "a: .5e3\n",
+        "a: .inf\n",
+        "a: .nan\n",
+        "a: 9007199254740992\n",
+        f"a: {'9' * 5000}\n",
+        # Anchors, aliases, explicit tags, merge keys, non-string keys
+        "a: &ref 1\nb: *ref\n",
+        "a: !!str 1\n",
+        "<<: {a: 1}\n",
+        '"<<": 1\n',
+        "a: <<\n",
+        "1: a\n",
+        "true: a\n",
+        "null: a\n",
+        # Directives, multi-doc, tabs, controls, glued comments, flow quirks, depth
+        "%YAML 1.1\n---\na: 1\n",
+        "a: 1\n---\nb: 2\n",
+        "a:\t1\n",
+        "a: 1\r",
+        "a: 1\x85b: 2\n",
+        "a: 1\n\ufeffb: 2\n",
+        'a: "x"#comment\n',
+        "a: []#comment\n",
+        "a: {}#comment\n",
+        'a: ["b":1]\n',
+        "a: {b:[1]}\n",
+        "a: {b:{}}\n",
+        "a: {b:{c: 1}}\n",
+        "a: {? b:[1]}\n",
+        "{a:[1]}\n",
+        "a: [-]\n",
+        "a: [?a]\n",
+        f"a: {'[' * 65}{']' * 65}\n",
+        f"k{' ' * 600}: 1\n",
+    ]
+
+    loaders = [getattr(yaml, "CSafeLoader", yaml.SafeLoader), yaml.SafeLoader]
+    for loader in loaders:
+        for text in must_hit_fast_path:
+            fast = _parse_portable_yaml_fast(text, loader)
+            assert fast is not _FALLBACK, f"expected fast path for {text!r}"
+            assert exact_equal(fast, parse_yaml_text(text))
+        for text in edge_and_invalid_cases:
+            fast = _parse_portable_yaml_fast(text, loader)
+            if fast is not _FALLBACK:
+                assert exact_equal(fast, parse_yaml_text(text))
 
 
 def test_unavailable_operator_storage_defaults_only_for_runtime(
@@ -148,7 +272,7 @@ def test_bad_cli_values_never_create_configuration(tmp_path: Path, text: str) ->
     assert not directory.exists()
 
 
-@pytest.mark.parametrize("raw", ["false", "0", "-1", "1.5", "'30'", str(2**53)])
+@pytest.mark.parametrize("raw", ["true", "false", "0", "-1", "1.5", "'30'", str(2**53)])
 def test_bad_hand_edits_can_reset_only_the_invalid_override(raw: str) -> None:
     update_setting("inventory_max_files", "7")
     directory = configuration_directory()
@@ -229,7 +353,14 @@ def test_quoted_and_escaped_override_keys_receive_portable_validation(key: str) 
 
 @pytest.mark.parametrize(
     "edit",
-    ["  inventory_max_files: 1:20\n", "  inventory_max_files: 8\n  inventory_max_files: 9\n"],
+    [
+        "  inventory_max_files: 1:20\n",
+        "  inventory_max_files: 1_000\n",
+        "  inventory_max_files: -0\n",
+        "  inventory_max_files: [unclosed\n",
+        "  inventory_max_files: 8\n  inventory_max_files: 9\n",
+        "  inventory_max_files: 8\n  custom: {a: 1, a: 2}\n",
+    ],
 )
 def test_nonportable_or_ambiguous_config_is_refused(edit: str) -> None:
     update_setting("inventory_max_files", "7")
@@ -324,6 +455,11 @@ def test_cli_mode_is_explicit_and_walk_uses_default_or_its_own_override(tmp_path
     assert settings["config_file"] == str(configuration_directory() / CONFIG_RECORD)
     assert settings["settings"][0]["source"] == "config"
     assert settings["settings"][0]["value"] == 2
+    config_path = configuration_directory() / CONFIG_RECORD
+    config_path.write_text(config_path.read_text() + "  unknown_custom_key: {nested: true}\n")
+    reread = run_metab(["--settings", "--json"])
+    assert reread.exit_code == 0, reread.stderr
+    assert json.loads(reread.stdout) == settings
     for arguments, expected in (([], 2), (["--max-files", "3"], 3)):
         walked = run_metab([str(tmp_path), "--walk", "--format", "json", *arguments])
         assert walked.exit_code == 0, walked.stderr
