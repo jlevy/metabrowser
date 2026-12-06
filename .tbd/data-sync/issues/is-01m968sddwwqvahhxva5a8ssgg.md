@@ -3,9 +3,9 @@ type: is
 id: is-01m968sddwwqvahhxva5a8ssgg
 title: Qualify Agents stack 1064 for final review
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 7
+version: 9
 spec_path: docs/project/specs/active/plan-2026-12-03-live-agent-sessions.md
 refs:
   - kind: pr
@@ -24,12 +24,17 @@ child_order_hints:
   - is-01m9693wrrq5x55cn4wm9b5yyx
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-06T18:10:19.705Z
-updated_at: 2026-12-06T18:34:56.334Z
+updated_at: 2026-12-06T19:02:00.268Z
 started_at: 2026-12-06T18:11:07.999Z
+closed_at: 2026-12-06T19:02:00.268Z
+close_reason: Completed exact-head review, CI, and GitHub ready-state verification for all ten open layers in stack 1064.
+resolution: null
+duplicate_of: null
 ---
 Reconcile all ten exact-head reviews and findings, publish missing follow-up and dedicated review evidence, verify stack shape and CI, and mark the stack ready for final human review.
 
 ## Notes
 
-Formal stack 1064, ten layers. Rebasing onto b097f58ae preserved six stable layer patch IDs and kept four sets of corrections at the owning layers. Published exact-head follow-up reviews and dedicated coverage, fixed dispositions for Tail, Conversation, usage history, and nested metadata, and tracked Tail measurement and eager projection under their open beads. Integrated focused tests passed 77 cases and six CLI transcripts passed all 39 commands. All ten guide pins and rendered 12-step stack guide verified. Hosted exact-head checks are queued/running.
+All ten PRs in formal stack 1064 have exact-head published reviews, addressed or explicitly tracked findings, and final green hosted CI. Verified the integrated guide at top 9daad1e17 and explicitly marked all ten ready for final review while leaving them open. Scope of nonblocking follow-ups: mb-2r23 measured Tail qualification and mb-df5u eager JSONL projection. Integrated local quality gate and 77 focused tests, six goldens with 39 commands, and hosted checks qualify final review. A first full local make verify run declined external scratch ownership; the private APFS rerun is separate from hosted qualification.
