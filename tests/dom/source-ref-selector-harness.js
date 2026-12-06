@@ -212,6 +212,7 @@ function paintOf(model) {
       : {}),
     kind: model.kind,
     query: model.query,
+    progress: model.progress,
     loading: model.loading,
     switching: model.switching,
     rows: model.rows.map(

@@ -22,6 +22,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { FakeElement } = require("./pulls-test-dom.js");
+const { refHelpers } = require("./sdk-ref-fixture.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const plugin = path.join(repoRoot, "src/metabrowser/builtin_plugins/event_log");
@@ -72,6 +73,7 @@ function createSdk(behavior = {}) {
   const shown = new Set();
   const shell = new Map();
   const sdk = {
+    createLoadingProgress: refHelpers(document).createLoadingProgress,
     formatInteger: (value) => String(value),
     icons: { toggle: "<svg data-icon='toggle'></svg>" },
     viewState: {
@@ -296,8 +298,11 @@ async function main() {
     const { sdk, bound, chips } = createSdk();
     const container = newContainer();
     views.mountEventLogView(container, { path: LOG }, sdk, "timeline");
+    const pending = container.childNodes[2].childNodes[0];
     story["mounted, the answer not yet arrived"] = {
-      body: container.childNodes[2].className,
+      progress: pending.getAttribute("role"),
+      accessibleLabel: pending.getAttribute("aria-label"),
+      content: pending.textContent,
       filters: container.childNodes[1].childNodes.length,
     };
     await settle();
@@ -318,6 +323,13 @@ async function main() {
 
     // The next pages tile the first: each asks for the rows after those held, as long.
     clickMore(container);
+    const busyMore = container.childNodes[2].childNodes.find((line) =>
+      line.classes?.has("event-log-more"),
+    );
+    story["while Show more reads"] = {
+      action: busyMore.textContent,
+      busy: busyMore.getAttribute("aria-busy"),
+    };
     await settle();
     const second = outline(container);
     story["Show more reads the next page"] = {
@@ -654,13 +666,14 @@ async function main() {
     hold = { promise: new Promise((resolve) => (release = resolve)) };
     views.mountEventLogView(container, { path: LOG }, sdk, "kinds");
     views.mountEventLogView(container, { path: LOG }, sdk, "latency");
+    const pending = container.childNodes[2].childNodes[0];
     views.disposeEventLogView(container);
     release();
     hold = null;
     await settle();
     story["a view replaced or disposed while its answer was out draws nothing"] = {
       requests: taken(),
-      body: container.childNodes[2]?.className,
+      keptPending: container.childNodes[2].childNodes[0] === pending,
       rows: outline(container),
     };
   }

@@ -1156,8 +1156,8 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
             'a direct link to a pull request whose fetch failed: status "This pull request has '
             'not been fetched yet.Could not reach GitHub.DetailsFetch"; remedy Fetch; note '
             "none; asked nothing; Refresh may refresh it",
-            'Fetch pressed: status "Fetching the pull request…Could not reach GitHub.Details"; '
-            "remedy none; note none; asked POST /api/plugin/github/pull-refresh "
+            'Fetch pressed: status "Could not reach GitHub.Details"; '
+            "remedy none; note shown; asked POST /api/plugin/github/pull-refresh "
             '{"number":7,"retry":true,"wait_core":true}; Refresh has nothing to refresh',
             'a direct link to a copy saved by another version: status "The saved copy of this '
             'pull request is from another version.Fetch"; remedy Fetch; note none; asked '

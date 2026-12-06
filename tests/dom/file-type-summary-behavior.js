@@ -975,8 +975,9 @@ function familyRow() {
     indexedFiles: 0,
   });
   check(
-    "a scan that has counted nothing yet holds the bare label",
-    handle.status.children[1]?.textContent === "Scanning…",
+    "a scan that has counted nothing yet uses an accessible mark",
+    handle.status.children[0]?.attributes["aria-label"] === "Scanning the folder" &&
+      handle.status.children[0]?.textContent === "",
     handle.status.children[1]?.textContent,
   );
 

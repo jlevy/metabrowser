@@ -2214,8 +2214,18 @@ type MetabrowserSdk = {
     state: { printable: boolean; profile?: string; runtime?: string },
   ): void;
   renderTextTruncationWarning(data: Record<string, unknown>): string;
+  /** Create a delayed shape with an accessible name and no visible prose. */
+  createLoadingProgress(
+    kind: "missing" | "updating",
+    label: string,
+    document?: Document,
+  ): HTMLElement;
   /** Paint the shared Files-scan progress row. The caller controls visibility and live status. */
-  renderIndexProgress(container: HTMLElement, message: string): void;
+  renderIndexProgress(
+    container: HTMLElement,
+    message: string,
+    options?: { delayed?: boolean },
+  ): void;
   renderTextLoadMoreFooter(data: Record<string, unknown>): string;
   loadStructuredTree(): Promise<StructuredPreviewGlobal & StructuredTreeGlobal>;
   mountStructuredNodeTable(
@@ -4596,6 +4606,8 @@ declare global {
     kind: MetabrowserSourceListKind;
     query: string;
     listing: MetabrowserSourceRefListing | null;
+    /** A failed observation leaves the rows but no longer confirms their work is active. */
+    listingConfirmed: boolean;
     loading: boolean;
     switching: boolean;
     error: string | null;
@@ -4646,6 +4658,7 @@ declare global {
     filterLabel: string | null;
     /** What the listing says of its pull requests; null with none. */
     pullRequests: MetabrowserSourceRefPullRequests | null;
+    progress: "missing" | "updating" | null;
     loading: boolean;
     switching: boolean;
     /** A checkout's working tree, the one entry of its tab: whether it is what the server
@@ -4744,6 +4757,8 @@ declare global {
     origin: HTMLElement;
     originAge: HTMLElement;
     originStatus: ReturnType<MetabrowserPublicSdk["mountOperationalStatus"]>;
+    missing: HTMLElement;
+    updating: HTMLElement;
     error: HTMLElement;
     /** The rows the list shows now and which of them are drawn; see `drawWindow`. */
     rows: MetabrowserSourceRefSelectorRows;

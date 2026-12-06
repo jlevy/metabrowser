@@ -280,6 +280,7 @@ const MEASURE = `async (name, change, tab, width) => {
     container,
     { number: body.number, tab, reader: { initial: { etag: null, body }, fetchAfterMs: 60000 } },
     {
+      createLoadingProgress: mb.createLoadingProgress,
       errors: mb.errors,
       perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
       ensureAsset: async () => {},
@@ -1125,6 +1126,7 @@ const SUMMARY_WAIT = `async (width, theme, outcome, change = null) => {
     container,
     { number: body.number, tab: "", reader: { initial: { etag: null, body }, fetchAfterMs: 60000 } },
     {
+      createLoadingProgress: mb.createLoadingProgress,
       errors: mb.errors,
       perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
       ensureAsset: async () => {},
@@ -1315,6 +1317,7 @@ const COLD_LANDING = `async (width, labelled, outcome, seeded) => {
   pane.style.width = width + "px";
   const mb = window.metabrowser;
   const deps = {
+    createLoadingProgress: mb.createLoadingProgress,
     errors: mb.errors,
     perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
     ensureAsset: async () => {},
@@ -1526,6 +1529,7 @@ const CORNER = `async (width, theme, longTitle, maxChars) => {
     container,
     { number: body.number, tab: "", reader: { initial: { etag: null, body }, fetchAfterMs: 60000 } },
     {
+      createLoadingProgress: mb.createLoadingProgress,
       errors: mb.errors,
       perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
       ensureAsset: async () => {},

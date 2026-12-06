@@ -16,6 +16,7 @@ import { storeModel } from "./store-model.js";
  * @typedef {object} StoreSdk
  * @property {(plugin: string, route: string, params: Record<string, unknown>, options?: {signal?: AbortSignal}) => Promise<unknown>} fetchPluginData
  * @property {(value: number) => string} formatInteger
+ * @property {MetabrowserPublicSdk["createLoadingProgress"]} createLoadingProgress
  * @property {{load: (name: string) => Promise<unknown>}} plugins
  */
 
@@ -30,10 +31,8 @@ import { storeModel } from "./store-model.js";
 export function mountStoreInfo(container, ctx, sdk) {
   const root = document.createElement("div");
   root.className = "sqlite-info";
-  const loading = document.createElement("p");
-  loading.className = "sqlite-info-loading";
-  loading.textContent = "Reading this store…";
-  root.append(loading);
+  const progress = sdk.createLoadingProgress("missing", "Loading store info");
+  root.append(progress);
   container.replaceChildren(root);
   const controller = new AbortController();
   let disposed = false;
@@ -60,7 +59,12 @@ export function mountStoreInfo(container, ctx, sdk) {
     },
     () => {
       if (!disposed) {
-        loading.textContent = "Could not load this view. Reload the page to try again.";
+        const notice = document.createElement("div");
+        notice.className = "notice sqlite-error";
+        notice.dataset.severity = "error";
+        notice.setAttribute("role", "alert");
+        notice.textContent = "Could not load this view. Reload the page to try again.";
+        root.replaceChildren(notice);
       }
     },
   );
@@ -69,6 +73,7 @@ export function mountStoreInfo(container, ctx, sdk) {
     dispose() {
       disposed = true;
       controller.abort();
+      progress.remove();
     },
   };
 }
