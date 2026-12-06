@@ -26,6 +26,10 @@
 // - the Commits tab's rows, by the Git panel's own rendering of a history page;
 // - a commit's page and its tooltip, by renderCommitSummary and renderCommitTooltip.
 //
+// The same Quick Search fixture accepts native input while one pull response is gated;
+// a real catalog update must publish hit-testable file rows and open the selected file
+// before that original response settles.
+//
 // On each, a title with a prefix and one with none are read, and a title cut short keeps
 // all of itself: a Pulls row's and a Commits tab row's end in an ellipsis with the whole
 // title their text, the Commits tab row still 22 px tall, and the pull request's heading
@@ -384,11 +388,26 @@ const MEASURE = `async (titles) => {
       { number: 454, title: PULL_PLAIN, state: "merged" },
     ];
     const search = window.MetabrowserSearch;
+    const catalog = window.MetabrowserKnownFileCatalog.create();
     const controller = search.createController();
+    controller.registerProvider(search.createLocalFileProvider({ catalog, matcher: window.MetabrowserFileFuzzyMatch }));
+    const held = Promise.withResolvers();
+    const requests = [];
+    let pending = false;
+    let signal = null;
+    let opened = null;
     controller.registerProvider(
       search.createPullProvider({
-        fetch: async (route) => {
+        fetch: async (route, init) => {
           const query = new URL(String(route), location.href).searchParams.get("q");
+          if (query === "render") {
+            requests.push(query);
+            signal = init.signal;
+            pending = true;
+            await held.promise;
+            pending = false;
+            return json({ complete: true, limited: false, refreshing: false, rows: [], truncated: false });
+          }
           const shown = query === "#ledger" ? rows.slice(0, 1) : rows;
           return json({ complete: true, limited: false, refreshing: false, rows: shown, truncated: false });
         },
@@ -398,8 +417,12 @@ const MEASURE = `async (titles) => {
       controller,
       document,
       describeOpenFailure: window.MetabrowserNavigationRoute.openFailureOutcome,
-      getCatalogSnapshot: () => ({ complete: true, observedCount: 0, truncated: false }),
-      openFile: () => ({ status: "opened" }),
+      getCatalogSnapshot: () => catalog.snapshot(),
+      subscribeCatalog: (listener) => catalog.subscribe(listener),
+      openFile: (path) => {
+        opened = { path, pending, aborted: signal?.aborted, requests: requests.slice() };
+        return { status: "opened" };
+      },
       openPull: () => ({ status: "opened" }),
       overlay: window.MetabrowserOverlay,
       shortcuts: window.MetabrowserKeyboardShortcuts.create({ document }),
@@ -425,7 +448,18 @@ const MEASURE = `async (titles) => {
       marks: [...matched.querySelectorAll("mark")].map((node) => node.textContent),
     };
     palette.close?.();
-    palette.dispose?.();
+    // Keep this production palette for the native-input check after the style reads.
+    // Its pull response stays gated until teardown.
+    window.coldFileSearch = {
+      element: palette.element,
+      grow: () => catalog.observeRecent([
+        { path: "render.js", type: "file" },
+        { path: "src/renderer.js", type: "file" },
+      ]),
+      open: () => palette.open(),
+      read: () => ({ pending, aborted: signal?.aborted, requests: requests.slice(), opened }),
+      dispose: () => { palette.dispose(); held.resolve(); },
+    };
   }
 
   // ── The Commits tab's rows, by the Git panel's own rendering of one history page.
@@ -678,6 +712,63 @@ async function main() {
         JSON.stringify(matched?.marks) === JSON.stringify(["ledger"]),
         JSON.stringify(matched?.marks),
       );
+      // The real catalog publishes while the original pull request fetch is unresolved.
+      // Native input, hit testing, focus, and Enter establish that the new file rows are
+      // visible and actionable in Chrome, beyond the browserless state-machine checks.
+      await browser.evaluate("window.coldFileSearch.open()");
+      await browser.send("Input.insertText", { text: "render" });
+      await browser.waitFor("window.coldFileSearch.read().pending");
+      await browser.evaluate("window.coldFileSearch.grow()");
+      const currentFiles = `JSON.stringify([...window.coldFileSearch.element.querySelectorAll('[role="option"]')].map((row) => row.getAttribute("aria-label"))) === JSON.stringify(["render.js", "src/renderer.js"])`;
+      try {
+        await browser.waitFor(currentFiles);
+      } catch (error) {
+        const state = await browser.evaluate(`({
+          ...window.coldFileSearch.read(),
+          rows: [...window.coldFileSearch.element.querySelectorAll('[role="option"]')].map((row) => row.getAttribute("aria-label")),
+        })`);
+        throw new Error(
+          `file publication while the original pull response is pending: ${JSON.stringify(state)}`,
+          { cause: error },
+        );
+      }
+      const visible = await browser.evaluate(`(() => {
+        const palette = window.coldFileSearch.element;
+        const input = palette.querySelector('[role="combobox"]');
+        return document.activeElement === input && [...palette.querySelectorAll('[role="option"]')].every((row) => {
+          const box = row.getBoundingClientRect();
+          return box.width > 0 && box.height > 0 && row.getAttribute("aria-disabled") === "false" &&
+            row.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        });
+      })()`);
+      check("new file results are visible and actionable with input focus", visible);
+      for (const [key, keyCode] of [
+        ["ArrowDown", 40],
+        ["Enter", 13],
+      ]) {
+        await browser.send("Input.dispatchKeyEvent", {
+          type: "keyDown",
+          key,
+          windowsVirtualKeyCode: keyCode,
+        });
+        await browser.send("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key,
+          windowsVirtualKeyCode: keyCode,
+        });
+      }
+      await browser.waitFor("window.coldFileSearch.read().opened !== null");
+      const opened = await browser.evaluate("window.coldFileSearch.read().opened");
+      check(
+        "native selection opens the new file before the original pull response settles",
+        opened.path === "src/renderer.js" &&
+          opened.pending &&
+          opened.aborted === false &&
+          JSON.stringify(opened.requests) === JSON.stringify(["render"]),
+        JSON.stringify(opened),
+      );
+      process.stderr.write(`cold file selection: ${JSON.stringify(opened)}\n`);
+      await browser.evaluate("window.coldFileSearch.dispose()");
       if (process.env.MEASURE_OUT) {
         fs.writeFileSync(process.env.MEASURE_OUT, JSON.stringify(measured, null, 2));
       }

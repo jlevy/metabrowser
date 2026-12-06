@@ -606,19 +606,20 @@ Known limits:
 Two consequences of a catalog that is now complete and live, rather than a shallow set
 that rarely moved.
 
-- [x] Give the catalog a change subscription and re-run the palette’s active query when
+- [x] Give the catalog a change subscription and update the palette’s file results when
   coverage moves underneath it (`mb-lzvb`)
 - [x] Make batched removal cost independent of the number of removed paths (`mb-r8yg`)
 
-**Convergence.** The palette subscribes to the search controller only, and the
-controller publishes only in response to a keystroke, so a query typed while the bulk
-feed is still arriving keeps its original results after coverage completes.
-The catalog gains the subscriber list `fileStore` already has in `app.js`, and the
-palette re-runs the active query, coalesced, when the revision moves.
-This is safe because the machinery it rides is already tested: superseded searches
-cancel, selection is preserved by result id, a re-run of an unchanged query repaints
-through the held-rows path without flicker, and the query text never changes so rows
-never go inert. The idle status line refreshes off the same signal.
+**Convergence.** The palette subscribes to catalog changes and asks the active query to
+rescan only its file provider.
+A query with no actionable file rows coalesces updates in the same turn so new matches
+can appear as soon as coverage arrives.
+Once it has file matches, it coalesces further changes in the catalog-refresh window.
+A rescan keeps the query ID and any outstanding PR lookup.
+It leaves the selected result in place by ID when that result still exists and clears
+the selection when it disappears.
+A superseding query cancels the old work.
+The idle status line uses the same catalog notification.
 
 The notification carries **invalidation only** — no snapshot, not even the revision.
 That is load-bearing rather than stylistic.
@@ -782,7 +783,7 @@ Closed since:
   max-files cap.
 - a query used one catalog snapshot, so files observed while it stayed open appeared
   only after the next input change or a reopen.
-  Phase 2.1 re-runs the active query, coalesced, when coverage moves underneath it.
+  Phase 2.1 refreshes the active query’s file results as its catalog coverage changes.
 
 Still open, deliberate or evidence-gated:
 
