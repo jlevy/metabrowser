@@ -143,6 +143,7 @@ export function mountHome(container, ctx, mb) {
   const sections = /** @type {HTMLElement} */ (root.querySelector(".agents-sections"));
   const summaryPending = mb.createLoadingProgress("updating", "Checking session details");
   const summaryCount = document.createElement("span");
+  summaryCount.classList.add("agents-index-status");
   const summaryResult = document.createElement("span");
   summaryResult.setAttribute("role", "status");
   /** @type {HTMLElement | null} */
