@@ -375,7 +375,7 @@ says why each check runs where it does.
 | `admitted-git` | `make test-admitted-git`, in parts by `SHARD` | the plan’s Git releases: all three on the main path, the lowest on the pull-request path |
 | `demo` | `make demo-check`: every demo scenario and the README declaration checked offline through the locked vidtk CLI ([Demo Videos](dev-workflow.md#demo-videos)) | every run |
 | `stack-integration` | `make lint-check` and the four tiers, on the head merged with `main` | a stacked pull request whose tested commit lacks `main`’s head and whose merge with `main` changes the tree: in practice an informal chain, since a formal GitHub stack’s merge commit already holds `main` |
-| `ci-ok` | `devtools/ci_verdict.sh`: fails unless every other job succeeded, and says why it accepted a skipped `stack-integration` | every run |
+| `ci-ok` | `devtools/ci_verdict.sh`: fails unless every other job succeeded, and says why it accepted a skipped `stack-integration` | every uncancelled run |
 
 **The two paths.** A push to `main`, and a pull request while `main` is red, take the
 *main path*: every tier whole, on each supported Python and the free-threaded build, and

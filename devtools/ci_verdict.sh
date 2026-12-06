@@ -9,7 +9,9 @@
 # summary; a
 # `conflict` fails with the message the job printed before the plan job existed. It
 # never fails on main's state alone, which would keep a red main from being fixed under
-# a required check.
+# a required check. A cancelled workflow run does not invoke ci-ok
+# (`if: ${{ !cancelled() }}`), whereas an individual `cancelled` upstream job (e.g., a
+# job timeout) still fails it.
 #
 # While main is red it writes one line, to its log and as a ::notice:: annotation:
 #
