@@ -92,6 +92,10 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
 - Keep the current Bytes preview when a pane resize leaves its line breaks and line
   height unchanged. Reflow loaded bytes when the available layout changes.
 
+- Avoid importing `softschema` on the server startup path when `inventory_max_files` is
+  configured in `config.yml`, decoding standard portable YAML configs through PyYAML’s
+  event parser and falling back to `softschema` only for edge cases.
+
 ### Guidelines and Content
 
 - The Metabrowser agent skill points to the installed manuals for workflows such as
