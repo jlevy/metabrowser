@@ -35,6 +35,7 @@ from metabrowser.home import (
 # either bound has an unknown size and cannot be removed with this command.
 MAX_TREE_DEPTH: Final = 128
 MAX_TREE_NODES: Final = 1_000_000
+FINDER_METADATA: Final = ".DS_Store"
 _GIT_PACK: Final = re.compile(
     r"pack-(?:[0-9a-f]{40}|[0-9a-f]{64})\.(?:idx|pack|rev|bitmap|mtimes|keep)"
 )
@@ -284,6 +285,23 @@ class CacheTree:
         except FileNotFoundError:
             return None
 
+    def finder_metadata(self, parts: Parts) -> Bytes:
+        """Validate and size one ordinary Finder file without reading its contents."""
+
+        with self.directory(parts[:-1]) as parent:
+            before = self._check_node(parent, parts[-1], parts)
+            if parts[-1] != FINDER_METADATA or not stat.S_ISREG(before.st_mode):
+                raise UnsafeCacheTreeError(f"{_logical(parts)} is not a Finder metadata file.")
+            return self._walk(
+                parent,
+                parts,
+                before,
+                [1],
+                opaque_at=None,
+                links={},
+                git_payload=False,
+            )
+
     def measure(
         self,
         parts: Parts,
@@ -356,10 +374,16 @@ class CacheTree:
                         before.st_mode & (stat.S_IWGRP | stat.S_IXGRP | stat.S_IWOTH | stat.S_IXOTH)
                     )
                 )
-                fd = self._open_file(parent, parts, private=not pack)
+                # Finder uses ordinary read bits for its bookkeeping. It is safe
+                # below verified parents only while other users cannot change it.
+                metadata = parts[-1] == FINDER_METADATA and not (
+                    before.st_mode & (stat.S_IWGRP | stat.S_IXGRP | stat.S_IWOTH | stat.S_IXOTH)
+                )
+                shared_read = pack or metadata
+                fd = self._open_file(parent, parts, private=not shared_read)
                 try:
                     self._confirm_open(fd, before, parts)
-                    if pack and _foreign_grants(
+                    if shared_read and _foreign_grants(
                         fd, PrivateStorageLocation.ENTRY, self.home.joinpath(*parts)
                     ):
                         raise UnsafeCacheTreeError(
