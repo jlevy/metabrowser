@@ -97,10 +97,16 @@ public nonisolated struct AppIdentity: Equatable, Sendable {
 
     /// `~/.cache/metabrowser/`, the repository cache directory (`application_cache` in
     /// `metabrowser.home`, `DEFAULT_CACHE_NAME = ".cache/metabrowser"`). Because
-    /// `ChildEnvironment` does not pass through cache-directory overrides, every `metab`
-    /// server the app starts uses this directory.
-    public func cacheDirectory(home: URL = URL(filePath: NSHomeDirectory())) -> URL {
-        home.appending(path: ".cache/metabrowser", directoryHint: .isDirectory)
+    /// `ChildEnvironment` passes `HOME` through and strips cache-directory overrides,
+    /// every `metab` server the app starts resolves `Path.home() / ".cache/metabrowser"`.
+    public func cacheDirectory(
+        home: URL? = nil,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        let base = home
+            ?? environment["HOME"].flatMap { $0.isEmpty ? nil : URL(filePath: $0, directoryHint: .isDirectory) }
+            ?? URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
+        return base.appending(path: ".cache/metabrowser", directoryHint: .isDirectory)
     }
 
     /// `~/Library/Application Support/Metabrowser/`, named for the app rather than the

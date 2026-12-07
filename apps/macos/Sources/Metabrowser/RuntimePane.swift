@@ -62,6 +62,8 @@ struct RuntimeView: View {
                     Button("Refresh", action: actions.refresh).disabled(model.isSearching)
                     Button("Choose metab…", action: actions.choose)
                 }
+                Link("Installation and troubleshooting on GitHub", destination: ProjectLinks.installationGuide)
+                    .font(SettingsTypography.small)
                 Divider()
                 foldersSection
                 Divider()
@@ -93,9 +95,27 @@ struct RuntimeView: View {
         .onChange(of: model.setup) { _, setup in plugins.show(setup) }
     }
 
+    enum BuiltinPluginsStatus: Equatable {
+        case directory(URL)
+        case noRuntime
+        case locating
+        case unavailable
+    }
+
+    var builtinPluginsStatus: BuiltinPluginsStatus {
+        guard let setup = model.setup else { return .noRuntime }
+        if plugins.isDiscovering || plugins.setup != setup || plugins.answer == nil {
+            return .locating
+        }
+        if case .inventory(let inventory) = plugins.answer, let directory = inventory.builtinPluginsDirectory {
+            return .directory(directory)
+        }
+        return .unavailable
+    }
+
     var builtinPluginsDirectory: URL? {
-        guard plugins.setup == model.setup, case .inventory(let inventory) = plugins.answer else { return nil }
-        return inventory.builtinPluginsDirectory
+        guard case .directory(let directory) = builtinPluginsStatus else { return nil }
+        return directory
     }
 
     func openBuiltinPlugins() {
@@ -108,18 +128,21 @@ struct RuntimeView: View {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
                 GridRow {
                     Text("Plugins").font(SettingsTypography.body).foregroundStyle(.secondary)
-                    if let directory = builtinPluginsDirectory {
-                        PathText(path: Self.displayPath(directory), font: SettingsTypography.bodyNSFont)
-                    } else if model.setup == nil {
+                    switch builtinPluginsStatus {
+                    case .directory(let directory):
+                        PathText(path: PathText.displayPath(directory), font: SettingsTypography.bodyNSFont)
+                    case .noRuntime:
                         Text("Select metab to locate built-in plugins")
                             .font(SettingsTypography.small).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                    } else if plugins.isDiscovering {
+                    case .locating:
                         Text("Locating built-in plugins…")
                             .font(SettingsTypography.small).foregroundStyle(.secondary)
-                    } else {
+                            .fixedSize(horizontal: false, vertical: true)
+                    case .unavailable:
                         Text("Built-in plugins folder unavailable")
                             .font(SettingsTypography.small).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Button("Open", action: openBuiltinPlugins)
                         .disabled(builtinPluginsDirectory == nil)
@@ -127,13 +150,13 @@ struct RuntimeView: View {
                 }
                 GridRow {
                     Text("Cache").font(SettingsTypography.body).foregroundStyle(.secondary)
-                    PathText(path: Self.displayPath(folders.cacheDirectory), font: SettingsTypography.bodyNSFont)
+                    PathText(path: PathText.displayPath(folders.cacheDirectory), font: SettingsTypography.bodyNSFont)
                     Button("Open", action: folders.openCacheFolder)
                         .accessibilityLabel("Open Cache Folder")
                 }
                 GridRow {
                     Text("Logs").font(SettingsTypography.body).foregroundStyle(.secondary)
-                    PathText(path: Self.displayPath(folders.logsDirectory), font: SettingsTypography.bodyNSFont)
+                    PathText(path: PathText.displayPath(folders.logsDirectory), font: SettingsTypography.bodyNSFont)
                     Button("Open", action: folders.openLogsFolder)
                         .accessibilityLabel("Open Logs Folder")
                 }
@@ -144,15 +167,13 @@ struct RuntimeView: View {
             )
             .font(SettingsTypography.small).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
-            Link("Installation and troubleshooting on GitHub", destination: ProjectLinks.installationGuide)
-                .font(SettingsTypography.small)
         }
     }
 
     private func found(_ setup: RuntimeSetup) -> some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
             GridRow {
-                Text("Runtime").foregroundStyle(.secondary)
+                Text("Version").foregroundStyle(.secondary)
                 Text("metab \(setup.runtime.version)").bold()
             }
             GridRow {
@@ -194,11 +215,6 @@ struct RuntimeView: View {
             ProgressView().controlSize(.small)
             Text(text)
         }
-    }
-
-    private static func displayPath(_ url: URL) -> String {
-        let path = url.path(percentEncoded: false)
-        return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
     }
 
     /// Setup and the no-runtime diagnostic report describe the same discovery outcomes.

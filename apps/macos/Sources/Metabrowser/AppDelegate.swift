@@ -1041,7 +1041,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let window = SettingsWindowController(
                 runtime: runtimeModel,
                 runtimeActions: RuntimeActions(
-                    refresh: { [weak self] in self?.beginDiscovery() },
+                    refresh: { [weak self] in
+                        self?.beginDiscovery()
+                        if case .unavailable = self?.pluginList.answer { self?.pluginList.refresh() }
+                    },
                     choose: { [weak self] in self?.chooseRuntime() }),
                 plugins: pluginList,
                 checkSetup: checkSetupModel,

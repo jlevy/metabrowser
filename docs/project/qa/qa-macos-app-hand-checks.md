@@ -867,8 +867,9 @@ mkdir -p "$stand_in"
 6. **No metab, then one.** In Settings > Setup, forget the chosen `metab` so none is
    selected, and run Doctor again in Check Setup.
    The tab says none is selected, the action stays enabled, and Plugins says no plugins
-   are listed. **Open Logs Folder** offers Setup and Finder when no runtime can serve
-   logs. Choose `$real` in Settings > Setup, then Check Setup: it shows the clean report
+   are listed. **Folders**’s **Logs** (**Open**) button offers Setup and Finder when no
+   runtime can serve logs.
+   Choose `$real` in Settings > Setup, then Check Setup: it shows the clean report
    without the Help menu.
    Then `rm -r "$stand_in"`.
 
@@ -949,7 +950,7 @@ exits nonzero. `scripts/test-scripts.sh` checks that accounting on stand-in proc
 
 | Case | What it checks |
 | --- | --- |
-| `no-metab` | Settings shows the minimum and links to the README’s installation guide. Check its uv instructions for a released minimum and its developer preview instructions when the minimum is pending. Places looked lists the places searched, scrolling within the Setup tab when it is long, and Open Logs Folder stays in the window. With only uv installed, Refresh still reports no usable runtime. Once `metab` appears, the waiting folder opens by itself |
+| `no-metab` | Settings shows the minimum and links to the README’s installation guide. Check its uv instructions for a released minimum and its developer preview instructions when the minimum is pending. Folders (Cache and Logs Open buttons) stay visible near the top, and Places looked lists the places searched, scrolling within the Setup tab when it is long. With only uv installed, Refresh still reports no usable runtime. Once `metab` appears, the waiting folder opens by itself |
 | `old-metab` | Settings explains why the stand-in (`scripts/setup-check/metab-0.12.0`) is incompatible. The script checks that no server starts. Replacing the stand-in opens the waiting folder by itself. A wrapper reporting a newer version under the running server brings the restart offer, and Restart Servers reloads the window on a new port |
 | `disk-image` | The copy on a read-only image of its own shows “Move Metabrowser to Applications”, naming the image |
 

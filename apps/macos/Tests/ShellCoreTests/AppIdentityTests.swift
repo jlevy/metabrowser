@@ -121,4 +121,13 @@ import Testing
         #expect(bare.supportDirectory(home: home).path(percentEncoded: false)
             == "/Volumes/Home/Library/Application Support/Metabrowser/")
     }
+
+    @Test func cacheDirectoryHonorsHomeEnvironmentLikeMetab() {
+        let app = AppIdentity(infoDictionary: info(variant: "release"))
+        let fromEnv = app.cacheDirectory(environment: ["HOME": "/Volumes/CustomHome"])
+        #expect(fromEnv.path(percentEncoded: false) == "/Volumes/CustomHome/.cache/metabrowser/")
+        let fallback = app.cacheDirectory(environment: ["HOME": ""])
+        #expect(fallback.path(percentEncoded: false) == URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
+            .appending(path: ".cache/metabrowser", directoryHint: .isDirectory).path(percentEncoded: false))
+    }
 }

@@ -73,9 +73,7 @@ struct PluginsView: View {
                 if let directory = builtinPluginsDirectory {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("Plugins folder").font(SettingsTypography.small).foregroundStyle(.secondary)
-                        let path = directory.path(percentEncoded: false)
-                        let shown = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
-                        PathText(path: shown, font: SettingsTypography.smallNSFont)
+                        PathText(path: PathText.displayPath(directory), font: SettingsTypography.smallNSFont)
                     }
                 }
                 ScrollView(.vertical) { list }
