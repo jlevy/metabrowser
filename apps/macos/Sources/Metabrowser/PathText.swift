@@ -32,4 +32,10 @@ struct PathText: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSTextField, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 0, height: field.intrinsicContentSize.height)
     }
+
+    /// Formats a file URL path for display without a trailing slash (except `/`).
+    static func displayPath(_ url: URL) -> String {
+        let path = url.path(percentEncoded: false)
+        return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+    }
 }

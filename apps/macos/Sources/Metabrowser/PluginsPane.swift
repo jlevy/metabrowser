@@ -68,7 +68,14 @@ struct PluginsView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let setup = runtime.setup {
                 Text("The plugins a new server discovers with metab \(setup.runtime.version).")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(SettingsTypography.small).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let directory = builtinPluginsDirectory {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("Plugins folder").font(SettingsTypography.small).foregroundStyle(.secondary)
+                        PathText(path: PathText.displayPath(directory), font: SettingsTypography.smallNSFont)
+                    }
+                }
                 ScrollView(.vertical) { list }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .background(Color(nsColor: .textBackgroundColor))
@@ -81,12 +88,12 @@ struct PluginsView: View {
                     }
                     .disabled(builtinPluginsDirectory == nil)
                     if case .inventory(let inventory) = model.answer {
-                        Text(Self.count(inventory)).foregroundStyle(.secondary)
+                        Text(Self.count(inventory)).font(SettingsTypography.small).foregroundStyle(.secondary)
                     }
                 }
             } else {
                 Text("No metab is selected, so no plugins are listed. Settings > Setup finds or chooses one.")
-                    .foregroundStyle(.secondary)
+                    .font(SettingsTypography.body).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -154,10 +161,12 @@ private struct PluginRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(plugin.displayName).bold()
-            Text("\(plugin.name) · \(plugin.version) · \(plugin.source)").foregroundStyle(.secondary)
+            Text(plugin.displayName).font(SettingsTypography.body).bold()
+            Text("\(plugin.name) · \(plugin.version) · \(plugin.source)")
+                .font(SettingsTypography.small).foregroundStyle(.secondary)
             if let requires = plugin.requires, !requires.isEmpty {
-                Text("Requires \(requires.joined(separator: ", "))").foregroundStyle(.secondary)
+                Text("Requires \(requires.joined(separator: ", "))")
+                    .font(SettingsTypography.small).foregroundStyle(.secondary)
             }
         }
         .textSelection(.enabled)

@@ -34,6 +34,7 @@ import Testing
         #expect(dev.aboutApplicationVersion == "0.1.0-dev")
         #expect(dev.aboutBuildVersion == "2466 · abc1234")
         #expect(dev.logsDirectory(home: home).path(percentEncoded: false) == "/Volumes/Home/Library/Logs/Metabrowser/")
+        #expect(dev.cacheDirectory(home: home).path(percentEncoded: false) == "/Volumes/Home/.cache/metabrowser/")
         #expect(dev.supportDirectory(home: home).path(percentEncoded: false)
             == "/Volumes/Home/Library/Application Support/Metabrowser/")
     }
@@ -48,9 +49,12 @@ import Testing
         #expect(release.aboutApplicationVersion != dev.aboutApplicationVersion)
         #expect(release.logsDirectory(home: home).path(percentEncoded: false)
             == "/Volumes/Home/Library/Logs/Metabrowser/")
+        #expect(release.cacheDirectory(home: home).path(percentEncoded: false)
+            == "/Volumes/Home/.cache/metabrowser/")
         #expect(release.supportDirectory(home: home).path(percentEncoded: false)
             == "/Volumes/Home/Library/Application Support/Metabrowser/")
         #expect(release.logsDirectory(home: home) == dev.logsDirectory(home: home))
+        #expect(release.cacheDirectory(home: home) == dev.cacheDirectory(home: home))
         #expect(release.supportDirectory(home: home) == dev.supportDirectory(home: home))
         // Settings and recents stay apart, by bundle identifier.
         #expect(release.bundleIdentifier != dev.bundleIdentifier)
@@ -116,5 +120,14 @@ import Testing
         #expect(bare.aboutBuildVersion == "unbundled")
         #expect(bare.supportDirectory(home: home).path(percentEncoded: false)
             == "/Volumes/Home/Library/Application Support/Metabrowser/")
+    }
+
+    @Test func cacheDirectoryHonorsHomeEnvironmentLikeMetab() {
+        let app = AppIdentity(infoDictionary: info(variant: "release"))
+        let fromEnv = app.cacheDirectory(environment: ["HOME": "/Volumes/CustomHome"])
+        #expect(fromEnv.path(percentEncoded: false) == "/Volumes/CustomHome/.cache/metabrowser/")
+        let fallback = app.cacheDirectory(environment: ["HOME": ""])
+        #expect(fallback.path(percentEncoded: false) == URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
+            .appending(path: ".cache/metabrowser", directoryHint: .isDirectory).path(percentEncoded: false))
     }
 }

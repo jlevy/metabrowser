@@ -151,7 +151,7 @@ case "$scenario" in
     step "No uv and no metab" \
       "Settings opens on Setup and shows the minimum metab version, with a notice when that version is pending on PyPI." \
       "It shows \"Watching for metab in ~/.local/bin.\" and offers \"Refresh\" and \"Choose metab…\"." \
-      "Places looked lists the places searched, scrolling within the tab when it is long; Open Logs Folder stays reachable and offers Setup or Finder without a runtime." \
+      "Places looked lists the places searched, scrolling within the tab when it is long; Folders (Cache and Logs Open buttons) stay reachable and offer Setup or Finder without a runtime." \
       "Open \"Installation and troubleshooting on GitHub\" and check the README's Installation section." \
       "If the minimum is on PyPI, the README gives the uv tool install and upgrade steps." \
       "If pending, the Developer preview section explains how to build and select the checkout's .venv/bin/metab." \

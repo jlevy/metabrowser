@@ -148,7 +148,7 @@ struct CheckSetupView: View {
                 "Give the report and the failing operation to an agent. Review it before sharing: "
                     + "it may contain local paths, account names, or private diagnostic output."
             )
-            .font(.caption).foregroundStyle(.secondary)
+            .font(SettingsTypography.small).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(20)
@@ -189,22 +189,22 @@ struct CheckSetupView: View {
     @ViewBuilder private func invocation(command: String?) -> some View {
         if let setup = model.setup {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Selected CLI: metab \(setup.runtime.version)").bold()
-                PathText(path: setup.runtime.executable, font: .monospacedSystemFont(ofSize: 11, weight: .regular))
+                Text("Selected CLI: metab \(setup.runtime.version)").font(SettingsTypography.body).bold()
+                PathText(path: setup.runtime.executable, font: SettingsTypography.smallMonospacedNSFont)
             }
         }
         if model.launchSpec != nil {
             if let command {
                 Text(command)
-                    .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                    .font(SettingsTypography.smallMonospaced).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Text("This path contains invisible characters; rerun from the original launch environment.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(SettingsTypography.small).foregroundStyle(.secondary)
             }
             Text("Uses the app's tool paths and environment; a terminal rerun may use different settings.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(SettingsTypography.small).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -222,7 +222,7 @@ struct CheckSetupView: View {
                 Text("Run Doctor to check the selected CLI.").foregroundStyle(.secondary)
             case .unreadable(let reason, _):
                 Label("Doctor could not produce a readable report: \(reason).", systemImage: "xmark.octagon.fill")
-                    .foregroundStyle(.red).font(.headline)
+                    .foregroundStyle(.red).font(SettingsTypography.heading)
                     .fixedSize(horizontal: false, vertical: true)
             case .report(let report):
                 let state: DoctorReport.State = report.ok ? .ok : .problem
@@ -232,7 +232,7 @@ struct CheckSetupView: View {
                     } icon: {
                         state.image.foregroundStyle(state.color)
                     }
-                    .font(.headline)
+                    .font(SettingsTypography.heading)
                     if let attention = Self.attention(report) {
                         Text(attention).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
@@ -278,27 +278,27 @@ struct DoctorCheckRow: View {
             ForEach(Array(row.details.enumerated()), id: \.offset) { _, detail in
                 if Self.isPath(detail) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("\(detail.name):").font(.callout).foregroundStyle(.secondary)
-                        PathText(path: detail.value, font: .systemFont(ofSize: NSFont.smallSystemFontSize))
+                        Text("\(detail.name):").font(SettingsTypography.small).foregroundStyle(.secondary)
+                        PathText(path: detail.value, font: SettingsTypography.smallNSFont)
                     }
                 } else {
                     Text("\(detail.name): \(detail.value)")
-                        .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                        .font(SettingsTypography.small).foregroundStyle(.secondary).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if let remedy = row.remedy {
-                Text(remedy.text).textSelection(.enabled)
+                Text(remedy.text).font(SettingsTypography.body).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 if let command = remedy.command {
                     HStack(alignment: .top) {
-                        Text(command).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                        Text(command).font(SettingsTypography.smallMonospaced).textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Button("Copy Fix") { CheckSetupView.copy(command) }
                     }
                 }
-                if let url = remedy.url { Link("Open Help", destination: url) }
+                if let url = remedy.url { Link("Open Help", destination: url).font(SettingsTypography.small) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -345,7 +345,7 @@ extension View {
 struct ReportTextView: NSViewRepresentable {
     let text: String
 
-    static let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+    static let font = SettingsTypography.smallMonospacedNSFont
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()

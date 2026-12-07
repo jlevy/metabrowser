@@ -1041,13 +1041,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let window = SettingsWindowController(
                 runtime: runtimeModel,
                 runtimeActions: RuntimeActions(
-                    refresh: { [weak self] in self?.beginDiscovery() },
-                    choose: { [weak self] in self?.chooseRuntime() },
-                    openLogsFolder: { [weak self] in self?.openLogsFolder(nil) }),
+                    refresh: { [weak self] in
+                        self?.beginDiscovery()
+                        if case .unavailable = self?.pluginList.answer { self?.pluginList.refresh() }
+                    },
+                    choose: { [weak self] in self?.chooseRuntime() }),
                 plugins: pluginList,
                 checkSetup: checkSetupModel,
                 checkSetupActions: CheckSetupActions(refresh: { [weak self] in self?.runCheckSetup() }),
-                openBuiltinPlugins: { [weak self] in self?.openAppFile($0) })
+                folders: SettingsFolders(
+                    cacheDirectory: appIdentity.cacheDirectory(),
+                    logsDirectory: appIdentity.logsDirectory(),
+                    openBuiltinPlugins: { [weak self] in self?.openAppFile($0) },
+                    openCacheFolder: { [weak self] in self?.openCacheFolder(nil) },
+                    openLogsFolder: { [weak self] in self?.openLogsFolder(nil) }))
             // Check Setup runs each time its pane comes on screen, unless a run is under way.
             window.onShow = { [weak self] shown in
                 if shown == .checkSetup { self?.runCheckSetup() }
@@ -1279,6 +1286,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 "Could not open the logs folder",
                 "\(directory.path(percentEncoded: false)) could not be created: \(error.localizedDescription) "
                     + "Check that ~/Library/Logs is a folder you can write to.")
+        }
+        openAppFile(directory)
+    }
+
+    /// Opens the Metabrowser repository cache folder so the user can browse it directly,
+    /// creating an owner-only directory first if no repository has been cached yet.
+    @objc func openCacheFolder(_ sender: Any?) {
+        let directory = appIdentity.cacheDirectory()
+        do {
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        } catch {
+            AppLog.app.error("could not create the cache folder: \(error, privacy: .public)")
+            return refuse(
+                "Could not open the cache folder",
+                "\(directory.path(percentEncoded: false)) could not be created: \(error.localizedDescription) "
+                    + "Check that ~/.cache is a folder you can write to.")
         }
         openAppFile(directory)
     }
