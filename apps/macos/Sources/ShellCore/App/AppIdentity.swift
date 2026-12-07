@@ -60,12 +60,32 @@ public nonisolated struct AppIdentity: Equatable, Sendable {
     /// This process's bundle.
     public static var current: AppIdentity { AppIdentity(infoDictionary: Bundle.main.infoDictionary ?? [:]) }
 
-    /// "Development build · 0.1.0 (2466) · abc1234", or "Release · …": the About box's line.
+    /// "Development build · 0.1.0 (2466) · abc1234", or "Release · …": single-line summary
+    /// for diagnostic reports.
     public var buildLine: String {
         let kind = variant == .release ? "Release" : "Development build"
         guard let version else { return "\(kind) · unbundled" }
         let numbered = build.map { "\(version) (\($0))" } ?? version
         return ([kind, numbered] + [commit.map(Self.shortCommit)].compactMap(\.self)).joined(separator: " · ")
+    }
+
+    /// The version string for AppKit's standard About panel (`.applicationVersion`):
+    /// `"0.1.0-dev"` for development builds, `"0.1.0"` for releases, or `"dev"`/`"release"`
+    /// when unbundled.
+    public var aboutApplicationVersion: String {
+        guard let version else { return variant == .release ? "release" : "dev" }
+        return variant == .release ? version : "\(version)-dev"
+    }
+
+    /// The parenthesized build detail for AppKit's standard About panel (`.version`):
+    /// `"2466 · abc1234"` (with `-dirty` preserved), omitting whichever part is absent,
+    /// or `"unbundled"` when unbundled.
+    public var aboutBuildVersion: String {
+        let short = commit.map(Self.shortCommit)
+        guard version != nil else {
+            return (["unbundled"] + [short].compactMap(\.self)).joined(separator: " · ")
+        }
+        return [build, short].compactMap(\.self).joined(separator: " · ")
     }
 
     /// `~/Library/Logs/Metabrowser/`, named for the app, for either variant; Console.app
