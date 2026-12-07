@@ -412,17 +412,21 @@ to read the full path.
 Invisible characters are shown safely.
 
 - **Setup:** the selected `metab`, its path and discovery results, the `git` and `gh` it
-  hands each server, and whether the [last session](#the-last-session) reopens.
+  hands each server, the **Folders** section, and whether the
+  [last session](#the-last-session) reopens.
   **Refresh** reruns discovery and **Choose metab…** selects an executable.
-  **Open Logs Folder** opens the app’s logs in Metabrowser.
-  The app offers Finder when it cannot serve logs, including when the CLI is unavailable
-  or the log window’s server fails to start.
+  **Folders** shows the built-in plugins folder, the repository cache folder
+  (`~/.cache/metabrowser`), and the app’s logs folder, each with an **Open** button to
+  browse it in Metabrowser, plus a note pointing to the Metabrowser CLI (`metab`) or an
+  agent for cache management.
+  The app offers Finder when it cannot serve a folder, including when the CLI is
+  unavailable or the folder window’s server fails to start.
 - **Plugins:** the plugins a new server started with this runtime discovers, each with
   its name, ID, version, source, and the plugins it requires, then any discovery errors.
   The app runs [the CLI’s plugin inventory](plugin-sdk-reference.md#inspecting-plugins)
-  with the same environment it uses to start its servers, the first time the tab shows a
-  runtime and again on **Refresh**, so the list is the inventory `metab --plugins`
-  reports for that runtime.
+  with the same environment it uses to start its servers, and reuses the result across
+  **Setup** and **Plugins** until **Refresh**, so the list is the inventory
+  `metab --plugins` reports for that runtime.
   **Open Built-in Plugins Folder** opens its installed plugin directory in Metabrowser.
 - **Check Setup:** the [setup report](#checking-the-setup).
 

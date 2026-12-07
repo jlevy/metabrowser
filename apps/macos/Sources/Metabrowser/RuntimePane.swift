@@ -21,28 +21,40 @@ struct RuntimeActions {
     /// Refresh: runtime discovery again.
     var refresh: () -> Void
     var choose: () -> Void
+}
+
+/// The local directories surfaced in Settings > Setup (and Plugins) with direct open actions.
+struct SettingsFolders {
+    var cacheDirectory: URL
+    var logsDirectory: URL
+    var openBuiltinPlugins: (URL) -> Void
+    var openCacheFolder: () -> Void
     var openLogsFolder: () -> Void
 }
 
 /// Settings > Setup.
 struct RuntimeView: View {
     let model: RuntimeModel
+    let plugins: PluginListModel
     let actions: RuntimeActions
+    let folders: SettingsFolders
 
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 14) {
                 if let setup = model.setup {
+                    Text("Runtime").font(SettingsTypography.heading)
                     found(setup)
                 } else if let guide = model.guide {
                     SetupGuideView(guide: guide)
                 } else {
+                    Text("Runtime").font(SettingsTypography.heading)
                     activity(RuntimeActivity(
                         isSearching: model.isSearching, isChoosing: model.isChoosing,
                         isPreparingGuide: model.isPreparingGuide))
                 }
                 if let notice = model.notice {
-                    Text(notice).foregroundStyle(.orange).textSelection(.enabled)
+                    Text(notice).font(SettingsTypography.body).foregroundStyle(.orange).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
@@ -50,31 +62,90 @@ struct RuntimeView: View {
                     Button("Refresh", action: actions.refresh).disabled(model.isSearching)
                     Button("Choose metab…", action: actions.choose)
                 }
+                Divider()
+                foldersSection
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Preferences").font(SettingsTypography.heading)
+                    WindowPreferencesView()
+                }
                 // The pane is the one scroll owner, including long discovery results.
                 if !model.tried.isEmpty {
+                    Divider()
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Places looked").foregroundStyle(.secondary)
+                        Text("Places looked").font(SettingsTypography.small).foregroundStyle(.secondary)
                         ForEach(Array(model.tried.enumerated()), id: \.offset) { _, candidate in
                             VStack(alignment: .leading, spacing: 2) {
-                                PathText(path: candidate.path, font: .monospacedSystemFont(ofSize: 11, weight: .regular))
+                                PathText(path: candidate.path, font: SettingsTypography.smallMonospacedNSFont)
                                 Text(Self.describe(candidate.result))
-                                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                                    .font(SettingsTypography.small).foregroundStyle(.secondary).textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         .accessibilityLabel("Places looked")
                     }
                 }
-                Divider()
-                HStack {
-                    Button("Open Logs Folder", action: actions.openLogsFolder)
-                    Link("Installation and troubleshooting on GitHub", destination: ProjectLinks.installationGuide)
-                }
-                Divider()
-                WindowPreferencesView()
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onAppear { plugins.show(model.setup) }
+        .onChange(of: model.setup) { _, setup in plugins.show(setup) }
+    }
+
+    var builtinPluginsDirectory: URL? {
+        guard plugins.setup == model.setup, case .inventory(let inventory) = plugins.answer else { return nil }
+        return inventory.builtinPluginsDirectory
+    }
+
+    func openBuiltinPlugins() {
+        if let directory = builtinPluginsDirectory { folders.openBuiltinPlugins(directory) }
+    }
+
+    private var foldersSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Folders").font(SettingsTypography.heading)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
+                GridRow {
+                    Text("Plugins").font(SettingsTypography.body).foregroundStyle(.secondary)
+                    if let directory = builtinPluginsDirectory {
+                        PathText(path: Self.displayPath(directory), font: SettingsTypography.bodyNSFont)
+                    } else if model.setup == nil {
+                        Text("Select metab to locate built-in plugins")
+                            .font(SettingsTypography.small).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if plugins.isDiscovering {
+                        Text("Locating built-in plugins…")
+                            .font(SettingsTypography.small).foregroundStyle(.secondary)
+                    } else {
+                        Text("Built-in plugins folder unavailable")
+                            .font(SettingsTypography.small).foregroundStyle(.secondary)
+                    }
+                    Button("Open", action: openBuiltinPlugins)
+                        .disabled(builtinPluginsDirectory == nil)
+                        .accessibilityLabel("Open Built-in Plugins Folder")
+                }
+                GridRow {
+                    Text("Cache").font(SettingsTypography.body).foregroundStyle(.secondary)
+                    PathText(path: Self.displayPath(folders.cacheDirectory), font: SettingsTypography.bodyNSFont)
+                    Button("Open", action: folders.openCacheFolder)
+                        .accessibilityLabel("Open Cache Folder")
+                }
+                GridRow {
+                    Text("Logs").font(SettingsTypography.body).foregroundStyle(.secondary)
+                    PathText(path: Self.displayPath(folders.logsDirectory), font: SettingsTypography.bodyNSFont)
+                    Button("Open", action: folders.openLogsFolder)
+                        .accessibilityLabel("Open Logs Folder")
+                }
+            }
+            Text(
+                "Use the Metabrowser CLI (metab) to inspect or clean cached repositories, "
+                    + "or ask an agent to manage the cache for you."
+            )
+            .font(SettingsTypography.small).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            Link("Installation and troubleshooting on GitHub", destination: ProjectLinks.installationGuide)
+                .font(SettingsTypography.small)
         }
     }
 
@@ -123,6 +194,11 @@ struct RuntimeView: View {
             ProgressView().controlSize(.small)
             Text(text)
         }
+    }
+
+    private static func displayPath(_ url: URL) -> String {
+        let path = url.path(percentEncoded: false)
+        return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
     }
 
     /// Setup and the no-runtime diagnostic report describe the same discovery outcomes.

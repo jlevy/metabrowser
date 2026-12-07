@@ -8,14 +8,16 @@ struct SetupGuideView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Metabrowser needs metab \(MetabRequirement.minimum) or later").font(.headline)
+            Text("Metabrowser needs metab \(MetabRequirement.minimum) or later").font(SettingsTypography.heading)
             Text("Use Choose metab… to select a compatible runtime, or Refresh to look for one again.")
+                .font(SettingsTypography.body)
                 .fixedSize(horizontal: false, vertical: true)
             ForEach(Array(guide.notices.enumerated()), id: \.offset) { _, notice in
-                Text(notice).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(notice).font(SettingsTypography.small).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Watching for metab in:").foregroundStyle(.secondary)
-            PathText(path: guide.binDirectory)
+            Text("Watching for metab in:").font(SettingsTypography.small).foregroundStyle(.secondary)
+            PathText(path: guide.binDirectory, font: SettingsTypography.bodyNSFont)
         }
     }
 }

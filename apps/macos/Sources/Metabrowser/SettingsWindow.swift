@@ -2,9 +2,24 @@ import AppKit
 import ShellCore
 import SwiftUI
 
+/// Shared typography for Metabrowser > Settings…: headings plus two plain-text sizes
+/// (body at `NSFont.systemFontSize` and small at `NSFont.smallSystemFontSize`), avoiding
+/// extra-small caption text and intermediate callout sizes across panes.
+enum SettingsTypography {
+    static let heading: Font = .headline
+    static let body: Font = .body
+    static let small: Font = .subheadline
+    static let smallMonospaced: Font = .system(.subheadline, design: .monospaced)
+
+    static let bodyNSFont: NSFont = .systemFont(ofSize: NSFont.systemFontSize)
+    static let smallNSFont: NSFont = .systemFont(ofSize: NSFont.smallSystemFontSize)
+    static let smallMonospacedNSFont: NSFont = .monospacedSystemFont(
+        ofSize: NSFont.smallSystemFontSize, weight: .regular)
+}
+
 /// The panes of Metabrowser > Settings…, in the order of their toolbar tabs.
 enum SettingsTab: Int, CaseIterable {
-    /// Runtime selection, discovery, logs, and window preferences.
+    /// Runtime selection, folders, window preferences, and discovery.
     case setup
     /// The plugins a new server discovers with that `metab`.
     case plugins
@@ -49,15 +64,17 @@ final class SettingsWindowController: NSWindowController {
     init(
         runtime: RuntimeModel, runtimeActions: RuntimeActions, plugins: PluginListModel,
         checkSetup: CheckSetupModel, checkSetupActions: CheckSetupActions,
-        openBuiltinPlugins: @escaping (URL) -> Void
+        folders: SettingsFolders
     ) {
         tabs.tabStyle = .toolbar
         for tab in SettingsTab.allCases {
             let pane: NSViewController =
                 switch tab {
-                case .setup: Self.pane(RuntimeView(model: runtime, actions: runtimeActions))
+                case .setup:
+                    Self.pane(RuntimeView(model: runtime, plugins: plugins, actions: runtimeActions, folders: folders))
                 case .plugins:
-                    Self.pane(PluginsView(runtime: runtime, model: plugins, openBuiltinPlugins: openBuiltinPlugins))
+                    Self.pane(PluginsView(
+                        runtime: runtime, model: plugins, openBuiltinPlugins: folders.openBuiltinPlugins))
                 case .checkSetup:
                     Self.pane(CheckSetupView(model: checkSetup, runtime: runtime, actions: checkSetupActions, openSetup: { [weak tabs] in
                         tabs?.selectedTabViewItemIndex = SettingsTab.setup.rawValue

@@ -36,6 +36,11 @@ import Testing
         let plugins: PluginListModel
         let checkSetup: CheckSetupModel
         let runs: Recorder<LaunchSpec>
+        let openedPlugins: Recorder<URL>
+        let openedCache: Recorder<Bool>
+        let openedLogs: Recorder<Bool>
+        let cacheDirectory: URL
+        let logsDirectory: URL
         var shown: [SettingsTab] { shownRecorder.all }
         let shownRecorder: Recorder<SettingsTab>
     }
@@ -43,6 +48,11 @@ import Testing
     private func fixture(setup: RuntimeSetup? = Self.setup) async -> Fixture {
         await runAppKitEventLoop()
         let runs = Recorder<LaunchSpec>()
+        let openedPlugins = Recorder<URL>()
+        let openedCache = Recorder<Bool>()
+        let openedLogs = Recorder<Bool>()
+        let cacheDirectory = URL(filePath: "/Volumes/Home/.cache/metabrowser", directoryHint: .isDirectory)
+        let logsDirectory = URL(filePath: "/Volumes/Home/Library/Logs/Metabrowser", directoryHint: .isDirectory)
         let runtime = RuntimeModel()
         runtime.setup = setup
         let plugins = PluginListModel(run: { spec, _ in
@@ -55,15 +65,22 @@ import Testing
             DoctorRun.spec(setup: $0, inherited: [:], appBundle: "/Applications/Metabrowser Dev.app")
         }
         let controller = SettingsWindowController(
-            runtime: runtime, runtimeActions: RuntimeActions(refresh: {}, choose: {}, openLogsFolder: {}),
+            runtime: runtime, runtimeActions: RuntimeActions(refresh: {}, choose: {}),
             plugins: plugins, checkSetup: checkSetup, checkSetupActions: CheckSetupActions(refresh: {}),
-            openBuiltinPlugins: { _ in })
+            folders: SettingsFolders(
+                cacheDirectory: cacheDirectory,
+                logsDirectory: logsDirectory,
+                openBuiltinPlugins: { openedPlugins.append($0) },
+                openCacheFolder: { openedCache.append(true) },
+                openLogsFolder: { openedLogs.append(true) }))
         let shown = Recorder<SettingsTab>()
         controller.onShow = { shown.append($0) }
         controller.window?.animationBehavior = .none
         return Fixture(
             controller: controller, window: controller.window!, runtime: runtime, plugins: plugins,
-            checkSetup: checkSetup, runs: runs, shownRecorder: shown)
+            checkSetup: checkSetup, runs: runs, openedPlugins: openedPlugins, openedCache: openedCache,
+            openedLogs: openedLogs, cacheDirectory: cacheDirectory, logsDirectory: logsDirectory,
+            shownRecorder: shown)
     }
 
     /// The toolbar's tab titled `label`, found as assistive apps find it.
@@ -104,12 +121,13 @@ import Testing
         defer { window.orderOut(nil) }
         #expect(await eventually(within: .seconds(10)) { tab("Plugins", in: window) != nil })
         let general = window.frame
-        #expect(fixture.runs.all.isEmpty, "the list is read only when its pane shows")
+        // Setup discovers plugins once to populate the Folders section's built-in plugins path.
+        #expect(await eventually(within: .seconds(10)) { fixture.plugins.answer != nil })
+        #expect(fixture.runs.all.count == 1)
 
         try click(tab("Plugins", in: window))
         #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == .plugins })
         #expect(fixture.shown.last == .plugins)
-        #expect(await eventually(within: .seconds(10)) { fixture.plugins.answer != nil })
         guard case .inventory(let listed) = fixture.plugins.answer else {
             Issue.record("the pane did not list the plugins: \(String(describing: fixture.plugins.answer))")
             return
@@ -120,7 +138,7 @@ import Testing
         #expect(window.frame == general, "discovering a list keeps the chosen viewport")
         #expect(window.title == "Plugins")
 
-        // Another pane and back: the list is kept, not discovered again; Refresh does.
+        // Switching between Setup and Plugins reuses the cached list; Refresh discovers again.
         try click(tab("Setup", in: window))
         #expect(await eventually(within: .seconds(10)) { fixture.controller.selected == .setup })
         try click(tab("Plugins", in: window))
@@ -128,6 +146,60 @@ import Testing
         #expect(fixture.runs.all.count == 1)
         fixture.plugins.refresh()
         #expect(await eventually(within: .seconds(10)) { fixture.runs.all.count == 2 && fixture.plugins.answer != nil })
+    }
+
+    @Test func setupFoldersSectionShowsPluginsCacheAndLogsWithOpenActions() async throws {
+        let fixture = await fixture()
+        let window = fixture.window
+        fixture.controller.show(.setup)
+        defer { window.orderOut(nil) }
+        let expectedPlugins = "/opt/metab/lib/metabrowser/builtin_plugins"
+        let expectedCache = "/Volumes/Home/.cache/metabrowser"
+        let expectedLogs = "/Volumes/Home/Library/Logs/Metabrowser"
+        #expect(await eventually(within: .seconds(10)) {
+            let paths = Set(views(NSTextField.self, in: window.contentView).map(\.stringValue))
+            return paths.contains(expectedPlugins) && paths.contains(expectedCache) && paths.contains(expectedLogs)
+        })
+        let folders = SettingsFolders(
+            cacheDirectory: fixture.cacheDirectory,
+            logsDirectory: fixture.logsDirectory,
+            openBuiltinPlugins: { fixture.openedPlugins.append($0) },
+            openCacheFolder: { fixture.openedCache.append(true) },
+            openLogsFolder: { fixture.openedLogs.append(true) })
+        let view = RuntimeView(
+            model: fixture.runtime, plugins: fixture.plugins,
+            actions: RuntimeActions(refresh: {}, choose: {}), folders: folders)
+        #expect(view.builtinPluginsDirectory?.path(percentEncoded: false) == expectedPlugins + "/")
+        view.openBuiltinPlugins()
+        folders.openCacheFolder()
+        folders.openLogsFolder()
+        #expect(fixture.openedPlugins.all.map { $0.path(percentEncoded: false) } == [expectedPlugins + "/"])
+        #expect(fixture.openedCache.all == [true])
+        #expect(fixture.openedLogs.all == [true])
+
+        // Switching away from the discovered runtime withholds stale plugin paths until rediscovered.
+        var replacement = Self.setup
+        replacement.runtime.executable = "/opt/other/bin/metab"
+        fixture.runtime.setup = replacement
+        #expect(view.builtinPluginsDirectory == nil)
+        view.openBuiltinPlugins()
+        #expect(fixture.openedPlugins.all.count == 1)
+
+        // Without any runtime, Cache and Logs folders remain shown and Plugins stays withheld.
+        let noRuntime = await self.fixture(setup: nil)
+        noRuntime.controller.show(.setup)
+        defer { noRuntime.window.orderOut(nil) }
+        #expect(await eventually(within: .seconds(10)) {
+            let paths = Set(views(NSTextField.self, in: noRuntime.window.contentView).map(\.stringValue))
+            return paths.contains(expectedCache) && paths.contains(expectedLogs) && !paths.contains(expectedPlugins)
+        })
+    }
+
+    @Test func settingsTypographyUsesTwoPlainTextSizes() {
+        #expect(SettingsTypography.bodyNSFont.pointSize == NSFont.systemFontSize)
+        #expect(SettingsTypography.smallNSFont.pointSize == NSFont.smallSystemFontSize)
+        #expect(SettingsTypography.smallMonospacedNSFont.pointSize == NSFont.smallSystemFontSize)
+        #expect(SettingsTypography.smallNSFont.pointSize < SettingsTypography.bodyNSFont.pointSize)
     }
 
     @Test func everyTabKeepsTheUserSizedWindowAndItsNativeToolbar() async throws {

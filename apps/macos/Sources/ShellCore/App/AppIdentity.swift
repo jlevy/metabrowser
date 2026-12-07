@@ -95,6 +95,14 @@ public nonisolated struct AppIdentity: Equatable, Sendable {
         home.appending(path: "Library/Logs/\(name)", directoryHint: .isDirectory)
     }
 
+    /// `~/.cache/metabrowser/`, the repository cache directory (`application_cache` in
+    /// `metabrowser.home`, `DEFAULT_CACHE_NAME = ".cache/metabrowser"`). Because
+    /// `ChildEnvironment` does not pass through cache-directory overrides, every `metab`
+    /// server the app starts uses this directory.
+    public func cacheDirectory(home: URL = URL(filePath: NSHomeDirectory())) -> URL {
+        home.appending(path: ".cache/metabrowser", directoryHint: .isDirectory)
+    }
+
     /// `~/Library/Application Support/Metabrowser/`, named for the app rather than the
     /// bundle identifier, for either variant, so a development build and a release
     /// restore the same windows (`SessionStore`). Settings stay apart, in the user
