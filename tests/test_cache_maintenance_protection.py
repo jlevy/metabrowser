@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import subprocess
 from contextlib import closing
 from pathlib import Path
 
@@ -26,7 +27,9 @@ from tests.cache_home_fixture import (
     _stage_and_publish_source,
     _stage_and_publish_store,
     build_empty_home,
+    build_populated_home,
 )
+from tests.test_cache_permissions import _disguise_owner, darwin_only
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="owner-only cache is POSIX-only")
 
@@ -138,3 +141,77 @@ def test_whole_cleanup_protects_a_file_origin_under_a_payload(home: Path, detach
     with pytest.raises(CacheMaintenanceError, match="contains a recorded file origin"):
         cache_cleanup(home, all_entries=True, apply=True)
     assert payload.read_bytes() == b"origin\n"
+
+
+@pytest.mark.parametrize("area", ["", "sources", "repos"])
+@pytest.mark.parametrize(
+    "kind", ["unknown", "directory", "symlink", "hardlink", "writable", "executable", "foreign"]
+)
+def test_finder_metadata_exception_keeps_unsafe_entries_untrusted(
+    home: Path, monkeypatch: pytest.MonkeyPatch, area: str, kind: str
+) -> None:
+    with cache_use_scope():
+        build_populated_home(home)
+    outside = home.parent / "outside"
+    outside.write_bytes(b"preserve outside data\n")
+    outside.chmod(0o600)
+    metadata = home / area / ("unknown.txt" if kind == "unknown" else ".DS_Store")
+    if kind == "directory":
+        metadata.mkdir(mode=0o700)
+    elif kind == "symlink":
+        metadata.symlink_to(outside)
+    elif kind == "hardlink":
+        metadata.hardlink_to(outside)
+    else:
+        metadata.write_bytes(b"untrusted metadata\n")
+        metadata.chmod(0o666 if kind == "writable" else 0o645 if kind == "executable" else 0o600)
+    if kind == "foreign":
+        _disguise_owner(monkeypatch, metadata, os.geteuid() + 1)
+
+    def snapshot() -> dict[Path, tuple[tuple[int, ...], bytes | None]]:
+        return {
+            path.relative_to(home): (
+                tuple(path.lstat()[:7]),
+                path.read_bytes() if path.is_file() else None,
+            )
+            for path in [home, *home.rglob("*")]
+        }
+
+    before = snapshot()
+
+    listed = cache_inventory(home)
+    assert listed["incomplete"]
+    assert listed["admission"] == ("audit_only" if not area else "current")
+    preview = cache_cleanup(home, min_size=0)
+    assert preview["error"] is not None
+    with pytest.raises(CacheMaintenanceError):
+        cache_cleanup(home, min_size=0, apply=True)
+    assert snapshot() == before
+    assert outside.read_bytes() == b"preserve outside data\n"
+
+
+@darwin_only
+def test_finder_metadata_does_not_admit_shared_acl(home: Path) -> None:
+    with cache_use_scope():
+        build_empty_home(home)
+    metadata = home / ".DS_Store"
+    metadata.write_bytes(b"Finder window metadata\n")
+    metadata.chmod(0o644)
+    subprocess.run(
+        ["/bin/chmod", "+a", "group:everyone allow read,write", str(metadata)],
+        check=True,
+        capture_output=True,
+    )
+    try:
+        listed = cache_inventory(home)
+        assert listed["admission"] == "audit_only"
+        assert listed["incomplete"]
+        preview = cache_cleanup(home, all_entries=True)
+        assert preview["error"] is not None
+        assert "shared access control list" in preview["error"]
+        with pytest.raises(CacheMaintenanceError, match="shared access control list"):
+            cache_cleanup(home, all_entries=True, apply=True)
+        assert metadata.read_bytes() == b"Finder window metadata\n"
+        assert not (home / "cleanup").exists()
+    finally:
+        subprocess.run(["/bin/chmod", "-N", str(metadata)], check=True, capture_output=True)
