@@ -44,9 +44,9 @@ folder="$(mktemp -d)"
 ```
 
 1. **Which build.** `dev_open -a "$app" "$folder"`, then Metabrowser > About
-   Metabrowser. Below the version is “Development build · VERSION (BUILD) · COMMIT”, the
-   commit with `-dirty` for uncommitted changes.
-   The Dock shows the canary icon, and Help > Open Logs Folder opens `$logs`.
+   Metabrowser. The version line reads “Version VERSION-dev (BUILD · COMMIT)” once, with
+   `-dirty` on the commit for uncommitted changes (release builds omit `-dev`). The Dock
+   shows the canary icon, and Help > Open Logs Folder opens `$logs`.
 2. **Health check.** With the folder open, find its server (`pgrep -f -- "--no-open"`)
    and stop it without ending it: `kill -STOP PID`. Bring the folder back (Command-click
    a link in it, or open the folder again).

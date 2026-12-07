@@ -75,7 +75,7 @@ Both are named Metabrowser:
 | Bundle | `build/dev/Metabrowser.app` | `build/release/Metabrowser.app` |
 | Bundle identifier | `io.github.jlevy.metabrowser.dev` | `io.github.jlevy.metabrowser` |
 | Icon | `Resources/AppIcon-Dev.icns`, the canary icon with a gold rim | `Resources/AppIcon.icns`, the published icon |
-| About box | “Development build · VERSION (BUILD) · COMMIT” | “Release · VERSION (BUILD) · COMMIT” |
+| About box | “Version VERSION-dev (BUILD · COMMIT)” | “Version VERSION (BUILD · COMMIT)” |
 | Server logs | `~/Library/Logs/Metabrowser/` | the same folder |
 | App data (the saved session) | `~/Library/Application Support/Metabrowser/` | the same folder |
 | Settings | user defaults `io.github.jlevy.metabrowser.dev` | the same, for `io.github.jlevy.metabrowser` |
@@ -117,7 +117,7 @@ LaunchServices registration, and a URL scheme claimed twice has no defined targe
 One name has a cost: both bundles are `Metabrowser.app`, so they cannot both sit in
 `/Applications` under that name.
 A development build normally runs from `build/dev/`, and the canary icon in the Dock and
-the About box’s first line tell it from an installed release.
+the `-dev` suffix in the About box’s version line tell it from an installed release.
 Both keep their files in folders named for the app, so they write one logs folder and
 restore the same windows, and File > Open Recent lists the same folders in both, since
 `metab` keeps that list.

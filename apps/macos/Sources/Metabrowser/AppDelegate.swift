@@ -1234,23 +1234,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - About and Help
 
-    /// The standard About panel, which reads the version and build from the bundle,
-    /// with the build variant, the author's credit, and a link to the repository.
+    /// The standard About panel, showing the version (with `-dev` for development builds),
+    /// build number, and short commit hash on the standard version line, plus the author's
+    /// credit and a link to the repository.
     @objc func showAbout(_ sender: Any?) {
         let centered = NSMutableParagraphStyle()
         centered.alignment = .center
         let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        let credits = NSMutableAttributedString(string: appIdentity.buildLine + "\n\n", attributes: [
-            .font: font,
-            .foregroundColor: NSColor.secondaryLabelColor,
-            .paragraphStyle: centered,
-        ])
         let credit: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: NSColor.labelColor,
             .paragraphStyle: centered,
         ]
-        credits.append(NSAttributedString(string: "By ", attributes: credit))
+        let credits = NSMutableAttributedString(string: "By ", attributes: credit)
         credits.append(NSAttributedString(string: ProjectLinks.authorName, attributes: [
             .font: font,
             .link: ProjectLinks.author,
@@ -1263,7 +1259,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .link: repository,
             .paragraphStyle: centered,
         ]))
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: appIdentity.name, .credits: credits])
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: appIdentity.name,
+            .applicationVersion: appIdentity.aboutApplicationVersion,
+            .version: appIdentity.aboutBuildVersion,
+            .credits: credits,
+        ])
     }
 
     /// Creates the folder first, since it holds nothing until a folder has been served.
