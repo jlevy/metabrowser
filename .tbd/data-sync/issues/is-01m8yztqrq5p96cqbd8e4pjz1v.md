@@ -3,9 +3,9 @@ type: is
 id: is-01m8yztqrq5p96cqbd8e4pjz1v
 title: Release Metabrowser CLI 0.17.0
 kind: epic
-status: in_progress
+status: closed
 priority: 1
-version: 18
+version: 21
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1057
@@ -73,6 +73,15 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1112
     at: 2026-12-07T00:01:08.936Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/releases/tag/v0.17.0
+    at: 2026-12-07T03:48:43.938Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/actions/runs/47739600999
+    at: 2026-12-07T03:48:43.940Z
+  - kind: other
+    url: https://pypi.org/project/metabrowser/0.17.0/
+    at: 2026-12-07T03:48:43.940Z
 delegate: codex@spud10
 labels:
   - release
@@ -84,9 +93,14 @@ child_order_hints:
   - is-01m8zaqghjd1tmedzcn8xcjsk9
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-03T22:19:04.842Z
-updated_at: 2026-12-07T01:01:04.872Z
+updated_at: 2026-12-07T03:48:46.316Z
 started_at: 2026-12-04T10:58:35.934Z
+closed_at: 2026-12-07T03:48:46.316Z
+close_reason: CLI v0.17.0 published to PyPI from 4051335302e51b2aab087997c677a2b42a6e5a5c (run 47739600999) and passed all post-release PyPI, isolated CLI, and Agent Skill verification checks.
+resolution: null
+duplicate_of: null
 extensions:
   linear:
     id: d66f2a6c-c1af-469c-82b3-079fe1b0340d
@@ -96,4 +110,4 @@ Qualify the next compatible CLI minor against the published CLI 0.16.0, land the
 
 ## Notes
 
-Release-ready candidate commit: 5b91e8b21099016ddbc9a7ead130430d3d034bc5 (main CI 47719571599 GREEN across Python 3.12/3.13/3.14/3.14t). Performance hold (mb-ip18 / mb-3eqz) waived and closed by owner. changelog.d/ contains only README.md. Awaiting explicit owner approval of exact commit 5b91e8b21099016ddbc9a7ead130430d3d034bc5 and complete CHANGELOG.md 0.17.0 release notes to cut GitHub release v0.17.0 and publish to PyPI.
+Published Metabrowser CLI v0.17.0 from approved RELEASE_COMMIT 4051335302e51b2aab087997c677a2b42a6e5a5c. GitHub release v0.17.0 created and tag verified. Publish to PyPI workflow 47739600999 passed in 44m4s. PyPI metadata verified: AGPL-3.0-or-later, Python 3.12-3.14, wheel SHA-256 c2a4cd13e55c9d8d0d41a967aa90527a543957b0e4d3d1171292b6dd2b5d2b6e, sdist SHA-256 fb5917708e990095d608bf994347a5adf7bdf6aae899c0d3d92c481e5cdddc23. Isolated uv tool run smoke tests passed (metabrowser 0.17.0, metab 0.17.0). Fresh Agent Skill install verified with skills@1.9.0 (published 2026-11-16T10:30:48Z) from git archive of 4051335302e51b2aab087997c677a2b42a6e5a5c: installed .claude/skills/metabrowser/SKILL.md byte-identical (cmp exit 0) and retains local-metab/uvx policy.
