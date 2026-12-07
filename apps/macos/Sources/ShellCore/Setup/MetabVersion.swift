@@ -62,7 +62,7 @@ public nonisolated enum MetabRequirement {
     /// it is, setup reports that the required version is pending on PyPI.
     /// Set it with the release that publishes `minimum`, and
     /// back to false whenever `minimumRelease` is raised to an unpublished release.
-    public static let isReleased = false
+    public static let isReleased = true
 
     /// A pre-release or development build of the minimum counts as the minimum. A source
     /// checkout reports the next release with `.devN`, which PEP 440 orders before that
