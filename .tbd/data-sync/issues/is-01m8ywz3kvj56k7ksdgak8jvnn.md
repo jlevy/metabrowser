@@ -3,9 +3,9 @@ type: is
 id: is-01m8ywz3kvj56k7ksdgak8jvnn
 title: Qualify Metabrowser CLI 0.17.0 against 0.16.0
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 54
+version: 56
 refs:
   - kind: other
     url: https://pypi.org/project/metabrowser/0.16.0/
@@ -152,14 +152,19 @@ child_order_hints:
   - is-01m91csrmfcsgv86p7ajscgbnj
   - is-01m91e1zq6qwp4cfm9c3em8w1t
   - is-01m92c84k5hmjvzxya9bbgb43a
-hold: blocked
+hold: null
 hold_until: null
+review: null
 created_at: 2026-12-03T21:29:02.330Z
-updated_at: 2026-12-05T05:53:50.180Z
+updated_at: 2026-12-07T01:01:04.224Z
 started_at: 2026-12-03T22:15:03.848Z
+closed_at: 2026-12-07T01:01:04.224Z
+close_reason: Qualification complete and hold waived by owner; main 5b91e8b21099016ddbc9a7ead130430d3d034bc5 is green (CI 47719571599) with complete 0.17.0 release notes.
+resolution: null
+duplicate_of: null
 ---
 After the intended changes land, run and record the required candidate vs published CLI 0.16.0 performance comparison and regenerate the report. Assemble the release changelog and confirm the exact candidate passes make verify and CI before obtaining release commit and notes approval. The first macOS alpha follows qualification against the latest published CLI.
 
 ## Notes
 
-Exp-152 on final runtime tree 2548ea6d holds publication. All hard limits passed, and all five backend pairs differ only in the three documented metadata values. Registered paired threshold was crossed repeatedly for TTFB (pairs 2/3/6) and interaction p95 (pairs 4/5). The negative result is retained in artifact 15886431807. Navigation server wall time accounts for most of the first-byte difference, but existing timing cannot split asynchronous waiting and CPU work. Work remains in progress on the focused diagnostic and the release paperwork.
+CLI 0.17.0 qualification complete. exp-153 single-run 598 ms VM stall hold waived by owner (no statistically significant regression). Final candidate 5b91e8b21099016ddbc9a7ead130430d3d034bc5 has complete CHANGELOG.md 0.17.0 (changelog.d/ holds only README.md) and green main CI 47719571599 across Python 3.12/3.13/3.14/3.14t.
