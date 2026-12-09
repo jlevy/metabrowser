@@ -170,9 +170,13 @@ JOB_PERMISSIONS: Final = {
     "ci.yml": {PLAN_JOB: READ_RUNS},
     "nightly.yml": {"time-limits": READ_RUNS},
 }
-# The one write any workflow may hold: trusted publishing's OIDC token, which
-# check_supply_chain.py holds to a published release and an environment.
-WRITE_GRANTS: Final = {("publish.yml", "build-and-publish"): frozenset({"id-token"})}
+# The only writes any workflow may hold: PyPI trusted publishing's OIDC token and the
+# macOS release draft job's release creation and build provenance attestation. Both are
+# constrained further by devtools/check_supply_chain.py.
+WRITE_GRANTS: Final = {
+    ("publish.yml", "build-and-publish"): frozenset({"id-token"}),
+    ("macos-release.yml", "draft"): frozenset({"contents", "id-token", "attestations"}),
+}
 CANCEL_IN_PROGRESS: Final = "${{ github.event_name == 'pull_request' }}"
 
 CLASSIFIER: Final = re.compile(r"Programming Language :: Python :: (3\.\d+)")

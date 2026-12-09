@@ -281,20 +281,31 @@ creates the Python package’s tag; the owner decided that on November 17, 2026 
 The app’s releases follow
 [the release runbook](../apps/macos/README.md#building-a-release), whose steps this
 checklist names in order; the runbook has the commands.
+Creating a `macos-v*` tag on GitHub automatically triggers
+`.github/workflows/macos-release.yml` (`check` → `sign` → `draft`), which builds the
+DMG, attests build provenance, and creates the draft release.
+For the initial `0.1.0` alpha pipeline test, `MACOS_RELEASE_SIGNING_MODE` is set to
+`unsigned-alpha` (`NOTARIZE=0`); once O4/O5 are configured, flip
+`MACOS_RELEASE_SIGNING_MODE` to `notarized` for `0.2.0`+ so every CI release signs,
+notarizes, and staples automatically.
 
-1. The owner’s setup is done: `make macos-signing-check` on the build Mac reports
-   nothing missing, and O5’s repository settings are on.
+1. For notarized releases (`MACOS_RELEASE_SIGNING_MODE=notarized`), the owner’s setup is
+   done: O4 (`macos-release` environment secrets) or local `make macos-signing-check`,
+   and O5’s repository settings are on.
 2. The latest published `metab` is verified on PyPI and set as the app’s minimum.
    `RELEASE_COMMIT` includes that requirement, `MetabRequirement.isReleased` set to
-   true, and the app version and notes.
-   The owner approved that commit.
-3. The tag is created at `RELEASE_COMMIT`, as above.
-4. The owner unlocked the release keychain, and `make macos-release` built, signed,
-   notarized, and checked the image; the owner locked the keychain again.
+   true, and the app version and notes (with no leftover `apps/macos/changelog.d/`
+   fragments). The owner approved that commit.
+3. The tag `macos-vX.Y.Z` is created at `RELEASE_COMMIT` via `gh api`, triggering
+   `.github/workflows/macos-release.yml` (or built locally with `make macos-release`).
+4. For CI notarized releases, the owner approves the `macos-release` deployment in the
+   web UI after confirming the run’s commit matches `RELEASE_COMMIT`; for local builds,
+   the owner unlocks the release keychain and locks it again afterward.
 5. The draft holds the image and its checksum, with the notes, not as Latest.
-6. `make macos-check-release` with `BUILT=local` and `EXPECTED_TEAM_ID` passes on the
-   draft, and passes with `LAUNCH=1` at the Mac.
-7. The owner opened the draft’s download on a Mac or VM that has not run the app.
+6. `make macos-check-release` with `BUILT=ci` (or `BUILT=local`) and `EXPECTED_TEAM_ID`
+   passes on the draft (or `ALLOW_UNNOTARIZED_ALPHA=1` for an `unsigned-alpha` build),
+   and passes with `LAUNCH=1` at the Mac for signed releases.
+7. The owner tested the draft’s download on a Mac or VM.
 8. The owner approved the image’s SHA-256 and the notes; the draft is published with
    `--latest=false`, and the check passes again on the published release.
 9. The release’s approval record holds what the runbook lists.

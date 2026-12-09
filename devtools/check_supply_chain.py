@@ -8,6 +8,8 @@ import tomllib
 from pathlib import Path
 from typing import cast
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_NPMRC_SETTINGS = {
     "engine-strict=true",
@@ -104,6 +106,147 @@ def _check_uv(root: Path, errors: list[str]) -> None:
         errors.append(f"uv.toml must set exclude-newer to {UV_COOL_OFF}")
 
 
+# The Plan for Publishing the macOS App (mb-yqrs): the release workflow's allowed shape.
+MACOS_RELEASE_WORKFLOWS = frozenset({"macos-release.yml", "macos-release.yaml"})
+MACOS_RELEASE_ENV = "macos-release"
+MACOS_RELEASE_SIGN_ACTIONS = frozenset({"actions/checkout", "actions/upload-artifact"})
+# Only plain scripts under apps/macos/scripts/ (no path traversal, no shell operators,
+# no CR/VT whitespace) or plain `make macos-*` target invocations (no make flags or
+# variable overrides like SHELL=python3).
+MACOS_RELEASE_SIGN_RUN = re.compile(
+    r"^(?:apps/macos/scripts/[A-Za-z0-9][A-Za-z0-9_-]*\.sh(?:[ \t]+[A-Za-z0-9._-]+)*|make[ \t]+macos-[a-z0-9-]+)$"
+)
+ALLOWED_SIGN_SHELLS = frozenset({"bash"})
+
+
+def _obj_dict(value: object) -> dict[object, object] | None:
+    return cast("dict[object, object]", value) if isinstance(value, dict) else None
+
+
+def _obj_list(value: object) -> list[object] | None:
+    return cast("list[object]", value) if isinstance(value, list) else None
+
+
+def _workflow_events(data: dict[object, object]) -> object:
+    # PyYAML 1.1 reads unquoted `on:` as boolean True.
+    if "on" in data:
+        return data["on"]
+    return data.get(True)
+
+
+def _job_environment_raw(job: dict[object, object]) -> str | None:
+    env = job.get("environment")
+    if isinstance(env, str):
+        return env
+    env_dict = _obj_dict(env)
+    if env_dict is not None:
+        name = env_dict.get("name")
+        return str(name) if name is not None else None
+    return None
+
+
+def _is_macos_release_env(raw: str | None) -> bool:
+    return raw is not None and raw.strip().lower() == MACOS_RELEASE_ENV
+
+
+def _check_run_defaults(
+    where: str, defaults: dict[object, object] | None, errors: list[str]
+) -> None:
+    if defaults is None:
+        return
+    run_defaults = _obj_dict(defaults.get("run"))
+    if run_defaults is None:
+        return
+    shell = run_defaults.get("shell")
+    if shell is not None and str(shell).strip() not in ALLOWED_SIGN_SHELLS:
+        errors.append(f"{where} must not set defaults.run.shell to {shell!r}")
+    if "working-directory" in run_defaults:
+        errors.append(f"{where} must not set defaults.run.working-directory")
+
+
+def _check_macos_release_workflow(
+    path: Path, data: dict[object, object], errors: list[str]
+) -> None:
+    """Enforce the strict allowlist shape on macos-release.yml (mb-yqrs)."""
+    triggers = _workflow_events(data)
+    if triggers != {"push": {"tags": ["macos-v*"]}}:
+        errors.append(
+            f"{path.name}: macOS release workflow trigger must be push with tags ['macos-v*'] only"
+        )
+
+    workflow_perms = data.get("permissions")
+    if workflow_perms != {"contents": "read"}:
+        errors.append(f"{path.name}: macOS release workflow permissions must be contents: read")
+
+    _check_run_defaults(path.name, _obj_dict(data.get("defaults")), errors)
+
+    jobs = _obj_dict(data.get("jobs"))
+    if not jobs:
+        errors.append(f"{path.name}: macOS release workflow must define jobs")
+        return
+
+    sign_jobs: list[tuple[str, dict[object, object]]] = []
+    for name, raw_job in jobs.items():
+        job = _obj_dict(raw_job)
+        if job is None:
+            continue
+        env_raw = _job_environment_raw(job)
+        if env_raw is not None and "${{" in env_raw:
+            errors.append(f"{path.name}: job {name} must not use a dynamic environment expression")
+            continue
+        if _is_macos_release_env(env_raw):
+            sign_jobs.append((str(name), job))
+    if len(sign_jobs) != 1:
+        errors.append(
+            f"{path.name}: macOS release workflow must have exactly one job using environment {MACOS_RELEASE_ENV}"
+        )
+        return
+
+    sign_name, sign_job = sign_jobs[0]
+    where = f"{path.name}: job {sign_name}"
+    if sign_job.get("permissions") != {"contents": "read"}:
+        errors.append(
+            f"{where} using {MACOS_RELEASE_ENV} must declare permissions contents: read only"
+        )
+    if "container" in sign_job:
+        errors.append(f"{where} must not run in a custom container")
+    if "services" in sign_job:
+        errors.append(f"{where} must not declare services")
+    _check_run_defaults(where, _obj_dict(sign_job.get("defaults")), errors)
+
+    steps = _obj_list(sign_job.get("steps"))
+    if not steps:
+        errors.append(f"{where} must define steps")
+        return
+
+    for raw_step in steps:
+        step = _obj_dict(raw_step)
+        if step is None:
+            continue
+        if "working-directory" in step:
+            errors.append(f"{where} step must not override working-directory")
+        shell = step.get("shell")
+        if shell is not None and str(shell).strip() not in ALLOWED_SIGN_SHELLS:
+            errors.append(f"{where} step must not override shell to {shell!r}")
+        uses = step.get("uses")
+        if isinstance(uses, str):
+            action = uses.split("@", 1)[0]
+            if action not in MACOS_RELEASE_SIGN_ACTIONS:
+                errors.append(f"{where} uses non-allowlisted action {uses}")
+        run = step.get("run")
+        if isinstance(run, str):
+            command = run.strip()
+            if (
+                "\n" in command
+                or "\r" in command
+                or ".." in command
+                or MACOS_RELEASE_SIGN_RUN.fullmatch(command) is None
+            ):
+                errors.append(
+                    f"{where} must run only make macos-* or apps/macos/scripts/* commands: {command!r}"
+                )
+
+
 def _check_workflows(root: Path, errors: list[str]) -> None:
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
         text = path.read_text(encoding="utf-8")
@@ -120,6 +263,28 @@ def _check_workflows(root: Path, errors: list[str]) -> None:
                 mutable.append(use)
         if mutable:
             errors.append(f"{path.name}: GitHub Actions must use full commit SHAs: {mutable}")
+
+        workflow_data = _obj_dict(yaml.safe_load(text))
+        if workflow_data is not None:
+            if path.name in MACOS_RELEASE_WORKFLOWS:
+                _check_macos_release_workflow(path, workflow_data, errors)
+            else:
+                jobs = _obj_dict(workflow_data.get("jobs"))
+                if jobs is not None:
+                    for job_name, raw_job in jobs.items():
+                        job = _obj_dict(raw_job)
+                        if job is None:
+                            continue
+                        env_raw = _job_environment_raw(job)
+                        if env_raw is not None and "${{" in env_raw:
+                            errors.append(
+                                f"{path.name}: job {job_name} must not use a dynamic environment expression"
+                            )
+                        elif _is_macos_release_env(env_raw):
+                            errors.append(
+                                f"{path.name}: job {job_name} must not use environment {MACOS_RELEASE_ENV}"
+                            )
+
         if path.name not in {"publish.yml", "publish.yaml"}:
             continue
         if "publish --trusted-publishing" not in text:

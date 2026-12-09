@@ -5,11 +5,16 @@
 #
 #   TAG=macos-v0.1.0 BUILT=local EXPECTED_TEAM_ID=TEAMID scripts/check-release.sh
 #   TAG=macos-v0.1.0 BUILT=local EXPECTED_TEAM_ID=TEAMID LAUNCH=1 scripts/check-release.sh
+#   TAG=macos-v0.1.0 BUILT=ci ALLOW_UNNOTARIZED_ALPHA=1 scripts/check-release.sh   # unnotarized alpha only
 #   make check-release TAG=... BUILT=... EXPECTED_TEAM_ID=... [LAUNCH=1]
 #
-# EXPECTED_TEAM_ID, the publisher's Team ID, is required: for a local build there is no
-# attestation, so the Developer ID team is what ties the image to the owner. In order,
-# stopping at the first failure:
+# By default, scripts/check-release.sh enforces NOTARIZE=1 (even if NOTARIZE=0 is left
+# in the environment) and requires EXPECTED_TEAM_ID, the publisher's Team ID: for a local
+# build there is no attestation, so the Developer ID team is what ties the image to the
+# owner. Under explicit ALLOW_UNNOTARIZED_ALPHA=1 (unnotarized alpha), checksums, GitHub
+# digests, build provenance attestation, DMG contents, version/commit/slices/icon, and
+# hardened runtime are still checked while Developer ID and Gatekeeper tickets are noted
+# as skipped. In order, stopping at the first failure:
 #   1. reads the release with gh, a draft or published, and the commit its tag points at;
 #   2. requires exactly the assets named by release_assets and downloads them;
 #   3. checks the image against its checksum file and both files against the SHA-256
@@ -43,10 +48,21 @@ source scripts/check-release-lib.sh
 tag="${TAG:-}"
 built="${BUILT:-}"
 team="${EXPECTED_TEAM_ID:-}"
+unnotarized_alpha="${ALLOW_UNNOTARIZED_ALPHA:-0}"
+case "$unnotarized_alpha" in 0 | 1) ;; *) die "ALLOW_UNNOTARIZED_ALPHA must be 0 or 1, not '$unnotarized_alpha'" ;; esac
+if [[ "$unnotarized_alpha" == 1 ]]; then
+  notarize_mode=0
+else
+  notarize_mode=1
+fi
 [[ -n "$tag" ]] || die "TAG is required: TAG=macos-vMAJOR.MINOR.PATCH"
 [[ "$built" == local || "$built" == ci ]] || die "BUILT must be local or ci, which says who built the release; it is never inferred"
-[[ "$team" =~ ^[A-Z0-9]{10}$ ]] ||
-  die "EXPECTED_TEAM_ID must be the publisher's 10-character Team ID, which ties the image to the owner; it is '${team}'"
+if [[ "$notarize_mode" == 1 ]]; then
+  [[ "$team" =~ ^[A-Z0-9]{10}$ ]] ||
+    die "EXPECTED_TEAM_ID must be the publisher's 10-character Team ID, which ties the image to the owner; it is '${team}'"
+elif [[ -n "$team" && ! "$team" =~ ^[A-Z0-9]{10}$ ]]; then
+  die "EXPECTED_TEAM_ID must be a 10-character Team ID when set; it is '${team}'"
+fi
 release_version="$(version_of_tag "$tag")"
 variant_settings release
 [[ "$release_version" == "$version" ]] ||
@@ -87,7 +103,7 @@ echo "checksum: $image matches $sums and GitHub's digests verify both downloads;
 # 4 and 5. Provenance.
 build_provenance="$(check_build_provenance "$built" "$tag" "$work/download/$image")"
 echo "$build_provenance"
-release_provenance="$(check_publication "$tag" "$draft" "$immutable" "$work/download/$image" "$work/download/$sums")"
+release_provenance="$(ALLOW_UNNOTARIZED_ALPHA="$unnotarized_alpha" check_publication "$tag" "$draft" "$immutable" "$work/download/$image" "$work/download/$sums")"
 echo "$release_provenance"
 
 # 6. Quarantine, for the launch check.
@@ -101,7 +117,7 @@ esac
 echo "quarantine: $quarantine"
 
 # 7. The image, as a downloader meets it, and the app in it, as the tag names it.
-NOTARIZE=1 EXPECTED_TEAM_ID="$team" EXPECTED_VERSION="$version" EXPECTED_COMMIT="$commit" EXPECTED_ARCHES="$arches" \
+NOTARIZE="$notarize_mode" EXPECTED_TEAM_ID="$team" EXPECTED_VERSION="$version" EXPECTED_COMMIT="$commit" EXPECTED_ARCHES="$arches" \
   scripts/check-dmg.sh "$work/download/$image"
 
 echo
@@ -109,7 +125,11 @@ echo "Checked $tag (BUILT=$built), as downloaded:"
 echo "  checksum and digest: sha256:$(cut -d' ' -f1 "$work/download/$sums")"
 echo "  $build_provenance"
 echo "  $release_provenance"
-echo "  check-dmg.sh with NOTARIZE=1: passed, team $team, the release variant $version from $commit, slices '$arches'"
+if [[ "$notarize_mode" == 1 ]]; then
+  echo "  check-dmg.sh with NOTARIZE=1: passed, team $team, the release variant $version from $commit, slices '$arches'"
+else
+  echo "  check-dmg.sh with NOTARIZE=0: passed (unnotarized alpha), the release variant $version from $commit, slices '$arches'"
+fi
 echo "  quarantine: $quarantine; Gatekeeper's check of a browser download is O8's"
 
 # 8. The launch.

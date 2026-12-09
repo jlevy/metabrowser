@@ -13,13 +13,14 @@ The CLI is published on [PyPI](https://pypi.org/project/metabrowser/). Run
 These guides follow `main`. For changes since the latest release, see the
 [changelog](../CHANGELOG.md) and its [unreleased entries](../changelog.d/).
 
-The macOS app is a developer preview built from source on your Mac.
-A public disk image and Homebrew cask are pending.
-Published downloads appear on
-[GitHub Releases](https://github.com/jlevy/metabrowser/releases).
-For the first public release, the app needs `metab` 0.17.0 or later.
+The macOS app is an alpha preview: disk images are published on
+[GitHub Releases](https://github.com/jlevy/metabrowser/releases) under `macos-v*` tags,
+and you can also build the app from source on your Mac.
+The initial `0.1.0` alpha image is ad hoc signed and not yet notarized by Apple;
+Developer ID signing, notarization, and a Homebrew cask are planned for the next minor
+release. For the `0.1.0` release, the app needs `metab` 0.17.0 or later.
 See the [app release notes](../apps/macos/README.md#release-notes) for the changes and
-[The macOS App](#the-macos-app) for how to select a runtime.
+[The macOS App](#the-macos-app) for how to install, verify, and select a runtime.
 
 ## Requirements
 
@@ -260,7 +261,48 @@ Without the extension, pull requests still open and show no stack labels.
 
 ## The macOS App
 
-### Build the preview
+### Install from a GitHub Release disk image
+
+Download `Metabrowser-<version>-arm64.dmg` and its `.sha256` file from a `macos-v*`
+release on [GitHub Releases](https://github.com/jlevy/metabrowser/releases).
+Verify the download’s checksum and GitHub build provenance attestation before opening
+it:
+
+```shell
+shasum -a 256 -c Metabrowser-<version>-arm64.dmg.sha256
+gh attestation verify Metabrowser-<version>-arm64.dmg \
+  --repo jlevy/metabrowser \
+  --signer-workflow jlevy/metabrowser/.github/workflows/macos-release.yml \
+  --source-ref refs/tags/macos-v<version>
+```
+
+Open the `.dmg` and drag **Metabrowser.app** into `/Applications`.
+
+#### Opening an unnotarized alpha build
+
+While an alpha release is ad hoc signed and not yet notarized by Apple, browser
+downloads carry macOS’s `com.apple.quarantine` attribute and macOS 26 Gatekeeper blocks
+the first launch (*“Apple could not verify ‘Metabrowser’ is free of malware…”*, with
+only **Move to Trash** and **Done**). After verifying the checksum and attestation above
+and copying **Metabrowser.app** to `/Applications`, open it using either option:
+
+- **Terminal:** clear the quarantine attribute on the verified app bundle and open it:
+
+  ```shell
+  xattr -dr com.apple.quarantine /Applications/Metabrowser.app
+  open /Applications/Metabrowser.app
+  ```
+
+- **System Settings:** try opening **Metabrowser.app** once, click **Done**, then open
+  **System Settings → Privacy & Security**, scroll to **Security**, click **Open
+  Anyway**, and authenticate.
+
+Note that ad hoc builds reset macOS folder privacy prompts across upgrades because each
+build has a distinct ad hoc signature; once Developer ID signing and notarization are
+enabled in a future release, browser downloads will open directly and keep privacy
+grants across upgrades.
+
+### Build the preview from source
 
 Use an Apple silicon Mac with the Xcode version in [Requirements](#requirements).
 Install the repository’s [pinned uv and Node versions](dev-workflow.md#set-up).

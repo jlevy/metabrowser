@@ -4,17 +4,21 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** The app has an ad hoc release rehearsal and the alpha was qualified against
-CLI 0.16.0 in #1036. Signed distribution, notarization, and the release workflow remain
-open. Bead `mb-hl2i`, under the 0.13 release epic `mb-wzsl`, tracks this design; each
+**Status:** Phase 1 tooling, Phase 2 CI release workflow (`mb-3ey5`, `mb-yqrs`,
+`mb-mww5`), and CLI 0.17.0 qualification (`#1058`) are implemented.
+On 2026-12-08 the owner chose a two-stage alpha rollout: first cut `macos-v0.1.0` end to
+end through `.github/workflows/macos-release.yml` with signing and notarization
+explicitly stubbed (`MACOS_RELEASE_SIGNING_MODE=unsigned-alpha`, tracked by `mb-hijo`)
+to validate the tag, build, attestation, draft, and user-facing unnotarized install
+instructions; then enable Developer ID signing and Apple notarization in `macos-v0.2.0`
+(`mb-r3gg`) by completing O4/O5 and flipping `MACOS_RELEASE_SIGNING_MODE` to
+`notarized`. Bead `mb-hl2i`, under the release epic `mb-wzsl`, tracks this design; each
 agent-implementable step below is a bead under it.
 It details the open items of `mb-e9fm` (Developer ID signing, notarization, a DMG, and a
 Homebrew cask) in the [native macOS app plan](plan-2026-11-10-native-macos-app.md).
 The owner answered Q1, Q2, Q3, and Q5 on 2026-11-16 and Q6, Q7, and Q8 on 2026-11-17; Q4
-is open ([Open Questions](#open-questions)). Phase 1’s tooling is implemented, in two
-stacked pull requests (`mb-qu6j` and `mb-tfap`, then `mb-4hwg`, `mb-xd4o`, `mb-u36j`,
-and `mb-63cx`), and no Developer ID build has been made, so nothing that needs one is
-verified: the runbook’s signing-session checks list what the first release confirms.
+is open ([Open Questions](#open-questions)). No Developer ID build has been made yet, so
+the runbook’s signing-session checks remain to be confirmed with `mb-r3gg`.
 
 ## Overview
 
@@ -508,6 +512,8 @@ and its cask.
 | `mb-3ey5` | An ephemeral CI keychain script | 2 | `mb-qu6j` |
 | `mb-yqrs` | An allowlist for the release workflow | 2 | none |
 | `mb-mww5` | The release workflow | 2 | `mb-qu6j`, `mb-4hwg`, `mb-tfap`, `mb-xd4o`, `mb-3ey5`, `mb-yqrs` |
+| `mb-hijo` | `0.1.0` unnotarized alpha end-to-end CI test and unnotarized install docs | 2 | `mb-mww5` |
+| `mb-r3gg` | `0.2.0` notarized CI release (O4/O5 + flip `MACOS_RELEASE_SIGNING_MODE=notarized`) | 2 | `mb-hijo`, O4, O5 |
 | `mb-eoez` | Lint the generated cask in CI | 2 | none |
 | `mb-epgm` | Launch the development build in CI | 2 | none |
 
@@ -718,7 +724,7 @@ owner’s Mac.
 
 ### Phase 2: Release From CI
 
-- [ ] **`mb-3ey5` An ephemeral keychain script.** `scripts/ci-keychain.sh`, with
+- [x] **`mb-3ey5` An ephemeral keychain script.** `scripts/ci-keychain.sh`, with
   `create`, `import`, and `cleanup` commands: a keychain in `RUNNER_TEMP` with a
   password generated in the job, the identity imported with `-T /usr/bin/codesign` and a
   partition list of `apple-tool:,apple:,codesign:`, the committed G2 intermediate
@@ -727,12 +733,12 @@ owner’s Mac.
   keychain and the key and restores the list.
   As in GitHub’s recipe, the passwords reach `security` as arguments, which holds only
   on a runner discarded after the job; the script turns shell tracing off and never
-  echoes them. `macos-app.yml` rehearses it on every change with a throwaway self-signed
-  identity: the import succeeds, `security find-identity` lists the identity, and
-  cleanup leaves nothing.
+  echoes them. `test-scripts.sh` (run by `macos-app.yml`) rehearses it on every change
+  with a throwaway self-signed identity: the import succeeds, `security find-identity`
+  lists the identity, and cleanup leaves nothing (including after a forced failure).
 
-- [ ] **`mb-yqrs` An allowlist for the release workflow.** It lands with or before
-  `mb-mww5`, so the workflow never exists without its guard.
+- [x] **`mb-yqrs` An allowlist for the release workflow.** It lands with `mb-mww5`, so
+  the workflow never exists without its guard.
   `devtools/check_supply_chain.py` parses the workflows with PyYAML, already a
   dependency, which reads the `on:` key as `True`, and requires the allowed shape
   instead of refusing listed ones:
@@ -744,18 +750,18 @@ owner’s Mac.
   - no workflow-level write permissions;
   - no other workflow names the environment.
 
-  Tests in `tests/` cover each refused shape on fixture workflows, and the real workflow
-  passes once `mb-mww5` adds it.
+  Tests in `tests/test_supply_chain.py` cover each refused shape on fixture workflows,
+  and the real workflow passes.
 
-- [ ] **`mb-mww5` The release workflow.** `.github/workflows/macos-release.yml` as in
+- [x] **`mb-mww5` The release workflow.** `.github/workflows/macos-release.yml` as in
   [Release Flow](#release-flow): `push` of `macos-v*` tags only; the `check`, `sign`,
   and `draft` jobs with their permissions; `concurrency` per ref with
   `cancel-in-progress: false`; a full clone for the build number;
   `persist-credentials: false`; a timeout above two notarizations; actions pinned by
   full SHA and reviewed in `SUPPLY-CHAIN-SECURITY.md`; the notary logs kept as workflow
-  artifacts, not release assets; and the asset names from `common.sh`. It confirms once
-  that a tag created through `gh api` with the owner’s token starts the workflow: refs
-  created with `GITHUB_TOKEN` start none, and the user-token case is unverified here.
+  artifacts, not release assets; and the asset names from `common.sh`. Uses explicit
+  `MACOS_RELEASE_SIGNING_MODE` (`unsigned-alpha` for `0.1.0` end-to-end validation under
+  `mb-hijo`, flipping to `notarized` for `0.2.0` under `mb-r3gg` once O4/O5 are set).
 
 - [ ] **`mb-eoez` Lint the cask in CI.** `macos-app.yml` runs `brew style` and an
   offline `brew audit --cask` on the rendered rehearsal cask in a scratch tap, with
