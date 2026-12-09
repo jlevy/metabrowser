@@ -5,13 +5,15 @@ import { appendFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
 
-const [base, codex, claude] = process.argv.slice(2);
+const [base, codex, claude, fixtureBudgetMs] = process.argv.slice(2);
 const chrome = await launchChrome(process.env.CHROME_BIN, {
   profiles: process.env.CHROME_PROFILES,
   width: 1280,
   height: 900,
 });
-const meter = 'document.querySelector("[data-active-view=true] .agents-meter")';
+// Exclude the candidate that the shell is still preparing in its inert stage.
+const committedPane = "#preview-pane > [data-active-view=true]";
+const meter = `document.querySelector("${committedPane} .agents-meter")`;
 const timestamp = (offset = 0) => new Date(Date.now() + offset).toISOString();
 const append = (path, records) =>
   appendFile(path, records.map((r) => `${JSON.stringify(r)}\n`).join(""));
@@ -45,14 +47,44 @@ async function capture(name) {
   }
 }
 
-const overviewBoxes = `(() => {
-  const home = document.querySelector(".agents-home");
-  const elements = home?.querySelectorAll(".agents-section, .agents-meter-lanes, .agents-meter-latest, .agents-meter-history-head, .agents-history-note, .agents-history-legend, .agents-history-canvas, .agents-session-row") || [];
+async function discoverFixtureSources() {
+  const signal = AbortSignal.timeout(Number(fixtureBudgetMs));
+  const started = Date.now();
+  async function readFixture(route) {
+    let status;
+    try {
+      const response = await fetch(`${base}/api/plugin/agents/${route}`, { signal });
+      status = response.status;
+      assert.ok(response.ok);
+      return await response.json();
+    } catch (cause) {
+      throw new Error(
+        `Fixture ${route} failed after ${Date.now() - started} ms (HTTP ${status ?? "pending"})`,
+        { cause },
+      );
+    }
+  }
+  const catalog = await readFixture("catalog?sync=1");
+  assert.ok(catalog.progress.complete, "The fixture catalog did not complete");
+  const usage = await readFixture("usage?range=live");
+  const names = [basename(codex), basename(claude)];
+  const sources = usage.coverage.sources.map((source) => basename(source));
+  assert.ok(
+    names.every((name) => sources.includes(name)),
+    `Usage fixture sources: ${sources}`,
+  );
+}
+
+const overviewBoxes = `((initial = false) => {
+  const home = document.querySelector("${committedPane} .agents-home");
+  const elements = home?.querySelectorAll(".agents-section, .agents-meter-lanes, .agents-meter-latest, .agents-meter-history-head, .agents-history-note, .agents-history-legend, .agents-history-canvas, .agents-live-rows, .agents-bars, .agents-histogram") || [];
   return [...elements].map(el => {
     const r = el.getBoundingClientRect();
-    return [el.className, Math.round(r.y-home.getBoundingClientRect().y), Math.round(r.height)];
+    // The final section can acquire more rows below its anchored header.
+    const height = initial && el.matches(".agents-recent") ? null : Math.round(r.height);
+    return [el.className, Math.round(r.y-home.getBoundingClientRect().y), height];
   });
-})()`;
+})`;
 const layouts = {};
 let pauseRequest;
 chrome.on("Fetch.requestPaused", ({ requestId }) => pauseRequest?.(requestId));
@@ -71,20 +103,88 @@ async function delayRequest(pattern) {
   };
 }
 
+async function inspectInitialLayout() {
+  await chrome.send("Emulation.setDeviceMetricsOverride", {
+    width: 640,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  // Mount the real overview in the laid-out reader after the live stream test.
+  // All data still comes from the fixture server. Gate only the first live read
+  // so the assertion measures the layout, independent of navigation and font loading.
+  const requested = await chrome.evaluate(`(async () => {
+    const view = document.querySelector("${committedPane}");
+    const { mountHome } = await import("/plugin-static/agents/home.js");
+    const sdk = window.metabrowser;
+    const probe = document.createElement("div");
+    probe.className = view.className;
+    probe.dataset.activeView = "true";
+    const live = view.querySelector('.agents-meter-head button[aria-pressed="true"]');
+    live?.click();
+    view.hidden = true;
+    view.dataset.activeView = "false";
+    view.after(probe);
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    let held = false;
+    const handle = mountHome(probe, { path: "" }, {
+      ...sdk,
+      viewState: {
+        isActive: () => true,
+        subscribeActive: (_view, listener) => { listener(true); return () => {}; },
+      },
+      async fetchPluginData(plugin, route, params, options) {
+        if (!held && route === "usage" && params.range === "live") {
+          held = true;
+          await pending;
+        }
+        return sdk.fetchPluginData(plugin, route, params, options);
+      },
+    });
+    window.usageLayoutProbe = { release, dispose: () => handle.dispose() };
+    await handle.ready;
+    return held;
+  })()`);
+  try {
+    assert.equal(requested, true, "the first live response was held");
+    layouts.initial = { waiting: await chrome.evaluate(`${overviewBoxes}(true)`) };
+    await capture("layout-initial-pending");
+  } finally {
+    await chrome.evaluate("window.usageLayoutProbe.release()");
+  }
+  // Test first paint as the live reading lands. inspectRangeLayout already
+  // waits for the historical charts to finish before checking their positions.
+  await chrome.waitFor(`Boolean(${meter}?.querySelector(".agents-meter-scale")?.textContent)`);
+  layouts.initial.settled = await chrome.evaluate(`${overviewBoxes}(true)`);
+  assert.deepEqual(
+    layouts.initial.settled,
+    layouts.initial.waiting,
+    "initial usage and catalog discovery moved an overview landmark",
+  );
+  await chrome.evaluate("window.usageLayoutProbe.dispose()");
+  if (process.env.METABROWSER_USAGE_SHOTS) {
+    await writeFile(
+      join(process.env.METABROWSER_USAGE_SHOTS, "overview-layout.json"),
+      JSON.stringify(layouts, null, 2),
+    );
+  }
+}
+
 async function inspectRangeLayout(width) {
-  const before = await chrome.evaluate(overviewBoxes);
+  const before = await chrome.evaluate(`${overviewBoxes}()`);
   const release = await delayRequest("*/api/plugin/agents/usage?*range=6h*");
   try {
     await chrome.evaluate(`${radio("6h")}.click()`);
     await chrome.waitFor(`${meter}.querySelector('.agents-history-plots[aria-busy="true"]')`);
-    const waiting = await chrome.evaluate(overviewBoxes);
+    const waiting = await chrome.evaluate(`${overviewBoxes}()`);
     layouts[width] = { before, waiting };
     await capture(`layout-${width}-waiting`);
   } finally {
     await release();
   }
   await chrome.waitFor(`${inputChart}?.getAttribute("aria-label").includes("last 6h")`);
-  layouts[width].settled = await chrome.evaluate(overviewBoxes);
+  layouts[width].settled = await chrome.evaluate(`${overviewBoxes}()`);
   await selectRange("7d", "archive-model");
 }
 
@@ -145,10 +245,6 @@ async function inspectWidths() {
   await inspectRangeLayout(1280);
   if (process.env.METABROWSER_USAGE_SHOTS) {
     await writeFile(
-      join(process.env.METABROWSER_USAGE_SHOTS, "overview-layout.json"),
-      JSON.stringify(layouts, null, 2),
-    );
-    await writeFile(
       join(process.env.METABROWSER_USAGE_SHOTS, "narrow-layout.json"),
       JSON.stringify(widths, null, 2),
     );
@@ -170,11 +266,6 @@ async function inspectWidths() {
       `range completion moved the overview at ${width}px`,
     );
   }
-  assert.deepEqual(
-    layouts.initial.settled,
-    layouts.initial.waiting,
-    "initial usage moved the overview",
-  );
 }
 
 const radio = (range) => `${meter}.querySelector('[role="radio"][data-chip-value="${range}"]')`;
@@ -222,8 +313,13 @@ async function inspectLiveBin() {
 
 async function selectRange(range, model) {
   await chrome.evaluate(`${radio(range)}.click()`);
-  await chrome.waitFor(`${radio(range)}.getAttribute("aria-checked") === "true" &&
-    ${inputChart}?.getAttribute("aria-label").includes(${JSON.stringify(model)})`);
+  // Two background progress reads can be needed after the first partial answer.
+  // Requests queued alongside catalog discovery took up to 15 s each in Chrome.
+  await chrome.waitFor(
+    `${radio(range)}.getAttribute("aria-checked") === "true" &&
+    ${inputChart}?.getAttribute("aria-label").includes(${JSON.stringify(model)})`,
+    45000,
+  );
 }
 
 // The pointer comes from the bar's actual painted center. Moving within a single bar
@@ -315,10 +411,21 @@ async function inspectChartTip() {
 }
 
 try {
+  const earlier = assistant("early", "earlier-model", -3 * 3600000, 303, 17);
   await append(claude, [
     assistant("archive", "archive-model", -36 * 3600000, 200, 30),
-    assistant("first", "claude-meter", -5000, 13, 7),
+    earlier,
+    // One MiB of non-metering records puts both earlier completions outside the
+    // live tail. A six-hour overview must still find the three-hour-old response.
+    ...Array.from({ length: 128 }, () => ({ type: "system", content: "x".repeat(8192) })),
   ]);
+  await discoverFixtureSources();
+  await chrome.send("Page.navigate", { url: `${base}/view/` });
+  await chrome.waitFor(
+    `Boolean(${meter}?.closest(".agents-home").querySelector(".agents-recent"))`,
+    45000,
+  );
+  await append(claude, [assistant("first", "claude-meter", -5000, 13, 7)]);
   const context = { turn_id: "meter-turn", model: "codex-meter" };
   await append(codex, [
     { type: "turn_context", timestamp: timestamp(-3000), payload: context },
@@ -337,28 +444,15 @@ try {
       },
     },
   ]);
-  const initial = await delayRequest("*/api/plugin/agents/usage?*range=live*");
-  try {
-    await chrome.send("Page.navigate", { url: `${base}/view/` });
-    await chrome.waitFor(
-      `Boolean(${meter}?.closest(".agents-home").querySelector(".agents-recent .agents-session-row")?.getBoundingClientRect().height)`,
-    );
-    layouts.initial = { waiting: await chrome.evaluate(overviewBoxes) };
-    await capture("layout-initial-pending");
-  } finally {
-    await initial();
-  }
   await chrome.waitFor(
     `${meter}?.querySelector(".agents-meter-latest")?.textContent.includes("codex-meter")`,
   );
-  await chrome.waitFor(`${inputChart}?.getAttribute("aria-label").includes("codex-meter")`);
   assert.equal(await chrome.evaluate(`${radio("15m")}.getAttribute("aria-checked")`), "true");
   assert.match(
     await chrome.evaluate(`${meter}.querySelector(".agents-meter-scope").textContent`),
     /Last 60 seconds/,
   );
   await capture("live");
-  layouts.initial.settled = await chrome.evaluate(overviewBoxes);
   await append(claude, [assistant("second", "claude-meter", 0, 23, 6)]);
   await chrome.waitFor(
     `${meter}?.querySelector(".agents-meter-latest")?.textContent.includes("claude-meter")`,
@@ -376,16 +470,100 @@ try {
   await selectRange("5m", "codex-meter");
   assert.doesNotMatch(
     await chrome.evaluate(`${inputChart}.getAttribute("aria-label")`),
-    /archive-model/,
+    /archive-model|earlier-model/,
   );
-  await selectRange("7d", "archive-model");
+  // Observe the real index progress and the layout the browser paints at each update.
+  await chrome.evaluate(`(() => {
+    const home = ${meter}.closest(".agents-home");
+    const history = home.querySelector(".agents-meter-history");
+    const samples = [];
+    const measure = () => {
+      const status = history.querySelector("[role=status]")?.textContent;
+      const top = home.getBoundingClientRect().top;
+      const ys = [...home.querySelectorAll(".agents-history-canvas, .agents-totals, .agents-recent")].map(el => Math.round(el.getBoundingClientRect().top-top));
+      const row = {status, ys};
+      if (JSON.stringify(row) !== JSON.stringify(samples.at(-1))) samples.push(row);
+    };
+    const observer = new MutationObserver(() => requestAnimationFrame(measure));
+    observer.observe(history, {subtree:true, childList:true, characterData:true});
+    measure();
+    window.readHistoryProgress = () => {observer.disconnect(); measure(); return samples};
+  })()`);
+  await selectRange("6h", "earlier-model");
+  const sixHourLabels = await chrome.evaluate(`${inputChart}.getAttribute("aria-label")`);
+  assert.match(sixHourLabels, /earlier-model 310/);
+  assert.doesNotMatch(sixHourLabels, /archive-model/);
+  const sixHours = await chrome.evaluate(
+    `fetch("/api/plugin/agents/usage?folder=&range=6h&sync=1").then(r=>r.json())`,
+  );
+  assert.deepEqual(
+    [sixHours.totals.responses, sixHours.totals.input, sixHours.totals.output],
+    [4, 1100410, 7039],
+  );
+  const step = sixHours.bucket_seconds;
+  const recordBucket = Math.floor(Date.parse(earlier.timestamp) / 1000 / step) * step;
+  assert.equal(
+    sixHours.buckets
+      .find((b) => b.start === recordBucket)
+      ?.groups.find((g) => g.model === "earlier-model")?.responses,
+    1,
+    "the backfilled record belongs to its completion time",
+  );
+  const earlierStack = await chrome.evaluate(`(() => {
+    const canvas = ${meter}.querySelector('canvas[aria-label^="Responses"]');
+    return Chart.getChart(canvas).data.datasets.find(d => d.label.includes("earlier-model"))?.data;
+  })()`);
+  // Direct route and chart may straddle a five-minute boundary. Check the earlier
+  // half of the graph around three hours ago, independently of its formatted labels.
+  assert.equal(
+    earlierStack.reduce((a, b) => a + b, 0),
+    1,
+  );
+  assert.ok(Math.abs(earlierStack.indexOf(1) - earlierStack.length / 2) <= 2);
+  const progress = await chrome.evaluate("window.readHistoryProgress()");
+  if (process.env.METABROWSER_USAGE_SHOTS) {
+    await writeFile(
+      join(process.env.METABROWSER_USAGE_SHOTS, "history-progress.json"),
+      JSON.stringify(progress, null, 2),
+    );
+  }
+  for (const sample of progress) {
+    assert.deepEqual(sample.ys, progress[0].ys, "index progress moved the graphs or session lists");
+  }
+  await capture("six-hour-backfill");
+  const activity = `${meter}.querySelector(".agents-turn-activity")`;
+  await chrome.waitFor(
+    `${activity}?.querySelector(".agents-turn-scale")?.textContent.includes("5 min per bar") &&
+    ${activity}.querySelector(".agents-turn-plot [role=listitem]")?.getBoundingClientRect().height > 0`,
+    45000,
+  );
+  const turnPlot = await chrome.evaluate(`(() => {
+    const section = ${activity};
+    const plot = section.querySelector(".agents-turn-plot");
+    const {height,width} = plot.getBoundingClientRect();
+    return {title: section.querySelector("h5").textContent, name: plot.getAttribute("aria-label"),
+      height, width, description: section.querySelector(".agents-turn-description").textContent,
+      scale: section.querySelector(".agents-turn-scale").textContent, bins:plot.childElementCount};
+  })()`);
+  assert.equal(turnPlot.title, "Active Codex sessions");
+  assert.match(turnPlot.name, /Codex sessions.*turn in flight/);
+  assert.ok(turnPlot.width > 0 && turnPlot.height > 0 && turnPlot.bins > 1);
+  if (process.env.METABROWSER_USAGE_SHOTS) {
+    await chrome.evaluate(`${activity}.scrollIntoView({block:"center"})`);
+    await capture("six-hour-turn-activity");
+    await writeFile(
+      join(process.env.METABROWSER_USAGE_SHOTS, "turn-activity.json"),
+      JSON.stringify(turnPlot, null, 2),
+    );
+  }
   const snapshot = await chrome.evaluate(
-    `fetch("/api/plugin/agents/usage?folder=&range=7d").then(r=>r.json())`,
+    `fetch("/api/plugin/agents/usage?folder=&range=7d&sync=1").then(r=>r.json())`,
   );
   assert.deepEqual(
     [snapshot.totals.responses, snapshot.totals.input, snapshot.totals.output],
-    [4, 1100307, 7052],
+    [5, 1100617, 7069],
   );
+  await selectRange("7d", "archive-model");
   const labels = await chrome.evaluate(
     `[...${meter}.querySelectorAll("canvas")].map(c=>c.getAttribute("aria-label"))`,
   );
@@ -398,17 +576,21 @@ try {
     labels.join("\n"),
   );
   // The catalog has compressed rollouts as well as the two readable metering files.
-  assert.equal(snapshot.coverage.partial, true);
+  const live = await chrome.evaluate(
+    `fetch("/api/plugin/agents/usage?folder=&range=live").then(r=>r.json())`,
+  );
+  assert.equal(live.coverage.partial, true);
   const coverage = `${meter}.querySelector(".agents-meter-coverage details")`;
   await chrome.evaluate(`${coverage}.querySelector("summary").click()`);
   const explanation = await chrome.evaluate(`${coverage}.innerText`);
   assert.ok(
-    snapshot.coverage.notes.every((note) => explanation.includes(note)),
+    live.coverage.notes.every((note) => explanation.includes(note)),
     explanation,
   );
   await chrome.evaluate(`${coverage}.querySelector("summary").click()`);
   await inspectChartTip();
   await inspectWidths();
+  await inspectInitialLayout();
 } catch (error) {
   await capture("failure");
   const state = await chrome.evaluate(`({meter: ${meter}?.innerText, tip:${tip}?.innerText})`);

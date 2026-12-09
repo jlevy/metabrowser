@@ -60,6 +60,7 @@ registered, any other status, and a golden that never runs the route.
 | `/api/plugin/agents/sessions` | covered | `--api` | `cli-api-agents-catalog.tryscript.md` |
 | `/api/plugin/agents/session` | covered | `--api` | `cli-api-agents-sessions.tryscript.md` |
 | `/api/plugin/agents/records` | covered | `--api` | `cli-api-agents-sessions.tryscript.md` |
+| `/api/plugin/agents/turn-activity` | covered | `--api` | `cli-api-agents-turn-activity.tryscript.md` |
 | `/api/plugin/agents/usage` | covered | `--api` | `cli-api-agents-usage.tryscript.md` |
 | `/api/plugin/agents/conversation` | covered | `--api` | `cli-api-agents-conversation.tryscript.md` |
 | `/api/plugin/agents/live` | covered | `--api` | `cli-api-agents-sessions.tryscript.md` |
@@ -371,7 +372,9 @@ interaction session and fails when a named function did not execute.
 | `agents.live-strip` | data | `/api/plugin/agents/live` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/live?sync=1&now=1800000000'` | `cli-api-agents-sessions.tryscript.md` |
 | `agents.session-header` | data | `/api/plugin/agents/session` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/session?sync=1&now=1800000000&path=.claude/projects/-work-alpha/22222222-2222-4222-8222-222222222222.jsonl'` | `cli-api-agents-sessions.tryscript.md` |
 | `agents.session-events` | data | `/api/plugin/agents/records` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/records?sync=1&now=1800000000&agent=claude&id=11111111-1111-4111-8111-111111111111&kind=tool-call'` | `cli-api-agents-sessions.tryscript.md` |
+| `agents.turn-activity` | data | `/api/plugin/agents/turn-activity` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/turn-activity?range=5m&sync=1&now=1799913810' --format json > activity.json` | `cli-api-agents-turn-activity.tryscript.md` |
 | `agents.usage-range` | data | `/api/plugin/agents/usage` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/usage?range=live&sync=1&now=1800000000' --format json > live.json` | `cli-api-agents-usage.tryscript.md` |
+| `agents.turn-activity-panel` | interaction | `builtin_plugins/agents/turn-activity.js#mountTurnActivity` | `/api/plugin/agents/turn-activity` | `node tests/dom/agents-turn-activity-session.js` | `cli-ui-agents-turn-activity.tryscript.md` |
 | `agents.usage-meter` | interaction | `builtin_plugins/agents/usage-state.js#createUsageState`, `builtin_plugins/agents/usage-model.js#clockBins`, `builtin_plugins/agents/usage-model.js#packetParts`, `builtin_plugins/agents/usage-model.js#expandedCeiling` | `/api/plugin/agents/usage` | `node tests/dom/agents-usage-session.js` | `cli-ui-agents-usage.tryscript.md` |
 | `agents.usage-chart-paint` | paint-exempt | `builtin_plugins/agents/usage-meter.js`, `builtin_plugins/agents/usage-history.js`, `builtin_plugins/agents/agents-views.css` | `local-only` | — | Bar bounds, canvas labels, and whether a tooltip clears the plot depend on measured layout. `tests/test_agents_views_chrome.py` measures the rendered plot and its tooltip under a real pointer. |
 | `agents.conversation-page` | data | `/api/plugin/agents/conversation` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/conversation?sync=1&now=1800000000&agent=codex&home=.codex&id=00000000-0000-4000-8000-000000000001&limit=4' --format json > codex-conversation.json` | `cli-api-agents-conversation.tryscript.md` |

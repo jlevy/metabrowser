@@ -29,7 +29,7 @@ The setup checks that end the report depend on the host, so they are elided here
 $ metab --plugins
 NAME           SOURCE   KINDS                   REQUIRES                 VIEWS  HOOKS
 -------------  -------  ----------------------  -----------------------  -----  -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-agents         builtin  agent-log,agent-thread  structured               8      charts,catalog,sessions,session,records,conversation,live,usage
+agents         builtin  agent-log,agent-thread  structured               8      charts,catalog,sessions,session,records,conversation,live,usage,turn-activity
 binary         builtin  -                       -                        1      chunk
 delimited      builtin  delimited               table                    2      -
 diff           builtin  diff                    structured,pdf,markdown  1      document,children,comparison
@@ -94,7 +94,8 @@ $ metab --plugins --json
         "records",
         "conversation",
         "live",
-        "usage"
+        "usage",
+        "turn-activity"
       ],
       "disabled_data_hooks": []
     },

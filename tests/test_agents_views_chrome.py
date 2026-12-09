@@ -31,6 +31,7 @@ from pathlib import Path
 
 import pytest
 
+from metabrowser.builtin_plugins.agents.catalog import SYNC_TIMEOUT_SECONDS
 from metabrowser.cli.http_readiness import wait_for_http_ok_then
 from tests import agents_conversation_fixture
 from tests import agents_synthetic_home as synthetic
@@ -244,6 +245,7 @@ def _await_serving(server: subprocess.Popen[str], port: int, log: Path) -> None:
         pytest.fail(f"the server did not serve: {outcome} {log.read_text()[-2000:]!r}")
 
 
+@pytest.mark.timeout(LIFECYCLE_S + SYNC_TIMEOUT_SECONDS + 20)
 def test_usage_speedometer_in_chrome(tmp_path: Path, chrome_profile: Path) -> None:
     """Follow both agents' real usage files from initial paint through an appended response."""
 
@@ -251,6 +253,13 @@ def test_usage_speedometer_in_chrome(tmp_path: Path, chrome_profile: Path) -> No
     node = require_node()
     root = tmp_path / "served"
     synthetic._build_codex(root / ".codex", ())  # pyright: ignore[reportPrivateUsage]
+    # The synthetic browser appends current responses to T8. Keep its native
+    # activity timestamp in step so historical discovery includes that rollout.
+    with synthetic._db(root / ".codex/state_5.sqlite") as db:  # pyright: ignore[reportPrivateUsage]
+        db.execute(
+            "UPDATE threads SET updated_at = unixepoch(), updated_at_ms = unixepoch() * 1000 WHERE id = ?",
+            (synthetic.T8,),
+        )
     project = root / ".claude/projects/-work-alpha"
     project.mkdir(parents=True)
     (root / ".claude/sessions").mkdir()
@@ -282,11 +291,13 @@ def test_usage_speedometer_in_chrome(tmp_path: Path, chrome_profile: Path) -> No
                 f"http://127.0.0.1:{port}",
                 str(codex),
                 str(claude),
+                str(int((SYNC_TIMEOUT_SECONDS + 10) * 1000)),
             ],
-            timeout_s=SESSION_TIMEOUT_S,
+            timeout_s=SESSION_TIMEOUT_S + SYNC_TIMEOUT_SECONDS + 10,
             env={**os.environ, "CHROME_BIN": chrome, "CHROME_PROFILES": str(chrome_profile)},
         )
     finally:
         _stop(server)
-    assert not run.timed_out, run.stderr
-    assert run.returncode == 0, run.stderr or run.stdout
+    diagnostics = f"{run.stderr or run.stdout}\nServer log:\n{log.read_text()[-4000:]}"
+    assert not run.timed_out, diagnostics
+    assert run.returncode == 0, diagnostics

@@ -202,7 +202,7 @@ try {
   for (const theme of ["light", "dark"]) {
     await chrome.evaluate(`document.documentElement.setAttribute("data-theme", "${theme}")`);
     const colors = await chrome.evaluate(`(() => {
-      const status = ${SHOWN}.view.querySelector(".agents-progress > span");
+      const status = ${SHOWN}.view.querySelector('.agents-progress[data-phase="complete"] [role="status"]');
       const reference = document.createElement("span");
       reference.style.color = "var(--muted)";
       status.after(reference);
