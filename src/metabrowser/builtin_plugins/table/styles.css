@@ -9,13 +9,17 @@
   display: flex;
   flex-direction: column;
   gap: var(--content-padding-x);
-  max-width: 48rem;
+  min-inline-size: 0;
+}
+.table-catalog > section {
+  min-inline-size: 0;
+  overflow-x: auto;
 }
 .table-catalog-heading {
   margin: 0 0 4px;
 }
 .table-catalog-list {
-  width: 100%;
+  max-inline-size: 100%;
 }
 .table-catalog-name {
   font-weight: var(--weight-normal);
@@ -430,8 +434,10 @@
 
 /* ── The record ───────────────────────────────────────────── */
 .table-record {
-  max-width: 72rem;
+  container: table-record / inline-size;
+  min-inline-size: 0;
   overflow-y: auto;
+  overflow-wrap: anywhere;
   padding-bottom: 24px;
 }
 .table-record-head {
@@ -471,6 +477,13 @@
 .table-record-fields > dd {
   min-width: 0;
   margin: 0;
+}
+/* Give the label its full allowance and the value room for a nested tree.
+   Below that combined width, the unchanged label/value order stacks. */
+@container table-record (max-width: calc(34em + 16px)) {
+  .table-record-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .table-record-value {
   overflow-wrap: anywhere;

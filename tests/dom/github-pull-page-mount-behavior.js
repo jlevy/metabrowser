@@ -4457,9 +4457,11 @@ async function run() {
     const title = container.querySelector(".github-pull-title-with-state");
     assert.equal(title.tag, "h1");
     assert.ok(title.classes.has("page-heading"));
-    assert.ok(title.parentNode.classes.has("page-reading-column"));
-    assert.ok(container.querySelector(".tab-bar").parentNode.classes.has("page-reading-column"));
-    assert.ok(!container.querySelector(".github-pull-body").classes.has("page-reading-column"));
+    assert.ok(title.parentNode.classes.has("page-header"));
+    assert.ok(container.querySelector(".tab-bar").parentNode.classes.has("github-pull-tabs"));
+    assert.ok(
+      !container.querySelector(".github-pull-body").classes.has("github-pull-conversation"),
+    );
     const [icon, titleText, , number] = title.children;
     assert.equal(icon.className, "github-pull-state-icon");
     assert.equal(icon.dataset.state, "open");

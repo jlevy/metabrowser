@@ -28,12 +28,11 @@ the status line, which a commit does not have; the table there says where the tw
 diverge and why. The author is the shell’s
 [actor identity](../../design-system.md#actor-identity), its avatar’s box holding the
 person glyph where GitHub gave no usable avatar, as a commit’s author’s does.
-The header, tabs, Conversation, and Checks use `.page-reading-column` and start at the
-same pane gutter as the commit summary.
-The first tab aligns with the content in narrow and wide panes.
-The column includes the card’s insets so its text can reach the same measure as the
-rendered README. Both headers use `.page-heading`. The title begins with the Pulls state
-icon at the title’s font size.
+The header, tabs, and body use the work area and start at the same pane gutter as the
+commit summary. The first tab aligns with the content in narrow and wide panes.
+Conversation aligns its cards to that edge and includes their insets so the text can
+reach the same measure as the rendered README. Both headers use `.page-heading`. The
+title begins with the Pulls state icon at the title’s font size.
 The text wraps under its first line while the icon stays beside the first line, to two
 lines at most, and one cut short there carries the whole of it in its tooltip.
 The title is as tall as its own lines.
@@ -171,8 +170,8 @@ that leaves a control as it was does not take its focus, hover, or tooltip from 
 reader. `test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement` counts
 what each repaint builds.
 The Changes body keeps the full pane so a diff has room for Split.
-A cold page uses the same gray pulsing row skeleton as other known text layouts, in the
-reading column even when Changes is selected.
+A cold page uses the same gray pulsing row skeleton as other known text layouts, aligned
+to the work region’s gutter.
 Its reveal wrapper and skeleton are separate nodes, so the shared loading delay does not
 replace the pulse or reduced-motion rule.
 A cached page stays readable and still during refresh.
@@ -213,7 +212,7 @@ Idle and failed sections use static notices.
 
 Native stack navigation uses the repository snapshot’s verified membership and order, in
 the one stack design ([Stacks](#stacks)). A Layers icon and position/total, such as
-5/23, open a menu in the reading column.
+5/23, open a menu in the tab row.
 The menu shows titles, ordinals, and PR numbers, ordered from stack top to base, with
 the current member marked.
 Its links are created only when opened.
@@ -1580,11 +1579,11 @@ stylesheet’s stack page section.
 
 | Part | Spacing, as on a pull request’s page |
 | --- | --- |
-| Header | `.page-header` in the reading column, `.page-reading-column`, at the pane’s gutter, `--content-padding-x`, with the header’s own top and bottom padding |
+| Header | `.page-header` in the work area, at the pane’s gutter, `--content-padding-x`, with the header’s own top and bottom padding |
 | Members | Under their toggle, the shell’s summary toggle, pulled left and padded back in as the Diff summary’s header is (`--summary-toggle-pull`), so the two toggles’ words start at one edge and their hover grounds at another; on the page’s ground with no card or border, as the Diff summary’s files under its toggle are (the bordered card is the stack popover menu’s alone); each row the stack menu’s, at the menu’s height and size, inset by `--github-pull-text-inset` where the menu insets it by `--menu-row-inset` |
-| Tab bar | In the reading column, its first tab on the header’s content edge |
-| Body | `.github-pull-body`’s padding and gap; in the reading column on Guided Review, for a notice, and before anything is drawn, and across the pane on Docs and Changes, so a diff has room for Split (`bodyInColumn` in `stack-page.js`, as `diffTab` decides it in `pull-page.js`) |
-| Guided Review | `guided-review.js`’s step list and step card ([Guided Review](#guided-review)), their heads, a step’s note, and its references inset by `--github-pull-text-inset` |
+| Tab bar | In the work area, with the first tab on the header’s content edge |
+| Body | `.github-pull-body` uses the available pane and shares its start edge across loading, Guided Review, Docs, and Changes |
+| Guided Review | The outline and notes use the reading measure. The step’s references use the available work area with the existing `--github-pull-text-inset`. [Guided Review](#guided-review) |
 | Notices | `.notice.github-pull-notice`, in the header, body, or diff’s host; action buttons beside their own message in `.notice-row` |
 
 The stack’s page before it was rebuilt as a pull request’s was outside the
