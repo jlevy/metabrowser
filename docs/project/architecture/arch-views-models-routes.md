@@ -346,7 +346,7 @@ of its own).
 | --- | --- | --- | --- |
 | Agents (`agents`), the default | `folder` | Where `holds_homes` accepts the folder: a Claude Code or Codex home, or a folder holding `.claude` or `.codex` | `catalog`, `sessions` for the recent rows, `live` |
 | Sessions (`agent-sessions`) | `folder` | The same | `sessions`, one page at a time, with its filters, sort, and page |
-| Session (`session`), the default | `agent-log`, `agent-thread` | Every file of the kind | `session` and `records` by path. The Conversation presentation reads `conversation` for rollouts, indexed sessions and subagents. A file outside an agent home falls back to Log. |
+| Session (`session`), the default | `agent-log`, `agent-thread` | Every file of the kind | `session` identifies the transcript, then Conversation reads `conversation` for rollouts, indexed sessions, and subagents. Events reads `records` on selection or when the conversation source is unavailable. A file outside an agent home falls back to Log. |
 | Log (`log`) | `agent-thread` | Every file of the kind | `records` by `path` |
 
 The views’ code and stylesheet (`agents-views.css`) are on demand: `index.js` registers

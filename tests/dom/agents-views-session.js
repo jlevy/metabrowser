@@ -520,18 +520,19 @@ async function main() {
   );
   const markup = {
     "no value a session holds reaches the row as markup": !hostile.includes("<i>"),
-    "a session row's first line holds the agent, the title link, and the age last":
-      /agents-row-line"><span class="agents-agent">Claude Code<\/span><a class="agents-session-link agents-row-title"[^>]*>A &lt;b&gt;title&lt;\/b&gt;<\/a><span class="agents-row-age [^"]*">just now<\/span><\/div>/.test(
+    "a linked row starts with the title, then its muted provider, then its age":
+      /agents-session-item"[^>]+data-agents-open="[^"]+"><div class="agents-row-line"><span class="agents-row-title">A &lt;b&gt;title&lt;\/b&gt;<\/span><span class="agents-row-provider agents-muted">Claude Code<\/span><span class="agents-row-age [^"]*">just now<\/span>/.test(
         items,
       ),
     "its second line is the status, the project, and the model, parted by the design's separator":
       items.includes(
         '<div class="agents-row-meta agents-muted"><span class="file-header-badge badge-running">running</span><span class="agents-row-project" data-tip-text="~/work/alpha">~/work/alpha</span> <span class="summary-punctuation" aria-hidden="true">·</span> <span class="agents-row-model" data-tip-text="m1, m2">m1, m2</span>',
       ),
-    "a row with neither leaves the line empty and no stray separator":
-      /agents-row-meta agents-muted"><\/div><\/li>/.test(items),
+    "a row with neither leaves the line empty and no stray separator": items.includes(
+      '<div class="agents-row-meta agents-muted"></div></div></li>',
+    ),
     "a title with no file is plain text in the row": items.includes(
-      '<span class="agents-session-link agents-row-title agents-no-file">No file</span>',
+      '<div class="agents-session-item"><div class="agents-row-line"><span class="agents-row-title">No file</span>',
     ),
     "the list names itself": items.startsWith(
       '<ul class="agents-session-rows" aria-label="Active sessions">',

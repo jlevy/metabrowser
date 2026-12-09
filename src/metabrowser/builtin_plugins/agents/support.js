@@ -127,12 +127,20 @@ export function ensureViewStyles(doc = document) {
  * @returns {boolean} True when the click was handled.
  */
 export function openSessionLink(mb, event, root) {
-  const target = /** @type {Element | null} */ (event.target);
-  const anchor = target?.closest?.("a[data-agents-open]");
-  if (!anchor || !root.contains(anchor)) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
     return false;
   }
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+  const target = /** @type {Element | null} */ (event.target);
+  let anchor = target?.closest?.("a[data-agents-open]");
+  // The table's title remains a real link. Plain clicks on the rest of its row
+  // use the same destination, while controls and selected text keep their behavior.
+  if (!anchor && !target?.closest?.("a, button, input, select, textarea")) {
+    const row = target?.closest?.("tr[data-session]");
+    if (row && root.ownerDocument.getSelection?.()?.type !== "Range") {
+      anchor = row.querySelector("a[data-agents-open]");
+    }
+  }
+  if (!anchor || !root.contains(anchor)) {
     return false;
   }
   const path = anchor.getAttribute("data-agents-open");
@@ -140,8 +148,14 @@ export function openSessionLink(mb, event, root) {
     return false;
   }
   event.preventDefault();
-  void mb.navigation.open({ path });
+  void mb.navigation.open({ path }, { viewId: "session" });
   return true;
+}
+
+/** @param {MetabrowserPublicSdk} mb @param {string} path */
+export function sessionLinkAttributes(mb, path) {
+  const href = mb.escapeHtml(mb.navigation.href({ path }));
+  return `href="${href}" data-agents-open="${mb.escapeHtml(path)}"`;
 }
 
 /**
@@ -157,8 +171,7 @@ export function sessionLinkHtml(mb, title, path, className = "agents-session-lin
   if (!path) {
     return `<span class="${className} agents-no-file">${text}</span>`;
   }
-  const href = mb.escapeHtml(mb.navigation.href({ path }));
-  return `<a class="${className}" href="${href}" data-agents-open="${mb.escapeHtml(path)}">${text}</a>`;
+  return `<a class="${className}" ${sessionLinkAttributes(mb, path)}>${text}</a>`;
 }
 
 /**

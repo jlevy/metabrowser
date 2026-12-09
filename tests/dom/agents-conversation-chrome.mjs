@@ -16,7 +16,7 @@ const click = (css) => chrome.evaluate(`document.querySelector(${selector(css)})
 const text = (css) => chrome.evaluate(`document.querySelector(${selector(css)}).textContent`);
 const visibleFrame = ".agents-conversation-frame:not([hidden])";
 
-async function open(path) {
+async function open(path, checkAutomaticConversation) {
   await chrome.send("Page.navigate", { url: `${base}/view/${path}` });
   // The shell mounts a focus-inert copy while it reads the session's initial events.
   // Only a committed tab in the requested file can receive a reader's key.
@@ -25,6 +25,20 @@ async function open(path) {
     '[data-active-view="true"] .agents-session-mode:not([hidden]) [data-agents-mode=conversation]';
   try {
     await wait(mode);
+    await chrome.waitFor(
+      `document.querySelector(${selector(mode)})?.getAttribute("aria-selected") === "true"`,
+    );
+    assert.equal(
+      await chrome.evaluate(
+        `performance.getEntriesByType("resource").some(entry => entry.name.includes("/api/plugin/agents/records?"))`,
+      ),
+      false,
+      "a readable session opens on Conversation before fetching Events",
+    );
+    await checkAutomaticConversation?.(mode);
+    await chrome.evaluate(
+      `document.querySelector(${selector(mode)}).previousElementSibling.click()`,
+    );
     const untouched = await chrome.evaluate(`(() => {
       const tab = document.querySelector(${selector(mode)});
       const events = tab.previousElementSibling;
@@ -68,8 +82,93 @@ async function open(path) {
   }
 }
 
+async function checkUnavailableChild(mode) {
+  const details = ".agents-conversation-child > details";
+  await wait(`${details}:not([open])`);
+  assert.equal(
+    await chrome.evaluate(`document.querySelectorAll(".agents-conversation-branch").length`),
+    1,
+    "a collapsed child has no transcript before its first expansion",
+  );
+  await click(`${details} > summary`);
+  await wait(".agents-conversation-nested .agents-conversation-events > li");
+  await chrome.evaluate(`(() => {
+    const fetchPage = window.fetch;
+    window.fetch = async (input, options) => {
+      const url = new URL(input, location.href);
+      const response = await fetchPage(input, options);
+      if (url.pathname !== "/api/plugin/agents/conversation" || !url.searchParams.has("id")) {
+        return response;
+      }
+      const page = await response.json();
+      page.source = { ...page.source, kind: "unavailable", notices: [] };
+      page.rows = [];
+      return Response.json(page);
+    };
+    window.restoreConversationFetch = () => { window.fetch = fetchPage; };
+  })()`);
+  try {
+    await click(".agents-conversation-nested > button");
+    await chrome.waitFor(
+      `document.querySelector(${selector(visibleFrame)})?.textContent.includes("Source unavailable")`,
+    );
+    assert.equal(
+      await chrome.evaluate(
+        `document.querySelector(${selector(mode)}).getAttribute("aria-selected")`,
+      ),
+      "true",
+      "an unavailable child keeps the automatic Conversation selected",
+    );
+    await click(`${visibleFrame} > button`);
+    await click(`${details} > summary`);
+  } finally {
+    await chrome.evaluate("window.restoreConversationFetch()");
+  }
+}
+
 try {
-  await open(codex);
+  await open(codex, checkUnavailableChild);
+  for (const width of [1280, 640]) {
+    await chrome.send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    const layout = await chrome.evaluate(`(() => {
+      const current = document.querySelector('#preview-pane > [data-active-view=true]');
+      const header = current.querySelector('.agents-session-header').getBoundingClientRect();
+      const transcript = current.querySelector('.agents-conversation').getBoundingClientRect();
+      const prompt = current.querySelector('.agents-conversation-prompt').getBoundingClientRect();
+      const style = getComputedStyle(current);
+      const gutter = parseFloat(style.paddingInlineStart);
+      const sansMeasure = ['--document-body-font-size', '--doc-max-chars', '--sans-char-advance']
+        .map(name => parseFloat(style.getPropertyValue(name))).reduce((a,b) => a*b, 1);
+      const view = current.getBoundingClientRect();
+      const available = view.width - gutter - parseFloat(style.paddingInlineEnd);
+      return { edge: view.left + gutter, header: header.left, transcript: transcript.left,
+        width: transcript.width, cap: Math.min(available, sansMeasure),
+        transcriptRight: transcript.right, promptRight: prompt.right };
+    })()`);
+    const near = (a, b) => Math.abs(a - b) < 1;
+    assert.ok(
+      near(layout.header, layout.edge),
+      `single session gutter at ${width}: ${JSON.stringify(layout)}`,
+    );
+    assert.ok(
+      near(layout.transcript, layout.edge),
+      `start-aligned transcript at ${width}: ${JSON.stringify(layout)}`,
+    );
+    assert.ok(
+      near(layout.width, layout.cap),
+      `sans reading measure at ${width}: ${JSON.stringify(layout)}`,
+    );
+    assert.ok(
+      near(layout.promptRight, layout.transcriptRight),
+      `prompt at the transcript end at ${width}`,
+    );
+  }
+  await chrome.send("Emulation.clearDeviceMetricsOverride");
   assert.match(await text(".agents-conversation-prompt .visually-hidden"), /User/);
   assert.match(
     await text(".agents-conversation-message:not(.agents-conversation-prompt) .visually-hidden"),
@@ -77,11 +176,6 @@ try {
   );
   const inline = ".agents-conversation-child > details";
   await wait(`${inline}:not([open])`);
-  assert.equal(
-    await chrome.evaluate(`document.querySelectorAll(".agents-conversation-branch").length`),
-    1,
-    "a collapsed child has no mounted transcript",
-  );
   await click(`${inline} > summary`);
   await wait(".agents-conversation-nested .agents-conversation-events > li");
   const grandchild = `.agents-conversation-nested ${inline}`;

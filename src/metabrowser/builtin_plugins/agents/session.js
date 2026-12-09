@@ -1,4 +1,4 @@
-// The Session view: one session's identity and its events, colored by kind.
+// The Session view opens a recognized transcript as a conversation, with an Events view.
 //
 // A view of an `agent-log` file (a Claude Code transcript or a plain Codex rollout) and of
 // an `agent-thread` file (a compressed Codex rollout, which Metabrowser cannot decompress,
@@ -242,6 +242,7 @@ export function mountSession(container, ctx, mb, withHeader) {
   /** @type {Awaited<ReturnType<typeof import("./conversation.js").mountConversation>> | null} */
   let conversation = null;
   let showConversation = false;
+  let automaticConversation = false;
   let conversationLoading = false;
 
   container.replaceChildren();
@@ -255,7 +256,7 @@ export function mountSession(container, ctx, mb, withHeader) {
         `<button id="${modeId}-conversation-tab" aria-controls="${modeId}-conversation" class="tab-btn" type="button" role="tab" aria-selected="false" tabindex="-1" data-agents-mode="conversation">Conversation</button>` +
         "</div>"
       : "") +
-    `<div class="agents-session-conversation" id="${modeId}-conversation" role="tabpanel" aria-labelledby="${modeId}-conversation-tab" hidden></div>` +
+    `<div class="agents-session-conversation page-reading-region" id="${modeId}-conversation" role="tabpanel" aria-labelledby="${modeId}-conversation-tab" hidden></div>` +
     `<div class="agents-session-events"${withHeader ? ` id="${modeId}-events" role="tabpanel" aria-labelledby="${modeId}-events-tab"` : ""}>` +
     '<div class="agents-event-filter"></div>' +
     '<div class="agents-loading mb-delayed-loading" aria-hidden="true"></div>' +
@@ -429,6 +430,10 @@ export function mountSession(container, ctx, mb, withHeader) {
         headerEl.innerHTML = headerHtml(mb, answer.session, answer);
         headerShown = true;
         modes?.removeAttribute("hidden");
+        if (sessionFile(answer.session)) {
+          await selectMode(true, true);
+          return false;
+        }
       } catch (error) {
         if (disposed || controller.signal.aborted) {
           return false;
@@ -448,6 +453,10 @@ export function mountSession(container, ctx, mb, withHeader) {
         return false;
       }
     }
+    return beginEvents();
+  }
+
+  function beginEvents() {
     if (!filterPainted) {
       filterPainted = true;
       paintFilter();
@@ -471,9 +480,10 @@ export function mountSession(container, ctx, mb, withHeader) {
     }
   })();
 
-  /** @param {boolean} show */
-  async function selectMode(show) {
+  /** @param {boolean} show @param {boolean} automatic */
+  async function selectMode(show, automatic = false) {
     showConversation = show;
+    automaticConversation = automatic;
     root.classList.toggle("agents-session-reading-conversation", show);
     conversationHost.hidden = !show;
     eventsHost.hidden = show;
@@ -484,7 +494,13 @@ export function mountSession(container, ctx, mb, withHeader) {
       button.tabIndex = selected ? 0 : -1;
     }
     conversation?.setShown(show);
-    if (!show || conversation || conversationLoading) {
+    if (!show) {
+      if (!filterPainted && (await beginEvents())) {
+        catalogWait.start();
+      }
+      return;
+    }
+    if (conversation || conversationLoading) {
       return;
     }
     conversationLoading = true;
@@ -497,7 +513,11 @@ export function mountSession(container, ctx, mb, withHeader) {
         return;
       }
       conversationHost.replaceChildren();
-      const mounted = await mountConversation(conversationHost, container, mb, path);
+      const mounted = await mountConversation(conversationHost, container, mb, path, () => {
+        if (automaticConversation && showConversation) {
+          void selectMode(false);
+        }
+      });
       if (disposed) {
         mounted.dispose();
         return;
@@ -506,8 +526,12 @@ export function mountSession(container, ctx, mb, withHeader) {
       conversation.setShown(showConversation);
     } catch {
       if (!disposed) {
-        conversationHost.textContent =
-          "The Conversation view could not be loaded. Select Conversation to retry.";
+        if (automaticConversation) {
+          await selectMode(false);
+        } else {
+          conversationHost.textContent =
+            "The Conversation view could not be loaded. Select Conversation to retry.";
+        }
       }
     } finally {
       conversationLoading = false;

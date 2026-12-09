@@ -6,7 +6,14 @@
 // from the keyboard, and a row's title is an anchor to the session's file.
 
 import { durationText } from "./home-model.js";
-import { agentLabel, separatorHtml, sessionFile, sessionLinkHtml, titleOf } from "./support.js";
+import {
+  agentLabel,
+  separatorHtml,
+  sessionFile,
+  sessionLinkAttributes,
+  sessionLinkHtml,
+  titleOf,
+} from "./support.js";
 
 /**
  * @typedef {object} SessionRow
@@ -32,8 +39,8 @@ import { agentLabel, separatorHtml, sessionFile, sessionLinkHtml, titleOf } from
 /** Every column the list offers, in order; a table takes the subset it names. */
 export const COLUMNS = /** @type {ReadonlyArray<Column>} */ (
   Object.freeze([
-    { id: "agent", label: "Agent", sort: "agent" },
     { id: "title", label: "Title", sort: "title" },
+    { id: "agent", label: "Agent", sort: "agent" },
     { id: "origin", label: "Origin", sort: "origin" },
     { id: "project", label: "Project", sort: "project" },
     { id: "model", label: "Model", sort: "model" },
@@ -70,7 +77,7 @@ function cellHtml(mb, column, row, now) {
   const text = (/** @type {string} */ value) => mb.escapeHtml(value);
   switch (column.id) {
     case "agent":
-      return text(agentLabel(row.agent));
+      return `<span class="agents-muted">${text(agentLabel(row.agent))}</span>`;
     case "title":
       return sessionLinkHtml(mb, titleOf(row), sessionFile(row));
     case "origin":
@@ -166,7 +173,7 @@ export function sessionTableHtml(mb, rows, options) {
 
 /**
  * A session as a two-line row, as the home's Active sessions and Latest sessions list them.
- * The first line is the agent, the title link, and the age at its end, which never wraps;
+ * The first line is the title, the muted agent, and the age at its end, which never wraps;
  * the second, muted line is a status badge when there is one, the project, and the model,
  * each cut short with an ellipsis rather than wrapped, so a long path never pushes the age
  * onto a line of its own (docs/design-system.md, "Session Rows").
@@ -193,18 +200,24 @@ export function sessionRowsHtml(mb, items, options) {
         : "";
       const meta =
         badge + (project && model ? `${project}${separatorHtml(mb)}${model}` : project + model);
-      return (
-        `<li class="agents-session-row" data-agent="${text(item.agent)}" data-session="${text(item.session_id)}">` +
+      const content =
         '<div class="agents-row-line">' +
-        `<span class="agents-agent">${text(agentLabel(item.agent))}</span>` +
-        sessionLinkHtml(mb, item.title, item.path, "agents-session-link agents-row-title") +
+        `<span class="agents-row-title">${text(item.title)}</span>` +
+        `<span class="agents-row-provider agents-muted">${text(agentLabel(item.agent))}</span>` +
         mb.ageLabelHtml(item.at, {
           style: "relative",
           now: options.now,
           className: "agents-row-age",
         }) +
         "</div>" +
-        `<div class="agents-row-meta agents-muted">${meta}</div></li>`
+        `<div class="agents-row-meta agents-muted">${meta}</div>`;
+      const itemHtml = item.path
+        ? `<a class="agents-session-item" ${sessionLinkAttributes(mb, item.path)}>${content}</a>`
+        : `<div class="agents-session-item">${content}</div>`;
+      return (
+        `<li class="agents-session-row" data-agent="${text(item.agent)}" data-session="${text(item.session_id)}">` +
+        itemHtml +
+        "</li>"
       );
     })
     .join("");
