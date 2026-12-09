@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import math
+from bisect import insort
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, replace
+from hashlib import sha256
 from itertools import groupby
 from typing import Final
 
@@ -25,8 +28,14 @@ RANGES: Final = {
     "30d": (2592000, 43200),
     "90d": (7776000, 86400),
 }
+# The live meter uses a fixed number of intervals. Explicit buckets change the
+# trailing duration without changing the catalog and per-file sampling limits.
+LIVE_BUCKETS: Final = {"5s": 5, "10s": 10, "30s": 30, "1m": 60}
+LIVE_INTERVALS: Final = 24
 # Beyond this the plot shows the full totals and an explicit omitted-segment count.
 LIVE_SEGMENTS_PER_BUCKET: Final = 128
+# The recent-requests feed shows five completions across the same bounded live sample.
+RECENT_REQUESTS: Final = 5
 
 
 def count(value: object) -> int | None:
@@ -199,29 +208,41 @@ def _revision(pair: tuple[str, Observation]) -> tuple[float, str, int, int, int,
 
 
 def reduce_usage(
-    observations: Iterable[tuple[str, Observation]], period: str, now: float
+    observations: Iterable[tuple[str, Observation]],
+    period: str,
+    now: float,
+    *,
+    live_bucket: str | None = None,
 ) -> dict[str, object]:
     rows = sorted(observations, key=lambda pair: (_identity(pair), _revision(pair)))
-    return reduce_ordered(rows, period, now)
+    width = LIVE_BUCKETS[live_bucket] if live_bucket is not None else None
+    window = (LIVE_INTERVALS * width, width) if width is not None else RANGES[period]
+    return reduce_ordered(rows, period, now, window=window)
 
 
 def reduce_ordered(
-    observations: Iterable[tuple[str, Observation]], period: str, now: float
+    observations: Iterable[tuple[str, Observation]],
+    period: str,
+    now: float,
+    *,
+    window: tuple[int, int] | None = None,
 ) -> dict[str, object]:
     """Reduce rows ordered by home, agent, response identity and revision.
 
     The live reader sorts its small sample in memory. History uses a database
     cursor, keeping one response identity and the selected chart bins in memory.
     """
-    duration, width = RANGES[period]
+    duration, width = window or RANGES[period]
     start = now - duration
+    live = period == "live"
     aggregate = _Bin()
     bins: defaultdict[int, _Bin] = defaultdict(_Bin)
     segments: defaultdict[int, list[Response]] = defaultdict(list)
     first: float | None = None
     latest: Response | None = None
+    recent: list[tuple[float, tuple[str, Agent, str], Response]] = []
     revised = 0
-    for _, copies in groupby(observations, key=_identity):
+    for identity, copies in groupby(observations, key=_identity):
         row: Response | None = None
         conflict = False
         for _, copy in copies:
@@ -233,12 +254,18 @@ def reduce_ordered(
                 row.model and row.model != current.model
             )
             row = current
-        if row is None or not start < row.at <= now:
+        if row is None or not row.at <= now:
+            continue
+        if live and (len(recent) < RECENT_REQUESTS or row.at >= recent[0][0]):
+            insort(recent, (row.at, identity, row), key=lambda point: (point[0], point[1]))
+            if len(recent) > RECENT_REQUESTS:
+                recent.pop(0)
+        if row.at <= start:
             continue
         edge = math.floor(row.at / width) * width
         aggregate.add(row)
         bins[edge].add(row)
-        if period == "live":
+        if live:
             segments[edge].append(row)
         first = row.at if first is None else min(first, row.at)
         if latest is None or latest.at <= row.at:
@@ -246,7 +273,7 @@ def reduce_ordered(
         revised += int(conflict)
     buckets: list[dict[str, object]] = []
     for edge, bucket in sorted(bins.items()):
-        points = sorted(segments[edge], key=lambda r: r.at) if period == "live" else []
+        points = sorted(segments[edge], key=lambda r: r.at) if live else []
         buckets.append(
             {
                 "start": edge,
@@ -265,6 +292,16 @@ def reduce_ordered(
         "groups": aggregate.subtotals(),
         "buckets": buckets,
         "latest": asdict(latest) if latest else None,
+        **(
+            {
+                "recent": [
+                    {"id": sha256(json.dumps(identity).encode()).hexdigest()[:32], **asdict(row)}
+                    for _, identity, row in recent
+                ],
+            }
+            if live
+            else {}
+        ),
         "oldest_response_at": first,
         "revised_responses": revised,
     }

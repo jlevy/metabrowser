@@ -23,10 +23,18 @@ visibility moved by hand:
 - **What the home derives.** The activity window, the size histogram, the progress
   sentence, and the ages and durations.
 - **The markup.** A session table, whose sorted column says so and whose titles are
-  escaped, a two-line session row, as the home’s Active sessions and Latest sessions
+  escaped, a two-line session row, as the home’s Active sessions and Recent sessions
   draw it (the agent, the title link, and the age on the first line, the project and the
   model on the second, parted by the design’s separator), and an event row in its kind’s
   and its tool family’s color class.
+- **Overview groups.** Active and Recent paint the same Human-started and Automated
+  groups, preserving the route’s order and links.
+  Unknown origins remain explicitly unconfirmed within the right column; empty rosters
+  retain the two known groups.
+- **Section disclosures.** Sections start expanded.
+  Collapsing preserves mounted content and its updates while making it inert; reopening
+  shows the updated content.
+  Disposal removes the toggle listener.
 
 ```console
 $ node tests/dom/agents-views-session.js
@@ -35,7 +43,7 @@ $ node tests/dom/agents-views-session.js
     "the list opens without automatic reviews, newest activity first": {
       "offset": 0,
       "sort": "activity desc",
-      "query": "folder=&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation"
+      "query": "folder=&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation%2Cunknown"
     },
     "showing reviews too asks for every origin": {
       "offset": 0,
@@ -45,22 +53,22 @@ $ node tests/dom/agents-views-session.js
     "hiding them again": {
       "offset": 0,
       "sort": "activity desc",
-      "query": "folder=&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation"
+      "query": "folder=&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation%2Cunknown"
     },
     "a second page": {
       "offset": 50,
       "sort": "activity desc",
-      "query": "folder=&sort=activity&order=desc&limit=50&offset=50&origin=human%2Cscheduled%2Csubagent%2Cautomation"
+      "query": "folder=&sort=activity&order=desc&limit=50&offset=50&origin=human%2Cscheduled%2Csubagent%2Cautomation%2Cunknown"
     },
     "a third": {
       "offset": 100,
       "sort": "activity desc",
-      "query": "folder=&sort=activity&order=desc&limit=50&offset=100&origin=human%2Cscheduled%2Csubagent%2Cautomation"
+      "query": "folder=&sort=activity&order=desc&limit=50&offset=100&origin=human%2Cscheduled%2Csubagent%2Cautomation%2Cunknown"
     },
     "a fourth stops at the last page": {
       "offset": 100,
       "sort": "activity desc",
-      "query": "folder=&sort=activity&order=desc&limit=50&offset=100&origin=human%2Cscheduled%2Csubagent%2Cautomation"
+      "query": "folder=&sort=activity&order=desc&limit=50&offset=100&origin=human%2Cscheduled%2Csubagent%2Cautomation%2Cunknown"
     },
     "the pager after the third page": {
       "first": 101,
@@ -72,40 +80,40 @@ $ node tests/dom/agents-views-session.js
     "back one page": {
       "offset": 50,
       "sort": "activity desc",
-      "query": "folder=&sort=activity&order=desc&limit=50&offset=50&origin=human%2Cscheduled%2Csubagent%2Cautomation"
+      "query": "folder=&sort=activity&order=desc&limit=50&offset=50&origin=human%2Cscheduled%2Csubagent%2Cautomation%2Cunknown"
     },
     "a filter returns to the first page": {
       "offset": 0,
       "sort": "activity desc",
-      "query": "folder=&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation&since=1799913600"
+      "query": "folder=&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation%2Cunknown&since=1799913600"
     },
     "a text column sorts as the route defaults it: ascending": {
       "offset": 0,
       "sort": "title asc",
-      "query": "folder=&sort=title&order=asc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation&since=1799913600"
+      "query": "folder=&sort=title&order=asc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation%2Cunknown&since=1799913600"
     },
     "the same column reverses": {
       "offset": 0,
       "sort": "title desc",
-      "query": "folder=&sort=title&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation&since=1799913600"
+      "query": "folder=&sort=title&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation%2Cunknown&since=1799913600"
     },
     "a numeric column sorts largest first": {
       "offset": 0,
       "sort": "size desc",
-      "query": "folder=&sort=size&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation&since=1799913600"
+      "query": "folder=&sort=size&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation%2Cunknown&since=1799913600"
     },
     "the filters together": {
-      "query": "folder=&sort=size&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation&status=running%2Cfailed&project=%2Fwork%2Falpha&since=1799395200"
+      "query": "folder=&sort=size&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation%2Cunknown&status=running%2Cfailed&project=%2Fwork%2Falpha&since=1799395200"
     },
     "a status chip toggled off": {
       "offset": 0,
       "sort": "size desc",
-      "query": "folder=&sort=size&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation&status=failed&project=%2Fwork%2Falpha&since=1799395200"
+      "query": "folder=&sort=size&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation%2Cunknown&status=failed&project=%2Fwork%2Falpha&since=1799395200"
     },
     "and back on, in the route's order": {
       "offset": 0,
       "sort": "size desc",
-      "query": "folder=&sort=size&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation&status=running%2Cfailed&project=%2Fwork%2Falpha&since=1799395200"
+      "query": "folder=&sort=size&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation%2Cunknown&status=running%2Cfailed&project=%2Fwork%2Falpha&since=1799395200"
     }
   },
   "poll": {
@@ -309,6 +317,95 @@ $ node tests/dom/agents-views-session.js
     "an event wears its kind's and its tool family's color class": true,
     "an unknown kind is neutral": true,
     "a replayed event is marked apart": true
+  },
+  "section disclosure": {
+    "opened": {
+      "expanded": true,
+      "hiddenFromInteraction": false,
+      "mountedRows": 2,
+      "sameMountedContent": true
+    },
+    "updatedWhileCollapsed": {
+      "expanded": false,
+      "hiddenFromInteraction": true,
+      "mountedRows": 5,
+      "sameMountedContent": true
+    },
+    "reopened": {
+      "expanded": true,
+      "hiddenFromInteraction": false,
+      "mountedRows": 5,
+      "sameMountedContent": true
+    },
+    "disposed": {
+      "expanded": true,
+      "hiddenFromInteraction": false,
+      "mountedRows": 5,
+      "sameMountedContent": true
+    }
+  },
+  "overview groups": {
+    "mixed": [
+      {
+        "group": "human",
+        "sessions": [
+          "session-1",
+          "session-3"
+        ],
+        "links": 2,
+        "empty": false,
+        "unconfirmed": []
+      },
+      {
+        "group": "automated",
+        "sessions": [
+          "session-0",
+          "session-2"
+        ],
+        "links": 2,
+        "empty": false,
+        "unconfirmed": [
+          "session-2"
+        ]
+      }
+    ],
+    "empty": [
+      {
+        "group": "human",
+        "sessions": [],
+        "links": 0,
+        "empty": true,
+        "unconfirmed": []
+      },
+      {
+        "group": "automated",
+        "sessions": [],
+        "links": 0,
+        "empty": true,
+        "unconfirmed": []
+      }
+    ],
+    "classified": [
+      {
+        "group": "human",
+        "sessions": [
+          "session-1",
+          "session-3"
+        ],
+        "links": 2,
+        "empty": false,
+        "unconfirmed": []
+      },
+      {
+        "group": "automated",
+        "sessions": [
+          "session-0"
+        ],
+        "links": 1,
+        "empty": false,
+        "unconfirmed": []
+      }
+    ]
   }
 }
 ? 0

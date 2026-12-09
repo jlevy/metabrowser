@@ -102,6 +102,51 @@ per-label aggregates are kept separately, so bounded retention does not erase th
 of a bad load. The record states how many samples were seen and retained and whether any
 buffer overflowed.
 
+### Startup Attribution for Views and Plugins
+
+Measure from a fresh server and browser profile.
+Run a separate warm reopen on the same corpus.
+Use the
+[browser probe and server timings](../explorations/performance-loop/README.md#running-a-round)
+and sample both the folder landing and a direct link to a representative file.
+
+| Boundary | Measurement |
+| --- | --- |
+| HTML response and first paint | Navigation TTFB, `navigation_server_phases`, and FCP. The shell reports asset preparation as `shell-assets` and its shallow Files read as `inline-tree`. |
+| Initial preview | `startup:preview` ends when navigation settles. Check the view’s own readiness and an observed frame for usable content when it can render progressively. |
+| Files sidebar | The first Files row, `loadTree`, and the tree request’s timing are separate from preview readiness. |
+| Background file index | The server logs the walk’s elapsed time. The capture’s `file_index_observed_ms` reports when its first terminal progress response arrived, relative to navigation. |
+| Agent views | `startup:agentsOverview` measures the dashboard frame, `startup:agentsLiveRoster` marks the roster’s first render, and `startup:agentsConversation` marks the first rendered page of a transcript. |
+| Background agent catalog | Partial and complete browser render milestones, and debug server timings for listing and summary passes. |
+
+For a new plugin or view, use SDK `perf.measure` for synchronous work and
+`perf.measureAsync` for awaited work.
+Use stable `startup:` labels to put those spans in the probe’s `startup_spans` alongside
+their elapsed time and their offset from navigation.
+Check which requests must resolve before each readiness boundary.
+Use the browser’s network offsets and `Server-Timing` to distinguish server work from
+browser queueing and delivery.
+Data hooks report their server-side duration as `plugin-data`. Report a missing
+completion as pending or unobserved.
+Repeat with the background request deliberately held to verify that the primary view
+stays usable.
+
+For a plugin that mounts in stages, pass `--startup-span` to the browser capture.
+Use the view’s meaningful readiness span, such as `startup:agentsOverview` for the
+dashboard or `startup:agentsConversation` for a directly addressed transcript.
+The capture waits for that span before it exports the profile.
+Use the same boundary in both conditions of a comparison.
+
+For a quick check on a running page, paste this in its developer console during the
+scan, then again after it finishes:
+
+```javascript
+console.table(metabrowser.perf.snapshot().label_totals.filter(({ label }) =>
+  label.startsWith("startup:") || label === "loadTree"
+));
+console.table(performance.getEntriesByType("navigation")[0].serverTiming);
+```
+
 ### Standards and Lab Semantics
 
 The fields follow the browser APIs.

@@ -7,7 +7,8 @@
 // a command line reaches the same answers with `metab --api` (tests/golden/cli-api-agents-views.tryscript.md).
 //
 // A file that is in no agent home (an exported transcript, or one from a Git revision) has
-// no session in the catalog. The page then falls back to the plain Log the file always had.
+// no session in the catalog. The page falls back to Log when a projection exists, or
+// points to Tail when the file is too large for the full preview.
 // While a home's first pass has not listed its sessions, the routes answer
 // `catalog_incomplete` instead, since the file may only be unlisted so far: the page then
 // shows the catalog's progress and asks again, through `createPoller`, until the answer is
@@ -15,12 +16,15 @@
 
 import { durationText, progressView } from "./home-model.js";
 import { browserClock, createPoller, PROGRESS_POLL_MS, retrying } from "./poller.js";
+import { statusBadge } from "./session-rows.js";
 import {
   agentLabel,
   conversationLoadingIndicator,
+  ensureConversationStyles,
   ensureViewStyles,
   joinGroups,
   openSessionLink,
+  readConversation,
   refusal,
   sessionFile,
   sessionLinkHtml,
@@ -164,11 +168,6 @@ function headerHtml(mb, session, family) {
     `<div class="agents-stat"><span class="agents-stat-label">${esc(label)}</span><span class="agents-stat-value">${html}</span></div>`;
   const fact = (/** @type {string} */ label, /** @type {string} */ value) =>
     factHtml(label, esc(value));
-  const status = {
-    running: "badge-running",
-    finished: "badge-completed",
-    failed: "badge-failed",
-  }[/** @type {"running" | "finished" | "failed"} */ (session.status)];
   const link = (/** @type {SessionDetail} */ other) =>
     `<li>${sessionLinkHtml(mb, titleOf(other), sessionFile(other))} <span class="agents-muted">${esc(other.status)}, ${esc(durationText(other.duration_seconds))}, ${esc(mb.formatSize(other.size_bytes))}</span></li>`;
   const relatives =
@@ -187,7 +186,7 @@ function headerHtml(mb, session, family) {
     '<header class="agents-session-head page-header">' +
     `<h2 class="agents-title page-heading">${esc(titleOf(session))}</h2>` +
     `<p class="agents-session-line page-header-line"><span class="agents-agent">${esc(agentLabel(session.agent))}</span> ` +
-    `<span class="file-header-badge ${status ?? "badge-pending"}">${esc(session.status)}</span> ` +
+    `<span class="file-header-badge ${statusBadge(session.status)}">${esc(session.status)}</span> ` +
     `<span class="agents-muted">${joinGroups(mb, [
       esc(session.origin),
       session.project ? esc(session.project) : "",
@@ -245,6 +244,16 @@ export function mountSession(container, ctx, mb, withHeader) {
   let automaticConversation = false;
   let conversationLoading = false;
 
+  // Session already has the file address. Fetch its first bounded page as the
+  // independent header and presentation assets load. The header still selects the view.
+  let openingPage = withHeader
+    ? readConversation(mb, { path }, controller.signal).catch(() => null)
+    : undefined;
+  if (withHeader) {
+    void ensureConversationStyles(container.ownerDocument);
+    void import("./conversation.js").catch(() => {});
+  }
+
   container.replaceChildren();
   const root = document.createElement("div");
   root.className = "agents-session";
@@ -252,8 +261,8 @@ export function mountSession(container, ctx, mb, withHeader) {
     '<div class="agents-session-header"></div>' +
     (withHeader
       ? '<div class="tab-bar agents-session-mode" role="tablist" aria-label="Session presentation" hidden>' +
-        `<button id="${modeId}-events-tab" aria-controls="${modeId}-events" class="tab-btn active" type="button" role="tab" aria-selected="true" data-agents-mode="events">Events</button>` +
         `<button id="${modeId}-conversation-tab" aria-controls="${modeId}-conversation" class="tab-btn" type="button" role="tab" aria-selected="false" tabindex="-1" data-agents-mode="conversation">Conversation</button>` +
+        `<button id="${modeId}-events-tab" aria-controls="${modeId}-events" class="tab-btn active" type="button" role="tab" aria-selected="true" data-agents-mode="events">Events</button>` +
         "</div>"
       : "") +
     `<div class="agents-session-conversation page-reading-region" id="${modeId}-conversation" role="tabpanel" aria-labelledby="${modeId}-conversation-tab" hidden></div>` +
@@ -397,6 +406,24 @@ export function mountSession(container, ctx, mb, withHeader) {
    * @param {string} message
    */
   async function fallback(message) {
+    const raw = ctx.raw;
+    if (
+      raw &&
+      typeof raw === "object" &&
+      "projection_limited" in raw &&
+      raw.projection_limited === true
+    ) {
+      const hasTail =
+        "views" in raw &&
+        Array.isArray(raw.views) &&
+        raw.views.some((view) => view && typeof view === "object" && view.id === "tail");
+      showMessage(
+        hasTail
+          ? "This file is not in a supported agent home. Open Tail to read recent lines."
+          : message,
+      );
+      return;
+    }
     const view = ctx.kind === "agent-log" ? mb.getRegisteredView("agent-log", "log") : null;
     if (view) {
       container.replaceChildren();
@@ -513,11 +540,20 @@ export function mountSession(container, ctx, mb, withHeader) {
         return;
       }
       conversationHost.replaceChildren();
-      const mounted = await mountConversation(conversationHost, container, mb, path, () => {
-        if (automaticConversation && showConversation) {
-          void selectMode(false);
-        }
-      });
+      const firstPage = openingPage;
+      openingPage = undefined;
+      const mounted = await mountConversation(
+        conversationHost,
+        container,
+        mb,
+        path,
+        () => {
+          if (automaticConversation && showConversation) {
+            void selectMode(false);
+          }
+        },
+        firstPage,
+      );
       if (disposed) {
         mounted.dispose();
         return;
@@ -548,7 +584,7 @@ export function mountSession(container, ctx, mb, withHeader) {
     }
     event.preventDefault();
     event.stopPropagation();
-    void selectMode(key === "End" || (key !== "Home" && !showConversation));
+    void selectMode(key === "Home" || (key !== "End" && !showConversation));
     const selected = modes.querySelector("button.active");
     if (selected instanceof HTMLButtonElement) {
       selected.focus();

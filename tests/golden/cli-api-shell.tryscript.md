@@ -1801,6 +1801,46 @@ status: 200
 ? 0
 ```
 
+## Test: rendering a fragment using a binary source path
+
+The fragment uses the supplied text and the binary file only supplies a served path.
+KPress returns inert HTML even on a trusted page.
+
+```console
+$ mkdir -p fragment-root && printf '\000\001\002\003' > fragment-root/indexed.bin && printf '{"path":"indexed.bin","fragment":true,"source_text":"**Indexed reply**"}' > fragment.json && metab fragment-root --api /api/kpress/render --data fragment.json --format json > indexed-fragment.out.json
+? 0
+```
+
+```console
+$ jq -c '{inert,formatted:(.html|contains("<strong>Indexed reply</strong>")),toc}' indexed-fragment.out.json
+{"inert":true,"formatted":true,"toc":false}
+```
+
+## Test: a bounded fragment can use an oversized plain transcript as its source
+
+```console
+$ mkdir -p fragment-root && printf '{"fixture":"original log line"}\n' > fragment-root/session.jsonl && printf '{"path":"session.jsonl","fragment":true,"source_text":"**Bounded reply**"}' > bounded-fragment.json && METABROWSER_TEXT_PREVIEW_BYTES=18 metab fragment-root --api /api/kpress/render --data bounded-fragment.json --format json > bounded-fragment.out.json
+? 0
+```
+
+```console
+$ jq -c '{inert,formatted:(.html|contains("<strong>Bounded reply</strong>"))}' bounded-fragment.out.json
+{"inert":true,"formatted":true}
+```
+
+## Test: fragment rendering rejects a source outside the served root
+
+```console
+$ mkdir -p fragment-root && printf '# Outside\n' > outside.md && printf '{"path":"../outside.md","fragment":true,"source_text":"**Escape**"}' > escape.json && metab fragment-root --api /api/kpress/render --data escape.json
+api: /api/kpress/render
+status: 404
+{
+  "error": "Not found"
+}
+Error: /api/kpress/render returned HTTP 404
+? 1
+```
+
 ## Test: export refuses a GET
 
 ```console

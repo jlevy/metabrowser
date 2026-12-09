@@ -1702,8 +1702,8 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
         "agents/agents-views.css",
         ".agents-meter-scale",
     ): "a chart axis, the full extent of a five-second bar",
-    ("agents/agents-views.css", ".agents-meter-packet-values dt"): "a metric label",
     ("agents/agents-views.css", ".agents-meter-ruler"): "labels for the live chart axes",
+    ("styles.css", ".compact-timestamp"): "repeated timestamps in a dense list or transcript",
 }
 # Who may set the micro size, a step under the controls': a mark, never running text.
 _MICRO_SIZE_ROLES: dict[tuple[str, str], str] = {
@@ -2163,6 +2163,7 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "agents/conversation.js": (
         'summary.className = "section-disclosure-trigger disclosure-toggle"',
     ),
+    "agents/home.js": ('"agents-section-toggle section-disclosure-trigger disclosure-toggle"',),
     "agents/usage-meter.js": (
         'sourceSummary.className = "section-disclosure-trigger disclosure-toggle"',
     ),
@@ -3782,6 +3783,7 @@ _DOCUMENT_FACES = {
 }
 # Every element that holds chrome prose, by the file that builds it.
 _CHROME_PROSE_BUILDERS = {
+    "builtin_plugins/agents/conversation.js": 1,  # message prose only
     "static/git-panel.js": 1,  # a commit's body
     "builtin_plugins/github/pull-page.js": 1,  # textBlock: a pull request's every text
     "builtin_plugins/github/guided-review.js": 1,  # proseHost: a guide step's title and note
@@ -4692,6 +4694,7 @@ _STATUS_TEXT_TOKENS = (
 _BADGE_TONES = (
     "completed",
     "failed",
+    "interrupted",
     "running",
     "pending",
     "adapter",

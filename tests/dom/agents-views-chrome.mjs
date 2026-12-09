@@ -181,6 +181,13 @@ try {
     plainAssets,
   );
   measure("a plain folder's agents plugin assets (name, encoded bytes)", plainAssets);
+  await until(chrome, 'Boolean(document.querySelector(".folder-overview-panel-toggle"))');
+  const overviewDisclosureStyle = await chrome.evaluate(`(() => {
+    const button = document.querySelector('.folder-overview-panel-toggle');
+    const style = getComputedStyle(button);
+    return { font: style.font, tracking: style.letterSpacing, transform: style.textTransform,
+      chevron: getComputedStyle(button, '::after').maskImage };
+  })()`);
   step("plain folder");
 
   // -- the home -----------------------------------------------------------------------
@@ -233,6 +240,10 @@ try {
       colors,
     );
   }
+  await until(
+    chrome,
+    `${SHOWN}?.view.querySelectorAll(".agents-recent .agents-session-row").length === 8`,
+  );
   const totals = await chrome.evaluate(`(() => {
     const view = ${SHOWN}.view;
     const stats = Object.fromEntries([...view.querySelectorAll(".agents-stat")].map((s) => [
@@ -252,10 +263,65 @@ try {
     totals.stats.Sessions === String(expected.sessions),
     totals,
   );
-  check("the recent table lists a page of sessions", totals.recent === 8, totals);
+  check("the recent roster lists a page of sessions", totals.recent === 8, totals);
+  const rosters = await chrome.evaluate(`(() => {
+    const view = ${SHOWN}.view;
+    const identity = row => JSON.stringify([row.dataset.agent, row.dataset.session, row.dataset.home]);
+    const active = new Set([...view.querySelectorAll('.agents-live-rows .agents-session-row')].map(identity));
+    return {
+      headings: [...view.querySelectorAll('.agents-recent h3')].map(heading => heading.textContent),
+      overlap: [...view.querySelectorAll('.agents-recent .agents-session-row')].filter(row => active.has(identity(row))).length,
+      badges: view.querySelectorAll('.agents-live-rows .file-header-badge, .agents-recent .file-header-badge').length,
+      groups: [...view.querySelectorAll('.agents-session-groups')].map(list =>
+        [...list.querySelectorAll('.agents-session-group')].map(group => group.dataset.agentsGroup)),
+    };
+  })()`);
+  check(
+    "recent membership excludes active identities and headings carry roster status",
+    rosters.overlap === 0 && rosters.badges === 0 && rosters.headings.includes("Recent sessions"),
+    rosters,
+  );
+  check(
+    "both rosters keep the two origin groups even when one is empty",
+    rosters.groups.length === 2 &&
+      rosters.groups.every((groups) => groups.includes("human") && groups.includes("automated")),
+    rosters,
+  );
   check("both homes are listed", totals.homes.length === 2, totals);
   check("the size histogram has rows", totals.bars > 0, totals);
   check("the live strip answers", /Active sessions/.test(totals.live ?? ""), totals);
+  const disclosures = await chrome.evaluate(`(() => {
+    const view = ${SHOWN}.view;
+    return [...view.querySelectorAll('.agents-section-toggle')].map(button => {
+      const body = document.getElementById(button.getAttribute('aria-controls'));
+      const style = getComputedStyle(button);
+      return { label: button.textContent, expanded: button.getAttribute('aria-expanded'),
+        mounted: Boolean(body && !body.inert && body.isConnected),
+        style: { font: style.font, tracking: style.letterSpacing, transform: style.textTransform,
+          chevron: getComputedStyle(button, '::after').maskImage } };
+    });
+  })()`);
+  check(
+    "the six major dashboard sections start expanded with Files Overview heading controls",
+    disclosures.length === 6 &&
+      disclosures.every(
+        (section) =>
+          section.expanded === "true" &&
+          section.mounted &&
+          JSON.stringify(section.style) === JSON.stringify(overviewDisclosureStyle),
+      ),
+    disclosures,
+  );
+  check(
+    "Live and All sessions stay separate from section collapse controls",
+    await chrome.evaluate(`(() => {
+      const view = ${SHOWN}.view;
+      return ['.agents-meter-history-head button[aria-pressed]', '[data-agents-all-sessions]'].every(selector => {
+        const control = view.querySelector(selector);
+        return control && !control.closest('.agents-section-body, .agents-section-toggle');
+      });
+    })()`),
+  );
   check(
     "the stylesheet loaded once",
     (await chrome.evaluate(COUNT_REQUESTS("agents-views.css"))) === 1,
@@ -274,14 +340,17 @@ try {
     return [...view.querySelectorAll(".agents-session-row")].map((row) => {
       const line = row.querySelector(".agents-row-line").getBoundingClientRect();
       const meta = row.querySelector(".agents-row-meta").getBoundingClientRect();
-      const age = row.querySelector(".agents-row-age").getBoundingClientRect();
-      const title = row.querySelector(".agents-row-title").getBoundingClientRect();
+      const ageLabel = row.querySelector(".agents-row-age > span");
+      const titleLabel = row.querySelector(".agents-row-title");
+      const age = ageLabel.getBoundingClientRect();
+      const title = titleLabel.getBoundingClientRect();
       const provider = row.querySelector(".agents-row-provider").getBoundingClientRect();
       const box = row.getBoundingClientRect();
       return {
         height: Math.round(box.height),
         ageOnFirstLine: age.top >= line.top - 1 && age.bottom <= line.bottom + 1,
         ageAtEnd: Math.abs(age.right - line.right) < 1,
+        compactAge: parseFloat(getComputedStyle(ageLabel).fontSize) < parseFloat(getComputedStyle(titleLabel).fontSize),
         metaBelow: meta.top >= line.bottom - 1,
         metaInside: meta.right <= box.right + 1,
         titleBeforeAge: title.right <= provider.left + 1 && provider.right <= age.left + 1,
@@ -290,6 +359,10 @@ try {
   })()`;
   const rowsBefore = await chrome.evaluate(ROW_LAYOUT);
   check("the home lists its recent sessions as rows", rowsBefore.length >= 8, rowsBefore.length);
+  check(
+    "repeated session ages are smaller than their titles",
+    rowsBefore.every((row) => row.compactAge),
+  );
   await chrome.evaluate(`(() => {
     const view = ${SHOWN}.view;
     for (const project of view.querySelectorAll(".agents-row-project")) {
@@ -312,6 +385,25 @@ try {
     { before: rowsBefore[0], after: rowsLong[0] },
   );
   await chrome.evaluate(`(() => {
+    const button = ${SHOWN}.view.querySelector('.agents-live .agents-section-toggle');
+    const body = document.getElementById(button.getAttribute('aria-controls'));
+    window.agentsDisclosureProbe = { button, body };
+    button.focus();
+  })()`);
+  await chrome.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    text: "\r",
+  });
+  await chrome.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+  });
+  await chrome.evaluate(`(() => {
     const originalFetch = window.fetch;
     window.fetch = async (input, ...options) => {
       const response = await originalFetch.call(window, input, ...options);
@@ -319,7 +411,8 @@ try {
       window.fetch = originalFetch;
       const live = await response.json();
       const sessions = Array.from({ length: 12 }, (_, i) => ({
-        agent: "claude", session_id: \`live-\${i}\`, name: \`Active session \${i}\`,
+        agent: "claude", home: ".claude", group: ["human", "automated", "unknown"][i % 3],
+        session_id: \`live-\${i}\`, name: \`Active session \${i}\`,
         updated_at: live.now, models: [], source_paths: [${JSON.stringify(expected.claude)}],
       }));
       return Response.json({ ...live, sessions, total: sessions.length });
@@ -332,6 +425,57 @@ try {
       `${SHOWN}?.view.querySelector(".agents-active-count")?.textContent === "12"`,
       8000,
     ),
+  );
+  const collapsed = await chrome.evaluate(`(() => {
+    const { button, body } = window.agentsDisclosureProbe;
+    return { expanded: button.getAttribute('aria-expanded'), inert: body.inert,
+      rows: body.querySelectorAll('.agents-session-row').length,
+      retained: body === document.getElementById(button.getAttribute('aria-controls')),
+      focused: document.activeElement === button, height: body.getBoundingClientRect().height };
+  })()`);
+  check(
+    "a keyboard-collapsed roster keeps updating without remounting or stealing focus",
+    collapsed.expanded === "false" &&
+      collapsed.inert &&
+      collapsed.rows === 12 &&
+      collapsed.retained &&
+      collapsed.focused &&
+      collapsed.height === 0,
+    collapsed,
+  );
+  await chrome.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    text: "\r",
+  });
+  await chrome.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+  });
+  await until(
+    chrome,
+    `(() => { const {body,button} = window.agentsDisclosureProbe;
+    return button.getAttribute('aria-expanded') === 'true' && !body.inert && body.clientHeight >= body.scrollHeight; })()`,
+  );
+  const placement = await chrome.evaluate(`(() => {
+    const list = ${SHOWN}.view.querySelector('.agents-live-rows');
+    const pending = list.querySelector('.agents-origin-unconfirmed');
+    return { columns: list.querySelectorAll('.agents-session-group').length,
+      right: pending?.closest('[data-agents-group="automated"]') !== null,
+      unconfirmed: pending?.querySelectorAll('.agents-session-row').length,
+      label: pending?.querySelector('.agents-unconfirmed-heading').textContent };
+  })()`);
+  check(
+    "unconfirmed origins remain labeled in the right column without adding a third group",
+    placement.columns === 2 &&
+      placement.right &&
+      placement.unconfirmed === 4 &&
+      placement.label.startsWith("Origin unconfirmed"),
+    placement,
   );
   const liveLayout = await chrome.evaluate(`(() => {
     const list = ${SHOWN}.view.querySelector('.agents-live-rows');
@@ -352,6 +496,53 @@ try {
       liveLayout.linkCoversRow,
     liveLayout,
   );
+  const GROUP_LAYOUT = `(() => [...${SHOWN}.view.querySelectorAll('.agents-session-groups')].map(list => {
+    const human = list.querySelector('[data-agents-group="human"]').getBoundingClientRect();
+    const automated = list.querySelector('[data-agents-group="automated"]').getBoundingClientRect();
+    const box = list.getBoundingClientRect();
+    return { width: box.width, human: { x: human.x, y: human.y, width: human.width, bottom: human.bottom },
+      automated: { x: automated.x, y: automated.y, width: automated.width },
+      overflow: list.scrollWidth > list.clientWidth };
+  }))()`;
+  const wideGroups = await chrome.evaluate(GROUP_LAYOUT);
+  check(
+    "wide overview rosters use two readable columns",
+    wideGroups.length === 2 &&
+      wideGroups.every(
+        (group) =>
+          Math.abs(group.human.y - group.automated.y) < 1 &&
+          group.automated.x > group.human.x &&
+          !group.overflow,
+      ),
+    wideGroups,
+  );
+  await chrome.send("Emulation.setDeviceMetricsOverride", {
+    width: 640,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  const narrowGroups = await chrome.evaluate(GROUP_LAYOUT);
+  check(
+    "narrow overview rosters stack the same groups without clipping",
+    narrowGroups.every(
+      (group) =>
+        Math.abs(group.human.x - group.automated.x) < 1 &&
+        group.automated.y >= group.human.bottom &&
+        !group.overflow,
+    ),
+    narrowGroups,
+  );
+  measure("overview group geometry at 1280 and 640 viewport widths", {
+    wide: wideGroups,
+    narrow: narrowGroups,
+  });
+  await chrome.send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
   step("home");
 
   // -- leaving the home stops its poll ------------------------------------------------
@@ -657,6 +848,72 @@ try {
     ),
   );
   step("rollout");
+
+  // -- a large real-format rollout reached through the roster -------------------------
+  await open(chrome, `${base}/view/`);
+  const largeLink = `${SHOWN}?.view.querySelector('.agents-recent a[data-agents-open="${expected.largeCodex}"]')`;
+  check(
+    "the recent roster links the large native rollout",
+    await until(chrome, `Boolean(${largeLink})`),
+  );
+  const limited = await chrome.evaluate(`(async () => {
+    const answer = await (await fetch('/api/file?' + new URLSearchParams({path: ${JSON.stringify(expected.largeCodex)}}))).json();
+    return { kind: answer.kind, adapter: answer.summary.adapter, limited: answer.projection_limited,
+      views: answer.views.map(view => view.id), events: answer.events.length };
+  })()`);
+  check(
+    "the actual parse ceiling keeps Session and Tail without projecting the log",
+    limited.kind === "agent-log" &&
+      limited.adapter === "codex-rollout" &&
+      limited.limited === true &&
+      limited.events === 0 &&
+      limited.views.join() === "session,tail",
+    limited,
+  );
+  await chrome.evaluate(`${largeLink}.querySelector('.agents-row-meta').click()`);
+  check(
+    "a large roster row opens directly on its native conversation",
+    await until(
+      chrome,
+      `${SHOWN}?.tab.dataset.tab === "session" &&
+      ${SHOWN}?.view.querySelector('[data-agents-mode="conversation"][aria-selected="true"]') &&
+      ${SHOWN}?.view.querySelector('.agents-conversation-events')?.textContent.includes("Large rollout reply")`,
+    ),
+  );
+  await chrome.evaluate(`${SHOWN}.view.querySelector(".agents-conversation-json").click()`);
+  check(
+    "the bounded conversation can open a record's structured JSON source",
+    await until(
+      chrome,
+      `Boolean(${SHOWN}?.view.querySelector(".agents-conversation-source-dialog[open] .structured-tree"))`,
+    ),
+  );
+
+  await open(chrome, `${base}/view/${expected.largeLoose}`);
+  check(
+    "a large standalone agent log offers a useful Tail recovery",
+    await until(chrome, `${SHOWN}?.view.textContent.includes("Open Tail to read recent lines.")`),
+  );
+  check(
+    "the standalone metadata view does not mount an empty Log",
+    (await chrome.evaluate(COUNT_REQUESTS("agent-log.js"))) === 0,
+  );
+  await clickTab(chrome, "tail");
+  check(
+    "the offered Tail can read the standalone log",
+    await until(
+      chrome,
+      `${SHOWN}?.tab.dataset.tab === "tail" && ${SHOWN}?.view.textContent.includes("Large rollout reply")`,
+    ),
+  );
+  await open(chrome, `${base}/view/${expected.largeUnknown}`);
+  const unknownTabs = await chrome.evaluate(TABS);
+  check(
+    "a large generic JSONL still opens only in Tail",
+    unknownTabs?.active === "tail" && unknownTabs.tabs.join() === "tail",
+    unknownTabs,
+  );
+  step("metadata-only native and standalone logs");
 } finally {
   await chrome.close();
 }

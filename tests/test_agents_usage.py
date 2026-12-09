@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from collections import Counter
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -12,8 +14,8 @@ from pathlib import Path
 import pytest
 
 from metabrowser import server
-from metabrowser.builtin_plugins.agents import catalog, routes, usage, usage_sources
-from metabrowser.builtin_plugins.agents.model import Home, SessionSummary
+from metabrowser.builtin_plugins.agents import catalog, codex, routes, usage, usage_sources
+from metabrowser.builtin_plugins.agents.model import DriftCollector, Home, SessionSummary
 from metabrowser.builtin_plugins.agents.readers import as_dict, as_list
 from tests import agents_synthetic_home as syn
 from tests import agents_usage_fixture as fixture
@@ -51,6 +53,45 @@ def test_revisions_keep_first_completion_and_home_identity() -> None:
     assert [
         (g["model"], g["input"]) for item in as_list(within["groups"]) if (g := as_dict(item))
     ] == [("different", 50), ("observed", 60)]
+
+
+def test_recent_metered_requests_outlive_chart_bins_and_include_capped_segments() -> None:
+    now = 1000.0
+    response = usage.Response(now - 1, "codex", "meter", 0, 5, None, None, None)
+    total = usage.LIVE_SEGMENTS_PER_BUCKET + 6
+    observations = [
+        ("home", usage.Observation(f"{index:04}", replace(response, input=index)))
+        for index in range(total)
+    ]
+    live = usage.reduce_usage(observations, "live", now)
+    recent = [row for item in as_list(live["recent"]) if (row := as_dict(item)) is not None]
+    assert [row["input"] for row in recent] == list(range(total - usage.RECENT_REQUESTS, total))
+    assert len({row["id"] for row in recent}) == usage.RECENT_REQUESTS
+    after = usage.reduce_usage(reversed(observations), "live", now + 60)
+    assert after["buckets"] == []
+    assert after["recent"] == recent
+
+
+@pytest.mark.parametrize("choice", usage.LIVE_BUCKETS)
+def test_live_bucket_ignores_its_left_boundary_and_conserves_totals(choice: str) -> None:
+    width = usage.LIVE_BUCKETS[choice]
+    now = 1800.5
+    start = now - width * usage.LIVE_INTERVALS
+    response = usage.Response(now, "codex", "example", 11, 5, None, None, None)
+    observations = [
+        ("home", usage.Observation(str(index), replace(response, at=at)))
+        for index, at in enumerate((start - 0.1, start, start + 0.1, now - width, now, now + 0.1))
+    ]
+    result = usage.reduce_usage(observations, "live", now, live_bucket=choice)
+    assert result["start"] == start
+    assert result["bucket_seconds"] == width
+    buckets = [bucket for row in as_list(result["buckets"]) if (bucket := as_dict(row))]
+    assert [(bucket["start"], bucket["responses"], bucket["input"]) for bucket in buckets] == [
+        (int(start // width) * width, 1, 11),
+        (int(now // width - 1) * width, 1, 11),
+        (int(now // width) * width, 1, 11),
+    ]
+    assert all(len(as_list(bucket["segments"])) == 1 for bucket in buckets)
 
 
 def test_claude_measured_subclasses_and_error_stubs() -> None:
@@ -111,8 +152,50 @@ def test_alias_rewrite_and_scope_authorization(
         path.symlink_to(outside)
         assert ok(routes.usage_handler, range="live", folder=".codex")["latest"] is None
         assert call(routes.usage_handler, range="yesterday")[0] == 400
+        assert call(routes.usage_handler, range="live", bucket="2s")[0] == 400
+        assert call(routes.usage_handler, range="6h", bucket="1m")[0] == 400
         assert call(routes.usage_handler, now="nan")[0] == 400
     finally:
+        catalog.reset()
+
+
+def test_cold_codex_meter_returns_records_while_the_catalog_is_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    homes = fixture.build(tmp_path / "served")
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "cache"))
+    server._set_root_dir(homes.root)  # pyright: ignore[reportPrivateUsage]
+    full_pass = threading.Event()
+    release = threading.Event()
+    discover = codex.discover
+
+    def hold_catalog(
+        home: Home,
+        limit: int = codex.DISCOVER_LIMIT,
+        drift: DriftCollector | None = None,
+        *,
+        since: float | None = None,
+        allowed: Callable[[Path, Home], str | None] | None = None,
+    ) -> list[SessionSummary]:
+        if since is None:
+            full_pass.set()
+            release.wait()
+        return discover(home, limit, drift, since=since, allowed=allowed)
+
+    monkeypatch.setattr(codex, "discover", hold_catalog)
+    try:
+        status, early = call(
+            routes.usage_handler, range="live", bucket="5s", folder=".codex", now=syn.NOW
+        )
+        assert status == 200, early
+        assert full_pass.wait(5)
+        coverage = as_dict(early["coverage"])
+        assert coverage and coverage["pending_homes"] == 1 and coverage["partial"]
+        assert isinstance(coverage["sampled_files"], int) and coverage["sampled_files"] > 0
+        latest = as_dict(early["latest"])
+        assert latest and latest["model"] == "codex-synthetic"
+    finally:
+        release.set()
         catalog.reset()
 
 

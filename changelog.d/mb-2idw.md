@@ -1,0 +1,1 @@
+- Start the Codex live meter while the full session catalog is still being discovered.

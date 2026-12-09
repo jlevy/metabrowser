@@ -2,7 +2,7 @@
 //
 // A folder view of the `folder` kind that the plugin offers only where `holds_homes`
 // accepts the folder (manifest.toml), and that is then the folder's default. Its data is
-// the `catalog`, `sessions`, `live`, and `usage` routes, each reached from a command line with
+// the `catalog`, `live`, and `usage` routes, each reached from a command line with
 // `metab --api` (docs/project/architecture/arch-views-models-routes.md, "Agent Catalog").
 //
 // The home and its meter poll through `createPoller` while the view is active:
@@ -25,7 +25,7 @@ import {
   PROGRESS_POLL_MS,
   progressRun,
 } from "./poller.js";
-import { sessionRowsHtml } from "./session-rows.js";
+import { sessionGroupsHtml } from "./session-rows.js";
 import {
   agentLabel,
   countHtml,
@@ -39,9 +39,6 @@ import {
   titleOf,
 } from "./support.js";
 import { mountMeter } from "./usage-meter.js";
-
-/** The most recent sessions the home lists before the full list. */
-export const RECENT_ROWS = 8;
 
 /** @typedef {import("./session-rows.js").SessionRow} SessionRow */
 
@@ -62,6 +59,8 @@ export const RECENT_ROWS = 8;
  * @typedef {object} LiveRow
  * @property {string} agent
  * @property {string} session_id
+ * @property {string} home
+ * @property {string} group
  * @property {string | null} title
  * @property {string | null} name
  * @property {string | null} project
@@ -69,6 +68,43 @@ export const RECENT_ROWS = 8;
  * @property {ReadonlyArray<string>} source_paths
  * @property {number | null} updated_at
  */
+
+let sectionSequence = 0;
+
+/**
+ * The Files Overview disclosure vocabulary, applied to already mounted content.
+ * Collapsing changes visibility only: pollers, chart instances and control state survive.
+ * This helper ships with the on-demand Agents home, not the eager SDK.
+ * @param {HTMLElement} section
+ * @param {HTMLElement} heading
+ * @param {HTMLElement} body
+ */
+export function bindSectionDisclosure(section, heading, body) {
+  const sequence = ++sectionSequence;
+  const toggle = heading.ownerDocument.createElement("button");
+  toggle.type = "button";
+  toggle.className = "agents-section-toggle section-disclosure-trigger disclosure-toggle";
+  toggle.textContent = heading.textContent;
+  toggle.id = `agents-section-toggle-${sequence}`;
+  body.id = `agents-section-body-${sequence}`;
+  toggle.setAttribute("aria-controls", body.id);
+  section.setAttribute("aria-labelledby", toggle.id);
+  let expanded = true;
+  const apply = () => {
+    toggle.setAttribute("aria-expanded", String(expanded));
+    section.classList.toggle("agents-section-collapsed", !expanded);
+    body.classList.toggle("agents-section-body-collapsed", !expanded);
+    body.inert = !expanded;
+  };
+  const click = () => {
+    expanded = !expanded;
+    apply();
+  };
+  heading.replaceChildren(toggle);
+  toggle.addEventListener("click", click);
+  apply();
+  return () => toggle.removeEventListener("click", click);
+}
 
 /** @param {MetabrowserPublicSdk} mb */
 export function createHomeView(mb) {
@@ -90,7 +126,7 @@ export function mountHome(container, ctx, mb) {
   let disposed = false;
   /** @type {CatalogAnswer | null} */
   let catalog = null;
-  /** @type {ReadonlyArray<SessionRow>} */
+  /** @type {ReadonlyArray<SessionRow & {group: string}>} */
   let recent = [];
   /** @type {ReadonlyArray<LiveRow>} */
   let live = [];
@@ -102,13 +138,12 @@ export function mountHome(container, ctx, mb) {
   container.replaceChildren();
   const root = document.createElement("div");
   root.className = "agents-home";
-  root.innerHTML =
-    '<div class="agents-loading mb-delayed-loading" aria-hidden="true"></div>' +
-    '<div class="agents-sections" hidden></div>';
+  root.innerHTML = '<div class="agents-sections"></div>';
   container.append(root);
   const sections = /** @type {HTMLElement} */ (root.querySelector(".agents-sections"));
   const summaryPending = mb.createLoadingProgress("updating", "Checking session details");
   const summaryCount = document.createElement("span");
+  summaryCount.classList.add("agents-index-status");
   const summaryResult = document.createElement("span");
   summaryResult.setAttribute("role", "status");
   /** @type {HTMLElement | null} */
@@ -129,6 +164,8 @@ export function mountHome(container, ctx, mb) {
 
   /** One section's slot, created on first paint so a repaint replaces its content only. */
   const slots = new Map();
+  /** @type {Array<() => void>} */
+  const disclosures = [];
   /** @type {ReturnType<typeof mountMeter> | undefined} */
   let meter;
   /** @param {string} name @param {string} className */
@@ -143,6 +180,85 @@ export function mountHome(container, ctx, mb) {
     return element;
   }
 
+  /** A stable heading and body: data refreshes replace only the body's contents.
+   * @param {string} name @param {string} className @param {string} label
+   * @param {string} [controls]
+   */
+  function sectionBody(name, className, label, controls = "") {
+    const section = slot(name, className);
+    if (!section.firstChild) {
+      section.innerHTML =
+        `<div class="agents-heading-row agents-disclosure-head"><h3 class="section-heading agents-heading">${mb.escapeHtml(label)}</h3>${controls}</div>` +
+        '<div class="agents-section-body"></div>';
+      const heading = /** @type {HTMLElement} */ (section.querySelector(".agents-heading"));
+      const body = /** @type {HTMLElement} */ (section.querySelector(".agents-section-body"));
+      disclosures.push(bindSectionDisclosure(section, heading, body));
+    }
+    return /** @type {HTMLElement} */ (section.querySelector(".agents-section-body"));
+  }
+
+  /** Meter renderers keep their mounted elements while the home supplies disclosures. */
+  function discloseMeter() {
+    const root = slots.get("meter");
+    if (!root || root.hidden) {
+      return;
+    }
+    /** @type {Array<[string, string[]]>} */
+    const meterSections = [
+      ["agents-meter-head", ["agents-meter-lanes", "agents-meter-coverage"]],
+      ["agents-meter-history-head", ["agents-meter-history", "agents-turn-activity"]],
+    ];
+    for (const [headerClass, contentClasses] of meterSections) {
+      const header = /** @type {HTMLElement} */ (root.querySelector(`.${headerClass}`));
+      const section = document.createElement("section");
+      section.className = "agents-disclosure-section";
+      const body = document.createElement("div");
+      body.className = "agents-section-body";
+      header.before(section);
+      header.classList.add("agents-heading-row", "agents-disclosure-head");
+      section.append(header, body);
+      for (const className of contentClasses) {
+        const element = root.querySelector(`.${className}`);
+        if (element) {
+          body.append(element);
+        }
+      }
+      const heading = /** @type {HTMLElement} */ (header.querySelector(".agents-heading"));
+      disclosures.push(bindSectionDisclosure(section, heading, body));
+    }
+  }
+
+  slot("head", "agents-head").innerHTML =
+    '<h2 class="agents-title page-heading">Agents</h2><ul class="agents-homes"></ul>';
+  const homeFacts = /** @type {HTMLElement} */ (root.querySelector(".agents-homes"));
+
+  function paintTotals() {
+    const esc = (/** @type {string} */ value) => mb.escapeHtml(value);
+    const totals = catalog?.totals;
+    const stat = (/** @type {string} */ label, /** @type {string} */ value) =>
+      '<div class="agents-stat">' +
+      `<span class="agents-stat-label">${esc(label)}</span>` +
+      `<span class="agents-stat-value">${value}</span></div>`;
+    const byAgent = Object.entries(totals?.by_agent ?? {}).map(
+      ([agent, count]) => `${agentLabel(agent)} ${mb.formatInteger(count)}`,
+    );
+    slot("totals", "agents-totals").innerHTML =
+      '<div class="agents-stats">' +
+      stat("Sessions", totals ? esc(mb.formatInteger(totals.sessions)) : "—") +
+      stat(
+        "Active",
+        `<span class="agents-active-count">${liveTotal === null ? "—" : esc(mb.formatInteger(liveTotal))}</span>`,
+      ) +
+      stat("Size on disk", totals ? esc(mb.formatSize(totals.size_bytes)) : "—") +
+      stat(
+        "By agent",
+        byAgent.length
+          ? `<span data-tip-text="${esc(byAgent.join(", "))}">${byAgent.map(esc).join(separatorHtml(mb))}</span>`
+          : "—",
+      ) +
+      "</div>";
+  }
+
   function paintCatalog() {
     if (!catalog) {
       return;
@@ -150,7 +266,6 @@ export function mountHome(container, ctx, mb) {
     const answer = catalog;
     meter?.showTurnActivity(answer.homes.some((home) => home.agent === "codex"));
     const esc = (/** @type {string} */ value) => mb.escapeHtml(value);
-    const totals = answer.totals;
     // The served folder's own home has the path "", which names nothing to show.
     const homes = answer.homes
       .map((home) => {
@@ -174,32 +289,8 @@ export function mountHome(container, ctx, mb) {
         );
       })
       .join("");
-    slot("head", "agents-head").innerHTML =
-      `<h2 class="agents-title page-heading">Agents</h2><ul class="agents-homes">${homes}</ul>`;
-
-    const stat = (/** @type {string} */ label, /** @type {string} */ value) =>
-      '<div class="agents-stat">' +
-      `<span class="agents-stat-label">${esc(label)}</span>` +
-      `<span class="agents-stat-value">${value}</span></div>`;
-    const byAgent = Object.entries(totals.by_agent).map(
-      ([agent, count]) => `${agentLabel(agent)} ${mb.formatInteger(count)}`,
-    );
-    slot("totals", "agents-totals").innerHTML =
-      '<div class="agents-stats">' +
-      stat("Sessions", esc(mb.formatInteger(totals.sessions))) +
-      stat(
-        "Active",
-        `<span class="agents-active-count">${liveTotal === null ? "—" : esc(mb.formatInteger(liveTotal))}</span>`,
-      ) +
-      stat("Size on disk", esc(mb.formatSize(totals.size_bytes))) +
-      stat(
-        "By agent",
-        byAgent.length
-          ? `<span data-tip-text="${esc(byAgent.join(", "))}">${byAgent.map(esc).join(separatorHtml(mb))}</span>`
-          : "—",
-      ) +
-      "</div>";
-
+    homeFacts.innerHTML = homes;
+    paintTotals();
     paintProgress(answer);
 
     const activity = activityBars(answer.per_day, answer.now);
@@ -210,17 +301,15 @@ export function mountHome(container, ctx, mb) {
           `data-tip-text="${esc(bar.day)}: ${esc(mb.formatInteger(bar.sessions))} sessions"></li>`,
       )
       .join("");
-    slot("activity", "agents-activity").innerHTML =
-      '<h3 class="section-heading agents-heading">Sessions per day</h3>' +
+    sectionBody("activity", "agents-activity", "Sessions per day").innerHTML =
       `<ol class="agents-bars" aria-label="Sessions started per day, oldest first">${bars}</ol>` +
       (activity.total === 0
         ? '<p class="agents-muted agents-activity-description">No sessions started in this window.</p>'
         : `<p class="agents-muted agents-activity-description">${esc(activity.bars[0].day)} to ${esc(activity.bars[activity.bars.length - 1].day)} · Peak ${esc(mb.formatInteger(activity.peak))}</p>`);
 
     const sizes = sizeBars(answer.size_histogram.buckets, mb.formatSize);
-    slot("sizes", "agents-sizes").innerHTML =
-      '<h3 class="section-heading agents-heading">Session sizes</h3>' +
-      (sizes.bars.length === 0
+    sectionBody("sizes", "agents-sizes", "Session sizes").innerHTML =
+      sizes.bars.length === 0
         ? '<p class="agents-empty">No sessions yet.</p>'
         : '<ol class="agents-histogram" aria-label="Sessions by size on disk">' +
           sizes.bars
@@ -232,22 +321,24 @@ export function mountHome(container, ctx, mb) {
                 `<span class="agents-histogram-count">${esc(mb.formatInteger(bar.count))}</span></li>`,
             )
             .join("") +
-          "</ol>");
+          "</ol>";
     paintRecent();
-    reveal();
+    reorder();
   }
 
-  function paintProgress(/** @type {CatalogAnswer} */ answer) {
-    const view = progressView(answer.progress, mb.formatInteger);
-    const fresh = answer.freshness.summary_pass_at;
+  function paintProgress(/** @type {CatalogAnswer | null} */ answer) {
+    const view = answer
+      ? progressView(answer.progress, mb.formatInteger)
+      : { phase: "scanning", text: "Reading session catalog…" };
+    const fresh = answer?.freshness.summary_pass_at;
     const busy = view.phase === "scanning" || view.phase === "summarizing";
     const freshness =
-      view.phase === "complete" && fresh ? ` Checked ${ageText(fresh, answer.now)}.` : "";
+      view.phase === "complete" && fresh && answer ? ` Checked ${ageText(fresh, answer.now)}.` : "";
     const element = slot("progress", "agents-progress");
     element.setAttribute("data-phase", view.phase);
-    const measured = busy && answer.progress.total > 0;
+    const measured = busy && (answer?.progress.total ?? 0) > 0;
     summaryResult.hidden = busy;
-    cacheNote.hidden = answer.cache.state !== "unavailable";
+    cacheNote.hidden = answer?.cache.state !== "unavailable";
     if (!busy && summaryResult.textContent !== view.text + freshness) {
       summaryResult.textContent = view.text + freshness;
     }
@@ -283,49 +374,56 @@ export function mountHome(container, ctx, mb) {
   }
 
   function paintRecent() {
-    const element = slot("recent", "agents-recent");
-    if (!element.firstChild) {
-      element.innerHTML =
-        '<div class="agents-heading-row"><h3 class="section-heading agents-heading">Latest sessions</h3>' +
-        '<button type="button" class="btn" data-agents-all-sessions>All sessions</button></div>' +
-        '<div class="agents-recent-rows"></div>';
-    }
-    const list = /** @type {HTMLElement} */ (element.querySelector(".agents-recent-rows"));
-    const now = catalog?.now ?? liveNow;
+    const list = sectionBody(
+      "recent",
+      "agents-recent",
+      "Recent sessions",
+      '<button type="button" class="btn" data-agents-all-sessions>All sessions</button>',
+    );
+    list.classList.add("agents-recent-rows");
+    const now = liveNow;
+    const checkingCatalog = recent.length === 0 && !catalog?.progress.complete;
     const rows =
-      recent.length === 0
-        ? '<p class="agents-empty">No sessions yet.</p>'
-        : sessionRowsHtml(
+      liveTotal === null
+        ? `<p class="agents-empty">${liveKnown ? "Recent sessions unavailable." : "Checking recent sessions…"}</p>`
+        : sessionGroupsHtml(
             mb,
             recent.map((row) => ({
               agent: row.agent,
               session_id: row.session_id,
+              home: row.home,
+              group: row.group,
               title: titleOf(row),
               path: sessionFile(row),
               at: row.last_activity,
               project: row.project,
               models: row.models,
-              status: row.status,
+              status: null,
             })),
-            { label: "Latest sessions", now },
+            {
+              label: "Recent sessions",
+              empty: checkingCatalog ? "Reading session catalog…" : "No recent sessions.",
+              now,
+            },
           );
     updateSessionRows(list, rows);
   }
 
   function paintLive() {
-    const element = slot("live", "agents-live");
-    if (!element.firstChild) {
-      element.innerHTML =
-        '<h3 class="section-heading agents-heading">Active sessions</h3>' +
+    const body = sectionBody("live", "agents-live", "Active sessions");
+    if (!body.firstChild) {
+      body.innerHTML =
         '<p class="agents-muted agents-live-note">Claude Code processes and recent Codex activity.</p>' +
         '<div class="agents-live-rows"></div>';
     }
-    const list = /** @type {HTMLElement} */ (element.querySelector(".agents-live-rows"));
-    const rows = sessionRowsHtml(
+    const list = /** @type {HTMLElement} */ (body.querySelector(".agents-live-rows"));
+    const rows = sessionGroupsHtml(
       mb,
       live.map((row) => ({
         agent: row.agent,
         session_id: row.session_id,
+        home: row.home,
+        group: row.group,
         title: row.name || titleOf(row),
         path: sessionFile(row),
         at: row.updated_at,
@@ -333,7 +431,7 @@ export function mountHome(container, ctx, mb) {
         models: row.models,
         status: null,
       })),
-      { label: "Active sessions", now: liveNow },
+      { label: "Active sessions", empty: "No active sessions.", now: liveNow },
     );
     const emptyText =
       liveTotal === 0
@@ -341,7 +439,7 @@ export function mountHome(container, ctx, mb) {
         : liveKnown
           ? "Activity unavailable."
           : "Checking…";
-    updateSessionRows(list, live.length === 0 ? `<p class="agents-empty">${emptyText}</p>` : rows);
+    updateSessionRows(list, liveTotal === null ? `<p class="agents-empty">${emptyText}</p>` : rows);
   }
 
   /** The sections' order is fixed, whichever answer arrived first. */
@@ -368,44 +466,30 @@ export function mountHome(container, ctx, mb) {
     }
   }
 
-  function reveal() {
-    reorder();
-    sections.hidden = false;
-    root.querySelector(".agents-loading")?.remove();
-  }
-
   /** @param {unknown} error */
   function paintError(error) {
     if (disposed || controller.signal.aborted) {
       return;
     }
     const { message } = refusal(error);
-    sections.hidden = false;
-    root.querySelector(".agents-loading")?.remove();
     slot("error", "agents-error").innerHTML =
       `<div class="notice" data-severity="error" role="alert">${mb.escapeHtml(message)}</div>`;
   }
 
   /** @param {AbortSignal} signal */
   async function loadCatalog(signal) {
-    const [answer, listing] = await Promise.all([
-      mb.fetchPluginData("agents", "catalog", { folder }, { signal }),
-      mb.fetchPluginData(
-        "agents",
-        "sessions",
-        { folder, sort: "activity", limit: RECENT_ROWS },
-        { signal },
-      ),
-    ]);
+    const answer = await mb.fetchPluginData("agents", "catalog", { folder }, { signal });
     if (signal.aborted || disposed) {
       return null;
     }
     catalog = /** @type {CatalogAnswer} */ (/** @type {unknown} */ (answer));
-    recent = /** @type {ReadonlyArray<SessionRow>} */ (listing.sessions ?? []);
     liveNow = catalog.now;
     slots.get("error")?.remove();
     slots.delete("error");
-    paintCatalog();
+    mb.perf.measure(
+      catalog.progress.complete ? "startup:agentsCatalogComplete" : "startup:agentsCatalogPartial",
+      paintCatalog,
+    );
     return catalog;
   }
 
@@ -416,6 +500,10 @@ export function mountHome(container, ctx, mb) {
       return;
     }
     live = /** @type {ReadonlyArray<LiveRow>} */ (answer.sessions ?? []);
+    const roster = /** @type {{sessions: ReadonlyArray<SessionRow & {group: string}>}} */ (
+      /** @type {unknown} */ (answer.recent)
+    );
+    recent = roster.sessions;
     liveTotal = typeof answer.total === "number" ? answer.total : live.length;
     const activeCount = slots.get("totals")?.querySelector(".agents-active-count");
     if (activeCount) {
@@ -423,11 +511,10 @@ export function mountHome(container, ctx, mb) {
     }
     liveKnown = true;
     liveNow = typeof answer.now === "number" ? answer.now : Date.now() / 1000;
-    paintLive();
-    // The recent table's ages and the progress line's follow the same clock.
-    if (catalog) {
+    mb.perf.measure("startup:agentsLiveRoster", () => {
+      paintLive();
       paintRecent();
-    }
+    });
   }
 
   const progressPoll = createPoller({
@@ -435,15 +522,8 @@ export function mountHome(container, ctx, mb) {
     isVisible: visible,
     subscribeVisibility: subscribe,
     intervalMs: PROGRESS_POLL_MS,
-    // Also the retry of a first load that failed: a failed tick backs off, and the first
-    // answer to arrive starts the live strip the failure held back.
-    run: progressRun(async (signal) => {
-      const answer = await loadCatalog(signal);
-      if (answer) {
-        startLiveOnce();
-      }
-      return answer;
-    }),
+    // A failed first load can use the same polling path as a partial catalog.
+    run: progressRun(loadCatalog),
   });
   const livePoll = createPoller({
     ...clock,
@@ -453,40 +533,24 @@ export function mountHome(container, ctx, mb) {
     run: (signal) => loadLive(signal),
   });
 
-  // The page is ready when the catalog has painted; the live strip fills in after, and its
-  // poll starts once its first answer, or its failure, is in.
+  // The live strip has its own data and can fill in while the catalog runs.
   async function startLive() {
     try {
       await loadLive(controller.signal);
     } catch (_error) {
-      // The strip is a convenience: the page already shows the catalog.
+      if (disposed) {
+        return;
+      }
       liveKnown = true;
       paintLive();
+      paintRecent();
     }
     if (!disposed) {
       livePoll.start();
     }
   }
 
-  let liveStarted = false;
-  function startLiveOnce() {
-    if (!liveStarted && !disposed) {
-      liveStarted = true;
-      void startLive();
-    }
-  }
-
-  const ready = (async () => {
-    await ensureViewStyles();
-    if (disposed) {
-      return;
-    }
-    meter = mountMeter(slot("meter", "agents-meter"), mb, folder, {
-      ...clock,
-      isVisible: visible,
-      subscribeVisibility: subscribe,
-    });
-    paintLive();
+  async function startCatalog() {
     try {
       const answer = await loadCatalog(controller.signal);
       if (answer && !answer.progress.complete) {
@@ -496,11 +560,32 @@ export function mountHome(container, ctx, mb) {
       paintError(error);
       if (isRetryable(error)) {
         progressPoll.start();
+      } else if (!disposed) {
+        slots.get("progress")?.remove();
+        slots.delete("progress");
       }
+    }
+  }
+
+  const ready = mb.perf.measureAsync("startup:agentsOverview", async () => {
+    await ensureViewStyles();
+    if (disposed) {
       return;
     }
-    startLiveOnce();
-  })();
+    meter = mountMeter(slot("meter", "agents-meter"), mb, folder, {
+      ...clock,
+      isVisible: visible,
+      subscribeVisibility: subscribe,
+    });
+    discloseMeter();
+    paintTotals();
+    paintProgress(null);
+    paintLive();
+    paintRecent();
+    reorder();
+    void startCatalog();
+    void startLive();
+  });
 
   /** @param {MouseEvent} event */
   function onClick(event) {
@@ -525,6 +610,9 @@ export function mountHome(container, ctx, mb) {
       progressPoll.dispose();
       livePoll.dispose();
       meter?.dispose();
+      for (const dispose of disclosures) {
+        dispose();
+      }
       container.removeEventListener("click", onClick);
       slots.clear();
       container.replaceChildren();

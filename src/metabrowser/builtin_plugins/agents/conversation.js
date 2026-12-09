@@ -1,22 +1,33 @@
 // File and indexed sessions share one transcript renderer, including descendants.
-import { childSubject, createConversationState, sessionKey } from "./conversation-state.js";
+import {
+  childSubject,
+  createConversationSearch,
+  createConversationState,
+  createConversationToolPairs,
+  sessionKey,
+} from "./conversation-state.js";
 import { browserClock, createPoller, LIVE_POLL_MS } from "./poller.js";
-import { conversationLoadingIndicator, ensureConversationStyles, refusal } from "./support.js";
+import { statusBadge } from "./session-rows.js";
+import {
+  conversationLoadingIndicator,
+  ensureConversationStyles,
+  paintIndexStatus,
+  readConversation,
+  refusal,
+} from "./support.js";
 
 /** @typedef {import("./conversation-state.js").ConversationSubject} Subject */
 /** @typedef {import("./conversation-state.js").ConversationSession} Session */
 /** @typedef {import("./conversation-state.js").ConversationRow} Row */
 /** @typedef {import("./conversation-state.js").ConversationPage} Page */
+/** @typedef {{
+ *   sourceText: string, path: string, prose: boolean, controller: AbortController | null,
+ *   handle: {dispose(): void} | null, settled: boolean
+ * }} MessageFragment */
 
 /** The CSS depth that stays readable in the view pane. Open deeper branches as a
  * conversation to give them the full width. The ancestry guard follows them there. */
 const INLINE_DEPTH = 3;
-
-const statusClass = {
-  running: "badge-running",
-  finished: "badge-completed",
-  failed: "badge-failed",
-};
 
 /** @template {keyof HTMLElementTagNameMap} Tag
  * @param {Document} doc @param {Tag} tag @param {string} [classes] @param {string} [text]
@@ -70,9 +81,53 @@ function age(mb, host, timestamp) {
   host.hidden = !host.firstElementChild;
 }
 
+/** @param {string} source */
+function mayBeStructured(source) {
+  return /^(?:[[{]|(?:`{3,}|~{3,})[ \t]*json[ \t]*\r?\n)/i.test(source.trimStart());
+}
+
+/** @param {string} source @returns {object | null} */
+export function structuredMessage(source) {
+  if (!mayBeStructured(source)) {
+    return null;
+  }
+  const fence = /^(`{3,}|~{3,})[ \t]*json[ \t]*\r?\n([\s\S]*?)\r?\n\1$/i.exec(source.trim());
+  try {
+    const value = JSON.parse(fence?.[2] ?? source);
+    return value !== null && typeof value === "object" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** @param {Document} doc @param {string} value */
+function toolCode(doc, value) {
+  const code = element(doc, "pre", "code-block");
+  code.append(element(doc, "code", "", value));
+  return code;
+}
+
 /** @param {Session} session */
 function nameOf(session) {
   return session.title || session.session_id;
+}
+
+/** Preserve every recorded observation while keeping messages outside collapsed work.
+ * @param {Row[]} rows
+ */
+export function conversationGroups(rows) {
+  /** @type {{kind: "message" | "activity", rows: Row[]}[]} */
+  const groups = [];
+  for (const row of rows) {
+    const message = row.kind === "prompt" || (row.kind === "text" && row.role === "assistant");
+    const previous = groups.at(-1);
+    if (!message && previous?.kind === "activity") {
+      previous.rows.push(row);
+    } else {
+      groups.push({ kind: message ? "message" : "activity", rows: [row] });
+    }
+  }
+  return groups;
 }
 
 /** @param {HTMLElement} host @param {MetabrowserPublicSdk} mb */
@@ -90,6 +145,8 @@ function makeSourceDialog(host, mb) {
   host.append(dialog);
   /** @type {{dispose?: () => void} | undefined} */
   let tree;
+  /** @type {AbortController | undefined} */
+  let sourceRender;
   let request = 0;
   /** @type {HTMLButtonElement | null} */
   let invoker = null;
@@ -98,6 +155,8 @@ function makeSourceDialog(host, mb) {
     request += 1;
     tree?.dispose?.();
     tree = undefined;
+    sourceRender?.abort();
+    sourceRender = undefined;
     body.replaceChildren();
     const focus = invoker;
     invoker = null;
@@ -119,6 +178,7 @@ function makeSourceDialog(host, mb) {
   });
   /** @param {Row} row @param {HTMLButtonElement} from */
   async function open(row, from) {
+    clear(false);
     const token = ++request;
     invoker = from;
     const loc = row.locator;
@@ -144,17 +204,43 @@ function makeSourceDialog(host, mb) {
         ? element(doc, "p", "", absence)
         : conversationLoadingIndicator(doc, "Reading JSON source"),
     );
+    const waiting = body.lastElementChild;
+    if (loc.source === "rollout" && loc.path) {
+      const path = loc.path;
+      body.append(
+        button(doc, "Open source file", () => {
+          close(false);
+          void mb.navigation.open({ path }, { viewId: "source" });
+        }),
+      );
+    }
     if (!dialog.open) {
       dialog.showModal();
     }
     if (row.raw == null) {
       return;
     }
-    const waiting = body.lastElementChild;
+    const sourceView = disclosure(doc, "JSON source");
+    const sourceBody = element(doc, "div");
+    sourceView.details.append(sourceBody);
+    let renderedSource = false;
+    sourceView.details.addEventListener("toggle", () => {
+      if (!sourceView.details.open || renderedSource || token !== request) {
+        return;
+      }
+      renderedSource = true;
+      sourceRender = new AbortController();
+      mb.renderSourceView(
+        sourceBody,
+        { content: JSON.stringify(row.raw, null, 2), ext: ".json" },
+        { lineStart: 1, signal: sourceRender.signal },
+      );
+    });
+    body.append(sourceView.details);
     try {
-      const structured = await mb.plugins.load("structured");
+      const structured = await mb.loadStructuredTree();
       if (token === request && dialog.open) {
-        const outlet = element(doc, "div");
+        const outlet = element(doc, "div", "structured-tree-mount");
         waiting?.replaceWith(outlet);
         tree = structured.renderInlineTree(outlet, row.raw, { initialExpansion: "embedded" });
       }
@@ -168,8 +254,7 @@ function makeSourceDialog(host, mb) {
     open,
     close: () => close(false),
     dispose() {
-      request += 1;
-      tree?.dispose?.();
+      clear(false);
       dialog.remove();
     },
   };
@@ -178,8 +263,9 @@ function makeSourceDialog(host, mb) {
 /** @param {HTMLElement} host @param {HTMLElement} viewHost @param {MetabrowserPublicSdk} mb
  * @param {string} path
  * @param {() => void} onUnavailable Called if the root session has no readable conversation source.
+ * @param {Promise<Page | null>} [openingPage] The root read started with the header.
  */
-export async function mountConversation(host, viewHost, mb, path, onUnavailable) {
+export async function mountConversation(host, viewHost, mb, path, onUnavailable, openingPage) {
   await ensureConversationStyles(host.ownerDocument);
   const doc = host.ownerDocument;
   const panel = element(doc, "div", "agents-conversation");
@@ -267,22 +353,131 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
     const retry = button(doc, "Retry", () => void load("latest"));
     retry.hidden = true;
     const list = element(doc, "ol", "agents-conversation-events");
+    /** @type {Element | null} */
+    let followedLatest = null;
+    function followLatest() {
+      followedLatest = list.lastElementChild;
+      followedLatest?.scrollIntoView({ block: "end" });
+    }
     const jump = button(doc, "Jump to latest", () => {
-      list.lastElementChild?.scrollIntoView({ block: "end" });
+      followLatest();
       fresh = 0;
       drawStatus();
     });
     jump.hidden = true;
     toolbar.append(jump);
     const notices = element(doc, "p", "agents-conversation-status");
-    content.append(toolbar, source.details, family.details, retry, earlier, waiting, list, notices);
+    const find = disclosure(doc, "Find in loaded records");
+    const findControls = element(doc, "div", "agents-conversation-toolbar");
+    find.details.classList.add("agents-conversation-find");
+    const query = element(doc, "input");
+    query.type = "search";
+    query.setAttribute("aria-label", "Find in loaded records");
+    const previousMatch = button(doc, "Previous match", () => moveMatch(-1));
+    const nextMatch = button(doc, "Next match", () => moveMatch(1));
+    const count = element(doc, "p", "agents-conversation-status");
+    count.setAttribute("role", "status");
+    findControls.append(query, previousMatch, nextMatch);
+    find.details.append(findControls, count);
+    find.details.addEventListener("toggle", () => {
+      if (find.details.open) {
+        query.focus({ preventScroll: true });
+      } else {
+        query.value = "";
+        clearHighlight();
+        search.setQuery("");
+        drawSearch();
+      }
+    });
+    content.append(
+      toolbar,
+      find.details,
+      source.details,
+      family.details,
+      retry,
+      earlier,
+      waiting,
+      list,
+      notices,
+    );
     host.append(content);
     /** @type {Map<string, HTMLElement>} */
     const anchors = new Map();
+    const search = createConversationSearch();
+    const toolPairs = createConversationToolPairs();
+    /** @type {Map<string, HTMLButtonElement>} */
+    const toolLinks = new Map();
+    /** @type {Map<string, HTMLElement>} */
+    const recordNodes = new Map();
+    /** @type {HTMLElement | null} */
+    let highlighted = null;
+
+    function drawSearch() {
+      const { active, count: total, position } = search.state();
+      const older = !earlier.hidden ? " · Earlier records can be loaded" : "";
+      count.textContent = !active
+        ? ""
+        : total === 0
+          ? `No matches in loaded records${older}`
+          : `${position ? `${mb.formatInteger(position)} of ` : ""}${mb.formatInteger(total)} matches${older}`;
+      previousMatch.disabled = nextMatch.disabled = total === 0;
+    }
+
+    function clearHighlight() {
+      highlighted?.removeAttribute("data-conversation-match");
+      highlighted = null;
+    }
+
+    /** @param {-1 | 1} step */
+    function moveMatch(step) {
+      clearHighlight();
+      const id = search.move(step);
+      const target = id === null ? null : recordNodes.get(id);
+      if (target) {
+        revealRecord(target);
+        highlighted = target;
+        target.setAttribute("data-conversation-match", "");
+      }
+      drawSearch();
+    }
+
+    /** @param {HTMLElement} target */
+    function revealRecord(target) {
+      let ancestor = target.parentElement;
+      while (ancestor && ancestor !== list) {
+        if (ancestor instanceof HTMLDetailsElement) {
+          ancestor.open = true;
+        }
+        ancestor = ancestor.parentElement;
+      }
+      const detail = target.querySelector(":scope > details");
+      if (detail instanceof HTMLDetailsElement) {
+        detail.open = true;
+      }
+      target.scrollIntoView({ block: "center" });
+    }
+
+    query.addEventListener("input", () => {
+      clearHighlight();
+      search.setQuery(query.value);
+      drawSearch();
+    });
+    query.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        moveMatch(event.shiftKey ? -1 : 1);
+      }
+    });
+    drawSearch();
     /** @type {Set<{setActive(active: boolean): void, dispose(): void}>} */
     const inline = new Set();
     /** @type {Map<HTMLElement, number | null>} */
     const ages = new Map();
+    /** @type {Map<HTMLElement, MessageFragment>} */
+    const fragments = new Map();
     let active = false;
     let paused = false;
     let ready = false;
@@ -304,6 +499,111 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
     /** @type {number | undefined} */
     let timer;
 
+    /** @param {Element | null} latest @param {Element | null} scroller */
+    function canFollowTail(latest, scroller) {
+      if (!latest || !scroller || search.state().active) {
+        return false;
+      }
+      const selection = doc.getSelection();
+      if (selection && !selection.isCollapsed && content.contains(selection.anchorNode)) {
+        return false;
+      }
+      const bounds = scroller.getBoundingClientRect();
+      const pageScroll = scroller === doc.scrollingElement;
+      const end = pageScroll ? doc.documentElement.clientHeight : bounds.bottom;
+      const bottom = latest.getBoundingClientRect().bottom;
+      return bottom <= end + 4 && bottom > (pageScroll ? 0 : bounds.top);
+    }
+
+    // Only visible rows spend work parsing JSON or requesting a Markdown render.
+    const fragmentObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting && entry.target instanceof HTMLElement) {
+          const fragment = fragments.get(entry.target);
+          if (fragment) {
+            void renderFragment(entry.target, fragment);
+          }
+        }
+      }
+    });
+
+    /** @param {HTMLElement} text @param {MessageFragment} fragment */
+    async function renderFragment(text, fragment) {
+      if (!alive || !active || fragment.controller || fragment.settled) {
+        return;
+      }
+      const controller = new AbortController();
+      fragment.controller = controller;
+      try {
+        const value = structuredMessage(fragment.sourceText);
+        const outlet = element(doc, "div");
+        const structured = value ? await mb.loadStructuredTree() : null;
+        const markdown =
+          !structured && fragment.prose
+            ? await mb.mountMarkdownFragment(outlet, {
+                path: fragment.path,
+                sourceText: fragment.sourceText,
+                signal: controller.signal,
+              })
+            : null;
+        if (fragment.controller !== controller || !alive || !active) {
+          markdown?.dispose();
+          return;
+        }
+        // Capture the tail position immediately before the formatted reply changes its height.
+        const tail =
+          followedLatest === list.lastElementChild &&
+          canFollowTail(followedLatest, scrollingParent(list))
+            ? followedLatest
+            : null;
+        if (structured && value) {
+          outlet.className = "structured-tree-mount";
+          text.replaceChildren(outlet);
+          const tree = structured.renderInlineTree(outlet, value, { initialExpansion: "embedded" });
+          fragment.handle = { dispose: () => tree?.dispose?.() };
+          text.classList.add("agents-conversation-structured");
+        } else if (markdown) {
+          text.replaceChildren(...outlet.childNodes);
+          fragment.handle = markdown;
+          text.classList.add("agents-conversation-markdown");
+        } else {
+          text.replaceChildren(toolCode(doc, fragment.sourceText));
+        }
+        fragment.settled = true;
+        fragment.controller = null;
+        tail?.scrollIntoView({ block: "end" });
+        text.removeAttribute("aria-busy");
+        fragmentObserver.unobserve(text);
+      } catch {
+        if (fragment.controller === controller) {
+          fragment.controller = null;
+          fragment.settled = true;
+          text.removeAttribute("aria-busy");
+          text.classList.remove("agents-conversation-rich-text");
+          text.replaceChildren(
+            element(doc, "div", "agents-conversation-status", "Formatted message unavailable"),
+            fragment.prose
+              ? doc.createTextNode(fragment.sourceText)
+              : toolCode(doc, fragment.sourceText),
+          );
+          fragmentObserver.unobserve(text);
+        }
+      }
+    }
+
+    /** @param {boolean} [dispose] */
+    function stopFragments(dispose = false) {
+      fragmentObserver.disconnect();
+      for (const fragment of fragments.values()) {
+        fragment.controller?.abort();
+        fragment.controller = null;
+        if (dispose) {
+          fragment.handle?.dispose();
+          fragment.handle = null;
+        }
+      }
+    }
+
     const clock = browserClock();
     const poll = createPoller({
       ...clock,
@@ -323,30 +623,41 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
         }
       },
     });
-    const state = createConversationState(subject, read, paint);
+    const state = createConversationState(subject, read, (page, rows, direction, openingOlder) => {
+      mb.perf.measure(
+        depth === 0 && !ready ? "startup:agentsConversation" : "agents:conversationUpdate",
+        () => paint(page, rows, direction, openingOlder),
+      );
+    });
 
     /** @param {Record<string, string>} query @param {AbortSignal} signal */
     async function read(query, signal) {
-      return /** @type {Page} */ (
-        /** @type {unknown} */ (
-          await mb.fetchPluginData("agents", "conversation", query, { signal })
-        )
-      );
+      if (openingPage && query.path === path && !query.before && !query.after) {
+        const first = openingPage;
+        openingPage = undefined;
+        const page = await first;
+        signal.throwIfAborted();
+        if (page?.source.kind && page.source.kind !== "unavailable") {
+          return page;
+        }
+      }
+      return readConversation(mb, query, signal);
     }
 
     function drawStatus() {
-      const stateText = paused
-        ? "Paused"
-        : filesLive
-          ? "Following file"
-          : "Checking for new records";
+      const findingPrompt = failure === null && state.state().findingPrompt;
+      const stateText = findingPrompt
+        ? "Finding recent prompt…"
+        : paused
+          ? "Paused"
+          : filesLive
+            ? "Following file"
+            : "Checking for new records";
       const text =
         failure ??
         (ready ? (origin?.kind === "unavailable" ? "Source unavailable" : stateText) : "");
       waiting.hidden = ready || failure !== null;
-      if (status.textContent !== text) {
-        status.textContent = text;
-      }
+      paintIndexStatus(status, mb, text, findingPrompt);
       if (live && controls) {
         controls.setTogglePressed(live, !paused);
         live.dataset.tipText = paused ? "Resume live follow" : "Pause live follow";
@@ -426,17 +737,18 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       age(mb, time, timestamp);
     }
 
-    /** @param {Session} child @param {ReadonlySet<string>} ancestry */
-    function childRow(child, ancestry) {
+    /** @param {Session} child @param {ReadonlySet<string>} ancestry
+     * @param {HTMLDetailsElement | null} activity */
+    function childRow(child, ancestry, activity) {
       const key = sessionKey(child);
       const slot = element(doc, "div", "agents-conversation-child");
       const title = nameOf(child);
-      const time = element(doc, "span", "agents-conversation-time");
+      const time = element(doc, "span", "agents-conversation-time compact-timestamp");
       drawAge(time, child.last_activity);
       const badge = element(
         doc,
         "span",
-        `file-header-badge ${statusClass[/** @type {keyof typeof statusClass} */ (child.status)] ?? "badge-pending"}`,
+        `file-header-badge ${statusBadge(child.status)}`,
         child.unavailable_reason ? "unavailable" : child.status,
       );
       const line = element(doc, "div", "agents-conversation-child-row");
@@ -460,28 +772,70 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       const handle = {
         /** @param {boolean} on */
         setActive(on) {
-          transcript?.setActive(on && fold.details.open);
+          transcript?.setActive(on && fold.details.open && (activity?.open ?? true));
         },
         dispose() {
+          activity?.removeEventListener("toggle", refresh);
           transcript?.dispose();
         },
       };
+      function refresh() {
+        handle.setActive(active);
+      }
       inline.add(handle);
+      activity?.addEventListener("toggle", refresh);
       fold.details.addEventListener("toggle", () => {
         if (fold.details.open && !transcript) {
           nested.prepend(open);
           transcript = branch(nested, childSubject(child), ancestry, depth + 1);
         }
-        handle.setActive(active);
+        refresh();
       });
       anchors.set(key, fold.summary);
       return slot;
     }
 
-    /** @param {Row} row @param {ReadonlySet<string>} ancestry */
-    function eventRow(row, ancestry) {
+    /** @param {HTMLElement} node @param {Row} row @param {string | null} [sourceText] @param {boolean} [prose] */
+    function trackFragment(node, row, sourceText = row.text, prose = true) {
+      if (!sourceText) {
+        return;
+      }
+      if (prose) {
+        node.classList.add("chrome-prose", "agents-conversation-rich-text");
+      }
+      node.setAttribute("aria-busy", "true");
+      node.replaceChildren(
+        element(doc, "span", "agents-conversation-status mb-delayed-loading", "Rendering message…"),
+      );
+      fragments.set(node, {
+        sourceText,
+        path: row.locator.path ?? path,
+        prose,
+        controller: null,
+        handle: null,
+        settled: false,
+      });
+      if (active) {
+        fragmentObserver.observe(node);
+      }
+    }
+
+    /** @param {Row} row @param {string} value */
+    function toolOutput(row, value) {
+      if (!mayBeStructured(value)) {
+        return toolCode(doc, value);
+      }
+      const host = element(doc, "div");
+      trackFragment(host, row, value, false);
+      return host;
+    }
+
+    /** @param {Row} row @param {ReadonlySet<string>} ancestry
+     * @param {HTMLDetailsElement | null} activity */
+    function eventRow(row, ancestry, activity) {
       const item = element(doc, "li", "agents-conversation-event");
-      const time = element(doc, "div", "agents-conversation-time");
+      recordNodes.set(row.id, item);
+      const time = element(doc, "div", "agents-conversation-time compact-timestamp");
       drawAge(time, row.timestamp);
       const json = button(doc, "{}", () => void dialog.open(row, json));
       json.classList.add("agents-conversation-json");
@@ -489,6 +843,9 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       json.dataset.tipText = "Open JSON source";
       if (row.kind === "prompt" || (row.kind === "text" && row.role === "assistant")) {
         const text = element(doc, "div", "agents-conversation-text", row.text ?? row.title ?? "");
+        if (row.role === "assistant") {
+          trackFragment(text, row);
+        }
         const bubble = element(doc, "div", "agents-conversation-message");
         if (row.role === "user") {
           bubble.classList.add("agents-conversation-prompt");
@@ -498,6 +855,17 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
           text,
           json,
         );
+        if (row.attachments?.length) {
+          const attachments = element(doc, "ul", "agents-conversation-attachments");
+          attachments.setAttribute("aria-label", "Attachments");
+          for (const attachment of row.attachments) {
+            const kind = attachment.kind === "image" ? "Image attachment" : "Document attachment";
+            attachments.append(
+              element(doc, "li", "", attachment.name ? `${kind} · ${attachment.name}` : kind),
+            );
+          }
+          json.before(attachments);
+        }
         if (row.role === "user") {
           item.classList.add("agents-conversation-user");
           if (
@@ -519,14 +887,102 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
         item.classList.add("agents-conversation-action");
         const work = disclosure(doc, row.title || row.tool_name || row.kind.replace("-", " "));
         const details = element(doc, "div", "agents-conversation-work-body");
+        const tool = row.tool_activity;
+        if (tool) {
+          /** @type {[string, string | null | undefined][]} */
+          const fields = [
+            ["Working directory", tool.cwd],
+            ["Status", tool.status],
+            ["Exit code", tool.exit_code == null ? null : mb.formatInteger(tool.exit_code)],
+            [
+              "Duration",
+              tool.duration_ms == null ? null : `${mb.formatInteger(tool.duration_ms)} ms`,
+            ],
+          ];
+          const metadata = element(doc, "dl", "agents-conversation-tool-metadata");
+          for (const [label, value] of fields) {
+            if (value) {
+              metadata.append(element(doc, "dt", "", label), element(doc, "dd", "", value));
+            }
+          }
+          if (metadata.childElementCount) {
+            details.append(metadata);
+          }
+          if (tool.command) {
+            const command = toolCode(doc, tool.command);
+            command.setAttribute("aria-label", "Command");
+            details.append(element(doc, "p", "agents-conversation-status", "Command"), command);
+          }
+          if (tool.paths?.length) {
+            const files = element(doc, "ul", "agents-conversation-tool-paths");
+            for (const file of tool.paths) {
+              const entry = element(doc, "li");
+              entry.append(element(doc, "code", "", file));
+              files.append(entry);
+            }
+            details.append(files);
+          }
+          for (const patch of tool.patches ?? []) {
+            const recorded = disclosure(doc, `Recorded patch · ${patch.path}`);
+            const code = element(doc, "pre", "code-block");
+            code.append(element(doc, "code", "", patch.text));
+            recorded.details.append(code);
+            details.append(recorded.details);
+          }
+          if (tool.output) {
+            const output = toolOutput(row, tool.output);
+            output.setAttribute("aria-label", "Output");
+            details.append(element(doc, "p", "agents-conversation-status", "Output"), output);
+          }
+          if (tool.id && tool.phase !== "complete") {
+            const link = button(doc, tool.phase === "call" ? "Go to output" : "Go to call", () => {
+              const peer = toolPairs.peer(row.id);
+              const target = peer ? recordNodes.get(peer) : undefined;
+              if (target) {
+                revealRecord(target);
+                target.querySelector("summary")?.focus({ preventScroll: true });
+              }
+            });
+            link.hidden = true;
+            link.classList.add("agents-conversation-tool-peer");
+            toolLinks.set(row.id, link);
+            for (const id of toolPairs.add(row)) {
+              const control = toolLinks.get(id);
+              if (control) {
+                control.hidden = !toolPairs.peer(id);
+              }
+            }
+            details.append(link);
+          }
+        }
+        if (row.tasks?.length) {
+          const tasks = element(doc, "ol", "agents-conversation-tool-paths");
+          for (const task of row.tasks) {
+            const entry = element(doc, "li", "", task.text);
+            if (task.status) {
+              entry.append(element(doc, "span", "agents-conversation-status", ` · ${task.status}`));
+            }
+            tasks.append(entry);
+          }
+          details.append(tasks);
+        }
         if (row.text) {
           const toolPayload = row.kind === "tool-call" || row.kind === "tool-result";
           if (toolPayload) {
-            const code = element(doc, "pre", "code-block");
-            code.append(element(doc, "code", "", row.text));
-            details.append(code);
+            const code = toolOutput(row, row.text);
+            if (row.kind === "tool-call" && tool?.command) {
+              const args = disclosure(doc, "Arguments");
+              args.details.append(code);
+              details.append(args.details);
+            } else {
+              details.append(code);
+            }
           } else {
-            details.append(element(doc, "div", "agents-conversation-text", row.text));
+            const body = element(doc, "div", "agents-conversation-text", row.text);
+            if (row.kind === "plan") {
+              trackFragment(body, row);
+            }
+            details.append(body);
           }
         }
         details.append(json);
@@ -536,11 +992,32 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       for (const child of row.children) {
         const key = sessionKey(child);
         if (child.relation_kind !== "reference" && !anchors.has(key)) {
-          item.append(childRow(child, ancestry));
+          item.append(childRow(child, ancestry, activity));
         } else if (!child.unavailable_reason && !ancestry.has(key)) {
           item.append(childLink(child, ancestry));
         }
       }
+      return item;
+    }
+
+    /** @param {ReturnType<typeof conversationGroups>[number]} group
+     * @param {ReadonlySet<string>} ancestry */
+    function groupRow(group, ancestry) {
+      if (group.kind === "message") {
+        return eventRow(group.rows[0], ancestry, null);
+      }
+      const item = element(
+        doc,
+        "li",
+        "agents-conversation-event agents-conversation-action agents-conversation-activity",
+      );
+      const work = disclosure(doc, `Activity (${mb.formatInteger(group.rows.length)} records)`);
+      const rows = element(doc, "ol", "agents-conversation-activity-events");
+      rows.append(...group.rows.map((row) => eventRow(row, ancestry, work.details)));
+      work.details.append(rows);
+      const time = element(doc, "div", "agents-conversation-time compact-timestamp");
+      drawAge(time, group.rows.at(-1)?.timestamp ?? null);
+      item.append(work.details, time);
       return item;
     }
 
@@ -549,6 +1026,13 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       const link = button(doc, nameOf(child), () => {
         const anchor = anchors.get(sessionKey(child));
         if (anchor) {
+          let ancestor = anchor.parentElement?.parentElement;
+          while (ancestor && content.contains(ancestor)) {
+            if (ancestor.tagName === "DETAILS") {
+              /** @type {HTMLDetailsElement} */ (ancestor).open = true;
+            }
+            ancestor = ancestor.parentElement;
+          }
           anchor.scrollIntoView({ block: "nearest" });
           anchor.focus({ preventScroll: true });
         } else {
@@ -583,58 +1067,57 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
     }
 
     /** @param {Page} page @param {Row[]} rows
-     * @param {import("./conversation-state.js").ConversationDirection} direction */
-    function paint(page, rows, direction) {
+     * @param {import("./conversation-state.js").ConversationDirection} direction
+     * @param {boolean} [openingOlder] */
+    function paint(page, rows, direction, openingOlder = false) {
       const unavailable = !ready && page.source.kind === "unavailable";
       const ancestry = new Set(parents).add(sessionKey(page.session));
       if (page.reset) {
+        stopFragments(true);
+        fragments.clear();
         for (const child of inline) {
           child.dispose();
         }
         inline.clear();
         ages.clear();
         anchors.clear();
+        recordNodes.clear();
+        toolLinks.clear();
+        toolPairs.clear();
+        clearHighlight();
+        search.clear();
         list.replaceChildren();
+        followedLatest = null;
         fresh = 0;
       }
       const scroller = scrollingParent(list);
       const previousScrollHeight = scroller?.scrollHeight ?? 0;
       const top = scroller?.scrollTop ?? 0;
-      const latest = list.lastElementChild;
-      const selection = doc.getSelection();
-      const scrollerEnd =
-        scroller === doc.scrollingElement
-          ? doc.documentElement.clientHeight
-          : (scroller?.getBoundingClientRect().bottom ?? 0);
-      const atEnd =
-        latest !== null &&
-        latest.getBoundingClientRect().bottom <= scrollerEnd + 4 &&
-        latest.getBoundingClientRect().bottom >
-          (scroller === doc.scrollingElement ? 0 : (scroller?.getBoundingClientRect().top ?? 0));
-      const selecting =
-        selection && !selection.isCollapsed && content.contains(selection.anchorNode);
-      const children = rows.map((row) => eventRow(row, ancestry));
+      const atEnd = depth === 0 && canFollowTail(list.lastElementChild, scroller);
+      const children = conversationGroups(rows).map((group) => groupRow(group, ancestry));
       if (direction === "before" && !page.reset) {
         list.prepend(...children);
-        if (scroller) {
+        if (scroller && !(openingOlder && top <= 1)) {
           scroller.scrollTop = top + scroller.scrollHeight - previousScrollHeight;
         }
       } else {
         list.append(...children);
         if (direction === "after" && !page.reset && children.length) {
-          if (depth === 0 && atEnd && !selecting) {
-            list.lastElementChild?.scrollIntoView({ block: "end" });
+          if (atEnd) {
+            followLatest();
             fresh = 0;
           } else {
-            fresh += children.length;
+            fresh += rows.length;
           }
         }
       }
+      search.add(rows, direction === "before" && !page.reset);
       ready = true;
       catalogWaiting = false;
       retry.hidden = true;
       earlier.hidden = state.state().before === null;
       earlier.textContent = depth ? "Load earlier child messages" : "Load earlier messages";
+      drawSearch();
       if (rows.length || !origin || page.reset) {
         notices.textContent = [
           ...(page.reset ? ["The source changed. Showing the latest records."] : []),
@@ -675,6 +1158,11 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
         }
         active = on;
         if (active) {
+          for (const [text, fragment] of fragments) {
+            if (!fragment.settled) {
+              fragmentObserver.observe(text);
+            }
+          }
           poll.start();
           if (!started || !ready) {
             started = true;
@@ -683,6 +1171,7 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
             queueRead();
           }
         } else {
+          stopFragments();
           poll.stop();
           state.cancel();
           doc.defaultView?.clearTimeout(timer);
@@ -696,6 +1185,8 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable)
       dispose() {
         alive = false;
         this.setActive(false);
+        stopFragments(true);
+        fragments.clear();
         for (const child of inline) {
           child.dispose();
         }
