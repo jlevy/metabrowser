@@ -38,6 +38,14 @@ case "$cmd" in
     [[ -f "build/$image" && -f "build/$sums" ]] || die "missing release assets in apps/macos/build/"
     [[ -s "$notes" ]] || die "missing release notes apps/macos/$notes"
 
+    # Guard against duplicate drafts on workflow retries (draft job holds contents: write,
+    # so gh release view can inspect existing draft releases as well as published ones).
+    if existing="$(gh release view "$tag" --repo "$release_repository" --json isDraft,assets 2>&1)"; then
+      die "a release for $tag already exists ($existing); delete the stale draft or use a new version rather than creating a duplicate"
+    elif [[ "$existing" != *"release not found"* && "$existing" != *"404"* ]]; then
+      die "could not check whether a release for $tag already exists: $existing"
+    fi
+
     extra_args=()
     if [[ "$version" == 0.* || "${MACOS_RELEASE_SIGNING_MODE:-}" == unsigned-alpha ]]; then
       extra_args+=(--prerelease)

@@ -589,7 +589,7 @@ EOF
     -keyout "$work/rehearsal.key" -out "$work/rehearsal.crt" \
     -days 1 -config "$work/cs.cnf"
   rehearsal_pass="$(openssl rand -hex 12)"
-  quietly openssl pkcs12 -export -legacy \
+  quietly openssl pkcs12 -export \
     -out "$work/rehearsal.p12" -inkey "$work/rehearsal.key" -in "$work/rehearsal.crt" \
     -passout "pass:$rehearsal_pass"
   rehearsal_b64="$(base64 <"$work/rehearsal.p12" | tr -d '\n')"
@@ -598,7 +598,7 @@ EOF
   if CI_KEYCHAIN_DIR="$ci_dir" GITHUB_ENV="$rehearsal_env" scripts/ci-keychain.sh create >"$work/out" 2>&1 &&
     CI_KEYCHAIN_DIR="$ci_dir" GITHUB_ENV="$rehearsal_env" \
       MACOS_CERT_P12_BASE64="$rehearsal_b64" MACOS_CERT_P12_PASSWORD="$rehearsal_pass" \
-      APPLE_API_KEY_P8="-----BEGIN PRIVATE KEY-----\nthrowaway\n-----END PRIVATE KEY-----" \
+      APPLE_API_KEY_P8=$'-----BEGIN PRIVATE KEY-----\nthrowaway\n-----END PRIVATE KEY-----' \
       scripts/ci-keychain.sh import >>"$work/out" 2>&1 &&
     security find-identity -p codesigning "$ci_dir/release.keychain-db" | grep -q "Metabrowser CI Keychain Rehearsal" &&
     [[ "$(stat -f %Lp "$ci_dir/AuthKey.p8")" == 600 ]]; then
@@ -613,13 +613,15 @@ EOF
   else
     fail "ci-keychain.sh cleanup left state or altered search list: before=[$rehearsal_before] after=[$rehearsal_after]"
   fi
-  # Forced import failure (wrong password) followed by cleanup still leaves nothing behind.
+  # Forced import failure (wrong password): verify import's EXIT trap removes identity.p12
+  # before cleanup runs, and cleanup still leaves nothing behind.
   if CI_KEYCHAIN_DIR="$ci_dir" scripts/ci-keychain.sh create >"$work/out" 2>&1 &&
     ! (CI_KEYCHAIN_DIR="$ci_dir" MACOS_CERT_P12_BASE64="$rehearsal_b64" MACOS_CERT_P12_PASSWORD="wrong-password" \
       scripts/ci-keychain.sh import >>"$work/out" 2>&1) &&
+    [[ ! -e "$ci_dir/identity.p12" ]] &&
     CI_KEYCHAIN_DIR="$ci_dir" scripts/ci-keychain.sh cleanup >>"$work/out" 2>&1 &&
     [[ ! -e "$ci_dir" && "$(security list-keychains -d user | parse_keychain_list)" == "$rehearsal_before" ]]; then
-    pass "ci-keychain.sh cleanup after a forced import failure removes the keychain and restores the search list"
+    pass "ci-keychain.sh removes identity.p12 on import failure and cleanup restores the search list"
   else
     fail "ci-keychain.sh forced-failure cleanup failed: $(cat "$work/out")"
   fi

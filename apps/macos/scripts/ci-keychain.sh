@@ -9,7 +9,7 @@
 #
 # create   creates a temporary keychain with a random password in RUNNER_TEMP, saves the
 #          current user keychain search list, places the new keychain first on that list,
-#          and records its state in a mode 0600 directory under RUNNER_TEMP.
+#          and records its state in a mode 0700 directory under RUNNER_TEMP.
 # import   verifies and imports the committed Apple G2 intermediate, decodes and imports
 #          MACOS_CERT_P12_BASE64 with MACOS_CERT_P12_PASSWORD into the ephemeral keychain
 #          for codesign, and writes APPLE_API_KEY_P8 (when set) to a mode 0600 .p8 file.

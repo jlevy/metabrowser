@@ -1,7 +1,8 @@
 # Metabrowser for macOS
 
-**Status:** Alpha preview, built from source.
-[The installation guide](../../docs/guide-installation.md) says what is released.
+**Status:** Alpha preview (GitHub Releases disk images under `macos-v*` tags, or built
+from source). [The installation guide](../../docs/guide-installation.md) says what is
+released.
 
 This folder is the native macOS app: an AppKit and `WKWebView` shell that finds a
 command-line install of `metab` and runs one server per folder or GitHub repository it
@@ -96,11 +97,13 @@ official releases.**
   `macos-*` forms, any ad hoc build, and every build CI uploads from a branch, a pull
   request, or `main`.
 - **Only the release path builds release**: `make release`; its rehearsal, which CI runs
-  on every change and never uploads; and a CI release job on a `macos-v*` tag, once one
-  exists. An official build must be signed with a Developer ID, notarized, built from a
-  commit, and carry the published icon; `make release` checks all four before it builds.
-  `make release NOTARIZE=0` rehearses the same steps with an ad hoc signature and says
-  it is a rehearsal.
+  on every change and never uploads; and `.github/workflows/macos-release.yml` on a
+  `macos-v*` tag. An official notarized build must be signed with a Developer ID,
+  notarized, built from a commit, and carry the published icon; `make release` checks
+  all four before it builds.
+  `make release NOTARIZE=0` rehearses the same steps with an ad hoc signature (and is
+  used by `MACOS_RELEASE_SIGNING_MODE: unsigned-alpha` for the initial unnotarized
+  alpha).
 - **Release only on request**: elsewhere, `VARIANT=release` on the `make` command line
   builds the release variant.
   A `VARIANT` exported in the environment is ignored, so a leftover export cannot turn a
@@ -326,8 +329,8 @@ KEYCHAIN=~/Library/Keychains/metabrowser-release.keychain-db
   secrets, for the CI certificate’s base64 `.p12`, its password, its identity name, the
   CI key’s `.p8` contents, its key ID, and the issuer ID. Then the CI identity, the
   exported `.p12`, and the downloaded `.p8` are deleted from the Mac.
-  The release workflow that uses them is
-  [planned](../../docs/project/architecture/arch-macos-app.md#planned).
+  The release workflow that uses them is `.github/workflows/macos-release.yml`
+  ([CI Releases](#ci-releases-githubworkflowsmacos-releaseyml)).
 
 - **O5. Repository settings, before 0.1.0 is published (Owner):** immutable releases on;
   a tag ruleset that stops `v*` and `macos-v*` tags being moved or deleted; and,
@@ -672,6 +675,7 @@ Do not hand one out as a release.
 | `VERSION` | The app’s version, set nowhere else |
 | `scripts/build-app.sh`, `scripts/common.sh`, `scripts/test-scripts.sh` | The bundle script, the variants and helpers every script shares, and the tests of those helpers |
 | `scripts/release.sh`, `notarize.sh`, `make-dmg.sh`, `check-dmg.sh` | The release pipeline and its steps |
+| `scripts/ci-keychain.sh`, `ci-select-xcode.sh`, `ci-release-check.sh`, `ci-release-build.sh`, `ci-release-draft.sh` | The ephemeral CI keychain and the release workflow’s `check`, `sign`, and `draft` helpers |
 | `scripts/check-signing.sh`, `signing-lib.sh`, `keychain-status.swift` | The signing doctor, its checks, and its read-only keychain reader |
 | `scripts/notary-lib.sh` | What `notarize.sh` decides: credentials, the check before a submission, and reading the notary log |
 | `scripts/gatekeeper-lib.sh` | What `check-dmg.sh` reads from a signature and a quarantine attribute |

@@ -51,10 +51,12 @@ metab_floor_released ||
 echo "ok: MetabRequirement.isReleased is true"
 
 if [[ "${SKIP_EXISTING_RELEASE_CHECK:-0}" != 1 ]]; then
-  if existing="$(gh release view "$tag" --repo "$release_repository" --json assets 2>/dev/null)"; then
+  if existing="$(gh release view "$tag" --repo "$release_repository" --json assets 2>&1)"; then
     asset_count="$(jq -r '.assets | length' <<<"$existing")"
     ((asset_count == 0)) ||
       die "release $tag already exists with $asset_count asset(s); refusing to overwrite"
+  elif [[ "$existing" != *"release not found"* && "$existing" != *"404"* ]]; then
+    die "could not check whether release $tag already exists: $existing"
   fi
-  echo "ok: no existing release for $tag has assets"
+  echo "ok: no existing published release for $tag has assets"
 fi

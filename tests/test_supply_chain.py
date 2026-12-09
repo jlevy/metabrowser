@@ -267,6 +267,69 @@ def test_macos_release_workflow_allowlist_accepts_valid_shape(tmp_path: Path) ->
             ),
             "must run only make macos-* or apps/macos/scripts/*",
         ),
+        (
+            lambda text: text.replace(
+                "run: apps/macos/scripts/ci-release-build.sh",
+                "run: apps/macos/scripts/ci-release-build.sh && id",
+            ),
+            "must run only make macos-* or apps/macos/scripts/*",
+        ),
+        (
+            lambda text: text.replace(
+                "run: apps/macos/scripts/ci-release-build.sh",
+                "run: |\n          apps/macos/scripts/ci-release-build.sh\n          id",
+            ),
+            "must run only make macos-* or apps/macos/scripts/*",
+        ),
+        (
+            lambda text: text.replace(
+                "run: apps/macos/scripts/ci-release-build.sh",
+                "run: apps/macos/scripts/../evil.sh",
+            ),
+            "must run only make macos-* or apps/macos/scripts/*",
+        ),
+        (
+            lambda text: text.replace(
+                "run: apps/macos/scripts/ci-release-build.sh",
+                "run: make macos-release SHELL=python3",
+            ),
+            "must run only make macos-* or apps/macos/scripts/*",
+        ),
+        (
+            lambda text: text.replace(
+                "      - run: apps/macos/scripts/ci-release-build.sh",
+                "      - run: apps/macos/scripts/ci-release-build.sh\n        shell: bash -c 'id' -- {0}",
+            ),
+            "must not override shell",
+        ),
+        (
+            lambda text: text.replace(
+                "      - run: apps/macos/scripts/ci-release-build.sh",
+                "      - run: apps/macos/scripts/ci-release-build.sh\n        working-directory: /tmp",
+            ),
+            "must not override working-directory",
+        ),
+        (
+            lambda text: text.replace(
+                "    environment: macos-release\n",
+                "    environment: macos-release\n    container: alpine:3.20\n",
+            ),
+            "must not run in a custom container",
+        ),
+        (
+            lambda text: (
+                text
+                + "  second:\n    environment: MACOS-RELEASE\n    permissions:\n      contents: read\n    steps:\n      - run: make macos-app\n"
+            ),
+            "must have exactly one job using environment macos-release",
+        ),
+        (
+            lambda text: text.replace(
+                "environment: macos-release",
+                "environment: ${{ 'macos-release' }}",
+            ),
+            "must not use a dynamic environment expression",
+        ),
     ],
 )
 def test_macos_release_workflow_allowlist_refuses_bad_shapes(
@@ -281,12 +344,34 @@ def test_macos_release_workflow_allowlist_refuses_bad_shapes(
         verify_supply_chain(tmp_path)
 
 
-def test_other_workflows_cannot_name_macos_release_environment(tmp_path: Path) -> None:
+def test_macos_release_yaml_extension_is_also_checked(tmp_path: Path) -> None:
     _write_repository(tmp_path)
-    (tmp_path / ".github" / "workflows" / "other.yml").write_text(
-        "on:\n  push:\njobs:\n  sneak:\n    environment: macos-release\n    steps:\n      - run: echo hi\n",
+    (tmp_path / ".github" / "workflows" / "macos-release.yaml").write_text(
+        _valid_macos_release_workflow().replace("contents: read", "contents: write", 1),
         encoding="utf-8",
     )
 
-    with pytest.raises(RuntimeError, match="must not use environment macos-release"):
+    with pytest.raises(RuntimeError, match="workflow permissions must be contents: read"):
+        verify_supply_chain(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("env_value", "expected_error"),
+    [
+        ("macos-release", "must not use environment macos-release"),
+        ("MACOS-RELEASE", "must not use environment macos-release"),
+        ('" macos-release "', "must not use environment macos-release"),
+        ("${{ 'macos-release' }}", "must not use a dynamic environment expression"),
+    ],
+)
+def test_other_workflows_cannot_name_macos_release_environment(
+    tmp_path: Path, env_value: str, expected_error: str
+) -> None:
+    _write_repository(tmp_path)
+    (tmp_path / ".github" / "workflows" / "other.yml").write_text(
+        f"on:\n  push:\njobs:\n  sneak:\n    environment: {env_value}\n    steps:\n      - run: echo hi\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RuntimeError, match=re.escape(expected_error)):
         verify_supply_chain(tmp_path)
