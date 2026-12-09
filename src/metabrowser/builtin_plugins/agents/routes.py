@@ -32,6 +32,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
+from uuid import UUID
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -45,7 +46,7 @@ from metabrowser.plugin_api import (
 )
 
 from . import catalog as catalogs
-from . import claude, codex
+from . import claude, codex, conversation
 from .homes import home_of, homes_in
 from .kinds import KINDS
 from .model import (
@@ -679,8 +680,10 @@ def _not_found(scope: _Scope, message: str, param: str) -> _Refusal:
     """
 
     if any(snap.fast_at is None for snap in scope.snapshots):
+        # The plugin host treats 5xx as unexpected failures and discards the
+        # hook's typed body. Report the catalog's current state as a conflict.
         return _Refusal(
-            503,
+            409,
             "catalog_incomplete",
             "The session catalog is still being read; ask again",
             param,
@@ -689,11 +692,13 @@ def _not_found(scope: _Scope, message: str, param: str) -> _Refusal:
     return _Refusal(404, "session_not_found", message, param)
 
 
-def _locate(request: Request) -> _Located:
+def _locate(request: Request, *, qualified: bool = False) -> _Located:
     """The session a request names, by ``path`` or by ``agent`` and ``id``."""
 
     path_param = _text(request, "path")
     if path_param is not None:
+        if qualified and any(name in request.query_params for name in ("agent", "id", "home")):
+            raise _bad("path", "name a session either by path or by agent, id, and home")
         try:
             target = resolve_path(path_param)
         except UnsupportedSourceCapabilityError:
@@ -728,7 +733,28 @@ def _locate(request: Request) -> _Located:
     identifier = _text(request, "id")
     if agent is None or identifier is None:
         raise _bad("id", "name a session with path, or with agent and id")
-    scope = _scope(request)
+    if qualified:
+        if "home" not in request.query_params:
+            raise _bad("home", "an agent and id require the served-relative home")
+        try:
+            target = resolve_directory(_text(request, "home") or "")
+        except UnsupportedSourceCapabilityError:
+            raise _Refusal(
+                400, "unsupported_source", "Agent sessions are read from a served folder", "home"
+            ) from None
+        home = (
+            next(
+                (item for item in homes_in(target) if item.path == target and item.agent == agent),
+                None,
+            )
+            if target
+            else None
+        )
+        if home is None:
+            raise _Refusal(404, "no_agent_homes", "No matching agent home", "home")
+        scope = _scope(request, homes=[home], folder=_relative(home.path) or "")
+    else:
+        scope = _scope(request)
     for snap in scope.snapshots:
         if snap.home.agent != agent:
             continue
@@ -830,6 +856,96 @@ def _open_stream(found: _Located) -> Iterator[Event]:
     return claude.stream_file(
         source, session.session_id, subagent=source.parent.name == "subagents"
     )
+
+
+def _conversation_source(path: Path, home: Home) -> str | None:
+    if not path.is_absolute() or not path.is_relative_to(home.path):
+        return None
+    relative = _relative(path)
+    if not relative:
+        return None
+    target = resolve_path(relative)
+    return relative if target is not None and target == path and target.is_file() else None
+
+
+@_guarded
+def conversation_handler(request: Request) -> dict[str, object]:
+    """Recent, earlier, or appended conversation rows and their observed subagents."""
+    before, after = _text(request, "before"), _text(request, "after")
+    if before is not None and after is not None:
+        raise _bad("before", "use either before or after")
+    limit = _integer(request, "limit", conversation.DEFAULT_LIMIT, 1, conversation.MAX_LIMIT)
+    found = _locate(request, qualified=True)
+    session, home, relative = found.session, found.home, found.relative
+    selected = _relative(found.source) if found.source else None
+    scope = conversation.cursor_scope(home, session, selected)
+    cursor = None
+    direction = "before" if before is not None else "after"
+    if (token := before or after) is not None:
+        try:
+            cursor = conversation.Cursor.decode(token, scope, direction)
+        except ValueError as exc:
+            raise _bad(direction, str(exc)) from exc
+
+    def allowed(path: Path) -> str | None:
+        return _conversation_source(path, home)
+
+    candidates = (
+        (found.source,) if found.source is not None else tuple(map(Path, session.source_paths))
+    )
+    paths = tuple(path for candidate in candidates if (path := allowed(candidate)) is not None)
+    page = conversation.read_page(home, session, paths, scope, cursor, limit, allowed)
+    known = {item.session_id: item for item, _, _ in found.scope.rows(found.snap)}
+    direct = frozenset(session.child_ids)
+
+    def descriptor(identifier: str) -> dict[str, object]:
+        summary = known.get(identifier)
+        return {
+            "agent": home.agent,
+            "session_id": identifier,
+            "home": relative,
+            "title": _clipped(summary.title) if summary else None,
+            "status": summary.status if summary else "unknown",
+            "last_activity": summary.last_activity if summary else None,
+            "source_paths": _source_files(summary.source_paths) if summary else [],
+            "unavailable_reason": None if summary else "catalog_entry_unavailable",
+        }
+
+    def observed_child(identifier: str, spawn: bool) -> dict[str, object] | None:
+        if identifier == session.session_id:
+            return None
+        if identifier not in direct:
+            if home.agent != "codex" or not spawn or identifier in known:
+                return None
+            try:
+                if str(UUID(identifier)) != identifier:
+                    return None
+            except ValueError:
+                return None
+        return {
+            **descriptor(identifier),
+            "relation_kind": "spawn"
+            if spawn
+            else "reference"
+            if home.agent == "codex"
+            else "result",
+            "relation_source": "spawn_record" if spawn else "catalog_and_record",
+        }
+
+    return {
+        "session": _row(session, relative, found.summarized),
+        "source": page.source(),
+        "before": page.before,
+        "after": page.after,
+        "more": page.more,
+        "reset": page.reset,
+        "rows": conversation.project_rows(page, session, observed_child),
+        "family": {
+            "parent": descriptor(session.parent_id) if session.parent_id else None,
+            "children": [descriptor(identifier) for identifier in session.child_ids[:CHILDREN_MAX]],
+            "children_total": len(session.child_ids),
+        },
+    }
 
 
 @_guarded

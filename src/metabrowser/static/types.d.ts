@@ -1489,6 +1489,8 @@ type MetabrowserFilterControls = {
     current: MetabrowserFilterSelection,
     value: string,
   ): MetabrowserFilterSelection;
+  /** The standard fixed-label, lightning-icon Live control. The caller owns follow state. */
+  liveToggle?(doc: Document, pressed: boolean): HTMLButtonElement;
   setTogglePressed(button: HTMLButtonElement, pressed: boolean): void;
   toggleHtml(spec: {
     ariaLabel?: string;

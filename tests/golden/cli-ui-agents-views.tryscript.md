@@ -77,35 +77,35 @@ $ node tests/dom/agents-views-session.js
     "a filter returns to the first page": {
       "offset": 0,
       "sort": "activity desc",
-      "query": "folder=&sort=activity&order=desc&limit=50&agent=codex&origin=human%2Cscheduled%2Csubagent%2Cautomation"
+      "query": "folder=&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation&since=1799913600"
     },
     "a text column sorts as the route defaults it: ascending": {
       "offset": 0,
       "sort": "title asc",
-      "query": "folder=&sort=title&order=asc&limit=50&agent=codex&origin=human%2Cscheduled%2Csubagent%2Cautomation"
+      "query": "folder=&sort=title&order=asc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation&since=1799913600"
     },
     "the same column reverses": {
       "offset": 0,
       "sort": "title desc",
-      "query": "folder=&sort=title&order=desc&limit=50&agent=codex&origin=human%2Cscheduled%2Csubagent%2Cautomation"
+      "query": "folder=&sort=title&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation&since=1799913600"
     },
     "a numeric column sorts largest first": {
       "offset": 0,
       "sort": "size desc",
-      "query": "folder=&sort=size&order=desc&limit=50&agent=codex&origin=human%2Cscheduled%2Csubagent%2Cautomation"
+      "query": "folder=&sort=size&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation&since=1799913600"
     },
     "the filters together": {
-      "query": "folder=&sort=size&order=desc&limit=50&agent=codex&origin=human%2Cscheduled%2Csubagent%2Cautomation&status=running%2Cfailed&project=%2Fwork%2Falpha&since=1799395200"
+      "query": "folder=&sort=size&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation&status=running%2Cfailed&project=%2Fwork%2Falpha&since=1799395200"
     },
     "a status chip toggled off": {
       "offset": 0,
       "sort": "size desc",
-      "query": "folder=&sort=size&order=desc&limit=50&agent=codex&origin=human%2Cscheduled%2Csubagent%2Cautomation&status=failed&project=%2Fwork%2Falpha&since=1799395200"
+      "query": "folder=&sort=size&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation&status=failed&project=%2Fwork%2Falpha&since=1799395200"
     },
     "and back on, in the route's order": {
       "offset": 0,
       "sort": "size desc",
-      "query": "folder=&sort=size&order=desc&limit=50&agent=codex&origin=human%2Cscheduled%2Csubagent%2Cautomation&status=running%2Cfailed&project=%2Fwork%2Falpha&since=1799395200"
+      "query": "folder=&sort=size&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation&status=running%2Cfailed&project=%2Fwork%2Falpha&since=1799395200"
     }
   },
   "poll": {

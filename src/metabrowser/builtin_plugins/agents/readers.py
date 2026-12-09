@@ -11,6 +11,7 @@ import gzip
 import json
 import re
 import sqlite3
+import stat
 import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -231,12 +232,33 @@ def open_readonly(path: Path, drift: DriftCollector | None = None) -> sqlite3.Co
     error in *drift*.
     """
 
-    if not path.is_file():
+    try:
+        # SQLite opens its companions by name. Check the directory and each
+        # file without following links before passing any of them to SQLite.
+        path = path.absolute()
+        if path.parent.resolve(strict=True) != path.parent or not stat.S_ISREG(
+            path.lstat().st_mode
+        ):
+            return None
+        companions = 0
+        for suffix in ("-wal", "-shm"):
+            companion = path.with_name(path.name + suffix)
+            try:
+                info = companion.lstat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                if drift is not None:
+                    drift.read_error(f"open.{path.name}")
+                return None
+            companions += 1
+        mode = "mode=ro" if companions == 2 else "mode=ro&immutable=1"
+    except FileNotFoundError:
         return None
-    live = (
-        path.with_name(path.name + "-wal").exists() and path.with_name(path.name + "-shm").exists()
-    )
-    mode = "mode=ro" if live else "mode=ro&immutable=1"
+    except (OSError, RuntimeError):
+        if drift is not None:
+            drift.read_error(f"open.{path.name}")
+        return None
     try:
         conn = sqlite3.connect(
             f"file:{quote(str(path))}?{mode}", uri=True, timeout=SQLITE_BUSY_SECONDS

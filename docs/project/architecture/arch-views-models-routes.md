@@ -254,13 +254,14 @@ Plugin hooks currently registered: `diff/document`, `diff/children`, and
 ([Plugin System](arch-plugin-system.md)); `event-log/timeline`, `event-log/slowest`,
 `event-log/kinds`, and `event-log/errors`
 ([Real-Time Debugging](../../dev-realtime-debugging.md#browsing-the-log));
-`agents/catalog`, `agents/sessions`, `agents/session`, `agents/records`, and
-`agents/live`, the catalog of Claude Code and Codex sessions under a served folder
-([Agent Catalog](#agent-catalog)); `table/tables`, `table/schema`, `table/rows`,
-`table/record`, and `table/card` ([Table Sources](arch-plugin-system.md#table-sources));
-`softschema/collection`, which reports a served folder’s index state and contract
-tables; `sqlite/info`, `sqlite/schema`, and `sqlite/children`, a SQLite database’s Info
-and Schema views and its tables as container children
+`agents/catalog`, `agents/sessions`, `agents/session`, `agents/records`,
+`agents/conversation`, and `agents/live`, the catalog of Claude Code and Codex sessions
+under a served folder ([Agent Catalog](#agent-catalog)); `table/tables`, `table/schema`,
+`table/rows`, `table/record`, and `table/card`
+([Table Sources](arch-plugin-system.md#table-sources)); `softschema/collection`, which
+reports a served folder’s index state and contract tables; `sqlite/info`,
+`sqlite/schema`, and `sqlite/children`, a SQLite database’s Info and Schema views and
+its tables as container children
 ([Navigation Containers](arch-plugin-system.md#navigation-containers)); `pdf/preview`
 and `pdf/preview-image`, a PDF’s first page as a PNG the server draws
 ([PDF plan](../specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)); and
@@ -326,12 +327,13 @@ of its own).
 | --- | --- | --- | --- |
 | Agents (`agents`), the default | `folder` | Where `holds_homes` accepts the folder: a Claude Code or Codex home, or a folder holding `.claude` or `.codex` | `catalog`, `sessions` for the recent rows, `live` |
 | Sessions (`agent-sessions`) | `folder` | The same | `sessions`, one page at a time, with its filters, sort, and page |
-| Session (`session`), the default | `agent-log`, `agent-thread` | Every file of the kind | `session` and `records` by the file’s `path`; a file in no agent home falls back to the Log |
+| Session (`session`), the default | `agent-log`, `agent-thread` | Every file of the kind | `session` and `records` by path. The Conversation presentation reads `conversation` for rollouts, indexed sessions and subagents. A file outside an agent home falls back to Log. |
 | Log (`log`) | `agent-thread` | Every file of the kind | `records` by `path` |
 
 The views’ code and stylesheet (`agents-views.css`) are on demand: `index.js` registers
 a stub for each and imports the module the first time its view is shown, because the
 plugin’s own assets load for every folder page.
+The Session view imports the Conversation renderer and stylesheet only when selected.
 What the browser owns is in `session-list-state.js` (filters, sort, and paging),
 `poller.js` (when a page asks again), and `home-model.js` (what the home derives), each
 pinned browserlessly by `tests/dom/agents-views-session.js`. The

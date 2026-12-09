@@ -1,0 +1,181 @@
+/* Conversation composition. The shell owns chrome, buttons, age, disclosure, and
+   status styles. This stylesheet arrives with the optional Session presentation. */
+.agents-session-mode {
+  margin-block-end: 1rem;
+}
+.agents-conversation {
+  --agents-conversation-inset: 1rem;
+  --agents-chat-radius: 1rem;
+
+  font-family: var(--font-sans);
+  max-inline-size: var(--doc-measure);
+  margin-inline: auto;
+  padding-inline: var(--agents-conversation-inset);
+}
+.agents-conversation-toolbar,
+.agents-conversation-child-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.agents-conversation-toolbar {
+  margin-block-end: 0.5rem;
+}
+.agents-conversation-status,
+.agents-conversation-time,
+.agents-conversation-source-location,
+.agents-conversation-sources {
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-weight: var(--weight-normal);
+  margin: 0;
+}
+.agents-conversation-toolbar .agents-conversation-status {
+  flex: 1;
+}
+.agents-conversation-time {
+  text-align: end;
+}
+.agents-conversation-events,
+.agents-conversation-family {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.agents-conversation-family {
+  display: grid;
+  justify-items: start;
+  gap: 0.25rem;
+}
+.agents-conversation-sources,
+.agents-conversation-source-location {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  margin-block-end: 0.5rem;
+}
+.agents-conversation-event,
+.agents-conversation-frame {
+  min-inline-size: 0;
+}
+.agents-conversation-event {
+  display: flow-root;
+  margin-block: 0.875rem;
+}
+.agents-conversation-event.agents-conversation-action {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.25rem 0.5rem;
+  margin-block: 0.55rem;
+}
+.agents-conversation-text {
+  font-family: var(--font-sans);
+  font-size: var(--document-body-font-size);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.agents-conversation-message > .agents-conversation-text {
+  display: inline;
+}
+.agents-conversation-prompt {
+  --focus-ring-color: var(--bg);
+  --section-disclosure-chevron-color: var(--bg);
+
+  background: var(--text);
+  border-radius: var(--agents-chat-radius);
+  color: var(--bg);
+  margin-inline-start: auto;
+  max-inline-size: 80%;
+  padding: 0.65rem var(--agents-conversation-inset);
+  width: fit-content;
+}
+.agents-conversation-message > .agents-conversation-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.agents-conversation-details {
+  min-inline-size: 0;
+}
+.agents-conversation-details > summary {
+  color: inherit;
+  cursor: pointer;
+  font-size: var(--document-body-font-size);
+  font-weight: var(--weight-normal);
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+.agents-conversation-details > summary::-webkit-details-marker {
+  display: none;
+}
+.agents-conversation-work-body,
+.agents-conversation-nested {
+  border-inline-start: 1px solid var(--border);
+  margin-block-start: 0.35rem;
+  padding-inline-start: var(--agents-conversation-inset);
+}
+.agents-conversation-child {
+  position: relative;
+  margin-block-start: 0.35rem;
+}
+.agents-conversation-action > .agents-conversation-child {
+  grid-column: 1 / -1;
+}
+.agents-conversation-child-row {
+  min-inline-size: 0;
+}
+.agents-conversation-child > .agents-conversation-time {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+}
+.agents-conversation-child > details > summary {
+  max-inline-size: calc(100% - 5rem);
+}
+.agents-conversation-child-row .agents-conversation-time {
+  margin-inline-start: auto;
+}
+.agents-conversation-child .file-header-badge {
+  flex: none;
+}
+.agents-conversation-json {
+  display: block;
+  margin-inline-start: auto;
+}
+.agents-conversation-message > .agents-conversation-json {
+  display: inline-block;
+  margin-inline-start: 0.5rem;
+  vertical-align: baseline;
+}
+.agents-conversation-prompt .agents-conversation-json {
+  background: transparent;
+  border-color: transparent;
+  color: inherit;
+}
+.agents-conversation-prompt .agents-conversation-json:hover {
+  border-color: currentColor;
+}
+.agents-conversation-source-dialog {
+  inset: 0;
+  margin: auto;
+}
+.agents-conversation-source-dialog:not([open]) {
+  display: none;
+}
+.agents-conversation-source-dialog::backdrop {
+  background: var(--modal-scrim);
+}
+.agents-conversation [hidden] {
+  display: none;
+}
+@media (max-width: 42rem) {
+  .agents-conversation {
+    --agents-conversation-inset: 0.6rem;
+  }
+  .agents-conversation-prompt {
+    max-inline-size: 92%;
+  }
+}
