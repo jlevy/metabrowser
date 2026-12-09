@@ -299,6 +299,8 @@ in `/`, so neither draws a folder icon.
 | `arrowUpToLine`, Lucide `arrow-up-to-line` | Plugin | A pull request’s branch must be updated with its base before it can merge | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `arrowLeft`, Lucide `arrow-left` | Plugin | Guided Review’s previous step, in the step list’s head and before the way back below a step | `builtin_plugins/github/guided-review.js` | The button’s | `--icon-glyph` |
 | `arrowRight`, Lucide `arrow-right` | Plugin | Guided Review’s next step, in the step list’s head and after the way on below a step | `builtin_plugins/github/guided-review.js` | The button’s | `--icon-glyph` |
+| `server`, Lucide `server` | Plugin | The model endpoint in the Agents token flow | `builtin_plugins/agents/usage-meter.js` | `--muted` | `--icon-glyph` |
+| `laptop`, Lucide `laptop` | Plugin | The local agent in the Agents token flow | `builtin_plugins/agents/usage-meter.js` | `--muted` | `--icon-glyph` |
 | `pull`, Lucide `git-pull-request` | View bundle | A link to a pull request whose state the page does not know, and the link card of one whose data gives none, which asks `decorateExternalLink` for it | `static/plugin-sdk-views.js` | The link’s; the tooltip’s muted ink in a link card (`.link-card-mark`) | `--icon-glyph`; smaller in a rendered document (`.kpress .external-link-icon`) |
 | `issue`, Lucide `circle-dot` | View bundle | A link to a GitHub issue | `static/plugin-sdk-views.js` | The link’s | `--icon-glyph`; smaller in a rendered document (`.kpress .external-link-icon`) |
 | `github`, Octicons `mark-github-16` | View bundle | GitHub: the View on GitHub button’s mark, and a link to any other GitHub page | `static/plugin-sdk-views.js` | The link’s | `--icon-glyph`; smaller in a rendered document (`.kpress .external-link-icon`) |
@@ -400,6 +402,8 @@ The title carries the meaning; the symbol only marks the tab.
 | `←` | Text | An agent log’s tool result, coming back, in an event’s kind | `builtin_plugins/agents/agent-log.js` | The kind badge’s | The text’s |
 | `↑` | Text | A session table’s sorted column, ascending, after its header’s label | `builtin_plugins/agents/agents-views.css` | The header’s | The header’s |
 | `↓` | Text | A session table’s sorted column, descending, after its header’s label | `builtin_plugins/agents/agents-views.css` | The header’s | The header’s |
+| `↑` | Text | Input tokens flowing from the local agent to the model | `builtin_plugins/agents/usage-meter.js` | `--chart-series-result` | The text’s |
+| `↓` | Text | Output tokens flowing from the model to the local agent | `builtin_plugins/agents/usage-meter.js` | `--chart-series-thinking` | The text’s |
 | `→` | Text | The Metabrowser menu title’s link to the project on GitHub, shown on hover | `server.py` | The title’s | The text’s |
 | `⏎` | Text | A line with no newline at its end, in a diff | `builtin_plugins/diff/diff-view.js` | `--muted` | The text’s |
 | `‹` | Text | Opens the hex code the binary view shows for a byte that is not printable ASCII, such as `‹FF›` | `builtin_plugins/binary/byte-format.js` | `--muted`, the code’s | `--mono-block-font-size`, the code block’s |

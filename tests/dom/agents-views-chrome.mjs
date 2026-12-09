@@ -392,9 +392,15 @@ try {
         body.includes("Claude Code") && body.includes("Codex");
     })()`),
   );
-  await chrome.evaluate(
-    `${SHOWN}.view.querySelector('[data-chip-key="origin"][data-chip-value="review"]').click()`,
-  );
+  const review = `${SHOWN}.view.querySelector('[data-chip-key="origin"][data-chip-value="review"]')`;
+  const reviewStyle = `(() => {
+    const chip = ${review};
+    const css = getComputedStyle(chip);
+    return {on:chip.getAttribute("aria-pressed"),fill:css.backgroundColor,border:css.borderTop,
+      width:chip.getBoundingClientRect().width};
+  })()`;
+  const reviewBefore = await chrome.evaluate(reviewStyle);
+  await chrome.evaluate(`${review}.click()`);
   check(
     "showing automatic reviews adds them",
     await until(
@@ -402,6 +408,16 @@ try {
       `(${SUMMARY}).includes("of ${expected.listed + expected.reviews} sessions")`,
     ),
     await chrome.evaluate(SUMMARY),
+  );
+  const reviewAfter = await chrome.evaluate(reviewStyle);
+  check(
+    "pressed filters change fill and hold their footprint",
+    reviewBefore.on === "false" &&
+      reviewAfter.on === "true" &&
+      reviewBefore.fill !== reviewAfter.fill &&
+      reviewBefore.border === reviewAfter.border &&
+      Math.abs(reviewBefore.width - reviewAfter.width) <= 1,
+    { reviewBefore, reviewAfter },
   );
   await checkLinks(chrome, "list");
   // The table is wider than the pane, so its wrap scrolls and takes the keyboard's focus;

@@ -1124,6 +1124,8 @@
   --viz-hover-duration: 120ms;
   --viz-hover-ease: ease;
   --viz-hover-filter: brightness(0.94);
+  /* Shade-only bar hover retains this much of the series color. */
+  --viz-bar-hover-ink: 85%;
   /* The lift, a step stronger since 2026-11-18 at the owner's ask ("a little
      darker"): brightness 0.78 and saturate 1.3 before. Measured in headless
      Chrome 152 on File Overview's Total row, five families at 1280 by 900 (a
@@ -4318,8 +4320,7 @@ a.tab-btn {
                                         keep individual pill borders
      .chip-toggle                   a standalone boolean chip
 
-   The accent marks a selected single choice or a standalone toggle that is on.
-   The neutral inset frame distinguishes selections inside additive groups. */
+   The accent marks the selected and pressed states. */
 .chip {
   font: inherit;
   font-size: var(--ui-small-font-size);
@@ -4397,8 +4398,9 @@ a.tab-btn {
   background: var(--viz-surface-sunken);
   font-weight: var(--weight-medium);
 }
-/* Single-choice groups and standalone toggles use the menu segment's accent fill. */
+/* A choice or toggle uses the same accent fill when selected. */
 .chip-group[data-select="one"] > .chip[aria-checked="true"],
+.chip-group[data-select="many"] > .chip[aria-pressed="true"],
 .chip-toggle[aria-pressed="true"] {
   background: var(--highlight-bg);
   color: var(--link);
@@ -4415,17 +4417,9 @@ a.tab-btn {
   cursor: default;
   opacity: var(--dimmed-content-opacity);
 }
-/* Multi-select: neutral fill plus its own inset frame, so a row of
-   them reads as several independent switches rather than one
-   exclusive choice. The frame is doing real work — --hover-bg alone
-   is nearly invisible on the light theme's white surface, and a
-   pressed chip has to be unmistakable when several siblings are
-   also pressed. */
-.chip-group[data-select="many"] > .chip[aria-pressed="true"] {
-  background: var(--hover-bg);
-  color: var(--text);
+/* Each additive chip keeps its width when its pressed state changes. */
+.chip-group[data-select="many"] > .chip {
   font-weight: var(--weight-medium);
-  box-shadow: inset 0 0 0 1px var(--viz-border-strong);
 }
 /* A labelled toggle's footprint is stable as its pressed state changes. */
 .chip-toggle-with-icon {

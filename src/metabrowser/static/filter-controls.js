@@ -10,10 +10,8 @@
 //                                   chips
 //   .chip-toggle                 a standalone boolean chip
 //
-// Single-select segments carry role="radio"/aria-checked and fill with
-// the accent tint; multi-select chips carry aria-pressed and fill
-// neutral. That split is the only way a user can tell the two apart
-// before clicking, so the ARIA and the styling must stay in step.
+// Single-select segments expose aria-checked. Additive chips expose aria-pressed.
+// Both use the shared accent when selected.
 //
 // This module owns markup and interaction, never state: it reports
 // what the user asked for and lets the caller decide what to store.
@@ -511,7 +509,10 @@
    */
   function keepJoinedGroupsFitted(root) {
     const view = root.ownerDocument?.defaultView;
-    const toolbar = typeof root.closest === "function" ? root.closest("[data-nav-toolbar]") : null;
+    const toolbar =
+      typeof root.closest === "function"
+        ? root.closest("[data-nav-toolbar],[data-fit-joined]")
+        : null;
     if (
       !view ||
       toolbar === null ||
