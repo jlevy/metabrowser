@@ -322,10 +322,29 @@ fixture. Moving a floor therefore means pinning and reviewing the new release he
 `ci.yml` and `nightly.yml` give every job `contents: read`, and two jobs one permission
 more, reviewed on November 17, 2026:
 
-| Workflow | Job | Permission | What it reads |
+| Workflow | Job | Permission | What it reads or writes |
 | --- | --- | --- | --- |
 | `ci.yml` | `plan` | `actions: read` | One page of `ci.yml`’s push runs on `main`, and the earlier attempt of a rerun, to learn whether `main` is red (`devtools/ci_plan.sh`) |
 | `nightly.yml` | `time-limits` | `actions: read` | `ci.yml`’s push runs on `main` and their jobs, for `make ci-report` |
+| `macos-release.yml` | `draft` | `contents: write`, `id-token: write`, `attestations: write` | Downloads the DMG and `.sha256` from `sign` (holding no Apple secrets), generates a GitHub build provenance attestation for the DMG, and creates a draft GitHub release on the `macos-v*` tag with `--verify-tag --latest=false` |
+
+### macOS Release Workflow Actions (December 8, 2026)
+
+`.github/workflows/macos-release.yml` adds two GitHub-maintained actions pinned by full
+commit SHA, both past the 14-day release cool-off, used only in the secret-free `draft`
+job:
+
+| Action | Tag | Published | Pinned SHA |
+| --- | --- | --- | --- |
+| `actions/download-artifact` | `v8.0.2` | 2026-10-07 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
+| `actions/attest-build-provenance` | `v4.2.2` | 2026-08-06 | `4d101475d8b20a2381f78447822ac1eab6504dd8` |
+
+`devtools/check_supply_chain.py` enforces an allowlist on `macos-release.yml`
+(`mb-yqrs`): its only trigger is `push` on `tags: ["macos-v*"]`, workflow-level
+permissions are `contents: read`, the single job naming the `macos-release` environment
+(`sign`) declares `contents: read` only, uses only `actions/checkout` and
+`actions/upload-artifact`, and runs only `make macos-*` targets or scripts under
+`apps/macos/scripts/`; and no other workflow may name the `macos-release` environment.
 
 - **Reach.** `actions: read` reads this repository’s workflow runs, jobs, logs, and
   artifacts, and writes nothing.
@@ -371,7 +390,8 @@ more, reviewed on November 17, 2026:
 `devtools/check_ci.py`, in `make lint-check`, fails:
 
 - in any workflow, a job whose permissions are not declared, at its own level or the
-  workflow’s, or that grants any `write` but `publish.yml`’s `id-token`;
+  workflow’s, or that grants any `write` outside `publish.yml`’s `id-token` and
+  `macos-release.yml`’s `draft` job (`contents`, `id-token`, `attestations`);
 - in `ci.yml` and `nightly.yml`, a job given a permission this table does not name;
 - a `pull_request_target` or `workflow_run` trigger, and a checkout that keeps its
   credentials;

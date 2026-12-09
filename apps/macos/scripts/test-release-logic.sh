@@ -1819,6 +1819,47 @@ else
   fail "parse_identities read: $(parse_identities <<<"$listing")"
 fi
 
+# ── CI release build mode & unnotarized alpha check opt-in ────
+run env -u MACOS_RELEASE_SIGNING_MODE bash scripts/ci-release-build.sh
+if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE must be 'unsigned-alpha' or 'notarized'"; then
+  pass "ci-release-build.sh refuses an unset signing mode rather than guessing"
+else
+  fail "ci-release-build.sh with unset mode: status $status: $(cat "$work/out")"
+fi
+run env -u MACOS_SIGN_IDENTITY -u MACOS_CERT_P12_BASE64 -u MACOS_CERT_P12_PASSWORD -u APPLE_API_KEY_P8 -u APPLE_API_KEY_ID \
+  MACOS_RELEASE_SIGNING_MODE=notarized bash scripts/ci-release-build.sh
+if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE=notarized requires secrets"; then
+  pass "ci-release-build.sh in notarized mode fails loudly when secrets are missing rather than falling back"
+else
+  fail "ci-release-build.sh in notarized mode without secrets: status $status: $(cat "$work/out")"
+fi
+run env TAG=macos-v0.1.0 BUILT=ci ALLOW_UNNOTARIZED_ALPHA=bogus bash scripts/check-release.sh
+if ((status != 0)) && said "ALLOW_UNNOTARIZED_ALPHA must be 0 or 1"; then
+  pass "check-release.sh rejects an invalid ALLOW_UNNOTARIZED_ALPHA value"
+else
+  fail "check-release.sh with bogus ALLOW_UNNOTARIZED_ALPHA: status $status: $(cat "$work/out")"
+fi
+run env RELEASE_TAG=macos-v99.99.99 SKIP_MAIN_ANCESTOR_CHECK=1 SKIP_EXISTING_RELEASE_CHECK=1 bash scripts/ci-release-check.sh
+if ((status != 0)) && said "names version 99.99.99, but apps/macos/VERSION is"; then
+  pass "ci-release-check.sh refuses a tag whose version does not match apps/macos/VERSION"
+else
+  fail "ci-release-check.sh with mismatched tag: status $status: $(cat "$work/out")"
+fi
+if (
+  gh() {
+    case "$*" in
+      "api repos/$release_repository/immutable-releases --jq .enabled") echo false ;;
+      *) return 1 ;;
+    esac
+  }
+  out="$(ALLOW_UNNOTARIZED_ALPHA=1 check_publication macos-v0.1.0 true false)"
+  [[ "$out" == *"immutable releases are off"* ]]
+); then
+  pass "check_publication under ALLOW_UNNOTARIZED_ALPHA=1 warns on a draft when immutable releases are off (while default stays fatal)"
+else
+  fail "check_publication under ALLOW_UNNOTARIZED_ALPHA=1 did not allow an unnotarized alpha draft"
+fi
+
 if ((failures)); then
   die "$failures release-logic check(s) failed"
 fi

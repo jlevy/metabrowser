@@ -1,0 +1,156 @@
+name: macOS app release
+
+# Builds, optionally signs and notarizes, attests, and drafts a GitHub release for the
+# native macOS app from a macos-v* tag (apps/macos/README.md, Building a Release).
+#
+# Signing and notarization are controlled explicitly by MACOS_RELEASE_SIGNING_MODE below
+# (never inferred, never silently falling back):
+#   - unsigned-alpha: ad hoc signature (NOTARIZE=0) for end-to-end alpha testing before
+#                     Apple Developer secrets are configured in `macos-release`.
+#   - notarized:      full Developer ID signing + Apple notarization + stapling
+#                     (NOTARIZE=1) via apps/macos/scripts/ci-keychain.sh.
+#
+# To enable notarization in the next minor release (e.g. 0.2.0):
+#   1. Configure the `macos-release` environment secrets (apps/macos/README.md, O4).
+#   2. Change MACOS_RELEASE_SIGNING_MODE below from `unsigned-alpha` to `notarized`.
+
+on:
+  push:
+    tags:
+      - "macos-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MACOS_RELEASE_SIGNING_MODE: unsigned-alpha
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Validate release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate tag, commit ancestry, notes, and release state
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: apps/macos/scripts/ci-release-check.sh
+
+  sign:
+    name: Build and sign macOS release
+    needs: check
+    runs-on: macos-26
+    environment: macos-release
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      arch_label: ${{ steps.build.outputs.arch_label }}
+      image: ${{ steps.build.outputs.image }}
+      sums: ${{ steps.build.outputs.sums }}
+      image_path: ${{ steps.build.outputs.image_path }}
+      sums_path: ${{ steps.build.outputs.sums_path }}
+      signing_mode: ${{ steps.build.outputs.signing_mode }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select Xcode
+        env:
+          XCODE: "26.6"
+        run: apps/macos/scripts/ci-select-xcode.sh
+
+      - name: Build and package macOS release
+        id: build
+        env:
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_P12_PASSWORD: ${{ secrets.MACOS_CERT_P12_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: apps/macos/scripts/ci-release-build.sh
+
+      - name: Clean up ephemeral keychain and key files
+        if: always()
+        run: apps/macos/scripts/ci-keychain.sh cleanup
+
+      - name: Upload release disk image and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-release-assets
+          path: |
+            ${{ steps.build.outputs.image_path }}
+            ${{ steps.build.outputs.sums_path }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+      - name: Upload notary logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-notary-logs
+          path: apps/macos/build/notary-*.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 30
+
+  draft:
+    name: Attest and create draft release
+    needs: [check, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Download release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-release-assets
+          path: apps/macos/build
+
+      - name: Verify downloaded checksum and release notes
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: apps/macos/scripts/ci-release-draft.sh verify
+
+      - name: Attest disk image build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ needs.sign.outputs.image_path }}
+
+      - name: Create draft GitHub release
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          MACOS_RELEASE_SIGNING_MODE: ${{ needs.sign.outputs.signing_mode }}
+        run: apps/macos/scripts/ci-release-draft.sh create

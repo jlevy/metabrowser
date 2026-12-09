@@ -567,6 +567,62 @@ if [[ "${CI:-}" == true && -n "${RUNNER_TEMP:-}" ]]; then
     [[ -n "$entry" ]] && restore_list+=("$entry")
   done <<<"$search_list"
   quietly security list-keychains -d user -s ${restore_list[@]+"${restore_list[@]}"}
+
+  # Rehearse ci-keychain.sh with a throwaway self-signed code-signing identity (mb-3ey5):
+  # verify find-identity lists the identity, API key is mode 0600, cleanup deletes the
+  # keychain and restores the search list, and a forced import failure still cleans up.
+  ci_dir="$RUNNER_TEMP/ci-keychain-rehearsal"
+  rehearsal_before="$(security list-keychains -d user | parse_keychain_list)"
+  cat >"$work/cs.cnf" <<'EOF'
+[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+[dn]
+CN = Metabrowser CI Keychain Rehearsal
+[ext]
+basicConstraints = CA:FALSE
+keyUsage = digitalSignature
+extendedKeyUsage = codeSigning
+EOF
+  quietly openssl req -x509 -newkey rsa:2048 -nodes \
+    -keyout "$work/rehearsal.key" -out "$work/rehearsal.crt" \
+    -days 1 -config "$work/cs.cnf"
+  rehearsal_pass="$(openssl rand -hex 12)"
+  quietly openssl pkcs12 -export -legacy \
+    -out "$work/rehearsal.p12" -inkey "$work/rehearsal.key" -in "$work/rehearsal.crt" \
+    -passout "pass:$rehearsal_pass"
+  rehearsal_b64="$(base64 <"$work/rehearsal.p12" | tr -d '\n')"
+  rehearsal_env="$work/rehearsal.env"
+  : >"$rehearsal_env"
+  if CI_KEYCHAIN_DIR="$ci_dir" GITHUB_ENV="$rehearsal_env" scripts/ci-keychain.sh create >"$work/out" 2>&1 &&
+    CI_KEYCHAIN_DIR="$ci_dir" GITHUB_ENV="$rehearsal_env" \
+      MACOS_CERT_P12_BASE64="$rehearsal_b64" MACOS_CERT_P12_PASSWORD="$rehearsal_pass" \
+      APPLE_API_KEY_P8="-----BEGIN PRIVATE KEY-----\nthrowaway\n-----END PRIVATE KEY-----" \
+      scripts/ci-keychain.sh import >>"$work/out" 2>&1 &&
+    security find-identity -p codesigning "$ci_dir/release.keychain-db" | grep -q "Metabrowser CI Keychain Rehearsal" &&
+    [[ "$(stat -f %Lp "$ci_dir/AuthKey.p8")" == 600 ]]; then
+    pass "ci-keychain.sh creates an ephemeral keychain, imports a throwaway identity and G2 cert, and writes mode-600 API key"
+  else
+    fail "ci-keychain.sh rehearsal failed: $(cat "$work/out")"
+  fi
+  CI_KEYCHAIN_DIR="$ci_dir" scripts/ci-keychain.sh cleanup >"$work/out" 2>&1 || true
+  rehearsal_after="$(security list-keychains -d user | parse_keychain_list)"
+  if [[ ! -e "$ci_dir" && "$rehearsal_after" == "$rehearsal_before" ]]; then
+    pass "ci-keychain.sh cleanup removes the ephemeral keychain and key files and restores the search list"
+  else
+    fail "ci-keychain.sh cleanup left state or altered search list: before=[$rehearsal_before] after=[$rehearsal_after]"
+  fi
+  # Forced import failure (wrong password) followed by cleanup still leaves nothing behind.
+  if CI_KEYCHAIN_DIR="$ci_dir" scripts/ci-keychain.sh create >"$work/out" 2>&1 &&
+    ! (CI_KEYCHAIN_DIR="$ci_dir" MACOS_CERT_P12_BASE64="$rehearsal_b64" MACOS_CERT_P12_PASSWORD="wrong-password" \
+      scripts/ci-keychain.sh import >>"$work/out" 2>&1) &&
+    CI_KEYCHAIN_DIR="$ci_dir" scripts/ci-keychain.sh cleanup >>"$work/out" 2>&1 &&
+    [[ ! -e "$ci_dir" && "$(security list-keychains -d user | parse_keychain_list)" == "$rehearsal_before" ]]; then
+    pass "ci-keychain.sh cleanup after a forced import failure removes the keychain and restores the search list"
+  else
+    fail "ci-keychain.sh forced-failure cleanup failed: $(cat "$work/out")"
+  fi
 else
   echo "note: the keychain reader's live checks run only on a CI runner (CI=true, RUNNER_TEMP set)"
 fi

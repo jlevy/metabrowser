@@ -98,16 +98,32 @@ check_build_provenance() {
 # immutable (O5), and says the rest waits for publication.
 check_publication() {
   local tag="$1" draft="$2" immutable="$3" output latest file
+  local unnotarized_alpha="${ALLOW_UNNOTARIZED_ALPHA:-0}"
   shift 3
   if [[ "$draft" == true ]]; then
     output="$(gh api "repos/$release_repository/immutable-releases" --jq .enabled 2>&1)" ||
       die "could not read whether immutable releases are on: $output"
-    [[ "$output" == true ]] ||
+    if [[ "$output" != true ]]; then
+      if [[ "$unnotarized_alpha" == 1 ]]; then
+        echo "release attestation: draft; immutable releases are off (turn them on in O5 before notarized releases)"
+        return 0
+      fi
       die "immutable releases are off for $release_repository, so publishing $tag would leave it mutable; turn them on first (O5)"
+    fi
     echo "release attestation: not yet, since $tag is a draft; immutable releases are on, so publishing makes it immutable; run this again once it is published"
     return 0
   fi
-  [[ "$immutable" == true ]] || die "$tag is published but not immutable; turn on immutable releases (O5) before publishing"
+  if [[ "$immutable" != true ]]; then
+    if [[ "$unnotarized_alpha" == 1 ]]; then
+      latest="$(gh api "repos/$release_repository/releases/latest" --jq .tag_name 2>&1)" ||
+        die "could not read the Latest release: $latest"
+      [[ "$latest" != "$tag" ]] ||
+        die "$tag is the repository's Latest release; publish it with --latest=false (gh release edit $tag --latest=false sets another)"
+      echo "release attestation: skipped (ALLOW_UNNOTARIZED_ALPHA=1, immutable releases are off); the Latest release is $latest"
+      return 0
+    fi
+    die "$tag is published but not immutable; turn on immutable releases (O5) before publishing"
+  fi
   output="$(gh release verify "$tag" --repo "$release_repository" 2>&1)" ||
     die "gh release verify $tag failed: $output"
   for file in "$@"; do

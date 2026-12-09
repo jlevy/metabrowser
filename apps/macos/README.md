@@ -502,9 +502,49 @@ The build’s outputs:
 
 0.1.0 ships without a cask: the tap and the cask follow the alpha’s first round of
 feedback (O6). Publishing the release does not publish to PyPI: `publish.yml` runs its
-job only for a `v` tag, the Python package’s. No workflow builds, signs, or drafts the
-release yet; that job is
-[planned](../../docs/project/architecture/arch-macos-app.md#planned).
+job only for a `v` tag, the Python package’s.
+
+### CI Releases (`.github/workflows/macos-release.yml`)
+
+Pushing or creating a `macos-v*` tag on GitHub triggers
+`.github/workflows/macos-release.yml`:
+
+1. **`check`** validates the tag against `apps/macos/VERSION`, confirms the tagged
+   commit is on `main`, checks that `apps/macos/release-notes/<VERSION>.md` exists and
+   `apps/macos/changelog.d/` has no leftover fragments, verifies
+   `MetabRequirement.isReleased` is true, and confirms no existing release for the tag
+   already has assets.
+2. **`sign`** runs on `macos-26` with `environment: macos-release` and `contents: read`
+   only, running `apps/macos/scripts/ci-release-build.sh` and always running
+   `apps/macos/scripts/ci-keychain.sh cleanup`. Signing and notarization are controlled
+   explicitly by `MACOS_RELEASE_SIGNING_MODE` in the workflow (never inferred and never
+   silently falling back):
+   - **`unsigned-alpha`** (used for `0.1.0` end-to-end pipeline verification): stubs out
+     Apple signing/notarization by running `scripts/release.sh` with `NOTARIZE=0` (ad
+     hoc signed DMG + `.sha256`), and records the stubbed status in the job summary.
+   - **`notarized`** (for `0.2.0`+ once O4 is configured): uses `scripts/ci-keychain.sh`
+     to import the CI Developer ID `.p12`, committed G2 intermediate, and App Store
+     Connect API key into an ephemeral keychain in `RUNNER_TEMP`, runs
+     `scripts/release.sh` with `NOTARIZE=1`, and uploads notary logs as workflow
+     artifacts.
+3. **`draft`** holds no Apple secrets, verifies the downloaded artifact checksum,
+   generates a GitHub build provenance attestation with
+   `actions/attest-build-provenance`, and creates the draft GitHub release with
+   `--draft --verify-tag --latest=false` (plus `--prerelease` for `0.x` or
+   `unsigned-alpha`).
+
+To verify an unnotarized alpha draft or release from CI, run
+`make macos-check-release TAG=macos-vX.Y.Z BUILT=ci ALLOW_UNNOTARIZED_ALPHA=1` (which
+checks assets, SHA-256, GitHub digests, `gh attestation verify` build provenance, and
+DMG integrity while noting that Developer ID signing and notarization are skipped;
+strict `NOTARIZE=1` with `EXPECTED_TEAM_ID` remains the default for notarized releases).
+
+To enable notarization in the next minor release:
+1. Complete Owner Setup O4 (`macos-release` environment with required reviewer and Apple
+   secrets) and O5 (immutable releases + tag ruleset).
+2. Flip `MACOS_RELEASE_SIGNING_MODE` from `unsigned-alpha` to `notarized` in
+   `.github/workflows/macos-release.yml` and bump `apps/macos/VERSION` (e.g. `0.2.0`).
+
 What a downloader of a signed release meets, from Gatekeeper’s first check to the
 privacy prompts, is in [the user guide](../../docs/guide-macos-app.md).
 
@@ -519,7 +559,7 @@ Each script’s header lists what it checks.
 | `scripts/check-signing.sh` (`make macos-signing-check`) | The release keychain, the identity, its expiry and issuer, the G2 intermediate, Xcode and notarytool, and the notary credentials; read-only | The build Mac, and each release’s preflight; macOS CI against a throwaway keychain |
 | `scripts/notarize.sh` | `syspolicy_check notary-submission` before each submission, and the notary log after it | Each submission |
 | `scripts/check-dmg.sh` | The image and its contents, the executable’s slices against the image’s name (and `EXPECTED_ARCHES`), the icons, the hardened runtime, and for a Developer ID build the secure timestamp, the Team ID, the chain, the stapled tickets, `spctl`, `syspolicy_check distribution`, and `codesign --check-notarization` | Every image built; macOS CI on both its images; the download check |
-| `scripts/check-release.sh` (`make macos-check-release`) | A draft or published release as downloaded: the exact attachments, the image checksum, both GitHub digests, the build provenance `BUILT` names, immutable releases on for a draft, and the immutable release and Latest once published, `check-dmg.sh` with `NOTARIZE=1` and `EXPECTED_TEAM_ID`, and that the app is the release variant, the tag’s version, and built from the tag’s commit; it quarantines a download that has none, for `LAUNCH=1` | Step 6 and step 8 of each release |
+| `scripts/check-release.sh` (`make macos-check-release`) | A draft or published release as downloaded: the exact attachments, the image checksum, both GitHub digests, the build provenance `BUILT` names, immutable releases on for a draft, and the immutable release and Latest once published, `check-dmg.sh` with `NOTARIZE=1` and `EXPECTED_TEAM_ID` (or explicit `ALLOW_UNNOTARIZED_ALPHA=1` for an unnotarized alpha), and that the app is the release variant, the tag’s version, and built from the tag’s commit; it quarantines a download that has none, for `LAUNCH=1` | Step 6 and step 8 of each release |
 | `scripts/launch-release.sh` (`LAUNCH=1`) | The first launch, which must be translocated, the relaunch and a move from Terminal, recorded, and a move in Finder, after which it must not be; the person’s confirmations | At the Mac only, never in CI |
 
 `scripts/test-release-logic.sh` runs what these scripts decide on stand-ins for Apple’s
