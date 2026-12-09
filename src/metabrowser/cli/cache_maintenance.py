@@ -31,6 +31,7 @@ from metabrowser.cache.listing import ListingLimitError
 from metabrowser.cache.locks import CACHE_USE_LOCK_PATH, exclusive_cache_lease, is_entry_name
 from metabrowser.cache.maintenance_protection import guard_protected_paths
 from metabrowser.cache.maintenance_tree import (
+    FINDER_METADATA,
     Bytes,
     CacheTree,
     Parts,
@@ -79,7 +80,9 @@ PLUGINS: Final = "plugins"
 CLEANUP: Final = "cleanup"
 _ADMISSION: Final = "legacy-admission-v1"
 _AREAS: Final = (SOURCES, REPOSITORY_STORES, LEGACY_REPOSITORY_STORES, STAGING, PLUGINS)
-_TOP_LEVEL: Final = frozenset((*_AREAS, LAYOUT_RECORD, CACHEDIR_TAG_PATH, "locks", CLEANUP))
+_TOP_LEVEL: Final = frozenset(
+    (*_AREAS, LAYOUT_RECORD, CACHEDIR_TAG_PATH, "locks", CLEANUP, FINDER_METADATA)
+)
 _SOURCE: Final = "source"
 _STORE: Final = "store"
 _SOFTSCHEMA_DATABASE: Final = re.compile(r"[0-9a-f]{64}\.sqlite")
@@ -251,12 +254,22 @@ class _Scan:
             links,
         )
 
-    def names(self, tree: CacheTree, path: Parts, *, present: bool = False) -> tuple[str, ...]:
+    def names(
+        self, tree: CacheTree, path: Parts, *, present: bool = False, finder_metadata: bool = False
+    ) -> tuple[str, ...]:
         try:
-            return tree.names(path, absent_ok=not present)
+            names = tree.names(path, absent_ok=not present)
         except _REFUSALS as error:
             self.problem(f"Cannot enumerate {'/'.join(path) or '.'!r}. {error}")
             return ()
+        if finder_metadata and FINDER_METADATA in names:
+            try:
+                tree.finder_metadata((*path, FINDER_METADATA))
+            except _REFUSALS as error:
+                self.problem(f"Cannot validate {'/'.join((*path, FINDER_METADATA))!r}. {error}")
+            else:
+                names = tuple(name for name in names if name != FINDER_METADATA)
+        return names
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,6 +286,7 @@ class _Inventory:
     scan: _Scan
     candidates: list[_Candidate] = field(default_factory=list[_Candidate])
     areas: dict[str, _Target] = field(default_factory=dict[str, _Target])
+    metadata: Bytes | None = field(default_factory=Bytes)
     pending: list[_Target] = field(default_factory=list[_Target])
     alias_complete: bool = True
     pending_complete: bool = True
@@ -425,6 +439,12 @@ def _root(tree: CacheTree) -> _Root:
             return _Root(
                 names, layout, "audit_only", "The cache tag does not identify a Metabrowser cache."
             )
+
+    if FINDER_METADATA in names:
+        try:
+            tree.finder_metadata((FINDER_METADATA,))
+        except _REFUSALS as error:
+            return _Root(names, layout, "audit_only", f"Cannot validate {FINDER_METADATA}. {error}")
 
     unknown = sorted(set(names) - _TOP_LEVEL)
     if unknown:
@@ -678,10 +698,15 @@ def _entry(
 
 def _catalog(tree: CacheTree, inventory: _Inventory) -> None:
     scan = inventory.scan
-    source_names = scan.names(tree, (SOURCES,), present=SOURCES in inventory.root.names)
+    source_names = scan.names(
+        tree, (SOURCES,), present=SOURCES in inventory.root.names, finder_metadata=True
+    )
     inventory.alias_complete = not scan.incomplete and all(is_slug(name) for name in source_names)
     store_names = scan.names(
-        tree, (REPOSITORY_STORES,), present=REPOSITORY_STORES in inventory.root.names
+        tree,
+        (REPOSITORY_STORES,),
+        present=REPOSITORY_STORES in inventory.root.names,
+        finder_metadata=True,
     )
     source_rows = [_source(tree, scan, name) for name in source_names if is_slug(name)]
     store_rows = [_store(tree, scan, name) for name in store_names if is_store_key(name)]
@@ -793,6 +818,12 @@ def _inventory(tree: CacheTree, root: _Root) -> _Inventory:
             "Close older cache users, then reopen a cached source with this release or review "
             "whole-cache cleanup before applying with --admit-legacy."
         )
+    if FINDER_METADATA in root.names:
+        try:
+            inventory.metadata = tree.finder_metadata((FINDER_METADATA,))
+        except _REFUSALS as error:
+            inventory.metadata = None
+            scan.problem(f"Cannot measure {FINDER_METADATA!r}. {error}")
     if root.layout and root.layout.format in ("f03", LAYOUT_FORMAT):
         _catalog(tree, inventory)
     for area in _AREAS:
@@ -842,16 +873,21 @@ def _result(
     home: Path, inventory: _Inventory, rows: Sequence[_Candidate], status: Status
 ) -> CacheResult:
     root = inventory.root
-    totals_known = not (set(root.names) - _TOP_LEVEL) and inventory.pending_complete
+    totals_known = (
+        not (set(root.names) - _TOP_LEVEL)
+        and inventory.pending_complete
+        and inventory.metadata is not None
+    )
+    total = _sum([*inventory.areas.values(), *inventory.pending]) if totals_known else None
+    if total is not None and inventory.metadata is not None:
+        total += inventory.metadata
     return {
         "status": status,
         "cache_root": str(home),
         "layout": root.layout.format if root.layout else None,
         "admission": root.admission,
         "entries": [item.row for item in rows],
-        "total": _size(
-            _sum([*inventory.areas.values(), *inventory.pending]) if totals_known else None
-        ),
+        "total": _size(total),
         "matching": _size(_sum([item.target for item in rows])),
         "staging": _area_size(inventory, STAGING),
         "plugins": _area_size(inventory, PLUGINS),

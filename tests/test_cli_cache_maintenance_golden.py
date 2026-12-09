@@ -503,3 +503,59 @@ def test_removing_a_borrowing_store_unlinks_shallow_without_touching_the_lender(
     assert not store.exists()
     assert _snapshot(checkout) == lender_before
     check_golden("cli-cache-cleanup-overlay.txt", _finish(session))
+
+
+@pytest.mark.parametrize("area", ["", "sources", "repos"])
+def test_finder_metadata_keeps_cleanup_inventory_complete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, area: str
+) -> None:
+    session, home = open_session(tmp_path, monkeypatch)
+    stable_console(monkeypatch)
+    with cache_use_scope():
+        build_populated_home(home)
+    baseline = json.loads(run_metab(["--cache-list", "--format", "json"]).stdout)
+    metadata = home / area / ".DS_Store"
+    metadata.write_bytes(b"Finder window metadata\n")
+    metadata.chmod(0o644)
+    info = metadata.stat()
+    before = _snapshot(home)
+
+    listed = _cache(session, "--cache-list")
+    assert listed["admission"] == "current"
+    assert not listed["incomplete"]
+    assert listed["diagnostics"] == []
+    assert listed["entries"] == baseline["entries"]
+    assert listed["total"] == {
+        "apparent_bytes": baseline["total"]["apparent_bytes"] + info.st_size,
+        "allocated_bytes": baseline["total"]["allocated_bytes"]
+        + info.st_blocks * POSIX_BLOCK_BYTES,
+    }
+    selectors = ("--source", FLASK_HTTPS.slug, "--store", FLASK_STORE.key)
+    preview = _cache(session, "--cache-clean", *selectors)
+    assert preview["error"] is None
+    assert set(_rows(preview["selected"])) == {
+        ("source", FLASK_HTTPS.slug),
+        ("store", FLASK_STORE.key),
+    }
+    threshold = _cache(session, "--cache-clean", "--min-size", "0")
+    assert threshold["error"] is None
+    assert not threshold["incomplete"]
+    assert _snapshot(home) == before
+
+    applied = _cache(session, "--cache-clean", *selectors, "--apply")
+    assert applied["error"] is None
+    assert set(_rows(applied["removed"])) == set(_rows(preview["selected"]))
+    assert not (home / source_directory(FLASK_HTTPS.slug)).exists()
+    assert not (home / store_directory(FLASK_STORE.key)).exists()
+    assert (metadata.stat().st_ino, metadata.stat().st_mode, metadata.read_bytes()) == before[
+        metadata.relative_to(home)
+    ]
+    cleared = _cache(session, "--cache-clean", "--all", "--apply")
+    assert cleared["error"] is None
+    assert not cleared["incomplete"]
+    assert metadata.exists() == (area == "")
+    assert _cache(session, "--cache-list")["total"] == {
+        "apparent_bytes": info.st_size if area == "" else 0,
+        "allocated_bytes": info.st_blocks * POSIX_BLOCK_BYTES if area == "" else 0,
+    }
+    check_golden("cli-cache-cleanup-finder.txt", _finish(session))
