@@ -12,7 +12,7 @@ export const DEFAULT_HISTORY_RANGE = "15m";
 /** @typedef {import("./usage-model.js").Usage} Usage */
 /** @param {string} folder
  * @param {ReturnType<typeof import('./poller.js').browserClock>} clock
- * @param {{fetch:(params:{folder:string,range:string,now?:number},signal:AbortSignal)=>Promise<Usage>, history:(usage:Usage)=>Promise<void>,live:(usage:Usage)=>void, following:(pressed:boolean)=>void,chosen:(range:string)=>void,error:(message:string)=>void,historyStatus:(message:string,reading?:boolean)=>void}} handlers
+ * @param {{fetch:(params:{folder:string,range:string,now?:number},signal:AbortSignal)=>Promise<Usage>, history:(usage:Usage)=>Promise<void>,live:(usage:Usage)=>void, following:(pressed:boolean)=>void,chosen:(range:string)=>void,error:(message:string)=>void,historyStatus:(message:string,preserveCharts?:boolean,reading?:boolean)=>void}} handlers
  */
 export function createUsageState(folder, clock, handlers) {
   let following = true;
@@ -139,7 +139,7 @@ export function createUsageState(folder, clock, handlers) {
     previousHistory = null;
     range = selected;
     handlers.chosen(range);
-    handlers.historyStatus("Reading model history…", true);
+    handlers.historyStatus("Reading model history…", true, true);
     requestHistory();
   }
 
