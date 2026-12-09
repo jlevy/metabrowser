@@ -3884,6 +3884,7 @@ declare global {
   }
   /** What a file's view header reads from its `/api/file` envelope. */
   type MetabrowserViewHeaderFile = {
+    projection_limited?: boolean;
     path: string;
     compressed?: boolean;
     /** The compression's name, as `gzip`, where the file is compressed on disk. */

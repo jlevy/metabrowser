@@ -53,7 +53,7 @@ $ metab root --show events.jsonl
 show: events.jsonl
 route: /view/events.jsonl
 kind: unknown-jsonl
-views: log (default, key V), raw (key S)
+views: log (default, key V), raw (key S), tail (key L)
 model: jsonl envelope; size=43
 ? 0
 ```
@@ -63,7 +63,7 @@ $ metab root --show session.jsonl
 show: session.jsonl
 route: /view/session.jsonl
 kind: agent-log
-views: session (default, key E), log (key V), charts (key C), raw (key S)
+views: session (default, key E), log (key V), charts (key C), raw (key S), tail (key L)
 model: jsonl envelope; size=66
 ? 0
 ```
