@@ -77,8 +77,7 @@ export const FILE_ROWS_OVERSCAN = 40;
  *   open: (route: {file: string, replace: boolean, jumped: boolean}) => void,
  *   leave: () => void,
  *   focusedIn: () => void,
- *   lastInput?: () => number | null,
- *   held?: (hold: "opening" | "lateRows", heldMs: number, outcome: string) => void,
+ *   held?: (hold: "opening", heldMs: number, outcome: string) => void,
  *   tree: MetabrowserChangedFilesTree | (() => PromiseLike<MetabrowserChangedFilesTree>),
  *   formatCount: (count: number) => string,
  *   id?: string,
@@ -93,17 +92,13 @@ export function mountFileTree(host) {
     role: "group",
     id,
   });
+  const listening = new AbortController();
+  const { signal } = listening;
   const spinner = h("span", { class: "mb-delayed-loading", "aria-hidden": "true" }, [
     h("span", { class: "spinner spinner-sm" }),
   ]);
   const lineText = h("span");
-  // A change to drawn rows that came with no recent input, offered at no cost in height
-  // (LATE_ROWS_MS): on the line when it is shown, and over the tree's top, floating, when it
-  // is not. A tree with no rows drawn draws its first rows and never shows it.
-  const offer = h("button", { type: "button", class: "github-pull-text-action", hidden: "" });
-  /** Whether the offer was last pressed from the keyboard, which scrolls to where focus goes. */
-  let offerByKey = false;
-  const line = h("p", { class: "github-pull-files-line" }, [spinner, lineText, offer]);
+  const line = h("p", { class: "github-pull-files-line" }, [spinner, lineText]);
   const notice = h("div", { class: "github-pull-files-notice-host" });
   const list = h("div", { class: "github-pull-files-rows" });
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
@@ -309,7 +304,14 @@ export function mountFileTree(host) {
    * Draw the rows near the view, and the anchor's, in their order; leave the rest out.
    * A drawn row keeps its element, so focus on it stays.
    */
-  function paintWindow() {
+  /**
+   * Paint the visible row window. When *previousIds* is provided (a live update to a tree
+   * that already had rows drawn), newly arrived and stat-changed visible rows flash with
+   * the shared `highlightChange` treatment.
+   *
+   * @param {ReadonlySet<string> | null} [previousIds]
+   */
+  function paintWindow(previousIds = null) {
     if (disposed || model === null || owner === null) {
       return;
     }
@@ -379,6 +381,9 @@ export function mountFileTree(host) {
         entry = build(row, at);
         drawn.set(row.id, entry);
         list.insertBefore(entry.element, cursor);
+        if (previousIds !== null && !previousIds.has(row.id)) {
+          window.metabrowser?.highlightChange?.(entry.element, { signal });
+        }
         built += 1;
         continue;
       }
@@ -386,6 +391,9 @@ export function mountFileTree(host) {
       if (entry.content !== content) {
         entry.element.replaceChildren(...partsOf(row));
         entry.content = content;
+        if (previousIds !== null) {
+          window.metabrowser?.highlightChange?.(entry.element, { signal });
+        }
         built += 1;
       }
       entry.at = at;
@@ -400,17 +408,51 @@ export function mountFileTree(host) {
     }
   }
 
+  /**
+   * First visible navigational row in the scroll container, used to keep the reader's
+   * viewport anchored when this tree grows or shrinks above their scroll position.
+   *
+   * @returns {HTMLElement | null}
+   */
+  function visibleScrollAnchor() {
+    const scroller = host.scrollRoot;
+    if (
+      scroller === null ||
+      typeof scroller.querySelectorAll !== "function" ||
+      typeof scroller.getBoundingClientRect !== "function"
+    ) {
+      return null;
+    }
+    const top = scroller.getBoundingClientRect().top;
+    for (const node of scroller.querySelectorAll(
+      ".github-pulls-row, .github-pull-file-row, .github-pull-folder-row",
+    )) {
+      if (
+        node instanceof HTMLElement &&
+        typeof node.getBoundingClientRect === "function" &&
+        node.getBoundingClientRect().bottom > top
+      ) {
+        return node;
+      }
+    }
+    return null;
+  }
+
   /** @param {FileTreeModel} next */
   function paint(next) {
     const focusedRetry = retryButton !== null && retryButton === document.activeElement;
-    const focusedOffer = offer === document.activeElement;
     const focused =
       removedFocus ??
       (focusedRetry ? retryButton : null) ??
       [...drawn.values()].find((entry) => entry.element === document.activeElement)?.element ??
       null;
     removedFocus = null;
-    const changedRows = model === null || model.rowsVersion !== next.rowsVersion;
+    const previousModel = model;
+    const changedRows = previousModel === null || previousModel.rowsVersion !== next.rowsVersion;
+    const previousIds =
+      changedRows && previousModel !== null && previousModel.rows.length > 0
+        ? new Set(previousModel.rows.map((row) => row.id))
+        : null;
     model = next;
     if (changedRows) {
       index = new Map(next.rows.map((row, at) => [row.id, at]));
@@ -420,14 +462,7 @@ export function mountFileTree(host) {
     group.setAttribute("aria-label", next.label);
     showState(next.expanded);
     lineText.textContent = next.line ?? (next.loading ? LISTING_FILES : "");
-    offer.textContent = next.offer ?? "";
-    offer.hidden = next.offer === null;
-    offer.classList.toggle("github-pull-files-offer-floating", next.offerFloats);
-    const offerHome = next.offerFloats ? group : line;
-    if (offer.parentNode !== offerHome) {
-      offerHome.append(offer);
-    }
-    line.hidden = next.line === null && !next.loading && (next.offer === null || next.offerFloats);
+    line.hidden = next.line === null && !next.loading;
     spinner.hidden = !next.loading;
     // The names breathe as paint; the rows stay fully usable, so the group is not marked busy.
     group.classList.toggle("mb-refreshing-group", next.refreshing);
@@ -465,21 +500,12 @@ export function mountFileTree(host) {
     if (live.textContent !== next.live) {
       live.textContent = next.live;
     }
-    paintWindow();
-    // A pressed offer goes as its rows are drawn: focus moves to the tree's anchor, as Right
-    // takes it, and to the pull request's row the tree hangs from when the tree has none.
-    if (focusedOffer && offer.hidden) {
-      const anchor = controller.anchor();
-      const arriving = anchor === null ? null : drawnElement(anchor);
-      if (arriving === null) {
-        host.leave();
-      } else {
-        arriving.focus({ preventScroll: true });
-        // A pointer pressed the offer where it is; only a key may have moved the reader away.
-        if (offerByKey) {
-          arriving.scrollIntoView({ block: "nearest" });
-        }
-      }
+    if (previousIds !== null && typeof window.metabrowser?.preserveScrollAnchor === "function") {
+      window.metabrowser.preserveScrollAnchor(host.scrollRoot, visibleScrollAnchor, () => {
+        paintWindow(previousIds);
+      });
+    } else {
+      paintWindow(previousIds);
     }
     // Transfer only focus this replacement removed; an unrelated control keeps its focus.
     // The settled anchor is drawn even when it was outside the previous row window.
@@ -548,7 +574,6 @@ export function mountFileTree(host) {
       open: host.open,
       routable: (path) => host.href(path) !== null,
       leave: host.leave,
-      ...(host.lastInput === undefined ? {} : { lastInput: host.lastInput }),
       ...(host.held === undefined ? {} : { held: host.held }),
       tree: host.tree,
     },
@@ -561,17 +586,6 @@ export function mountFileTree(host) {
     },
   );
 
-  const listening = new AbortController();
-  const { signal } = listening;
-  offer.addEventListener(
-    "click",
-    (event) => {
-      // A click from Enter or Space has no pointer press to count.
-      offerByKey = event.detail === 0;
-      controller.reveal();
-    },
-    { signal },
-  );
   /** @param {EventTarget | null} target */
   const rowOf = (target) =>
     target instanceof Element

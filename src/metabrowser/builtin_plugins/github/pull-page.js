@@ -4516,17 +4516,20 @@ export function filesAction(mounted, comparison, chosen = false) {
   if (comparison === null) {
     return "unavailable";
   }
-  if (mounted === null) {
+  const key = (/** @type {{left: string, right: string, route?: string}} */ pair) =>
+    `${pair.left}\0${pair.right}\0${pair.route ?? ""}`;
+  const decision = window.metabrowser.resolveLiveComparison({
+    drawnKey: mounted === null ? null : key(mounted),
+    nextKey: key(comparison),
+    pinned: chosen,
+  });
+  if (decision === "show") {
     return "mount";
   }
-  if (
-    mounted.left === comparison.left &&
-    mounted.right === comparison.right &&
-    mounted.route === comparison.route
-  ) {
-    return "keep";
+  if (decision === "keep" || decision === "offer") {
+    return decision;
   }
-  return chosen ? "offer" : "follow";
+  return "follow";
 }
 
 /**

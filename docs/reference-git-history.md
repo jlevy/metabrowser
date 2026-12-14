@@ -56,8 +56,8 @@ Space select the focused row.
 The selected commit opens in the main pane, and the address becomes that commit’s page.
 
 When you come back to Commits after `HEAD` has moved, as after a checkout or a commit,
-the graph reloads. If branches move while you scroll an open list, the list says
-**History changed since this list loaded.** and offers **Refresh**.
+the graph reloads. If branches move while you scroll an open list, the list refreshes
+automatically in place while keeping your selected commit and scroll position.
 
 ## A Commit’s Page
 

@@ -47,6 +47,7 @@ for (const name of ["navigation.js", "git-path.js"]) {
   vm.runInNewContext(fs.readFileSync(file, "utf8"), routeContext, { filename: file });
 }
 globalThis.window = {
+  metabrowser: require("./changed-files-tree-fixture.js").liveUpdateSdk(),
   MetabrowserGitPath: routeContext.MetabrowserGitPath,
   MetabrowserNavigationRoute: routeContext.MetabrowserNavigationRoute,
 };
@@ -106,8 +107,8 @@ async function scriptedPoll(page, pending, current, lacking) {
       // The comparison drawn, which each read after it is asked `since`.
       since: () => body.drawn?.key ?? null,
       render(model) {
-        const action = page.answerAction(body, model.envelope, false, model.failed);
-        body = page.bodyAnswered(body, model.envelope, false, model.failed);
+        const action = page.answerAction(body, model.envelope, model.failed);
+        body = page.bodyAnswered(body, model.envelope, model.failed);
         rendered.push({
           state: model.envelope?.state ?? null,
           pending: model.envelope?.pending ?? null,
@@ -506,7 +507,7 @@ function bodySession(page, pending, current, notLinear, left) {
       // drawn Docs or Changes.
       column: page.bodyInColumn(body, tab) ? "reading" : "full pane",
       notices: page
-        .statusNotices(envelope, body, null, failed, true)
+        .statusNotices(envelope, body, null, failed)
         .map((notice) => `${notice.text}${notice.action ? ` [${notice.action}]` : ""}`),
     });
   };
@@ -524,7 +525,7 @@ function bodySession(page, pending, current, notLinear, left) {
   };
   const answer = (step, next) => {
     envelope = next;
-    body = page.bodyAnswered(body, envelope, true, failed);
+    body = page.bodyAnswered(body, envelope, failed);
     plan(step);
   };
 
@@ -551,9 +552,11 @@ function bodySession(page, pending, current, notLinear, left) {
   failed = [11];
   answer("its fetch failed", grown);
   failed = [];
-  answer("8 leaves instead: another comparison, offered", left);
+  answer("8 leaves instead: another comparison, adopted automatically", left);
+  body = page.bodyEarlier(body);
+  plan("the reader goes back to earlier comparison (pinned)");
   body = page.bodyTaken(body, envelope);
-  plan("the reader takes it");
+  plan("the reader takes the newer comparison");
   answer("the stack can no longer be shown as one", notLinear);
   tab = "docs";
   body = page.bodyOpened(body, "");
@@ -593,7 +596,6 @@ function noticeSession(page, current, lacking, left) {
   });
   const steps = [];
   let body = page.NO_BODY;
-  let interacted = false;
   let envelope = null;
   const plan = (step) => {
     const planned = page.bodyPlan(body, envelope, "changes", []);
@@ -606,29 +608,24 @@ function noticeSession(page, current, lacking, left) {
       do: planned.action.do === "mount" ? `mount ${planned.action.tab}` : planned.action.do,
       drawn: body.drawn === null ? null : (named.get(body.drawn.key) ?? "another"),
       notices: page
-        .statusNotices(envelope, body, null, [], interacted)
+        .statusNotices(envelope, body, null, [])
         .map((notice) => `${notice.text}${notice.action ? ` [${notice.action}]` : ""}`),
       since: body.drawn === null ? null : (named.get(body.drawn.key) ?? "another"),
     });
   };
   const answer = (step, next) => {
     envelope = next;
-    body = page.bodyAnswered(body, envelope, interacted, []);
+    body = page.bodyAnswered(body, envelope, []);
     plan(step);
   };
   answer("70, drawn", current);
-  answer("looks the same, before the reader's move: 70's stays", since(lacking, current));
-  answer("looks different, before the reader's move: drawn at once", since(left, current));
-
-  body = page.NO_BODY;
-  answer("70 again, drawn", current);
-  interacted = true;
-  answer("looks the same, after the reader scrolls: 70's stays", since(lacking, current));
-  answer("70's again", current);
+  answer("looks the same: 70's stays", since(lacking, current));
   answer("looks different while 10 is fetched: held", { ...since(left, current), pending: [10] });
-  answer("looks different, 10 fetched: offered", since(left, current));
+  answer("looks different, 10 fetched: adopted automatically", since(left, current));
+  body = page.bodyEarlier(body);
+  plan("the reader goes back to 70 (pinned, newer offered)");
   body = page.bodyTaken(body, envelope);
-  plan("the reader takes it");
+  plan("the reader takes the newer comparison");
 
   // The server no longer keeps the comparison drawn.
   body = page.NO_BODY;
@@ -636,13 +633,11 @@ function noticeSession(page, current, lacking, left) {
   answer("looks the same, 70's gone: drawn in its place", { ...lacking, moved: null });
   body = page.NO_BODY;
   answer("70 drawn again", current);
-  answer("looks different while 10 is fetched, 70's gone: offered", {
+  answer("looks different while 10 is fetched, 70's gone: adopted at once", {
     ...left,
     pending: [10],
     moved: null,
   });
-  body = page.bodyTaken(body, envelope);
-  plan("the reader takes it, 70's gone");
   return steps;
 }
 
@@ -678,23 +673,21 @@ function caughtUpSession(page, current) {
   };
   const steps = [];
   let body = page.NO_BODY;
-  let interacted = false;
   const answer = (step, envelope) => {
-    const action = page.answerAction(body, envelope, interacted, []);
-    body = page.bodyAnswered(body, envelope, interacted, []);
+    const action = page.answerAction(body, envelope, []);
+    body = page.bodyAnswered(body, envelope, []);
     steps.push({
       step,
       action,
       drawn: body.drawn?.key === drawnKey ? "70" : "another",
       notices: page
-        .statusNotices(envelope, body, null, [], interacted)
+        .statusNotices(envelope, body, null, [])
         .map((notice) => `${notice.text}${notice.action ? ` [${notice.action}]` : ""}`),
     });
   };
   answer("70, drawn", current);
   answer("8's record catches up, looks the same: kept", caught);
-  interacted = true;
-  answer("the reader scrolls; 10 gains two commits: offered", grew);
+  answer("10 gains two commits: adopted automatically with quiet note", grew);
   return steps;
 }
 
@@ -710,11 +703,16 @@ function guidedSession(page, pending, current, notLinear, left) {
   let body = page.NO_BODY;
   let guide = null;
   let envelope = null;
-  const step = (name, next, take = false) => {
+  const step = (name, next, mode = "answer") => {
     envelope = next;
     guide = page.guideShown(guide, envelope);
     const tab = page.shownTab("", envelope, guide);
-    body = take ? page.bodyTaken(body, envelope) : page.bodyAnswered(body, envelope, true, []);
+    body =
+      mode === "take"
+        ? page.bodyTaken(body, envelope)
+        : mode === "earlier"
+          ? page.bodyEarlier(body)
+          : page.bodyAnswered(body, envelope, []);
     const planned = page.bodyPlan(body, envelope, tab, []);
     body = planned.body;
     if (planned.action.do === "mount") {
@@ -732,8 +730,9 @@ function guidedSession(page, pending, current, notLinear, left) {
   step("before any answer", null);
   step("current", current);
   step("a member's push, fetched", pending);
-  step("current again, another comparison", left);
-  step("the reader takes it", left, true);
+  step("current again, another comparison (auto-adopted)", left);
+  step("the reader goes back to earlier comparison", left, "earlier");
+  step("the reader takes newer comparison", left, "take");
   step("the stack cannot be shown", notLinear);
   step("the guide's block removed", { ...left, guide: null });
   return steps;
@@ -776,20 +775,21 @@ async function main() {
     ...envelope,
     moved: { since: current.comparison.key, members: [] },
   });
+  const pinnedAt = (envelope) => ({ ...at(envelope), pinned: true });
   const comparison = [
-    ["nothing drawn, pending", page.answerAction(page.NO_BODY, pending, false, [])],
-    ["nothing drawn, current", page.answerAction(page.NO_BODY, current, false, [])],
-    ["drawn, the same answer", page.answerAction(at(current), current, true, [])],
-    ["drawn, the stack now absent", page.answerAction(at(current), notLinear, true, [])],
-    ["drawn, another that looks the same", page.answerAction(at(current), kept(lacking), true, [])],
-    ["drawn, another that looks the same, gone", page.answerAction(at(current), lacking, true, [])],
-    ["drawn, another, before the reader's move", page.answerAction(at(current), left, false, [])],
-    ["drawn, another, after the reader's move", page.answerAction(at(current), left, true, [])],
-    ["drawn, another, while 10 is fetched", page.answerAction(at(current), waiting, true, [])],
-    ["drawn, another, once 10's fetch failed", page.answerAction(at(current), waiting, true, [10])],
+    ["nothing drawn, pending", page.answerAction(page.NO_BODY, pending, [])],
+    ["nothing drawn, current", page.answerAction(page.NO_BODY, current, [])],
+    ["drawn, the same answer", page.answerAction(at(current), current, [])],
+    ["drawn, the stack now absent", page.answerAction(at(current), notLinear, [])],
+    ["drawn, another that looks the same", page.answerAction(at(current), kept(lacking), [])],
+    ["drawn, another that looks the same, gone", page.answerAction(at(current), lacking, [])],
+    ["drawn, another, settled (auto-adopt)", page.answerAction(at(current), left, [])],
+    ["drawn, another, pinned by reader (offer)", page.answerAction(pinnedAt(current), left, [])],
+    ["drawn, another, while 10 is fetched", page.answerAction(at(current), waiting, [])],
+    ["drawn, another, once 10's fetch failed", page.answerAction(at(current), waiting, [10])],
     [
       "drawn, another, while 10 is fetched, gone",
-      page.answerAction(at(current), { ...waiting, moved: null }, true, []),
+      page.answerAction(at(current), { ...waiting, moved: null }, []),
     ],
   ];
   // Whether Guided Review reads an edit of its guide at the comparison drawn: the stack's
@@ -840,24 +840,6 @@ async function main() {
   const notices = noticeSession(page, current, lacking, left);
   const caught_up = caughtUpSession(page, current);
 
-  // Which keys the document hears are the reader's move on the page (`readerKey`): one with
-  // focus in the page or on nothing in particular, but for a modifier pressed alone, which
-  // may begin a chord that leaves the page. A node is a name here; the page contains those
-  // whose name begins with "page".
-  const pageNode = { contains: (node) => typeof node === "string" && node.startsWith("page") };
-  const doc = { body: "body", documentElement: "root" };
-  const reader_keys = [
-    ["j in the page", { key: "j", target: "page file list" }],
-    ["Enter on the page's link", { key: "Enter", target: "page link" }],
-    ["j on the body", { key: "j", target: "body" }],
-    ["Escape on the root", { key: "Escape", target: "root" }],
-    ["a in the shell's search field", { key: "a", target: "search field" }],
-    ["Meta alone in the page", { key: "Meta", target: "page file list" }],
-    ["Shift alone on the body", { key: "Shift", target: "body" }],
-    ["Control alone on the body", { key: "Control", target: "body" }],
-    ["Alt alone on the body", { key: "Alt", target: "body" }],
-  ].map(([name, event]) => [name, page.readerKey(event, pageNode, doc)]);
-
   // The header from the page's first paint, when the Pulls tab knows the stack and its lists
   // titled and stated its members, through each answer, and for a stack the Pulls tab does
   // not know. Its rows stay those of the first paint; only the status line comes and goes.
@@ -900,7 +882,6 @@ async function main() {
         drawn ? { ...page.NO_BODY, drawn: envelope.comparison, answer: envelope } : page.NO_BODY,
         null,
         failedNow,
-        true,
       ),
       drawn,
       // Five minutes after the members' records were fetched.
@@ -1031,59 +1012,59 @@ async function main() {
     ...pending,
     members: pending.members.map((member) => ({ ...member, fetching: member.number === 8 })),
   };
-  const drawnBody = page.bodyAnswered(page.NO_BODY, current, true, []);
+  const drawnBody = page.bodyAnswered(page.NO_BODY, current, []);
   const sixMissing = { ...current, lacking: [218, 222, 224, 225, 226, 227] };
   const activity = {
     missing: page.bodyPlan(page.NO_BODY, pending, "changes", []).action,
     all_failed: page.bodyPlan(page.NO_BODY, pending, "changes", [8, 10]).action,
     active_with_failure: {
-      updating: page.stackUpdating(activePending, drawnBody, [10], true, true),
-      notices: page.statusNotices(activePending, drawnBody, null, [10], true),
+      updating: page.stackUpdating(activePending, drawnBody, [10], true),
+      notices: page.statusNotices(activePending, drawnBody, null, [10]),
     },
-    queued: page.stackUpdating(pending, drawnBody, [], true, true),
-    offline: page.stackUpdating(activePending, drawnBody, [10], true, false),
-    unreadable: page.statusNotices(activePending, drawnBody, page.UNREADABLE, [10], true),
+    queued: page.stackUpdating(pending, drawnBody, [], true),
+    offline: page.stackUpdating(activePending, drawnBody, [10], false),
+    unreadable: page.statusNotices(activePending, drawnBody, page.UNREADABLE, [10]),
     six_omissions: page.statusNotices(
       sixMissing,
-      page.bodyAnswered(page.NO_BODY, sixMissing, true, []),
+      page.bodyAnswered(page.NO_BODY, sixMissing, []),
       null,
       [],
-      true,
     ),
   };
   const oldMissing = { ...current, lacking: [7] };
   const newMissing = { ...left, lacking: [8] };
-  const retainedBody = page.bodyAnswered(page.NO_BODY, oldMissing, true, []);
+  const retainedBody = page.bodyAnswered(page.NO_BODY, oldMissing, []);
+  const pinnedBody = { ...retainedBody, pinned: true };
   const omissionStates = [
-    ["pending", pending],
+    ["pending", retainedBody, pending],
     [
       "held",
+      retainedBody,
       { ...newMissing, pending: [10], moved: { since: current.comparison.key, members: [] } },
     ],
-    ["offered", newMissing],
-    ["absent", notLinear],
+    ["pinned_offer", pinnedBody, newMissing],
+    ["absent", retainedBody, notLinear],
   ];
-  activity.retained_omissions = omissionStates.map(([step, envelope]) => {
-    const nextBody = page.bodyAnswered(retainedBody, envelope, true, []);
-    const notices = page.statusNotices(envelope, nextBody, null, [], true);
+  activity.retained_omissions = omissionStates.map(([step, base, envelope]) => {
+    const nextBody = page.bodyAnswered(base, envelope, []);
+    const notices = page.statusNotices(envelope, nextBody, null, []);
     assert.deepEqual(notices.find((notice) => notice.kind === "lacking")?.pulls, [7]);
     return { step, notices };
   });
-  const takenBody = page.bodyTaken(retainedBody, newMissing);
-  activity.accepted_omissions = page.statusNotices(newMissing, takenBody, null, [], true);
+  const adoptedBody = page.bodyAnswered(retainedBody, newMissing, []);
+  activity.adopted_omissions = page.statusNotices(newMissing, adoptedBody, null, []);
   assert.deepEqual(
-    activity.accepted_omissions.find((notice) => notice.kind === "lacking")?.pulls,
+    activity.adopted_omissions.find((notice) => notice.kind === "lacking")?.pulls,
     [8],
   );
-  activity.expired_with_failure = page.statusNotices(
+  activity.pinned_expired_with_failure = page.statusNotices(
     { ...newMissing, moved: null, pending: [8, 10], members: activePending.members },
-    retainedBody,
+    pinnedBody,
     null,
     [10],
-    true,
   );
-  assert.ok(activity.expired_with_failure.some((notice) => notice.action === "take"));
-  assert.ok(activity.expired_with_failure.some((notice) => notice.action === "retry"));
+  assert.ok(activity.pinned_expired_with_failure.some((notice) => notice.action === "take"));
+  assert.ok(activity.pinned_expired_with_failure.some((notice) => notice.action === "retry"));
   assert.ok(activity.active_with_failure.updating);
   assert.ok(!activity.queued && !activity.offline, "unconfirmed activity has no progress");
 
@@ -1116,7 +1097,6 @@ async function main() {
         notices,
         activity,
         caught_up,
-        reader_keys,
         header,
         sentences,
         tally_order: tallyOrder,

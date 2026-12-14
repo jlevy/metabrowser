@@ -1948,10 +1948,42 @@ type MetabrowserTreemapLayoutApi = {
   worstAspect(areas: Array<number>, side: number): number;
 };
 
+type MetabrowserLiveComparisonAction = "wait" | "show" | "keep" | "hold" | "follow" | "offer";
+
+type MetabrowserLiveComparisonInput = Readonly<{
+  drawnKey: string | null;
+  nextKey: string | null;
+  equivalent?: boolean;
+  pending?: boolean;
+  pinned?: boolean;
+  kept?: boolean;
+}>;
+
+type MetabrowserAnchoredScrollInput = Readonly<{
+  anchorIndex: number;
+  rowHeight: number;
+  offset: number;
+  fallbackTop: number;
+}>;
+
+type MetabrowserScrollAnchor =
+  | HTMLElement
+  | Readonly<{ element: HTMLElement; resolve?: () => HTMLElement | null }>;
+
 type MetabrowserSdk = {
   /** Tint a visible live change with the shared row flash, ending on animation or disposal. */
   highlightChange(element: HTMLElement, options?: { signal?: AbortSignal }): void;
   clearChangeHighlight(element: HTMLElement): void;
+  /** Decide how a live comparison view handles a newer answer (`offer` only when `pinned`). */
+  resolveLiveComparison(input: MetabrowserLiveComparisonInput): MetabrowserLiveComparisonAction;
+  /** Compute `scrollTop` to keep a fixed-height anchored row stationary after insertions above it. */
+  anchoredScrollTop(input: MetabrowserAnchoredScrollInput): number;
+  /** Patch DOM inside *mutate* while keeping the anchored element stationary in *scroller*. */
+  preserveScrollAnchor(
+    scroller: HTMLElement | null,
+    readAnchor: () => MetabrowserScrollAnchor | null,
+    mutate: () => void,
+  ): void;
   ageBucket(mtimeSeconds: number | null | undefined): MetabrowserAgeBucket | null;
   /** An age as every surface draws one (`MetabrowserFormatters.ageLabel`): its label in its
    *  freshness class, after `options.className`, which places it. */

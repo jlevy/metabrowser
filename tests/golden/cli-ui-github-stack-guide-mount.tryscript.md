@@ -232,8 +232,8 @@ $ node tests/dom/github-stack-guide-mount-session.js
     "asks": "70 1 <base> <draft_head> ebfe45cd812c6d00f8d4a921576b31d7"
   },
   "below_moved": {
+    "auto_note": "#8 has 2 new commits.Show earlier comparison",
     "offer": "#8 has 2 new commits.Show the new comparison",
-    "reads_before_next": 2,
     "asks": "70 2 <base> <draft_head> ebfe45cd812c6d00f8d4a921576b31d7",
     "document_at": "<draft_head>"
   },
@@ -253,7 +253,7 @@ $ node tests/dom/github-stack-guide-mount-session.js
   "left": {
     "tab": "Changes",
     "read_aborted": false,
-    "summaries_drawn": 2,
+    "summaries_drawn": 4,
     "diffs_drawn": 2,
     "changes_drawing": {
       "summary": false,

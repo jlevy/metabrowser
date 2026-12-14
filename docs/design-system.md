@@ -1447,7 +1447,7 @@ the control does, not from where the answer comes from:
 
 | Word | What it does | Where |
 | --- | --- | --- |
-| Refresh | Asks for the current state of what the view shows, in place: the page stays, and what is on screen stays until the answer replaces it ([Refreshing Content](#refreshing-content)). The answer may come from the disk, the repository, GitHub, or a mirror’s origin; the reader asks for the same thing, so the word is the same | The top of the navigation pane on every page and under every tab, for everything the page shows; the Commits tab after “No commits yet.” and after “History changed since this list loaded.” |
+| Refresh | Asks for the current state of what the view shows, in place: the page stays, and what is on screen stays until the answer replaces it ([Refreshing Content](#refreshing-content)). The answer may come from the disk, the repository, GitHub, or a mirror’s origin; the reader asks for the same thing, so the word is the same | The top of the navigation pane on every page and under every tab, for everything the page shows; the Commits tab after “No commits yet.” |
 | Fetch | The first ask for something not held at all, where there is nothing yet to refresh | A pull request’s status line before its record, and the Changes body’s “Changes have not been fetched.” |
 | Retry | Asks again for what failed, beside the sentence that says what failed | A pull request’s status line after a failed fetch or refresh, the Changes body, a page of history, a commit a mirror lacks, a folder Overview panel |
 | Reload page | Reloads the whole page, as the browser’s Reload does, where the page itself is out of date | The ref selector’s and the freshness row’s “The server now serves another revision” |
@@ -5207,30 +5207,32 @@ navigates, when the page is hidden, and once a pause after the last move or scro
 (`PLACE_SAVE_MS`), because browsers bound history writes and a write a key press would
 use up the one a record’s address needs.
 
-**A live table moves nothing under the reader.** When its file changes, the table reads
-the rows it holds again with the same question, gathering a burst of changes for
-`LIVE_COALESCE_MS` (`builtin_plugins/table/table-view.js`). A row whose cells changed,
-and a row that arrived where the reader is, flash once in `--row-flash-bg`, as
-[Live Row Arrivals](#live-row-arrivals) do; a row that would land above the first row on
-screen is offered as a “3 new rows” `.btn` in the toolbar rather than drawn, and taking
-it draws the rows, goes to the first, and puts the keyboard on it.
-The scroll position, the focused row and the selected rows (by key, or by position where
-rows have none), an open menu, and what is typed but not sent stay as they were, and a
-read whose rows are the same draws nothing.
-A **Live** `.btn` beside it, whose label is its state and whose accessible name is the
-action, pauses the table and then reads **Paused · 2 changes**; pressing it again reads
-once. An open record has its own, since the toolbar is hidden while it shows, and is
-drawn again only when its cells change, keeping the keyboard on its control.
-Both the offer and the Live control sit between the fit note and Columns, and once shown
-keep their slot while hidden, so the toolbar keeps its box
+**A live table updates automatically without moving what is under the reader.** When its
+file changes, the table reads the rows it holds again with the same question, gathering
+a burst of changes for `LIVE_COALESCE_MS` (`builtin_plugins/table/table-view.js`). Every
+changed or newly arrived row merges directly and flashes once in `--row-flash-bg`, as
+[Live Row Arrivals](#live-row-arrivals) do.
+When rows insert or leave above the first visible row, `anchoredScrollTop`
+(`static/plugin-sdk-views.js`) compensates `scrollTop` so the visible rows stay
+stationary while the new rows are already present above; at the top of the table
+(`scrollTop === 0`), newly arrived rows appear immediately in view.
+The focused row and the selected rows (by key, or by position where rows have none), an
+open menu, and what is typed but not sent stay as they were, and a read whose rows are
+the same draws nothing.
+A **Live** `.btn` between the fit note and Columns, whose label is its state and whose
+accessible name is the action, pauses the table and then reads **Paused · 2 changes**;
+pressing it again reads once.
+An open record has its own, since the toolbar is hidden while it shows, and is drawn
+again only when its cells change, keeping the keyboard on its control.
+Once shown, the Live control keeps its slot while hidden, so the toolbar keeps its box
 ([Regions Keep Their Boxes](#regions-keep-their-boxes)). A read is spaced from the last
 by `LIVE_COST_SPACING` times what that one took, and none is made while the page is
 hidden; it reads once when shown.
 A read that fails keeps the rows on screen with a notice saying they are the last read,
 a watch the page could not register says the table is not following its file, and a
 column the address named that is gone is dropped from the address with a notice.
-The offer when it appears, Paused, and a failure until a read succeeds are each
-announced once in the view’s one polite live region.
+Paused and a failure until a read succeeds are each announced once in the view’s one
+polite live region.
 
 `tests/dom/table-view-session.js` runs the view’s behavior from the command line, and
 `tests/test_table_view_chrome.py` checks in Chrome what only layout and the browser’s
@@ -5395,6 +5397,38 @@ Under `prefers-reduced-motion: reduce` a reveal appears at once.
 WebKit, the macOS app’s engine, runs the reveal unprefixed: `@keyframes`, `animation`,
 and the `scale` property need no `-webkit-` form there, unlike `user-select`. A new
 reveal uses `--motion-reveal` rather than a duration of its own.
+
+### Automatic Live Updates
+
+**Every live or refreshed view updates automatically in place.** Lists, trees, tables,
+and comparison pages never withhold ready data behind timer, interaction, or
+above-viewport “Show more” / “new rows” buttons.
+Instead, each surface preserves the reader’s place through the shared SDK primitives in
+`static/plugin-sdk-views.js`:
+
+- **`resolveLiveComparison(input)`** governs live comparison surfaces (`pull-page.js`
+  and `stack-page.js`). It returns `"offer"` only when `pinned === true`, so withholding
+  a settled update on an unpinned view is structurally unreachable.
+- **`preserveScrollAnchor(scroller, readAnchor, mutate)`** keeps an anchored element
+  stationary in its scroll container when DOM rows grow or shrink above it (used by the
+  PR changed-files tree in `pull-files-view.js`).
+- **`anchoredScrollTop(input)`** keeps an anchored row stationary in a virtualized
+  fixed-row-height list when rows insert or leave above it (used by the Live Data Table
+  in `table-view.js`).
+
+Manual confirmation is permitted for exactly three named exceptions:
+
+1. **Explicit user pin or backtrack:** a pinned commit SHA whose branch moved (`Switch`
+   in `source-freshness.js`), or an earlier PR/stack comparison the reader explicitly
+   went back to (`pinned: true`).
+2. **Explicit user pause:** the Live Data Table’s `Live` / `Paused` toggle while paused.
+3. **Hard boundary or unrecoverable failure:** `Reload page` when the server switched to
+   another revision, or `Retry` when a fetch failed or a continuously churning history
+   walk exhausted `MAX_STALE_AUTO_REFRESHES`.
+
+`test_live_updates_follow_automatically_by_construction` in
+`tests/test_design_vocabulary.py` enforces this rule across all browser scripts and
+stylesheets.
 
 ### Live Row Arrivals
 

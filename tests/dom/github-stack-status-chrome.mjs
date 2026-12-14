@@ -403,7 +403,29 @@ try {
     !liveAfterFetch.includes("Fetching") && !liveAfterFetch.includes("Waiting"),
     liveAfterFetch,
   );
-  // An expired comparison is offered immediately even when one member failed and another fetches.
+  // A retained comparison move auto-adopts with a quiet change note and Show earlier comparison
+  // beside Retry; clicking Show earlier comparison pins the prior pair so an expired newer
+  // comparison is offered immediately beside Retry while preserving the pinned omissions.
+  answer = {
+    ...drawnMissing,
+    comparison: { ...current.comparison, key: "e".repeat(32), right: current.comparison.left },
+    members: pending.members,
+    pending: [10],
+    lacking: [8],
+    moved: { since: current.comparison.key, members: [] },
+  };
+  await waitFor(
+    "document.querySelector('.github-pull-stack-take') !== null && document.querySelector('.github-pull-remedy') !== null",
+  );
+  const autoControls = await evaluate(
+    "[...document.querySelectorAll('.github-pull-status .notice-row > button')].map(b => b.textContent.trim())",
+  );
+  check(
+    "Retry precedes Show earlier comparison in actual DOM order",
+    autoControls[0]?.includes("Retry") && autoControls[1]?.includes("Show earlier comparison"),
+    JSON.stringify(autoControls),
+  );
+  await evaluate("document.querySelector('.github-pull-stack-take').click()");
   answer = {
     ...drawnMissing,
     comparison: { ...current.comparison, key: "f".repeat(32), right: current.comparison.left },
@@ -413,7 +435,7 @@ try {
     moved: null,
   };
   await waitFor(
-    "document.querySelector('.github-pull-stack-take') !== null && document.querySelector('.github-pull-remedy') !== null",
+    "document.querySelector('.github-pull-stack-take')?.textContent?.includes('Show the new comparison') && document.querySelector('.github-pull-remedy') !== null",
   );
   const controls = await evaluate(
     "[...document.querySelectorAll('.github-pull-status .notice-row > button')].map(b => b.textContent.trim())",

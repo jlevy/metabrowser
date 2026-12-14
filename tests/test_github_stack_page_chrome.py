@@ -33,10 +33,12 @@ card's head is. ``METABROWSER_STACK_PAGE_SHOTS`` names a directory for its
 screenshots too.
 
 The third serves the stand-in and moves #70 under its page, to 10 alone and back, as
-``tests/dom/github-stack-page-notice-chrome.mjs`` describes: before the reader does anything
-the new comparison is drawn with no notice, after a wheel on the page it is offered with what
-changed, "#8 joined the stack.", and its button draws it and clears the notice. Which answer
-does what is the browserless session's (``answerAction``); this holds the page's glue to it.
+``tests/dom/github-stack-page-notice-chrome.mjs`` describes: both before and after a
+wheel on the page, the new comparison is adopted automatically with a quiet change note
+naming #8 and **Show earlier comparison**; clicking **Show earlier comparison** pins the
+prior pair and offers **Show the new comparison**, which returns to the latest and clears
+the notice. Which answer does what is the browserless session's (``answerAction``); this
+holds the page's glue to it.
 ``METABROWSER_STACK_PAGE_SHOTS`` names a directory for its screenshots too.
 
 Without Chrome this skips (``require_chrome`` in ``tests/required_tools.py``). The test owns

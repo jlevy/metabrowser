@@ -1741,7 +1741,6 @@ _INHERITED_METADATA: tuple[tuple[str, str], ...] = (
     ("github/styles.css", ".github-pulls-empty"),
     ("github/styles.css", ".github-pulls-foot"),
     ("github/styles.css", ".github-pull-files-line"),
-    ("github/styles.css", ".github-pull-files-offer-floating"),
     ("structured-tree.css", ".tok-meta"),
 )
 
@@ -3325,6 +3324,55 @@ def test_no_pull_request_surface_says_it_may_be_out_of_date() -> None:
     assert sources
     for source in sources:
         assert "may be out of date" not in source.read_text(encoding="utf-8").lower(), source.name
+
+
+def test_live_updates_follow_automatically_by_construction() -> None:
+    """Every live view updates automatically in place through shared SDK primitives.
+
+    Guards the design-system rule ("Automatic Live Updates"): comparison controllers
+    delegate to `window.metabrowser.resolveLiveComparison` (where `"offer"` is only
+    reachable for an explicit user pin), scrolled lists and trees anchor through
+    `preserveScrollAnchor` or `anchoredScrollTop`, and no browser script or stylesheet
+    withholds refreshed rows behind timer, interaction, or above-viewport offer buttons.
+    """
+
+    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    assert "### Automatic Live Updates" in doc
+    assert "test_live_updates_follow_automatically_by_construction" in doc
+
+    pull_page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
+    stack_page = (REPO_ROOT / BUILTIN_PLUGINS / "github/stack-page.js").read_text(encoding="utf-8")
+    assert "resolveLiveComparison(" in pull_page, "pull-page.js must use resolveLiveComparison"
+    assert "resolveLiveComparison(" in stack_page, "stack-page.js must use resolveLiveComparison"
+
+    pull_files_view = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-files-view.js").read_text(
+        encoding="utf-8"
+    )
+    table_view = (REPO_ROOT / BUILTIN_PLUGINS / "table/table-view.js").read_text(encoding="utf-8")
+    assert "preserveScrollAnchor(" in pull_files_view, (
+        "pull-files-view.js must anchor scrolled live updates via preserveScrollAnchor"
+    )
+    assert "anchoredScrollTop(" in table_view, (
+        "table-view.js must anchor virtualized live updates via anchoredScrollTop"
+    )
+
+    forbidden = re.compile(
+        r"(?:\bLATE_ROWS_MS\b|\bofferFloats\b|\btable-offer\b|\bgit-history-stale\b"
+        r"|Show the updated list|History changed since this list loaded\."
+        r"|Show \$\{[^}]*\} more file)",
+    )
+    browser_sources = [
+        *STATIC.rglob("*.js"),
+        *STATIC.rglob("*.css"),
+        *(REPO_ROOT / BUILTIN_PLUGINS).rglob("*.js"),
+        *(REPO_ROOT / BUILTIN_PLUGINS).rglob("*.css"),
+    ]
+    offenders = [
+        f"{path.relative_to(REPO_ROOT)}: {match.group(0)}"
+        for path in sorted(browser_sources)
+        if (match := forbidden.search(path.read_text(encoding="utf-8"))) is not None
+    ]
+    assert not offenders, "Withheld live-update patterns are forbidden: " + ", ".join(offenders)
 
 
 def _srgb(value: str) -> tuple[float, float, float]:

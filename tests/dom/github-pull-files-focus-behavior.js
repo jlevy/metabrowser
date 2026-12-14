@@ -293,27 +293,29 @@ async function run() {
   }
   await walkClaims(mountFileTree);
   results.push({ scenario: "refreshing", paints: await refreshingPaint(mountFileTree) });
-  results.push({ scenario: "offer pressed", ...(await offerFocus(mountFileTree, 0)) });
-  results.push({ scenario: "offer clicked", ...(await offerFocus(mountFileTree, 1)) });
+  results.push({
+    scenario: "late page auto-updates",
+    ...(await latePageAutoUpdate(mountFileTree)),
+  });
   return results;
 }
 
 /**
- * A list's first page comes late into the expanded, empty tree and is drawn, with no offer
- * painted; its second page comes late too and is offered on the tree's line, since rows are
- * drawn now. Pressing the offer draws them and leaves focus on the tree's anchor, never on the
- * document body. Only a press from the keyboard, a click whose `detail` is 0, scrolls to the
- * anchor: a pointer pressed the offer where it is.
+ * A list's first page comes late into the expanded tree and draws; its second page comes a
+ * second later with no user input and draws automatically in place, highlighting the newly
+ * arrived row, preserving the reader's focus, and never rendering a manual offer button.
  *
  * @param {Function} mountFileTree
- * @param {number} detail The click's count of pointer presses.
  */
-async function offerFocus(mountFileTree, detail) {
+async function latePageAutoUpdate(mountFileTree) {
   const realNow = Date.now;
   let now = 0;
   Date.now = () => now;
   const timers = new Map();
+  const highlighted = [];
+  let scrollAnchorCalls = 0;
   try {
+    const liveSdk = require("./changed-files-tree-fixture.js").liveUpdateSdk();
     globalThis.window = {
       setTimeout(callback, delay) {
         const id = Symbol();
@@ -323,6 +325,15 @@ async function offerFocus(mountFileTree, detail) {
       clearTimeout: (id) => timers.delete(id),
       requestAnimationFrame: () => 1,
       cancelAnimationFrame() {},
+      metabrowser: {
+        highlightChange(element) {
+          highlighted.push(element.dataset.id);
+        },
+        preserveScrollAnchor(scroller, readAnchor, mutate) {
+          scrollAnchorCalls += 1;
+          liveSdk.preserveScrollAnchor(scroller, readAnchor, mutate);
+        },
+      },
     };
     document.body = new Element("body");
     document.activeElement = document.body;
@@ -332,7 +343,6 @@ async function offerFocus(mountFileTree, detail) {
     owner.dataset.id = "owner";
     document.body.append(parent);
     parent.append(owner, changeLine);
-    /** The reads of the list not yet answered, oldest first. */
     const reads = [];
     const view = mountFileTree({
       decorateExternalLink:
@@ -356,14 +366,7 @@ async function offerFocus(mountFileTree, detail) {
       open() {},
       leave: () => owner.focus(),
       focusedIn() {},
-      lastInput: () => 0,
     });
-    /**
-     * One page of a two-page list GitHub fills.
-     *
-     * @param {string[]} files
-     * @param {number} offset
-     */
     const page = (files, offset) => {
       const complete = offset > 0;
       return {
@@ -406,7 +409,6 @@ async function offerFocus(mountFileTree, detail) {
     view.attach(parent, owner, changeLine);
     view.controller.expand();
     await settle();
-    // The opening's bound passes: the tree opens on its loading line, and the list comes late.
     now = 150;
     for (const [id, timer] of [...timers]) {
       timers.delete(id);
@@ -415,8 +417,8 @@ async function offerFocus(mountFileTree, detail) {
     const line = view.group.children.find(
       (element) => element.getAttribute("class") === "github-pull-files-line",
     );
-    const offer = () =>
-      view.group.children.concat(line.children).find((each) => each.tagName === "BUTTON");
+    const hasButton = () =>
+      view.group.children.concat(line.children).some((each) => each.tagName === "BUTTON");
     const drawnNames = () =>
       view.group.children
         .find((element) => element.getAttribute("class") === "github-pull-files-rows")
@@ -424,8 +426,12 @@ async function offerFocus(mountFileTree, detail) {
     now = 2000;
     reads.shift()(page(["a.py", "b.py"], 0));
     await settle();
-    const first = { drawn: drawnNames(), offer: offer().hidden ? null : offer().textContent };
-    // The next poll, a second later with no input since, brings the second page.
+    const first = drawnNames();
+    const firstRow = view.group.children
+      .find((element) => element.getAttribute("class") === "github-pull-files-rows")
+      .children.find((row) => row.dataset.id === "a.py");
+    firstRow.focus();
+    // Second page arrives 1 s later with no user input: draws automatically in place.
     now = 3000;
     for (const [id, timer] of [...timers]) {
       timers.delete(id);
@@ -434,18 +440,11 @@ async function offerFocus(mountFileTree, detail) {
     await settle();
     reads.shift()(page(["c.py"], 2));
     await settle();
-    assert.equal(offer().hidden, false, "a late change to drawn rows is offered");
-    const offered = offer().textContent;
-    offer().focus();
-    scrolled.length = 0;
-    offer().listeners.get("click")({ detail });
-    await settle();
-    assert.notEqual(document.activeElement, document.body, "focus stays in the tree");
-    const focused = document.activeElement.dataset.id;
-    const scrolls = scrolled.length;
+    assert.equal(hasButton(), false, "late page draws automatically without an offer button");
     const drawn = drawnNames();
+    const focused = document.activeElement.dataset.id;
     view.dispose();
-    return { first, offered, focus: focused, scrolls, drawn };
+    return { first, drawn, focus: focused, highlighted, scrollAnchored: scrollAnchorCalls > 0 };
   } finally {
     Date.now = realNow;
   }

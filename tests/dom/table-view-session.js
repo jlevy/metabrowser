@@ -310,6 +310,7 @@ function keyOf(route, params) {
 const shellSdk = require("./sdk-sandbox.js").createSdkSandbox().metabrowser;
 const sdk = {
   menus: shellSdk.menus,
+  anchoredScrollTop: shellSdk.anchoredScrollTop,
   fileTypeIcon: (path) => ({
     ...shellSdk.fileTypeIcon(path),
     style: `--fixture-file-color:${path}`,
@@ -951,11 +952,9 @@ function flashing(view) {
 
 function liveShown(view, extra = {}) {
   const page = shown(view, { rows: 10 });
-  const offer = find(view.container, hasClass("table-offer"));
   return {
     requests: takeRequests(),
     pill: pill(view),
-    offer: offer.hidden ? null : text(offer),
     flashing: flashing(view),
     announced: text(find(view.container, (node) => node.attributes.get("aria-live") === "polite")),
     status: page.status,
@@ -1043,15 +1042,9 @@ async function liveTable() {
   tick(LIVE_COALESCE);
   await settle();
   step(
-    "live: resumed: the row that sorts above the reader's place offered, the one below drawn, the focus kept",
+    "live: resumed: rows above and below drawn automatically, scrollTop compensated, focus kept",
     { scrollTop: view.scroller.scrollTop, ...liveShown(view) },
   );
-  click(find(view.container, hasClass("table-offer")));
-  await settle();
-  step("live: the offer taken: the new row drawn, the view at it, and the keyboard on it", {
-    scrollTop: view.scroller.scrollTop,
-    ...liveShown(view),
-  });
 
   // Every write to the live region, so a step can say what was announced and how often.
   const announcements = [];
@@ -1069,7 +1062,9 @@ async function liveTable() {
     },
   });
 
-  // Two rows selected, and a row element marked, so a step can tell it was not drawn again.
+  // Two rows selected from the top, and a row element marked, so a step can tell it was not drawn again.
+  rowsOf(view)[0].focus();
+  key(rowsOf(view)[0], "Home");
   key(documentStandIn.activeElement, "ArrowDown", { shiftKey: true });
   rowsOf(view)[0].kept = true;
   fileChanges("G5");
@@ -1253,7 +1248,8 @@ async function liveWindowTable() {
 function liveInvariants() {
   const row = (key, value) => ({ key, cells: { v: value } });
   const before = [row("a", 1), row("b", 2), row("c", 3), row("d", 4)];
-  // A row before the reader's place arrives offered; one after it, drawn; a changed one flashes.
+  // Rows before and after the reader's place are both merged directly; changed and arrived flash;
+  // anchorKey names the surviving anchor row for scrollTop compensation.
   const merged = model.liveMerge({
     before,
     after: [row("n", 0), row("a", 1), row("b", 2), row("c", 30), row("m", 9), row("d", 4)],
@@ -1261,27 +1257,21 @@ function liveInvariants() {
   });
   assert.deepEqual(
     merged.rows.map((item) => item.key),
-    ["a", "b", "c", "m", "d"],
+    ["n", "a", "b", "c", "m", "d"],
   );
-  assert.deepEqual([merged.changed, merged.arrived, merged.offered], [["c"], ["m"], 1]);
-  // At the top nothing is above the reader: every new row is drawn.
+  assert.deepEqual([merged.changed, merged.arrived, merged.anchorKey], [["c"], ["n", "m"], "c"]);
+  // At the top nothing is anchored: anchorKey is null so scrollTop stays at 0.
   assert.equal(
-    model.liveMerge({ before, after: [row("n", 0), ...before], anchor: null }).offered,
-    0,
+    model.liveMerge({ before, after: [row("n", 0), ...before], anchor: null }).anchorKey,
+    null,
   );
-  // The anchor row gone: the next row still there places "above".
+  // The anchor row gone: anchorKey falls back to the next surviving row after it.
   const gone = model.liveMerge({
     before,
     after: [row("n", 0), row("a", 1), row("d", 4)],
     anchor: 1,
   });
-  assert.deepEqual([gone.offered, gone.removed], [1, 2]);
-  // Accepted, the offered rows are drawn.
-  assert.equal(
-    model.liveMerge({ before, after: [row("n", 0), ...before], anchor: 2, accept: true })
-      .arrived[0],
-    "n",
-  );
+  assert.deepEqual([gone.anchorKey, gone.removed], ["d", 2]);
   assert.equal(model.livePillText(false, 4), "Live");
   assert.equal(model.livePillText(true, 0), "Paused");
   assert.equal(model.livePillText(true, 1), "Paused · 1 change");

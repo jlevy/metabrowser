@@ -5043,7 +5043,6 @@ export function mountPullsPanel(container, ctx, mb) {
           }
           focusedTree = number;
         },
-        lastInput: () => lastInputAt,
         held: (hold, heldMs, outcome) =>
           mb.perf.measure(`githubPulls:${hold}Hold`, () => {}, { number, heldMs, outcome }),
         tree: loadChangedFiles,
@@ -6859,18 +6858,6 @@ export function mountPullsPanel(container, ctx, mb) {
   );
   /** @type {number | undefined} */
   let peekTimer;
-  // The reader's last press or key anywhere, which a tree's late rows wait for.
-  /** @type {number | null} */
-  let lastInputAt = null;
-  for (const type of ["pointerdown", "keydown"]) {
-    document.addEventListener(
-      type,
-      () => {
-        lastInputAt = Date.now();
-      },
-      { capture: true, signal },
-    );
-  }
   list.addEventListener(
     "pointerover",
     (event) => {

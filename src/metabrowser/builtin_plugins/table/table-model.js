@@ -1103,8 +1103,9 @@ export function rowPosition(key) {
 // ── Live ──────────────────────────────────────────────────────
 //
 // When its file changes, the view reads the rows it holds again with the same question
-// and merges the answer here: what changed, what arrived, what left, and which rows stay
-// out of the drawing because they would land above the reader's place.
+// and merges the answer here: what changed, what arrived, what left, and which surviving
+// row anchors the viewport so rows arriving above it adjust `scrollTop` automatically
+// ("Automatic Live Updates" in docs/design-system.md).
 
 /**
  * A row's cells as one comparable string.
@@ -1120,26 +1121,24 @@ function cellsOf(row) {
  *
  * *before* is the rows held over the range read again, *after* the rows the read
  * answered over it, and *anchor* the index in *before* of the first row on screen, or
- * null when the reader is at the top, where nothing is above them. A row is the same row
- * when its key is: a source's key, or a keyless row's position in the file.
+ * null when the reader is at the top. A row is the same row when its key is: a source's
+ * key, or a keyless row's position in the file.
  *
- * New rows that would land above the anchor are offered, not drawn, so the rows under the
- * reader stay where they are (docs/design-system.md, "Live Row Arrivals"); `accept`
- * draws them. Every other new row is drawn and flashes, as does each row whose cells
- * changed.
+ * Every new and changed row is drawn automatically and flashes; `anchorKey` names the
+ * anchor row (or the first surviving row after it) so the view keeps the reader's place
+ * stationary via `anchoredScrollTop` when rows insert or leave above it.
  *
  * @param {{
  *   before: ReadonlyArray<TableRow>,
  *   after: ReadonlyArray<TableRow>,
  *   anchor: number | null,
- *   accept?: boolean,
  * }} input
  * @returns {{
  *   rows: TableRow[],
  *   changed: string[],
  *   arrived: string[],
- *   offered: number,
  *   removed: number,
+ *   anchorKey: string | null,
  * }}
  */
 export function liveMerge(input) {
@@ -1147,7 +1146,8 @@ export function liveMerge(input) {
   /** @type {Map<string, TableRow>} */
   const held = new Map(before.map((row) => [row.key, row]));
   const read = new Set(after.map((row) => row.key));
-  // The anchor row, or the first row after it still there, places "above".
+  // The anchor row, or the first row after it still present, keeps the viewport steady.
+  /** @type {string | null} */
   let anchorKey = null;
   if (anchor !== null) {
     for (let index = anchor; index < before.length; index++) {
@@ -1157,23 +1157,13 @@ export function liveMerge(input) {
       }
     }
   }
-  const anchorAt = anchorKey === null ? (anchor === null ? 0 : after.length) : -1;
   /** @type {TableRow[]} */
   const rows = [];
   const changed = [];
   const arrived = [];
-  let offered = 0;
-  let above = anchor !== null;
-  for (const [index, row] of after.entries()) {
-    if (row.key === anchorKey || (anchorAt >= 0 && index >= anchorAt)) {
-      above = false;
-    }
+  for (const row of after) {
     const old = held.get(row.key);
     if (old === undefined) {
-      if (above && !input.accept) {
-        offered += 1;
-        continue;
-      }
       arrived.push(row.key);
     } else if (cellsOf(old) !== cellsOf(row)) {
       changed.push(row.key);
@@ -1181,7 +1171,7 @@ export function liveMerge(input) {
     rows.push(row);
   }
   const removed = before.filter((row) => !read.has(row.key)).length;
-  return { rows, changed, arrived, offered, removed };
+  return { rows, changed, arrived, removed, anchorKey };
 }
 
 /**

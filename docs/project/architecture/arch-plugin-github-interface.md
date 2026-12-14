@@ -685,22 +685,14 @@ A tree waits up to `FILES_OPEN_HOLD_MS` for the cached list before it paints ope
 cached list opens in one step at its height; past that, it shows its loading line,
 “Listing changed files…” with the shared delayed spinner, until the files arrive, and
 draws its first rows whenever they come.
-Once rows are drawn, a change to them (a list’s further pages, or a refresh that changes
-it) that comes `LATE_ROWS_MS` after the reader’s last press or key is offered rather
-than drawn: **Show N more files** or **Show the updated list of N files**, on the tree’s
-line, or floating over its top when the line is hidden, so drawn rows never move without
-input. A refresh that lists no files is offered as **Show the updated list (no files)**,
-and the rows drawn meanwhile keep no line saying there are none; once the reader asks
-for the empty list, the tree says “No changed files.”
-A read or a refresh that answers that the server no longer holds the list is offered as
-**Show the updated list (not listed)**: the drawn rows stay as the files last listed,
-breathing while the list is listed again rather than sitting under the loading line.
-The offer says what the tree holds, not what the latest answer says, so it stands across
-a refresh’s answer that carries no rows, and it is withdrawn once a read brings back the
-same files.
-**An offer stands in only for a change to drawn rows.** An expanded tree with
-none drawn never shows one.
-`test_a_tree_opens_once_and_never_grows_without_input` holds both.
+Once rows are drawn, every later page, refreshed file list, emptied list, or unavailable
+state updates the tree automatically in place
+([Automatic Live Updates](../../design-system.md#automatic-live-updates)).
+`pull-files-view.js` wraps row-window updates in the SDK’s `preserveScrollAnchor` so
+growing or shrinking a tree above the reader’s scroll position never shifts the visible
+rows, and marks newly arrived or stat-changed rows with `highlightChange`.
+`test_a_tree_opens_once_and_updates_automatically` holds the opening and live-update
+invariants.
 
 The tree draws a viewport window, keeping its focused anchor mounted.
 Counts name the files fetched and say when the list is partial or capped; the rows do
@@ -1416,23 +1408,22 @@ Each part of a pull request’s page, and what the stack’s page does with it:
   says the stack has none takes it away, as a pull request’s record does.
 - **Status notices:** adapted.
   Each condition has its own [notice box](../../design-system.md#notices): a failed
-  read, a new comparison offered, members the top does not contain, and members being
-  fetched or that could not be.
-  An omitted pull request’s number links to its Changes.
-  Retry and Show the new comparison sit beside their own messages in a wrapping
-  `.notice-row`, numbered in that order (`numberHeaderControls`). Fetching has a neutral
-  indeterminate [progress bar](../../design-system.md#loading-chrome) after the quiet
-  period; a failed fetch and its Retry remain visible while other members load.
+  read, a quiet change note after auto-following a newer comparison (with Show earlier
+  comparison when retained) or an offer of a newer comparison while the reader pinned an
+  earlier one, members the top does not contain, and members being fetched or that could
+  not be. An omitted pull request’s number links to its Changes.
+  Retry and Show the new comparison (or Show earlier comparison) sit beside their own
+  messages in a wrapping `.notice-row`, numbered in that order (`numberHeaderControls`).
+  Fetching has a neutral indeterminate
+  [progress bar](../../design-system.md#loading-chrome) after the quiet period; a failed
+  fetch and its Retry remain visible while other members load.
   Polls keep the loading node and its quiet period.
   Pending members between attempts or while offline have a waiting notice without an
   animated bar; reconnecting waits for a fresh read before claiming activity.
   One live region announces only changed messages.
   The omission warning belongs to the comparison on screen and stays with it while a
-  replacement is pending, unavailable, or offered.
-  A new comparison is offered only when it would change what the reader sees, the two
-  commits or the files the comparison keeps, and only once the reader has done something
-  on the page: before then, the page is catching up as members’ records arrive, and
-  draws the new one with no notice ([A New Comparison](#a-new-comparison)).
+  replacement is pending, unavailable, held, or pinned
+  ([A New Comparison](#a-new-comparison)).
 - **Size line:** adapted.
   The pull request’s [change size line](arch-plugin-diff-interface.md#change-size-line),
   said of the comparison drawn (`stackSizeInput`): the commits the sentence counts, the
@@ -1527,28 +1518,24 @@ freshness ink.
 
 #### A New Comparison
 
-**A new comparison is drawn without a word until the reader has done something on the
-page, and offered with what changed after.** A stack’s members’ records arrive one at a
-time when its page opens on a stale cache, each one a new comparison, so a notice then
-would describe the page catching up, and a reader who has not moved has nothing to lose
-to a redraw. One rule decides each answer (`answerAction` in `stack-page.js`):
+**A stack page follows new comparisons automatically through `resolveLiveComparison`**,
+matching single-PR Changes (`filesAction` in `pull-page.js`). One rule decides each
+answer (`answerAction` in `stack-page.js`, delegating to
+`window.metabrowser.resolveLiveComparison`):
 
-- **Before the reader’s first move**, a wheel, a touch, a press, or a key on the page,
-  or opening another tab or a file, a new comparison is drawn in place of the old.
 - **One that looks the same**, the same two commits and the same files with the same
-  totals (`comparisonLook`), is no change, before or after that move: Docs, Changes, and
-  the Diff summary are drawn from those alone, so the page goes on drawing the one it
-  has, and the reader keeps their place.
-  The server keeps the one drawn admitted while the page’s poll names it (`since`),
-  unless the stack moves more than `MAX_RETAINED_STACK_PAIRS` times between two polls,
-  as it can while the page is out of sight; an answer then says it no longer keeps it
-  (no `moved`), and the page draws the new one in its place if it looks the same and
-  otherwise offers it at once, so a refusal of what the page draws always has a remedy
-  in reach.
-- **While a member it waits on is fetched**, it is held, and a notice with a progress
-  bar says “Fetching #10 before its new comparison can be shown…”.
-- **Otherwise it is offered** in a notice box, with Show the new comparison, which draws
-  it and clears the notice.
+  totals (`comparisonLook`), is no change: Docs, Changes, and the Diff summary are drawn
+  from those alone, so the page keeps drawing the one it has while the server retains it
+  (`since` / `MAX_RETAINED_STACK_PAIRS`), and adopts silently if it was evicted.
+- **While a member it waits on is fetched** and the drawn pair is still retained, the
+  update is held briefly with the progress bar so the page does not repaint twice
+  mid-refresh.
+- **Once settled (or if the drawn pair was evicted)**, the new comparison is adopted
+  automatically in place, accompanied by a quiet change note naming what moved and a
+  **Show earlier comparison** button when the server retained the prior pair.
+- **Only when the reader explicitly clicks Show earlier comparison (`pinned: true`)**
+  does `answerAction` return `"offer"` with **Show the new comparison**, keeping the
+  chosen earlier comparison until the reader asks to return to the latest.
 
 The notice says what became of each member since the comparison drawn, top first, in one
 sentence (`changeText`): “#845 has 2 new commits, #843 was merged, and #848 joined the

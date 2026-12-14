@@ -38,6 +38,11 @@
   // rows is enough that the page usually lands before the user reaches
   // the end.
   const PAGE_AHEAD_PX = 240;
+  // Consecutive `history_stale` answers automatically retried in place before
+  // surfacing a retryable page failure, so a repo mutating faster than a walk
+  // can complete never loops unboundedly ("Automatic Live Updates" in
+  // docs/design-system.md).
+  const MAX_STALE_AUTO_REFRESHES = 2;
 
   /**
    * The panel's whole mutable state. Kept in one object so a reload can
@@ -55,7 +60,7 @@
    * @property {number | null} failedPage Logical page whose request failed.
    * @property {string | null} retryCursor Cursor retained for an in-place retry.
    * @property {boolean} retryInitial Whether the failed request starts a session.
-   * @property {boolean} stale The server answered that this walk's refs moved.
+   * @property {boolean} retryStaleRefresh Whether Retry should start a fresh in-place walk.
    * @property {boolean} endReached Git reported the real end of this session.
    * @property {string | null} headRevision
    * @property {string | null} headRef
@@ -89,7 +94,7 @@
       failedPage: null,
       retryCursor: null,
       retryInitial: false,
-      stale: false,
+      retryStaleRefresh: false,
       endReached: false,
       headRevision: null,
       headRef: null,
@@ -228,6 +233,7 @@
   /** @type {Map<number, number>} */
   const headReads = new Map();
   let recoveringSession = false;
+  let staleAutoRefreshes = 0;
   /** @type {{start: number, end: number} | null} */
   let wantedRange = null;
   /** @type {Promise<void> | null} */
@@ -795,6 +801,7 @@
     const requestGeneration = historyGeneration;
     const requestState = state;
     let recoverSession = false;
+    let staleRefresh = false;
     let loaded = false;
     try {
       /** @type {Record<string, string>} */
@@ -819,10 +826,15 @@
         }
         recoverSession = failure === "recover";
         if (failure === "stale") {
-          state.stale = true;
           // The refs moved, and a replace ref or a graft among them changes a commit's
           // first parent, so a kept comparison may no longer be the answer.
           clearComparisonCache();
+          if (!refreshing && staleAutoRefreshes < MAX_STALE_AUTO_REFRESHES) {
+            staleRefresh = true;
+            staleAutoRefreshes += 1;
+          } else {
+            state.retryStaleRefresh = true;
+          }
         }
         throw new Error(`HTTP ${response.status}`);
       }
@@ -853,13 +865,15 @@
       }
       state.retryCursor = null;
       state.retryInitial = false;
+      state.retryStaleRefresh = false;
+      staleAutoRefreshes = 0;
       loaded = true;
     } catch {
       if (
         requestGeneration === historyGeneration &&
         state === requestState &&
         !recoverSession &&
-        !state.stale
+        !staleRefresh
       ) {
         state.failed = true;
         state.failedPage = expectedPage;
@@ -876,6 +890,8 @@
     }
     if (recoverSession && requestGeneration === historyGeneration && state === requestState) {
       await recoverHistorySession();
+    } else if (staleRefresh && requestGeneration === historyGeneration && state === requestState) {
+      await refreshHistory({ inPlace: true, selectedId: state.selectedId });
     }
     return loaded;
   }
@@ -969,7 +985,7 @@
           return;
         }
         renderVirtualRows(true);
-        if (state.failed || state.stale) {
+        if (state.failed) {
           wantedRange = null;
         }
       }
@@ -2142,9 +2158,7 @@
       placeholder.className = "git-history-page-placeholder";
       placeholder.style.height = `${(ordinal - missingStart) * graphModule().SWIMLANE_HEIGHT}px`;
       placeholder.setAttribute("role", "status");
-      if (state.stale) {
-        placeholder.appendChild(staleHistoryNotice());
-      } else if (state.failed && state.failedPage !== null) {
+      if (state.failed && state.failedPage !== null) {
         placeholder.appendChild(failedPageNotice());
       } else {
         // A pending page shows the shape of the rows it is holding space
@@ -2365,12 +2379,7 @@
       scroller.focus({ preventScroll: true });
       state.focusSuspended = true;
     }
-    if (
-      mounted.length < range.end - range.start &&
-      !state.loading &&
-      !state.failed &&
-      !state.stale
-    ) {
+    if (mounted.length < range.end - range.start && !state.loading && !state.failed) {
       scheduleRangeLoad(range);
     }
     if (
@@ -2674,30 +2683,6 @@
   }
 
   /**
-   * The typed stale state: the refs this walk was fingerprinted by moved, so the
-   * rows above are history as it was when the list loaded. Refresh starts a new
-   * walk over the refs as they are now.
-   *
-   * @returns {HTMLElement}
-   */
-  function staleHistoryNotice() {
-    const notice = document.createElement("div");
-    notice.className = "git-graph-more git-graph-more-failed git-history-stale";
-    notice.setAttribute("role", "status");
-    const text = document.createElement("span");
-    text.textContent = "History changed since this list loaded.";
-    const refresh = document.createElement("button");
-    refresh.type = "button";
-    refresh.className = "btn git-history-refresh";
-    refresh.textContent = "Refresh";
-    refresh.addEventListener("click", () => {
-      void refreshHistory();
-    });
-    notice.append(text, refresh);
-    return notice;
-  }
-
-  /**
    * A page of history that did not load, where its rows go or at the list's end: what
    * failed, and Retry, which asks for that page again (`retryFailedPage`).
    *
@@ -2719,9 +2704,14 @@
     return notice;
   }
 
-  /** Retry the exact failed append or replay request. */
+  /** Retry the exact failed append or replay request (or restart a stale walk). */
   async function retryFailedPage() {
     if (!state.failed || state.failedPage === null) {
+      return;
+    }
+    if (state.retryStaleRefresh) {
+      staleAutoRefreshes = 0;
+      await refreshHistory({ inPlace: true, selectedId: state.selectedId });
       return;
     }
     await loadPage(state.retryCursor, state.failedPage, { initial: state.retryInitial });
@@ -2747,8 +2737,6 @@
       trailing.style.setProperty("--git-skeleton-row-height", `${graphModule().SWIMLANE_HEIGHT}px`);
       trailing.style.height = `${graphModule().SWIMLANE_HEIGHT * 2}px`;
       trailing.setAttribute("aria-label", "Loading more history");
-    } else if (state.stale) {
-      trailing = staleHistoryNotice();
     } else if (state.failed && state.failedPage === state.nextPageNumber) {
       trailing = failedPageNotice();
     }
@@ -3585,7 +3573,7 @@
       return;
     }
     renderVirtualRows();
-    if (state.loading || state.failed || state.stale || !state.cursor) {
+    if (state.loading || state.failed || !state.cursor) {
       return;
     }
     const remaining = content.scrollHeight - content.scrollTop - content.clientHeight;

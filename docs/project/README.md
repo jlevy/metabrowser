@@ -94,6 +94,10 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Automatic live updates by construction](specs/active/plan-2026-12-14-automatic-live-updates.md):
+  shared SDK primitives, structural vocabulary guardrails, and automatic in-place
+  updates across the PR changed-files tree, Stack Overview, Commits tab, and Live Data
+  Table
 - [The demo video as a release artifact](specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md):
   a draft for leading the README with the scripted demo video of the macOS app’s window,
   a 60 fps animated WebP with a GIF fallback and a reduced-motion still, the MP4 linked
