@@ -118,13 +118,13 @@ Three interlocking layers guarantee consistency by construction:
 2. **Four surface updates.**
    - **PR changed-files tree (`pull-files-tree.js`, `pull-files-view.js`,
      `github/styles.css`):**
-     - Remove `LATE_ROWS_MS`, `withheld`, `offer`, `offerFloats`, `takeOffer()`,
-       `lateRows` hold telemetry, the floating `.github-pull-files-offer-floating`
-       button, and `lastInput` wiring from the tree controller and view.
-     - Keep `OPENING_HOLD_MS` solely for the initial cold-open hold before any rows
+     - Remove `LATE_ROWS_MS`, `withheld`, `offer`, `offerFloats`, `reveal()`, `lateRows`
+       hold telemetry, the floating `.github-pull-files-offer-floating` button, and
+       `lastInput` wiring from the tree controller and view.
+     - Keep `FILES_OPEN_HOLD_MS` solely for the initial cold-open hold before any rows
        paint (Case 2 loading chrome, never withholding updates to drawn rows).
-     - Apply every arriving file list immediately via `applyList`, preserving expanded
-       folders, selection, and anchor settlement.
+     - Apply every arriving file list immediately via `take()` / `rebuild()`, preserving
+       expanded folders, selection, and anchor settlement.
      - In `pull-files-view.js`, use `preserveScrollAnchor` on `host.scrollRoot` when
        updating a scrolled tree whose rows above the viewport change height, and call
        `highlightChange` on newly arrived or stat-changed visible rows.
@@ -135,21 +135,22 @@ Three interlocking layers guarantee consistency by construction:
        Keep `"hold"` only while member fetches are still actively in flight and the
        server still retains the drawn pair, so the page does not repaint twice
        mid-refresh; once settled, auto-adopt (`"follow"`).
-     - Record the replaced comparison (`followedFrom`) and render a quiet, non-blocking
-       info note naming what changed (reusing `changeText`), with a
+     - Record the replaced comparison (`followed`) and render a quiet, non-blocking info
+       note naming what changed (reusing `changeText`), with a
        `"Show earlier comparison"` action when the server retained the prior pair.
      - Only when the reader explicitly clicks `"Show earlier comparison"`
        (`pinned = true`) does `resolveLiveComparison` return `"offer"` with
-       `"Show newer comparison"`—identical to `pull-page.js`.
+       `"Show the new comparison"`—identical to `pull-page.js`.
    - **Commits tab (`git-panel.js`):**
      - When `loadPage` encounters `failure === "stale"` (refs moved since the walk
        started), automatically trigger an in-place refresh
        (`refreshHistory({ inPlace: true, selectedId: state.selectedId, supersede: true })`)
        instead of halting on `"History changed since this list loaded."`.
      - Bound consecutive automatic stale recoveries with a named constant
-       (`MAX_STALE_AUTO_REFRESHES = 2`, reset on any successful page load) so a
-       repository mutating faster than a single walk can complete falls back cleanly to
-       a retryable notice rather than spinning forever.
+       (`MAX_STALE_AUTO_REFRESHES = 2`, reset on any successful continuation page load,
+       completed walk, or explicit refresh) so a repository mutating faster than a
+       single walk can complete falls back cleanly to a retryable notice rather than
+       spinning forever.
      - Keep `placeOnScreen()` and `returnToPlace()` so the reader’s selected commit and
        scroll offset survive the automatic refresh.
    - **Live Data Table (`table-model.js`, `table-view.js`, `table/styles.css`):**
@@ -180,8 +181,8 @@ Three interlocking layers guarantee consistency by construction:
        `src/metabrowser/builtin_plugins/` contains withheld-update offer markers
        (`LATE_ROWS`, `offerFloats`, `table-offer`, `"Show … more files"`,
        `"Show the updated list"`, `"History changed since this list loaded"`).
-     - Every live-update offer/reload/pause control across browser scripts belongs to
-       the closed three-exception set.
+     - Every `"offer"` action, `"Reload page"` notice, and `"Paused"` live-update
+       control across browser scripts belongs to the closed three-exception set.
    - Add a CLI changelog fragment in `changelog.d/`.
 
 ### Components

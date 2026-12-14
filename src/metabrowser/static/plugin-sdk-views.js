@@ -3885,10 +3885,18 @@
    * @type {Window["metabrowser"]["anchoredScrollTop"]}
    */
   const anchoredScrollTop = (input) => {
-    if (input.anchorIndex < 0 || !(input.rowHeight > 0)) {
-      return Math.max(0, input.fallbackTop);
+    const fallback = Number.isFinite(input.fallbackTop) ? Math.max(0, input.fallbackTop) : 0;
+    if (
+      !Number.isFinite(input.anchorIndex) ||
+      input.anchorIndex < 0 ||
+      !Number.isFinite(input.rowHeight) ||
+      !(input.rowHeight > 0) ||
+      !Number.isFinite(input.offset)
+    ) {
+      return fallback;
     }
-    return Math.max(0, input.anchorIndex * input.rowHeight + input.offset);
+    const target = input.anchorIndex * input.rowHeight + input.offset;
+    return Number.isFinite(target) ? Math.max(0, target) : fallback;
   };
 
   /**
@@ -3911,6 +3919,7 @@
     const before = "element" in captured ? captured.element : captured;
     const resolve = "element" in captured ? captured.resolve : undefined;
     if (
+      !before.isConnected ||
       typeof before.getBoundingClientRect !== "function" ||
       typeof scroller.getBoundingClientRect !== "function"
     ) {

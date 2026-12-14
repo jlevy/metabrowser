@@ -3374,6 +3374,36 @@ def test_live_updates_follow_automatically_by_construction() -> None:
     ]
     assert not offenders, "Withheld live-update patterns are forbidden: " + ", ".join(offenders)
 
+    # Closed three-exception set: only these browser JS files may host an `"offer"`
+    # action (explicit user pin), `"Reload page"` notice (hard server revision switch),
+    # or `"Paused"` live-update toggle (explicit user pause).
+    js_sources = sorted([*STATIC.rglob("*.js"), *(REPO_ROOT / BUILTIN_PLUGINS).rglob("*.js")])
+    allowed_exceptions = {
+        '"offer"': {
+            "src/metabrowser/static/plugin-sdk-views.js",
+            "src/metabrowser/builtin_plugins/github/pull-page.js",
+            "src/metabrowser/builtin_plugins/github/stack-page.js",
+        },
+        '"Reload page"': {
+            "src/metabrowser/static/source-freshness.js",
+            "src/metabrowser/static/source-ref-selector.js",
+        },
+        '"Paused"': {
+            "src/metabrowser/builtin_plugins/table/table-model.js",
+            "src/metabrowser/builtin_plugins/table/table-view.js",
+        },
+    }
+    for token, allowed in allowed_exceptions.items():
+        actual = {
+            str(path.relative_to(REPO_ROOT))
+            for path in js_sources
+            if token in path.read_text(encoding="utf-8")
+        }
+        assert actual <= allowed, (
+            f"Live-update exception token {token} appeared outside its closed set: "
+            f"{sorted(actual - allowed)}"
+        )
+
 
 def _srgb(value: str) -> tuple[float, float, float]:
     """Gamma-encoded sRGB channels of an `oklch(L% C H)` color, the space opacity blends in."""

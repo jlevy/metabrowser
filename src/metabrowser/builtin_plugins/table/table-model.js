@@ -1149,7 +1149,7 @@ export function liveMerge(input) {
   // The anchor row, or the first row after it still present, keeps the viewport steady.
   /** @type {string | null} */
   let anchorKey = null;
-  if (anchor !== null) {
+  if (anchor !== null && Number.isInteger(anchor) && anchor >= 0) {
     for (let index = anchor; index < before.length; index++) {
       if (read.has(before[index].key)) {
         anchorKey = before[index].key;

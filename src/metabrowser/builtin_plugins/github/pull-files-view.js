@@ -307,11 +307,14 @@ export function mountFileTree(host) {
   /**
    * Paint the visible row window. When *previousIds* is provided (a live update to a tree
    * that already had rows drawn), newly arrived and stat-changed visible rows flash with
-   * the shared `highlightChange` treatment.
+   * the shared `highlightChange` treatment. When *scrollAnchorId* names a surviving row
+   * inside this tree, keep it mounted during the pass so `preserveScrollAnchor` can measure
+   * its new position even across >`FILE_ROWS_OVERSCAN` insertions above it.
    *
    * @param {ReadonlySet<string> | null} [previousIds]
+   * @param {string | null} [scrollAnchorId]
    */
-  function paintWindow(previousIds = null) {
+  function paintWindow(previousIds = null, scrollAnchorId = null) {
     if (disposed || model === null || owner === null) {
       return;
     }
@@ -347,16 +350,34 @@ export function mountFileTree(host) {
       const anchor = controller.anchor();
       return anchor === null ? undefined : index.get(anchor);
     })();
+    const scrollAnchorAt = scrollAnchorId === null ? undefined : index.get(scrollAnchorId);
+    /** @type {number[]} */
+    const extras = [];
+    if (anchorAt !== undefined && (anchorAt < start || anchorAt >= end)) {
+      extras.push(anchorAt);
+    }
+    if (
+      scrollAnchorAt !== undefined &&
+      scrollAnchorAt !== anchorAt &&
+      (scrollAnchorAt < start || scrollAnchorAt >= end)
+    ) {
+      extras.push(scrollAnchorAt);
+    }
+    extras.sort((a, b) => a - b);
     /** @type {number[]} */
     const wanted = [];
-    if (anchorAt !== undefined && anchorAt < start) {
-      wanted.push(anchorAt);
+    for (const at of extras) {
+      if (at < start) {
+        wanted.push(at);
+      }
     }
     for (let at = start; at < end; at += 1) {
       wanted.push(at);
     }
-    if (anchorAt !== undefined && anchorAt >= end) {
-      wanted.push(anchorAt);
+    for (const at of extras) {
+      if (at >= end) {
+        wanted.push(at);
+      }
     }
     const keep = new Set(wanted.map((at) => rows[at].id));
     for (const [rowId, entry] of drawn) {
@@ -409,12 +430,15 @@ export function mountFileTree(host) {
   }
 
   /**
-   * First visible navigational row in the scroll container, used to keep the reader's
-   * viewport anchored when this tree grows or shrinks above their scroll position.
+   * First visible surviving navigational row in the scroll container, used to keep the
+   * reader's viewport anchored when this tree (or its chrome) grows or shrinks above or
+   * around their scroll position. Rows inside this tree that are deleted or renamed in
+   * *next* are skipped so anchoring falls back cleanly to the next surviving visible row.
    *
-   * @returns {HTMLElement | null}
+   * @param {FileTreeModel} next
+   * @returns {{element: HTMLElement, rowId: string | null} | null}
    */
-  function visibleScrollAnchor() {
+  function visibleScrollAnchor(next) {
     const scroller = host.scrollRoot;
     if (
       scroller === null ||
@@ -424,16 +448,25 @@ export function mountFileTree(host) {
       return null;
     }
     const top = scroller.getBoundingClientRect().top;
+    const treeOpen = next.expanded && !next.opening;
     for (const node of scroller.querySelectorAll(
       ".github-pulls-row, .github-pull-file-row, .github-pull-folder-row",
     )) {
-      if (
-        node instanceof HTMLElement &&
-        typeof node.getBoundingClientRect === "function" &&
-        node.getBoundingClientRect().bottom > top
-      ) {
-        return node;
+      if (!(node instanceof HTMLElement) || typeof node.getBoundingClientRect !== "function") {
+        continue;
       }
+      const rect = node.getBoundingClientRect();
+      if (!(rect.bottom > rect.top && rect.bottom > top)) {
+        continue;
+      }
+      if (typeof list.contains === "function" && list.contains(node)) {
+        const id = node.dataset.id;
+        if (!treeOpen || id === undefined || !index.has(id)) {
+          continue;
+        }
+        return { element: node, rowId: id };
+      }
+      return { element: node, rowId: null };
     }
     return null;
   }
@@ -449,63 +482,80 @@ export function mountFileTree(host) {
     removedFocus = null;
     const previousModel = model;
     const changedRows = previousModel === null || previousModel.rowsVersion !== next.rowsVersion;
+    const changedList = previousModel !== null && previousModel.listVersion !== next.listVersion;
     const previousIds =
-      changedRows && previousModel !== null && previousModel.rows.length > 0
+      changedList && previousModel.rows.length > 0
         ? new Set(previousModel.rows.map((row) => row.id))
         : null;
     model = next;
     if (changedRows) {
       index = new Map(next.rows.map((row, at) => [row.id, at]));
     }
-    // An opening tree stays closed for its first read, so it opens once, at its height.
-    group.classList.toggle("tree-children-collapsed", !next.expanded || next.opening);
-    group.setAttribute("aria-label", next.label);
-    showState(next.expanded);
-    lineText.textContent = next.line ?? (next.loading ? LISTING_FILES : "");
-    line.hidden = next.line === null && !next.loading;
-    spinner.hidden = !next.loading;
-    // The names breathe as paint; the rows stay fully usable, so the group is not marked busy.
-    group.classList.toggle("mb-refreshing-group", next.refreshing);
-    retryButton = null;
-    if (next.notice === null) {
-      notice.replaceChildren();
-    } else {
-      const box = h(
-        "div",
-        {
-          class: "notice github-pull-files-notice",
-          ...(next.notice.severity === null ? {} : { "data-severity": next.notice.severity }),
-        },
-        [h("span", {}, [next.notice.text])],
-      );
-      if (next.notice.help !== undefined) {
-        box.append(
-          host.decorateExternalLink(
-            h(
-              "a",
-              { href: "https://cli.github.com/", target: "_blank", rel: "noopener noreferrer" },
-              [next.notice.help === "install" ? "Install GitHub CLI" : "Update GitHub CLI"],
-            ),
-          ),
+    /** @type {string | null} */
+    let scrollAnchorId = null;
+    const applyPaint = () => {
+      // An opening tree stays closed for its first read, so it opens once, at its height.
+      group.classList.toggle("tree-children-collapsed", !next.expanded || next.opening);
+      group.setAttribute("aria-label", next.label);
+      showState(next.expanded);
+      lineText.textContent = next.line ?? (next.loading ? LISTING_FILES : "");
+      line.hidden = next.line === null && !next.loading;
+      spinner.hidden = !next.loading;
+      // The names breathe as paint; the rows stay fully usable, so the group is not marked busy.
+      group.classList.toggle("mb-refreshing-group", next.refreshing);
+      retryButton = null;
+      if (next.notice === null) {
+        notice.replaceChildren();
+      } else {
+        const box = h(
+          "div",
+          {
+            class: "notice github-pull-files-notice",
+            ...(next.notice.severity === null ? {} : { "data-severity": next.notice.severity }),
+          },
+          [h("span", {}, [next.notice.text])],
         );
+        if (next.notice.help !== undefined) {
+          box.append(
+            host.decorateExternalLink(
+              h(
+                "a",
+                { href: "https://cli.github.com/", target: "_blank", rel: "noopener noreferrer" },
+                [next.notice.help === "install" ? "Install GitHub CLI" : "Update GitHub CLI"],
+              ),
+            ),
+          );
+        }
+        if (next.notice.action !== null) {
+          const press = h("button", { type: "button", class: "btn" }, ["Retry"]);
+          retryButton = press;
+          press.addEventListener("click", () => void controller.retry());
+          box.append(press);
+        }
+        notice.replaceChildren(box);
       }
-      if (next.notice.action !== null) {
-        const press = h("button", { type: "button", class: "btn" }, ["Retry"]);
-        retryButton = press;
-        press.addEventListener("click", () => void controller.retry());
-        box.append(press);
+      if (live.textContent !== next.live) {
+        live.textContent = next.live;
       }
-      notice.replaceChildren(box);
-    }
-    if (live.textContent !== next.live) {
-      live.textContent = next.live;
-    }
-    if (previousIds !== null && typeof window.metabrowser?.preserveScrollAnchor === "function") {
-      window.metabrowser.preserveScrollAnchor(host.scrollRoot, visibleScrollAnchor, () => {
+      paintWindow(previousIds, scrollAnchorId);
+    };
+    const scroller = host.scrollRoot;
+    const scrollTopBefore = scroller?.scrollTop ?? 0;
+    if (previousModel !== null && typeof window.metabrowser?.preserveScrollAnchor === "function") {
+      window.metabrowser.preserveScrollAnchor(
+        scroller,
+        () => {
+          const found = visibleScrollAnchor(next);
+          scrollAnchorId = found?.rowId ?? null;
+          return found?.element ?? null;
+        },
+        applyPaint,
+      );
+      if (scroller !== null && scroller.scrollTop !== scrollTopBefore) {
         paintWindow(previousIds);
-      });
+      }
     } else {
-      paintWindow(previousIds);
+      applyPaint();
     }
     // Transfer only focus this replacement removed; an unrelated control keeps its focus.
     // The settled anchor is drawn even when it was outside the previous row window.

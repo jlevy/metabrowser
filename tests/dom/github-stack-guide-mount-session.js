@@ -112,6 +112,7 @@ let stackAnswer = null;
 const otherAnswers = new Map();
 /** How many times the page has read the stack route. */
 let stackReads = 0;
+let lastStackSince = null;
 /** The repository's stacks, as the Pulls tab reads them: 70 of 8 and then 10, titled as the
  * stack route's recorded answer titles them. */
 const stacksAnswer = {
@@ -167,7 +168,9 @@ const response = (body, status = 200, etag = null) => ({
 globalThis.fetch = async (route, init = {}) => {
   if (route.startsWith(`${STACK_ROUTE}?`)) {
     stackReads += 1;
-    const number = Number(new URL(route, "http://localhost").searchParams.get("number"));
+    const params = new URL(route, "http://localhost").searchParams;
+    lastStackSince = params.get("since");
+    const number = Number(params.get("number"));
     const answer = otherAnswers.get(number) ?? stackAnswer;
     return response(answer, 200, `"${number}-${JSON.stringify(answer).length}"`);
   }
@@ -677,10 +680,21 @@ async function run() {
     "a document is drawn at the auto-adopted comparison",
   );
   // The reader explicitly goes back to the earlier comparison: it pins that earlier pair,
-  // reuses step 1 from the guide-reads keep without re-fetching, and offers "Show the new
-  // comparison".
+  // immediately re-polls the stack with since=earlier.key (B2), reuses step 1 from the
+  // guide-reads keep without re-fetching, and offers "Show the new comparison".
+  const readsBeforeEarlier = stackReads;
   earlierButton.events.get("click")();
   await settle();
+  assert.equal(
+    stackReads,
+    readsBeforeEarlier + 1,
+    "B2: Show earlier comparison triggers an immediate stack re-poll",
+  );
+  assert.equal(
+    lastStackSince,
+    drawnFirst.key,
+    "B2: re-poll sends since=earlier.key so the server pins the earlier pair",
+  );
   const offer = container.querySelector(".github-pull-status")?.textContent ?? "";
   assert.equal(
     container.querySelector(".github-pull-stack-take")?.textContent,

@@ -28,14 +28,15 @@ function liveSdk() {
   return cachedLiveSdk;
 }
 function ensureWindowLiveSdk() {
-  if (typeof globalThis.window === "object" && globalThis.window !== null) {
-    if (!globalThis.window.metabrowser) {
-      globalThis.window.metabrowser = {};
-    }
-    for (const [key, value] of Object.entries(liveSdk())) {
-      if (typeof globalThis.window.metabrowser[key] !== "function") {
-        globalThis.window.metabrowser[key] = value;
-      }
+  if (typeof globalThis.window !== "object" || globalThis.window === null) {
+    globalThis.window = {};
+  }
+  if (!globalThis.window.metabrowser) {
+    globalThis.window.metabrowser = {};
+  }
+  for (const [key, value] of Object.entries(liveSdk())) {
+    if (typeof globalThis.window.metabrowser[key] !== "function") {
+      globalThis.window.metabrowser[key] = value;
     }
   }
 }

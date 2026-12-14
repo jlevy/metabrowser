@@ -4510,15 +4510,21 @@ export function onPageRoute(pathname, number, tab) {
  * @param {{left: string, right: string, route?: string} | null} mounted The comparison the diff shows.
  * @param {{left: string, right: string, route?: string} | null} comparison The record's.
  * @param {boolean} [chosen] Whether the reader went back to the diff shown.
+ * @param {Window["metabrowser"]["resolveLiveComparison"]} [resolve]
  * @returns {"unavailable" | "mount" | "keep" | "follow" | "offer"}
  */
-export function filesAction(mounted, comparison, chosen = false) {
+export function filesAction(
+  mounted,
+  comparison,
+  chosen = false,
+  resolve = window.metabrowser.resolveLiveComparison,
+) {
   if (comparison === null) {
     return "unavailable";
   }
   const key = (/** @type {{left: string, right: string, route?: string}} */ pair) =>
     `${pair.left}\0${pair.right}\0${pair.route ?? ""}`;
-  const decision = window.metabrowser.resolveLiveComparison({
+  const decision = resolve({
     drawnKey: mounted === null ? null : key(mounted),
     nextKey: key(comparison),
     pinned: chosen,

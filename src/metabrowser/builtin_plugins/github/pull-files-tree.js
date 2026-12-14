@@ -350,6 +350,7 @@ export function fileListFailure(envelope, formatTime, formatCount) {
  *   expanded: boolean,
  *   rows: TreeRow[],
  *   rowsVersion: number,
+ *   listVersion: number,
  *   label: string,
  *   line: string | null,
  *   notice: {severity: "warning" | "error" | null, text: string, action: "retry" | null, help?: "install" | "update"} | null,
@@ -370,6 +371,7 @@ export function fileListFailure(envelope, formatTime, formatCount) {
  *   expanded: boolean,
  *   rows: TreeRow[],
  *   rowsVersion: number,
+ *   listVersion?: number,
  *   asking: boolean,
  *   recentMissing?: boolean,
  *   error: string | null,
@@ -386,6 +388,7 @@ export function describeFileTree(envelope, held) {
     expanded: held.expanded,
     rows: held.rows,
     rowsVersion: held.rowsVersion,
+    listVersion: held.listVersion ?? 0,
     label: held.label ?? pullFilesLabel(held.number),
     line: null,
     notice: null,
@@ -636,6 +639,7 @@ export function createFileTreeController(deps, options) {
   /** @type {Map<string, number>} */
   let index = new Map();
   let version = 0;
+  let listVersion = 0;
   let expanded = false;
   let shown = options.shown !== false;
   let disposed = false;
@@ -686,6 +690,7 @@ export function createFileTreeController(deps, options) {
       expanded,
       rows,
       rowsVersion: version,
+      listVersion,
       asking: refreshRequest !== null,
       recentMissing: recentMissing(),
       error: error?.message ?? null,
@@ -770,6 +775,7 @@ export function createFileTreeController(deps, options) {
 
   /** The tree again, from the rows held: the first rows decide which folders start open. */
   function rebuild() {
+    listVersion += 1;
     const held = shared === null ? [] : holder.rows();
     if (shared !== null && expansion === null && held.length > 0 && envelope !== null) {
       expansion = initialExpansion(envelope, options.autoExpandFiles);

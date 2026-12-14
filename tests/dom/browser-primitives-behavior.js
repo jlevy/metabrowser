@@ -416,6 +416,28 @@ for (const name of [
       anchoredScrollTop({ anchorIndex: -1, rowHeight: 24, offset: 6, fallbackTop: 50 }) === 50 &&
       anchoredScrollTop({ anchorIndex: 0, rowHeight: 24, offset: -10, fallbackTop: 50 }) === 0,
   );
+  check(
+    "anchoredScrollTop rejects non-finite inputs with a finite fallback",
+    anchoredScrollTop({ anchorIndex: Number.NaN, rowHeight: 24, offset: 0, fallbackTop: 50 }) ===
+      50 &&
+      anchoredScrollTop({
+        anchorIndex: 2,
+        rowHeight: Number.POSITIVE_INFINITY,
+        offset: 0,
+        fallbackTop: 50,
+      }) === 50 &&
+      anchoredScrollTop({ anchorIndex: 2, rowHeight: 24, offset: Number.NaN, fallbackTop: 50 }) ===
+        50 &&
+      anchoredScrollTop({ anchorIndex: -1, rowHeight: 24, offset: 0, fallbackTop: Number.NaN }) ===
+        0 &&
+      anchoredScrollTop({
+        anchorIndex: -1,
+        rowHeight: 24,
+        offset: 0,
+        fallbackTop: Number.POSITIVE_INFINITY,
+      }) === 0 &&
+      anchoredScrollTop({ anchorIndex: 1e308, rowHeight: 10, offset: 0, fallbackTop: 40 }) === 40,
+  );
   let anchorTop = 100;
   const scroller = {
     scrollTop: 240,
@@ -452,6 +474,26 @@ for (const name of [
     "preserveScrollAnchor leaves scrollTop at 0 when reader is already at top",
     topScroller.scrollTop === 0,
     String(topScroller.scrollTop),
+  );
+  const detachedScroller = {
+    scrollTop: 200,
+    getBoundingClientRect: () => ({ top: 0 }),
+  };
+  let detachedMutated = false;
+  preserveScrollAnchor(
+    detachedScroller,
+    () => ({
+      element: { isConnected: false, getBoundingClientRect: () => ({ top: 0 }) },
+      resolve: () => ({ isConnected: true, getBoundingClientRect: () => ({ top: 320 }) }),
+    }),
+    () => {
+      detachedMutated = true;
+    },
+  );
+  check(
+    "preserveScrollAnchor skips scroll adjustment when before anchor is disconnected",
+    detachedMutated && detachedScroller.scrollTop === 200,
+    String(detachedScroller.scrollTop),
   );
 
   if (failures.length) {

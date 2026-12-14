@@ -797,6 +797,7 @@
     state.loadingPage = expectedPage;
     state.failed = false;
     state.failedPage = null;
+    state.retryStaleRefresh = false;
     renderPanel();
     const requestGeneration = historyGeneration;
     const requestState = state;
@@ -866,7 +867,9 @@
       state.retryCursor = null;
       state.retryInitial = false;
       state.retryStaleRefresh = false;
-      staleAutoRefreshes = 0;
+      if (!options.initial || state.endReached) {
+        staleAutoRefreshes = 0;
+      }
       loaded = true;
     } catch {
       if (
@@ -884,14 +887,16 @@
       if (requestGeneration === historyGeneration && state === requestState) {
         state.loading = false;
         state.loadingPage = null;
-        renderPanel();
-        selectNewestWhenReady();
+        if (!recoverSession && !staleRefresh) {
+          renderPanel();
+          selectNewestWhenReady();
+        }
       }
     }
     if (recoverSession && requestGeneration === historyGeneration && state === requestState) {
       await recoverHistorySession();
     } else if (staleRefresh && requestGeneration === historyGeneration && state === requestState) {
-      await refreshHistory({ inPlace: true, selectedId: state.selectedId });
+      await refreshHistory({ inPlace: true, selectedId: state.selectedId, supersede: true });
     }
     return loaded;
   }
@@ -2711,7 +2716,7 @@
     }
     if (state.retryStaleRefresh) {
       staleAutoRefreshes = 0;
-      await refreshHistory({ inPlace: true, selectedId: state.selectedId });
+      await refreshHistory({ inPlace: true, selectedId: state.selectedId, supersede: true });
       return;
     }
     await loadPage(state.retryCursor, state.failedPage, { initial: state.retryInitial });
@@ -3780,7 +3785,7 @@
    * scrolled, and then the new rows replace them where they were, with no skeleton between
    * (docs/design-system.md, "Refresh, Retry, and Reload Page").
    *
-   * @param {{inPlace?: boolean, preserveDetail?: boolean, selectedId?: string | null, supersede?: boolean}} [options]
+   * @param {{inPlace?: boolean, preserveDetail?: boolean, selectedId?: string | null, supersede?: boolean, _place?: {shown: boolean, ordinal: number, offsetPx: number, through: number} | null}} [options]
    * @returns {Promise<void>}
    */
   async function refreshHistory(options = {}) {
@@ -3794,7 +3799,12 @@
     }
 
     refreshing = true;
-    const place = options.inPlace === true && state.rowCount > 0 ? placeOnScreen() : null;
+    const place =
+      options._place !== undefined
+        ? options._place
+        : options.inPlace === true && state.rowCount > 0
+          ? placeOnScreen()
+          : null;
     resetHistoryRequests();
     const walk = historyGeneration;
     // A selection's busy state is obsolete once its walk is replaced. A waiting newest
@@ -3840,6 +3850,7 @@
     state.loading = true;
     paintHeld = place !== null;
     renderPanel();
+    let retryStale = false;
     try {
       const read = await fetchRepoInfo();
       if (read.status !== "repo") {
@@ -3869,17 +3880,37 @@
           break;
         }
       }
+      retryStale =
+        walk === historyGeneration &&
+        state.failed &&
+        state.retryStaleRefresh &&
+        staleAutoRefreshes < MAX_STALE_AUTO_REFRESHES;
       // Fired, not awaited: the tally walks the whole graph server-side
       // and must never hold up the first page of history.
-      void loadHistorySummary();
+      if (!retryStale) {
+        void loadHistorySummary();
+      }
     } finally {
-      if (place !== null) {
+      if (place !== null && !retryStale) {
         paintHeld = false;
         returnToPlace(place, walk === historyGeneration);
       }
       refreshing = false;
-      // The first page landed while the refresh still held the panel.
-      selectNewestWhenReady();
+      if (!retryStale) {
+        // The first page landed while the refresh still held the panel.
+        selectNewestWhenReady();
+      }
+    }
+    if (retryStale) {
+      staleAutoRefreshes += 1;
+      await refreshHistory({
+        ...options,
+        inPlace: true,
+        selectedId: state.selectedId,
+        supersede: true,
+        _place: place,
+      });
+      return;
     }
     // Recovery confirms the summary after its replay; a full refresh does it here, for a
     // summary whose commit the first page does not hold.
@@ -3892,11 +3923,7 @@
   }
 
   /**
-   * The navigation's Refresh (static/refresh-plan.js): read the history again from the
-   * routes that follow the revision the server serves (`session_git_location` in
-   * git/routes.py), as the stale notice's Refresh does, keeping the selected row. Settles
-   * once the first page is drawn. A panel that has not read its history has nothing to
-   * refresh: its first show reads it then.
+   * Navigation Refresh (static/refresh-plan.js): re-read history keeping selection.
    *
    * @returns {Promise<void>}
    */
@@ -3904,6 +3931,7 @@
     if (!started || (state.rowCount === 0 && !state.endReached && !state.failed)) {
       return;
     }
+    staleAutoRefreshes = 0;
     await refreshHistory({ inPlace: true, selectedId: state.selectedId });
   }
 
@@ -4439,6 +4467,7 @@
         if (state.pageCache !== next.pageCache) {
           disposeHistoryState(state);
         }
+        staleAutoRefreshes = 0;
         state = next;
       },
       stateForTests: () => {

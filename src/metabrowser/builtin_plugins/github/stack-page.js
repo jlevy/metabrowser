@@ -250,18 +250,25 @@ export function comparisonLook(envelope) {
  * @param {StackBody} body
  * @param {StackEnvelope | null} envelope
  * @param {number[]} failed The members whose fetch ended without a usable record.
+ * @param {{since?: string | null, resolve?: Window["metabrowser"]["resolveLiveComparison"]}} [options]
  * @returns {"wait" | "show" | "keep" | "adopt" | "hold" | "offer"}
  */
-export function answerAction(body, envelope, failed) {
+export function answerAction(body, envelope, failed, options = {}) {
   const next = envelope?.state === "current" ? (envelope.comparison ?? null) : null;
-  const kept = envelope !== null && envelope.moved !== null;
-  const decision = window.metabrowser.resolveLiveComparison({
-    drawnKey: body.drawn?.key ?? null,
+  const drawnKey = body.drawn?.key ?? null;
+  const retained =
+    envelope !== null && envelope.moved !== null && envelope.moved.since === drawnKey;
+  const equivalent =
+    next !== null &&
+    body.drawn !== null &&
+    comparisonLook(envelope) === comparisonLook(body.answer);
+  const askedForDrawn = options.since === undefined || options.since === drawnKey;
+  const kept = retained || (!askedForDrawn && equivalent);
+  const resolve = options.resolve ?? window.metabrowser.resolveLiveComparison;
+  const decision = resolve({
+    drawnKey,
     nextKey: next?.key ?? null,
-    equivalent:
-      next !== null &&
-      body.drawn !== null &&
-      comparisonLook(envelope) === comparisonLook(body.answer),
+    equivalent,
     pending: envelope?.pending.some((number) => !failed.includes(number)) ?? false,
     pinned: body.pinned === true,
     kept,
@@ -648,9 +655,10 @@ export function stackUpdating(envelope, body, failed, active) {
  * @param {StackBody} body What the body draws.
  * @param {string | null} error
  * @param {number[]} failed The members whose fetch ended without a usable record.
+ * @param {{since?: string | null, resolve?: Window["metabrowser"]["resolveLiveComparison"]}} [options]
  * @returns {StackNotice[]}
  */
-export function statusNotices(envelope, body, error, failed) {
+export function statusNotices(envelope, body, error, failed, options = {}) {
   /** @type {StackNotice[]} */
   const notices = [];
   if (error !== null) {
@@ -665,15 +673,21 @@ export function statusNotices(envelope, body, error, failed) {
   if (envelope === null || body.drawn === null) {
     return notices;
   }
-  const action = answerAction(body, envelope, failed);
+  const action = answerAction(body, envelope, failed, options);
   if (action === "offer") {
+    const preserved =
+      envelope.moved?.since !== body.drawn.key &&
+      body.pinnedText != null &&
+      envelope.comparison?.key === body.pinnedText.key
+        ? body.pinnedText.text
+        : null;
     notices.push({
       kind: "change",
-      text: changeText(body.answer, envelope),
+      text: preserved ?? changeText(body.answer, envelope),
       severity: null,
       action: "take",
     });
-  } else if (body.followed !== null) {
+  } else if (body.followed !== null && envelope.state === "current") {
     notices.push({
       kind: "change",
       text: body.followed.text,
@@ -713,9 +727,10 @@ export function statusNotices(envelope, body, error, failed) {
  *
  * @typedef {{drawn: StackComparison, answer: StackEnvelope}} EarlierStackComparison
  * @typedef {{text: string, earlier: EarlierStackComparison | null}} FollowedStackChange
+ * @typedef {{key: string, text: string}} PinnedOfferText
  * @typedef {{drawn: StackComparison | null, answer: StackEnvelope | null, shown: string,
  *   ready: boolean, jump: string | null, pinned: boolean,
- *   followed: FollowedStackChange | null}} StackBody
+ *   followed: FollowedStackChange | null, pinnedText?: PinnedOfferText | null}} StackBody
  */
 
 /** The body before any answer. @type {StackBody} */
@@ -727,48 +742,81 @@ export const NO_BODY = Object.freeze({
   jump: null,
   pinned: false,
   followed: null,
+  pinnedText: null,
 });
 
 /**
  * The body after a new answer: its first comparison is drawn, and a later settled one is
  * adopted automatically unless the reader explicitly pinned an earlier comparison
  * (`answerAction`). Adopting a visually different comparison records a quiet change note
- * (`followed`) with the prior pair when the server retained it (`envelope.moved !== null`).
+ * (`followed`) with the prior pair when the server retained it (`envelope.moved?.since ===
+ * body.drawn.key`).
  *
  * @param {StackBody} body
  * @param {StackEnvelope | null} envelope
  * @param {number[]} failed The members whose fetch ended without a usable record.
+ * @param {{since?: string | null, resolve?: Window["metabrowser"]["resolveLiveComparison"]}} [options]
  * @returns {StackBody}
  */
-export function bodyAnswered(body, envelope, failed) {
-  const action = answerAction(body, envelope, failed);
+export function bodyAnswered(body, envelope, failed, options = {}) {
+  const action = answerAction(body, envelope, failed, options);
   if (envelope === null) {
     return body;
   }
   if (action === "show") {
-    return { ...body, drawn: envelope.comparison, answer: envelope, pinned: false, followed: null };
+    return {
+      ...body,
+      drawn: envelope.comparison,
+      answer: envelope,
+      pinned: false,
+      pinnedText: null,
+      followed: null,
+    };
   }
+  const drawnKey = body.drawn?.key ?? null;
+  const retained = envelope.moved !== null && envelope.moved.since === drawnKey;
   if (action === "adopt") {
     const sameLook =
       body.drawn !== null && comparisonLook(envelope) === comparisonLook(body.answer);
     const followed = sameLook
-      ? body.followed
+      ? body.followed === null
+        ? null
+        : retained
+          ? body.followed
+          : { ...body.followed, earlier: null }
       : {
           text: changeText(body.answer, envelope),
           earlier:
-            envelope.moved !== null && body.drawn !== null && body.answer !== null
+            retained && body.drawn !== null && body.answer !== null
               ? { drawn: body.drawn, answer: body.answer }
               : null,
         };
-    return { ...body, drawn: envelope.comparison, answer: envelope, pinned: false, followed };
+    return {
+      ...body,
+      drawn: envelope.comparison,
+      answer: envelope,
+      pinned: false,
+      pinnedText: null,
+      followed,
+    };
+  }
+  if (envelope.state === "absent") {
+    return body.followed === null ? body : { ...body, followed: null };
   }
   const next = envelope.state === "current" ? envelope.comparison : null;
-  if (action !== "keep" || next === null || body.drawn === null || body.answer === envelope) {
+  if (
+    action !== "keep" ||
+    next === null ||
+    body.drawn === null ||
+    (body.answer === envelope && !body.pinned)
+  ) {
     return body;
   }
   return {
     ...body,
     answer: next.key === body.drawn.key ? envelope : { ...envelope, comparison: body.drawn },
+    pinned: false,
+    pinnedText: null,
   };
 }
 
@@ -784,7 +832,14 @@ export function bodyTaken(body, envelope) {
   const next = envelope?.state === "current" ? (envelope.comparison ?? null) : null;
   return envelope === null || next === null || next.key === body.drawn?.key
     ? body
-    : { ...body, drawn: next, answer: envelope, pinned: false, followed: null };
+    : {
+        ...body,
+        drawn: next,
+        answer: envelope,
+        pinned: false,
+        pinnedText: null,
+        followed: null,
+      };
 }
 
 /**
@@ -799,7 +854,17 @@ export function bodyEarlier(body) {
   const earlier = body.followed?.earlier ?? null;
   return earlier === null
     ? body
-    : { ...body, drawn: earlier.drawn, answer: earlier.answer, pinned: true, followed: null };
+    : {
+        ...body,
+        drawn: earlier.drawn,
+        answer: earlier.answer,
+        pinned: true,
+        pinnedText:
+          body.drawn === null || body.followed === null
+            ? null
+            : { key: body.drawn.key, text: body.followed.text },
+        followed: null,
+      };
 }
 
 /**
@@ -939,7 +1004,7 @@ export function bodyMounted(body, key) {
  *   now(): number,
  *   isVisible(): boolean,
  *   since(): string | null,
- *   render(model: {envelope: StackEnvelope | null, error: string | null, failed: number[]}): void,
+ *   render(model: {envelope: StackEnvelope | null, error: string | null, failed: number[], since?: string | null}): void,
  * }} StackDependencies
  */
 
@@ -958,6 +1023,8 @@ export function createStackController(deps, options) {
   const stackRoute = `${STACK_ROUTE}?number=${options.number}`;
   /** @type {StackEnvelope | null} */
   let envelope = null;
+  /** The `since` key that produced `envelope`. @type {string | null} */
+  let answeredSince = null;
   /** @type {string | null} */
   let error = null;
   /** @type {string | null} */
@@ -1070,6 +1137,7 @@ export function createStackController(deps, options) {
       }
       if (response.status === 200 && isStackEnvelope(response.body)) {
         envelope = response.body;
+        answeredSince = since;
         etag = response.etag;
         error = null;
         changed = true;
@@ -1108,7 +1176,7 @@ export function createStackController(deps, options) {
       changed = true;
     }
     if (changed) {
-      deps.render({ envelope, error, failed });
+      deps.render({ envelope, error, failed, since: answeredSince });
     }
     askWhatIsDue();
     if (readAgain) {
@@ -1142,6 +1210,7 @@ export function createStackController(deps, options) {
 
   return Object.freeze({
     start,
+    reading: () => activeRead !== null,
     /** Ask again for each member whose fetch failed, as the reader's Retry does. */
     retry() {
       for (const [key, ask] of asks) {
@@ -1151,7 +1220,7 @@ export function createStackController(deps, options) {
       }
       if (failedShown !== "[]") {
         failedShown = "[]";
-        deps.render({ envelope, error, failed: [] });
+        deps.render({ envelope, error, failed: [], since: answeredSince });
       }
       return start();
     },
@@ -1720,6 +1789,8 @@ export function mountStackPage(container, ctx, mb) {
   let tab = shownTab(routeTab, null, guide);
   /** @type {StackEnvelope | null} */
   let envelope = null;
+  /** The `since` key that produced `envelope`. @type {string | null | undefined} */
+  let envelopeSince = undefined;
   /** @type {string | null} */
   let error = null;
   /** @type {number[]} */
@@ -2230,7 +2301,7 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   function paintHeader() {
-    const notices = statusNotices(envelope, shown, error, failed);
+    const notices = statusNotices(envelope, shown, error, failed, { since: envelopeSince });
     const model = stackHeader(
       envelope,
       known,
@@ -2552,15 +2623,23 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   function takeComparison() {
+    const prev = shown.drawn?.key ?? null;
     shown = bodyTaken(shown, envelope);
     paintHeader();
     void paintBody();
+    if (shown.drawn?.key !== prev && controller.reading()) {
+      void controller.start();
+    }
   }
 
   function showEarlierComparison() {
+    const prev = shown.drawn?.key ?? null;
     shown = bodyEarlier(shown);
     paintHeader();
     void paintBody();
+    if (shown.drawn?.key !== prev) {
+      void controller.start();
+    }
   }
 
   /** Retry: the stack read again, and a Diff summary whose draw failed drawn again. */
@@ -3081,6 +3160,7 @@ export function mountStackPage(container, ctx, mb) {
       render(model) {
         const fetchedAt = envelope?.fetched_at;
         envelope = model.envelope;
+        envelopeSince = model.since;
         if (fetchedAt !== envelope?.fetched_at) {
           for (const listener of refreshDetailListeners) {
             listener();
@@ -3088,7 +3168,7 @@ export function mountStackPage(container, ctx, mb) {
         }
         error = model.error;
         failed = model.failed;
-        shown = bodyAnswered(shown, envelope, failed);
+        shown = bodyAnswered(shown, envelope, failed, { since: envelopeSince });
         guide = guideShown(guide, envelope);
         tab = shownTab(routeTab, envelope, guide);
         paintHeader();

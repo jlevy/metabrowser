@@ -5603,10 +5603,22 @@ async function run() {
       null,
     );
 
-    // Continuous churn: consecutive 409s stop at MAX_STALE_AUTO_REFRESHES and offer Retry.
-    let churnCalls = 0;
-    responses.set("/api/git/log", () => {
-      churnCalls += 1;
+    // Continuous churn (A1): real server returns 200 for initial page 0 (no cursor) and
+    // 409 history_stale for continuation cursors. Page-0 success must not reset
+    // staleAutoRefreshes, so auto-refreshes stop at MAX_STALE_AUTO_REFRESHES (2) and
+    // surface a retryable failure with retryStaleRefresh = true.
+    let churnPage0Calls = 0;
+    let churnContCalls = 0;
+    responses.set("/api/git/log", (url) => {
+      const parsed = new URL(url, "http://localhost");
+      if (!parsed.searchParams.get("cursor")) {
+        churnPage0Calls += 1;
+        return {
+          ...historyPage(0, [commit(SHA_A, [SHA_B], `churn-${churnPage0Calls}`)], 2, SHA_A),
+          cursor: `history:${churnPage0Calls}`,
+        };
+      }
+      churnContCalls += 1;
       return {
         httpStatus: 409,
         body: { error: "git history changed; refresh required", code: "history_stale" },
@@ -5615,19 +5627,33 @@ async function run() {
     const churning = internals.emptyState();
     churning.headRevision = SHA_A;
     internals.setStateForTests(churning);
-    appendTestPage([commit(SHA_A, [SHA_B], "churning")], "history:1");
+    appendTestPage([commit(SHA_A, [SHA_B], "churning")], "history:0");
+    // Stale hit 1 -> auto-refresh 1 (page 0 succeeds, counter stays 1).
     await internals.loadNextPage(false);
+    assertEqual("stale churn: 1st hit triggers 1st auto-refresh", churnPage0Calls, 1);
+    assertTrue("stale churn: 1st hit does not fail", !internals.stateForTests().failed);
+    // Stale hit 2 -> auto-refresh 2 (page 0 succeeds, counter stays 2).
+    await internals.loadNextPage(false);
+    assertEqual("stale churn: 2nd hit triggers 2nd auto-refresh", churnPage0Calls, 2);
+    assertTrue("stale churn: 2nd hit does not fail", !internals.stateForTests().failed);
+    // Stale hit 3 -> budget exhausted (MAX_STALE_AUTO_REFRESHES = 2), stops with Retry.
+    await internals.loadNextPage(false);
+    assertEqual("stale churn: 3rd hit does not start a 3rd auto-refresh", churnPage0Calls, 2);
+    assertEqual("stale churn: 3 continuation attempts observed", churnContCalls, 3);
     assertTrue(
       "stale churn: stops with retryable failure instead of looping",
       internals.stateForTests().failed,
     );
-    assertTrue("stale churn: bounded number of requests", churnCalls <= 3);
+    assertTrue(
+      "stale churn: flags retryStaleRefresh so Retry starts a fresh walk",
+      internals.stateForTests().retryStaleRefresh,
+    );
     responses.set("/api/git/log", historyPage(0, [commit(SHA_B, [], "after retry")], 1, SHA_A));
     const retry =
       panelNode.querySelector(".git-history-retry") ?? panelNode.querySelector(".git-panel-retry");
     assertTrue("stale churn: Retry control is available", retry);
     retry?.dispatch("click");
-    for (let tick = 0; tick < 50 && internals.stateForTests().commits.length === 0; tick += 1) {
+    for (let tick = 0; tick < 50 && internals.stateForTests().commits[0]?.id !== SHA_B; tick += 1) {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
     for (let tick = 0; tick < 50 && internals.stateForTests().loading; tick += 1) {
@@ -5637,6 +5663,56 @@ async function run() {
       "stale churn: Retry recovers the walk",
       internals.stateForTests().commits[0]?.id,
       SHA_B,
+    );
+    assertTrue(
+      "stale churn: Retry clears retryStaleRefresh",
+      !internals.stateForTests().retryStaleRefresh,
+    );
+
+    // B1: loadPage finally must not call renderPanel -> scheduleRangeLoad before handing
+    // off to refreshHistory({ supersede: true }), or an evicted-page replay issues a
+    // duplicate stale cursor request and drops the auto-refresh.
+    let staleReplayCalls = 0;
+    let freshWalkCalls = 0;
+    responses.set("/api/git/log", (url) => {
+      const parsed = new URL(url, "http://localhost");
+      const cursor = parsed.searchParams.get("cursor");
+      if (cursor) {
+        staleReplayCalls += 1;
+        return {
+          httpStatus: 409,
+          body: { error: "git history changed; refresh required", code: "history_stale" },
+        };
+      }
+      freshWalkCalls += 1;
+      return historyPage(0, [commit(SHA_B, [], "recovered")], 1, SHA_A);
+    });
+    const reentrant = internals.emptyState();
+    reentrant.headRevision = SHA_A;
+    internals.setStateForTests(reentrant);
+    appendTestPage([commit(SHA_A, [SHA_B], "p0")], "history:1");
+    appendTestPage([commit(SHA_B, [], "p1")], null);
+    // Evict cached pages while keeping rowCount and cursorByPage so renderVirtualRows sees
+    // mounted < visible and would synchronously call scheduleRangeLoad if loadPage's finally
+    // called renderPanel before handing off to refreshHistory.
+    const cur = internals.stateForTests();
+    cur.pageCache.clear();
+    cur.cursorByPage.set(0, "history:0");
+    cur.failed = true;
+    cur.failedPage = 0;
+    cur.retryCursor = "history:0";
+    cur.retryInitial = false;
+    internals.setStateForTests(cur);
+    await internals.retryFailedPage();
+    assertEqual(
+      "stale handoff (B1): stale cursor requested once, no duplicate from finally renderPanel",
+      staleReplayCalls,
+      1,
+    );
+    assertEqual("stale handoff (B1): refreshHistory runs and completes", freshWalkCalls, 1);
+    assertTrue(
+      "stale handoff (B1): walk recovered without failure",
+      !internals.stateForTests().failed,
     );
     internals.setStateForTests(internals.emptyState());
   }

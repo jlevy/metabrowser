@@ -668,6 +668,11 @@ export function mountTable(container, ctx, host = {}) {
       }
       scanPaused = paused;
       const kept = refresh ? keptPlace() : null;
+      if (how.live && kept) {
+        liveNotice = null;
+        failureAnnounced = false;
+        kept.live = true;
+      }
       if (how.live && kept && rows.length > 0 && held.rows.length > 0) {
         const merged = liveDrawn(held, kept);
         if (merged === null) {
@@ -945,6 +950,9 @@ export function mountTable(container, ctx, host = {}) {
       kept.anchorKey = null;
       kept.top = 0;
     } else if (merged.anchorKey !== null) {
+      if (merged.anchorKey !== kept.anchorKey) {
+        kept.offset = 0;
+      }
       kept.anchorKey = merged.anchorKey;
     }
     return merged.rows;

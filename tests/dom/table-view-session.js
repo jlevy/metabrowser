@@ -1275,6 +1275,12 @@ function liveInvariants() {
   assert.equal(model.livePillText(false, 4), "Live");
   assert.equal(model.livePillText(true, 0), "Paused");
   assert.equal(model.livePillText(true, 1), "Paused · 1 change");
+  // B5: liveMerge ignores negative anchor instead of throwing TypeError.
+  assert.equal(
+    model.liveMerge({ before, after: before, anchor: -1 }).anchorKey,
+    null,
+    "liveMerge guards negative anchor",
+  );
   // A busy source's refusal keeps the rows and says why, as every other refusal does.
   assert.match(model.liveFailure("busy"), /file is busy/);
   assert.match(model.liveFailure(null), /rows last read/);
@@ -1994,6 +2000,116 @@ async function collectionRefreshInvariant() {
   }
 }
 
+async function liveEdgeRegressions() {
+  // Regression checks for A7 (deleted anchor resets sub-row offset to 0) and B6 (liveNotice
+  // cleared across N->0 and 0->N live refreshes).
+  const originalFetch = sdk.fetchPluginData;
+  const originalWatch = sdk.watchFile;
+  let currentRows = Array.from({ length: 20 }, (_, i) => ({
+    key: `r${i}`,
+    cells: { k: `r${i}`, v: i },
+  }));
+  let failNext = false;
+  let onChange = null;
+  let gen = "E0";
+  sdk.watchFile = (_file, opts) => {
+    onChange = opts.onChange;
+    void Promise.resolve().then(() => opts.onState?.("live", null));
+    return () => {
+      onChange = null;
+    };
+  };
+  sdk.fetchPluginData = async (_pluginId, route) => {
+    if (route === "schema") {
+      return {
+        generation: gen,
+        fields: [
+          { name: "k", type: "text", sortable: true, filterable: true },
+          { name: "v", type: "number", sortable: true, filterable: true },
+        ],
+      };
+    }
+    if (failNext) {
+      throw Object.assign(new Error("fetchPluginData table/rows: 500"), {
+        status: 500,
+        payload: { error: "boom" },
+      });
+    }
+    return {
+      generation: gen,
+      columns: ["k", "v"],
+      rows: currentRows,
+      count: currentRows.length,
+      count_complete: true,
+      complete: true,
+      next_after: null,
+    };
+  };
+  const view = mount("edge.csv");
+  try {
+    view.scroller.clientHeight = 200;
+    await ready(view);
+    const firstRow = rowsOf(view)[0];
+    const rowH = firstRow?.getBoundingClientRect().height || 32;
+    // A7: scroll partially into row r5 (offset = 18px), then delete r5 while inserting a new row
+    // above it. Surviving row r6 moves to index 6; scrollTop must align cleanly to 6 * rowH (offset 0).
+    view.scroller.scrollTop = 5 * rowH + 18;
+    emit("scroll", view.scroller);
+    currentRows = [
+      { key: "new0", cells: { k: "new0", v: -1 } },
+      ...currentRows.filter((row) => row.key !== "r5"),
+    ];
+    gen = "E1";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE);
+    await settle();
+    assert.equal(
+      view.scroller.scrollTop,
+      6 * rowH,
+      "A7: fallback to surviving anchorKey resets deleted row's sub-row pixel offset to 0",
+    );
+
+    // B6: live refresh fails (sets liveNotice warning), then succeeds with 0 rows (N -> 0):
+    // stale liveNotice failure banner must clear and live aria region must not re-announce count.
+    failNext = true;
+    gen = "E2";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE);
+    await settle();
+    assert.ok(
+      shown(view).notes.some((n) => n.includes("rows last read")),
+      "B6 setup: failed live refresh displays failure banner",
+    );
+    const liveNode = find(view.container, (node) => node.attributes.get("aria-live") === "polite");
+    const announcedOnFail = text(liveNode);
+    failNext = false;
+    currentRows = [];
+    gen = "E3";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE);
+    await settle();
+    assert.equal(
+      shown(view).notes.some((n) => n.includes("rows last read")),
+      false,
+      "B6: successful N->0 live refresh clears stale liveNotice failure banner",
+    );
+    assert.equal(
+      text(liveNode),
+      announcedOnFail,
+      "B6: successful N->0 live refresh keeps kept.live=true (no spurious count announcement)",
+    );
+  } finally {
+    view.handle.dispose();
+    view.container.remove();
+    sdk.fetchPluginData = originalFetch;
+    if (originalWatch) {
+      sdk.watchFile = originalWatch;
+    } else {
+      delete sdk.watchFile;
+    }
+  }
+}
+
 async function main() {
   model = await import(pathToFileURL(path.join(plugin, "table-model.js")).href);
   const view = await import(pathToFileURL(path.join(plugin, "table-view.js")).href);
@@ -2021,6 +2137,7 @@ async function main() {
   await recordActionInvariant();
   await liveTable();
   await liveWindowTable();
+  await liveEdgeRegressions();
   step("requests asked of the server", { unrecorded });
   assert.deepEqual(unrecorded, [], "every request the page made is recorded");
   // Every scenario runs either way; the transcript prints the live table's steps as a

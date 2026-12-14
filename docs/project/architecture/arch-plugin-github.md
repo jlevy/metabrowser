@@ -1378,25 +1378,29 @@ measurements that set them:
   A hidden page does not poll.
   A comparison the page drew stays while the stack is pending or refused, and when a new
   one looks the same, the same two commits, files, and totals.
-  One that looks different is drawn in its place until the reader first moves on the
-  page; after the reader’s move, it is held while a member it waits on is fetched and
-  then offered, the notice saying what changed in each member (`answerAction` and
-  `changeText`). The poll asks `stack` with `since`, the key of the comparison drawn.
-  The write of a new pair keeps that one just before it (`retain_stack_pair`), and a
-  poll that names another pair than the last write kept writes again, so with two pages
-  open on one stack each keeps its own; the pair a page draws stays admitted unless more
-  than `MAX_RETAINED_STACK_PAIRS` moves come between two of its polls, as they can while
-  it is out of sight. An answer without `moved` says the pair drawn is gone: the page
-  draws the new comparison in its place if it looks the same and otherwise offers it at
-  once, and a guide step the route refuses as `stack_moved` makes the page read the
-  stack then rather than at its next poll.
-  The answer’s `moved` gives, for each member in both whose head moved, the commits its
-  new head adds that the comparison drawn did not show, in neither the earlier head’s
-  history nor its top’s, nor its merge base, or `null` when the earlier head is not in
-  its history, or 0 when the top drawn holds the new head and not the earlier one, a
-  record that caught up (`stack_moves`, read against the pair `pull_stack_retained.py`
-  keeps for that key and counted once each, `MAX_KEPT_COUNTS`). A file the reader opens
-  is scrolled to when its diff is drawn, never on a later answer (`bodyPlan`).
+  One that looks different is held while a member it waits on is fetched and the drawn
+  pair is retained, and once settled is adopted automatically in place via
+  `window.metabrowser.resolveLiveComparison` (`answerAction`), with a quiet change note
+  naming what changed in each member (`changeText`) and a **Show earlier comparison**
+  action when the server retained the prior pair; only when the reader explicitly pins
+  an earlier comparison (`pinned: true`) does a newer comparison stay offered (**Show
+  the new comparison**). The poll asks `stack` with `since`, the key of the comparison
+  drawn. The write of a new pair keeps that one just before it (`retain_stack_pair`), and
+  a poll that names another pair than the last write kept writes again, so with two
+  pages open on one stack each keeps its own; the pair a page draws stays admitted
+  unless more than `MAX_RETAINED_STACK_PAIRS` moves come between two of its polls, as
+  they can while it is out of sight.
+  An answer without a matching `moved` says the pair drawn is gone: the page adopts the
+  new comparison in its place at once (or keeps offering it if pinned), and a guide step
+  the route refuses as `stack_moved` makes the page read the stack then rather than at
+  its next poll. The answer’s `moved` gives, for each member in both whose head moved,
+  the commits its new head adds that the comparison drawn did not show, in neither the
+  earlier head’s history nor its top’s, nor its merge base, or `null` when the earlier
+  head is not in its history, or 0 when the top drawn holds the new head and not the
+  earlier one, a record that caught up (`stack_moves`, read against the pair
+  `pull_stack_retained.py` keeps for that key and counted once each, `MAX_KEPT_COUNTS`).
+  A file the reader opens is scrolled to when its diff is drawn, never on a later answer
+  (`bodyPlan`).
 
 - **The guide.** When a member’s description carries the stack’s guide, the answer’s
   `guide` names that member and its record revision, Guided Review leads the tabs, and
@@ -1645,8 +1649,9 @@ member’s own guide current.
   navigation starts at step 1 (`first` in `createGuideNavigation`), and the refusals
   speak of the stack (`STACK_MESSAGES` in `guided-review.js`). The guide is read at the
   comparison the page draws, so it shows what the Diff summary, Docs, and Changes show,
-  and follows the offer and take they follow: it is mounted again only when the reader
-  takes the comparison offered.
+  and follows the comparison they follow: it mounts again automatically when a settled
+  comparison is adopted, and stays at an earlier comparison the reader pinned until they
+  take the new comparison offered.
   The guide shown stays while the stack is pending or cannot be shown, as the drawn
   comparison does (`guideShown`), and a step read then says so in its place, under the
   guide’s steps. A new revision of the carrier’s record is read in place while the

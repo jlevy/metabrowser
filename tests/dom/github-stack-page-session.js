@@ -1068,6 +1068,115 @@ async function main() {
   assert.ok(activity.active_with_failure.updating);
   assert.ok(!activity.queued && !activity.offline, "unconfirmed activity has no progress");
 
+  // Regression checks for A4, B2, B3, and A8.
+  {
+    const c1Body = page.bodyAnswered(page.NO_BODY, current, []);
+    const c2Env = { ...left, moved: { since: current.comparison.key, members: [] } };
+    const c2Body = page.bodyAnswered(c1Body, c2Env, []);
+    assert.ok(c2Body.followed?.earlier !== null, "auto-adopted comparison retains earlier");
+
+    // A4 #1: reverting to the pinned comparison clears pinned so future advances auto-adopt.
+    const pinnedC1 = page.bodyEarlier(c2Body);
+    assert.equal(pinnedC1.pinned, true);
+    const reverted = page.bodyAnswered(pinnedC1, current, []);
+    assert.equal(reverted.pinned, false, "revert to pinned comparison clears pinned");
+    assert.equal(
+      page.answerAction(reverted, c2Env, []),
+      "adopt",
+      "unpinned body auto-adopts the next comparison",
+    );
+
+    // A4 #2: equivalent-look adoption after server eviction clears stale earlier backtrack.
+    const evictedSameLook = {
+      ...lacking,
+      comparison: { ...c2Env.comparison, key: "evicted-same-look" },
+      files: c2Env.files,
+      totals: c2Env.totals,
+      truncated: c2Env.truncated,
+      moved: null,
+    };
+    const afterEviction = page.bodyAnswered(c2Body, evictedSameLook, []);
+    assert.equal(
+      afterEviction.followed?.earlier ?? null,
+      null,
+      "evicted same-look adoption strips dead earlier comparison",
+    );
+
+    // B2 #2: mismatched moved.since must not prove retention of body.drawn, and an in-flight
+    // poll sent with a different since must not misclassify an equivalent pair as evicted.
+    const c3Pending = {
+      ...left,
+      comparison: { ...left.comparison, key: "c3-key", right: "c3-right" },
+      pending: [10],
+      moved: { since: current.comparison.key, members: [] },
+    };
+    assert.equal(
+      page.answerAction(c2Body, c3Pending, []),
+      "adopt",
+      "mismatched moved.since does not hold on unverified retention",
+    );
+    const c3Settled = { ...c3Pending, pending: [] };
+    const adoptedC3 = page.bodyAnswered(c2Body, c3Settled, []);
+    assert.equal(
+      adoptedC3.followed?.earlier ?? null,
+      null,
+      "mismatched moved.since does not fabricate earlier backtrack",
+    );
+    const eqC1 = {
+      ...current,
+      comparison: { ...current.comparison, key: "c1-equivalent" },
+      moved: null,
+    };
+    assert.equal(
+      page.answerAction(pinnedC1, eqC1, [], { since: c2Env.comparison.key }),
+      "keep",
+      "in-flight poll with prior since does not treat pinned equivalent pair as evicted",
+    );
+
+    // B2 #1 (offer text preservation): clicking earlier after a same-key poll (moved: null)
+    // preserves the accurate followed text until the re-poll with since=earlier.key arrives.
+    const c2AfterSameKeyPoll = page.bodyAnswered(c2Body, { ...c2Env, moved: null }, []);
+    const pinnedAfterPoll = page.bodyEarlier(c2AfterSameKeyPoll);
+    const preservedNotices = page.statusNotices(
+      { ...c2Env, moved: null },
+      pinnedAfterPoll,
+      null,
+      [],
+    );
+    assert.equal(
+      preservedNotices.find((n) => n.kind === "change")?.text,
+      c2Body.followed.text,
+      "pinned offer preserves accurate change text before re-poll answers",
+    );
+
+    // B3: pending suppresses earlier action; absent clears followed and suppresses earlier.
+    const pendingNotices = page.statusNotices(pending, c2Body, null, []);
+    assert.equal(
+      pendingNotices.some((n) => n.action === "earlier"),
+      false,
+      "pending stack suppresses Show earlier comparison",
+    );
+    const absentBody = page.bodyAnswered(c2Body, notLinear, []);
+    assert.equal(absentBody.followed, null, "absent stack clears stale followed backtrack");
+    const absentNotices = page.statusNotices(notLinear, c2Body, null, []);
+    assert.equal(
+      absentNotices.some((n) => n.action === "earlier"),
+      false,
+      "absent stack suppresses Show earlier comparison",
+    );
+
+    // A8: answerAction accepts an injected resolve function.
+    let injectedCalled = false;
+    const customAction = page.answerAction(c1Body, c2Env, [], {
+      resolve() {
+        injectedCalled = true;
+        return "follow";
+      },
+    });
+    assert.equal(injectedCalled, true);
+    assert.equal(customAction, "adopt");
+  }
+
   const delays = {
     pending_visible: page.pollDelay(pending, true, true),
     pending_none_asked: page.pollDelay(pending, true, false),
