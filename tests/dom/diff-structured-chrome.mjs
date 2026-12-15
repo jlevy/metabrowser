@@ -578,8 +578,18 @@ try {
       const clip = getComputedStyle(tree).overflow;
       // The format controller sets hidden on a rendered grid when selecting Source.
       tree.hidden = true;
-      return { wide, narrow, full, midpoint, closed, clip,
-        hiddenDisplay: getComputedStyle(tree).display };
+      const headStyle = getComputedStyle(headStart);
+      return {
+        wide,
+        narrow,
+        full,
+        midpoint,
+        closed,
+        clip,
+        headPosition: headStyle.position,
+        headZIndex: headStyle.zIndex,
+        hiddenDisplay: getComputedStyle(tree).display,
+      };
     })()`);
     for (const [size, measured] of [
       ["wide", geometry.wide],
@@ -609,6 +619,11 @@ try {
       "Source hides the rendered grid",
       geometry.hiddenDisplay === "none",
       geometry.hiddenDisplay,
+    );
+    check(
+      "diff Values grid header stays non-sticky so an added file card's left rail is unbroken",
+      geometry.headPosition === "static" && geometry.headZIndex === "auto",
+      JSON.stringify({ position: geometry.headPosition, zIndex: geometry.headZIndex }),
     );
     check(
       "a rendered structured card contracts its clipped body through a painted midpoint",

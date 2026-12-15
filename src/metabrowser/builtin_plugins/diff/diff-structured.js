@@ -679,10 +679,20 @@ export function mountStructuredDiff(container, root, tree, options = {}) {
   const headers = columnHeaders(root);
   const hasFieldCol = headers.length > 1;
   /** @param {Row[]} allRows */
-  const visible = (allRows) =>
-    unwrapRoot && allRows[0]?.path === "$" && allRows[0]?.kind === "open" && allRows[0]?.expanded
-      ? allRows.slice(1)
-      : allRows;
+  const visible = (allRows) => {
+    if (
+      unwrapRoot &&
+      allRows[0]?.path === "$" &&
+      allRows[0]?.kind === "open" &&
+      allRows[0]?.expanded
+    ) {
+      if (allRows.length > 1) {
+        return allRows.slice(1);
+      }
+      return [{ ...allRows[0], kind: "empty" }];
+    }
+    return allRows;
+  };
   /** @param {Row[]} list @param {string | null} [toggledPath] */
   const html = (list, toggledPath = null) =>
     list

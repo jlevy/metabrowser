@@ -899,7 +899,13 @@
 
 /* A changed YAML or JSON file renders in the shared Values grid (static/styles.css,
    `.structured-node-grid`), filling the diff box so change gutters stay at its edge while
-   the reading column centers inside it. */
+   the reading column centers inside it. Diff cards scroll with the page, so keep the
+   header non-sticky and unlayered above `.diff-file[data-file-status="added"]::after`. */
+.metabrowser-diff-host .diff-structured-grid thead th {
+  position: static;
+  z-index: auto;
+}
+
 .metabrowser-diff-host .diff-structured-grid thead th:first-child {
   padding-inline-start: var(--diff-rendered-inset);
 }

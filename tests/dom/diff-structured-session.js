@@ -1057,6 +1057,35 @@ function checks({
   opening.dispose();
   switching.dispose();
 
+  // An unwrapped root whose only entries were removed renders `{}` / `[]` in Full view
+  // rather than an empty header-only tbody.
+  const emptiedMap = [
+    { change: "modified", type: "map", entries: [{ key: "a", change: "removed", value: 1 }] },
+  ];
+  const emptiedHost = element("div");
+  const emptied = mountStructuredDiff(emptiedHost, emptiedMap, helpers, { format: "json" });
+  emptied.setCurrent(true, false);
+  assert.deepEqual(
+    drawn(emptiedHost),
+    ["headers: Field | Value", "modified empty {}"],
+    "emptied mapping shows {} in Full",
+  );
+  emptied.dispose();
+  const emptiedList = [
+    { change: "modified", type: "list", entries: [{ change: "removed", value: 1 }] },
+  ];
+  const emptiedListHost = element("div");
+  const emptiedListView = mountStructuredDiff(emptiedListHost, emptiedList, helpers, {
+    format: "json",
+  });
+  emptiedListView.setCurrent(true, false);
+  assert.deepEqual(
+    drawn(emptiedListHost),
+    ["headers: Index | Value", "modified empty []"],
+    "emptied list shows [] in Full",
+  );
+  emptiedListView.dispose();
+
   // Many whole values under one modified mapping: its first page of entries, then the
   // values open in order while the first draw stays within its budget. Clicking More… on
   // an unwrapped root incrementally appends the next page without rebuilding kept rows.
