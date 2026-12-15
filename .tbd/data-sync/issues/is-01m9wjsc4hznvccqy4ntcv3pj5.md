@@ -5,7 +5,7 @@ title: Local SQLite WAL and hybrid blob provider cache
 kind: epic
 status: in_progress
 priority: 2
-version: 9
+version: 10
 spec_path: docs/project/specs/active/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md
 refs:
   - kind: pr
@@ -17,6 +17,9 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1127
     at: 2026-12-15T20:06:08.126Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1129
+    at: 2026-12-15T23:51:39.753Z
 delegate: antigravity-f9c9953b@macbookpro
 labels: []
 dependencies:
@@ -29,7 +32,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-15T10:08:21.647Z
-updated_at: 2026-12-15T21:15:22.581Z
+updated_at: 2026-12-15T23:51:39.754Z
 started_at: 2026-12-15T15:50:16.715Z
 ---
 Prerequisite storage cleanup replacing GitHub provider flock (source_alias_lock), sqlite_access.PROCESS_HANDLES, and tiny < 4 KiB JSON sidecars with cache/local_sqlite.py WAL, unified per-source catalog.sqlite3 (CATALOG_SCHEMA = 4), and Model 3 ProviderBlobStore for >= 4-16 KiB blobs, while preserving core Git-cache flock on repos/<store key>/.
