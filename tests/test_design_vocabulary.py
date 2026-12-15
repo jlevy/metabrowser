@@ -3342,8 +3342,12 @@ def test_live_updates_follow_automatically_by_construction() -> None:
 
     pull_page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
     stack_page = (REPO_ROOT / BUILTIN_PLUGINS / "github/stack-page.js").read_text(encoding="utf-8")
-    assert "resolveLiveComparison(" in pull_page, "pull-page.js must use resolveLiveComparison"
-    assert "resolveLiveComparison(" in stack_page, "stack-page.js must use resolveLiveComparison"
+    assert "window.metabrowser.resolveLiveComparison" in pull_page, (
+        "pull-page.js must use resolveLiveComparison"
+    )
+    assert "window.metabrowser.resolveLiveComparison" in stack_page, (
+        "stack-page.js must use resolveLiveComparison"
+    )
 
     pull_files_view = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-files-view.js").read_text(
         encoding="utf-8"
