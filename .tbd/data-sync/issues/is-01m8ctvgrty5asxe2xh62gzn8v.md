@@ -5,7 +5,7 @@ title: Shared YAML and JSON views in Metabrowser
 kind: epic
 status: in_progress
 priority: 2
-version: 17
+version: 19
 spec_path: docs/project/specs/active/plan-2026-11-26-structured-data-views.md
 refs:
   - kind: pr
@@ -20,6 +20,12 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/933
     at: 2026-11-28T19:00:33.942Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1120
+    at: 2026-12-15T14:40:02.363Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1121
+    at: 2026-12-15T14:40:02.795Z
 delegate: codex@spud10.local
 labels:
   - linear
@@ -38,7 +44,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-26T21:05:47.799Z
-updated_at: 2026-12-15T11:48:21.438Z
+updated_at: 2026-12-15T14:40:02.796Z
 started_at: 2026-11-26T21:12:15.641Z
 extensions:
   linear:
