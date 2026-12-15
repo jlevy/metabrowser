@@ -80,7 +80,10 @@ def test_a_read_beside_a_writer_keeps_the_writers_lock(repository: ListedReposit
     path = repository.home / pull_catalog._relative(repository.slug)  # pyright: ignore[reportPrivateUsage]
     with pull_catalog._database(repository.home, repository.slug, write=True) as writer:  # pyright: ignore[reportPrivateUsage]
         writer.execute("BEGIN IMMEDIATE")
-        writer.execute("INSERT INTO pulls VALUES (1, 'open', '2026-01-01T00:00:00Z', '{}')")
+        writer.execute(
+            "INSERT INTO pulls(number, state, updated_at, body) "
+            "VALUES (1, 'open', '2026-01-01T00:00:00Z', '{}')"
+        )
         assert _another_process_locks(path) == "refused"
         # Readers on other threads of the server process verify privacy FD-free and read
         # concurrently without disturbing the writer's WAL write lock.
@@ -124,7 +127,10 @@ def test_a_refused_read_keeps_the_writers_lock(repository: ListedRepository) -> 
     path = repository.home / pull_catalog._relative(repository.slug)  # pyright: ignore[reportPrivateUsage]
     with pull_catalog._database(repository.home, repository.slug, write=True) as writer:  # pyright: ignore[reportPrivateUsage]
         writer.execute("BEGIN IMMEDIATE")
-        writer.execute("INSERT INTO pulls VALUES (1, 'open', '2026-01-01T00:00:00Z', '{}')")
+        writer.execute(
+            "INSERT INTO pulls(number, state, updated_at, body) "
+            "VALUES (1, 'open', '2026-01-01T00:00:00Z', '{}')"
+        )
         assert _another_process_locks(path) == "refused"
         path.chmod(0o644)
         try:
@@ -146,7 +152,10 @@ def test_untrusted_wal_and_shm_sidecars_refused_under_active_write_without_dropp
     sidecar = path.with_name(path.name + suffix)
     with pull_catalog._database(repository.home, repository.slug, write=True) as writer:  # pyright: ignore[reportPrivateUsage]
         writer.execute("BEGIN IMMEDIATE")
-        writer.execute("INSERT INTO pulls VALUES (1, 'open', '2026-01-01T00:00:00Z', '{}')")
+        writer.execute(
+            "INSERT INTO pulls(number, state, updated_at, body) "
+            "VALUES (1, 'open', '2026-01-01T00:00:00Z', '{}')"
+        )
         assert sidecar.exists()
         assert _another_process_locks(path) == "refused"
         backup: Path | None = None
@@ -194,7 +203,10 @@ def test_acl_granted_wal_and_shm_sidecars_refused_under_active_write_without_dro
     path = repository.home / pull_catalog._relative(repository.slug)  # pyright: ignore[reportPrivateUsage]
     with pull_catalog._database(repository.home, repository.slug, write=True) as writer:  # pyright: ignore[reportPrivateUsage]
         writer.execute("BEGIN IMMEDIATE")
-        writer.execute("INSERT INTO pulls VALUES (1, 'open', '2026-01-01T00:00:00Z', '{}')")
+        writer.execute(
+            "INSERT INTO pulls(number, state, updated_at, body) "
+            "VALUES (1, 'open', '2026-01-01T00:00:00Z', '{}')"
+        )
         assert _another_process_locks(path) == "refused"
         for suffix in ("-wal", "-shm"):
             sidecar = path.with_name(path.name + suffix)

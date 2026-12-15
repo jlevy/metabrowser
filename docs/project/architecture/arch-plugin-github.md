@@ -254,9 +254,9 @@ and layout migration alone.
 
 | Storage | Holds | Module |
 | --- | --- | --- |
-| `catalog.sqlite3` (`checkpoint`, `pulls`, `pull_status`) | The repository catalog and each pull request’s newest operational status | `pull_catalog.py` |
+| `catalog.sqlite3` (`checkpoint`, `pulls`, `pulls_fts`, `pull_status`) | The repository catalog with indexed scalar columns, external-content FTS5 search index, and each pull request’s newest operational status | `pull_catalog.py` |
 | `catalog.sqlite3` (`pull_ops`) | Per-PR operational rows: `record_refresh`, `record_timing`, `files_refresh`, `status_refresh`, `check_probes`, `pull_snapshots`, and `stack_snapshots` | `pull_record.py`, `pull_list.py`, `pull_status_store.py`, `pull_snapshot_cache.py`, `pull_stack_retained.py` |
-| `catalog.sqlite3` (`repo_ops`) | Per-repository operational rows: `cores_refresh`, `list_refresh:<filter>`, `catalog_timing`, and `statuses_scan` | `pull_core_cache.py`, `pull_list.py`, `pull_catalog.py`, `pull_status_scan.py` |
+| `catalog.sqlite3` (`repo_ops`) | Per-repository operational rows: `cores_refresh`, `list_refresh:<filter>`, `catalog_timing`, `catalog_vacuum`, and `statuses_scan` | `pull_core_cache.py`, `pull_list.py`, `pull_catalog.py`, `pull_status_scan.py` |
 | `catalog.sqlite3` (`blob_meta`) + `blobs/<h[0:2]>/<h>.json` | Content-addressed Tier 2 JSON blobs: `pull_record`, `pull_files`, `pull_checks`, `pull_core`, `pull_timeline`, `repo_stacks`, and `repo_labels` | `pull_record.py`, `pull_list.py`, `pull_status_store.py`, `pull_core_cache.py`, `pull_timeline.py`, `pull_stacks.py`, `pull_labels.py`, `repository_snapshot.py` |
 | `repos/<store key>/github-pull-manifests/pull-<n>.json`, `github-pull-manifest-<slot>.epoch` | Each pull request’s prepared comparison manifest, and the epochs, direct-mapped by comparison | `pull_manifest.py` |
 
@@ -619,9 +619,15 @@ They move with every scan and probe, so the entity tag leaves them out and
 ## The Catalog
 
 `pull_catalog.py` keeps one SQLite catalog per repository of lightweight rows, with
-indexes on `(updated_at, number)` and `(state, updated_at, number)`. Merged rows are
-closed. Its checkpoint holds the repository identity, the reader, GitHub’s counts, the
-cached counts, the scan cursors, freshness, and content generations.
+extracted scalar columns (`title`, `author`, `head_repository`, `head_ref`, `draft`, and
+`merged_at`), indexes on `(updated_at, number)`, `(state, updated_at, number)`,
+`(head_repository COLLATE NOCASE, number)`, and `(author COLLATE NOCASE, number)`, and
+an external-content FTS5 virtual table (`pulls_fts` over `title`, `author`, and
+`head_ref` with `unicode61` tokenization) maintained explicitly inside `_commit`’s
+`BEGIN IMMEDIATE` transaction so the schema stays trigger-free under
+`SQLITE_DBCONFIG_DEFENSIVE` and `PRAGMA trusted_schema = OFF`. Merged rows are closed.
+Its checkpoint holds the repository identity, the reader, GitHub’s counts, the cached
+counts, the scan cursors, freshness, and content generations.
 Listing takes a `ListedRepository` and never a store, so a checkout without one has a
 catalog.
 
@@ -644,9 +650,15 @@ A delta scan reads by `UPDATED_AT` through the previous watermark and advances f
 only when it finishes; a row’s `updated_at` keeps an older backfill page from
 overwriting it, and a row absent from an incomplete scan is not inferred deleted.
 GraphQL errors, including partial data with HTTP 200, never advance a checkpoint.
-Each page commits its rows, counts, and cursor in one short `BEGIN IMMEDIATE` WAL
-transaction, a checkpoint revision rejects a superseded publisher, and no network work
-runs inside the transaction.
+Each page commits its rows, extracted scalar columns, `pulls_fts` updates, counts, and
+cursor in one short `BEGIN IMMEDIATE` WAL transaction, a checkpoint revision rejects a
+superseded publisher, and no network work runs inside the transaction.
+Once a descending-order backfill completes (`done["all"]`) with at least
+`POST_BACKFILL_VACUUM_MIN_ROWS` cached rows, `pull_list_refresh.py` calls
+`vacuum_catalog_after_backfill` (`pull_catalog.py`) to run a one-shot `VACUUM` and
+`TRUNCATE` checkpoint under the source’s maintenance `DirLock`, reclaiming left-side
+B-tree split bloat and recording the vacuumed epoch in `repo_ops`
+(`CATALOG_VACUUM_OP_KEY`) without touching `checkpoint` or repeating for that epoch.
 A pull request’s [status](#operational-status) is written the same way, into a table of
 its own, and moves no row, checkpoint, or generation.
 
@@ -700,12 +712,14 @@ cache. One whose versions cannot all be read safely ends `unknown_cache`. One an
 release wrote, of a version `_UPGRADES` names and with exactly its schema, is brought to
 `CATALOG_SCHEMA` (WAL) in place, preserving cached rows and needing no GitHub access, by
 the first writer in a single transaction.
-A v1 upgrade adds the activity indexes, `pull_status`, and the v5 operational and blob
-tables (`pull_ops`, `repo_ops`, `blob_meta`), updates the checkpoint schema, retains the
+A v1 upgrade adds the activity indexes, `pull_status`, the operational and blob tables
+(`pull_ops`, `repo_ops`, `blob_meta`), and the extracted scalar columns, secondary
+indexes, and rebuilt `pulls_fts`, updates the checkpoint schema, retains the
 creation-order backfill cursor, and clears incomplete prefix coverage so each filter can
-resume in update order; v3 and v4 upgrades add `pull_ops`, `repo_ops`, and `blob_meta`
-in place (switching v3 to WAL) and sweep superseded legacy flat/sidecar JSON files in
-`pulls/` after commit without resetting coverage.
+resume in update order; v3, v4, and v5 upgrades preserve existing rows, statuses,
+operational rows, and blob metadata in place (switching v3 to WAL), backfill the scalar
+columns and `pulls_fts` from `pulls.body`, and sweep superseded legacy flat/sidecar JSON
+files in `pulls/` after commit without resetting coverage.
 Anything else a writer cannot use is replaced with an empty catalog under the catalog’s
 `DirLock`. The module docstring gives each case, and `tests/test_github_pull_list.py`
 pins the shape each version names.
@@ -719,19 +733,29 @@ pages are appended, so a client replaces a held window only after collecting one
 single source, reader, and generation.
 With `q`, the same route is Quick Search’s completion list across every state
 (`catalog_search`): a number uses the number index, `#` alone lists the newest, and text
-scans titles within `_SEARCH_TITLE_ROWS` and an instruction budget, saying `limited`
-when it stopped there.
+queries `pulls_fts` in native descending `rowid` order with escaped token-prefix syntax
+within `_SEARCH_TITLE_ROWS`, falling back to a bounded scalar `pulls.title` `LIKE` scan
+(with non-ASCII casefolding) only when FTS5 yields fewer than `_SEARCH_RESULT_LIMIT`
+matches, saying `limited` when it stopped at `_SEARCH_TITLE_ROWS`. Repeated
+`catalog_window`, `catalog_heads`, and `catalog_search` `GET` reads validate the one-row
+`checkpoint` through `LOCAL_SQLITE_POOL`’s read-only matrix and serve unchanged
+revisions from a bounded process-local warm RAM overlay (`_WARM_OVERLAY_MAX_ENTRIES` and
+`_WARM_OVERLAY_MAX_ROWS` in `pull_catalog.py`) keyed on
+`(home_dev, home_ino, slug, cache_use_epoch, epoch, revision)` and cleared on
+`clear_pulls`, `cache_use_scope` teardown, and fork.
 
 **By head branch.** The ref chooser lists a branch’s pull requests on its row, and its
 filter finds a branch by them (`GET /api/source/refs`,
 [Source Sessions and Pins](arch-source-sessions-and-pins.md#switching-the-pin-and-the-pin-guard)).
 Core asks the provider, through `ref_pulls_for` in `cache/providers.py`, which names no
-provider, and `ref_pulls.py` answers from the catalog alone: `catalog_heads` reads the
-cached rows whose `head_repository` is the repository itself, a fork’s or a deleted
-fork’s never, within the newest `_HEADS_SCAN_ROWS`, and the answer is kept for each
-`(epoch, revision)` of the catalog, so a chooser that asks on every keystroke reads no
-row. While a job is filling the catalog each page it writes moves the revision, and a
-scan holds off the next page’s write, so the answer is read again at most once in
+provider, and `ref_pulls.py` answers from the catalog alone: `catalog_heads` looks up
+the cached rows whose `head_repository` is the repository itself through the
+`pulls_head_repo_number` index, a fork’s or a deleted fork’s never, within the newest
+`_HEADS_SCAN_ROWS`, and the answer is kept for each `(epoch, revision)` of the catalog
+in both `ref_pulls.py` and the catalog’s warm RAM overlay, so a chooser that asks on
+every keystroke reads no row.
+While a job is filling the catalog each page it writes moves the revision, and a scan
+holds off the next page’s write, so the answer is read again at most once in
 `RESCAN_WHILE_FILLING_S`, and a scan reads its rows inside the transaction and makes
 them pull requests after it; the measurements are beside the constants.
 A branch several pull requests name lists the open ones first and then the newest first.

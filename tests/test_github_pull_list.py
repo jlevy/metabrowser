@@ -691,7 +691,7 @@ def test_catalog_members_finds_eight_prs_within_its_read_budget(
     with sqlite3.connect(_path(repository)) as db:
         (summary,) = db.execute("SELECT body FROM pulls WHERE number=1").fetchone()
         db.executemany(
-            "INSERT INTO pulls VALUES (?, 'open', ?, ?)",
+            "INSERT INTO pulls(number, state, updated_at, body) VALUES (?, 'open', ?, ?)",
             ((number, STAMP, summary) for number in range(2, 20_001)),
         )
     numbers = (1, 51, 500, 3000, 12_000, 15_000, 19_000, 20_000)
@@ -2716,7 +2716,7 @@ def test_each_catalog_shape_is_pinned_to_the_version_that_names_it() -> None:
         ),
         "rows, CATALOG_PROJECTION": (CATALOG_PROJECTION, _shape(PullListRow.model_json_schema())),
     } == {
-        "tables, CATALOG_SCHEMA": (5, "ebab602211910a1e"),
+        "tables, CATALOG_SCHEMA": (6, "236abe27b464814b"),
         "checkpoint, CHECKPOINT_SCHEMA": (2, "4de1321ec0ef518d"),
         "rows, CATALOG_PROJECTION": (2, "327ef662914d936d"),
     }
@@ -2766,7 +2766,7 @@ def test_v3_rollback_catalog_upgrades_in_place_to_v4_wal_preserving_rows_and_sta
     LOCAL_SQLITE_POOL.close_all()
     with contextlib.closing(sqlite3.connect(_path(repository))) as db:
         assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
-        assert db.execute("PRAGMA user_version").fetchone() == (5,)
+        assert db.execute("PRAGMA user_version").fetchone() == (6,)
         assert db.execute("SELECT COUNT(*) FROM pulls").fetchone() == (2,)
         assert db.execute("SELECT COUNT(*) FROM pull_status").fetchone() == (1,)
     assert read_catalog(repository.home, repository.slug) == initial
@@ -2782,11 +2782,11 @@ def test_older_release_header_check_refuses_v4_wal_catalog_as_newer_cache(
     header = _path(repository).read_bytes()[:100]
     assert header[18:20] == b"\x02\x02"
     found_user_version = int.from_bytes(header[60:64])
-    assert found_user_version == 5
+    assert found_user_version == 6
     # Replicate shipped 0.17.0 _admit order: header[18:20] != b"\x01\x01" checks user_version <= 3 FIRST.
     with pytest.raises(
         pull_catalog.NewerCatalogError,
-        match="catalog schema 5, where this release reads up to 3",
+        match="catalog schema 6, where this release reads up to 3",
     ):
         pull_catalog._refuse_newer("catalog schema", found_user_version, 3)  # pyright: ignore[reportPrivateUsage]
 

@@ -26,7 +26,7 @@ from time import monotonic_ns
 from typing import Any, Final, Literal
 
 from metabrowser import event_log
-from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_list
+from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_catalog, pull_list
 from metabrowser.builtin_plugins.github.avatars import avatar_of
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import GhCursorError, GhError, GhServerError, gh_graphql
@@ -720,6 +720,8 @@ async def refresh_pull_list(
 
     assert state is not None
     if state.epoch == published_epoch:
+        if state.done["all"] and state.cached["all"] >= pull_catalog.POST_BACKFILL_VACUUM_MIN_ROWS:
+            await run_lock_section(partial(pull_catalog.vacuum_catalog_after_backfill, repository))
         timing = CatalogRefreshTiming(
             epoch=state.epoch, finished_at=finished_at, duration_ms=duration_ms, github=github
         )
