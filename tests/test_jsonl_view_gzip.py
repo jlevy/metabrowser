@@ -157,3 +157,16 @@ def test_charts_endpoint_rejects_gzip_and_zlib_over_actual_decoded_cap(
         body = json.loads(bytes(response.body))
         assert body["error"] == "This log is too large to chart."
         assert "64" in body["detail"]
+
+
+def test_tail_sniff_can_fall_back_when_the_detector_rejects_a_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "events.jsonl"
+    path.write_text('{"event":"ready"}\n', encoding="utf-8")
+
+    def rejected(_lines: list[str]) -> str:
+        raise RecursionError
+
+    monkeypatch.setattr(jsonl_view, "detect_adapter", rejected)
+    assert jsonl_view.sniff_jsonl_file_adapter(path) == "unknown"

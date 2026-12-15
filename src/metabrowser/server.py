@@ -4313,15 +4313,31 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
     # in this branch the same as ``foo.jsonl``.
     if ext == ".jsonl":
         try:
+            from metabrowser.jsonl_view import JsonlParseLimitError, sniff_jsonl_file_adapter
             from metabrowser.projections import (
                 parse_jsonl_file_cached,
             )
 
             with server_timing.phase("read"):
-                parsed = await asyncio.to_thread(parse_jsonl_file_cached, target)
-                adapter = parsed.get("summary", {}).get("adapter")
-                kind = await asyncio.to_thread(_classify_with_plugins, target, ext, adapter)
-            views = _views_for_kind(kind, local_ext=local_ext)
+                try:
+                    parsed = await asyncio.to_thread(parse_jsonl_file_cached, target)
+                except JsonlParseLimitError:
+                    if local_ext is None:
+                        raise
+                    adapter = await asyncio.to_thread(sniff_jsonl_file_adapter, target)
+                    kind = await asyncio.to_thread(_classify_with_plugins, target, ext, adapter)
+                    views = _views_for_kind(kind, local_ext=local_ext, metadata_only=True)
+                    if not views:
+                        raise
+                    parsed = {
+                        "events": [],
+                        "summary": {"adapter": adapter},
+                        "projection_limited": True,
+                    }
+                else:
+                    adapter = parsed.get("summary", {}).get("adapter")
+                    kind = await asyncio.to_thread(_classify_with_plugins, target, ext, adapter)
+                    views = _views_for_kind(kind, local_ext=local_ext)
             return JSONResponse(
                 {
                     "type": "jsonl",
