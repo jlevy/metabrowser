@@ -4975,25 +4975,33 @@ def test_text_fields_carry_the_field_primitive() -> None:
 
 
 _CHEVRON_WRAPPER_SUBJECT = re.compile(r"\.[a-z][\w-]*-chevron\b")
+_ROTATE_FN = re.compile(r"\brotate(?:Z|3d)?\(", re.IGNORECASE)
 
 
 def test_disclosure_chevron_wrappers_never_double_rotate() -> None:
     """Only `.toggle-chevron` rotates on disclosure; rotating its wrapper doubles to 180deg (left).
 
     `styles.css` rotates `.disclosure-toggle[aria-expanded="true"] > * > .toggle-chevron`
-    by 90deg. Any stylesheet rule that also applies `rotate(...)` to a `*-chevron` wrapper
-    composes with the core rule to point expanded chevrons left (`mb-0i0y`).
+    by 90deg. Any stylesheet rule that also rotates a `*-chevron` wrapper (via `transform`
+    or the standalone `rotate` property) composes with the core rule to point expanded
+    chevrons left (`mb-0i0y`).
     """
 
     problems: list[str] = []
     for sheet in _stylesheets():
         for selector, declarations in _rules_of(sheet):
             transform = declarations.get("transform", "")
-            if "rotate(" not in transform:
+            rotate_prop = declarations.get("rotate", "")
+            has_rotate = bool(_ROTATE_FN.search(transform)) or (
+                bool(rotate_prop) and rotate_prop.lower() not in {"none", "0", "0deg"}
+            )
+            if not has_rotate:
                 continue
-            subject = selector.split()[-1]
+            compounds = _compounds(selector)
+            subject = compounds[-1] if compounds else selector
             if ".toggle-chevron" in subject:
                 continue
             if _CHEVRON_WRAPPER_SUBJECT.search(subject):
-                problems.append(f"{_sheet_name(sheet)} {selector}: transform: {transform}")
+                prop = f"rotate: {rotate_prop}" if rotate_prop else f"transform: {transform}"
+                problems.append(f"{_sheet_name(sheet)} {selector}: {prop}")
     assert not problems, "\n".join(problems)

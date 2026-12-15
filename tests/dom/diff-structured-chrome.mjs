@@ -392,7 +392,10 @@ try {
       const standaloneCollapsedGlyph = standalone.querySelector(
         ".srow-collapsed .srow-chevron > .toggle-chevron",
       );
-      for (const a of standaloneCollapsedGlyph.getAnimations()) {
+      const standaloneAnimations = standaloneCollapsedGlyph.getAnimations();
+      const standaloneTurned = standaloneAnimations.some((a) => a.transitionProperty === "transform");
+      const standaloneMarkers = standalone.querySelectorAll(".srow-disclosure-changed").length;
+      for (const a of standaloneAnimations) {
         a.finish();
       }
       const standaloneCollapsedAngle = composedAngle(standaloneCollapsedGlyph);
@@ -412,6 +415,8 @@ try {
         opened,
         standaloneExpandedAngle,
         standaloneCollapsedAngle,
+        standaloneTurned,
+        standaloneMarkers,
         replayed,
       };
     })()`);
@@ -422,7 +427,10 @@ try {
     );
     check(
       "standalone structured tree chevrons point down (90deg) when open and right (0deg) when closed",
-      branchMotion.standaloneExpandedAngle === 90 && branchMotion.standaloneCollapsedAngle === 0,
+      branchMotion.standaloneExpandedAngle === 90 &&
+        branchMotion.standaloneCollapsedAngle === 0 &&
+        branchMotion.standaloneTurned &&
+        branchMotion.standaloneMarkers === 0,
       JSON.stringify(branchMotion),
     );
     for (const state of ["closed", "opened"]) {
