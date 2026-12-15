@@ -8,7 +8,7 @@ account for every member requested. A source runs one core job at a time: a ``vi
 batch preempts a ``background`` one that reads none of the members it still needs,
 revoking its window, cancelling its job, and waiting for it to unwind. A failed batch holds
 later ones with the same outcome until another attempt is eligible, and
-``cores.refresh.json`` keeps provider holds across restarts. A refresh asked to wait for a
+``repo_ops('cores_refresh')`` keeps provider holds across restarts. A refresh asked to wait for a
 core (``"wait_core": true``) waits at most ``CORE_WAIT_TIMEOUT_S``, and ``GET pull`` asked
 to wait for that preview's completion (``wait_full_after``) at most ``FULL_WAIT_TIMEOUT_S``,
 both in :mod:`.served_pull`, holding no network slot and starting nothing.
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sqlite3
 import time
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
@@ -33,10 +34,15 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     MAX_CATALOG_MEMBERS,
     CatalogMember,
     CatalogState,
+    NewerCatalogError,
+    UnknownCatalogError,
     catalog_members,
+    catalog_read_v5,
     read_catalog,
+    select_catalog_members,
 )
 from metabrowser.builtin_plugins.github.pull_core_cache import (
+    PULL_CORE_BLOB_KIND,
     read_cached_core,
     read_core_failure,
     write_cached_cores,
@@ -50,6 +56,7 @@ from metabrowser.builtin_plugins.github.pull_list import (
 )
 from metabrowser.builtin_plugins.github.pull_list_route import catalog_job_key
 from metabrowser.builtin_plugins.github.pull_record import (
+    PULL_RECORD_BLOB_KIND,
     PullRecord,
     PullRefreshStamp,
     read_pull_record,
@@ -61,6 +68,7 @@ from metabrowser.cache.paths import (
     PULL_LIST_NAMES,
     PullListName,
 )
+from metabrowser.cache.provider_blobs import BlobMeta, select_blob_metas
 from metabrowser.home import PrivateStorageError
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S, RefreshCoordinator
 
@@ -236,9 +244,14 @@ def _record_missing(window: CoreWindow, number: int) -> bool:
     return _record_path_missing(window.publication.home, window.publication.slug, number)
 
 
-def _record_path_missing(home: Path, slug: str, number: int) -> bool:
+def _record_path_missing(
+    home: Path, slug: str, number: int, *, initial_meta: BlobMeta | None = None
+) -> bool:
     """Only a readable full record supplies coverage; invalid entries need a core."""
-    return not isinstance(read_pull_record(home, slug, number, shared="refuse"), PullRecord)
+    return not isinstance(
+        read_pull_record(home, slug, number, shared="refuse", initial_meta=initial_meta),
+        PullRecord,
+    )
 
 
 def _eligible(window: CoreWindow) -> tuple[CatalogState | None, dict[int, CatalogMember]]:
@@ -266,11 +279,35 @@ def cached_batch(
 ) -> tuple[tuple[int, ...], tuple[int, ...]] | None:
     """Classify an exact catalog batch using local files only, before provider admission.
 
-    Each core is checked against the catalog snapshot read here, so the catalog is opened
-    once per batch rather than once per core.
+    Checkpoint, members, and ``blob_meta`` rows for both full records and cores are read
+    in one SQLite snapshot so the catalog is opened once per batch regardless of size.
     """
+    keys = tuple(str(number) for number in ask.numbers)
 
-    catalog, members = catalog_members(pulls_set.home, pulls_set.slug, ask.state, ask.numbers)
+    def query(
+        db: sqlite3.Connection,
+    ) -> tuple[
+        CatalogState | None, dict[int, CatalogMember], dict[str, BlobMeta], dict[str, BlobMeta]
+    ]:
+        catalog, members = select_catalog_members(db, ask.state, ask.numbers)
+        if catalog is None:
+            return None, {}, {}, {}
+        return (
+            catalog,
+            members,
+            select_blob_metas(db, PULL_RECORD_BLOB_KIND, keys),
+            select_blob_metas(db, PULL_CORE_BLOB_KIND, keys),
+        )
+
+    try:
+        catalog, members, record_metas, core_metas = catalog_read_v5(
+            pulls_set.home,
+            pulls_set.slug,
+            query,
+            default=(None, {}, {}, {}),
+        )
+    except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
+        return None
     if (
         catalog is None
         or catalog.source != pulls_set.source
@@ -282,15 +319,22 @@ def cached_batch(
     ready: list[int] = []
     skipped: list[int] = []
     for number in ask.numbers:
-        if not _record_path_missing(pulls_set.home, pulls_set.slug, number):
+        key = str(number)
+        record_meta = record_metas.get(key)
+        if record_meta is not None and not _record_path_missing(
+            pulls_set.home, pulls_set.slug, number, initial_meta=record_meta
+        ):
             skipped.append(number)
-        elif (
+            continue
+        core_meta = core_metas.get(key)
+        if core_meta is not None and (
             read_cached_core(
                 pulls_set.home,
                 pulls_set.slug,
                 number,
                 fresh_only=True,
                 snapshot=(catalog, members),
+                initial_meta=core_meta,
             )
             is not None
         ):
@@ -524,7 +568,13 @@ async def _prepare(
             if reset_at is not None:
                 pulls_set.core_hold_until = parse_stamp(reset_at)
             if catalog is not None:
-                with suppress(OSError, PrivateStorageError):
+                with suppress(
+                    OSError,
+                    PrivateStorageError,
+                    sqlite3.Error,
+                    NewerCatalogError,
+                    UnknownCatalogError,
+                ):
                     await run_lock_section(
                         partial(
                             write_core_failure,
@@ -534,7 +584,15 @@ async def _prepare(
                             window.failure,
                         )
                     )
-    except (OSError, PrivateStorageError, *READ_FAILURES, ValueError) as exc:
+    except (
+        OSError,
+        PrivateStorageError,
+        sqlite3.Error,
+        NewerCatalogError,
+        UnknownCatalogError,
+        *READ_FAILURES,
+        ValueError,
+    ) as exc:
         if owns():
             from metabrowser.builtin_plugins.github.gh_lists import cache_unwritable, utc_stamp
 
@@ -545,7 +603,16 @@ async def _prepare(
                     source=window.source,
                     checkout=isinstance(publication, ListedRepository) and publication.checkout,
                 )
-                if isinstance(exc, (OSError, PrivateStorageError))
+                if isinstance(
+                    exc,
+                    (
+                        OSError,
+                        PrivateStorageError,
+                        sqlite3.Error,
+                        NewerCatalogError,
+                        UnknownCatalogError,
+                    ),
+                )
                 else None
             )
             window.failure = PullRefreshStamp(
@@ -558,7 +625,13 @@ async def _prepare(
             )
             pulls_set.core_failure = window.failure
             if catalog is not None:
-                with suppress(OSError, PrivateStorageError):
+                with suppress(
+                    OSError,
+                    PrivateStorageError,
+                    sqlite3.Error,
+                    NewerCatalogError,
+                    UnknownCatalogError,
+                ):
                     await run_lock_section(
                         partial(
                             write_core_failure,

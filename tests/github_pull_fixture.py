@@ -1580,6 +1580,90 @@ def scan_rollups() -> dict[int, dict[str, Any] | None]:
 _SCAN_ROLLUPS: dict[int, dict[str, Any] | None] = {}
 
 
+def blob_path(home: Path, slug: str, kind: str, entity_key: str) -> Path | None:
+    """Resolve the on-disk ``blobs/<h[:2]>/<h>.json`` path for a committed ``blob_meta`` row."""
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_blob_store
+    from metabrowser.cache.paths import source_pulls_blobs
+    from metabrowser.cache.provider_blobs import blob_relative_path
+
+    meta = catalog_blob_store(home, slug).read_meta(kind, entity_key)
+    if meta is None:
+        return None
+    return home / blob_relative_path(source_pulls_blobs(slug), meta.blob_sha256)
+
+
+def put_raw_blob(
+    home: Path,
+    slug: str,
+    kind: str,
+    entity_key: str,
+    data: bytes,
+    *,
+    revision: str = "test-raw-blob",
+    reader: str = "",
+    observed_at: str = "2026-10-01T12:00:00Z",
+) -> Path:
+    """Commit arbitrary raw bytes into ``ProviderBlobStore`` for test fixtures."""
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_blob_store
+    from metabrowser.cache.paths import source_pulls_blobs
+    from metabrowser.cache.provider_blobs import blob_relative_path
+
+    committed, meta = catalog_blob_store(home, slug).put(
+        kind,
+        entity_key,
+        data,
+        revision=revision,
+        reader=reader,
+        observed_at=observed_at,
+    )
+    assert committed and meta is not None
+    return home / blob_relative_path(source_pulls_blobs(slug), meta.blob_sha256)
+
+
+def delete_blob_entry(home: Path, slug: str, kind: str, entity_key: str) -> None:
+    """Remove a ``blob_meta`` row and unlink its unreferenced blob file."""
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_write_tx
+    from metabrowser.cache.paths import source_pulls_blobs
+    from metabrowser.cache.provider_blobs import blob_is_referenced, blob_relative_path
+
+    def remove(db: Any) -> str | None:
+        row = db.execute(
+            "SELECT blob_sha256 FROM blob_meta WHERE kind=? AND entity_key=?",
+            (kind, entity_key),
+        ).fetchone()
+        if row is None:
+            return None
+        db.execute("DELETE FROM blob_meta WHERE kind=? AND entity_key=?", (kind, entity_key))
+        sha = str(row[0])
+        return None if blob_is_referenced(db, sha) else sha
+
+    removed_sha = catalog_write_tx(home, slug, remove)
+    if removed_sha is not None:
+        (home / blob_relative_path(source_pulls_blobs(slug), removed_sha)).unlink(missing_ok=True)
+
+
+def delete_pull_op(home: Path, slug: str, kind: str, number: int) -> None:
+    """Delete one ``pull_ops`` row for a test fixture."""
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_write_tx
+
+    catalog_write_tx(
+        home,
+        slug,
+        lambda db: db.execute("DELETE FROM pull_ops WHERE kind=? AND number=?", (kind, number)),
+    )
+
+
+def delete_repo_op(home: Path, slug: str, key: str) -> None:
+    """Delete one ``repo_ops`` row for a test fixture."""
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_write_tx
+
+    catalog_write_tx(
+        home,
+        slug,
+        lambda db: db.execute("DELETE FROM repo_ops WHERE key=?", (key,)),
+    )
+
+
 def make_released_catalog(repository: ListedRepository, **updates: object) -> None:
     """Restore the released schema-1 rollback catalog: creation-ordered, v1 cursors, no status.
 
@@ -1594,7 +1678,10 @@ def make_released_catalog(repository: ListedRepository, **updates: object) -> No
     path = repository.home / relative
     with contextlib.closing(sqlite3.connect(path)) as db, db:
         db.execute("PRAGMA journal_mode=DELETE")
-        db.execute("DROP TABLE pull_status")
+        db.execute("DROP TABLE IF EXISTS pull_ops")
+        db.execute("DROP TABLE IF EXISTS repo_ops")
+        db.execute("DROP TABLE IF EXISTS blob_meta")
+        db.execute("DROP TABLE IF EXISTS pull_status")
         db.execute("DROP INDEX pulls_updated_number")
         db.execute("DROP INDEX pulls_state_updated_number")
         db.execute("CREATE INDEX pulls_state_number ON pulls(state, number DESC)")
@@ -1616,8 +1703,28 @@ def make_v3_catalog(repository: ListedRepository) -> None:
     LOCAL_SQLITE_POOL.close_database(repository.home, relative)
     path = repository.home / relative
     with contextlib.closing(sqlite3.connect(path)) as db, db:
+        db.execute("DROP TABLE IF EXISTS pull_ops")
+        db.execute("DROP TABLE IF EXISTS repo_ops")
+        db.execute("DROP TABLE IF EXISTS blob_meta")
         assert db.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
         db.execute("PRAGMA user_version=3")
+
+
+def make_v4_catalog(repository: ListedRepository) -> None:
+    """Downgrade a catalog to the schema-4 WAL format (before v5 operational/blob tables)."""
+    import sqlite3
+
+    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+
+    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    path = repository.home / relative
+    with contextlib.closing(sqlite3.connect(path)) as db, db:
+        db.execute("DROP TABLE IF EXISTS pull_ops")
+        db.execute("DROP TABLE IF EXISTS repo_ops")
+        db.execute("DROP TABLE IF EXISTS blob_meta")
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        db.execute("PRAGMA user_version=4")
 
 
 def seed_catalog(
@@ -2183,9 +2290,7 @@ def build_file_lists(directory: Path, answers: Mapping[str, Any]) -> None:
     from uuid import UUID
 
     from metabrowser.builtin_plugins.github import pull_files_refresh
-    from metabrowser.cache.paths import source_pull_files
     from metabrowser.cli.main import _run_cli  # pyright: ignore[reportPrivateUsage]
-    from metabrowser.home import write_private_file_atomic
 
     halted = CAPPED_PULL - 1
     limited = {
@@ -2227,23 +2332,16 @@ def build_file_lists(directory: Path, answers: Mapping[str, Any]) -> None:
     os.environ.update(install_fake_gh(directory, answers))
     request.unlink()
     home, slug = directory / "home", _source_slug()
-    write_private_file_atomic(
-        home, source_pull_files(slug, 12), json.dumps({"schema_version": 0}).encode()
-    )
-    write_private_file_atomic(home, source_pull_files(slug, 13), b"{not json")
+    put_raw_blob(home, slug, "pull_files", "12", json.dumps({"schema_version": 0}).encode())
+    put_raw_blob(home, slug, "pull_files", "13", b"{not json")
 
 
 def write_damaged_records(home: Path) -> None:
     """Records the route cannot use: 12 from another schema, 13 not JSON at all."""
 
-    from metabrowser.cache.paths import source_pull_record
-    from metabrowser.home import write_private_file_atomic
-
     slug = _source_slug()
-    write_private_file_atomic(
-        home, source_pull_record(slug, 12), json.dumps({"schema_version": 0}).encode()
-    )
-    write_private_file_atomic(home, source_pull_record(slug, 13), b"{not json")
+    put_raw_blob(home, slug, "pull_record", "12", json.dumps({"schema_version": 0}).encode())
+    put_raw_blob(home, slug, "pull_record", "13", b"{not json")
 
 
 def serve_stand_in(

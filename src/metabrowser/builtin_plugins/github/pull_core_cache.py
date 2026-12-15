@@ -1,36 +1,57 @@
 """Durable, disposable PR cores bound to the repository catalog's private identity.
 
-A core is useful after its freshness window or a process restart. The catalog member's
-fingerprint determines whether preparation must revalidate it; display may use a stale
-core from the same source, repository, reader, and catalog epoch. No read fetches.
+A core is useful after its freshness window or a process restart. Cores live as Tier 2
+blobs in :class:`~metabrowser.cache.provider_blobs.ProviderBlobStore`
+(``blob_meta.kind = 'pull_core'``) and source-wide preparation holds live in ``repo_ops``
+(``key = 'cores_refresh'``), both verified atomically against ``catalog.sqlite3``'s
+``checkpoint`` without holding any source-alias lock. No read fetches.
 """
 
 from __future__ import annotations
 
+import sqlite3
+import uuid
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from metabrowser.builtin_plugins.github.pull_catalog import (
     CatalogMember,
     CatalogState,
+    OpRow,
+    _state,
+    catalog_blob_store,
     catalog_members,
+    catalog_read_v5,
+    catalog_write_tx,
+    select_catalog_members,
+    select_repo_op,
+    update_repo_op,
 )
 from metabrowser.builtin_plugins.github.pull_list import parse_stamp
 from metabrowser.builtin_plugins.github.pull_record import (
     MAX_PULL_RECORD_BYTES,
     PullRefreshStamp,
     PullRequest,
-    ensure_pulls_directory,
 )
 from metabrowser.builtin_plugins.github.served_pull import PullCorePreview, make_core_preview
-from metabrowser.cache.atomic import RecordError, read_bytes_bounded
-from metabrowser.cache.locks import source_alias_lock
-from metabrowser.cache.paths import source_pull_core, source_pull_cores_refresh
-from metabrowser.home import PrivateStorageError, write_private_file_atomic
+from metabrowser.cache.paths import source_pulls_blobs
+from metabrowser.cache.provider_blobs import (
+    BlobMeta,
+    StagedBlob,
+    blob_is_referenced,
+    blob_still_staged,
+    select_blob_meta,
+    stat_blob_mtime_ns,
+    unlink_unreferenced_blob_best_effort,
+    upsert_blob_meta,
+)
+
+PULL_CORE_BLOB_KIND: Final = "pull_core"
+CORES_REFRESH_OP_KEY: Final = "cores_refresh"
 
 
 class CachedCore(BaseModel):
@@ -65,19 +86,27 @@ def read_cached_core(
     reader: str | None = None,
     reader_identity: tuple[str, str, str, str] | None = None,
     snapshot: tuple[CatalogState | None, Mapping[int, CatalogMember]] | None = None,
+    initial_meta: BlobMeta | None = None,
 ) -> PullCorePreview | None:
     """Read one bounded core and validate it against one current catalog snapshot.
 
     A caller that already read *snapshot*, the checkpoint and the members it checks a
-    batch against, passes it, and the catalog is not opened again for each core. Each
-    catalog open verifies its file and its three journal files as every private read does.
+    batch against, passes it, and the catalog is not opened again for each core. When
+    *initial_meta* is supplied, the blob is opened directly without a per-core SQLite
+    query unless a concurrent replacement forces a retry.
     """
 
+    found = catalog_blob_store(home, slug).read_bytes(
+        PULL_CORE_BLOB_KIND,
+        str(number),
+        max_bytes=MAX_PULL_RECORD_BYTES,
+        shared="refuse",
+        initial_meta=initial_meta,
+    )
+    if found.status != "ok" or found.data is None:
+        return None
     try:
-        data = read_bytes_bounded(
-            home, source_pull_core(slug, number), max_bytes=MAX_PULL_RECORD_BYTES, shared="refuse"
-        )
-        entry = CachedCore.model_validate_json(data)
+        entry = CachedCore.model_validate_json(found.data)
         observed = parse_stamp(entry.observed_at)
         catalog, members = (
             catalog_members(home, slug, "all", (number,)) if snapshot is None else snapshot
@@ -96,7 +125,7 @@ def read_cached_core(
         ):
             return None
         return make_core_preview(entry.source, entry.reader, entry.pull, observed, "not_started")
-    except (FileNotFoundError, RecordError, PrivateStorageError, OSError, ValueError):
+    except ValueError:
         return None
 
 
@@ -110,39 +139,106 @@ def write_cached_cores(
 ) -> dict[int, PullCorePreview]:
     """Publish a batch only while the same catalog identity and members still hold.
 
-    Caller runs this through run_lock_section, so cancelling a queued lock wait
-    cannot publish later. The provider has already authenticated the actual viewer.
+    Step 1 stages each serialized core blob lock-free outside SQLite; Step 2 verifies
+    ``checkpoint`` identity and ``pulls`` row fingerprints and upserts all matching
+    ``blob_meta('pull_core', ...)`` pointers in one short WAL ``BEGIN IMMEDIATE``
+    transaction; Step 3 unlinks any replaced or unused blobs best-effort.
     """
 
     if not cores:
         return {}
-    with source_alias_lock(home, slug):
-        current, now = catalog_members(home, slug, "all", tuple(cores))
-        if current is None or _identity(current) != _identity(catalog):
-            return {}
-        ensure_pulls_directory(home, slug)
+    current, now = catalog_members(home, slug, "all", tuple(cores))
+    if current is None or _identity(current) != _identity(catalog):
+        return {}
+
+    store = catalog_blob_store(home, slug, source_label=catalog.source)
+    blobs_rel = source_pulls_blobs(slug)
+    staged_batch: dict[int, tuple[StagedBlob, PullCorePreview]] = {}
+    for number, core in cores.items():
+        if now.get(number) != members.get(number):
+            continue
+        preview = make_core_preview(
+            catalog.source, catalog.reader, core, observed_at, "not_started"
+        )
+        entry = CachedCore(
+            source=catalog.source,
+            repository_id=catalog.repository_id,
+            reader=catalog.reader,
+            epoch=catalog.epoch,
+            fingerprint=members[number].fingerprint.hex(),
+            observed_at=preview["observed_at"],
+            pull=core,
+        )
+        data = entry.model_dump_json().encode("utf-8")
+        if len(data) > MAX_PULL_RECORD_BYTES:
+            raise ValueError("the core exceeds the existing PR record read budget")
+        staged_batch[number] = (store.stage(data), preview)
+
+    if not staged_batch:
+        return {}
+
+    numbers = tuple(staged_batch)
+
+    def commit_batch(
+        db: sqlite3.Connection,
+    ) -> tuple[dict[int, PullCorePreview], list[tuple[str, int | None]]]:
+        live_state, live_members = select_catalog_members(db, "all", numbers)
+        if live_state is None or _identity(live_state) != _identity(catalog):
+            unused: list[tuple[str, int | None]] = [
+                (staged.blob_sha256, staged.mtime_ns)
+                for staged, _ in staged_batch.values()
+                if staged.created_new
+            ]
+            return {}, unused
         published: dict[int, PullCorePreview] = {}
-        for number, core in cores.items():
-            if now.get(number) != members.get(number):
+        cleanup: list[tuple[str, int | None]] = []
+        for number, (staged, preview) in staged_batch.items():
+            if live_members.get(number) != members.get(number) or not blob_still_staged(
+                home, blobs_rel, staged
+            ):
+                if staged.created_new:
+                    cleanup.append((staged.blob_sha256, staged.mtime_ns))
                 continue
-            preview = make_core_preview(
-                catalog.source, catalog.reader, core, observed_at, "not_started"
+            prev_meta = select_blob_meta(db, PULL_CORE_BLOB_KIND, str(number))
+            old_mtime = (
+                stat_blob_mtime_ns(home, blobs_rel, prev_meta.blob_sha256)
+                if prev_meta is not None and prev_meta.blob_sha256 != staged.blob_sha256
+                else None
             )
-            entry = CachedCore(
-                source=catalog.source,
-                repository_id=catalog.repository_id,
-                reader=catalog.reader,
-                epoch=catalog.epoch,
-                fingerprint=members[number].fingerprint.hex(),
-                observed_at=preview["observed_at"],
-                pull=core,
+            replaced = upsert_blob_meta(
+                db,
+                BlobMeta(
+                    kind=PULL_CORE_BLOB_KIND,
+                    entity_key=str(number),
+                    revision=uuid.uuid4().hex,
+                    blob_sha256=staged.blob_sha256,
+                    byte_size=staged.byte_size,
+                    reader=catalog.reader,
+                    observed_at=preview["observed_at"],
+                ),
             )
-            data = entry.model_dump_json().encode()
-            if len(data) > MAX_PULL_RECORD_BYTES:
-                raise ValueError("the core exceeds the existing PR record read budget")
-            write_private_file_atomic(home, source_pull_core(slug, number), data)
+            if replaced is not None:
+                cleanup.append((replaced, old_mtime))
             published[number] = preview
-        return published
+        return published, cleanup
+
+    published, cleanup = catalog_write_tx(home, slug, commit_batch, source_label=catalog.source)
+    if cleanup:
+
+        def is_referenced(sha: str) -> bool:
+            return catalog_read_v5(
+                home, slug, lambda db: blob_is_referenced(db, sha), default=False
+            )
+
+        for sha, expected_mtime in cleanup:
+            unlink_unreferenced_blob_best_effort(
+                home,
+                blobs_rel,
+                sha,
+                expected_mtime_ns=expected_mtime,
+                is_referenced=is_referenced,
+            )
+    return published
 
 
 class CachedCoreFailure(BaseModel):
@@ -158,43 +254,49 @@ class CachedCoreFailure(BaseModel):
     failure: PullRefreshStamp
 
 
-def read_core_failure(home: Path, slug: str) -> PullRefreshStamp | None:
-    """Read the latest preparation failure without probing GitHub or creating files."""
-    from metabrowser.builtin_plugins.github.pull_catalog import read_catalog
-
-    try:
-        entry = CachedCoreFailure.model_validate_json(
-            read_bytes_bounded(
-                home,
-                source_pull_cores_refresh(slug),
-                max_bytes=MAX_PULL_RECORD_BYTES,
-                shared="refuse",
-            )
-        )
-        catalog = read_catalog(home, slug)
-        if catalog is None or (
-            entry.source,
-            entry.repository_id,
-            entry.reader,
-            entry.epoch,
-        ) != _identity(catalog):
-            return None
-        return entry.failure
-    except (FileNotFoundError, RecordError, PrivateStorageError, OSError, ValueError):
+def _parse_core_failure(body: str, catalog: CatalogState) -> PullRefreshStamp | None:
+    if len(body.encode("utf-8")) > MAX_PULL_RECORD_BYTES:
         return None
+    try:
+        entry = CachedCoreFailure.model_validate_json(body)
+    except ValueError:
+        return None
+    if (entry.source, entry.repository_id, entry.reader, entry.epoch) != _identity(catalog):
+        return None
+    return entry.failure
+
+
+def read_core_failure(home: Path, slug: str) -> PullRefreshStamp | None:
+    """Read the latest preparation failure from ``repo_ops`` without creating files."""
+
+    def query(db: sqlite3.Connection) -> PullRefreshStamp | None:
+        catalog = _state(db, allow_previous=True)
+        if catalog is None:
+            return None
+        row = select_repo_op(db, CORES_REFRESH_OP_KEY)
+        return None if row is None else _parse_core_failure(row.body, catalog)
+
+    return catalog_read_v5(home, slug, query, default=None)
 
 
 def write_core_failure(
     home: Path, slug: str, catalog: CatalogState, failure: PullRefreshStamp
 ) -> None:
-    """Persist the latest preparation outcome without replacing useful cores."""
-    from metabrowser.builtin_plugins.github.pull_catalog import read_catalog
+    """Persist the latest preparation outcome in ``repo_ops`` without replacing useful cores."""
 
-    with source_alias_lock(home, slug):
-        current = read_catalog(home, slug)
+    body = CachedCoreFailure(
+        source=catalog.source,
+        repository_id=catalog.repository_id,
+        reader=catalog.reader,
+        epoch=catalog.epoch,
+        failure=failure,
+    ).model_dump_json()
+
+    def update(db: sqlite3.Connection, held_row: OpRow | None) -> tuple[str | None, None]:
+        current = _state(db)
         if current is None or _identity(current) != _identity(catalog):
-            return
-        previous = read_core_failure(home, slug)
+            return None, None
+        previous = _parse_core_failure(held_row.body, current) if held_row is not None else None
         if previous is not None and (
             parse_stamp(previous.at) > parse_stamp(failure.at)
             or (
@@ -203,17 +305,7 @@ def write_core_failure(
                 and failure.outcome == "succeeded"
             )
         ):
-            return
-        ensure_pulls_directory(home, slug)
-        data = (
-            CachedCoreFailure(
-                source=catalog.source,
-                repository_id=catalog.repository_id,
-                reader=catalog.reader,
-                epoch=catalog.epoch,
-                failure=failure,
-            )
-            .model_dump_json()
-            .encode()
-        )
-        write_private_file_atomic(home, source_pull_cores_refresh(slug), data)
+            return None, None
+        return body, None
+
+    update_repo_op(home, slug, CORES_REFRESH_OP_KEY, update, source_label=catalog.source)

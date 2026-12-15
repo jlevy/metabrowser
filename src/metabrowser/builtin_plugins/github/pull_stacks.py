@@ -24,6 +24,7 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     utc_stamp,
 )
 from metabrowser.builtin_plugins.github.gh_lists import active_account as active_account
+from metabrowser.builtin_plugins.github.pull_catalog import catalog_blob_store
 from metabrowser.builtin_plugins.github.pull_list import ETAG_PATTERN, ListedRepository
 from metabrowser.builtin_plugins.github.pull_record import (
     PullRefreshStamp,
@@ -43,10 +44,9 @@ from metabrowser.builtin_plugins.github.repository_snapshot import (
     remaining_freshness as snapshot_freshness,
 )
 from metabrowser.builtin_plugins.github.served_pull import FULL_REFRESH_S
-from metabrowser.cache.atomic import RecordError, read_bytes_bounded
 from metabrowser.cache.locks import run_lock_section
-from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, source_stacks
-from metabrowser.home import PrivateStorageError
+from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
+from metabrowser.cache.provider_blobs import BlobStamp
 
 # How long a failed attempt holds off the next automatic refresh; an explicit retry still
 # waits for a known rate-limit reset. A snapshot that was read holds it off for
@@ -141,21 +141,37 @@ class StackCache(_Model):
         return self
 
 
+STACKS_BLOB_KIND: Final = "repo_stacks"
+STACKS_ENTITY_KEY: Final = "stacks"
+
 # A refused cache write must still back off in this process (:class:`.Unwritten`).
 _UNWRITTEN: Final = Unwritten()
 
 
+def _clear_unwritten_for_source(home: str, _slug: str) -> None:
+    _UNWRITTEN.clear_home(home)
+
+
+def read_stacks_stamp(repository: ListedRepository) -> BlobStamp | None:
+    """Return ``(revision, blob_sha256, byte_size)`` of the cached stack snapshot, or ``None``."""
+    return catalog_blob_store(repository.home, repository.slug).read_stamp(
+        STACKS_BLOB_KIND, STACKS_ENTITY_KEY
+    )
+
+
 def read_stacks(repository: ListedRepository) -> StackCache | None:
     """Read a source-matching snapshot without repairs, directory creation or processes."""
+    found = catalog_blob_store(repository.home, repository.slug).read_bytes(
+        STACKS_BLOB_KIND,
+        STACKS_ENTITY_KEY,
+        max_bytes=MAX_STACK_BYTES,
+        shared="refuse",
+    )
+    if found.status != "ok" or found.data is None:
+        return None
     try:
-        data = read_bytes_bounded(
-            repository.home,
-            source_stacks(repository.slug),
-            max_bytes=MAX_STACK_BYTES,
-            shared="refuse",
-        )
-        cache = StackCache.model_validate_json(data)
-    except (RecordError, PrivateStorageError, OSError, ValueError):
+        cache = StackCache.model_validate_json(found.data)
+    except ValueError:
         return None
     return cache if cache.source == repository.source else None
 
@@ -219,7 +235,8 @@ def publish_stacks(
         stamp,
         read=partial(read_stacks, repository),
         compose=compose,
-        relative=source_stacks(repository.slug),
+        blob_kind=STACKS_BLOB_KIND,
+        entity_key=STACKS_ENTITY_KEY,
         max_bytes=MAX_STACK_BYTES,
         unwritten=_UNWRITTEN,
         too_large="stack snapshot exceeds its cache bound",
@@ -339,7 +356,10 @@ __all__ = [
     "StackSnapshot",
     "StackCache",
     "STACK_FRESHNESS_S",
+    "STACKS_BLOB_KIND",
+    "STACKS_ENTITY_KEY",
     "read_stacks",
+    "read_stacks_stamp",
     "last_refresh",
     "remaining_freshness",
     "refresh_wanted",

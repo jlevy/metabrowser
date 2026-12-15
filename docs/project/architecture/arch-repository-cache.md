@@ -104,7 +104,9 @@ It refuses acquisitions that need to write.
     source.yml
     state.yml
     store-alias.yml
-    pulls/                      provider records
+    pulls/                      provider SQLite WAL catalog and blobs/
+      catalog.sqlite3           catalog, pull_status, pull_ops, repo_ops, blob_meta
+      blobs/<h[0:2]>/<h>.json   Model 3 content-addressed Tier 2 JSON blobs
   repos/<store key>/            one per Git database
     repository.git/
     store.yml
@@ -393,11 +395,18 @@ processes.
 
 ### Provider Records
 
-The files under `sources/<slug>/pulls/`, a store’s `github-pull-manifests/`, and its
-`github-pull-manifest-<slot>.epoch` files belong to the GitHub plugin and are not
-SoftSchema contracts.
-Nothing in the cache enumerates them, so the layout, probe, sweep, and `/api/cache/`
-projections leave them alone.
+`sources/<slug>/pulls/` (`catalog.sqlite3` and `blobs/`), a store’s
+`github-pull-manifests/`, and its `github-pull-manifest-<slot>.epoch` files belong to
+the GitHub plugin and are not SoftSchema contracts.
+`cache/provider_blobs.py` implements the reusable Model 3 (Write-Ahead Blob,
+Pointer-Last) `ProviderBlobStore` used for Tier 2 blobs: Step 1 stages content-addressed
+private `0600` blobs lock-free outside SQLite with no-replace rename and an ABA
+`utimensat` dedup guard; Step 2 commits `blob_meta` pointers and caller CAS
+preconditions inside a short WAL `BEGIN IMMEDIATE` transaction; Step 3 performs
+best-effort unlink of replaced unreferenced blobs, backed by explicit grace-period
+orphan GC (`ORPHAN_GRACE_S`, `GC_MAX_UNLINKS_PER_SWEEP`) on write/maintenance paths and
+zero disk mutations on `GET`. Nothing in the core repository cache enumerates provider
+records, so the layout, probe, sweep, and `/api/cache/` projections leave them alone.
 [GitHub Pull Requests](arch-plugin-github.md#files-beside-a-source) lists them and how
 each is written.
 
@@ -491,17 +500,20 @@ Stop older clients before changing the cache and use separate roots for builds t
 the lease.
 
 Local SQLite caches owned by Metabrowser (`cache/local_sqlite.py`, used by the GitHub
-pull-request catalog and SoftSchema’s collection index) run in WAL mode through
-`LocalSqlitePool` rather than holding `cache/locks.py` `flock` around ordinary reads and
-writes. Each database keeps at most one pooled writer and one pooled reader per process,
-runs writes in explicit `BEGIN IMMEDIATE` transactions with bounded `SQLITE_BUSY` retry,
-and tears down cleanly with `PRAGMA optimize` when `cache_use_scope` exits.
-Coarse maintenance (`VACUUM`, catalog initialization or replacement, `clear_pulls`, and
-passive checkpoints on SQLite builds older than `AUTOCHECKPOINT_MIN_LIBRARY`) serializes
-through `DirLock`, an atomic `mkdir` directory lock carrying an `owner.json` lease with
-host, boot ID, PID, PID start time, heartbeat, and release token.
-Core Git store locks (`home.lock`, source-alias, store, fetch, staging, and `use.lock`)
-remain kernel `flock`.
+pull-request catalog, operational sidecar tables, `blob_meta`, and SoftSchema’s
+collection index) run in WAL mode through `LocalSqlitePool` rather than holding
+`cache/locks.py` `flock` around ordinary reads and writes.
+Each database keeps at most one pooled writer and one pooled reader per process, runs
+writes in explicit `BEGIN IMMEDIATE` transactions with bounded `SQLITE_BUSY` retry, and
+tears down cleanly with `PRAGMA optimize` when `cache_use_scope` exits.
+Tier 2 provider JSON blobs pair `blob_meta` with `ProviderBlobStore`
+(`cache/provider_blobs.py`), eliminating `source_alias_lock` from the GitHub plugin
+completely. Coarse maintenance (`VACUUM`, catalog initialization or replacement,
+`clear_pulls`, and passive checkpoints on SQLite builds older than
+`AUTOCHECKPOINT_MIN_LIBRARY`) serializes through `DirLock`, an atomic `mkdir` directory
+lock carrying an `owner.json` lease with host, boot ID, PID, PID start time, heartbeat,
+and release token. Core Git store locks (`home.lock`, source-alias, store, fetch,
+staging, and `use.lock`) remain kernel `flock`.
 
 `tests/fixtures/repository-cache/state-machines.json` freezes the hierarchy, the side
 locks, the lock sequences, and the startup sweep’s machine.

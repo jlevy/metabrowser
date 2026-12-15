@@ -724,8 +724,14 @@ async def _keep_comparison_failure(
     idle work records nothing. This server reports the failure whether or not the stamp
     is kept; the stamp is refused when another observation replaced *expected*.
     """
+    import sqlite3
+
     from metabrowser.builtin_plugins.github import pulls
     from metabrowser.builtin_plugins.github.gh_lists import utc_stamp
+    from metabrowser.builtin_plugins.github.pull_catalog import (
+        NewerCatalogError,
+        UnknownCatalogError,
+    )
     from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp, write_pull_refresh
     from metabrowser.builtin_plugins.github.served_pull import PullRefreshOutcome
     from metabrowser.cache.locks import run_lock_section
@@ -751,7 +757,14 @@ async def _keep_comparison_failure(
                 expected=expected,
             )
         )
-    except (PullDataError, PrivateStorageError, OSError):
+    except (
+        PullDataError,
+        PrivateStorageError,
+        OSError,
+        sqlite3.Error,
+        NewerCatalogError,
+        UnknownCatalogError,
+    ):
         log.debug("could not record checkout comparison failure", exc_info=True)
 
 

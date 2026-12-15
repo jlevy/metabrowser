@@ -74,7 +74,7 @@ from metabrowser.builtin_plugins.github.pull_record import (
 )
 from metabrowser.builtin_plugins.github.refresh_metrics import record_answer
 from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
-from metabrowser.cache.locks import run_lock_section, source_alias_lock
+from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, PullListName
 from metabrowser.home import (
     PrivateStorageError,
@@ -1737,7 +1737,7 @@ def test_clearing_removes_only_the_plugins_cache_and_never_follows_a_link(
     (pulls / "7.json").symlink_to(outside)
     source = repository.home / f"sources/{repository.slug}"
     kept = {path.name: path.read_bytes() for path in source.iterdir() if path.is_file()}
-    assert clear_pulls(repository.home, repository.slug) == 3
+    assert clear_pulls(repository.home, repository.slug) == 2
     assert list(pulls.iterdir()) == []
     assert outside.read_text() == "kept"
     assert {path.name: path.read_bytes() for path in source.iterdir() if path.is_file()} == kept
@@ -2596,12 +2596,15 @@ def test_outcome_writer_cannot_erase_another_workers_hold(
 def test_cancelled_stamp_waiter_cannot_publish_after_lock_release(
     repository: ListedRepository,
 ) -> None:
+    _seed(repository, [generated_item(1)])
     entered, release = threading.Event(), threading.Event()
 
     def hold() -> None:
-        with source_alias_lock(repository.home, repository.slug):
+        with contextlib.closing(sqlite3.connect(_path(repository), isolation_level=None)) as db:
+            db.execute("BEGIN IMMEDIATE")
             entered.set()
             release.wait(5)
+            db.execute("ROLLBACK")
 
     thread = threading.Thread(target=hold)
     thread.start()
@@ -2713,7 +2716,7 @@ def test_each_catalog_shape_is_pinned_to_the_version_that_names_it() -> None:
         ),
         "rows, CATALOG_PROJECTION": (CATALOG_PROJECTION, _shape(PullListRow.model_json_schema())),
     } == {
-        "tables, CATALOG_SCHEMA": (4, "32b7c936900d0cfd"),
+        "tables, CATALOG_SCHEMA": (5, "ebab602211910a1e"),
         "checkpoint, CHECKPOINT_SCHEMA": (2, "4de1321ec0ef518d"),
         "rows, CATALOG_PROJECTION": (2, "327ef662914d936d"),
     }
@@ -2763,7 +2766,7 @@ def test_v3_rollback_catalog_upgrades_in_place_to_v4_wal_preserving_rows_and_sta
     LOCAL_SQLITE_POOL.close_all()
     with contextlib.closing(sqlite3.connect(_path(repository))) as db:
         assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
-        assert db.execute("PRAGMA user_version").fetchone() == (4,)
+        assert db.execute("PRAGMA user_version").fetchone() == (5,)
         assert db.execute("SELECT COUNT(*) FROM pulls").fetchone() == (2,)
         assert db.execute("SELECT COUNT(*) FROM pull_status").fetchone() == (1,)
     assert read_catalog(repository.home, repository.slug) == initial
@@ -2779,11 +2782,11 @@ def test_older_release_header_check_refuses_v4_wal_catalog_as_newer_cache(
     header = _path(repository).read_bytes()[:100]
     assert header[18:20] == b"\x02\x02"
     found_user_version = int.from_bytes(header[60:64])
-    assert found_user_version == 4
+    assert found_user_version == 5
     # Replicate shipped 0.17.0 _admit order: header[18:20] != b"\x01\x01" checks user_version <= 3 FIRST.
     with pytest.raises(
         pull_catalog.NewerCatalogError,
-        match="catalog schema 4, where this release reads up to 3",
+        match="catalog schema 5, where this release reads up to 3",
     ):
         pull_catalog._refuse_newer("catalog schema", found_user_version, 3)  # pyright: ignore[reportPrivateUsage]
 

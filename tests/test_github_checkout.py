@@ -29,10 +29,13 @@ from typing import Any
 
 import pytest
 
-from metabrowser.builtin_plugins.github import pull_list, pull_markdown, pulls
-from metabrowser.builtin_plugins.github.pull_record import write_refresh_stamp
+from metabrowser.builtin_plugins.github import pull_catalog, pull_list, pull_markdown, pulls
+from metabrowser.builtin_plugins.github.pull_record import (
+    PULL_RECORD_BLOB_KIND,
+    RECORD_REFRESH_OP_KIND,
+    write_pull_refresh,
+)
 from metabrowser.cache.identity import name_suffixes
-from metabrowser.cache.paths import source_pull_refresh
 from metabrowser.capabilities import Capabilities, set_capabilities
 from metabrowser.mirror_refresh import StoreTurn
 from tests.checkout_replica import fingerprint
@@ -44,6 +47,7 @@ from tests.github_pull_fixture import (
     READER,
     Origin,
     allowlist_violations,
+    blob_path,
     clone_checkout,
     files_scenario,
     install_fake_gh,
@@ -265,7 +269,8 @@ def test_the_whole_flow_writes_nothing_to_the_checkout_and_runs_no_git(
     assert _calls(git_log) == []
     assert fingerprint(checkout) == before
     slug = origin_identity(CANONICAL).slug
-    written = tmp_path / "home" / "sources" / slug / "pulls" / "7.json"
+    written = blob_path(tmp_path / "home", slug, PULL_RECORD_BLOB_KIND, "7")
+    assert written is not None
     record = json.loads(written.read_text(encoding="utf-8"))
     assert record["comparison"] is None
     assert record["unavailable"]["comparison"] == "no_store"
@@ -359,11 +364,12 @@ def test_nothing_is_written_under_a_slug_no_source_holds(tmp_path: Path) -> None
     home = tmp_path / "home"
     stamp = PullRefreshStamp(outcome="gh_missing", at="2026-09-17T12:00:00Z")
     with pytest.raises(FileNotFoundError):
-        write_refresh_stamp(
+        write_pull_refresh(
             home,
             "github-com-octo-demo-01234567890",
-            source_pull_refresh("github-com-octo-demo-01234567890", 7),
+            7,
             stamp,
+            expected=None,
         )
     assert not home.exists()
 
@@ -1713,6 +1719,8 @@ def test_visible_core_preparation_leaves_checkout_git_and_full_records_untouched
     assert answer["core_preview"]["pull"]["body"] == entry["body"]
     assert _calls(git_log) == [] and fingerprint(checkout) == before
     assert not list(home.glob("sources/*/pulls/7.json"))
+    for source_dir in (home / "sources").iterdir():
+        assert blob_path(home, source_dir.name, PULL_RECORD_BLOB_KIND, "7") is None
 
 
 @pytest.mark.usefixtures("fresh_checkout_state")
@@ -1749,8 +1757,10 @@ def test_publication_rebinds_checkout_records_to_the_claimed_slug(
     assert after["record"]["pull"]["number"] == 10
     assert _api(checkout, route, None, request).payload()["record"] == after["record"]
     assert _api(other, route, None, request).payload()["record"] == after["record"]
-    written = list(home.glob("sources/*/pulls/10.json"))
-    assert len(written) == 1 and len(written[0].parents[1].name.rpartition("-")[2]) == 19
+    catalogs = list(home.glob("sources/*/pulls/catalog.sqlite3"))
+    assert len(catalogs) == 1 and len(catalogs[0].parents[1].name.rpartition("-")[2]) == 19
+    claimed_slug = catalogs[0].parents[1].name
+    assert blob_path(home, claimed_slug, PULL_RECORD_BLOB_KIND, "10") is not None
 
 
 @pytest.mark.usefixtures("fresh_checkout_state")
@@ -2003,7 +2013,9 @@ class _Session:
 
     def stamp(self, number: int) -> bytes:
         slug = self.state().pulls.slug
-        return (self.home / source_pull_refresh(slug, number)).read_bytes()
+        row = pull_catalog.read_pull_op(self.home, slug, RECORD_REFRESH_OP_KIND, number)
+        assert row is not None
+        return row.body.encode("utf-8")
 
     def state(self) -> Any:
         from metabrowser.builtin_plugins.github import checkout as checkout_module
@@ -2213,16 +2225,17 @@ def test_changes_reads_github_first_unless_the_cached_record_is_current(
     if why == "stale":
         clicked_at = FETCHED_AT + timedelta(days=2)
     elif why == "rate_limited":
-        write_refresh_stamp(
+        write_pull_refresh(
             held.home,
             held.slug,
-            source_pull_refresh(held.slug, 10),
+            10,
             PullRefreshStamp(
                 outcome="rate_limited",
                 message="GitHub's API rate limit was reached",
                 reset_at="2026-09-17T13:00:00Z",
                 at="2026-09-17T12:00:30Z",
             ),
+            expected=None,
         )
     else:
         cached = read_pull_record(held.home, held.slug, 10)

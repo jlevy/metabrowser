@@ -1836,7 +1836,7 @@ exit: 0
 api: /api/plugin/github/cache-clear
 status: 200
 {
-  "cleared": 7,
+  "cleared": 2,
   "source": "https://github.com/octo/demo"
 }
 --- stderr ---

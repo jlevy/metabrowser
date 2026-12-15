@@ -1328,7 +1328,7 @@ status: 200
   "refreshing": false,
   "last_refresh": {
     "outcome": "cache_unwritable",
-    "message": "the pull-request list could not be written to the cache: attempt to write a readonly database. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry",
+    "message": "the pull-request list could not be written to the cache: Permission denied. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry",
     "reset_at": null,
     "at": "2026-09-17T12:03:02Z"
   },
@@ -1400,7 +1400,7 @@ status: 202
     "refreshing": true,
     "last_refresh": {
       "outcome": "cache_unwritable",
-      "message": "the pull-request list could not be written to the cache: attempt to write a readonly database. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry",
+      "message": "the pull-request list could not be written to the cache: Permission denied. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry",
       "reset_at": null,
       "at": "2026-09-17T12:03:02Z"
     },
@@ -1504,12 +1504,7 @@ status: 202
     "fresh_for_s": 60.0,
     "probe_every_s": null,
     "refreshing": true,
-    "last_refresh": {
-      "outcome": "succeeded",
-      "message": null,
-      "reset_at": null,
-      "at": "2026-09-17T12:03:02Z"
-    },
+    "last_refresh": null,
     "total": null,
     "repository_total": null,
     "filter_totals": null,
@@ -1525,7 +1520,7 @@ status: 202
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
   "status_scan": "not_due",
-  "status_scan_at": "2026-09-17T12:03:02Z"
+  "status_scan_at": null
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -1570,7 +1565,7 @@ exit: 0
 api: /api/plugin/github/cache-clear
 status: 200
 {
-  "cleared": 4,
+  "cleared": 1,
   "source": "https://github.com/octo/demo"
 }
 --- stderr ---
@@ -1683,12 +1678,7 @@ status: 202
     "fresh_for_s": 60.0,
     "probe_every_s": null,
     "refreshing": true,
-    "last_refresh": {
-      "outcome": "succeeded",
-      "message": null,
-      "reset_at": null,
-      "at": "2026-09-17T12:03:02Z"
-    },
+    "last_refresh": null,
     "total": null,
     "repository_total": null,
     "filter_totals": null,
@@ -1749,7 +1739,7 @@ exit: 0
 api: /api/plugin/github/cache-clear
 status: 200
 {
-  "cleared": 3,
+  "cleared": 1,
   "source": "https://github.com/octo/demo"
 }
 --- stderr ---

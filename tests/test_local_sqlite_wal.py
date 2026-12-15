@@ -10,6 +10,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -531,6 +532,51 @@ def test_cache_use_scope_exit_closes_pooled_connections_and_vacuum_into_exports_
 
     with contextlib.closing(sqlite3.connect(snapshot)) as snap:
         assert snap.execute("SELECT COUNT(*) FROM pulls").fetchone() == (2,)
+
+
+def test_cross_thread_close_database_releases_wal_immediately_while_workers_stay_alive(
+    repository: ListedRepository, tmp_path: Path
+) -> None:
+    """Closing a pooled DB from another thread releases WAL sidecars and locks without GC.
+
+    Regression for free-threaded Python (3.14t): CPython's default per-connection
+    ``statement_cache`` retains worker-owned ``sqlite3.Statement`` objects whose biased
+    refcounts defer finalization when ``close()`` runs on a different thread, leaving
+    ``sqlite3_close_v2()`` with open zombie handles while pool workers remain alive.
+    """
+    path = _catalog_path(repository)
+    relative = pull_catalog._relative(repository.slug)  # pyright: ignore[reportPrivateUsage]
+    snapshot = tmp_path / "snapshot.sqlite3"
+    seed_catalog(repository, [generated_item(1)], reader=READER)
+    LOCAL_SQLITE_POOL.export_snapshot(repository.home, relative, snapshot)
+
+    barrier = threading.Barrier(2)
+
+    def worker(offset: int) -> None:
+        barrier.wait(timeout=5.0)
+        for index in range(offset, offset + 12):
+            pull_catalog.write_repo_op(repository.home, repository.slug, f"k-{index}", "{}")
+            assert pull_catalog.read_repo_op(repository.home, repository.slug, f"k-{index}")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(worker, 0), pool.submit(worker, 12)]
+        for future in futures:
+            future.result()
+
+        # Worker threads remain alive and idle inside the executor (as in asyncio.to_thread).
+        assert Path(f"{path}-wal").exists()
+        LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+        assert not Path(f"{path}-wal").exists()
+        assert not Path(f"{path}-shm").exists()
+
+        # Replacing with a DELETE-mode snapshot and immediately mutating via a separate
+        # connection must never hit SQLITE_BUSY against a zombie pooled handle.
+        path.write_bytes(snapshot.read_bytes())
+        path.chmod(0o600)
+        with contextlib.closing(sqlite3.connect(path, timeout=0.5)) as db:
+            (value,) = db.execute("SELECT value FROM checkpoint").fetchone()
+            db.execute("UPDATE checkpoint SET value = ?", (value,))
+            db.commit()
 
 
 _FORK_TEST_SCRIPT = """

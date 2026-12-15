@@ -4,15 +4,18 @@ The SQLite database belongs to the GitHub plugin, not a served repository, and o
 through :mod:`metabrowser.cache.local_sqlite` in local WAL mode. GET opens it read-only
 with zero filesystem side effects across all four WAL on-disk states. A page's rows,
 counts and resume cursor commit together under SQLite WAL ``BEGIN IMMEDIATE`` with
-bounded retries and no ``source_alias_lock`` contention; no network operation runs while
-a transaction is open. Beside the rows, a table of its own keeps each pull request's
-newest operational status (:func:`write_pull_status`), which moves no row, checkpoint,
-or generation.
+bounded retries and no source-alias lock contention; no network operation runs while
+a transaction is open. Beside the rows, ``pull_status`` keeps each pull request's newest
+operational status (:func:`write_pull_status`), ``pull_ops`` and ``repo_ops`` consolidate
+tiny operational sidecar metadata, and ``blob_meta`` indexes Tier 2
+:class:`~metabrowser.cache.provider_blobs.ProviderBlobStore` files — none of which moves
+any catalog row, checkpoint, or generation.
 
 A catalog an earlier release wrote, at a version :data:`_UPGRADES` names and with exactly
-its schema, is brought to this one (WAL ``CATALOG_SCHEMA = 4``) in place by the first
+its schema, is brought to this one (WAL ``CATALOG_SCHEMA = 5``) in place by the first
 writer, in its own transaction, or by the first ranked read (:func:`upgrade_catalog`), so
-its rows and checkpoint stay (:func:`_upgrade`). A catalog this release cannot use is
+its rows, statuses, and checkpoint stay (:func:`_upgrade`), and superseded legacy JSON
+files beside it are swept post-commit. A catalog this release cannot use is
 replaced only once every version it declares has been read (:func:`_declarations`) and
 none is past this release's. One a newer Metabrowser wrote says so: a schema, checkpoint
 schema, or row projection past this release's (:class:`NewerCatalogError`). Several
@@ -34,14 +37,17 @@ change to the tables, the checkpoint, or a row fails there until it raises one.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import logging
+import os
+import re
 import sqlite3
 import uuid
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal, Self, TypedDict
 
@@ -49,7 +55,6 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationErro
 
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository, PullListRow, parse_stamp
 from metabrowser.builtin_plugins.github.pull_record import (
-    MAX_PULL_REFRESH_BYTES,
     ensure_pulls_directory,
 )
 from metabrowser.builtin_plugins.github.pull_status import (
@@ -58,12 +63,9 @@ from metabrowser.builtin_plugins.github.pull_status import (
     observation_key,
 )
 from metabrowser.builtin_plugins.github.refresh_metrics import GitHubAnswers, RefreshTiming
-from metabrowser.cache.atomic import RecordError, read_bytes_bounded
 from metabrowser.cache.local_sqlite import (
     DEFAULT_CACHE_KIB,
     LOCAL_SQLITE_POOL,
-    MAINTENANCE_LOCK_NAME,
-    DirLock,
     EmptyDatabaseError,
     NotSqliteDatabaseError,
     OversizedUnrecoveredWalError,
@@ -73,10 +75,12 @@ from metabrowser.cache.paths import (
     MAX_PULL_REQUEST_NUMBER,
     PULL_LIST_NAMES,
     PullListName,
-    source_pull_list_timing,
+    source_pulls_blobs,
+    source_pulls_catalog,
     source_pulls_directory,
 )
-from metabrowser.home import PrivateStorageError, write_private_file_atomic
+from metabrowser.cache.provider_blobs import BLOB_META_SCHEMA, ProviderBlobStore
+from metabrowser.home import PrivateStorageError, private_directory_is_writable
 
 log = logging.getLogger(__name__)
 
@@ -84,9 +88,12 @@ log = logging.getLogger(__name__)
 # activity for all three filters; 3 added ``pull_status``, each pull request's newest
 # operational status (:func:`write_pull_status`); 4 moved the catalog to local SQLite WAL
 # mode via ``cache/local_sqlite.py`` so already-shipped builds (<= 0.17.0) read
-# ``header[60:64]`` and refuse it as ``newer_cache`` without a layout bump. Earlier
-# rollback catalogs (1 and 3) are brought to 4 in place (:data:`_UPGRADES`).
-CATALOG_SCHEMA = 4
+# ``header[60:64]`` and refuse it as ``newer_cache`` without a layout bump; 5 added
+# ``pull_ops``, ``repo_ops``, and ``blob_meta`` (plus ``blob_meta_sha``), strictly
+# decoupled from ``checkpoint.revision``, to consolidate all eleven tiny operational
+# sidecar JSON families and index Tier 2 :class:`ProviderBlobStore` files. Earlier
+# catalogs (1, 3, and 4) are brought to 5 in place (:data:`_UPGRADES`).
+CATALOG_SCHEMA = 5
 # Version 2 separates each tab's activity cursor from the creation-order backfill.
 CHECKPOINT_SCHEMA = 2
 # 2 added each row's head commit, which a cached record and file list are checked against.
@@ -135,7 +142,9 @@ _HEADS_READ_OPCODES: Final = 2_000_000
 
 # One exact disposable schema: no user triggers, views, or missing query indexes.
 # Initialization and admission share the same SQL so neither can drift independently.
-_SCHEMA_V1 = (
+type _SchemaEntry = tuple[str, str, str, str | None]
+
+_SCHEMA_V1: Final[tuple[_SchemaEntry, ...]] = (
     (
         "table",
         "checkpoint",
@@ -155,7 +164,7 @@ _SCHEMA_V1 = (
         "CREATE INDEX pulls_state_number ON pulls(state, number DESC)",
     ),
 )
-_ACTIVITY_INDEXES = (
+_ACTIVITY_INDEXES: Final[tuple[_SchemaEntry, ...]] = (
     (
         "index",
         "pulls_updated_number",
@@ -169,7 +178,7 @@ _ACTIVITY_INDEXES = (
         "CREATE INDEX pulls_state_updated_number ON pulls(state, updated_at DESC, number DESC)",
     ),
 )
-_STATUS_TABLE = (
+_STATUS_TABLE: Final[tuple[_SchemaEntry, ...]] = (
     (
         "table",
         "pull_status",
@@ -177,13 +186,54 @@ _STATUS_TABLE = (
         "CREATE TABLE pull_status(number INTEGER PRIMARY KEY, head TEXT NOT NULL, observed_at TEXT NOT NULL, body TEXT NOT NULL)",
     ),
 )
-_SCHEMA = _SCHEMA_V1[:2] + _ACTIVITY_INDEXES + _STATUS_TABLE
+_SCHEMA_V4: Final[tuple[_SchemaEntry, ...]] = _SCHEMA_V1[:2] + _ACTIVITY_INDEXES + _STATUS_TABLE
+_OPS_TABLES: Final[tuple[_SchemaEntry, ...]] = (
+    (
+        "table",
+        "pull_ops",
+        "pull_ops",
+        "CREATE TABLE pull_ops("
+        "kind TEXT NOT NULL, "
+        "number INTEGER NOT NULL, "
+        "version INTEGER NOT NULL DEFAULT 1, "
+        "updated_at TEXT NOT NULL, "
+        "body TEXT NOT NULL, "
+        "PRIMARY KEY(kind, number))",
+    ),
+    ("index", "sqlite_autoindex_pull_ops_1", "pull_ops", None),
+    (
+        "table",
+        "repo_ops",
+        "repo_ops",
+        "CREATE TABLE repo_ops("
+        "key TEXT PRIMARY KEY, "
+        "version INTEGER NOT NULL DEFAULT 1, "
+        "updated_at TEXT NOT NULL, "
+        "body TEXT NOT NULL)",
+    ),
+    ("index", "sqlite_autoindex_repo_ops_1", "repo_ops", None),
+)
+_PHASE2_SCHEMA: Final[tuple[_SchemaEntry, ...]] = _OPS_TABLES + BLOB_META_SCHEMA
+_SCHEMA: Final[tuple[_SchemaEntry, ...]] = _SCHEMA_V4 + _PHASE2_SCHEMA
 # SQLite's own internal query-planner statistics table created by ``PRAGMA optimize`` on
 # clean pool shutdown. Matched by exact 4-tuple only, never a wildcard.
-_SQLITE_INTERNAL_SCHEMA: Final = frozenset(
+_SQLITE_INTERNAL_SCHEMA: Final[frozenset[_SchemaEntry]] = frozenset(
     {("table", "sqlite_stat1", "sqlite_stat1", "CREATE TABLE sqlite_stat1(tbl,idx,stat)")}
 )
 _SCHEMA_QUERY_LIMIT: Final = len(_SCHEMA) + len(_SQLITE_INTERNAL_SCHEMA) + 1
+
+# Exact filenames of superseded legacy flat/sidecar JSON files directly under
+# ``sources/<slug>/pulls/`` swept post-commit when an earlier catalog upgrades to v5.
+# Never matches ``catalog.sqlite3*``, ``blobs/``, or ``.maintenance.lock``.
+_LEGACY_PULLS_JSON_RE: Final = re.compile(
+    r"^(?:"
+    r"[1-9][0-9]{0,9}(?:\.(?:core|refresh|refresh-timing|checks|status\.refresh|"
+    r"checks\.probe|snapshots|timeline|files|files\.refresh))?"
+    r"|stack-[1-9][0-9]{0,9}\.snapshots"
+    r"|stacks|labels|cores\.refresh|statuses\.scan|catalog\.refresh-timing"
+    r"|list-(?:all|open|closed)\.refresh"
+    r")\.json$"
+)
 
 
 class CatalogUnusableError(ValueError):
@@ -318,11 +368,14 @@ class CatalogState(BaseModel):
 
 
 def _relative(slug: str) -> str:
-    return f"{source_pulls_directory(slug)}/catalog.sqlite3"
+    return source_pulls_catalog(slug)
 
 
-# The longest value a catalog statement reads: a row's JSON body is a few KiB.
-_CATALOG_VALUE_MAX_BYTES: Final = 32 * 1024
+# The longest value a catalog statement reads: ``pulls.body`` is a few KiB, while
+# ``pull_ops('stack_snapshots', ...)`` and ``repo_ops('statuses_scan')`` cap at 128 KiB
+# (measured 79,089 B and 115,755 B at worst-case model bounds); 160 KiB leaves headroom
+# above both while still bounding every SQLite value tightly.
+_CATALOG_VALUE_MAX_BYTES: Final = 160 * 1024
 # The catalog connection's page cache, in KiB (hardened WAL profile).
 _CATALOG_CACHE_KIB: Final = DEFAULT_CACHE_KIB
 
@@ -446,11 +499,12 @@ def _state(db: sqlite3.Connection, *, allow_previous: bool = False) -> CatalogSt
         why = _DAMAGED_VERSIONS if _damaged(exc) else f"its versions could not be read: {exc}"
         raise UnknownCatalogError(why) from exc
     if version != CATALOG_SCHEMA and not (
-        version == 3 or (allow_previous and version in _UPGRADES)
+        version in (3, 4) or (allow_previous and version in _UPGRADES)
     ):
         raise CatalogUnusableError("unknown catalog schema")
     user_schema = set(schema) - _SQLITE_INTERNAL_SCHEMA
-    if user_schema != set(_SCHEMA_V1 if version == 1 else _SCHEMA):
+    expected_schema = _SCHEMA_V1 if version == 1 else _SCHEMA_V4 if version in (3, 4) else _SCHEMA
+    if user_schema != set(expected_schema):
         raise CatalogUnusableError("unsupported catalog schema")
     if value is None:
         return None
@@ -475,37 +529,44 @@ def _state(db: sqlite3.Connection, *, allow_previous: bool = False) -> CatalogSt
     return state
 
 
+def _ddl(entries: Sequence[_SchemaEntry]) -> tuple[str, ...]:
+    return tuple(sql for _, _, _, sql in entries if sql is not None)
+
+
 # The schema each earlier version declares that is brought to this one in place, and the
 # statements that do: 1 ordered by creation and had no ``pull_status``, so its creation
-# index gives way to the activity indexes and the status table is added empty; 3 already
-# has the v4 tables and indexes and upgrades in place to WAL mode + ``user_version = 4``.
-# A catalog an earlier release wrote keeps its rows and checkpoint, and its list is not
-# read again.
-_UPGRADES: Final[dict[int, tuple[frozenset[tuple[str, str, str, str]], tuple[str, ...]]]] = {
+# index gives way to the activity indexes and ``pull_status`` plus the v5 operational and
+# blob tables are added empty; 3 (rollback) and 4 (WAL) already have the v4 tables and
+# indexes and add ``pull_ops``, ``repo_ops``, and ``blob_meta`` in place while advancing
+# to WAL mode + ``user_version = 5``. A catalog an earlier release wrote keeps its rows,
+# statuses, and checkpoint, and its list is not read again.
+_UPGRADES: Final[dict[int, tuple[frozenset[_SchemaEntry], tuple[str, ...]]]] = {
     1: (
         frozenset(_SCHEMA_V1),
         (
             "DROP INDEX pulls_state_number",
-            *(entry[3] for entry in _ACTIVITY_INDEXES + _STATUS_TABLE),
+            *_ddl(_ACTIVITY_INDEXES + _STATUS_TABLE + _PHASE2_SCHEMA),
         ),
     ),
-    3: (frozenset(_SCHEMA), ()),
+    3: (frozenset(_SCHEMA_V4), _ddl(_PHASE2_SCHEMA)),
+    4: (frozenset(_SCHEMA_V4), _ddl(_PHASE2_SCHEMA)),
 }
 
 
-def _upgrade(db: sqlite3.Connection) -> None:
+def _upgrade(db: sqlite3.Connection) -> bool:
     """Bring an earlier schema to this one, in the caller's open transaction.
 
     Only a catalog whose ``user_version`` is one :data:`_UPGRADES` names, with exactly that
     version's tables and index, is changed, and its new tables and version commit with the
     write that follows, so another writer or reader sees the catalog before or after,
     never between. Anything else, an older or unknown version, another schema, or a newer
-    release's, is left for :func:`_state` to judge as it always has.
+    release's, is left for :func:`_state` to judge as it always has. Returns whether an
+    upgrade ran.
     """
 
     version: object = db.execute("PRAGMA main.user_version").fetchone()[0]
     if type(version) is not int or version not in _UPGRADES:
-        return
+        return False
     expected, statements = _UPGRADES[version]
     schema = db.execute(
         "SELECT type,name,tbl_name,sql FROM main.sqlite_schema LIMIT ?",
@@ -513,10 +574,47 @@ def _upgrade(db: sqlite3.Connection) -> None:
     ).fetchall()
     user_schema = [entry for entry in schema if entry not in _SQLITE_INTERNAL_SCHEMA]
     if frozenset(user_schema) != expected or len(user_schema) != len(expected):
-        return
+        return False
     for statement in statements:
         db.execute(statement)
     db.execute(f"PRAGMA main.user_version={CATALOG_SCHEMA}")
+    if version == 1:
+        upgraded_state = _state(db, allow_previous=True)
+        if upgraded_state is not None:
+            db.execute(
+                "UPDATE checkpoint SET value=? WHERE id=1",
+                (upgraded_state.model_dump_json(),),
+            )
+    return True
+
+
+def _sweep_legacy_pulls_json(home: Path, slug: str) -> None:
+    """Best-effort post-upgrade sweep of superseded legacy flat/sidecar JSON files.
+
+    Runs only on write paths after an in-place upgrade commits — never on ``GET`` — and
+    removes only direct regular files matching :data:`_LEGACY_PULLS_JSON_RE`, leaving
+    ``catalog.sqlite3*``, ``blobs/``, ``.maintenance.lock``, and any symlinks untouched.
+    """
+    pulls_dir = home / source_pulls_directory(slug)
+    try:
+        fd = os.open(pulls_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return
+    try:
+        with os.scandir(fd) as entries:
+            stale = [
+                entry.name
+                for entry in entries
+                if entry.is_file(follow_symlinks=False)
+                and _LEGACY_PULLS_JSON_RE.fullmatch(entry.name)
+            ]
+        for name in stale:
+            with contextlib.suppress(OSError):
+                os.unlink(name, dir_fd=fd)
+    except OSError:
+        return
+    finally:
+        os.close(fd)
 
 
 def _refuse_newer_checkpoint(value: object) -> None:
@@ -610,47 +708,55 @@ class CatalogRefreshTiming(BaseModel):
 
 
 def read_catalog_refresh_timing(home: Path, slug: str) -> CatalogRefreshTiming | None:
-    """Read the small timing record without opening the catalog or changing the cache."""
+    """Read the catalog timing record from ``repo_ops`` without mutating the cache."""
 
+    row = read_repo_op(home, slug, "catalog_timing")
+    if row is None:
+        return None
     try:
-        data = read_bytes_bounded(
-            home, source_pull_list_timing(slug), max_bytes=MAX_PULL_REFRESH_BYTES
-        )
-        return CatalogRefreshTiming.model_validate_json(data)
-    except (RecordError, PrivateStorageError, OSError, ValueError):
+        return CatalogRefreshTiming.model_validate_json(row.body)
+    except ValueError:
         return None
 
 
 def write_catalog_refresh_timing(
     repository: ListedRepository, timing: CatalogRefreshTiming
 ) -> None:
-    """Keep a completion while it still describes the served catalog."""
+    """Keep a completion in ``repo_ops`` while it still describes the served catalog."""
 
     home, slug = repository.home, repository.slug
-    try:
-        state = read_catalog(home, slug)
+
+    def update(db: sqlite3.Connection, held: OpRow | None) -> tuple[str | None, None]:
+        state = _state(db)
         if state is None or (state.source, state.epoch) != (repository.source, timing.epoch):
-            return
-        with DirLock(home / source_pulls_directory(slug), MAINTENANCE_LOCK_NAME):
-            state = read_catalog(home, slug)
-            if state is None or (state.source, state.epoch) != (repository.source, timing.epoch):
-                return
-            previous = read_catalog_refresh_timing(home, slug)
+            return None, None
+        if held is not None:
+            try:
+                previous = CatalogRefreshTiming.model_validate_json(held.body)
+            except ValueError:
+                previous = None
             if (
                 previous is not None
                 and previous.epoch == timing.epoch
                 and previous.finished_at > timing.finished_at
             ):
-                return
-            write_private_file_atomic(
-                home, source_pull_list_timing(slug), timing.model_dump_json().encode("utf-8")
-            )
-    except (PrivateStorageError, OSError) as exc:
+                return None, None
+        return timing.model_dump_json(), None
+
+    try:
+        update_repo_op(home, slug, "catalog_timing", update, source_label=repository.source)
+    except (
+        PrivateStorageError,
+        OSError,
+        sqlite3.Error,
+        NewerCatalogError,
+        UnknownCatalogError,
+    ) as exc:
         log.debug("could not keep pull-request catalog refresh timing: %s", exc)
 
 
 def upgrade_catalog(repository: ListedRepository) -> bool:
-    """Prepare an existing v1/v3 cache locally. Return whether the current schema is ready."""
+    """Prepare an existing v1/v3/v4 cache locally. Return whether the current schema is ready."""
     try:
 
         def inspect(db: sqlite3.Connection) -> tuple[bool, bool]:
@@ -667,22 +773,25 @@ def upgrade_catalog(repository: ListedRepository) -> bool:
         # The normal publication path initializes a missing or unusable cache.
         return False
 
-    def migrate(db: sqlite3.Connection) -> bool:
+    def migrate(db: sqlite3.Connection) -> tuple[bool, bool]:
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if version not in _UPGRADES:
             # Another activator may have completed the migration while we waited.
-            return version == CATALOG_SCHEMA
+            return version == CATALOG_SCHEMA, False
         state = _state(db, allow_previous=True)
         if state is None or state.source != repository.source:
-            return False
-        _upgrade(db)
+            return False, False
+        upgraded = _upgrade(db)
         db.execute("UPDATE checkpoint SET value=? WHERE id=1", (state.model_dump_json(),))
-        return True
+        return True, upgraded
 
     try:
-        return _write_tx(repository.home, repository.slug, migrate)
+        migrated, upgraded = _write_tx(repository.home, repository.slug, migrate)
     except (FileNotFoundError, CatalogUnusableError):
         return False
+    if upgraded:
+        _sweep_legacy_pulls_json(repository.home, repository.slug)
+    return migrated
 
 
 def _row_wire(row: PullListRow) -> dict[str, Any]:
@@ -998,6 +1107,28 @@ class CatalogMember:
     fingerprint: bytes
 
 
+def select_catalog_members(
+    db: sqlite3.Connection, name: PullListName, numbers: tuple[int, ...]
+) -> tuple[CatalogState | None, dict[int, CatalogMember]]:
+    """Fingerprint *numbers* inside an already-open transaction."""
+    state = _state(db, allow_previous=True)
+    placeholders = ",".join("?" for _ in numbers)
+    # NOT INDEXED still uses the INTEGER PRIMARY KEY. A state index could
+    # otherwise make SQLite walk the entire state for these few numbers.
+    sql = f"SELECT number,updated_at,body FROM pulls NOT INDEXED WHERE number IN ({placeholders})"
+    values: tuple[int | str, ...] = numbers
+    if name != "all":
+        sql += " AND state = ?"
+        values = (*numbers, name)
+    members: dict[int, CatalogMember] = {}
+    for number, stamp, summary in db.execute(sql, values):
+        if not isinstance(stamp, str) or not isinstance(summary, str):
+            return None, {}
+        parse_stamp(stamp)
+        members[number] = CatalogMember(stamp, hashlib.sha256(summary.encode()).digest())
+    return state, members
+
+
 def catalog_members(
     home: Path, slug: str, name: PullListName, numbers: tuple[int, ...]
 ) -> tuple[CatalogState | None, dict[int, CatalogMember]]:
@@ -1007,24 +1138,7 @@ def catalog_members(
 
     def query(db: sqlite3.Connection) -> tuple[CatalogState | None, dict[int, CatalogMember]]:
         db.execute("BEGIN")
-        state = _state(db, allow_previous=True)
-        placeholders = ",".join("?" for _ in numbers)
-        # NOT INDEXED still uses the INTEGER PRIMARY KEY. A state index could
-        # otherwise make SQLite walk the entire state for these few numbers.
-        sql = (
-            f"SELECT number,updated_at,body FROM pulls NOT INDEXED WHERE number IN ({placeholders})"
-        )
-        values: tuple[int | str, ...] = numbers
-        if name != "all":
-            sql += " AND state = ?"
-            values = (*numbers, name)
-        members: dict[int, CatalogMember] = {}
-        for number, stamp, summary in db.execute(sql, values):
-            if not isinstance(stamp, str) or not isinstance(summary, str):
-                return None, {}
-            parse_stamp(stamp)
-            members[number] = CatalogMember(stamp, hashlib.sha256(summary.encode()).digest())
-        return state, members
+        return select_catalog_members(db, name, numbers)
 
     try:
         return _read(home, slug, query)
@@ -1098,31 +1212,306 @@ def catalog_row(home: Path, slug: str, number: int) -> PullListRow | None:
         return None
 
 
-def _initialize(repository: ListedRepository) -> None:
-    ensure_pulls_directory(repository.home, repository.slug)
+def _initialize_path(home: Path, slug: str) -> None:
+    ensure_pulls_directory(home, slug)
+    if not private_directory_is_writable(home, source_pulls_directory(slug)):
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
     # Publish a complete initialized database atomically under DirLock if absent or empty,
     # never opening or closing raw FDs when the catalog already exists.
-    LOCAL_SQLITE_POOL.ensure_initialized(
-        repository.home, _relative(repository.slug), _empty_catalog
-    )
+    LOCAL_SQLITE_POOL.ensure_initialized(home, _relative(slug), _empty_catalog)
+
+
+def _initialize(repository: ListedRepository) -> None:
+    _initialize_path(repository.home, repository.slug)
 
 
 def _empty_catalog() -> bytes:
     with sqlite3.connect(":memory:") as db:
-        db.executescript(
-            ";".join(entry[3] for entry in _SCHEMA) + f";PRAGMA user_version={CATALOG_SCHEMA};"
-        )
+        db.executescript(";".join(_ddl(_SCHEMA)) + f";PRAGMA user_version={CATALOG_SCHEMA};")
         return db.serialize()
 
 
-def _replace(repository: ListedRepository) -> None:
+def _replace_path(home: Path, slug: str) -> None:
     """Publish an empty catalog over one that cannot be used, under maintenance DirLock.
 
     Closes pooled connections and removes sidecars first: SQLite would apply a journal or
     WAL left beside the old file to the new one. The old file is replaced, not written,
     so none of its SQL runs.
     """
-    LOCAL_SQLITE_POOL.replace_database(repository.home, _relative(repository.slug), _empty_catalog)
+    LOCAL_SQLITE_POOL.replace_database(home, _relative(slug), _empty_catalog)
+
+
+def _replace(repository: ListedRepository) -> None:
+    _replace_path(repository.home, repository.slug)
+
+
+# ── Operational tables (``pull_ops`` / ``repo_ops``) and ``ProviderBlobStore`` ──
+
+
+type OpStamp = tuple[int, str]
+
+
+@dataclass(frozen=True, slots=True)
+class OpRow:
+    """One row from ``pull_ops`` or ``repo_ops``, strictly decoupled from ``checkpoint``."""
+
+    version: int
+    updated_at: str
+    body: str
+
+    @property
+    def stamp(self) -> OpStamp:
+        """Monotonic version paired with microsecond UTC timestamp (safe across cache clears)."""
+        return (self.version, self.updated_at)
+
+
+def _op_updated_at() -> str:
+    return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def catalog_write_tx[T](
+    home: Path,
+    slug: str,
+    fn: Callable[[sqlite3.Connection], T],
+    *,
+    source_label: str | None = None,
+) -> T:
+    """Run *fn* inside a v5 ``BEGIN IMMEDIATE`` transaction on ``catalog.sqlite3``.
+
+    Verifies that *slug* names a published source, initializes an absent catalog,
+    upgrades v1/v3/v4 catalogs in place (sweeping superseded legacy JSON files after
+    ``COMMIT``), replaces an unusable catalog once under maintenance :class:`DirLock`,
+    and leaves newer or unknown catalogs completely untouched.
+    """
+    source = home / f"sources/{slug}/source.yml"
+    if not source.is_file() or source.is_symlink():
+        raise FileNotFoundError("no source is published under this slug")
+    _initialize_path(home, slug)
+
+    def run_once() -> tuple[T, bool]:
+        def apply(db: sqlite3.Connection) -> tuple[T, bool]:
+            classified = False
+            try:
+                upgraded = _upgrade(db)
+                _state(db)
+                classified = True
+                return fn(db), upgraded
+            except sqlite3.DatabaseError as exc:
+                if not _damaged(exc):
+                    raise
+                if not classified:
+                    raise UnknownCatalogError(_DAMAGED_VERSIONS) from exc
+                raise CatalogUnusableError("the catalog is damaged") from exc
+
+        return _write_tx(home, slug, apply)
+
+    try:
+        result, upgraded = run_once()
+    except CatalogUnusableError as exc:
+        log.warning(
+            "replacing the pull-request catalog of %s, which this release cannot use "
+            "(%s); its list is fetched again",
+            source_label or slug,
+            failure_line(exc),
+        )
+        _replace_path(home, slug)
+        result, upgraded = run_once()
+    if upgraded:
+        _sweep_legacy_pulls_json(home, slug)
+    return result
+
+
+def _read_v5_strict[T](
+    home: Path, slug: str, fn: Callable[[sqlite3.Connection], T], *, read_opcodes: int = 100_000
+) -> T:
+    """Run *fn* read-only on a v5 catalog; raise ``FileNotFoundError`` if absent or ``< v5``."""
+
+    def query(db: sqlite3.Connection) -> T:
+        db.execute("BEGIN")
+        _state(db, allow_previous=True)
+        version = db.execute("PRAGMA main.user_version").fetchone()[0]
+        if version != CATALOG_SCHEMA:
+            raise FileNotFoundError("the catalog has not upgraded to operational tables yet")
+        return fn(db)
+
+    return _read(home, slug, query, read_opcodes=read_opcodes)
+
+
+def catalog_read_v5[T](
+    home: Path,
+    slug: str,
+    fn: Callable[[sqlite3.Connection], T],
+    *,
+    default: T,
+    strict: bool = False,
+    read_opcodes: int = 100_000,
+) -> T:
+    """Run *fn* read-only on v5 tables with zero disk mutations; return *default* if absent."""
+    try:
+        return _read_v5_strict(home, slug, fn, read_opcodes=read_opcodes)
+    except FileNotFoundError:
+        return default
+    except (PrivateStorageError, OSError, sqlite3.Error, ValueError):
+        if strict:
+            raise
+        return default
+
+
+def _row_to_op(row: tuple[object, ...] | None) -> OpRow | None:
+    if row is None:
+        return None
+    version, updated_at, body = row
+    if type(version) is not int or not isinstance(updated_at, str) or not isinstance(body, str):
+        return None
+    return OpRow(version=version, updated_at=updated_at, body=body)
+
+
+def select_pull_op(db: sqlite3.Connection, kind: str, number: int) -> OpRow | None:
+    """Read one ``pull_ops`` row inside an open transaction."""
+    row = db.execute(
+        "SELECT version, updated_at, body FROM pull_ops WHERE kind = ? AND number = ?",
+        (kind, number),
+    ).fetchone()
+    return _row_to_op(row)
+
+
+def upsert_pull_op(
+    db: sqlite3.Connection, kind: str, number: int, body: str, *, updated_at: str | None = None
+) -> OpRow:
+    """Upsert one ``pull_ops`` row inside ``BEGIN IMMEDIATE``, incrementing ``version``."""
+    stamp = _op_updated_at() if updated_at is None else updated_at
+    row = db.execute(
+        "INSERT INTO pull_ops(kind, number, version, updated_at, body) VALUES(?, ?, 1, ?, ?) "
+        "ON CONFLICT(kind, number) DO UPDATE SET "
+        "version = pull_ops.version + 1, updated_at = excluded.updated_at, body = excluded.body "
+        "RETURNING version, updated_at, body",
+        (kind, number, stamp, body),
+    ).fetchone()
+    return OpRow(version=int(row[0]), updated_at=str(row[1]), body=str(row[2]))
+
+
+def read_pull_op(
+    home: Path, slug: str, kind: str, number: int, *, strict: bool = False
+) -> OpRow | None:
+    """Read one ``pull_ops`` row with zero filesystem side effects."""
+    return catalog_read_v5(
+        home, slug, lambda db: select_pull_op(db, kind, number), default=None, strict=strict
+    )
+
+
+def read_pull_op_stamp(home: Path, slug: str, kind: str, number: int) -> OpStamp | None:
+    """Read ``(version, updated_at)`` of one ``pull_ops`` row without transferring its body."""
+
+    def query(db: sqlite3.Connection) -> OpStamp | None:
+        row = db.execute(
+            "SELECT version, updated_at FROM pull_ops WHERE kind = ? AND number = ?",
+            (kind, number),
+        ).fetchone()
+        if row is None or type(row[0]) is not int or not isinstance(row[1], str):
+            return None
+        return (row[0], row[1])
+
+    return catalog_read_v5(home, slug, query, default=None)
+
+
+def write_pull_op(home: Path, slug: str, kind: str, number: int, body: str) -> OpRow:
+    """Unconditionally upsert one ``pull_ops`` row without touching ``checkpoint``."""
+    return catalog_write_tx(home, slug, lambda db: upsert_pull_op(db, kind, number, body))
+
+
+def update_pull_op[T](
+    home: Path,
+    slug: str,
+    kind: str,
+    number: int,
+    fn: Callable[[sqlite3.Connection, OpRow | None], tuple[str | None, T]],
+    *,
+    source_label: str | None = None,
+) -> tuple[OpRow | None, T]:
+    """Run an atomic read-modify-write on ``pull_ops(kind, number)`` without touching ``checkpoint``."""
+
+    def apply(db: sqlite3.Connection) -> tuple[OpRow | None, T]:
+        held = select_pull_op(db, kind, number)
+        new_body, value = fn(db, held)
+        if new_body is None:
+            return held, value
+        return upsert_pull_op(db, kind, number, new_body), value
+
+    return catalog_write_tx(home, slug, apply, source_label=source_label)
+
+
+def select_repo_op(db: sqlite3.Connection, key: str) -> OpRow | None:
+    """Read one ``repo_ops`` row inside an open transaction."""
+    row = db.execute(
+        "SELECT version, updated_at, body FROM repo_ops WHERE key = ?", (key,)
+    ).fetchone()
+    return _row_to_op(row)
+
+
+def upsert_repo_op(
+    db: sqlite3.Connection, key: str, body: str, *, updated_at: str | None = None
+) -> OpRow:
+    """Upsert one ``repo_ops`` row inside ``BEGIN IMMEDIATE``, incrementing ``version``."""
+    stamp = _op_updated_at() if updated_at is None else updated_at
+    row = db.execute(
+        "INSERT INTO repo_ops(key, version, updated_at, body) VALUES(?, 1, ?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET "
+        "version = repo_ops.version + 1, updated_at = excluded.updated_at, body = excluded.body "
+        "RETURNING version, updated_at, body",
+        (key, stamp, body),
+    ).fetchone()
+    return OpRow(version=int(row[0]), updated_at=str(row[1]), body=str(row[2]))
+
+
+def read_repo_op(home: Path, slug: str, key: str, *, strict: bool = False) -> OpRow | None:
+    """Read one ``repo_ops`` row with zero filesystem side effects."""
+    return catalog_read_v5(
+        home, slug, lambda db: select_repo_op(db, key), default=None, strict=strict
+    )
+
+
+def write_repo_op(home: Path, slug: str, key: str, body: str) -> OpRow:
+    """Unconditionally upsert one ``repo_ops`` row without touching ``checkpoint``."""
+    return catalog_write_tx(home, slug, lambda db: upsert_repo_op(db, key, body))
+
+
+def update_repo_op[T](
+    home: Path,
+    slug: str,
+    key: str,
+    fn: Callable[[sqlite3.Connection, OpRow | None], tuple[str | None, T]],
+    *,
+    source_label: str | None = None,
+) -> tuple[OpRow | None, T]:
+    """Run an atomic read-modify-write on ``repo_ops(key)`` without touching ``checkpoint``."""
+
+    def apply(db: sqlite3.Connection) -> tuple[OpRow | None, T]:
+        held = select_repo_op(db, key)
+        new_body, value = fn(db, held)
+        if new_body is None:
+            return held, value
+        return upsert_repo_op(db, key, new_body), value
+
+    return catalog_write_tx(home, slug, apply, source_label=source_label)
+
+
+def catalog_blob_store(
+    home: Path, slug: str, *, source_label: str | None = None
+) -> ProviderBlobStore:
+    """Return a :class:`ProviderBlobStore` backed by ``sources/<slug>/pulls/catalog.sqlite3``."""
+
+    def run_read[T](fn: Callable[[sqlite3.Connection], T]) -> T:
+        return _read_v5_strict(home, slug, fn)
+
+    def run_write_tx[T](fn: Callable[[sqlite3.Connection], T]) -> T:
+        return catalog_write_tx(home, slug, fn, source_label=source_label)
+
+    return ProviderBlobStore(
+        home,
+        source_pulls_blobs(slug),
+        run_read=run_read,
+        run_write_tx=run_write_tx,
+    )
 
 
 def publish_page(
@@ -1216,13 +1605,16 @@ def write_pull_statuses(repository: ListedRepository, statuses: Sequence[PullSta
     return _put_statuses(repository, statuses)
 
 
-def _held_status(db: sqlite3.Connection, number: int) -> PullStatus | None:
+def select_pull_status(db: sqlite3.Connection, number: int) -> PullStatus | None:
     """The status a writer's transaction holds for *number*; a row it cannot read is none."""
 
     row = db.execute(
         "SELECT head,observed_at,body FROM pull_status WHERE number=?", (number,)
     ).fetchone()
     return None if row is None else _row_status(number, row)
+
+
+_held_status = select_pull_status
 
 
 def _row_status(number: int, row: tuple[object, ...]) -> PullStatus | None:
@@ -1240,10 +1632,10 @@ def _row_status(number: int, row: tuple[object, ...]) -> PullStatus | None:
 
 
 def _put_statuses(repository: ListedRepository, statuses: Sequence[PullStatus]) -> int:
-    def apply(db: sqlite3.Connection) -> int:
+    def apply(db: sqlite3.Connection) -> tuple[int, bool]:
         classified = False
         try:
-            _upgrade(db)
+            upgraded = _upgrade(db)
             _state(db)
             classified = True
             newest = 0
@@ -1258,7 +1650,7 @@ def _put_statuses(repository: ListedRepository, statuses: Sequence[PullStatus]) 
                     "head=excluded.head,observed_at=excluded.observed_at,body=excluded.body",
                     (kept.number, kept.head, kept.observed_at, kept.model_dump_json()),
                 )
-            return newest
+            return newest, upgraded
         except sqlite3.DatabaseError as exc:
             if not _damaged(exc):
                 raise
@@ -1266,7 +1658,10 @@ def _put_statuses(repository: ListedRepository, statuses: Sequence[PullStatus]) 
                 raise UnknownCatalogError(_DAMAGED_VERSIONS) from exc
             raise CatalogUnusableError("the catalog is damaged") from exc
 
-    return _write_tx(repository.home, repository.slug, apply)
+    newest, upgraded = _write_tx(repository.home, repository.slug, apply)
+    if upgraded:
+        _sweep_legacy_pulls_json(repository.home, repository.slug)
+    return newest
 
 
 def read_pull_status(home: Path, slug: str, number: int) -> PullStatus | None:
@@ -1357,24 +1752,24 @@ def _commit(
     before, it is :class:`UnknownCatalogError`.
     """
 
-    def apply(db: sqlite3.Connection) -> bool:
+    def apply(db: sqlite3.Connection) -> tuple[bool, bool]:
         classified = False
         try:
-            _upgrade(db)
+            upgraded = _upgrade(db)
             current = _state(db)
             classified = True
             current_key = (current.epoch, current.revision) if current else None
             expected_key = (expected.epoch, expected.revision) if expected else None
             if current_key != expected_key:
-                return False
+                return False, upgraded
             reset = current is None or (current.reader, current.repository_id, current.source) != (
                 proposed.reader,
                 proposed.repository_id,
                 proposed.source,
             )
             if reset:
-                # The statuses stay, as the records beside the catalog do: each names its
-                # head, and is judged only for the head of the record shown.
+                # The statuses, operational metadata, and blobs stay: each names its own
+                # head/reader/observation and is judged independently of the list rows.
                 db.execute("DELETE FROM pulls")
                 counts = dict.fromkeys(PULL_LIST_NAMES, 0)
                 generations = dict.fromkeys(PULL_LIST_NAMES, 0)
@@ -1427,7 +1822,7 @@ def _commit(
                 "INSERT INTO checkpoint VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
                 (final.model_dump_json(),),
             )
-            return True
+            return True, upgraded
         except sqlite3.DatabaseError as exc:
             if not _damaged(exc):
                 raise
@@ -1438,4 +1833,7 @@ def _commit(
             # (`failure_line`); the message becomes a refresh outcome's.
             raise CatalogUnusableError("the catalog is damaged") from exc
 
-    return _write_tx(repository.home, repository.slug, apply)
+    accepted, upgraded = _write_tx(repository.home, repository.slug, apply)
+    if upgraded:
+        _sweep_legacy_pulls_json(repository.home, repository.slug)
+    return accepted

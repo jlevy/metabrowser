@@ -845,6 +845,18 @@ def private_directory_is_writable(home: Path, relative_path: str) -> bool:
         return os.access(".", os.W_OK | os.X_OK, dir_fd=fd, effective_ids=True)
 
 
+@_without_file_names
+def require_private_directory_writable(home: Path, relative_path: str) -> None:
+    """Raise :class:`PrivateStorageError` when a verified private directory refuses writes."""
+    if not private_directory_is_writable(home, relative_path):
+        raise PrivateStorageError(
+            PrivateStorageViolation.UNVERIFIABLE,
+            PrivateStorageLocation.ENTRY,
+            home / relative_path,
+            detail=_CREATE_DENIED,
+        )
+
+
 def _storage_directory(
     override: str, xdg: str, fallback: str, environ: Mapping[str, str] | None
 ) -> Path:

@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Generator
-from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -21,19 +19,26 @@ import pytest
 from starlette.requests import Request
 
 from metabrowser.builtin_plugins.github import pull_stack, pull_stack_retained
+from metabrowser.builtin_plugins.github.pull_catalog import (
+    read_pull_op,
+    read_pull_op_stamp,
+    write_pull_op,
+)
 from metabrowser.builtin_plugins.github.pull_stack import StackPair, stack_digest, stack_scope
 from metabrowser.builtin_plugins.github.pull_stack_retained import (
     MAX_RETAINED_STACK_PAIRS,
+    STACK_SNAPSHOTS_OP_KIND,
     retained_stack_digest,
     retained_stack_pair,
 )
 from metabrowser.builtin_plugins.github.pull_stacks import NativeStack
-from metabrowser.cache.paths import source_pulls_directory, source_stack_snapshots
+from metabrowser.cache.paths import source_pulls_directory, source_record
 from metabrowser.diff.format import ChangeSetManifest, EntrySide, FileChange, Totals
 from metabrowser.git.process import RepositoryStoreTarget
-from metabrowser.home import ensure_home, ensure_private_directory
+from metabrowser.home import ensure_home, ensure_private_directory, write_private_file_atomic
 from metabrowser.view_routes import decode_safe_stack_route, format_stack_href
 from tests.diff_fixture_repo import git
+from tests.github_pull_fixture import delete_pull_op
 from tests.test_github_pulls import _Stand
 from tests.test_github_pulls import stand as stand
 
@@ -218,6 +223,9 @@ def _published(home: Path, store: str = "store-1") -> Any:
 
     ensure_home(home)
     ensure_private_directory(home, source_pulls_directory(_SLUG))
+    source_file = home / source_record(_SLUG, "source.yml")
+    if not source_file.exists():
+        write_private_file_atomic(home, source_record(_SLUG, "source.yml"), b"slug: test\n")
     return SimpleNamespace(home=home, slug=_SLUG, store_id=store)
 
 
@@ -299,14 +307,15 @@ def test_two_pages_on_one_stack_each_keep_the_pair_they_draw(tmp_path: Path) -> 
     first, second = _pair("1" * 40), _pair("2" * 40)
     pull_stack_retained.retain_stack_pair(published, first, "gh:alice")
     pull_stack_retained.retain_stack_pair(published, second, "gh:alice", first.digest)
-    path = tmp_path / source_stack_snapshots(_SLUG, 7)
     for move in range(1, 2 * MAX_RETAINED_STACK_PAIRS + 1):
         pair = _pair(f"{100 + move:040x}")
         pull_stack_retained.retain_stack_pair(published, pair, "gh:alice", first.digest)
         pull_stack_retained.retain_stack_pair(published, pair, "gh:alice", second.digest)
-        stamp = path.stat().st_mtime_ns
+        stamp = read_pull_op_stamp(tmp_path, _SLUG, STACK_SNAPSHOTS_OP_KIND, 7)
         pull_stack_retained.retain_stack_pair(published, pair, "gh:alice", second.digest)
-        assert path.stat().st_mtime_ns == stamp, "a poll that names the same pair writes nothing"
+        assert read_pull_op_stamp(tmp_path, _SLUG, STACK_SNAPSHOTS_OP_KIND, 7) == stamp, (
+            "a poll that names the same pair writes nothing"
+        )
         for drawn in (first, second):
             found = retained_stack_digest(published, 7, "gh:alice", drawn.digest)
             assert found == drawn, f"move {move}: the pair a polling page draws is kept"
@@ -375,14 +384,13 @@ def test_an_unreadable_file_answers_unknown_and_a_malformed_one_nothing(
     pull_stack_retained.retain_stack_pair(published, _pair(C), "gh:alice")
     with monkeypatch.context() as patch:
 
-        def unreadable(*_args: object, **_kwargs: object) -> bytes:
+        def unreadable(*_args: object, **_kwargs: object) -> object:
             raise PermissionError("denied")
 
-        patch.setattr(pull_stack_retained, "read_bytes_bounded", unreadable)
+        patch.setattr(pull_stack_retained, "read_pull_op", unreadable)
         assert retained_stack_pair(published, 7, None, A, C, None) == "unknown"
 
-    path = tmp_path / source_stack_snapshots(_SLUG, 7)
-    path.write_text('[{"store": "store-1"}]')
+    write_pull_op(tmp_path, _SLUG, STACK_SNAPSHOTS_OP_KIND, 7, '[{"store": "store-1"}]')
     assert retained_stack_pair(published, 7, None, A, C, None) is None
 
 
@@ -392,11 +400,12 @@ def test_retained_exclusions_require_a_verified_history(tmp_path: Path) -> None:
     pull_stack_retained.retain_stack_pair(published, pair, "gh:alice")
     assert retained_stack_pair(published, 7, "gh:alice", A, C, pair.digest) == pair
 
-    path = tmp_path / source_stack_snapshots(_SLUG, 7)
-    history = json.loads(path.read_text())
+    row = read_pull_op(tmp_path, _SLUG, STACK_SNAPSHOTS_OP_KIND, 7)
+    assert row is not None
+    history = json.loads(row.body)
     history[0].pop("version")
     history[0]["in_top"][0] = False
-    path.write_text(json.dumps(history))
+    write_pull_op(tmp_path, _SLUG, STACK_SNAPSHOTS_OP_KIND, 7, json.dumps(history))
     assert retained_stack_pair(published, 7, "gh:alice", A, C, pair.digest) is None
 
     pull_stack_retained.retain_stack_pair(published, pair, "gh:alice")
@@ -408,38 +417,28 @@ def test_a_pair_is_written_again_after_its_file_is_removed(tmp_path: Path) -> No
     published = _published(tmp_path)
     drawn, moved = _pair(C), _pair(D)
     pull_stack_retained.retain_stack_pair(published, drawn, "gh:alice")
-    path = tmp_path / source_stack_snapshots(_SLUG, 7)
-    path.unlink()
+    delete_pull_op(tmp_path, _SLUG, STACK_SNAPSHOTS_OP_KIND, 7)
     pull_stack_retained.retain_stack_pair(published, drawn, "gh:alice")
-    assert path.exists()
+    assert read_pull_op(tmp_path, _SLUG, STACK_SNAPSHOTS_OP_KIND, 7) is not None
     pull_stack_retained.retain_stack_pair(published, moved, "gh:alice")
     assert retained_stack_pair(published, 7, "gh:alice", A, C, drawn.digest) == drawn
 
 
-def test_a_pair_is_written_under_the_source_alias_lock(
+def test_a_pair_is_written_in_a_wal_transaction_without_source_alias_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     published = _published(tmp_path)
-    held: list[str] = []
-    real_lock = pull_stack_retained.source_alias_lock
-    real_write = pull_stack_retained.write_private_file_atomic
+    calls = 0
+    real_update = pull_stack_retained.update_pull_op
 
-    @contextmanager
-    def lock(home: Path, slug: str) -> Generator[None]:
-        with real_lock(home, slug):
-            held.append(slug)
-            try:
-                yield
-            finally:
-                held.remove(slug)
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        return real_update(*args, **kwargs)
 
-    def write(home: Path, relative: str, data: bytes) -> None:
-        assert held == [_SLUG], "written outside the source's alias lock"
-        real_write(home, relative, data)
-
-    monkeypatch.setattr(pull_stack_retained, "source_alias_lock", lock)
-    monkeypatch.setattr(pull_stack_retained, "write_private_file_atomic", write)
+    monkeypatch.setattr(pull_stack_retained, "update_pull_op", spy)
     pull_stack_retained.retain_stack_pair(published, _pair(C), "gh:alice")
+    assert calls == 1
     assert retained_stack_pair(published, 7, "gh:alice", A, C, None) == _pair(C)
 
 
