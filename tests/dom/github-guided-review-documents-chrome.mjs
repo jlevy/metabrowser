@@ -100,6 +100,51 @@ try {
     await waitFor(`${DRAWN(scope, path)}.rendered !== null`);
     return evaluate(DRAWN(scope, path));
   };
+  /** A real pointer press on an element returned by *expression*, so microtasks run between bubble listeners. */
+  const pressElement = async (expression) => {
+    const point = await evaluate(`(() => {
+      const node = (${expression});
+      if (!node) return null;
+      node.scrollIntoView({ block: "center", inline: "nearest" });
+      const rect = node.getBoundingClientRect();
+      if (!(rect.width > 0 && rect.height > 0)) return null;
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`);
+    if (!point) {
+      throw new Error(`pressElement: no laid-out element found for ${expression}`);
+    }
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await chrome.send("Input.dispatchMouseEvent", {
+        ...point,
+        type,
+        button: "left",
+        clickCount: 1,
+      });
+    }
+    await evaluate(`(async () => {
+      for (let frame = 0; frame < 3; frame += 1) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      return true;
+    })()`);
+  };
+  const cardFormatState = (scope) =>
+    evaluate(`(() => {
+      const card = (${scope});
+      const toggle = card.querySelector(".diff-file-toggle");
+      const body = card.querySelector(".diff-file-body");
+      const rendered = card.querySelector(".diff-markdown, .diff-structured");
+      const checked = [...card.querySelectorAll(".diff-markdown-control [data-chip-value]")]
+        .find((chip) => chip.getAttribute("aria-checked") === "true")
+        ?.getAttribute("data-chip-value");
+      return {
+        expanded: toggle.getAttribute("aria-expanded"),
+        collapsed: card.querySelector(".diff-file").classList.contains("diff-file-collapsed"),
+        checked,
+        sourceHidden: body.hidden,
+        renderedHidden: rendered.hidden,
+      };
+    })()`);
   await chrome.send("Page.enable");
 
   // The Docs tab's own drawing of the Markdown file, and Changes' of the YAML file, which the
@@ -142,6 +187,39 @@ try {
     await drawn(DOCUMENT("config/settings.yaml"), "config/settings.yaml"),
     changes,
   );
+  // Real pointer presses on Rendered | Source for both Markdown and YAML documents:
+  // switching views must not collapse the file card (mb-m59g).
+  for (const docPath of ["docs/new.md", "config/settings.yaml"]) {
+    const scope = DOCUMENT(docPath);
+    await pressElement(
+      `${scope}.querySelector('.diff-markdown-control [data-chip-value="source"]')`,
+    );
+    same(
+      `${docPath}: real click on Source switches view and stays open`,
+      await cardFormatState(scope),
+      {
+        expanded: "true",
+        collapsed: false,
+        checked: "source",
+        sourceHidden: false,
+        renderedHidden: true,
+      },
+    );
+    await pressElement(
+      `${scope}.querySelector('.diff-markdown-control [data-chip-value="rendered"]')`,
+    );
+    same(
+      `${docPath}: real click on Rendered switches back and stays open`,
+      await cardFormatState(scope),
+      {
+        expanded: "true",
+        collapsed: false,
+        checked: "rendered",
+        sourceHidden: true,
+        renderedHidden: false,
+      },
+    );
+  }
   const block = ".github-pull-guide-references";
   const chooser = `${block} .diff-show-control`;
   same(

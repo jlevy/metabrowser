@@ -775,6 +775,58 @@ const click = (hostId, where, value) =>
 /** @param {string} hostId @param {Record<string, unknown>} state */
 const paint = (hostId, state) =>
   chrome?.evaluate(`(${PAINT})(${JSON.stringify(hostId)}, ${JSON.stringify(state)})`);
+/**
+ * A real pointer press through Chrome DevTools input on the first element matching
+ * *selector*, unlike `.click()`, so the browser runs microtask checkpoints between bubble
+ * listeners as a reader's mouse press does.
+ * @param {string} selector
+ */
+const press = async (selector) => {
+  const point = await chrome?.evaluate(`(() => {
+    const node = document.querySelector(${JSON.stringify(selector)});
+    if (!node) return null;
+    node.scrollIntoView({ block: "center", inline: "nearest" });
+    const rect = node.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0)) return null;
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  })()`);
+  if (!point) {
+    throw new Error(`press: no laid-out element matches ${selector}`);
+  }
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await chrome?.send("Input.dispatchMouseEvent", {
+      ...point,
+      type,
+      button: "left",
+      clickCount: 1,
+    });
+  }
+  await chrome?.evaluate(`(async () => {
+    for (let frame = 0; frame < 3; frame += 1) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return true;
+  })()`);
+};
+/** @param {string} hostId */
+const markdownCardState = (hostId) =>
+  chrome?.evaluate(`(() => {
+    const section = document.querySelector("#" + ${JSON.stringify(hostId)} + " .diff-file");
+    const toggle = section.querySelector(".diff-file-toggle");
+    const body = section.querySelector(".diff-file-body");
+    const rendered = section.querySelector(".diff-markdown");
+    const checked = [...section.querySelectorAll(".diff-markdown-control [data-chip-value]")]
+      .find((chip) => chip.getAttribute("aria-checked") === "true")
+      ?.getAttribute("data-chip-value");
+    return {
+      expanded: toggle.getAttribute("aria-expanded"),
+      collapsed: section.classList.contains("diff-file-collapsed"),
+      checked,
+      sourceHidden: body.hidden,
+      renderedHidden: rendered.hidden,
+      sourceRows: body.querySelectorAll(".diff-line").length,
+    };
+  })()`);
 // Mount the production Values table beside the diff, in the Document preamble's
 // context, and compare computed styles where the two views display the same field.
 const FRONTMATTER_STYLES = `(async () => {
@@ -1092,7 +1144,61 @@ try {
   barChecks(current, "Changes in Current, 900 px");
   stays("choosing Current on Changes moves no chooser", before, current);
   await shot("changes", "changes-current");
-  await click("changes", ".diff-file-end", "source");
+  // Real pointer presses on Rendered | Source: the browser runs a microtask checkpoint
+  // between control's listener (which repaints control.innerHTML) and bar's bubble
+  // listener, so the click must switch views without toggling disclosure.
+  await press('#changes .diff-file-end [data-chip-value="source"]');
+  const pressedSource = await markdownCardState("changes");
+  check(
+    "a real click on Source switches to Source and keeps the file open",
+    pressedSource.expanded === "true" &&
+      !pressedSource.collapsed &&
+      pressedSource.checked === "source" &&
+      !pressedSource.sourceHidden &&
+      pressedSource.renderedHidden &&
+      pressedSource.sourceRows > 0,
+    JSON.stringify(pressedSource),
+  );
+  await press('#changes .diff-file-end [data-chip-value="rendered"]');
+  const pressedRendered = await markdownCardState("changes");
+  check(
+    "a real click on Rendered switches back to Rendered and keeps the file open",
+    pressedRendered.expanded === "true" &&
+      !pressedRendered.collapsed &&
+      pressedRendered.checked === "rendered" &&
+      pressedRendered.sourceHidden &&
+      !pressedRendered.renderedHidden,
+    JSON.stringify(pressedRendered),
+  );
+  await press("#changes .diff-file .diff-file-toggle");
+  const collapsedCard = await markdownCardState("changes");
+  check(
+    "a real click on the file toggle collapses the card",
+    collapsedCard.expanded === "false" && collapsedCard.collapsed,
+    JSON.stringify(collapsedCard),
+  );
+  await press('#changes .diff-file-end [data-chip-value="source"]');
+  const pressedWhileCollapsed = await markdownCardState("changes");
+  check(
+    "a real click on Source while collapsed switches mode without expanding the file",
+    pressedWhileCollapsed.expanded === "false" &&
+      pressedWhileCollapsed.collapsed &&
+      pressedWhileCollapsed.checked === "source" &&
+      !pressedWhileCollapsed.sourceHidden &&
+      pressedWhileCollapsed.renderedHidden,
+    JSON.stringify(pressedWhileCollapsed),
+  );
+  await press("#changes .diff-file .diff-file-toggle");
+  const reopenedCard = await markdownCardState("changes");
+  check(
+    "a real click on the file toggle reopens the card in Source",
+    reopenedCard.expanded === "true" &&
+      !reopenedCard.collapsed &&
+      reopenedCard.checked === "source" &&
+      !reopenedCard.sourceHidden &&
+      reopenedCard.renderedHidden,
+    JSON.stringify(reopenedCard),
+  );
   const source = await measure("changes", 900);
   barChecks(source, "Changes in Source, 900 px");
   stays("choosing Source moves no chooser", current, source);
