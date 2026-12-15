@@ -366,8 +366,7 @@ export function renderRowHtml(row, options) {
       previewHtml = renderPreviewParts(preview.parts);
       previewText = preview.parts.map((part) => part.text).join("");
     }
-    const toggleClass =
-      "structured-branch-toggle disclosure-toggle" +
+    const toggleState =
       (expanded ? " expanded" : "") +
       (options.animateDisclosure ? " structured-disclosure-changed" : "");
     const label = expanded
@@ -378,7 +377,7 @@ export function renderRowHtml(row, options) {
         ? window.metabrowser?.icons?.toggle || (window.MetabrowserIcons?.toggle ?? "")
         : "";
     valueHtml =
-      `<button type="button" class="${toggleClass}" aria-expanded="${String(expanded)}" aria-label="${escHtml(label)}">` +
+      `<button type="button" class="structured-branch-toggle disclosure-toggle${toggleState}" aria-expanded="${String(expanded)}" aria-label="${escHtml(label)}">` +
       `<span class="structured-branch-preview"${expanded ? " hidden" : ""}>${previewHtml}</span>` +
       `<span class="structured-branch-count">(${escHtml(count)})</span>` +
       `<span class="structured-branch-chevron" aria-hidden="true">${chevron}</span>` +
