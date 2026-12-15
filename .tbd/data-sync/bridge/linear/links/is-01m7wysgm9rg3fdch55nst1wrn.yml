@@ -5,8 +5,8 @@ base:
     - linear
     - Improvement
   priority: 2
-  slot: todo
-  status: open
+  slot: in_progress
+  status: in_progress
   title: "CI speed: finish the Fast CI plan and verify its phases"
 bead_id: is-01m7wysgm9rg3fdch55nst1wrn
 external_id: 1ece55fe-0ac1-49d4-bf60-5ea298d7306c
@@ -14,7 +14,7 @@ external_key: OS-624
 external_url: https://linear.app/finterm-ai/issue/OS-624/ci-speed-finish-the-fast-ci-plan-and-verify-its-phases
 refinement_slot: todo
 refinement_state_id: d24208e4-ebb9-4575-8c71-fcfec97ce82e
-remote_updated_at: 2026-12-15T11:49:37.127Z
+remote_updated_at: 2026-12-15T22:40:07.225Z
 state: linked
-synced_at: 2026-12-15T11:49:37.393Z
+synced_at: 2026-12-15T22:40:07.412Z
 type: lk
