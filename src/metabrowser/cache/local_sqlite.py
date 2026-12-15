@@ -99,6 +99,14 @@ _CANCELABLE_BUSY_SLICE_MS: Final = 50
 # Only waited when a cold immutable read observes a fresh mtime within this window.
 _RACY_MTIME_S: Final = 0.02
 _READ_RETRY_BUDGET_S: Final = 1.5
+# Disable CPython's per-connection LRU statement cache (matching sqlite_access._connection).
+# On free-threaded Python (3.14t, PEP 703 biased refcounting), a pooled connection with
+# check_same_thread=False prepares statements on worker threads; closing it from another
+# thread decrefs worker-owned sqlite3.Statement and LRU list nodes from a non-owning thread,
+# deferring their finalization until cyclic GC runs and leaving sqlite3_close_v2() with
+# open zombie FDs, uncheckpointed WAL, and retained locks. Measured overhead on Python 3.14t
+# is ~1.3 us/query (10,000 point lookups: 24.2 ms vs 11.5 ms).
+_CACHED_STATEMENTS: Final = 0
 _SIDECARS: Final = sqlite_access.SIDECAR_SUFFIXES
 
 # Coarse maintenance DirLock defaults (VACUUM, clear_pulls, < 3.51.3 passive checkpoint).
@@ -1180,7 +1188,10 @@ class LocalSqlitePool:
                         os.chmod(scratch, PRIVATE_DIRECTORY_MODE)
                         copied = sqlite_access._private_copy(obs, scratch)  # pyright: ignore[reportPrivateUsage]
                         conn = sqlite3.connect(
-                            copied.as_uri() + "?mode=ro", uri=True, isolation_level=None
+                            copied.as_uri() + "?mode=ro",
+                            uri=True,
+                            isolation_level=None,
+                            cached_statements=_CACHED_STATEMENTS,
                         )
                         try:
                             conn.execute("VACUUM INTO ?", (str(staged),))
@@ -1193,7 +1204,10 @@ class LocalSqlitePool:
                         else "?mode=ro&immutable=1"
                     )
                     conn = sqlite3.connect(
-                        (home / relative_path).as_uri() + mode, uri=True, isolation_level=None
+                        (home / relative_path).as_uri() + mode,
+                        uri=True,
+                        isolation_level=None,
+                        cached_statements=_CACHED_STATEMENTS,
                     )
                     try:
                         conn.execute("VACUUM INTO ?", (str(staged),))
@@ -1318,6 +1332,7 @@ class LocalSqlitePool:
                         timeout=BUSY_TIMEOUT_MS / 1000.0,
                         isolation_level=None,
                         check_same_thread=False,
+                        cached_statements=_CACHED_STATEMENTS,
                     )
                     try:
                         current = os.lstat(slot.db_path)
@@ -1440,6 +1455,7 @@ class LocalSqlitePool:
                         uri=True,
                         timeout=BUSY_TIMEOUT_MS / 1000.0,
                         isolation_level=None,
+                        cached_statements=_CACHED_STATEMENTS,
                     )
                     current = os.lstat(obs.path)
                     if (current.st_dev, current.st_ino) != (obs.main.dev, obs.main.ino):
@@ -1547,6 +1563,7 @@ class LocalSqlitePool:
             uri=True,
             timeout=sqlite_access.BUSY_TIMEOUT_SECONDS,
             isolation_level=None,
+            cached_statements=_CACHED_STATEMENTS,
         )
         read_error: sqlite3.Error | None = None
         try:
@@ -1612,6 +1629,7 @@ class LocalSqlitePool:
                 uri=True,
                 timeout=BUSY_TIMEOUT_MS / 1000.0,
                 isolation_level=None,
+                cached_statements=_CACHED_STATEMENTS,
             )
             try:
                 _configure_read_connection(
@@ -1764,6 +1782,7 @@ class LocalSqlitePool:
                         timeout=BUSY_TIMEOUT_MS / 1000.0,
                         isolation_level=None,
                         check_same_thread=False,
+                        cached_statements=_CACHED_STATEMENTS,
                     )
                     try:
                         current = os.lstat(slot.db_path)
@@ -1850,6 +1869,7 @@ class LocalSqlitePool:
                         uri=True,
                         timeout=BUSY_TIMEOUT_MS / 1000.0,
                         isolation_level=None,
+                        cached_statements=_CACHED_STATEMENTS,
                     )
                     try:
                         _configure_read_connection(
