@@ -3752,6 +3752,39 @@ async function main() {
         JSON.stringify(cardFolds()) === JSON.stringify(opened),
       JSON.stringify(cardFolds()),
     );
+    // An opt-out class or attribute outside `bar` must not stop `bar` itself from toggling.
+    const outerWrap = new FakeElement("div");
+    outerWrap.className = "diff-markdown-control";
+    outerWrap.append(card);
+    disclosure.toggle.click();
+    check(
+      "an opt-out ancestor outside the bar does not suppress folding",
+      JSON.stringify(cardFolds()) === JSON.stringify(shut),
+      JSON.stringify(cardFolds()),
+    );
+    disclosure.toggle.click();
+    check(
+      "the card still opens under an opt-out ancestor outside the bar",
+      JSON.stringify(cardFolds()) === JSON.stringify(opened),
+      JSON.stringify(cardFolds()),
+    );
+    // Minimal click events without `composedPath` (or with an empty path) still walk live
+    // parent links up to `bar` using the same opt-out check.
+    const [barClickHandler] = disclosure.bar.listeners.get("click") ?? [];
+    barClickHandler({ target: viewLink });
+    barClickHandler({ target: copy.children[0], composedPath: () => [] });
+    check(
+      "fallback events without composedPath still opt out for bar controls",
+      JSON.stringify(cardFolds()) === JSON.stringify(opened),
+      JSON.stringify(cardFolds()),
+    );
+    barClickHandler({ target: disclosure.toggle });
+    check(
+      "fallback events without composedPath still fold the card from its toggle",
+      JSON.stringify(cardFolds()) === JSON.stringify(shut),
+      JSON.stringify(cardFolds()),
+    );
+    disclosure.setExpanded(true);
     const otherCard = fileDisclosure(new FakeElement("section"), new FakeElement("div"));
     check(
       "each card's ids are its own",

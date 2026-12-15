@@ -787,10 +787,11 @@ const press = async (selector) => {
     if (!node) return null;
     node.scrollIntoView({ block: "center", inline: "nearest" });
     const rect = node.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0)) return null;
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   })()`);
   if (!point) {
-    throw new Error(`press: nothing matches ${selector}`);
+    throw new Error(`press: no laid-out element matches ${selector}`);
   }
   for (const type of ["mousePressed", "mouseReleased"]) {
     await chrome?.send("Input.dispatchMouseEvent", {
@@ -1170,6 +1171,12 @@ try {
     JSON.stringify(pressedRendered),
   );
   await press("#changes .diff-file .diff-file-toggle");
+  const collapsedCard = await markdownCardState("changes");
+  check(
+    "a real click on the file toggle collapses the card",
+    collapsedCard.expanded === "false" && collapsedCard.collapsed,
+    JSON.stringify(collapsedCard),
+  );
   await press('#changes .diff-file-end [data-chip-value="source"]');
   const pressedWhileCollapsed = await markdownCardState("changes");
   check(
@@ -1182,6 +1189,16 @@ try {
     JSON.stringify(pressedWhileCollapsed),
   );
   await press("#changes .diff-file .diff-file-toggle");
+  const reopenedCard = await markdownCardState("changes");
+  check(
+    "a real click on the file toggle reopens the card in Source",
+    reopenedCard.expanded === "true" &&
+      !reopenedCard.collapsed &&
+      reopenedCard.checked === "source" &&
+      !reopenedCard.sourceHidden &&
+      reopenedCard.renderedHidden,
+    JSON.stringify(reopenedCard),
+  );
   const source = await measure("changes", 900);
   barChecks(source, "Changes in Source, 900 px");
   stays("choosing Source moves no chooser", current, source);

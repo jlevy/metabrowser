@@ -107,10 +107,11 @@ try {
       if (!node) return null;
       node.scrollIntoView({ block: "center", inline: "nearest" });
       const rect = node.getBoundingClientRect();
+      if (!(rect.width > 0 && rect.height > 0)) return null;
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     })()`);
     if (!point) {
-      throw new Error(`pressElement: nothing found for ${expression}`);
+      throw new Error(`pressElement: no laid-out element found for ${expression}`);
     }
     for (const type of ["mousePressed", "mouseReleased"]) {
       await chrome.send("Input.dispatchMouseEvent", {

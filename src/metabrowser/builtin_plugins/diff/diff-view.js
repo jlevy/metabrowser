@@ -2612,22 +2612,31 @@ function renderFileBar(change, disclosure, factsId, view) {
   return { end, notice };
 }
 
-const BAR_OPT_OUT_SELECTOR = "[data-mb-copy], .diff-file-view, .diff-markdown-control";
-
-/** @param {unknown} node */
+/**
+ * Whether *node* is one of a file bar's own controls that opts out of folding the card:
+ * Copy path (`[data-mb-copy]`), View file / View on branch / Open full diff
+ * (`.diff-file-view`), or the file's Rendered | Source chooser (`.diff-markdown-control`).
+ *
+ * Inspects attributes and `classList` directly so real DOM elements (`HTMLElement`,
+ * `SVGElement`), non-elements (`Text`, `Document`, `Window`), and minimal browserless DOM
+ * fakes all run the same single-source-of-truth predicate.
+ *
+ * @param {unknown} node
+ */
 function isBarOptOutNode(node) {
   if (node === null || typeof node !== "object") {
     return false;
   }
   const element =
-    /** @type {{matches?: (selector: string) => boolean, getAttribute?: (name: string) => string | null, classList?: {contains?: (name: string) => boolean}}} */ (
+    /** @type {{hasAttribute?: (name: string) => boolean, getAttribute?: (name: string) => string | null, classList?: {contains?: (name: string) => boolean}}} */ (
       node
     );
-  if (typeof element.matches === "function") {
-    return element.matches(BAR_OPT_OUT_SELECTOR);
-  }
+  const hasCopy =
+    typeof element.hasAttribute === "function"
+      ? element.hasAttribute("data-mb-copy")
+      : (element.getAttribute?.("data-mb-copy") ?? null) !== null;
   return (
-    (element.getAttribute?.("data-mb-copy") ?? null) !== null ||
+    hasCopy ||
     element.classList?.contains?.("diff-file-view") === true ||
     element.classList?.contains?.("diff-markdown-control") === true
   );
@@ -2635,15 +2644,14 @@ function isBarOptOutNode(node) {
 
 /**
  * Whether a click on a file bar landed in one of the controls that opts out of folding
- * the card: Copy path (`[data-mb-copy]`), View file / View on branch / Open full diff
- * (`.diff-file-view`), or the file's Rendered | Source chooser (`.diff-markdown-control`).
+ * the card (`isBarOptOutNode`).
  *
- * Walks `event.composedPath()` when available before falling back to `event.target.closest`:
- * on a real browser click, a descendant listener — or a microtask checkpoint after it returns
- * while the JS stack is empty, as `diff-markdown.js` runs to repaint `control.innerHTML` —
- * can detach `event.target` from its control before `bar`'s bubble listener runs, leaving
- * `event.target.closest(...)` unable to reach the control even though the event's dispatch
- * path still contains it.
+ * Walks `event.composedPath()` when available before falling back to walking
+ * `parentElement` / `parentNode` up to `bar`: on a real browser click, a descendant
+ * listener — or a microtask checkpoint after it returns while the JS stack is empty, as
+ * `diff-markdown.js` runs to repaint `control.innerHTML` — can detach `event.target` from
+ * its control before `bar`'s bubble listener runs, leaving live parent links unable to
+ * reach the control even though the event's dispatch path still contains it.
  *
  * @param {Event} event
  * @param {HTMLElement} bar
@@ -2661,15 +2669,15 @@ function barClickOptedOut(event, bar) {
     }
     return false;
   }
-  const origin = /** @type {{closest?: (selector: string) => unknown}} */ (event.target);
-  return (
-    typeof origin?.closest === "function" &&
-    Boolean(
-      origin.closest("[data-mb-copy]") ||
-        origin.closest(".diff-file-view") ||
-        origin.closest(".diff-markdown-control"),
-    )
-  );
+  let node = /** @type {unknown} */ (event.target);
+  while (node !== null && node !== undefined && node !== bar) {
+    if (isBarOptOutNode(node)) {
+      return true;
+    }
+    const linked = /** @type {{parentElement?: unknown, parentNode?: unknown}} */ (node);
+    node = linked.parentElement ?? linked.parentNode ?? null;
+  }
+  return false;
 }
 
 /**
