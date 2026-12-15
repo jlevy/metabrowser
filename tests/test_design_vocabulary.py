@@ -3354,7 +3354,7 @@ def test_live_updates_follow_automatically_by_construction() -> None:
     assert "transitionLiveComparison" in stack_page, (
         "stack-page.js must drive comparison state through transitionLiveComparison"
     )
-    assert "createMountClaim()" in stack_page, (
+    assert "createMountClaim" in stack_page, (
         "stack-page.js must guard async body replacements with createMountClaim"
     )
 

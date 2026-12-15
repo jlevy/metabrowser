@@ -8423,6 +8423,8 @@ export function mountPullPage(container, ctx, mb) {
   /** Unified live-comparison state for Changes and Docs (`transitionLiveComparison`).
    * @type {PullComparisonState} */
   let changesState = NO_PULL_COMPARISON;
+  const transitionComparison =
+    mb.transitionLiveComparison ?? window.metabrowser.transitionLiveComparison;
   /** Whether the keeper holds the place of a diff the one mounting replaces. */
   let keptThrough = false;
 
@@ -9225,7 +9227,7 @@ export function mountPullPage(container, ctx, mb) {
     }
     const latest =
       shown?.comparison != null ? pullComparisonItem(shown.comparison) : changesState.drawn;
-    const next = mb.transitionLiveComparison(changesState, { type: "goBack", offer: latest });
+    const next = transitionComparison(changesState, { type: "goBack", offer: latest });
     if (next.action !== "goBack" || next.drawn === null) {
       return;
     }
@@ -9240,7 +9242,7 @@ export function mountPullPage(container, ctx, mb) {
    * @param {PullComparisonItem} offered
    */
   function takeLatestChanges(offered) {
-    const next = mb.transitionLiveComparison(changesState, {
+    const next = transitionComparison(changesState, {
       type: "takeLatest",
       target: offered,
       keepEarlier: true,
@@ -9562,7 +9564,7 @@ export function mountPullPage(container, ctx, mb) {
     const nextItem = pullComparisonItem(comparison);
     if (comparison === null || nextItem === null) {
       disposeDiff();
-      changesState = mb.transitionLiveComparison(changesState, { type: "reset" });
+      changesState = transitionComparison(changesState, { type: "reset" });
       // The header was painted while the diff was mounted: its summary waited on that read.
       paintSummaryWait(model);
       if (model.changesPending) {
@@ -9604,7 +9606,7 @@ export function mountPullPage(container, ctx, mb) {
       const earlier = chosenEarlier(memory, comparison);
       if (earlier !== null) {
         const earlierItem = pullComparisonItem(earlier);
-        changesState = mb.transitionLiveComparison(NO_PULL_COMPARISON, {
+        changesState = transitionComparison(NO_PULL_COMPARISON, {
           type: "goBack",
           target: earlierItem,
           offer: nextItem,
@@ -9633,7 +9635,7 @@ export function mountPullPage(container, ctx, mb) {
         }
       }
     }
-    const transition = mb.transitionLiveComparison(changesState, {
+    const transition = transitionComparison(changesState, {
       type: "answer",
       next: nextItem,
     });
@@ -11117,7 +11119,7 @@ export function keepPlace(pane, body, owns, files) {
   for (const type of ["wheel", "touchstart", "pointerdown"]) {
     pane.addEventListener(type, keeper.readerMoved, { capture: true, passive: true, signal });
   }
-  window.addEventListener?.(
+  window.addEventListener(
     "keydown",
     (event) => {
       const target = /** @type {HTMLElement | null} */ (event.target);
@@ -11127,15 +11129,14 @@ export function keepPlace(pane, body, owns, files) {
     },
     { capture: true, signal },
   );
-  const heights =
-    typeof ResizeObserver === "function" ? new ResizeObserver(() => keeper.contentChanged()) : null;
-  heights?.observe(body);
+  const heights = new ResizeObserver(() => keeper.contentChanged());
+  heights.observe(body);
   return {
     keeper,
     measure,
     dispose() {
       listening.abort();
-      heights?.disconnect();
+      heights.disconnect();
       keeper.dispose();
     },
   };

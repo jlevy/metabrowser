@@ -1948,7 +1948,7 @@ export function mountStackPage(container, ctx, mb) {
    *   sectionForPath?: (path: string) => Element | null,
    * } | null} */
   let handle = null;
-  const bodyMount = mb.createMountClaim();
+  const bodyMount = (mb.createMountClaim ?? window.metabrowser.createMountClaim)();
   const pane = /** @type {HTMLElement | null} */ (
     typeof container.closest === "function" ? container.closest("[data-kpress-viewport]") : null
   );

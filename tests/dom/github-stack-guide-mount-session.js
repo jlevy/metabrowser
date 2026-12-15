@@ -75,6 +75,7 @@ globalThis.window = {
   MetabrowserGitPath: routeContext.MetabrowserGitPath,
   MetabrowserNavigationRoute: routeContext.MetabrowserNavigationRoute,
   location: { pathname: "/stack/70" },
+  addEventListener() {},
   setTimeout(callback, delay) {
     const id = Symbol();
     timers.set(id, { callback, delay });
@@ -104,6 +105,10 @@ globalThis.DOMParser = class {
   parseFromString() {
     return { body: { firstElementChild: null } };
   }
+};
+globalThis.ResizeObserver = class {
+  observe() {}
+  disconnect() {}
 };
 
 /** The stack route's answers in order, each with its validator. */
