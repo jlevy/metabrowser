@@ -1,32 +1,34 @@
-"""Private, disposable PR metadata catalog with bounded indexed reads and page writes.
+"""Private, disposable PR metadata catalog with bounded indexed reads and WAL page writes.
 
-The SQLite database belongs to the GitHub plugin, not a served repository. GET opens
-it read-only. A page's rows, counts and resume cursor commit together under the existing
-source-alias lock; no network operation runs while that lock is held. Beside the rows, a
-table of its own keeps each pull request's newest operational status
-(:func:`write_pull_status`), which moves no row, checkpoint, or generation.
+The SQLite database belongs to the GitHub plugin, not a served repository, and opens
+through :mod:`metabrowser.cache.local_sqlite` in local WAL mode. GET opens it read-only
+with zero filesystem side effects across all four WAL on-disk states. A page's rows,
+counts and resume cursor commit together under SQLite WAL ``BEGIN IMMEDIATE`` with
+bounded retries and no ``source_alias_lock`` contention; no network operation runs while
+a transaction is open. Beside the rows, a table of its own keeps each pull request's
+newest operational status (:func:`write_pull_status`), which moves no row, checkpoint,
+or generation.
 
 A catalog an earlier release wrote, at a version :data:`_UPGRADES` names and with exactly
-its schema, is brought to this one in place by the first writer, in its own transaction,
-or by the first ranked read (:func:`upgrade_catalog`), so its rows and checkpoint stay
-(:func:`_upgrade`). A catalog this release cannot use is
+its schema, is brought to this one (WAL ``CATALOG_SCHEMA = 4``) in place by the first
+writer, in its own transaction, or by the first ranked read (:func:`upgrade_catalog`), so
+its rows and checkpoint stay (:func:`_upgrade`). A catalog this release cannot use is
 replaced only once every version it declares has been read (:func:`_declarations`) and
 none is past this release's. One a newer Metabrowser wrote says so: a schema, checkpoint
 schema, or row projection past this release's (:class:`NewerCatalogError`). Several
 builds can share one cache, so a writer leaves it as it is and the refresh says to
 upgrade; replacing it would have the two builds rebuild each other's catalog page by page
-for as long as both run. One whose
-versions cannot all be read safely is left as it is too (:class:`UnknownCatalogError`):
-nothing says it may go. That is a write-ahead-log database; anything named checkpoint, in
-any letter case, but this release's exact table; a checkpoint that is not a JSON object
-of text, or that gives a version as anything but a whole number; and damage or an error
-where the versions are kept. Only the rest, a file that is not SQLite, a schema with
-objects of its own, or a checkpoint outside the model, is
-:class:`CatalogUnusableError`, and since the catalog is disposable a writer replaces it
-with an empty one under the lock, as a cached record another schema wrote is fetched
-again. Readers do neither and answer nothing. ``tests/test_github_pull_list.py`` pins the
-shape each version names, so a change to the tables, the checkpoint, or a row fails
-there until it raises one.
+for as long as both run. One whose versions cannot all be read safely is left as it is too
+(:class:`UnknownCatalogError`): nothing says it may go. That is an unsupported SQLite
+journal format; anything named checkpoint, in any letter case, but this release's exact
+table; a checkpoint that is not a JSON object of text, or that gives a version as
+anything but a whole number; and damage or an error where the versions are kept. Only the
+rest, a file that is not SQLite, a schema with objects of its own, or a checkpoint
+outside the model, is :class:`CatalogUnusableError`, and since the catalog is disposable
+a writer replaces it with an empty one under the maintenance :class:`DirLock`, as a
+cached record another schema wrote is fetched again. Readers do neither and answer
+nothing. ``tests/test_github_pull_list.py`` pins the shape each version names, so a
+change to the tables, the checkpoint, or a row fails there until it raises one.
 """
 
 from __future__ import annotations
@@ -35,10 +37,9 @@ import contextlib
 import hashlib
 import json
 import logging
-import os
 import sqlite3
 import uuid
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
@@ -58,7 +59,16 @@ from metabrowser.builtin_plugins.github.pull_status import (
 )
 from metabrowser.builtin_plugins.github.refresh_metrics import GitHubAnswers, RefreshTiming
 from metabrowser.cache.atomic import RecordError, read_bytes_bounded
-from metabrowser.cache.locks import source_alias_lock
+from metabrowser.cache.local_sqlite import (
+    DEFAULT_CACHE_KIB,
+    LOCAL_SQLITE_POOL,
+    MAINTENANCE_LOCK_NAME,
+    DirLock,
+    EmptyDatabaseError,
+    NotSqliteDatabaseError,
+    OversizedUnrecoveredWalError,
+    run_retried_read,
+)
 from metabrowser.cache.paths import (
     MAX_PULL_REQUEST_NUMBER,
     PULL_LIST_NAMES,
@@ -66,32 +76,21 @@ from metabrowser.cache.paths import (
     source_pull_list_timing,
     source_pulls_directory,
 )
-from metabrowser.home import (
-    PrivateStorageError,
-    open_private_file,
-    private_directory,
-    write_private_file_atomic,
-)
-from metabrowser.sqlite_access import (
-    HEADER_BYTES,
-    PROCESS_HANDLES,
-    apply_settings,
-    bound_work,
-    is_database_header,
-)
+from metabrowser.home import PrivateStorageError, write_private_file_atomic
 
 log = logging.getLogger(__name__)
 
 # The tables and indexes, as ``PRAGMA user_version``. 2 indexed the Pulls list by
 # activity for all three filters; 3 added ``pull_status``, each pull request's newest
-# operational status (:func:`write_pull_status`). A catalog of 1, the released schema, is
-# brought to 3 in place (:data:`_UPGRADES`).
-CATALOG_SCHEMA = 3
+# operational status (:func:`write_pull_status`); 4 moved the catalog to local SQLite WAL
+# mode via ``cache/local_sqlite.py`` so already-shipped builds (<= 0.17.0) read
+# ``header[60:64]`` and refuse it as ``newer_cache`` without a layout bump. Earlier
+# rollback catalogs (1 and 3) are brought to 4 in place (:data:`_UPGRADES`).
+CATALOG_SCHEMA = 4
 # Version 2 separates each tab's activity cursor from the creation-order backfill.
 CHECKPOINT_SCHEMA = 2
 # 2 added each row's head commit, which a cached record and file list are checked against.
 CATALOG_PROJECTION = 2
-_SIDECARS: Final = ("-journal", "-wal", "-shm")
 # SQLite's primary result codes for a file that is not a database or is damaged.
 _DAMAGED_CODES: Final = frozenset({sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB})
 # And for a condition of the moment, which says nothing about what the file declares.
@@ -107,12 +106,6 @@ _TRANSIENT_CODES: Final = frozenset(
         sqlite3.SQLITE_FULL,
     }
 )
-# A write-ahead-log catalog's main file is read into memory to see what it declares.
-# On synthetic catalogs of 900-byte rows, reading the file and its checkpoint there took
-# a median 1.9 ms (at most 5.5) at 8.6 MiB and 8.6 ms (at most 34.5) at 34.5 MiB, 7 runs
-# each at a load average of 21 (2026-11-12). A real catalog is about 1.1 KB a pull
-# request, so 32 MiB holds about 30,000; a larger one is left as it is, unread.
-_INSPECT_MAX_BYTES: Final = 32 * 1024 * 1024
 # Rows one catalog page holds: the most a GitHub GraphQL connection returns, which the
 # catalog query asks for. A page or a publication holding more is refused.
 PAGE_SIZE = 100
@@ -185,6 +178,12 @@ _STATUS_TABLE = (
     ),
 )
 _SCHEMA = _SCHEMA_V1[:2] + _ACTIVITY_INDEXES + _STATUS_TABLE
+# SQLite's own internal query-planner statistics table created by ``PRAGMA optimize`` on
+# clean pool shutdown. Matched by exact 4-tuple only, never a wildcard.
+_SQLITE_INTERNAL_SCHEMA: Final = frozenset(
+    {("table", "sqlite_stat1", "sqlite_stat1", "CREATE TABLE sqlite_stat1(tbl,idx,stat)")}
+)
+_SCHEMA_QUERY_LIMIT: Final = len(_SCHEMA) + len(_SQLITE_INTERNAL_SCHEMA) + 1
 
 
 class CatalogUnusableError(ValueError):
@@ -199,20 +198,12 @@ class NewerCatalogError(ValueError):
 
 
 class UnknownCatalogError(ValueError):
-    """The catalog's versions cannot all be read safely, so it is left as it is.
-
-    ``str()`` says why. ``wal`` marks a write-ahead-log database, whose main file can
-    still be read for what it declares (:func:`_refuse_newer_in_copy`).
-    """
-
-    def __init__(self, why: str, *, wal: bool = False) -> None:
-        super().__init__(why)
-        self.wal: bool = wal
+    """The catalog's versions cannot all be read safely, so it is left as it is."""
 
 
 def _damaged(exc: sqlite3.Error) -> bool:
     # Extended result codes keep the primary code in their low byte.
-    return exc.sqlite_errorcode & 0xFF in _DAMAGED_CODES
+    return getattr(exc, "sqlite_errorcode", 0) & 0xFF in _DAMAGED_CODES
 
 
 _DAMAGED_VERSIONS: Final = "the catalog is damaged where its versions are kept"
@@ -330,104 +321,82 @@ def _relative(slug: str) -> str:
     return f"{source_pulls_directory(slug)}/catalog.sqlite3"
 
 
-def _key(info: os.stat_result) -> tuple[int, int]:
-    return info.st_dev, info.st_ino
-
-
-def _close_handle(fd: int) -> None:
-    """Close *fd*, a handle on the catalog itself, through
-    :data:`~metabrowser.sqlite_access.PROCESS_HANDLES`."""
-    PROCESS_HANDLES.close(fd, _key(os.fstat(fd)))
-
-
-def _admit(home: Path, relative: str, *, write: bool) -> tuple[int, os.stat_result]:
-    """Open the catalog, check its header, and return the handle and its stat.
-
-    Every handle this opens is closed through
-    :data:`~metabrowser.sqlite_access.PROCESS_HANDLES`: another thread of this process may
-    hold a connection to the catalog with a lock on it, which closing any handle on the
-    file here would drop (mb-cggp, reproduced in
-    ``tests/test_github_pull_catalog_locks.py``).
-    """
-    flags = os.O_RDWR if write else os.O_RDONLY
-    directory, _, name = relative.rpartition("/")
-    # One verification of the directory covers the catalog and its journal files.
-    with private_directory(home, directory, shared="refuse") as entries:
-        # A refused open closes its descriptor through the same deferral.
-        fd = entries.open(name, flags, close=_close_handle)
-        held = os.fstat(fd)
-
-        def close_sidecar(sidecar_fd: int) -> None:
-            PROCESS_HANDLES.close(sidecar_fd, _key(held))
-
-        try:
-            for suffix in _SIDECARS:
-                try:
-                    close_sidecar(entries.open(name + suffix, flags, close=close_sidecar))
-                except FileNotFoundError:
-                    continue
-        except BaseException:
-            PROCESS_HANDLES.close(fd, _key(held))
-            raise
-    try:
-        header = os.pread(fd, HEADER_BYTES, 0)
-        if header and not is_database_header(header):
-            raise CatalogUnusableError("the catalog is not an SQLite database")
-        if header and header[18:20] != b"\x01\x01":
-            # The header holds ``user_version`` too, so a newer schema is known unopened.
-            # The checkpoint is not: SQLite would need the journal mode no release writes.
-            _refuse_newer("catalog schema", int.from_bytes(header[60:64]), CATALOG_SCHEMA)
-            raise UnknownCatalogError(
-                "the catalog is not in the rollback-journal mode this release writes",
-                wal=header[18:20] == b"\x02\x02",
-            )
-        if not header and not write:
-            raise CatalogUnusableError("the catalog is empty")
-        return fd, held
-    except BaseException:
-        PROCESS_HANDLES.close(fd, _key(held))
-        raise
-
-
 # The longest value a catalog statement reads: a row's JSON body is a few KiB.
 _CATALOG_VALUE_MAX_BYTES: Final = 32 * 1024
-# The catalog connection's page cache, in KiB.
-_CATALOG_CACHE_KIB: Final = 1024
+# The catalog connection's page cache, in KiB (hardened WAL profile).
+_CATALOG_CACHE_KIB: Final = DEFAULT_CACHE_KIB
+
+
+def _inspect_catalog_header(header: bytes) -> None:
+    """Refuse a newer ``user_version`` or unknown SQLite format from the 100-byte header."""
+    _refuse_newer("catalog schema", int.from_bytes(header[60:64]), CATALOG_SCHEMA)
+    if header[18:20] not in (b"\x01\x01", b"\x02\x02"):
+        raise UnknownCatalogError("the catalog uses an unsupported SQLite journal format")
+
+
+def _admit_catalog_write(db: sqlite3.Connection) -> None:
+    """Read-only admission check run before a cold writer opens RW or switches to WAL."""
+    _state(db, allow_previous=True)
 
 
 @contextlib.contextmanager
 def _database(
     home: Path, slug: str, *, write: bool = False, read_opcodes: int = 100_000
 ) -> Generator[sqlite3.Connection]:
-    """A connection to the catalog under the product's connection settings
-    (:func:`metabrowser.sqlite_access.apply_settings`), read-only and bounded unless
-    *write*. The admission handle stays open for the connection's life and closes
-    after it, deferred while another connection in this process is open on the file."""
+    """A pooled WAL connection (or four-case RO connection) via :data:`LOCAL_SQLITE_POOL`."""
     relative = _relative(slug)
-    fd, held = _admit(home, relative, write=write)
-    connection: sqlite3.Connection | None = None
     try:
-        with PROCESS_HANDLES.connected(_key(held)):
-            try:
-                uri = (home / relative).as_uri() + ("?mode=rw" if write else "?mode=ro")
-                connection = sqlite3.connect(uri, uri=True, timeout=0.25)
-                current = os.lstat(home / relative)
-                if (current.st_dev, current.st_ino) != (held.st_dev, held.st_ino):
-                    raise OSError("the catalog changed while it was opened")
-                apply_settings(
-                    connection,
-                    value_max_bytes=_CATALOG_VALUE_MAX_BYTES,
-                    cache_kib=_CATALOG_CACHE_KIB,
-                )
-                if not write:
-                    connection.execute("PRAGMA query_only=ON")
-                    bound_work(connection, opcodes=read_opcodes, deadline=None)
+        if write:
+            with LOCAL_SQLITE_POOL.write_connection(
+                home,
+                relative,
+                value_max_bytes=_CATALOG_VALUE_MAX_BYTES,
+                cache_kib=_CATALOG_CACHE_KIB,
+                inspect_header=_inspect_catalog_header,
+                admit_write=_admit_catalog_write,
+            ) as connection:
                 yield connection
-            finally:
-                if connection is not None:
-                    connection.close()
-    finally:
-        PROCESS_HANDLES.close(fd, _key(held))
+        else:
+            with LOCAL_SQLITE_POOL.read_connection(
+                home,
+                relative,
+                read_opcodes=read_opcodes,
+                value_max_bytes=_CATALOG_VALUE_MAX_BYTES,
+                cache_kib=_CATALOG_CACHE_KIB,
+                inspect_header=_inspect_catalog_header,
+            ) as connection:
+                yield connection
+    except NotSqliteDatabaseError as exc:
+        raise CatalogUnusableError("the catalog is not an SQLite database") from exc
+    except EmptyDatabaseError as exc:
+        raise CatalogUnusableError("the catalog is empty") from exc
+
+
+def _read[T](
+    home: Path, slug: str, fn: Callable[[sqlite3.Connection], T], *, read_opcodes: int = 100_000
+) -> T:
+    """Run *fn* through :func:`_database`, retrying lock-free validation races cleanly."""
+    return run_retried_read(
+        lambda: _database(home, slug, write=False, read_opcodes=read_opcodes), fn
+    )
+
+
+def _write_tx[T](home: Path, slug: str, fn: Callable[[sqlite3.Connection], T]) -> T:
+    """Run *fn* inside ``BEGIN IMMEDIATE ... COMMIT`` with jittered ``SQLITE_BUSY`` retries."""
+    try:
+        return LOCAL_SQLITE_POOL.write_transaction(
+            home,
+            _relative(slug),
+            fn,
+            value_max_bytes=_CATALOG_VALUE_MAX_BYTES,
+            cache_kib=_CATALOG_CACHE_KIB,
+            inspect_header=_inspect_catalog_header,
+            admit_write=_admit_catalog_write,
+        )
+    except NotSqliteDatabaseError as exc:
+        raise CatalogUnusableError("the catalog is not an SQLite database") from exc
+    except EmptyDatabaseError as exc:
+        raise CatalogUnusableError("the catalog is empty") from exc
 
 
 def _declarations(db: sqlite3.Connection) -> tuple[object, object]:
@@ -466,18 +435,22 @@ def _state(db: sqlite3.Connection, *, allow_previous: bool = False) -> CatalogSt
     try:
         version, value = _declarations(db)
         schema = db.execute(
-            "SELECT type,name,tbl_name,sql FROM main.sqlite_schema LIMIT ?", (len(_SCHEMA) + 1,)
+            "SELECT type,name,tbl_name,sql FROM main.sqlite_schema LIMIT ?",
+            (_SCHEMA_QUERY_LIMIT,),
         ).fetchall()
     except sqlite3.DatabaseError as exc:
         # A condition of the moment says nothing about the catalog; anything else leaves
         # its versions unread.
-        if exc.sqlite_errorcode & 0xFF in _TRANSIENT_CODES:
+        if getattr(exc, "sqlite_errorcode", 0) & 0xFF in _TRANSIENT_CODES:
             raise
         why = _DAMAGED_VERSIONS if _damaged(exc) else f"its versions could not be read: {exc}"
         raise UnknownCatalogError(why) from exc
-    if version != CATALOG_SCHEMA and not (allow_previous and version == 1):
+    if version != CATALOG_SCHEMA and not (
+        version == 3 or (allow_previous and version in _UPGRADES)
+    ):
         raise CatalogUnusableError("unknown catalog schema")
-    if set(schema) != set(_SCHEMA_V1 if version == 1 else _SCHEMA):
+    user_schema = set(schema) - _SQLITE_INTERNAL_SCHEMA
+    if user_schema != set(_SCHEMA_V1 if version == 1 else _SCHEMA):
         raise CatalogUnusableError("unsupported catalog schema")
     if value is None:
         return None
@@ -504,8 +477,10 @@ def _state(db: sqlite3.Connection, *, allow_previous: bool = False) -> CatalogSt
 
 # The schema each earlier version declares that is brought to this one in place, and the
 # statements that do: 1 ordered by creation and had no ``pull_status``, so its creation
-# index gives way to the activity indexes and the status table is added empty. A catalog
-# an earlier release wrote keeps its rows and checkpoint, and its list is not read again.
+# index gives way to the activity indexes and the status table is added empty; 3 already
+# has the v4 tables and indexes and upgrades in place to WAL mode + ``user_version = 4``.
+# A catalog an earlier release wrote keeps its rows and checkpoint, and its list is not
+# read again.
 _UPGRADES: Final[dict[int, tuple[frozenset[tuple[str, str, str, str]], tuple[str, ...]]]] = {
     1: (
         frozenset(_SCHEMA_V1),
@@ -514,6 +489,7 @@ _UPGRADES: Final[dict[int, tuple[frozenset[tuple[str, str, str, str]], tuple[str
             *(entry[3] for entry in _ACTIVITY_INDEXES + _STATUS_TABLE),
         ),
     ),
+    3: (frozenset(_SCHEMA), ()),
 }
 
 
@@ -532,64 +508,15 @@ def _upgrade(db: sqlite3.Connection) -> None:
         return
     expected, statements = _UPGRADES[version]
     schema = db.execute(
-        "SELECT type,name,tbl_name,sql FROM main.sqlite_schema LIMIT ?", (len(_SCHEMA) + 1,)
+        "SELECT type,name,tbl_name,sql FROM main.sqlite_schema LIMIT ?",
+        (_SCHEMA_QUERY_LIMIT,),
     ).fetchall()
-    if frozenset(schema) != expected or len(schema) != len(expected):
+    user_schema = [entry for entry in schema if entry not in _SQLITE_INTERNAL_SCHEMA]
+    if frozenset(user_schema) != expected or len(user_schema) != len(expected):
         return
     for statement in statements:
         db.execute(statement)
     db.execute(f"PRAGMA main.user_version={CATALOG_SCHEMA}")
-
-
-def _refuse_newer_in_copy(home: Path, relative: str) -> None:
-    """Raise :class:`NewerCatalogError` when a write-ahead-log catalog's file declares one.
-
-    The file is read into memory, at most :data:`_INSPECT_MAX_BYTES`, with its header set
-    to rollback mode, and read there as the catalog is on disk, bounded the same way. Its
-    log and shared-memory files are never opened, and nothing on disk changes. What
-    cannot be read this way declares nothing, and the caller leaves the catalog as it is.
-    """
-    try:
-        fd = open_private_file(home, relative, os.O_RDONLY, shared="refuse")
-    except (OSError, PrivateStorageError):
-        return
-    data = bytearray()
-    key = _key(os.fstat(fd))
-    try:
-        size = os.fstat(fd).st_size
-        if size > _INSPECT_MAX_BYTES:
-            return
-        while len(data) < size:
-            chunk = os.pread(fd, size - len(data), len(data))
-            if not chunk:
-                break
-            data += chunk
-    except OSError:
-        return
-    finally:
-        PROCESS_HANDLES.close(fd, key)
-    if len(data) < 100:
-        return
-    data[18:20] = b"\x01\x01"
-    copy = sqlite3.connect(":memory:")
-    try:
-        copy.deserialize(bytes(data))
-        copy.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 32 * 1024)
-        copy.execute("PRAGMA trusted_schema=OFF")
-        copy.execute("PRAGMA query_only=ON")
-        steps = 0
-
-        def bounded_read() -> int:
-            nonlocal steps
-            steps += 1000
-            return int(steps > 100_000)
-
-        copy.set_progress_handler(bounded_read, 1000)
-        _declarations(copy)
-    except (sqlite3.Error, UnknownCatalogError):
-        return
-    finally:
-        copy.close()
 
 
 def _refuse_newer_checkpoint(value: object) -> None:
@@ -636,21 +563,21 @@ def catalog_refusal(home: Path, slug: str) -> CatalogRefusal | None:
     nothing, so a refresh can stop before it asks GitHub for a page it could not publish.
     """
     try:
-        with _database(home, slug) as db:
-            _state(db, allow_previous=True)
+        _read(home, slug, lambda db: _state(db, allow_previous=True))
     except NewerCatalogError as exc:
         return "newer", str(exc)
     except UnknownCatalogError as exc:
-        if exc.wal:
-            try:
-                _refuse_newer_in_copy(home, _relative(slug))
-            except NewerCatalogError as newer:
-                return "newer", str(newer)
         return "unknown", str(exc)
     except sqlite3.DatabaseError as exc:
         # Opening reads the schema; damage there leaves the versions unread too.
         return ("unknown", _DAMAGED_VERSIONS) if _damaged(exc) else None
-    except (FileNotFoundError, PrivateStorageError, OSError, ValueError):
+    except (
+        FileNotFoundError,
+        OversizedUnrecoveredWalError,
+        PrivateStorageError,
+        OSError,
+        ValueError,
+    ):
         return None
     return None
 
@@ -658,8 +585,7 @@ def catalog_refusal(home: Path, slug: str) -> CatalogRefusal | None:
 def read_catalog(home: Path, slug: str) -> CatalogState | None:
     """Read a checkpoint without creating files or changing permissions."""
     try:
-        with _database(home, slug) as db:
-            return _state(db, allow_previous=True)
+        return _read(home, slug, lambda db: _state(db, allow_previous=True))
     except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
         return None
 
@@ -702,7 +628,10 @@ def write_catalog_refresh_timing(
 
     home, slug = repository.home, repository.slug
     try:
-        with source_alias_lock(home, slug):
+        state = read_catalog(home, slug)
+        if state is None or (state.source, state.epoch) != (repository.source, timing.epoch):
+            return
+        with DirLock(home / source_pulls_directory(slug), MAINTENANCE_LOCK_NAME):
             state = read_catalog(home, slug)
             if state is None or (state.source, state.epoch) != (repository.source, timing.epoch):
                 return
@@ -721,33 +650,39 @@ def write_catalog_refresh_timing(
 
 
 def upgrade_catalog(repository: ListedRepository) -> bool:
-    """Prepare an existing v1 cache locally. Return whether the current schema is ready."""
+    """Prepare an existing v1/v3 cache locally. Return whether the current schema is ready."""
     try:
-        with _database(repository.home, repository.slug) as db:
+
+        def inspect(db: sqlite3.Connection) -> tuple[bool, bool]:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version != 1:
-                return version == CATALOG_SCHEMA
+            if version not in _UPGRADES:
+                return version == CATALOG_SCHEMA, False
             listed = _state(db, allow_previous=True)
-            if listed is None or listed.source != repository.source:
-                return False
-    except (FileNotFoundError, CatalogUnusableError):
+            return False, listed is not None and listed.source == repository.source
+
+        ready, should_upgrade = _read(repository.home, repository.slug, inspect)
+        if ready or not should_upgrade:
+            return ready
+    except (FileNotFoundError, CatalogUnusableError, OversizedUnrecoveredWalError):
         # The normal publication path initializes a missing or unusable cache.
         return False
-    with source_alias_lock(repository.home, repository.slug):
-        try:
-            with _database(repository.home, repository.slug, write=True) as db, db:
-                if db.execute("PRAGMA user_version").fetchone()[0] != 1:
-                    # Another activator may have completed the migration while we waited.
-                    return True
-                db.execute("BEGIN IMMEDIATE")
-                state = _state(db, allow_previous=True)
-                if state is None or state.source != repository.source:
-                    return False
-                _upgrade(db)
-                db.execute("UPDATE checkpoint SET value=? WHERE id=1", (state.model_dump_json(),))
-            return True
-        except (FileNotFoundError, CatalogUnusableError):
+
+    def migrate(db: sqlite3.Connection) -> bool:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version not in _UPGRADES:
+            # Another activator may have completed the migration while we waited.
+            return version == CATALOG_SCHEMA
+        state = _state(db, allow_previous=True)
+        if state is None or state.source != repository.source:
             return False
+        _upgrade(db)
+        db.execute("UPDATE checkpoint SET value=? WHERE id=1", (state.model_dump_json(),))
+        return True
+
+    try:
+        return _write_tx(repository.home, repository.slug, migrate)
+    except (FileNotFoundError, CatalogUnusableError):
+        return False
 
 
 def _row_wire(row: PullListRow) -> dict[str, Any]:
@@ -760,38 +695,43 @@ def catalog_window(
     """Read one consistent indexed window, bounded independently of repository size."""
     if not 0 <= limit <= MAX_WINDOW or name not in PULL_LIST_NAMES:
         raise ValueError("invalid catalog window")
+
+    def query(
+        db: sqlite3.Connection,
+    ) -> tuple[CatalogState | None, list[dict[str, Any]], int | None]:
+        db.execute("BEGIN")
+        state = _state(db)
+        scope = "state=? AND " if name != "all" else ""
+        scope_args = (name,) if scope else ()
+        select = "SELECT body FROM pulls WHERE " + scope
+        take = limit + 1 if limit else 0
+        found: list[tuple[str]] = []
+        boundary = None
+        if after is not None:
+            cursor = db.execute("SELECT updated_at FROM pulls WHERE number=?", (after,))
+            boundary = cursor.fetchone()
+            if boundary is None:
+                return state, [], None
+            # A row-value inequality can walk the entire equal-timestamp range.
+            # Seek within it by number before seeking the older timestamps.
+            found = db.execute(
+                select + "updated_at=? AND number<? ORDER BY number DESC LIMIT ?",
+                (*scope_args, boundary[0], after, take),
+            ).fetchall()
+        found.extend(
+            db.execute(
+                select
+                + ("updated_at<?" if boundary is not None else "1")
+                + " ORDER BY updated_at DESC, number DESC LIMIT ?",
+                (*scope_args, *(boundary or ()), take - len(found)),
+            ).fetchall()
+        )
+        rows = [PullListRow.model_validate_json(body) for (body,) in found[:limit]]
+        wire = [_row_wire(row) for row in rows]
+        return state, wire, rows[-1].number if len(found) > limit and rows else None
+
     try:
-        with _database(home, slug) as db:
-            db.execute("BEGIN")
-            state = _state(db)
-            scope = "state=? AND " if name != "all" else ""
-            scope_args = (name,) if scope else ()
-            select = "SELECT body FROM pulls WHERE " + scope
-            take = limit + 1 if limit else 0
-            found: list[tuple[str]] = []
-            boundary = None
-            if after is not None:
-                cursor = db.execute("SELECT updated_at FROM pulls WHERE number=?", (after,))
-                boundary = cursor.fetchone()
-                if boundary is None:
-                    return state, [], None
-                # A row-value inequality can walk the entire equal-timestamp range.
-                # Seek within it by number before seeking the older timestamps.
-                found = db.execute(
-                    select + "updated_at=? AND number<? ORDER BY number DESC LIMIT ?",
-                    (*scope_args, boundary[0], after, take),
-                ).fetchall()
-            found.extend(
-                db.execute(
-                    select
-                    + ("updated_at<?" if boundary is not None else "1")
-                    + " ORDER BY updated_at DESC, number DESC LIMIT ?",
-                    (*scope_args, *(boundary or ()), take - len(found)),
-                ).fetchall()
-            )
-            rows = [PullListRow.model_validate_json(body) for (body,) in found[:limit]]
-            wire = [_row_wire(row) for row in rows]
-            return state, wire, rows[-1].number if len(found) > limit and rows else None
+        return _read(home, slug, query)
     except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
         return None, [], None
 
@@ -802,22 +742,25 @@ def catalog_position(
     """Read an exact PR and its position in All, capped at the requested depth."""
     if not 0 <= limit <= MAX_WINDOW:
         raise ValueError("invalid catalog position limit")
+
+    def query(
+        db: sqlite3.Connection,
+    ) -> tuple[CatalogState | None, list[dict[str, Any]], int | None]:
+        db.execute("BEGIN")
+        state = _state(db)
+        found = db.execute("SELECT updated_at,body FROM pulls WHERE number=?", (number,)).fetchone()
+        if found is None:
+            return state, [], None
+        row = PullListRow.model_validate_json(found[1])
+        (position,) = db.execute(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM pulls WHERE updated_at > ? "
+            "UNION ALL SELECT 1 FROM pulls WHERE updated_at = ? AND number > ? LIMIT ?)",
+            (found[0], found[0], number, limit),
+        ).fetchone()
+        return state, [_row_wire(row)], position
+
     try:
-        with _database(home, slug) as db:
-            db.execute("BEGIN")
-            state = _state(db)
-            found = db.execute(
-                "SELECT updated_at,body FROM pulls WHERE number=?", (number,)
-            ).fetchone()
-            if found is None:
-                return state, [], None
-            row = PullListRow.model_validate_json(found[1])
-            (position,) = db.execute(
-                "SELECT COUNT(*) FROM (SELECT 1 FROM pulls WHERE updated_at > ? "
-                "UNION ALL SELECT 1 FROM pulls WHERE updated_at = ? AND number > ? LIMIT ?)",
-                (found[0], found[0], number, limit),
-            ).fetchone()
-            return state, [_row_wire(row)], position
+        return _read(home, slug, query)
     except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
         return None, [], None
 
@@ -877,14 +820,16 @@ def catalog_search(repository: ListedRepository | None, query: str) -> PullSearc
         return empty
     explicit = query.startswith("#")
     text = query[1:].strip() if explicit else query
-    try:
-        with _database(repository.home, repository.slug, read_opcodes=_SEARCH_READ_OPCODES) as db:
-            db.execute("BEGIN")
-            state = _state(db, allow_previous=True)
-            if state is None or state.source != repository.source:
-                return empty
-            complete = state.done["all"]
-            limited = False
+
+    def run(db: sqlite3.Connection) -> PullSearchEnvelope:
+        db.execute("BEGIN")
+        state = _state(db, allow_previous=True)
+        if state is None or state.source != repository.source:
+            return empty
+        complete = state.done["all"]
+        limited = False
+        registered_udf = False
+        try:
             matches: list[tuple[str]] | sqlite3.Cursor
             if text.isascii() and text.isdecimal():
                 matches = _search_numbers(db, text, include_prefix=explicit)
@@ -903,6 +848,7 @@ def catalog_search(repository: ListedRepository | None, query: str) -> PullSearc
                     return all(term in folded for term in terms)
 
                 db.create_function("title_matches", 1, title_matches, deterministic=True)
+                registered_udf = True
                 limited = state.cached["all"] > _SEARCH_TITLE_ROWS
                 oldest = 1
                 if limited:
@@ -938,6 +884,13 @@ def catalog_search(repository: ListedRepository | None, query: str) -> PullSearc
                 "limited": limited,
                 "truncated": len(rows) > _SEARCH_RESULT_LIMIT,
             }
+        finally:
+            if registered_udf:
+                with contextlib.suppress(sqlite3.Error):
+                    db.create_function("title_matches", 1, None)
+
+    try:
+        return _read(repository.home, repository.slug, run, read_opcodes=_SEARCH_READ_OPCODES)
     except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
         return empty
 
@@ -980,39 +933,48 @@ def catalog_heads(
 
     absent = CatalogHeads(None, (), False)
     name = f"{repository.owner}/{repository.repo}"
+
+    def query(
+        db: sqlite3.Connection,
+    ) -> tuple[CatalogState | None, bool, list[tuple[object, ...]] | None]:
+        db.execute("BEGIN")
+        state = _state(db, allow_previous=True)
+        if state is None or state.source != repository.source:
+            return None, False, None
+        limited = state.cached["all"] > _HEADS_SCAN_ROWS
+        if known == (state.epoch, state.revision):
+            return state, limited, None
+        oldest = 1
+        if limited:
+            cutoff = db.execute(
+                "SELECT number FROM pulls ORDER BY number DESC LIMIT 1 OFFSET ?",
+                (_HEADS_SCAN_ROWS - 1,),
+            ).fetchone()
+            if cutoff is not None:
+                oldest = cutoff[0]
+        # Fetch all matching rows inside the short snapshot and build objects after releasing
+        # the read transaction so WAL checkpointing is never pinned by Python work.
+        found = db.execute(
+            "SELECT number, state, json_extract(body, '$.draft'), "
+            "json_extract(body, '$.merged_at') IS NOT NULL, "
+            "json_extract(body, '$.title'), json_extract(body, '$.head_ref') "
+            "FROM pulls WHERE number >= ? "
+            "AND json_extract(body, '$.head_repository') = ? COLLATE NOCASE "
+            "ORDER BY number DESC",
+            (oldest, name),
+        ).fetchall()
+        return state, limited, found
+
     try:
-        with _database(repository.home, repository.slug, read_opcodes=_HEADS_READ_OPCODES) as db:
-            db.execute("BEGIN")
-            state = _state(db, allow_previous=True)
-            if state is None or state.source != repository.source:
-                return absent
-            limited = state.cached["all"] > _HEADS_SCAN_ROWS
-            if known == (state.epoch, state.revision):
-                return CatalogHeads(state, None, limited)
-            oldest = 1
-            if limited:
-                cutoff = db.execute(
-                    "SELECT number FROM pulls ORDER BY number DESC LIMIT 1 OFFSET ?",
-                    (_HEADS_SCAN_ROWS - 1,),
-                ).fetchone()
-                if cutoff is not None:
-                    oldest = cutoff[0]
-            # Every row is fetched here and read after the connection is closed: a read
-            # transaction holds off the writer's commit, and a writer waits only 0.25 s
-            # (`_database`), so a Python loop over the rows inside it, which grows with them,
-            # is time the job's page write could fail for ("database is locked", 2 of 207
-            # commits at 100,000 rows against a scan that never paused, mb-tjbm review A3).
-            found = db.execute(
-                "SELECT number, state, json_extract(body, '$.draft'), "
-                "json_extract(body, '$.merged_at') IS NOT NULL, "
-                "json_extract(body, '$.title'), json_extract(body, '$.head_ref') "
-                "FROM pulls WHERE number >= ? "
-                "AND json_extract(body, '$.head_repository') = ? COLLATE NOCASE "
-                "ORDER BY number DESC",
-                (oldest, name),
-            ).fetchall()
+        state, limited, found = _read(
+            repository.home, repository.slug, query, read_opcodes=_HEADS_READ_OPCODES
+        )
     except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
         return absent
+    if state is None:
+        return absent
+    if found is None:
+        return CatalogHeads(state, None, limited)
     pulls: list[HeadPull] = []
     for number, status, draft, merged, title, head_ref in found:
         if (
@@ -1042,25 +1004,30 @@ def catalog_members(
     """Fingerprint the bounded summaries found by number in one checkpoint snapshot."""
     if not numbers or len(numbers) > MAX_CATALOG_MEMBERS or name not in PULL_LIST_NAMES:
         raise ValueError("invalid catalog membership request")
+
+    def query(db: sqlite3.Connection) -> tuple[CatalogState | None, dict[int, CatalogMember]]:
+        db.execute("BEGIN")
+        state = _state(db, allow_previous=True)
+        placeholders = ",".join("?" for _ in numbers)
+        # NOT INDEXED still uses the INTEGER PRIMARY KEY. A state index could
+        # otherwise make SQLite walk the entire state for these few numbers.
+        sql = (
+            f"SELECT number,updated_at,body FROM pulls NOT INDEXED WHERE number IN ({placeholders})"
+        )
+        values: tuple[int | str, ...] = numbers
+        if name != "all":
+            sql += " AND state = ?"
+            values = (*numbers, name)
+        members: dict[int, CatalogMember] = {}
+        for number, stamp, summary in db.execute(sql, values):
+            if not isinstance(stamp, str) or not isinstance(summary, str):
+                return None, {}
+            parse_stamp(stamp)
+            members[number] = CatalogMember(stamp, hashlib.sha256(summary.encode()).digest())
+        return state, members
+
     try:
-        with _database(home, slug) as db:
-            db.execute("BEGIN")
-            state = _state(db, allow_previous=True)
-            placeholders = ",".join("?" for _ in numbers)
-            # NOT INDEXED still uses the INTEGER PRIMARY KEY. A state index could
-            # otherwise make SQLite walk the entire state for these few numbers.
-            query = f"SELECT number,updated_at,body FROM pulls NOT INDEXED WHERE number IN ({placeholders})"
-            values: tuple[int | str, ...] = numbers
-            if name != "all":
-                query += " AND state = ?"
-                values = (*numbers, name)
-            members: dict[int, CatalogMember] = {}
-            for number, stamp, summary in db.execute(query, values):
-                if not isinstance(stamp, str) or not isinstance(summary, str):
-                    return None, {}
-                parse_stamp(stamp)
-                members[number] = CatalogMember(stamp, hashlib.sha256(summary.encode()).digest())
-            return state, members
+        return _read(home, slug, query)
     except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
         return None, {}
 
@@ -1071,23 +1038,26 @@ def catalog_rows(
     """Read one indexed batch of rows, using the catalog's existing window bound."""
     if not numbers or len(numbers) > MAX_WINDOW:
         raise ValueError("invalid catalog row request")
-    try:
-        with _database(repository.home, repository.slug) as db:
-            db.execute("BEGIN")
-            state = _state(db, allow_previous=True)
-            if state is None or (state.source, state.reader) != (repository.source, reader):
+
+    def query(db: sqlite3.Connection) -> dict[int, PullListRow]:
+        db.execute("BEGIN")
+        state = _state(db, allow_previous=True)
+        if state is None or (state.source, state.reader) != (repository.source, reader):
+            return {}
+        placeholders = ",".join("?" for _ in numbers)
+        rows = db.execute(
+            f"SELECT number,body FROM pulls WHERE number IN ({placeholders})", numbers
+        )
+        found: dict[int, PullListRow] = {}
+        for number, body in rows:
+            row = PullListRow.model_validate_json(body)
+            if row.number != number:
                 return {}
-            placeholders = ",".join("?" for _ in numbers)
-            rows = db.execute(
-                f"SELECT number,body FROM pulls WHERE number IN ({placeholders})", numbers
-            )
-            found: dict[int, PullListRow] = {}
-            for number, body in rows:
-                row = PullListRow.model_validate_json(body)
-                if row.number != number:
-                    return {}
-                found[number] = row
-            return found
+            found[number] = row
+        return found
+
+    try:
+        return _read(repository.home, repository.slug, query)
     except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
         return {}
 
@@ -1102,43 +1072,39 @@ def catalog_member(
     fixture's 102-row catalog it took a median 1.09 ms and at most 1.94 ms in 200 runs,
     at a load average of 23 (2026-11-11), half of reading the two apart.
     """
+
+    def query(db: sqlite3.Connection) -> tuple[CatalogState | None, PullListRow | None]:
+        db.execute("BEGIN")
+        state = _state(db, allow_previous=True)
+        row = db.execute("SELECT body FROM pulls WHERE number=?", (number,)).fetchone()
+        return state, PullListRow.model_validate_json(row[0]) if row else None
+
     try:
-        with _database(home, slug) as db:
-            db.execute("BEGIN")
-            state = _state(db, allow_previous=True)
-            row = db.execute("SELECT body FROM pulls WHERE number=?", (number,)).fetchone()
-            return state, PullListRow.model_validate_json(row[0]) if row else None
+        return _read(home, slug, query)
     except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
         return None, None
 
 
 def catalog_row(home: Path, slug: str, number: int) -> PullListRow | None:
+    def query(db: sqlite3.Connection) -> PullListRow | None:
+        db.execute("BEGIN")
+        _state(db)
+        row = db.execute("SELECT body FROM pulls WHERE number=?", (number,)).fetchone()
+        return PullListRow.model_validate_json(row[0]) if row else None
+
     try:
-        with _database(home, slug) as db:
-            _state(db)
-            row = db.execute("SELECT body FROM pulls WHERE number=?", (number,)).fetchone()
-            return PullListRow.model_validate_json(row[0]) if row else None
+        return _read(home, slug, query)
     except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
         return None
 
 
 def _initialize(repository: ListedRepository) -> None:
     ensure_pulls_directory(repository.home, repository.slug)
-    try:
-        fd = open_private_file(
-            repository.home, _relative(repository.slug), os.O_RDONLY, shared="refuse"
-        )
-    except FileNotFoundError:
-        pass
-    else:
-        info = os.fstat(fd)
-        try:
-            if info.st_size:
-                return
-        finally:
-            PROCESS_HANDLES.close(fd, _key(info))
-    # Publish a complete initialized database atomically, never a visible empty file.
-    write_private_file_atomic(repository.home, _relative(repository.slug), _empty_catalog())
+    # Publish a complete initialized database atomically under DirLock if absent or empty,
+    # never opening or closing raw FDs when the catalog already exists.
+    LOCAL_SQLITE_POOL.ensure_initialized(
+        repository.home, _relative(repository.slug), _empty_catalog
+    )
 
 
 def _empty_catalog() -> bytes:
@@ -1150,16 +1116,13 @@ def _empty_catalog() -> bytes:
 
 
 def _replace(repository: ListedRepository) -> None:
-    """Publish an empty catalog over one that cannot be used. Under the alias lock only.
+    """Publish an empty catalog over one that cannot be used, under maintenance DirLock.
 
-    Its sidecars go first: SQLite would apply a journal left beside the old file to the
-    new one. The old file is replaced, not written, so none of its SQL runs.
+    Closes pooled connections and removes sidecars first: SQLite would apply a journal or
+    WAL left beside the old file to the new one. The old file is replaced, not written,
+    so none of its SQL runs.
     """
-    relative = _relative(repository.slug)
-    for suffix in _SIDECARS:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(repository.home / (relative + suffix))
-    write_private_file_atomic(repository.home, relative, _empty_catalog())
+    LOCAL_SQLITE_POOL.replace_database(repository.home, _relative(repository.slug), _empty_catalog)
 
 
 def publish_page(
@@ -1170,13 +1133,13 @@ def publish_page(
 ) -> bool:
     """Commit one page and checkpoint, or reject a superseded publisher. Blocking.
 
-    The caller uses run_lock_section, so a cancelled lock waiter cannot publish later.
+    The caller uses run_lock_section, so a cancelled waiter cannot publish later.
     An account/repository change replaces the disposable catalog in one transaction.
     A catalog an earlier release wrote is upgraded in that transaction, keeping its rows
     (:func:`_upgrade`). A catalog this release cannot use, once its versions are read and
-    none is newer, is replaced with an empty one first, and logged; a publisher that
-    expected a checkpoint is then superseded, and rereads. A newer release's catalog raises
-    :class:`NewerCatalogError`, and one whose versions cannot be read
+    none is newer, is replaced with an empty one first under DirLock, and logged; a
+    publisher that expected a checkpoint is then superseded, and rereads. A newer release's
+    catalog raises :class:`NewerCatalogError`, and one whose versions cannot be read
     :class:`UnknownCatalogError`; both are left as they are.
     """
     if proposed.source != repository.source:
@@ -1187,24 +1150,19 @@ def publish_page(
     source = repository.home / f"sources/{repository.slug}/source.yml"
     if not source.is_file() or source.is_symlink():
         raise FileNotFoundError("no source is published under this slug")
-    with source_alias_lock(repository.home, repository.slug):
-        _initialize(repository)
-        try:
-            return _commit(repository, expected, proposed, rows)
-        except UnknownCatalogError as exc:
-            if exc.wal:
-                _refuse_newer_in_copy(repository.home, _relative(repository.slug))
-            raise
-        except CatalogUnusableError as exc:
-            # Only here, once its versions were read and none is newer, is it replaced.
-            log.warning(
-                "replacing the pull-request catalog of %s, which this release cannot use "
-                "(%s); its list is fetched again",
-                repository.source,
-                failure_line(exc),
-            )
-            _replace(repository)
+    _initialize(repository)
+    try:
         return _commit(repository, expected, proposed, rows)
+    except CatalogUnusableError as exc:
+        # Only here, once its versions were read and none is newer, is it replaced.
+        log.warning(
+            "replacing the pull-request catalog of %s, which this release cannot use "
+            "(%s); its list is fetched again",
+            repository.source,
+            failure_line(exc),
+        )
+        _replace(repository)
+    return _commit(repository, expected, proposed, rows)
 
 
 def write_pull_status(repository: ListedRepository, status: PullStatus) -> bool:
@@ -1228,13 +1186,14 @@ def write_pull_statuses(repository: ListedRepository, statuses: Sequence[PullSta
     is not touched, so no window or revision moves.
     At most :data:`PAGE_SIZE` statuses, the most one page of GitHub's answers holds.
 
-    The caller uses ``run_lock_section``: the rows commit in one short transaction under
-    the source-alias lock, with no network work under it. A catalog an earlier release
-    wrote is upgraded in that transaction, keeping its rows (:func:`_upgrade`). A catalog
-    this release cannot use is replaced with an empty one first, as :func:`publish_page`
-    replaces it, and a newer release's raises :class:`NewerCatalogError` and one whose
-    versions cannot be read :class:`UnknownCatalogError`, both left as they are. How many
-    of *statuses* are now the newest kept for their number.
+    The caller uses ``run_lock_section``: the rows commit in one short WAL
+    ``BEGIN IMMEDIATE`` transaction, with no network work inside it. A catalog an earlier
+    release wrote is upgraded in that transaction, keeping its rows (:func:`_upgrade`). A
+    catalog this release cannot use is replaced with an empty one first, as
+    :func:`publish_page` replaces it, and a newer release's raises
+    :class:`NewerCatalogError` and one whose versions cannot be read
+    :class:`UnknownCatalogError`, both left as they are. How many of *statuses* are now
+    the newest kept for their number.
     """
     if len(statuses) > PAGE_SIZE:
         raise ValueError("a status transaction holds at most one page")
@@ -1243,23 +1202,18 @@ def write_pull_statuses(repository: ListedRepository, statuses: Sequence[PullSta
     source = repository.home / f"sources/{repository.slug}/source.yml"
     if not source.is_file() or source.is_symlink():
         raise FileNotFoundError("no source is published under this slug")
-    with source_alias_lock(repository.home, repository.slug):
-        _initialize(repository)
-        try:
-            return _put_statuses(repository, statuses)
-        except UnknownCatalogError as exc:
-            if exc.wal:
-                _refuse_newer_in_copy(repository.home, _relative(repository.slug))
-            raise
-        except CatalogUnusableError as exc:
-            log.warning(
-                "replacing the pull-request catalog of %s, which this release cannot use "
-                "(%s); its list is fetched again",
-                repository.source,
-                failure_line(exc),
-            )
-            _replace(repository)
+    _initialize(repository)
+    try:
         return _put_statuses(repository, statuses)
+    except CatalogUnusableError as exc:
+        log.warning(
+            "replacing the pull-request catalog of %s, which this release cannot use "
+            "(%s); its list is fetched again",
+            repository.source,
+            failure_line(exc),
+        )
+        _replace(repository)
+    return _put_statuses(repository, statuses)
 
 
 def _held_status(db: sqlite3.Connection, number: int) -> PullStatus | None:
@@ -1286,10 +1240,9 @@ def _row_status(number: int, row: tuple[object, ...]) -> PullStatus | None:
 
 
 def _put_statuses(repository: ListedRepository, statuses: Sequence[PullStatus]) -> int:
-    classified = False
-    try:
-        with _database(repository.home, repository.slug, write=True) as db, db:
-            db.execute("BEGIN IMMEDIATE")
+    def apply(db: sqlite3.Connection) -> int:
+        classified = False
+        try:
             _upgrade(db)
             _state(db)
             classified = True
@@ -1306,12 +1259,14 @@ def _put_statuses(repository: ListedRepository, statuses: Sequence[PullStatus]) 
                     (kept.number, kept.head, kept.observed_at, kept.model_dump_json()),
                 )
             return newest
-    except sqlite3.DatabaseError as exc:
-        if not _damaged(exc):
-            raise
-        if not classified:
-            raise UnknownCatalogError(_DAMAGED_VERSIONS) from exc
-        raise CatalogUnusableError("the catalog is damaged") from exc
+        except sqlite3.DatabaseError as exc:
+            if not _damaged(exc):
+                raise
+            if not classified:
+                raise UnknownCatalogError(_DAMAGED_VERSIONS) from exc
+            raise CatalogUnusableError("the catalog is damaged") from exc
+
+    return _write_tx(repository.home, repository.slug, apply)
 
 
 def read_pull_status(home: Path, slug: str, number: int) -> PullStatus | None:
@@ -1320,13 +1275,16 @@ def read_pull_status(home: Path, slug: str, number: int) -> PullStatus | None:
     Read-only, as every catalog read is. A row another release wrote in a shape this one
     cannot read is no status, and the next read of the pull request replaces it.
     """
+
+    def query(db: sqlite3.Connection) -> tuple[object, ...] | None:
+        db.execute("BEGIN")
+        _state(db)
+        return db.execute(
+            "SELECT head,observed_at,body FROM pull_status WHERE number=?", (number,)
+        ).fetchone()
+
     try:
-        with _database(home, slug) as db:
-            db.execute("BEGIN")
-            _state(db)
-            row = db.execute(
-                "SELECT head,observed_at,body FROM pull_status WHERE number=?", (number,)
-            ).fetchone()
+        row = _read(home, slug, query)
     except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
         return None
     return None if row is None else _row_status(number, row)
@@ -1356,32 +1314,35 @@ def catalog_statuses(home: Path, slug: str, numbers: tuple[int, ...]) -> Catalog
     if not numbers or len(numbers) > MAX_STATUS_NUMBERS or len(set(numbers)) != len(numbers):
         raise ValueError("invalid catalog status request")
     placeholders = ",".join("?" for _ in numbers)
-    rows: dict[int, PullListRow] = {}
-    statuses: dict[int, PullStatus] = {}
+
+    def query(db: sqlite3.Connection) -> CatalogStatuses:
+        rows: dict[int, PullListRow] = {}
+        statuses: dict[int, PullStatus] = {}
+        db.execute("BEGIN")
+        state = _state(db)
+        for number, body in db.execute(
+            f"SELECT number,body FROM pulls WHERE number IN ({placeholders})", numbers
+        ):
+            try:
+                row = PullListRow.model_validate_json(body)
+            except ValueError:
+                continue
+            if row.number == number:
+                rows[number] = row
+        for number, head, observed_at, body in db.execute(
+            "SELECT number,head,observed_at,body FROM pull_status "
+            f"WHERE number IN ({placeholders})",
+            numbers,
+        ):
+            status = _row_status(number, (head, observed_at, body))
+            if status is not None:
+                statuses[number] = status
+        return CatalogStatuses(state, rows, statuses)
+
     try:
-        with _database(home, slug) as db:
-            db.execute("BEGIN")
-            state = _state(db)
-            for number, body in db.execute(
-                f"SELECT number,body FROM pulls WHERE number IN ({placeholders})", numbers
-            ):
-                try:
-                    row = PullListRow.model_validate_json(body)
-                except ValueError:
-                    continue
-                if row.number == number:
-                    rows[number] = row
-            for number, head, observed_at, body in db.execute(
-                "SELECT number,head,observed_at,body FROM pull_status "
-                f"WHERE number IN ({placeholders})",
-                numbers,
-            ):
-                status = _row_status(number, (head, observed_at, body))
-                if status is not None:
-                    statuses[number] = status
+        return _read(home, slug, query)
     except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
         return CatalogStatuses(None, {}, {})
-    return CatalogStatuses(state, rows, statuses)
 
 
 def _commit(
@@ -1396,10 +1357,9 @@ def _commit(
     before, it is :class:`UnknownCatalogError`.
     """
 
-    classified = False
-    try:
-        with _database(repository.home, repository.slug, write=True) as db, db:
-            db.execute("BEGIN IMMEDIATE")
+    def apply(db: sqlite3.Connection) -> bool:
+        classified = False
+        try:
             _upgrade(db)
             current = _state(db)
             classified = True
@@ -1468,12 +1428,14 @@ def _commit(
                 (final.model_dump_json(),),
             )
             return True
-    except sqlite3.DatabaseError as exc:
-        if not _damaged(exc):
-            raise
-        # Damage found before the versions were read cannot say none is newer.
-        if not classified:
-            raise UnknownCatalogError(_DAMAGED_VERSIONS) from exc
-        # SQLite's own words stay on the cause, which the writer's log line names
-        # (`failure_line`); the message becomes a refresh outcome's.
-        raise CatalogUnusableError("the catalog is damaged") from exc
+        except sqlite3.DatabaseError as exc:
+            if not _damaged(exc):
+                raise
+            # Damage found before the versions were read cannot say none is newer.
+            if not classified:
+                raise UnknownCatalogError(_DAMAGED_VERSIONS) from exc
+            # SQLite's own words stay on the cause, which the writer's log line names
+            # (`failure_line`); the message becomes a refresh outcome's.
+            raise CatalogUnusableError("the catalog is damaged") from exc
+
+    return _write_tx(repository.home, repository.slug, apply)

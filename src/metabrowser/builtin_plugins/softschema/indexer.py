@@ -12,8 +12,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
+from metabrowser.home import PrivateStorageError
 from metabrowser.ignore_filter import IgnoreMode, make_ignore_filter
 from metabrowser.plugin_api import (
     PluginCacheUnavailableError,
@@ -25,14 +26,41 @@ from metabrowser.storage_lease import bound_cache_worker
 if TYPE_CHECKING:
     from softschema.collection import CollectionScan
 
+    from metabrowser.cache.local_sqlite import LocalSqlitePool
+
 LOG = logging.getLogger(__name__)
 _FORMAT = "softschema-collection-v2"
 _REFRESH_SECONDS = 3.0
 INDEX_LIMIT = 4
 # Leave time for the CLI's 30-second request deadline to return the index state.
 INDEX_WAIT_SECONDS = 20.0
+# Bounded SQLite value limit for one serialized CollectionScan JSON snapshot.
+_SNAPSHOT_VALUE_MAX_BYTES: Final = 16 * 1024 * 1024
+_SNAPSHOT_SCHEMA: Final = (
+    "CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY, contents TEXT, generation TEXT)"
+)
 COLLECTION_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="softschema-collection")
 _LOCK = threading.Lock()
+
+
+def _sqlite_pool() -> LocalSqlitePool:
+    """Import ``LOCAL_SQLITE_POOL`` lazily so local folder browsing loads no cache modules."""
+    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+
+    return LOCAL_SQLITE_POOL
+
+
+def _database_location(path: Path) -> tuple[Path, str]:
+    """Split a plugin cache database *path* into ``(home, relative_path)`` for ``home.py``."""
+    if path.parent.name == "softschema" and path.parent.parent.name == "plugins":
+        return path.parents[2], f"plugins/softschema/{path.name}"
+    return path.parent, path.name
+
+
+def _empty_snapshot_db() -> bytes:
+    with sqlite3.connect(":memory:") as db:
+        db.execute(_SNAPSHOT_SCHEMA)
+        return db.serialize()
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +82,7 @@ class CollectionIndex:
         self._stop = threading.Event()
         self._started = 0.0
         self._paths_checked = 0
+        self._database_path: Path | None = None
         self._view = CollectionVersion()
 
     def request(self, *, wait: float | None = None) -> CollectionVersion:
@@ -75,6 +104,15 @@ class CollectionIndex:
 
     def stop(self) -> None:
         self._stop.set()
+        self._close_database()
+
+    def _close_database(self) -> None:
+        with self._lock:
+            path = self._database_path
+            self._database_path = None
+        if path is not None:
+            home, relative = _database_location(path)
+            _sqlite_pool().close_database(home, relative)
 
     def _refresh(self) -> None:
         from softschema.collection import scan_collection
@@ -83,6 +121,9 @@ class CollectionIndex:
             prior = self._view
         try:
             database = self._database()
+            if database is not None:
+                with self._lock:
+                    self._database_path = database
             previous = prior.snapshot
             generation = prior.generation
             if previous is None and database is not None:
@@ -126,7 +167,7 @@ class CollectionIndex:
                 if database is not None:
                     try:
                         self._save(database, raw, generation)
-                    except sqlite3.Error:
+                    except (sqlite3.Error, PrivateStorageError, OSError):
                         database = None
             with self._lock:
                 self._view = CollectionVersion(snapshot, generation, False, database is not None)
@@ -149,29 +190,44 @@ class CollectionIndex:
 
     @staticmethod
     def _load(path: Path) -> tuple[CollectionScan, str] | None:
-        from contextlib import closing
-
         from softschema.collection import CollectionScan
 
+        home, relative = _database_location(path)
+
+        def query(db: sqlite3.Connection) -> tuple[object, object] | None:
+            db.execute("BEGIN")
+            row = db.execute("SELECT contents, generation FROM snapshot WHERE id = 1").fetchone()
+            return (row[0], row[1]) if row is not None else None
+
         try:
-            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-                row = db.execute(
-                    "SELECT contents, generation FROM snapshot WHERE id = 1"
-                ).fetchone()
-            return (CollectionScan.from_snapshot_json(row[0]), row[1]) if row else None
-        except (sqlite3.Error, ValueError):
+            found = _sqlite_pool().read(
+                home,
+                relative,
+                query,
+                value_max_bytes=_SNAPSHOT_VALUE_MAX_BYTES,
+            )
+            if found is None or not isinstance(found[0], str) or not isinstance(found[1], str):
+                return None
+            return (CollectionScan.from_snapshot_json(found[0]), found[1])
+        except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
             return None
 
     @staticmethod
     def _save(path: Path, raw: str, generation: str) -> None:
-        from contextlib import closing
+        home, relative = _database_location(path)
+        pool = _sqlite_pool()
+        pool.ensure_initialized(home, relative, _empty_snapshot_db)
 
-        with closing(sqlite3.connect(path)) as db, db:
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS snapshot "
-                "(id INTEGER PRIMARY KEY, contents TEXT, generation TEXT)"
-            )
+        def write(db: sqlite3.Connection) -> None:
+            db.execute(_SNAPSHOT_SCHEMA)
             db.execute("INSERT OR REPLACE INTO snapshot VALUES (1, ?, ?)", (raw, generation))
+
+        pool.write_transaction(
+            home,
+            relative,
+            write,
+            value_max_bytes=_SNAPSHOT_VALUE_MAX_BYTES,
+        )
 
 
 _INDEXES: OrderedDict[tuple[Path, Path], CollectionIndex] = OrderedDict()

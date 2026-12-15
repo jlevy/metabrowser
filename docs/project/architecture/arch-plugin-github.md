@@ -228,9 +228,10 @@ Every file is disposable and carries its own schema version.
 - **The JSON files** are Pydantic models with their own bounds, read with a size bound
   and written atomically by the home’s private file writer under the source-alias lock.
   A file another schema wrote is fetched again, never migrated.
-- **The catalog** is a SQLite database: a page’s rows, counts, and resume cursor commit
-  together under the same lock, and `pull_catalog.py`’s docstring says when a catalog
-  this release cannot use is replaced.
+- **The catalog** is a SQLite WAL database managed through `cache/local_sqlite.py`: a
+  page’s rows, counts, and resume cursor commit together in one `BEGIN IMMEDIATE`
+  transaction without holding the source-alias lock, and `pull_catalog.py`’s docstring
+  says when a catalog this release cannot use is replaced.
 - **The prepared manifests** beside a store are written atomically without a lock: each
   pull request has one, so a comparison of it at another pair replaces it and costs only
   a later miss (`pull_manifest.py`).
@@ -355,8 +356,8 @@ has the rules.
   the tab orders its rows, with one GraphQL query a page, `PullStatuses`: the same
   fields as the page’s read and the rollup’s counts by state, with no check listed.
   It builds each status as the read does (`operational_status`, `observed_by` `scan`)
-  and keeps each page in one catalog transaction (`write_pull_statuses`), after the
-  network and under the lock.
+  and keeps each page in one catalog `BEGIN IMMEDIATE` transaction
+  (`write_pull_statuses`), after the network.
   `POST pulls-refresh` starts it as a job of its own, after the list’s refresh is
   started and its answer read, when a probe found a change, when a fetch moved a base
   branch the last walk’s pull requests target since that walk started, every
@@ -633,9 +634,9 @@ A delta scan reads by `UPDATED_AT` through the previous watermark and advances f
 only when it finishes; a row’s `updated_at` keeps an older backfill page from
 overwriting it, and a row absent from an incomplete scan is not inferred deleted.
 GraphQL errors, including partial data with HTTP 200, never advance a checkpoint.
-Each page commits its rows, counts, and cursor in one short transaction under the
-source-alias lock, a checkpoint revision rejects a superseded publisher, and no network
-work runs under the lock.
+Each page commits its rows, counts, and cursor in one short `BEGIN IMMEDIATE` WAL
+transaction, a checkpoint revision rejects a superseded publisher, and no network work
+runs inside the transaction.
 A pull request’s [status](#operational-status) is written the same way, into a table of
 its own, and moves no row, checkpoint, or generation.
 
@@ -675,22 +676,27 @@ whose issues never rest, grow further apart, up to `MAX_PAID_PROBE_S`. The modul
 docstring gives each outcome, `tests/test_github_pull_list_probe.py` pins them, and
 `cli-github-pulls-probe.txt` shows an ask answered by a probe.
 
-**Admission.** Reads open the database read-only and run neither Git nor `gh`. Readers
-and writers admit only declared table and index layouts and refuse a write-ahead-log
-database before SQLite opens it.
-A catalog a newer release wrote declares it, in `user_version`, the checkpoint’s schema,
-or a row’s projection, and is left as it is with the refresh ending `newer_cache`,
-because several builds can share one cache.
-One whose versions cannot all be read safely ends `unknown_cache`. One an earlier
+**Admission.** Reads open the database read-only through `cache/local_sqlite.py` and run
+neither Git nor `gh`. A warm read reuses the process’s pooled read connection after
+FD-free `PrivateDirectory.verify_entry` checks; a cold read opens a quiescent WAL with
+`?mode=ro&immutable=1` and pre/post validation, a live WAL whose `-shm` has an active
+writer with `?mode=ro`, and an unrecovered or unwritable dirty WAL from a bounded
+private temporary copy (`COPY_MAX_BYTES`), leaving the cache directory untouched on
+every `GET`. Readers and writers admit only declared table and index layouts.
+A catalog a newer release wrote declares it, in `user_version` (checked in the SQLite
+file header before opening), the checkpoint’s schema, or a row’s projection, and is left
+as it is with the refresh ending `newer_cache`, because several builds can share one
+cache. One whose versions cannot all be read safely ends `unknown_cache`. One an earlier
 release wrote, of a version `_UPGRADES` names and with exactly its schema, is brought to
-this schema in place, its activity indexes and status table added, by the first ranked
-list read or refresh or by the first writer, in that write’s transaction under the
-source lock. The local upgrade preserves cached rows and needs no GitHub access.
-The checkpoint retains the creation-order backfill cursor and clears incomplete prefix
-coverage so each filter can resume in update order.
-Anything else a writer cannot use is replaced with an empty catalog under the lock.
-The module docstring gives each case, and `tests/test_github_pull_list.py` pins the
-shape each version names.
+`CATALOG_SCHEMA` (WAL) in place, preserving cached rows and needing no GitHub access, by
+the first writer in a single transaction.
+A v1 upgrade adds the activity indexes and status table, retains the creation-order
+backfill cursor, and clears incomplete prefix coverage so each filter can resume in
+update order; a v3 upgrade switches the journal mode to WAL and advances `user_version`
+without resetting coverage.
+Anything else a writer cannot use is replaced with an empty catalog under the catalog’s
+`DirLock`. The module docstring gives each case, and `tests/test_github_pull_list.py`
+pins the shape each version names.
 
 **Reading.** `GET pulls` answers an indexed window of up to `MAX_WINDOW` rows below the
 `after` row. Each filter orders by descending update time and then descending PR number.
@@ -1242,9 +1248,9 @@ failure:
 
 `POST cache-clear` takes an empty object and removes every entry of the source’s `pulls`
 directory (`clear_pulls` in `pull_record.py`), the catalog with its statuses and each
-pull request’s checks among them, under the source-alias lock every writer of those
-files takes; each is fetched again when next wanted.
-The source’s own records, its store, and the store’s manifest bank stay.
+pull request’s checks among them, closing pooled SQLite connections under the
+source-alias lock and the catalog’s maintenance `DirLock`; each is fetched again when
+next wanted. The source’s own records, its store, and the store’s manifest bank stay.
 The `cache_unwritable`, `newer_cache`, and `unknown_cache` messages name it as the
 command to paste (`cache_clear_command` in `gh_lists.py`).
 

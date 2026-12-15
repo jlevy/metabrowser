@@ -532,24 +532,37 @@ def clear_pulls(home: Path, slug: str) -> int:
     except FileNotFoundError:
         return 0
     relative = source_pulls_directory(slug)
+    from metabrowser.cache.local_sqlite import (
+        LOCAL_SQLITE_POOL,
+        MAINTENANCE_LOCK_NAME,
+        DirLock,
+    )
+
     with source_alias_lock(home, slug):
+        LOCAL_SQLITE_POOL.close_prefix(home, relative)
         try:
             os.lstat(home / relative)
         except FileNotFoundError:
             return 0
         directory = ensure_private_directory(home, relative)
-        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            with os.scandir(fd) as listed:
-                entries = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in listed]
-            for name, is_directory in entries:
-                if is_directory:
-                    shutil.rmtree(name, dir_fd=fd)
-                else:
-                    os.unlink(name, dir_fd=fd)
-            return len(entries)
-        finally:
-            os.close(fd)
+        with DirLock(directory, MAINTENANCE_LOCK_NAME):
+            LOCAL_SQLITE_POOL.close_prefix(home, relative)
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                with os.scandir(fd) as listed:
+                    entries = [
+                        (entry.name, entry.is_dir(follow_symlinks=False))
+                        for entry in listed
+                        if entry.name != MAINTENANCE_LOCK_NAME
+                    ]
+                for name, is_directory in entries:
+                    if is_directory:
+                        shutil.rmtree(name, dir_fd=fd)
+                    else:
+                        os.unlink(name, dir_fd=fd)
+                return len(entries)
+            finally:
+                os.close(fd)
 
 
 def _metadata_record(record: PullRecord, current: PullRecord | RecordAbsence) -> PullRecord:
