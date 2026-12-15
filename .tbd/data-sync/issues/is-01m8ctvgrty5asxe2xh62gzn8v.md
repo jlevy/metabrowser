@@ -5,7 +5,7 @@ title: Shared YAML and JSON views in Metabrowser
 kind: epic
 status: in_progress
 priority: 2
-version: 15
+version: 17
 spec_path: docs/project/specs/active/plan-2026-11-26-structured-data-views.md
 refs:
   - kind: pr
@@ -33,10 +33,12 @@ child_order_hints:
   - is-01m8ctxmd2wprhgzwfz2xqh8em
   - is-01m8hpkbrktchsbawr6r3a04hp
   - is-01m8hqyj38vx954kjnmvrq5dq5
+  - is-01m9wrgemhgjhd9eps6fj5zbvr
+  - is-01m9wrgf9y9ann9ssjezm2b4rb
 hold: null
 hold_until: null
 created_at: 2026-11-26T21:05:47.799Z
-updated_at: 2026-11-28T19:00:33.942Z
+updated_at: 2026-12-15T11:48:21.438Z
 started_at: 2026-11-26T21:12:15.641Z
 extensions:
   linear:
