@@ -172,6 +172,35 @@ assertContains(
   '<span class="chip-badge">2</span><button',
 );
 
+const labelledToggle = (pressed, disabled = false) =>
+  fc.toggleHtml({
+    key: "live",
+    label: "Live & recording",
+    icon: "<svg></svg>",
+    pressed,
+    disabled,
+  });
+const liveOn = labelledToggle(true);
+const liveOff = labelledToggle(false);
+assertContains(
+  "a labelled icon uses the shared chip",
+  liveOn,
+  'class="chip chip-toggle chip-toggle-with-icon"',
+);
+assertContains(
+  "the decorative icon is hidden from assistive technology",
+  liveOn,
+  'aria-hidden="true"><svg>',
+);
+assertContains("the label is escaped", liveOn, "Live &amp; recording</button>");
+assertEqual(
+  "the label and markup stay stable between states",
+  liveOn.replace('aria-pressed="true"', 'aria-pressed="false"'),
+  liveOff,
+);
+assertMissing("an off toggle can be pressed again", liveOff, "disabled");
+assertContains("an unavailable toggle is disabled", labelledToggle(false, true), " disabled>");
+
 // Chips and groups are buttons, never hidden inputs — one state
 // mechanism for anything that carries a filter *value*.
 for (const [label, html] of [
