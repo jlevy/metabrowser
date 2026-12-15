@@ -260,7 +260,7 @@ Each has one command, one way its tests are selected, and a stated time when it 
 
 | Tier | Command | Selected by | When it runs |
 | --- | --- | --- | --- |
-| Default | `make test` | everything that does not skip | Every pull request in CI, as the [CI Jobs](#ci-jobs) on Ubuntu; the pre-push hook |
+| Default | `make test` | everything that does not skip | Every pull request in CI, as the [CI Jobs](#ci-jobs) on Ubuntu; `make verify`, and `main` or fail-closed pushes (branch code pushes run the parallel, serial, and golden tiers) |
 | Admitted Git | `make test-admitted-git` | `ADMITTED_GIT_TESTS` in the `Makefile` | Every pull request in CI, on the lowest admitted Git release, the newest patched one, and the release that reads file ages |
 | macOS | `make test-macos` | the `macos_tier` marker | Never in CI. Part of `make test` on a Mac; run it there before a release |
 | Live GitHub | `make test-live-github` | the `live_github` marker | Never in CI. By hand, before a release and after a change to GitHub URL or pull request reading |
@@ -340,9 +340,9 @@ The run’s terminal summary prints a `chrome starts:` line for every start made
 `tests/dom/chrome-session.mjs`: how many, the slowest, and each that failed, so a run
 that a second start kept green still shows it.
 
-`PYTEST_WORKERS` defaults to one worker per logical processor, and a shared or loaded
-machine lowers it: `make test PYTEST_WORKERS=2`. `make test-chrome SHARD=2/4` runs the
-second of four parts of a tier, and `SHARD` works with each pytest target.
+The `Makefile` sets the `PYTEST_WORKERS` default, and a shared or loaded machine can
+override it: `make test PYTEST_WORKERS=2`. `make test-chrome SHARD=2/4` runs the second
+of four parts of a tier, and `SHARD` works with each pytest target.
 `make test-admitted-git` runs its list under pytest-xdist too.
 The `Makefile` documents each variable beside its default.
 

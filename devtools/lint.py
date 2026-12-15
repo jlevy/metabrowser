@@ -1,5 +1,10 @@
 import argparse
 import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from pathlib import Path
 
 from funlog import log_calls
@@ -11,6 +16,9 @@ from devtools.source_naming import find_source_naming_findings
 # Update as needed. explorations/performance-loop/ holds the load-time loop's runner: not shipped,
 # but it is Python this project maintains, so it is held to the same standard.
 SRC_PATHS = ["src", "tests", "devtools", "explorations"]
+# Parallel workers for read-only check mode; keeps basedpyright overlapped with fast checks
+# without oversubscribing 4-core CI runners.
+CHECK_WORKERS = 4
 
 # Tracked agent scaffolding: real files in the repository, but not prose this
 # project authors or spell-checks. Everything else that should stay out of the
@@ -31,7 +39,7 @@ FALLBACK_SKIP_PARTS = DOC_SKIP_PARTS | {
 }
 
 
-def _repository_markdown() -> list[str]:
+def repository_markdown() -> list[str]:
     """Markdown git considers part of the repository, ignored trees excluded.
 
     `--cached --others --exclude-standard` is tracked files plus untracked ones
@@ -56,7 +64,7 @@ def _repository_markdown() -> list[str]:
     return [str(path) for path in paths if not skip.intersection(path.parts) and path.is_file()]
 
 
-DOC_PATHS = _repository_markdown()
+DOC_PATHS = repository_markdown()
 BIOME_PATHS = [
     "apps/macos/webkit-gate",
     "src/metabrowser/static",
@@ -76,11 +84,135 @@ TSC_CONFIGS = ["tsconfig.json", "tsconfig.legacy.json", "apps/macos/webkit-gate/
 reconfigure(emoji=not get_console().options.legacy_windows)  # No emojis on legacy windows.
 
 
+@dataclass(frozen=True, slots=True)
+class _CommandResult:
+    cmd: list[str]
+    returncode: int
+    stdout: str
+    stderr: str
+    elapsed_s: float
+
+
+def _check_commands(*, repo_checks: bool, changelog_base: str) -> list[list[str]]:
+    """Read-only lint commands ordered heaviest-first so long poles start immediately."""
+    python = sys.executable
+    commands: list[list[str]] = [
+        ["basedpyright", "--stats", *SRC_PATHS],
+    ]
+    if repo_checks:
+        commands.append([python, "-m", "devtools.check_parity"])
+    commands.extend(
+        [
+            ["npx", "--no-install", "tsc", "--noEmit", "-p", TSC_CONFIGS[0]],
+            ["codespell", *SRC_PATHS, *DOC_PATHS],
+            ["npx", "--no-install", "biome", "ci", "--error-on-warnings", *BIOME_PATHS],
+            *(
+                ["npx", "--no-install", "tsc", "--noEmit", "-p", config]
+                for config in TSC_CONFIGS[1:]
+            ),
+            ["ruff", "check", *SRC_PATHS],
+            ["ruff", "format", "--check", *SRC_PATHS],
+        ]
+    )
+    if repo_checks:
+        commands.extend(
+            [
+                [python, "-m", "devtools.public_hygiene"],
+                [python, "-m", "devtools.check_goldens"],
+                [python, "-m", "devtools.check_plugin_deps"],
+                [python, "-m", "devtools.check_tooltips"],
+                [python, "-m", "devtools.check_artifact_contracts"],
+                [python, "-m", "devtools.check_app_contract", "check", "--against", changelog_base],
+                [python, "-m", "devtools.check_file_type_colors", "--quiet"],
+                [python, "-m", "devtools.changelog", "check", "--against", changelog_base],
+                [python, "-m", "devtools.check_ci"],
+                [python, "-m", "devtools.check_supply_chain"],
+            ]
+        )
+    return commands
+
+
+def _run_captured(cmd: list[str]) -> _CommandResult:
+    started = time.monotonic()
+    completed = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    return _CommandResult(
+        cmd=cmd,
+        returncode=completed.returncode,
+        stdout=completed.stdout,
+        stderr=completed.stderr,
+        elapsed_s=time.monotonic() - started,
+    )
+
+
+def _format_cmd(cmd: list[str]) -> str:
+    if cmd and cmd[0] == sys.executable:
+        return " ".join(["python", *cmd[1:]])
+    return " ".join(cmd)
+
+
+def _run_checks_parallel(commands: list[list[str]]) -> int:
+    errcount = 0
+    print_lock = threading.Lock()
+    failures: list[_CommandResult] = []
+    try:
+        with ThreadPoolExecutor(max_workers=min(CHECK_WORKERS, len(commands))) as pool:
+            futures = {pool.submit(_run_captured, cmd): cmd for cmd in commands}
+            for future in as_completed(futures):
+                result = future.result()
+                label = _format_cmd(result.cmd)
+                with print_lock:
+                    if result.returncode == 0:
+                        rprint(f"[bold green]>> {label}[/bold green] ({result.elapsed_s:.2f}s)")
+                        if result.stdout.strip():
+                            sys.stdout.write(result.stdout)
+                            if not result.stdout.endswith("\n"):
+                                sys.stdout.write("\n")
+                        if result.stderr.strip():
+                            sys.stderr.write(result.stderr)
+                            if not result.stderr.endswith("\n"):
+                                sys.stderr.write("\n")
+                    else:
+                        errcount += 1
+                        failures.append(result)
+                        rprint(
+                            f"[bold red]>> FAILED ({result.returncode}) {label}[/bold red] "
+                            f"({result.elapsed_s:.2f}s)"
+                        )
+                        if result.stdout.strip():
+                            sys.stdout.write(result.stdout)
+                            if not result.stdout.endswith("\n"):
+                                sys.stdout.write("\n")
+                        if result.stderr.strip():
+                            sys.stderr.write(result.stderr)
+                            if not result.stderr.endswith("\n"):
+                                sys.stderr.write("\n")
+    except KeyboardInterrupt:
+        rprint("[yellow]Keyboard interrupt - Cancelled[/yellow]")
+        return 1
+
+    if failures:
+        rprint()
+        rprint("[bold red]Failed checks:[/bold red]")
+        for failure in failures:
+            rprint(f"  - {_format_cmd(failure.cmd)} (exit {failure.returncode})")
+    return errcount
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run linting and formatting.")
     # CI should not modify files: check-only mode fails on any issue instead of
     # silently fixing it, so unformatted code can't slip through.
     parser.add_argument("--check", action="store_true", help="Check only, without modifying files.")
+    parser.add_argument(
+        "--repo-checks",
+        action="store_true",
+        help="Also run the repository invariant checks concurrently (check mode only).",
+    )
+    parser.add_argument(
+        "--changelog-base",
+        default="origin/main",
+        help="Base ref passed to changelog and app-contract checks under --repo-checks.",
+    )
     args = parser.parse_args()
 
     rprint()
@@ -92,23 +224,21 @@ def main() -> int:
             rprint(f"[bold red]Error: {finding}[/bold red]")
         errcount += 1
     if args.check:
-        errcount += run(["codespell", *SRC_PATHS, *DOC_PATHS])
-        errcount += run(["ruff", "check", *SRC_PATHS])
-        errcount += run(["ruff", "format", "--check", *SRC_PATHS])
+        commands = _check_commands(
+            repo_checks=args.repo_checks,
+            changelog_base=args.changelog_base,
+        )
+        errcount += _run_checks_parallel(commands)
     else:
         errcount += run(["codespell", "--write-changes", *SRC_PATHS, *DOC_PATHS])
         errcount += run(["ruff", "check", "--fix", *SRC_PATHS])
         errcount += run(["ruff", "format", *SRC_PATHS])
-    errcount += run(["basedpyright", "--stats", *SRC_PATHS])
-    biome_args = ["npx", "--no-install", "biome"]
-    if args.check:
-        biome_args.extend(["ci", "--error-on-warnings"])
-    else:
-        biome_args.extend(["check", "--write", "--unsafe"])
-    biome_args.extend(BIOME_PATHS)
-    errcount += run(biome_args)
-    for config in TSC_CONFIGS:
-        errcount += run(["npx", "--no-install", "tsc", "--noEmit", "-p", config])
+        errcount += run(["basedpyright", "--stats", *SRC_PATHS])
+        errcount += run(
+            ["npx", "--no-install", "biome", "check", "--write", "--unsafe", *BIOME_PATHS]
+        )
+        for config in TSC_CONFIGS:
+            errcount += run(["npx", "--no-install", "tsc", "--noEmit", "-p", config])
 
     rprint()
 

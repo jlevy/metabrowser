@@ -94,6 +94,9 @@ _RECORDERS: Final = frozenset(
 # The harness's own switch. A module that asks it rewrites something by itself, which
 # no list can order and no check can see.
 _UPDATING: Final = "updating"
+# Cheap substring pre-filter: a test module containing none of these tokens cannot call
+# the harness, reference `updating`, or read `GOLDEN_UPDATE`, so we skip `ast.parse`.
+_HARNESS_MARKERS: Final = (*_LIST_FOR, _UPDATING, UPDATE_ENV)
 # What `golden-update` must run, in this order: a session's transcript is rewritten from
 # its recording, and the fixup restores what `--update` wrote literally. The lists run
 # through `devtools.golden_update`, which fails on a skipped test.
@@ -149,34 +152,45 @@ def harness_use(source: str) -> HarnessUse:
     constants = _string_constants(tree)
     functions: set[str] = set()
     recordings: set[str] = set()
+    literals: set[str] = set()
+    asks_updating = False
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        called = node.func
-        name = called.id if isinstance(called, ast.Name) else getattr(called, "attr", None)
-        if name not in _LIST_FOR:
-            continue
-        functions.add(name)
-        if name in _RECORDERS and node.args:
-            first = node.args[0]
-            if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                recordings.add(first.value)
-            elif isinstance(first, ast.Name) and first.id in constants:
-                recordings.add(constants[first.id])
-    literals = {
-        node.value
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Constant) and isinstance(node.value, str)
-    }
-    asks_updating = any(
-        (isinstance(node, ast.Name) and node.id == _UPDATING)
-        or (isinstance(node, ast.Attribute) and node.attr == _UPDATING)
-        or (isinstance(node, ast.alias) and node.name == _UPDATING)
-        for node in ast.walk(tree)
-    )
+        if isinstance(node, ast.Call):
+            called = node.func
+            name = called.id if isinstance(called, ast.Name) else getattr(called, "attr", None)
+            if name in _LIST_FOR:
+                functions.add(name)
+                if name in _RECORDERS and node.args:
+                    first = node.args[0]
+                    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                        recordings.add(first.value)
+                    elif isinstance(first, ast.Name) and first.id in constants:
+                        recordings.add(constants[first.id])
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            literals.add(node.value)
+        elif (
+            (isinstance(node, ast.Name) and node.id == _UPDATING)
+            or (isinstance(node, ast.Attribute) and node.attr == _UPDATING)
+            or (isinstance(node, ast.alias) and node.name == _UPDATING)
+        ):
+            asks_updating = True
     return HarnessUse(
         frozenset(functions), frozenset(recordings), frozenset(literals), asks_updating
     )
+
+
+def _module_uses(root: Path) -> dict[str, HarnessUse]:
+    """Scan every test module once, skipping ``ast.parse`` when no harness marker appears."""
+
+    scanned: dict[str, HarnessUse] = {}
+    for path in test_modules(root):
+        relative = path.relative_to(root).as_posix()
+        source = path.read_text(encoding="utf-8")
+        if any(marker in source for marker in _HARNESS_MARKERS):
+            scanned[relative] = harness_use(source)
+        else:
+            scanned[relative] = _NO_USE
+    return scanned
 
 
 def test_modules(root: Path) -> list[Path]:
@@ -201,7 +215,9 @@ def recipe(makefile: str, target: str) -> str:
     return "\n".join(body)
 
 
-def registration_findings(root: Path) -> list[str]:
+def registration_findings(
+    root: Path, *, module_uses: dict[str, HarnessUse] | None = None
+) -> list[str]:
     """Every caller of the harness is in the list `make golden-update` runs."""
 
     makefile = (root / "Makefile").read_text(encoding="utf-8")
@@ -225,12 +241,11 @@ def registration_findings(root: Path) -> list[str]:
             )
             break
 
+    scanned = _module_uses(root) if module_uses is None else module_uses
     uses: dict[str, HarnessUse] = {}
-    for path in test_modules(root):
-        relative = path.relative_to(root).as_posix()
+    for relative, use in scanned.items():
         if relative == HARNESS:
             continue
-        use = harness_use(path.read_text(encoding="utf-8"))
         if use.asks_updating:
             findings.append(
                 f"{relative}: asks the harness whether this run is updating; write through "
@@ -282,20 +297,25 @@ def _literals(uses: dict[str, HarnessUse], module: str) -> frozenset[str]:
     return uses.get(module, _NO_USE).literals
 
 
-def recorded_fixtures(root: Path) -> list[Path]:
+def recorded_fixtures(
+    root: Path, *, module_uses: dict[str, HarnessUse] | None = None
+) -> list[Path]:
     """The response fixtures the recorders write, read from their harness calls."""
 
+    scanned = _module_uses(root) if module_uses is None else module_uses
     names: set[str] = set()
-    for path in test_modules(root):
-        names |= harness_use(path.read_text(encoding="utf-8")).recordings
+    for use in scanned.values():
+        names |= use.recordings
     return sorted(root / "tests" / "fixtures" / name for name in names)
 
 
-def sized_files(root: Path) -> list[Path]:
+def sized_files(root: Path, *, module_uses: dict[str, HarnessUse] | None = None) -> list[Path]:
     """Everything `make golden-update` rewrites: the goldens and the recorded fixtures."""
 
     goldens = sorted(path for path in (root / "tests" / "golden").iterdir() if path.is_file())
-    return goldens + [path for path in recorded_fixtures(root) if path.is_file()]
+    return goldens + [
+        path for path in recorded_fixtures(root, module_uses=module_uses) if path.is_file()
+    ]
 
 
 def line_count(path: Path) -> int:
@@ -303,12 +323,16 @@ def line_count(path: Path) -> int:
 
 
 def size_findings(
-    root: Path, *, limit: int = MAX_GOLDEN_LINES, over_budget: dict[str, Excepted] | None = None
+    root: Path,
+    *,
+    limit: int = MAX_GOLDEN_LINES,
+    over_budget: dict[str, Excepted] | None = None,
+    module_uses: dict[str, HarnessUse] | None = None,
 ) -> list[str]:
     allowed = OVER_BUDGET if over_budget is None else over_budget
     findings: list[str] = []
     seen: set[str] = set()
-    for path in sized_files(root):
+    for path in sized_files(root, module_uses=module_uses):
         relative = path.relative_to(root).as_posix()
         seen.add(relative)
         lines = line_count(path)
@@ -381,9 +405,10 @@ def tryscript_findings(root: Path) -> list[str]:
 def find_findings(
     root: Path = REPO_ROOT, *, over_budget: dict[str, Excepted] | None = None
 ) -> list[str]:
+    scanned = _module_uses(root)
     return [
-        *registration_findings(root),
-        *size_findings(root, over_budget=over_budget),
+        *registration_findings(root, module_uses=scanned),
+        *size_findings(root, over_budget=over_budget, module_uses=scanned),
         *tryscript_findings(root),
     ]
 

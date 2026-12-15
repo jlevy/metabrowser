@@ -98,8 +98,11 @@ files live and when they are removed.
 `tests/golden/cli-check-api.tryscript.md` pins a normalized transcript of the
 `--check-api` sequence against a small fixture.
 
-The quality, test, audit, and build targets install both locked environments first, and
-Make keeps the stages ordered under parallel jobs.
+The quality, test, audit, and build targets depend on a file-backed environment stamp
+(`.venv/.metab-env.stamp`) that runs `uv sync --all-groups --locked` and `npm ci` when a
+Python or npm lockfile changes or `node_modules` is absent, and Make keeps the stages
+ordered under parallel jobs.
+Run `make install` to force a fresh install unconditionally.
 `make lint` applies the ordinary auto-fixes and then runs the repository’s own checks
 (public hygiene, file-type colors, tooltips, supply chain, CI workflow coverage,
 artifact contracts, parity, the macOS app’s contract, goldens, and changelog fragments);
@@ -899,9 +902,15 @@ linked: it overwrites Linear-side edits that a full sync would merge.
 
 Several agents and worktrees often work this repository at once, so files can appear
 modified that the current session never touched.
-The Lefthook pre-push gate runs over the working tree, not the commit being pushed, so
-another session’s uncommitted file can block a push, and a tree that verifies green can
-still push a commit that fails CI.
+The Lefthook pre-push gate (`devtools/pre_push.py`) inspects the union of pushed-commit
+changes and uncommitted working-tree changes, so another session’s dirty file can
+escalate or block a push, and a tree that verifies green can still push a commit that
+fails CI. For non-`main` branches, documentation-only changes run a fast docs gate
+(Flowmark, codespell, public hygiene, changelog checks, conditional architecture, demo,
+and supply-chain checks, and the documentation pytest modules), while code changes run
+`make lint-check test-parallel test-serial test-goldens` (leaving the serial Chrome tier
+to CI’s sharded Chrome jobs and explicit `make verify` or `make test-chrome`). Pushes to
+`main`, non-branch refs, and ambiguous diffs fail closed to `make lint-check test`.
 
 - Check `git status` before committing and stage only your own hunks.
 - Never commit a file you did not write because it shows as modified: half of another
@@ -909,13 +918,13 @@ still push a commit that fails CI.
 - When the gate fails, first check whether the failing file is yours.
 - Lefthook cannot run from a worktree created outside the repository, so a clean
   temporary worktree elsewhere is not a way around a dirty one.
-- A new worktree has no `node_modules`, and `make lint-check`, `make test`, and
-  `make format` run `make install` first every time, which runs `npm ci` and replaces
-  `node_modules` even when it is present.
-  Copy `node_modules` from a checkout with the same `package-lock.json` (`cp -cR`, a
-  cheap clone on APFS) so hooks and `node_modules/.bin` tools work, and run those
-  targets as `make -o install lint-check`; never symlink it, because `npm ci` then
-  deletes the other checkout’s copy.
+- A new worktree has no `node_modules`. Copy `node_modules` from a checkout with the
+  same `package-lock.json` (`cp -cR`, a cheap clone on APFS) so hooks and
+  `node_modules/.bin` tools work immediately; quality and test targets gate dependency
+  installation on `.venv/.metab-env.stamp` and `node_modules/.package-lock.json`, so
+  unchanged lockfiles skip `npm ci`. Never symlink `node_modules`, because an explicit
+  `make install` or a lockfile update runs `npm ci` and deletes the symlink target’s
+  copy.
 
 Experiment and campaign files follow the
 [durable storage](../explorations/performance-loop/README.md#durable-storage) rules.
@@ -962,7 +971,8 @@ both, the goldens that build repositories, and every fixture that runs `git init
 
 **`npm` refuses to install.** npm enforces the `before` and `minimum-release-age`
 settings and errors when a shell environment sets both.
-Pushes run `make install` through the pre-push gate, so this shows as a failing push.
+`make install` and stamp-triggered dependency syncs run `npm ci`, so this shows as a
+failing install or push.
 Select the pinned Node first, and unset the conflicting variable for the invocation
 rather than weakening the repository’s cool-off.
 

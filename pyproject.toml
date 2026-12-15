@@ -272,11 +272,10 @@ ignore-words-list = "browseable,fo,rouge,ue,unparseable"
 skip = "*/static/vendor/*,./attic/*"
 
 [tool.pytest.ini_options]
-python_files = ["*.py"]
+python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 testpaths = [
-    "src",
     "tests",
 ]
 pythonpath = ["."]

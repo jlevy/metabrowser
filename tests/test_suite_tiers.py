@@ -343,7 +343,7 @@ def test_make_test_runs_each_tier_by_its_expression_and_the_parallel_ones_on_wor
     assert prerequisites is not None and prerequisites.group(1).split() == list(targets)
     names = ("PARALLEL_TIER", "SERIAL_TIER", "CHROME_TIER")
     assert tuple(_makefile_value(makefile, name) for name in names) == TIERS
-    workers = "-n $(PYTEST_WORKERS) --dist loadfile"
+    workers = "-n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0"
     assert recipe(makefile, "test-parallel") == (
         f'\t$(PYTEST) -m "$(PARALLEL_TIER)" {workers} --shard-by=file'
     )
@@ -354,11 +354,16 @@ def test_make_test_runs_each_tier_by_its_expression_and_the_parallel_ones_on_wor
         makefile, "test-admitted-git"
     )
     assert "$(if $(SHARD),--shard=$(SHARD))" in " ".join(makefile_list(makefile, "PYTEST"))
-    # A CI job calls each target directly, so each installs first and is phony.
-    order_only = re.search(r"^([\w -]+): \| install$", makefile, re.MULTILINE)
+    # A CI job calls each target directly, so each installs first (via the lockfile stamp) and is phony.
+    order_only = {
+        target
+        for group in re.findall(r"^([\w -]+): \| \$\(ENV_STAMP\)$", makefile, re.MULTILINE)
+        for target in group.split()
+    }
     phony = re.search(r"^\.PHONY: (.*)$", makefile, re.MULTILINE)
-    assert order_only is not None and phony is not None
-    assert set(targets) <= set(order_only.group(1).split()) & set(phony.group(1).split())
+    assert phony is not None
+    assert set(targets) <= order_only & set(phony.group(1).split())
+    assert "$(ENV_STAMP): $(PYTHON_LOCK_DEPS) $(NODE_MODULES_STAMP)" in makefile
 
 
 def test_a_report_s_strings_are_made_encodable_and_nothing_else_changes() -> None:
