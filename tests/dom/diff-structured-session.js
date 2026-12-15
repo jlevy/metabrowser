@@ -1,16 +1,17 @@
 // Browserless session: a changed YAML or JSON file's Rendered view in a pull request's
 // Changes, through the production code: builtin_plugins/diff/diff-structured.js, the
-// views of diff-markdown.js (`createMarkdownViews`), and the core
-// structured-preview.js and structured-tree.js. It covers which rows a merged tree has, which open first, what
-// a click opens, closes or pages in, how a row is marked, and the page around the tree:
-// the chooser, a refusal falling back to Source, a missing tree renderer, and disposal.
+// views of diff-markdown.js (`createMarkdownViews`), and the core structured-preview.js
+// and structured-tree.js. It covers which rows a merged tree has, which open first, what
+// a click opens, closes or pages in, how a row is marked in the shared Values grid
+// (`table.data-grid.structured-node-grid`), and the page around the grid: the chooser, a
+// refusal falling back to Source, a missing renderer, and disposal.
 //
 // The trees in the transcript are the server's, recorded in
 // tests/fixtures/diff-structured-responses.json by tests/test_diff_structured_session.py;
 // the focused checks below build their own. The page is a small element tree that records
-// what the production code builds. The only markup it reads is a tree's rows, which it
-// parses back into one element per row and refuses anything else, so a check that rows
-// are replaced and not rebuilt compares the elements themselves. Prints the transcript
+// what the production code builds. The only markup it reads is a grid's `<tr>` rows, which
+// it parses back into real elements and refuses anything else, so a check that rows are
+// replaced and not rebuilt compares the elements themselves. Prints the transcript
 // tests/golden/cli-ui-diff-structured.tryscript.md pins.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -23,16 +24,17 @@ const recording = JSON.parse(
   fs.readFileSync(path.join(root, "tests/fixtures/diff-structured-responses.json"), "utf8"),
 );
 
-// The tree helpers are classic scripts that publish on the global object, read here as
-// the page reads them from the structured plugin's exports (`mb.plugins.load`).
+// The structured helpers are classic scripts that publish on the global object, read here
+// as the page reads them from the structured plugin's exports (`mb.plugins.load`).
 require(path.join(plugins, "../static/structured-preview.js"));
 require(path.join(plugins, "../static/structured-tree.js"));
 const tree = globalThis.__structuredTree;
 const preview = globalThis.__structuredPreview;
 const helpers = {
   materializeRows: tree.materializeRows,
-  renderRowHtml: tree.renderRowHtml,
   calculateOptimalExpansion: preview.calculateOptimalExpansion,
+  formatValue: preview.formatValue,
+  generateStructuredPreview: preview.generateStructuredPreview,
   expansion: tree.expansion,
 };
 
@@ -74,28 +76,51 @@ const ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;
 const unescapeHtml = (value) =>
   value.replace(/&(?:amp|lt|gt|quot|#39);/g, (each) => ENTITIES[each]);
 
-// One row of renderRowHtml: a div or native disclosure button, holding spans only.
-const ROW = /<(div|button)\s+([^>]+)>((?:(?!<\/?(?:div|button))[\s\S])*)<\/\1>/g;
+const ROW_TOKEN = /<(\/)?(tr|th|td|div|span|button)((?:\s+[\w-]+(?:="[^"]*")?)*)>|([^<]+)/g;
 
-/** A tree's markup as the elements a page parses it into: rows, and nothing else. */
+/** A Values grid's markup as the elements a page parses it into: `<tr>` rows only. */
 function parseRows(html) {
   const built = [];
+  const stack = [];
   let consumed = 0;
-  for (const match of html.matchAll(ROW)) {
-    assert.equal(match.index, consumed, `a tree's markup holds only rows: ${html.slice(consumed)}`);
+  for (const match of html.matchAll(ROW_TOKEN)) {
+    assert.equal(match.index, consumed, `a grid's markup holds only rows: ${html.slice(consumed)}`);
     consumed = match.index + match[0].length;
-    const row = element(match[1]);
-    for (const [, name, value] of match[2].matchAll(/([\w-]+)="([^"]*)"/g)) {
+    if (match[4] !== undefined) {
+      assert.ok(stack.length > 0, `stray text outside row: ${match[4]}`);
+      const node = new PageElement("#text");
+      node.text = unescapeHtml(match[4]);
+      stack[stack.length - 1].append(node);
+      continue;
+    }
+    const closing = Boolean(match[1]);
+    const tag = match[2];
+    if (closing) {
+      const closed = stack.pop();
+      assert.ok(closed && closed.tagName === tag.toUpperCase(), `mismatched </${tag}>`);
+      continue;
+    }
+    const node = element(tag);
+    for (const [, name, value] of match[3].matchAll(/\s+([\w-]+)(?:="([^"]*)")?/g)) {
       if (name === "class") {
-        row.className = unescapeHtml(value);
+        node.className = unescapeHtml(value ?? "");
+      } else if (name === "hidden") {
+        node.hidden = true;
+        node.setAttribute("hidden", value ?? "");
       } else {
-        row.setAttribute(name, unescapeHtml(value));
+        node.setAttribute(name, unescapeHtml(value ?? ""));
       }
     }
-    row.inner = match[3];
-    built.push(row);
+    if (stack.length === 0) {
+      assert.equal(tag, "tr", `top-level grid markup must be <tr>, got <${tag}>`);
+      built.push(node);
+    } else {
+      stack[stack.length - 1].append(node);
+    }
+    stack.push(node);
   }
-  assert.equal(consumed, html.length, `a tree's markup holds only rows: ${html.slice(consumed)}`);
+  assert.equal(consumed, html.length, `a grid's markup holds only rows: ${html.slice(consumed)}`);
+  assert.equal(stack.length, 0, "unclosed tag in grid markup");
   return built;
 }
 
@@ -117,7 +142,7 @@ class PageElement {
     this.disabled = false;
     this.text = "";
     this.id = "";
-    this.inner = "";
+    this.tabIndex = -1;
   }
 
   get children() {
@@ -229,16 +254,41 @@ class PageElement {
     return false;
   }
 
+  matches(selector) {
+    if (selector.startsWith(".")) {
+      return this.classList.contains(selector.slice(1));
+    }
+    if (selector === "a[href]") {
+      return this.tagName === "A" && this.getAttribute("href") !== null;
+    }
+    if (selector === "button[data-chip-value]") {
+      return this.tagName === "BUTTON" && this.dataset.chipValue !== undefined;
+    }
+    return /^[a-z]+$/.test(selector) && this.tagName === selector.toUpperCase();
+  }
+
   closest(selector) {
     for (let at = this; at; at = at.parentElement) {
-      const wanted = selector.startsWith(".")
-        ? at.classList.contains(selector.slice(1))
-        : selector === "a[href]" && at.tagName === "A" && at.getAttribute("href") !== null;
-      if (wanted) {
+      if (at.nodeType === 1 && at.matches(selector)) {
         return at;
       }
     }
     return null;
+  }
+
+  *walk() {
+    for (const child of this.children) {
+      yield child;
+      yield* child.walk();
+    }
+  }
+
+  querySelectorAll(selector) {
+    return [...this.walk()].filter((node) => node.matches(selector));
+  }
+
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] ?? null;
   }
 
   focus() {
@@ -246,7 +296,7 @@ class PageElement {
   }
 
   // Markup is written in two places only: the chip family's chooser, as the shared
-  // stand-in below spells it, and a tree's rows.
+  // stand-in below spells it, and a Values grid's `<tbody>` rows.
   set innerHTML(spec) {
     if (typeof spec === "object") {
       this.replaceChildren(
@@ -261,7 +311,7 @@ class PageElement {
       this.label = spec.label;
       return;
     }
-    assert.ok(this.classList.contains("tree-viewport"), `markup written into ${this.tagName}`);
+    assert.equal(this.tagName, "TBODY", `markup written into ${this.tagName}`);
     this.replaceChildren(...parseRows(spec));
   }
 
@@ -271,14 +321,9 @@ class PageElement {
       this.before(...rows);
     } else {
       assert.equal(position, "beforeend");
-      assert.ok(this.classList.contains("tree-viewport"), "rows go into a tree's viewport");
+      assert.equal(this.tagName, "TBODY", "rows go into a grid's tbody");
       this.append(...rows);
     }
-  }
-
-  querySelectorAll(selector) {
-    assert.equal(selector, "button[data-chip-value]");
-    return this.children.filter((child) => child.dataset.chipValue !== undefined);
   }
 }
 
@@ -326,57 +371,107 @@ async function settle() {
 
 // ── What a step prints ──────────────────────────────────────────────────────
 
-/** A row's text as a reader sees it: its key and value, without its screen-reader label. */
-function visible(inner) {
-  return unescapeHtml(
-    inner
-      .replace(/<span class="sr-only">[^<]*<\/span>/g, "")
-      .replace(/<span class="srow-chevron[^"]*"[^>]*>[^<]*<\/span>/g, "")
-      .replace(/<[^>]+>/g, ""),
-  ).trim();
+/** Visible text of *node*, omitting screen-reader labels, hidden previews, and chevrons. */
+function visibleText(node) {
+  if (node.nodeType === 3) {
+    return node.text;
+  }
+  if (
+    node.hidden ||
+    node.classList.contains("sr-only") ||
+    node.classList.contains("structured-branch-chevron")
+  ) {
+    return "";
+  }
+  const parts = node.childNodes.map(visibleText).filter(Boolean);
+  if (
+    node.classList.contains("structured-branch-toggle") ||
+    node.classList.contains("structured-page-continuation")
+  ) {
+    return parts.join(" ");
+  }
+  return parts.join("");
 }
 
-/** A drawn row: its level, change, state and text. */
+/** A row's text as a reader sees it: `key: value` when keyed, or `value` alone. */
+function rowText(row) {
+  const th = row.children.find((cell) => cell.tagName === "TH");
+  const td = row.children.find((cell) => cell.tagName === "TD");
+  const key = th ? visibleText(th).trim() : "";
+  const val = td ? visibleText(td).trim() : "";
+  return key ? `${key}: ${val}` : val;
+}
+
+/** A drawn grid row: its depth, change, state, and visible text. */
 function line(row) {
-  const indent = Number.parseFloat(/padding-left:([\d.]+)em/.exec(row.getAttribute("style"))[1]);
-  const level = indent / (tree.expansion.indentChars * 0.5);
+  const content = row.querySelector(".structured-row-content");
+  const style = content?.getAttribute("style") ?? "";
+  const match = /\+\s*(\d+)\s*\*\s*var\(--tree-indent\)/.exec(style);
+  const depth = match ? Number(match[1]) : 0;
   const names = row.classList.names;
-  const change = names.find((name) => name.startsWith("srow-change-"))?.slice(12) ?? "context";
-  const state = names.includes("srow-more")
+  const change = names.includes("diff-structured-added")
+    ? "added"
+    : names.includes("diff-structured-removed")
+      ? "removed"
+      : names.includes("diff-structured-modified")
+        ? "modified"
+        : "context";
+  const toggle = row.querySelector(".structured-branch-toggle");
+  const state = names.includes("diff-structured-more")
     ? "more"
-    : names.includes("srow-container")
-      ? names.includes("srow-expanded")
+    : toggle
+      ? toggle.classList.contains("expanded")
         ? "open"
         : "closed"
-      : names.includes("srow-empty")
+      : row.querySelector(".tok-summary")
         ? "empty"
         : "leaf";
-  return `${"  ".repeat(level)}${change} ${state} ${visible(row.inner)}`;
+  return `${"  ".repeat(depth)}${change} ${state} ${rowText(row)}`;
 }
 
-/** What a mounted tree draws: its note, if it has one, and its rows. */
+function tableOf(container) {
+  const table = container.children.find((node) => node.tagName === "TABLE");
+  assert.ok(table, "a structured diff renders a <table>");
+  assert.ok(table.classList.contains("data-grid"), "table has .data-grid");
+  assert.ok(table.classList.contains("structured-node-grid"), "table has .structured-node-grid");
+  assert.ok(table.classList.contains("diff-structured-grid"), "table has .diff-structured-grid");
+  return table;
+}
+
+function tbodyOf(container) {
+  return tableOf(container).children.find((node) => node.tagName === "TBODY");
+}
+
+function rowsOf(container) {
+  return tbodyOf(container).children;
+}
+
+/** What a mounted grid draws: its note if any, its column headers, and its rows. */
 function drawn(container) {
   const lines = [];
   for (const node of container.children) {
     if (node.tagName === "P") {
       lines.push(`note: ${node.textContent}`);
     } else {
-      assert.ok(node.classList.contains("tree-viewport"), `a tree holds ${node.tagName}`);
-      lines.push(...node.children.map(line));
+      assert.equal(node.tagName, "TABLE", `a structured diff holds ${node.tagName}`);
+      const thead = node.children.find((child) => child.tagName === "THEAD");
+      const headers = thead.children[0].children.map((cell) => cell.textContent);
+      lines.push(`headers: ${headers.join(" | ")}`);
+      lines.push(...node.children.find((child) => child.tagName === "TBODY").children.map(line));
     }
   }
   return lines;
 }
 
-function rowsOf(container) {
-  return container.children.find((node) => node.classList.contains("tree-viewport")).children;
-}
-
-/** The first drawn row whose text starts with *text*. */
-function rowNamed(container, text) {
-  const found = rowsOf(container).find((row) => visible(row.inner).startsWith(text));
+/** The interactive button (branch toggle or More…) on the first row starting with *text*. */
+function triggerNamed(container, text) {
+  const found = rowsOf(container).find((row) => rowText(row).startsWith(text));
   assert.ok(found, `no row reads ${text}`);
-  return found;
+  const button =
+    found.querySelector(".structured-branch-toggle") ??
+    found.querySelector(".diff-structured-more-btn");
+  assert.ok(button, `row ${text} has no interactive button`);
+  return button;
 }
 
 // ── The story ───────────────────────────────────────────────────────────────
@@ -386,7 +481,8 @@ async function main() {
     pathToFileURL(path.join(plugins, "diff/diff-structured.js")).href
   );
   const markdown = await import(pathToFileURL(path.join(plugins, "diff/diff-markdown.js")).href);
-  const { ROW_BUDGET, PAGE, diffRows, initialExpansion, isStructuredProjection } = structured;
+  const { ROW_BUDGET, PAGE, diffRows, initialExpansion, isStructuredProjection, renderRowHtml } =
+    structured;
   const { mountStructuredDiff } = structured;
 
   const steps = [];
@@ -395,7 +491,7 @@ async function main() {
 
   /**
    * Mount *names* through the page's views, as a pull request's Changes does, with
-   * *ensureStructured* for the tree renderer, and draw the first screen.
+   * *ensureStructured* for the renderer, and draw the first screen.
    */
   async function mount(names, ensureStructured) {
     const requests = [];
@@ -465,7 +561,7 @@ async function main() {
     requests: page1.requests,
     files: Object.fromEntries(page1.files.map((file) => [file.name, describe(file)])),
   });
-  assert.equal(page1.before, 1, "the tree's renderer is asked for when its file is added");
+  assert.equal(page1.before, 1, "the structured renderer is asked for when its file is added");
   assert.equal(page1.asked.structured, 1, "every load awaits the one request for it");
 
   const config = page1.files.find((file) => file.name === "config/app.yaml");
@@ -473,22 +569,25 @@ async function main() {
 
   page1.views.show("current");
   const excerpt = drawn(config.rendered);
-  assert(excerpt.some((line) => line.includes("db: removed")));
-  assert(!excerpt.some((line) => line.includes("postgres") || line.includes("flags")));
+  assert(excerpt.some((entry) => entry.includes("db: removed")));
+  assert(!excerpt.some((entry) => entry.includes("postgres") || entry.includes("flags")));
   show("Excerpt keeps changed paths and a marker for removed values");
   page1.views.show("full");
   const full = drawn(config.rendered);
-  assert(full.some((line) => line.includes("flags")));
-  assert(!full.some((line) => line.includes("db:")));
+  assert(full.some((entry) => entry.includes("flags")));
+  assert(!full.some((entry) => entry.includes("db:")));
   show("Full includes unchanged values in the new tree");
   page1.views.show("diff");
 
-  // A click replaces only the rows of the container it changes: the rows above it and
-  // below its subtree are the same elements.
+  // A click replaces only the `<tr>` rows of the container it changes: the rows above it
+  // and below its subtree are the same elements, and keyboard focus stays on the toggled
+  // branch button.
   const keep = (from) => rowsOf(config.rendered).filter((row) => !from.includes(row));
   let before = rowsOf(config.rendered);
-  click(rowNamed(config.rendered, "flags"));
-  show("a click on a closed unchanged list opens it, as the file view's tree does");
+  const flagsBtn = triggerNamed(config.rendered, "flags");
+  flagsBtn.focus();
+  click(flagsBtn);
+  show("a click on a closed unchanged list opens it, as the file view's Values grid does");
   const after = rowsOf(config.rendered);
   assert.equal(after.length, before.length + 2);
   assert.equal(
@@ -496,17 +595,22 @@ async function main() {
     before.length - 1,
     "only the clicked row is drawn again; every other row is the element it was",
   );
+  assert.equal(
+    page.activeElement,
+    triggerNamed(config.rendered, "flags"),
+    "focus stays on the replacement branch toggle button",
+  );
 
   before = rowsOf(config.rendered);
-  click(rowNamed(config.rendered, "services"));
+  click(triggerNamed(config.rendered, "services"));
   show("a click on an open modified mapping closes it, previewing its new side");
   assert.ok(
-    before.indexOf(rowNamed(config.rendered, "flags")) >= 0,
+    before.includes(rowsOf(config.rendered).find((row) => rowText(row).startsWith("flags"))),
     "the rows below the closed mapping are the elements they were",
   );
   assert.equal(keep(before).length, 1, "the closed row is the one row drawn again");
 
-  click(rowNamed(config.rendered, "services"));
+  click(triggerNamed(config.rendered, "services"));
   show("opened again, it keeps open what was open inside it");
 
   // A refusal and a missing renderer both show Source: a refusal is a file that can only
@@ -524,17 +628,15 @@ async function main() {
   });
   page2.views.dispose();
 
-  // Disposal takes the trees' listeners with it: a click on a row does nothing.
-  const viewport = config.rendered.children.find((node) =>
-    node.classList.contains("tree-viewport"),
-  );
+  // Disposal takes the grids' listeners with it: a click on a toggle does nothing.
+  const tbody = tbodyOf(config.rendered);
   page1.views.dispose();
   const disposedRows = drawn(config.rendered);
-  click(rowNamed(config.rendered, "flags"));
-  assert.deepEqual(drawn(config.rendered), disposedRows, "a disposed tree does not redraw");
+  click(triggerNamed(config.rendered, "flags"));
+  assert.deepEqual(drawn(config.rendered), disposedRows, "a disposed grid does not redraw");
   steps.push({
     step: "disposal removes each tree's click listener",
-    listeners: (viewport.listeners.get("click") ?? []).length,
+    listeners: (tbody.listeners.get("click") ?? []).length,
   });
 
   checks({
@@ -545,6 +647,7 @@ async function main() {
     initialExpansion,
     isStructuredProjection,
     mountStructuredDiff,
+    renderRowHtml,
   });
   process.stdout.write(
     `${JSON.stringify({ "row budget": ROW_BUDGET, page: PAGE, steps }, null, 2)}\n`,
@@ -561,6 +664,7 @@ function checks({
   initialExpansion,
   isStructuredProjection,
   mountStructuredDiff,
+  renderRowHtml,
 }) {
   // As the server answers `name: demo / version: 3 / services: {...}` changed to bump
   // the version, add a port, and drop `db`.
@@ -731,24 +835,42 @@ function checks({
   const closed = diffRows(projection.root, open, helpers).find((row) => row.path === "$/3");
   assert.deepEqual(closed.value, { web: { image: "nginx", ports: [80, 443] } });
 
-  // Rows are the tree view's own, marked for the change gutter and for screen readers.
-  const removed = tree.renderRowHtml(rows[2], 2);
-  assert.match(removed, /class="srow srow-change-removed"/);
+  // Values grid rows are marked for the change gutter and for screen readers.
+  const renderOpts = { tree: helpers, hasFieldCol: true, depthOffset: 1, format: "yaml" };
+  const removed = renderRowHtml(rows[2], renderOpts);
+  assert.match(removed, /class="diff-structured-row diff-structured-removed"/);
   assert.match(
     removed,
-    /<span class="sr-only">Removed: <\/span><span class="tok-key">version<\/span>/,
+    /<span class="sr-only">Removed: <\/span><span class="structured-node-text tok-key">version<\/span>/,
   );
+  const addedItem = renderRowHtml(rows[9], renderOpts);
   assert.match(
-    tree.renderRowHtml(rows[9], 2),
-    /Added: <\/span><span class="tok-punct">- <\/span><span class="tok-number">443/,
+    addedItem,
+    /Added: <\/span><span class="structured-node-text tok-punct">-<\/span>.*<span class="structured-node-text tok-number">443<\/span>/,
   );
-  const modified = tree.renderRowHtml(rows[0], 2);
-  assert.match(modified, /srow-container disclosure-toggle srow-expanded srow-change-modified/);
+  const modified = renderRowHtml(rows[4], renderOpts);
+  assert.match(modified, /class="structured-branch-toggle disclosure-toggle expanded"/);
+  assert.match(modified, /\(1 key\)/, "singular count matches structured-node-table.js");
   assert.doesNotMatch(modified, /sr-only/, "a modified container is announced by its rows");
   const { change: _ignored, ...plain } = rows[1];
-  assert.equal(tree.renderRowHtml(rows[1], 2), tree.renderRowHtml(plain, 2));
+  assert.equal(renderRowHtml(rows[1], renderOpts), renderRowHtml(plain, renderOpts));
+  assert.match(
+    renderRowHtml(rows[1], renderOpts),
+    /<span class="structured-node-text tok-string">demo<\/span>/,
+    "YAML plain strings display without quotes",
+  );
+  assert.match(
+    renderRowHtml(rows[1], { ...renderOpts, format: "json" }),
+    /<span class="structured-node-text tok-string">&quot;demo&quot;<\/span>/,
+    "JSON strings keep quotes",
+  );
+  assert.match(
+    renderRowHtml({ ...rows[1], value: "true" }, renderOpts),
+    /<span class="structured-node-text tok-string">&quot;true&quot;<\/span>/,
+    "ambiguous YAML strings stay quoted",
+  );
 
-  // D7: a mapping that is an item of a modified list reads `- `; inside a whole value an
+  // D7: a mapping that is an item of a modified list reads `-`; inside a whole value an
   // item keeps its index, as the file view draws it.
   const items = [
     {
@@ -760,18 +882,30 @@ function checks({
       ],
     },
   ];
-  const itemRows = diffRows(items, initialExpansion(items, helpers), helpers);
-  assert.deepEqual(
-    itemRows.map((row) => visible(tree.renderRowHtml(row, 2))),
-    ["[2 items]", "- {1 keys}", "a: 1", "- [1 items]", "0: {1 keys}", "b: 1"],
-  );
+  const itemHost = element("div");
+  mountStructuredDiff(itemHost, items, helpers, { format: "yaml" });
+  assert.deepEqual(drawn(itemHost), [
+    "headers: Index | Value",
+    "modified open -: (1 key)",
+    "  added leaf a: 1",
+    "added open -: (1 item)",
+    "  added open 0: (1 key)",
+    "    added leaf b: 1",
+  ]);
 
   // A7: a number's JSON text is drawn in place of the value a double keeps.
   const bigRow = diffRows([big], new Set(), helpers)[0];
-  assert.match(tree.renderRowHtml(bigRow, 2), /<span class="tok-number">1e\+16<\/span>/);
+  assert.match(
+    renderRowHtml(bigRow, { tree: helpers, hasFieldCol: true, format: "json" }),
+    /<span class="structured-node-text tok-number">1e\+16<\/span>/,
+  );
   const wide = { change: "added", key: "id", value: 2 ** 64, text: "18446744073709551616" };
   assert.match(
-    tree.renderRowHtml(diffRows([wide], new Set(), helpers)[0], 2),
+    renderRowHtml(diffRows([wide], new Set(), helpers)[0], {
+      tree: helpers,
+      hasFieldCol: true,
+      format: "json",
+    }),
     />18446744073709551616</,
   );
 
@@ -793,20 +927,27 @@ function checks({
   ];
   const trickyOpen = initialExpansion(tricky, helpers);
   trickyOpen.add("$/3");
-  const markup = diffRows(tricky, trickyOpen, helpers).map((row) => tree.renderRowHtml(row, 2));
+  const markup = diffRows(tricky, trickyOpen, helpers)
+    .slice(1)
+    .map((row) => renderRowHtml(row, renderOpts));
+  const ALLOWED_TAGS = new Set(["tr", "th", "td", "div", "span", "button"]);
   const ATTRIBUTES = new Set([
     "class",
     "data-path",
+    "scope",
+    "colspan",
     "style",
     "aria-hidden",
+    "aria-label",
     "type",
     "aria-expanded",
+    "hidden",
   ]);
   for (const html of markup) {
     let rest = html;
     for (const tag of html.matchAll(/<(\/?)([a-z]+)([^>]*)>/g)) {
-      assert.ok(["div", "button", "span"].includes(tag[2]), `a row writes <${tag[2]}>`);
-      const attributes = tag[3].replace(/ ([a-z-]+)="[^"<>]*"/g, (_all, name) => {
+      assert.ok(ALLOWED_TAGS.has(tag[2]), `a row writes <${tag[2]}>`);
+      const attributes = tag[3].replace(/ ([a-z-]+)(?:="[^"<>]*")?/g, (_all, name) => {
         assert.ok(ATTRIBUTES.has(name), `a row writes the attribute ${name}`);
         return "";
       });
@@ -816,11 +957,11 @@ function checks({
     assert.doesNotMatch(rest, /[<>"]/, "a key or value reaches the markup unescaped");
   }
   assert.ok(
-    markup.some((html) => visible(html).includes(hostile)),
+    markup.some((html) => rowText(parseRows(html)[0]).includes(hostile)),
     "and a reader sees the text as written",
   );
   // Front matter is set as text: the same content through frontmatterRow writes no markup
-  // (the page refuses markup outside a tree) and reads back as written.
+  // (the page refuses markup outside a grid) and reads back as written.
   const frontmatter = markdown.frontmatterRow({
     change: "modified",
     entries: [
@@ -862,10 +1003,10 @@ function checks({
   ];
   const longHost = element("div");
   mountStructuredDiff(longHost, long, helpers);
-  click(rowNamed(longHost, longKey));
+  click(triggerNamed(longHost, longKey));
   const longRows = rowsOf(longHost);
-  assert.equal(longRows.length, 2 + PAGE + 1, "the value draws a page and a more row");
-  const written = longRows.map((row) => row.getAttribute("data-path") + row.inner).join("");
+  assert.equal(longRows.length, 1 + PAGE + 1, "the value draws a page and a more row");
+  const written = longRows.map((row) => row.getAttribute("data-path") + row.textContent).join("");
   assert.equal(written.split(longKey).length - 1, 1, "the long key is written once");
   assert.ok(
     longRows.every((row) => row.getAttribute("data-path").length <= 10),
@@ -877,26 +1018,26 @@ function checks({
   const huge = [{ change: "added", value: Array.from({ length: 39_000 }, (_, index) => index) }];
   const hugeHost = element("div");
   mountStructuredDiff(hugeHost, huge, helpers);
-  assert.deepEqual(drawn(hugeHost).length, 1, "a root past the file view's threshold stays closed");
-  click(rowsOf(hugeHost)[0]);
+  assert.equal(rowsOf(hugeHost).length, 1, "a root past the file view's threshold stays closed");
+  click(rowsOf(hugeHost)[0].querySelector(".structured-branch-toggle"));
   assert.equal(rowsOf(hugeHost).length, 1 + PAGE + 1);
-  assert.match(drawn(hugeHost).at(-1), new RegExp(`^  added more … ${39_000 - PAGE} more$`));
+  assert.match(drawn(hugeHost).at(-1), new RegExp(`^  added more … More… ${39_000 - PAGE} more$`));
   const firstPage = rowsOf(hugeHost).slice(0, -1);
-  click(rowsOf(hugeHost).at(-1));
+  click(rowsOf(hugeHost).at(-1).querySelector(".diff-structured-more-btn"));
   assert.equal(rowsOf(hugeHost).length, 1 + 2 * PAGE + 1, "a more row draws the next page");
   assert.ok(
     firstPage.every((row, index) => rowsOf(hugeHost)[index] === row),
     "and replaces only itself",
   );
-  click(rowsOf(hugeHost)[0]);
+  click(rowsOf(hugeHost)[0].querySelector(".structured-branch-toggle"));
   assert.equal(rowsOf(hugeHost).length, 1, "closing removes every page");
-  click(rowsOf(hugeHost)[0]);
+  click(rowsOf(hugeHost)[0].querySelector(".structured-branch-toggle"));
   assert.equal(rowsOf(hugeHost).length, 1 + 2 * PAGE + 1, "and reopening keeps the pages shown");
 
-  // A mounted tree switches to Current and back, keeping what the reader opened: a removed
+  // A mounted grid switches to Current and back, keeping what the reader opened: a removed
   // entry's rows go, and come back where they were.
   const switchHost = element("div");
-  const switching = mountStructuredDiff(switchHost, projection.root, helpers);
+  const switching = mountStructuredDiff(switchHost, projection.root, helpers, { format: "yaml" });
   const diffDrawn = drawn(switchHost);
   switching.setCurrent(true);
   const currentDrawn = drawn(switchHost);
@@ -908,13 +1049,17 @@ function checks({
   switching.setCurrent(false);
   assert.deepEqual(drawn(switchHost), diffDrawn);
   const openedHost = element("div");
-  const opening = mountStructuredDiff(openedHost, projection.root, helpers, { current: true });
-  assert.deepEqual(drawn(openedHost), currentDrawn, "a tree can open in Current");
+  const opening = mountStructuredDiff(openedHost, projection.root, helpers, {
+    format: "yaml",
+    current: true,
+  });
+  assert.deepEqual(drawn(openedHost), currentDrawn, "a grid can open in Current");
   opening.dispose();
   switching.dispose();
 
   // Many whole values under one modified mapping: its first page of entries, then the
-  // values open in order while the first draw stays within its budget.
+  // values open in order while the first draw stays within its budget. Clicking More… on
+  // an unwrapped root incrementally appends the next page without rebuilding kept rows.
   const many = [
     {
       change: "modified",
@@ -929,23 +1074,35 @@ function checks({
   const manyHost = element("div");
   mountStructuredDiff(manyHost, many, helpers);
   const manyRows = drawn(manyHost);
-  assert.ok(manyRows.length <= ROW_BUDGET, `the first draw is ${manyRows.length} rows`);
+  assert.ok(
+    rowsOf(manyHost).length <= ROW_BUDGET,
+    `the first draw is ${rowsOf(manyHost).length} rows`,
+  );
   assert.match(
     manyRows.at(-1),
-    new RegExp(`^  modified more … ${1_998 - PAGE} more, ${(1_998 - PAGE) / 2} changed$`),
+    new RegExp(`^modified more … More… ${1_998 - PAGE} more, ${(1_998 - PAGE) / 2} changed$`),
     "a modified mapping's more row counts the changes it holds",
   );
-  assert.ok(manyRows.includes("  added open k1: [19 items]"), "the first added value opens");
+  assert.ok(manyRows.includes("added open k1: (19 items)"), "the first added value opens");
   assert.ok(
-    manyRows.some((row) => row.startsWith(`  added closed k${PAGE - 1}: [0, 1, 2`)),
+    manyRows.some((row) => row.startsWith(`added closed k${PAGE - 1}: [0, 1, 2`)),
     "and a value past the budget stays closed",
+  );
+  const beforeUnwrappedPage = rowsOf(manyHost).slice(0, -1);
+  click(rowsOf(manyHost).at(-1).querySelector(".diff-structured-more-btn"));
+  assert.ok(
+    beforeUnwrappedPage.every((row, index) => rowsOf(manyHost)[index] === row),
+    "paging an unwrapped root keeps every previously drawn row element",
   );
 
   // Every recorded first draw is within the budget, and the source-only answer notes it.
   for (const answer of Object.values(recording)) {
     if (isStructuredProjection(answer)) {
       const host = element("div");
-      mountStructuredDiff(host, answer.root, helpers, { sourceOnly: answer.source_only });
+      mountStructuredDiff(host, answer.root, helpers, {
+        format: answer.format,
+        sourceOnly: answer.source_only,
+      });
       assert.ok(rowsOf(host).length <= ROW_BUDGET);
       assert.equal(host.children[0].tagName === "P", answer.source_only);
     }

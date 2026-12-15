@@ -1,46 +1,43 @@
-// The Rendered view of a changed YAML or JSON file: the structured plugin's tree, drawn
-// from the server's merged tree (`structured-diff-v1`, diff/structured_projection.py),
-// with each row's change in the gutter Markdown blocks use. Rows are the tree view's own
-// (`renderRowHtml` and `materializeRows` of static/structured-tree.js), so a value reads as it
-// does in the file view; this module only decides which rows a merged tree has, which are
-// open, and what each row's change is.
+// The Rendered view of a changed YAML or JSON file: the shared Values grid
+// (`table.data-grid.structured-node-grid`, static/structured-node-table.js), drawn from
+// the server's merged tree (`structured-diff-v1`, diff/structured_projection.py), with
+// each changed row marked in the gutter Markdown frontmatter uses. A YAML or JSON file
+// renders with the same grid vocabulary across the main file view, Markdown frontmatter
+// diffs, and structured diffs.
 //
-// Paths are positional, as tree.js's are: the root's entries are "$", "$~2", and so on,
-// and each child appends "/" and its position among its parent's merged entries. A
-// removed key and the added key of the same name have two paths, and a path is as long
-// as the tree is deep, whatever its keys hold (mb-8274 review B1 and A14).
+// Paths are positional, as structured-tree.js's are: the root's entries are "$", "$~2",
+// and so on, and each child appends "/" and its position among its parent's merged
+// entries. A removed key and the added key of the same name have two paths, and a path
+// is as long as the tree is deep, whatever its keys hold (mb-8274 review B1 and A14).
 //
-// One difference from the file view (review D7): a mapping or list that is an item of a
-// modified list reads `- `, where the file view gives its index (`0: `). The two sides
-// number a changed list's items differently, so neither side's index names the item.
-// Inside a whole added or removed value there is one side, and its items keep their
-// indexes as the file view draws them.
-//
-// What this module reads of tree.js (`materializeRows`, `renderRowHtml`, a row's
-// `change`, `text`, `hidden` and `changed`, and the "more" row) is internal to
-// Metabrowser and changes with it; `renderInlineTree` stays the stable embedding contract.
+// One difference from the file view (review D7): an item of a modified list reads `-`,
+// where the file view gives its index (`0`). The two sides number a changed list's items
+// differently, so neither side's index names the item. Inside a whole added, removed, or
+// unchanged value there is one side, and its items keep their indexes as the file view
+// draws them.
 
 /** @typedef {"context" | "modified" | "added" | "removed"} Change */
+/** @typedef {"yaml" | "json"} StructuredFormat */
 /** @typedef {{
  *   key?: string, change: Change, value?: unknown, text?: string,
  *   type?: "map" | "list", entries?: Entry[]
  * }} Entry */
 /** @typedef {MetabrowserStructuredTreeRow} Row */
-/** @typedef {Pick<MetabrowserStructuredExports, "materializeRows" | "calculateOptimalExpansion" | "renderRowHtml" | "expansion">} TreeHelpers */
+/** @typedef {Pick<MetabrowserStructuredExports, "materializeRows" | "calculateOptimalExpansion" | "formatValue" | "generateStructuredPreview" | "expansion">} TreeHelpers */
 /** @typedef {{open: Set<string>, shown: Map<string, number>, tree: TreeHelpers, current: boolean, excerpt: boolean}} View
  *   *current*: the new version alone, every removed entry left out (`diffRows`). */
 
 // Rows the first draw mounts. In document order, a modified mapping or list opens while
 // its page of rows fits, and a whole added or removed value opens as the file view would
-// open it (tree.js `EXPANSION`) while its rows fit; what does not fit stays closed, with
-// its change and a preview. These counts are of rows at the first draw. The 582 ready
-// answers of this repository's history (explorations/structured-diff/measure.py's pairs),
-// opened by initialExpansion as if the budget were unbounded, draw p50 75, p90 432 and
-// p99 741 rows; all but two fit, and those two, which would draw 1,452 and 1,568 rows,
+// open it (structured-tree.js `EXPANSION`) while its rows fit; what does not fit stays
+// closed, with its change and a preview. These counts are of rows at the first draw. The
+// 582 ready answers of this repository's history (explorations/structured-diff/measure.py's
+// pairs), opened by initialExpansion as if the budget were unbounded, draw p50 75, p90 432
+// and p99 741 rows; all but two fit, and those two, which would draw 1,452 and 1,568 rows,
 // open their first 1,000 (2026-11-18, mb-8274 review E4). Round 1 opened every change
-// whole, and its largest real answer drew 2,077 rows (review C). Drawing N rows
-// in headless Chrome 152 to the next frame (Apple M1 Pro, 10 cores, load average 115 to
-// 117, 2026-11-18; medians of 3, `STRUCTURED_SWEEP=1` in tests/dom/diff-structured-chrome.mjs):
+// whole, and its largest real answer drew 2,077 rows (review C). Drawing N rows in
+// headless Chrome 152 to the next frame (Apple M1 Pro, 10 cores, load average 115 to 117,
+// 2026-11-18; medians of 3, `STRUCTURED_SWEEP=1` in tests/dom/diff-structured-chrome.mjs):
 // 1,000 rows of numbers, strings or open records took 24 to 30 ms, and of closed records,
 // each drawing its preview, 80 ms; 2,000 rows took 52 to 61 ms and 161 ms. Review A5's
 // answer of 39,962 rows took 1.6 s to mount and again on every click.
@@ -52,7 +49,15 @@ export const ROW_BUDGET = 1_000;
 // inserts them.
 export const PAGE = 500;
 
-/** @param {unknown} value @returns {value is {version: string, status: string, format: string, root: Entry[], source_only: boolean}} */
+const DEFAULT_INLINE_PREVIEW_WIDTH = 80;
+// YAML 1.2 Core Schema implicit non-string scalars and flow/indicator punctuation
+// (`_ValuesPreview.yaml_needs_quotes` in structured_nodes.py).
+const YAML_FLOW_PUNCT = /[[\]{},]|:\s|\s#/;
+const YAML_START_INDICATOR = /^[?:#&*!|>'"%@`]/;
+const YAML_IMPLICIT_SCALAR =
+  /^(?:null|Null|NULL|~|true|True|TRUE|false|False|FALSE|[-+]?(?:0|[1-9][0-9]*)|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
+
+/** @param {unknown} value @returns {value is {version: string, status: string, format: StructuredFormat, root: Entry[], source_only: boolean}} */
 export function isStructuredProjection(value) {
   if (value === null || typeof value !== "object") {
     return false;
@@ -124,6 +129,290 @@ function rootPaths(root) {
   return root.map((_, index) => (index === 0 ? "$" : `$~${index + 1}`));
 }
 
+/** @param {unknown} value */
+function escHtml(value) {
+  if (value === null || value === undefined) {
+    return "";
+  }
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Control characters other than LF (which renders as a visible line break in changed values).
+ * @param {string} value
+ */
+function hasNonNewlineControl(value) {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if ((code < 0x20 && code !== 0x0a) || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** @param {string} value */
+function yamlNeedsQuotes(value) {
+  return (
+    value.length === 0 ||
+    YAML_START_INDICATOR.test(value) ||
+    value === "..." ||
+    value === "---" ||
+    value === "-" ||
+    value.startsWith("- ") ||
+    /^[ \t]|[ \t]$/.test(value) ||
+    value.endsWith(":") ||
+    hasNonNewlineControl(value) ||
+    YAML_FLOW_PUNCT.test(value) ||
+    YAML_IMPLICIT_SCALAR.test(value)
+  );
+}
+
+/**
+ * Format a scalar value to match `structured-node-table.js`: plain YAML strings when
+ * unambiguous, quoted strings for JSON or ambiguous YAML, and `tree.formatValue` for
+ * booleans, numbers, and null.
+ * @param {unknown} value
+ * @param {StructuredFormat | undefined} format
+ * @param {TreeHelpers} tree
+ * @returns {{text: string, colorClass: string}}
+ */
+function formatScalar(value, format, tree) {
+  if (typeof value === "string" && format === "yaml" && !yamlNeedsQuotes(value)) {
+    return { text: value, colorClass: "tok-string" };
+  }
+  return tree.formatValue(value);
+}
+
+/**
+ * Render syntax-colored inline preview spans from `generateStructuredPreview` parts.
+ * @param {ReadonlyArray<{kind: string, text: string, colorClass?: string}>} parts
+ */
+function renderPreviewParts(parts) {
+  let html = "";
+  for (const part of parts) {
+    switch (part.kind) {
+      case "bracket":
+      case "punct":
+        html += `<span class="tok-punct">${escHtml(part.text)}</span>`;
+        break;
+      case "key":
+        html += `<span class="tok-key">${escHtml(part.text)}</span>`;
+        break;
+      case "value":
+        html += `<span class="${escHtml(part.colorClass || "tok-string")}">${escHtml(part.text)}</span>`;
+        break;
+      case "nested":
+        html += `<span class="tok-summary">${escHtml(part.text)}</span>`;
+        break;
+      case "more":
+        html += `<span class="tok-meta">${escHtml(part.text)}</span>`;
+        break;
+      default:
+        html += escHtml(part.text || "");
+    }
+  }
+  return html;
+}
+
+/**
+ * Exact indentation clamp used by `structured-node-table.js` (`cellContent`).
+ * @param {number} depth
+ */
+function indentAttr(depth) {
+  if (depth <= 0) {
+    return "";
+  }
+  const indent = `calc(var(--panel-cell-padding-inline) + ${depth} * var(--tree-indent))`;
+  const available =
+    "calc(100% - var(--panel-cell-padding-inline) - var(--icon-btn-size) - var(--tree-indent))";
+  return ` style="padding-inline-start:clamp(var(--panel-cell-padding-inline), ${indent}, ${available});"`;
+}
+
+/**
+ * Whether a single root container opens on mount and omits its synthetic wrapper row so
+ * top-level fields sit at depth 0, matching the main file Values view.
+ * @param {Entry[]} root
+ * @param {ReadonlySet<string>} open
+ */
+function isUnwrappedRoot(root, open) {
+  if (root.length !== 1 || root[0].key !== undefined || !open.has("$")) {
+    return false;
+  }
+  const entry = root[0];
+  if (entry.change === "modified") {
+    return (entry.entries?.length ?? 0) > 0;
+  }
+  return isContainer(entry.value) && childCount(entry.value) > 0;
+}
+
+/**
+ * Column headers for `<thead>`, matching `structured-node-table.js:797-806`.
+ * @param {Entry[]} root
+ * @returns {string[]}
+ */
+function columnHeaders(root) {
+  if (root.length === 1 && root[0].key === undefined) {
+    const entry = root[0];
+    if (entry.change === "modified") {
+      return (entry.entries?.length ?? 0) > 0
+        ? [entry.type === "list" ? "Index" : "Field", "Value"]
+        : ["Value"];
+    }
+    if (isContainer(entry.value) && childCount(entry.value) > 0) {
+      return [Array.isArray(entry.value) ? "Index" : "Field", "Value"];
+    }
+    return ["Value"];
+  }
+  const hasField = root.some(
+    (entry) =>
+      entry.key !== undefined ||
+      entry.change === "modified" ||
+      (isContainer(entry.value) && childCount(entry.value) > 0),
+  );
+  if (!hasField) {
+    return ["Value"];
+  }
+  const allLists = root.every(
+    (entry) =>
+      entry.key === undefined &&
+      (entry.change === "modified"
+        ? entry.type === "list"
+        : !isContainer(entry.value) || Array.isArray(entry.value)),
+  );
+  return [allLists ? "Index" : "Field", "Value"];
+}
+
+/**
+ * Render one Values-grid `<tr>` for *row* using the shared `.structured-node-grid`
+ * classes from `static/styles.css`.
+ * @param {Row} row
+ * @param {{
+ *   tree: TreeHelpers,
+ *   hasFieldCol: boolean,
+ *   depthOffset?: number,
+ *   format?: StructuredFormat,
+ *   animateDisclosure?: boolean,
+ * }} options
+ * @returns {string}
+ */
+export function renderRowHtml(row, options) {
+  const depth = Math.max(0, row.level - (options.depthOffset ?? 0));
+  let rowClass = "diff-structured-row";
+  if (row.change === "added" || row.change === "removed" || row.change === "modified") {
+    rowClass += ` diff-structured-${row.change}`;
+  }
+  if (row.kind === "more") {
+    rowClass += " diff-structured-more";
+    const changed = row.changed ? `, ${row.changed} changed` : "";
+    const summary = `${row.hidden ?? 0} more${changed}`;
+    const span = options.hasFieldCol ? ' colspan="2"' : "";
+    return (
+      `<tr class="${rowClass}" data-path="${escHtml(row.path)}">` +
+      `<td${span}><div class="structured-row-content"${indentAttr(depth)}>` +
+      '<div class="structured-page-controls"><span class="structured-page-continuation">' +
+      '<span class="structured-branch-count" aria-hidden="true">…</span>' +
+      `<button type="button" class="btn diff-structured-more-btn" aria-label="${escHtml(`More… (${summary})`)}">More…</button>` +
+      `<span class="structured-branch-count">${escHtml(summary)}</span>` +
+      "</span></div></div></td></tr>"
+    );
+  }
+
+  const changeLabel =
+    row.change === "added"
+      ? '<span class="sr-only">Added: </span>'
+      : row.change === "removed"
+        ? '<span class="sr-only">Removed: </span>'
+        : "";
+
+  let valueHtml = "";
+  if ((row.kind === "kv" || row.kind === "item") && typeof row.text === "string") {
+    // A number JSON spells past what a double keeps, as the diff's answer gives it.
+    valueHtml = `<span class="structured-node-text tok-number">${escHtml(row.text)}</span>`;
+  } else if (row.kind === "kv" || row.kind === "item") {
+    const fv = formatScalar(row.value, options.format, options.tree);
+    valueHtml = `<span class="structured-node-text ${escHtml(fv.colorClass)}">${escHtml(fv.text)}</span>`;
+  } else if (row.kind === "removed") {
+    valueHtml = '<span class="structured-node-text tok-meta">removed</span>';
+  } else if (row.kind === "empty") {
+    valueHtml = `<span class="structured-node-text tok-summary">${row.isArray ? "[]" : "{}"}</span>`;
+  } else if (row.kind === "open") {
+    const expanded = row.expanded === true;
+    const unit = row.isArray ? "item" : "key";
+    const count = `${row.childCount ?? 0} ${unit}${row.childCount === 1 ? "" : "s"}`;
+    const rawSubject =
+      row.key !== null && row.key !== undefined
+        ? row.isArrayIndex
+          ? `item ${row.key}`
+          : row.key || '""'
+        : row.isArrayIndex
+          ? "item"
+          : "value";
+    const subject =
+      rawSubject.length > DEFAULT_INLINE_PREVIEW_WIDTH
+        ? `${rawSubject.slice(0, DEFAULT_INLINE_PREVIEW_WIDTH)}…`
+        : rawSubject;
+    let previewHtml = "";
+    let previewText = "";
+    if (!expanded) {
+      const preview = options.tree.generateStructuredPreview(row.value, {
+        maxWidth: DEFAULT_INLINE_PREVIEW_WIDTH,
+      });
+      previewHtml = renderPreviewParts(preview.parts);
+      previewText = preview.parts.map((part) => part.text).join("");
+    }
+    const toggleClass =
+      "structured-branch-toggle disclosure-toggle" +
+      (expanded ? " expanded" : "") +
+      (options.animateDisclosure ? " structured-disclosure-changed" : "");
+    const label = expanded
+      ? `Collapse ${subject}: (${count})`
+      : `Expand ${subject}: ${previewText} (${count})`;
+    const chevron =
+      typeof window !== "undefined"
+        ? window.metabrowser?.icons?.toggle || (window.MetabrowserIcons?.toggle ?? "")
+        : "";
+    valueHtml =
+      `<button type="button" class="${toggleClass}" aria-expanded="${String(expanded)}" aria-label="${escHtml(label)}">` +
+      `<span class="structured-branch-preview"${expanded ? " hidden" : ""}>${previewHtml}</span>` +
+      `<span class="structured-branch-count">(${escHtml(count)})</span>` +
+      `<span class="structured-branch-chevron" aria-hidden="true">${chevron}</span>` +
+      "</button>";
+  }
+
+  if (!options.hasFieldCol) {
+    return (
+      `<tr class="${rowClass}" data-path="${escHtml(row.path)}">` +
+      `<td><div class="structured-row-content"${indentAttr(depth)}>${changeLabel}` +
+      `<span class="structured-node-cell">${valueHtml}</span></div></td></tr>`
+    );
+  }
+
+  let keyHtml = "";
+  if (row.key !== null && row.key !== undefined) {
+    if (row.isArrayIndex) {
+      keyHtml = `<span class="structured-node-text">${escHtml(row.key)}</span>`;
+    } else {
+      const displayed = row.key === "" ? '""' : row.key;
+      keyHtml = `<span class="structured-node-text tok-key">${escHtml(displayed)}</span>`;
+    }
+  } else if (row.isArrayIndex) {
+    keyHtml = '<span class="structured-node-text tok-punct">-</span>';
+  }
+
+  return (
+    `<tr class="${rowClass}" data-path="${escHtml(row.path)}">` +
+    `<th scope="row"><div class="structured-row-content"${indentAttr(depth)}>${changeLabel}${keyHtml}</div></th>` +
+    `<td><div class="structured-row-content"><span class="structured-node-cell">${valueHtml}</span></div></td>` +
+    "</tr>"
+  );
+}
+
 /**
  * The paths a merged tree opens on its first draw, within `ROW_BUDGET` rows: modified
  * mappings and lists, and inside a whole added or removed value what the file view would
@@ -179,6 +468,24 @@ export function initialExpansion(root, tree) {
     visit(root[index], path);
   });
   return open;
+}
+
+/**
+ * Copy materialized single-side rows, restoring each inner array scalar's positional
+ * index as its key so Values-grid index rows display `0`, `1`, ... like the file view.
+ * @param {Row[]} materialized
+ * @param {string} rootPath
+ * @param {Change} change
+ * @param {Row[]} rows
+ */
+function pushSingleSideRows(materialized, rootPath, change, rows) {
+  for (const row of materialized) {
+    const key =
+      row.key === null && row.isArrayIndex && row.path !== rootPath
+        ? row.path.slice(row.path.lastIndexOf("/") + 1)
+        : row.key;
+    rows.push({ ...row, key, change });
+  }
 }
 
 /**
@@ -260,9 +567,7 @@ function entryRows(entry, path, level, item, view, rows) {
     limit: PAGE,
     shown: view.shown,
   });
-  for (const row of value) {
-    rows.push({ ...row, change: entry.change });
-  }
+  pushSingleSideRows(value, path, entry.change, rows);
   if (typeof entry.text === "string" && !isContainer(entry.value)) {
     rows[rows.length - 1].text = entry.text;
   }
@@ -328,16 +633,15 @@ function subtreeRows(root, anchor, view) {
     entryRows(entry, anchor.path, anchor.level, anchor.isArrayIndex, view, rows);
     return rows;
   }
-  for (const row of view.tree.materializeRows(value, view.open, {
+  const materialized = view.tree.materializeRows(value, view.open, {
     path: anchor.path,
     level: anchor.level,
     key: anchor.key,
     isArrayIndex: anchor.isArrayIndex,
     limit: PAGE,
     shown: view.shown,
-  })) {
-    rows.push({ ...row, change: entry.change });
-  }
+  });
+  pushSingleSideRows(materialized, anchor.path, entry.change, rows);
   return rows;
 }
 
@@ -349,17 +653,17 @@ function sameRow(a, b) {
 }
 
 /**
- * Draw a merged tree into *container*, which the caller has emptied. A closed row opens on
- * a click, as in the file view, and a "more" row draws the next page; either replaces
- * only the rows below the container it changes.
+ * Draw a merged tree into *container*, which the caller has emptied, using the shared
+ * Values grid (`table.data-grid.structured-node-grid`). A closed branch opens on a click,
+ * as in the file view, and a "more" row draws the next page; either replaces only the
+ * `<tr>` rows of the container it changes.
  * @param {HTMLElement} container
  * @param {Entry[]} root
  * @param {TreeHelpers} tree
- * @param {{sourceOnly?: boolean, current?: boolean, excerpt?: boolean}} [options] *sourceOnly*: the answer's
- *   `source_only`, said in one line above the tree: that the tree shows no change, or,
- *   beside changes it draws, that Source shows one it draws as unchanged, or, for an added
- *   or a deleted file, that Source shows a value a key written again hides. *current*: the
- *   tree opens showing the new version alone (`setCurrent`).
+ * @param {{format?: StructuredFormat, sourceOnly?: boolean, current?: boolean, excerpt?: boolean}} [options]
+ *   *format*: `"yaml"` or `"json"`, controlling scalar string quoting. *sourceOnly*: the
+ *   answer's `source_only`, said in one line above the grid. *current*: open showing the
+ *   new version alone (`setCurrent`).
  * @returns {{dispose: () => void, setCurrent: (next: boolean, excerpt?: boolean) => void}}
  */
 export function mountStructuredDiff(container, root, tree, options = {}) {
@@ -371,34 +675,72 @@ export function mountStructuredDiff(container, root, tree, options = {}) {
     current: options.current === true,
     excerpt: options.excerpt === true,
   };
-  const indent = tree.expansion.indentChars;
-  /** @param {Row[]} rows @param {string | null} [toggledPath] */
-  const html = (rows, toggledPath = null) =>
-    rows.map((row) => tree.renderRowHtml(row, indent, row.path === toggledPath)).join("");
-  const viewport = document.createElement("div");
-  viewport.className = "tree-viewport tree-viewport-flat";
-  let rows = diffRows(root, view.open, tree, view.shown, view.current, view.excerpt);
-  viewport.innerHTML = html(rows);
+  const unwrapRoot = isUnwrappedRoot(root, view.open);
+  const depthOffset = unwrapRoot ? 1 : 0;
+  const headers = columnHeaders(root);
+  const hasFieldCol = headers.length > 1;
+  /** @param {Row[]} allRows */
+  const visible = (allRows) =>
+    unwrapRoot && allRows[0]?.path === "$" && allRows[0]?.kind === "open" && allRows[0]?.expanded
+      ? allRows.slice(1)
+      : allRows;
+  /** @param {Row[]} list @param {string | null} [toggledPath] */
+  const html = (list, toggledPath = null) =>
+    list
+      .map((row) =>
+        renderRowHtml(row, {
+          tree,
+          hasFieldCol,
+          depthOffset,
+          format: options.format,
+          animateDisclosure: row.path === toggledPath,
+        }),
+      )
+      .join("");
+
+  const table = document.createElement("table");
+  table.className = "data-grid structured-node-grid diff-structured-grid";
+  table.tabIndex = -1;
+  const thead = document.createElement("thead");
+  const headerRow = document.createElement("tr");
+  for (const title of headers) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = title;
+    headerRow.append(cell);
+  }
+  thead.append(headerRow);
+  const tbody = document.createElement("tbody");
+  let rows = visible(diffRows(root, view.open, tree, view.shown, view.current, view.excerpt));
+  tbody.innerHTML = html(rows);
+  table.append(thead, tbody);
 
   /**
-   * Redraw the container drawn at rows[at], replacing only the rows that differ.
+   * Redraw the container drawn at rows[at] (or the unwrapped root when *at* is -1),
+   * replacing only the `<tr>` rows that differ.
    * @param {number} at
    * @param {string | null} toggledPath Only the branch whose expansion changed animates.
    */
   const redraw = (at, toggledPath) => {
-    const anchor = rows[at];
-    let end = at + 1;
-    while (end < rows.length && rows[end].level > anchor.level) {
-      end++;
+    const unwrapped = at < 0;
+    const base = unwrapped ? 0 : at;
+    let end = unwrapped ? rows.length : at + 1;
+    if (!unwrapped) {
+      const anchor = rows[at];
+      while (end < rows.length && rows[end].level > anchor.level) {
+        end++;
+      }
     }
-    const fresh = subtreeRows(root, anchor, view);
+    const fresh = unwrapped
+      ? visible(diffRows(root, view.open, tree, view.shown, view.current, view.excerpt))
+      : subtreeRows(root, rows[at], view);
     let same = 0;
-    while (at + same < end && same < fresh.length && sameRow(rows[at + same], fresh[same])) {
+    while (base + same < end && same < fresh.length && sameRow(rows[base + same], fresh[same])) {
       same++;
     }
-    const start = at + same;
+    const start = base + same;
     /** @type {Element | null} */
-    let node = viewport.children[start] ?? null;
+    let node = tbody.children[start] ?? null;
     /** @type {Element[]} */
     const stale = [];
     for (let index = start; index < end && node; index++) {
@@ -406,45 +748,54 @@ export function mountStructuredDiff(container, root, tree, options = {}) {
       node = node.nextElementSibling;
     }
     const restoreFocus = stale.some((each) => each.contains(document.activeElement));
-    const tabIndex = /** @type {HTMLElement | undefined} */ (viewport.children[at])?.tabIndex ?? -1;
     const added = html(fresh.slice(same), toggledPath);
     if (node) {
       node.insertAdjacentHTML("beforebegin", added);
     } else {
-      viewport.insertAdjacentHTML("beforeend", added);
+      tbody.insertAdjacentHTML("beforeend", added);
     }
     for (const each of stale) {
       each.remove();
     }
     rows = rows.slice(0, start).concat(fresh.slice(same), rows.slice(end));
-    if (toggledPath !== null) {
-      const changed = viewport.children[at];
+    if (toggledPath !== null && !unwrapped) {
+      const toggle = tbody.children[at]?.querySelector?.(".structured-branch-toggle");
       // Resolve the inserted glyph's starting style once, then retire its marker so
       // hiding and showing a retained tab cannot replay that interaction.
-      changed?.querySelector?.(".toggle-chevron")?.getAnimations?.();
-      changed?.classList.remove("srow-disclosure-changed");
+      toggle?.querySelector?.(".toggle-chevron")?.getAnimations?.();
+      toggle?.classList.remove("structured-disclosure-changed");
     }
     if (restoreFocus) {
-      const replacement = /** @type {HTMLElement | undefined} */ (viewport.children[at]);
-      if (replacement) {
-        replacement.tabIndex = tabIndex;
-        replacement.focus({ preventScroll: true });
-      }
+      const lastInserted = start + fresh.length - same - 1;
+      const focusTarget =
+        toggledPath !== null && !unwrapped
+          ? tbody.children[at]?.querySelector?.(".structured-branch-toggle")
+          : (tbody.children[lastInserted]?.querySelector?.(".diff-structured-more-btn") ??
+            (unwrapped ? table : tbody.children[at]?.querySelector?.(".structured-branch-toggle")));
+      /** @type {HTMLElement | null} */ (focusTarget ?? null)?.focus?.({ preventScroll: true });
     }
   };
 
   /** @param {Event} event */
   const onClick = (event) => {
     const origin = /** @type {{closest?: (selector: string) => Element | null}} */ (event.target);
-    const element = origin?.closest?.(".srow");
+    const trigger =
+      origin?.closest?.(".structured-branch-toggle") ??
+      origin?.closest?.(".diff-structured-more-btn");
+    const element = trigger?.closest?.("tr");
     const path = element?.getAttribute("data-path");
-    if (!element || !path || !viewport.contains(element)) {
+    if (!element || !path || !tbody.contains(element)) {
       return;
     }
     let at = rows.findIndex((row) => row.path === path);
     const row = rows[at];
     if (row?.kind === "more") {
       const parent = path.slice(0, -2);
+      if (unwrapRoot && parent === "$") {
+        view.shown.set(parent, (view.shown.get(parent) ?? PAGE) + PAGE);
+        redraw(-1, null);
+        return;
+      }
       while (at >= 0 && rows[at].path !== parent) {
         at--;
       }
@@ -463,13 +814,12 @@ export function mountStructuredDiff(container, root, tree, options = {}) {
     }
     redraw(at, row.kind === "open" ? path : null);
   };
-  viewport.addEventListener("click", onClick);
-  container.classList.add("structured-tree");
+  tbody.addEventListener("click", onClick);
   if (options.sourceOnly) {
     const note = document.createElement("p");
     note.className = "diff-structured-note";
     // An added or a deleted file is flagged only for a value a later one under the same
-    // key hides, which its tree draws nowhere. Beside changes the tree draws, a value
+    // key hides, which its grid draws nowhere. Beside changes the grid draws, a value
     // whose type alone changed (a date that became a string, the key 1 that became "1")
     // is drawn unchanged.
     const whole = root.length === 1 && (root[0].change === "added" || root[0].change === "removed");
@@ -478,13 +828,13 @@ export function mountStructuredDiff(container, root, tree, options = {}) {
       : root.some((entry) => entry.change !== "context")
         ? "Source shows a change the tree draws as unchanged."
         : "The tree shows no change. Source shows what changed in the text.";
-    container.replaceChildren(note, viewport);
+    container.replaceChildren(note, table);
   } else {
-    container.replaceChildren(viewport);
+    container.replaceChildren(table);
   }
   return {
     dispose() {
-      viewport.removeEventListener("click", onClick);
+      tbody.removeEventListener("click", onClick);
     },
     /**
      * Draw the new version alone, or the merged tree (*next* false), with what the reader
@@ -497,8 +847,8 @@ export function mountStructuredDiff(container, root, tree, options = {}) {
       }
       view.current = next;
       view.excerpt = excerpt;
-      rows = diffRows(root, view.open, tree, view.shown, view.current, view.excerpt);
-      viewport.innerHTML = html(rows);
+      rows = visible(diffRows(root, view.open, tree, view.shown, view.current, view.excerpt));
+      tbody.innerHTML = html(rows);
     },
   };
 }

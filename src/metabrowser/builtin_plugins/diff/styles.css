@@ -897,71 +897,94 @@
   text-decoration-color: var(--diff-del-gutter);
 }
 
-/* A changed YAML or JSON file's tree is the file view's (static/structured-tree.css), at its
-   own height, with each added or removed row in the change gutter Markdown blocks use. */
-.metabrowser-diff-host .diff-structured.structured-tree {
-  overflow: clip;
+/* A changed YAML or JSON file renders in the shared Values grid (static/styles.css,
+   `.structured-node-grid`), filling the diff box so change gutters stay at its edge while
+   the reading column centers inside it. */
+.metabrowser-diff-host .diff-structured-grid thead th:first-child {
+  padding-inline-start: var(--diff-rendered-inset);
 }
 
-.metabrowser-diff-host .diff-structured .tree-viewport-flat {
-  height: auto;
-  overflow: visible;
-}
-
-.metabrowser-diff-host .diff-structured .srow {
+.metabrowser-diff-host .diff-structured-grid thead th:last-child {
   padding-inline-end: var(--diff-rendered-inset);
-  border-inline-start: var(--diff-change-gutter-width) solid transparent;
 }
 
-/* The tree sets each row's nesting as inline padding. The chevron comes after that
-   padding, so an extra margin offsets the whole row's content without replacing it. */
-.metabrowser-diff-host .diff-structured .srow-chevron {
-  margin-inline-start: calc(var(--diff-rendered-inset) - var(--diff-change-gutter-width));
+.metabrowser-diff-host .diff-structured-grid:has(th[scope="row"]) thead th:first-child {
+  width: calc(var(--diff-rendered-inset) + (100% - 2 * var(--diff-rendered-inset)) / 3);
 }
 
-.metabrowser-diff-host :is(.diff-structured .srow-change-added, .diff-frontmatter-added) {
+.metabrowser-diff-host .diff-structured-grid tbody :is(th, td):first-child {
+  padding-inline-start: max(
+    0px,
+    calc(var(--diff-rendered-inset) - var(--panel-cell-padding-inline))
+  );
+}
+
+.metabrowser-diff-host .diff-structured-grid tbody :is(th, td):last-child {
+  padding-inline-end: max(0px, calc(var(--diff-rendered-inset) - var(--panel-cell-padding-inline)));
+}
+
+/* Changed rows in both structured diffs and Markdown frontmatter share one tint and
+   gutter treatment. Specificity beats `.structured-node-grid tbody tr:hover`. */
+.metabrowser-diff-host .structured-node-grid
+  tbody
+  tr:is(.diff-structured-added, .diff-frontmatter-added) {
   --diff-entry-gutter: var(--diff-add-gutter);
-  border-inline-start-color: var(--diff-entry-gutter);
   background: var(--diff-add-row-bg);
 }
 
-.metabrowser-diff-host :is(.diff-structured .srow-change-removed, .diff-frontmatter-removed) {
+.metabrowser-diff-host
+  .structured-node-grid
+  tbody
+  tr:is(.diff-structured-removed, .diff-frontmatter-removed) {
   --diff-entry-gutter: var(--diff-del-gutter);
-  border-inline-start-color: var(--diff-entry-gutter);
   background: var(--diff-del-row-bg);
 }
 
-/* A changed value's row wraps, so a long value shows where it changed. The file view's
-   row is one clipped line, and an old and a new string that differ past the clip read
-   the same there (mb-8274 review C8). A newline in the value breaks its line, as the
-   file holds it. A container's row keeps the one line its preview is written for.
-   tests/test_diff_structured_chrome.py measures a long changed string. */
-.metabrowser-diff-host .diff-structured
-  :is(.srow-change-added, .srow-change-removed):not(.srow-container, .srow-more) {
-  height: auto;
-  min-height: var(--tree-row-height);
-  align-items: flex-start;
+/* A changed scalar value wraps and honors embedded newlines so a long or multiline string
+   shows where it changed (mb-8274 review C8). Unchanged scalar rows and container previews
+   stay compact on one line. tests/test_diff_structured_chrome.py measures a long changed
+   string. */
+.metabrowser-diff-host .diff-structured-grid
+  tbody
+  tr:is(.diff-structured-added, .diff-structured-removed)
+  td
+  .structured-node-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 .metabrowser-diff-host
-  .diff-structured
-  :is(.srow-change-added, .srow-change-removed):not(.srow-container, .srow-more)
-  .srow-content {
-  overflow: visible;
+  .diff-structured-grid
+  tbody
+  tr:not(.diff-structured-added, .diff-structured-removed)
+  td
+  .structured-node-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* The row that stands for the children a page leaves out draws the next page. */
-.metabrowser-diff-host .diff-structured .srow-more {
-  cursor: pointer;
+/* The Values diff grid replaces only the toggled branch row. Animate only that branch's
+   chevron from its previous angle; styles.css owns the 0deg/90deg rotation on
+   .toggle-chevron itself. */
+@starting-style {
+  .metabrowser-diff-host
+    .diff-structured-grid
+    .structured-branch-toggle.structured-disclosure-changed.expanded
+    > .structured-branch-chevron
+    > .toggle-chevron {
+    transform: rotate(0deg);
+  }
+  .metabrowser-diff-host
+    .diff-structured-grid
+    .structured-branch-toggle.structured-disclosure-changed:not(.expanded)
+    > .structured-branch-chevron
+    > .toggle-chevron {
+    transform: rotate(90deg);
+  }
 }
 
-.metabrowser-diff-host .diff-structured .srow-more:hover {
-  background: var(--hover-bg);
-}
-
-/* The one line above a tree whose rows are all unchanged though the file's text changed
+/* The one line above a grid whose rows are all unchanged though the file's text changed
    (`source_only`): chrome, quiet as a fold's label is, at the size of the rows it notes. */
 .metabrowser-diff-host .diff-structured-note {
   margin: 0;
@@ -977,12 +1000,29 @@
   white-space: pre-wrap;
 }
 
-/* The field header anchors the change gutter without moving either cell's content. */
-.metabrowser-diff-host :is(.diff-frontmatter-added, .diff-frontmatter-removed) > th {
+/* The first cell anchors the change gutter without moving either cell's content. */
+.metabrowser-diff-host .structured-node-grid
+  tbody
+  tr:is(
+    .diff-structured-added,
+    .diff-structured-removed,
+    .diff-frontmatter-added,
+    .diff-frontmatter-removed
+  )
+  > :is(th, td):first-child {
   position: relative;
 }
 
-.metabrowser-diff-host :is(.diff-frontmatter-added, .diff-frontmatter-removed) > th::before {
+.metabrowser-diff-host
+  .structured-node-grid
+  tbody
+  tr:is(
+    .diff-structured-added,
+    .diff-structured-removed,
+    .diff-frontmatter-added,
+    .diff-frontmatter-removed
+  )
+  > :is(th, td):first-child::before {
   content: "";
   position: absolute;
   inset-block: 0;
@@ -995,15 +1035,21 @@
     --diff-markdown-band-gutter: CanvasText;
   }
   .metabrowser-diff-host
-    :is(
-      .diff-structured .srow-change-added,
-      .diff-structured .srow-change-removed,
+    .structured-node-grid
+    tbody
+    tr:is(
+      .diff-structured-added,
+      .diff-structured-removed,
       .diff-frontmatter-added,
       .diff-frontmatter-removed
     ) {
     --diff-entry-gutter: CanvasText;
   }
-  .metabrowser-diff-host .diff-frontmatter-removed > th::before {
+  .metabrowser-diff-host
+    .structured-node-grid
+    tbody
+    tr:is(.diff-structured-removed, .diff-frontmatter-removed)
+    > :is(th, td):first-child::before {
     border-inline-start-style: dashed;
   }
   .metabrowser-diff-host .diff-markdown-removed del {

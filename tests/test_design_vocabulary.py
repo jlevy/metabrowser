@@ -2195,6 +2195,7 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
         '"changed-file-row diff-summary-row diff-summary-folder disclosure-toggle"',
     ),
     "diff/diff-markdown.js": ('heading.classList.add("disclosure-toggle")',),
+    "diff/diff-structured.js": ('"structured-branch-toggle disclosure-toggle"',),
     "github/pulls-panel.js": (
         '"github-pulls-change disclosure-toggle collapsed"',
         '"github-pulls-row github-pulls-stack-row disclosure-toggle"',
@@ -2282,6 +2283,9 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "diff/diff-markdown.js": (
         ('createElement("summary")', 'heading.classList.add("disclosure-toggle")'),
+    ),
+    "diff/diff-structured.js": (
+        ("MetabrowserIcons?.toggle ??", '"structured-branch-toggle disclosure-toggle"'),
     ),
     "github/pulls-panel.js": (
         ("[chevron()]", '"github-pulls-change disclosure-toggle collapsed"'),

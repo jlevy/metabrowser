@@ -4884,19 +4884,24 @@ function drawnRows(view, section, current) {
     section.querySelector(".diff-markdown") ?? section.querySelector(".diff-structured")
   );
   if (rendered !== null && !rendered.hidden) {
-    const tree = /** @type {HTMLElement | null} */ (rendered.querySelector(".tree-viewport"));
-    if (tree !== null) {
-      return [...tree.children].map((child) => {
+    const structuredBody = /** @type {HTMLElement | null} */ (
+      rendered.querySelector(".diff-structured-grid")?.querySelector("tbody") ?? null
+    );
+    if (structuredBody !== null) {
+      return [...structuredBody.children].map((child) => {
         const element = /** @type {HTMLElement} */ (child);
         const path = element.getAttribute("data-path");
         return {
           element,
-          kept: !current || !element.classList.contains("srow-change-removed"),
+          kept: !current || !element.classList.contains("diff-structured-removed"),
           find: () => {
             if (rendered.hidden) {
               return null;
             }
-            const found = [...tree.children].find((row) => row.getAttribute("data-path") === path);
+            const body = rendered.querySelector(".diff-structured-grid")?.querySelector("tbody");
+            const found = body
+              ? [...body.children].find((row) => row.getAttribute("data-path") === path)
+              : undefined;
             return found === undefined ? null : /** @type {HTMLElement} */ (found);
           },
           state: null,
