@@ -252,7 +252,7 @@ conn.execute("PRAGMA journal_mode=WAL")
 conn.execute("PRAGMA wal_autocheckpoint=0")
 conn.execute("BEGIN IMMEDIATE")
 conn.execute(
-    "INSERT INTO pulls VALUES (99, 'open', '2026-10-02T00:00:00Z', ?)",
+    "INSERT INTO pulls(number, state, updated_at, body) VALUES (99, 'open', '2026-10-02T00:00:00Z', ?)",
     (sys.argv[2],),
 )
 conn.execute("COMMIT")
@@ -335,7 +335,7 @@ def test_ro_wal_case_4_crashed_dirty_wal_private_copy_and_oversized_degrade(
         writer.execute("PRAGMA wal_autocheckpoint=0")
         writer.execute("BEGIN IMMEDIATE")
         writer.execute(
-            "INSERT INTO pulls VALUES (77, 'open', '2026-10-02T00:00:00Z', ?)",
+            "INSERT INTO pulls(number, state, updated_at, body) VALUES (77, 'open', '2026-10-02T00:00:00Z', ?)",
             (row77.model_dump_json(),),
         )
         writer.execute("COMMIT")
@@ -595,7 +595,7 @@ seed_catalog(repo, [generated_item(1)], reader=READER)
 with pull_catalog._database(repo.home, repo.slug, write=True) as writer:
     writer.execute("BEGIN IMMEDIATE")
     writer.execute(
-        "INSERT INTO pulls VALUES (2, 'open', '2026-10-02T00:00:00Z', ?)",
+        "INSERT INTO pulls(number, state, updated_at, body) VALUES (2, 'open', '2026-10-02T00:00:00Z', ?)",
         (_row(generated_item(2))[0].model_dump_json(),),
     )
     pid = os.fork()

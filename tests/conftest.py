@@ -651,6 +651,9 @@ def _reset_process_caches() -> Generator[None, None, None]:  # pyright: ignore[r
     local_sqlite = sys.modules.get("metabrowser.cache.local_sqlite")
     if local_sqlite is not None:
         local_sqlite.LOCAL_SQLITE_POOL.close_all()
+    pull_catalog = sys.modules.get("metabrowser.builtin_plugins.github.pull_catalog")
+    if pull_catalog is not None:
+        pull_catalog.clear_warm_overlay()
     probe._RESULTS.clear()  # pyright: ignore[reportPrivateUsage]
     tree._IGNORE_CACHE.clear()  # pyright: ignore[reportPrivateUsage]
     events_route._CATALOG_BODY_CACHE.clear()  # pyright: ignore[reportPrivateUsage]

@@ -1105,9 +1105,19 @@ class LocalSqlitePool:
         *,
         value_max_bytes: int = sqlite_access.VALUE_MAX_BYTES,
         cache_kib: int = DEFAULT_CACHE_KIB,
+        inspect_header: Callable[[bytes], None] | None = None,
+        admit_write: Callable[[sqlite3.Connection], None] | None = None,
+        should_vacuum: Callable[[sqlite3.Connection], bool] | None = None,
+        on_vacuumed: Callable[[sqlite3.Connection], None] | None = None,
         lock_name: str = MAINTENANCE_LOCK_NAME,
-    ) -> None:
-        """Run ``VACUUM`` under the database's maintenance :class:`DirLock`."""
+    ) -> bool:
+        """Run ``VACUUM`` under the database's maintenance :class:`DirLock`.
+
+        Returns ``True`` when ``VACUUM`` ran, or ``False`` when *should_vacuum* returned
+        ``False`` after re-checking inside :class:`DirLock`. When *on_vacuumed* is given,
+        it commits inside ``BEGIN IMMEDIATE`` before a best-effort ``TRUNCATE`` checkpoint
+        reclaims the compacted WAL frames back into the main database file.
+        """
         directory, _, _ = relative_path.rpartition("/")
         lock_parent = home / directory if directory else home
         with (
@@ -1117,14 +1127,60 @@ class LocalSqlitePool:
                 relative_path,
                 value_max_bytes=value_max_bytes,
                 cache_kib=cache_kib,
+                inspect_header=inspect_header,
+                admit_write=admit_write,
             ) as conn,
         ):
-            previous_attached = conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 1)
-            try:
-                conn.execute("VACUUM")
-            finally:
-                conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, previous_attached)
-            conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
+            if should_vacuum is not None:
+                conn.execute("BEGIN")
+                try:
+                    proceed = should_vacuum(conn)
+                finally:
+                    with contextlib.suppress(sqlite3.Error):
+                        if conn.in_transaction:
+                            conn.execute("ROLLBACK")
+                if not proceed:
+                    return False
+
+            deadline = time.monotonic() + WRITE_RETRY_BUDGET_S
+            backoff = WRITE_RETRY_MIN_S
+            while True:
+                _check_abandoned()
+                previous_attached = conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 1)
+                try:
+                    conn.execute("VACUUM")
+                    break
+                except sqlite3.OperationalError as exc:
+                    if not _is_busy_error(exc) or time.monotonic() >= deadline:
+                        raise
+                    jitter = random.uniform(WRITE_RETRY_MIN_S, min(backoff, WRITE_RETRY_MAX_S))
+                    _sleep_cancelable(min(jitter, max(0.0, deadline - time.monotonic())))
+                    backoff = min(backoff * 2, WRITE_RETRY_MAX_S)
+                finally:
+                    conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, previous_attached)
+
+            if on_vacuumed is not None:
+                record_deadline = time.monotonic() + WRITE_RETRY_BUDGET_S
+                record_backoff = WRITE_RETRY_MIN_S
+                while True:
+                    _check_abandoned()
+                    try:
+                        self._execute_immediate_tx(conn, on_vacuumed)
+                        break
+                    except sqlite3.OperationalError as exc:
+                        if not _is_busy_error(exc) or time.monotonic() >= record_deadline:
+                            raise
+                        jitter = random.uniform(
+                            WRITE_RETRY_MIN_S, min(record_backoff, WRITE_RETRY_MAX_S)
+                        )
+                        _sleep_cancelable(min(jitter, max(0.0, record_deadline - time.monotonic())))
+                        record_backoff = min(record_backoff * 2, WRITE_RETRY_MAX_S)
+
+            with contextlib.suppress(sqlite3.Error):
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            with contextlib.suppress(sqlite3.Error):
+                conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
+            return True
 
     def passive_checkpoint(
         self,

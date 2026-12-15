@@ -1664,6 +1664,30 @@ def delete_repo_op(home: Path, slug: str, key: str) -> None:
     )
 
 
+def _downgrade_pulls_to_pre_v6(db: Any, *, keep_activity_indexes: bool) -> None:
+    """Restore the pre-v6 4-column ``pulls`` table without v6 indexes or ``pulls_fts``."""
+    db.execute("DROP TABLE IF EXISTS pulls_fts")
+    db.execute("DROP INDEX IF EXISTS pulls_head_repo_number")
+    db.execute("DROP INDEX IF EXISTS pulls_author_number")
+    db.execute("DROP INDEX IF EXISTS pulls_updated_number")
+    db.execute("DROP INDEX IF EXISTS pulls_state_updated_number")
+    db.execute("ALTER TABLE pulls RENAME TO pulls_v6_old")
+    db.execute(
+        "CREATE TABLE pulls(number INTEGER PRIMARY KEY, state TEXT NOT NULL, "
+        "updated_at TEXT NOT NULL, body TEXT NOT NULL)"
+    )
+    db.execute(
+        "INSERT INTO pulls(number, state, updated_at, body) "
+        "SELECT number, state, updated_at, body FROM pulls_v6_old"
+    )
+    db.execute("DROP TABLE pulls_v6_old")
+    if keep_activity_indexes:
+        db.execute("CREATE INDEX pulls_updated_number ON pulls(updated_at DESC, number DESC)")
+        db.execute(
+            "CREATE INDEX pulls_state_updated_number ON pulls(state, updated_at DESC, number DESC)"
+        )
+
+
 def make_released_catalog(repository: ListedRepository, **updates: object) -> None:
     """Restore the released schema-1 rollback catalog: creation-ordered, v1 cursors, no status.
 
@@ -1671,10 +1695,12 @@ def make_released_catalog(repository: ListedRepository, **updates: object) -> No
     """
     import sqlite3
 
+    from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
     from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
 
     relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
     LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    clear_warm_overlay()
     path = repository.home / relative
     with contextlib.closing(sqlite3.connect(path)) as db, db:
         db.execute("PRAGMA journal_mode=DELETE")
@@ -1682,8 +1708,7 @@ def make_released_catalog(repository: ListedRepository, **updates: object) -> No
         db.execute("DROP TABLE IF EXISTS repo_ops")
         db.execute("DROP TABLE IF EXISTS blob_meta")
         db.execute("DROP TABLE IF EXISTS pull_status")
-        db.execute("DROP INDEX pulls_updated_number")
-        db.execute("DROP INDEX pulls_state_updated_number")
+        _downgrade_pulls_to_pre_v6(db, keep_activity_indexes=False)
         db.execute("CREATE INDEX pulls_state_number ON pulls(state, number DESC)")
         db.execute("PRAGMA user_version=1")
         (value,) = db.execute("SELECT value FROM checkpoint").fetchone()
@@ -1697,34 +1722,60 @@ def make_v3_catalog(repository: ListedRepository) -> None:
     """Downgrade a catalog to the released 0.17.0 schema-3 rollback-journal format."""
     import sqlite3
 
+    from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
     from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
 
     relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
     LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    clear_warm_overlay()
     path = repository.home / relative
-    with contextlib.closing(sqlite3.connect(path)) as db, db:
-        db.execute("DROP TABLE IF EXISTS pull_ops")
-        db.execute("DROP TABLE IF EXISTS repo_ops")
-        db.execute("DROP TABLE IF EXISTS blob_meta")
+    with contextlib.closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
-        db.execute("PRAGMA user_version=3")
+        with db:
+            db.execute("DROP TABLE IF EXISTS pull_ops")
+            db.execute("DROP TABLE IF EXISTS repo_ops")
+            db.execute("DROP TABLE IF EXISTS blob_meta")
+            _downgrade_pulls_to_pre_v6(db, keep_activity_indexes=True)
+            db.execute("PRAGMA user_version=3")
 
 
 def make_v4_catalog(repository: ListedRepository) -> None:
     """Downgrade a catalog to the schema-4 WAL format (before v5 operational/blob tables)."""
     import sqlite3
 
+    from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
     from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
 
     relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
     LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    clear_warm_overlay()
     path = repository.home / relative
-    with contextlib.closing(sqlite3.connect(path)) as db, db:
-        db.execute("DROP TABLE IF EXISTS pull_ops")
-        db.execute("DROP TABLE IF EXISTS repo_ops")
-        db.execute("DROP TABLE IF EXISTS blob_meta")
+    with contextlib.closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
-        db.execute("PRAGMA user_version=4")
+        with db:
+            db.execute("DROP TABLE IF EXISTS pull_ops")
+            db.execute("DROP TABLE IF EXISTS repo_ops")
+            db.execute("DROP TABLE IF EXISTS blob_meta")
+            _downgrade_pulls_to_pre_v6(db, keep_activity_indexes=True)
+            db.execute("PRAGMA user_version=4")
+
+
+def make_v5_catalog(repository: ListedRepository) -> None:
+    """Downgrade a catalog to the schema-5 WAL format (before v6 scalar columns and FTS5)."""
+    import sqlite3
+
+    from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
+    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+
+    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    clear_warm_overlay()
+    path = repository.home / relative
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        with db:
+            _downgrade_pulls_to_pre_v6(db, keep_activity_indexes=True)
+            db.execute("PRAGMA user_version=5")
 
 
 def seed_catalog(

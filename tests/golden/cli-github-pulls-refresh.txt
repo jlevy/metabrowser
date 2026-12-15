@@ -696,11 +696,6 @@ status: 200
 {
   "rows": [
     {
-      "number": 605,
-      "title": "Work item 605",
-      "state": "open"
-    },
-    {
       "number": 599,
       "title": "Work item 599",
       "state": "open"
@@ -753,6 +748,11 @@ status: 200
     {
       "number": 589,
       "title": "Work item 589",
+      "state": "open"
+    },
+    {
+      "number": 588,
+      "title": "Work item 588",
       "state": "open"
     }
   ],
