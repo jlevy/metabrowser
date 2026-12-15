@@ -3914,7 +3914,20 @@
           return false;
         }
         if (active !== null && active !== handle) {
-          disposeOf(active, activeDispose ?? undefined);
+          const previous = active;
+          const previousDispose = activeDispose;
+          active = null;
+          activeDispose = null;
+          try {
+            disposeOf(previous, previousDispose ?? undefined);
+          } catch (error) {
+            disposeOf(handle, disposeHandle);
+            throw error;
+          }
+          if (token !== current) {
+            disposeOf(handle, disposeHandle);
+            return false;
+          }
         }
         active = handle ?? null;
         activeDispose = typeof disposeHandle === "function" ? disposeHandle : null;
@@ -3983,7 +3996,7 @@
       const candidateOffer = event.offer !== undefined ? event.offer : drawn;
       if (candidateOffer !== null && candidateOffer.key === earlier.key) {
         return {
-          action: drawn === null ? "show" : "keep",
+          action: drawn === null ? "show" : drawn.key === earlier.key ? "keep" : "follow",
           drawn: earlier,
           pinned: false,
           followed: null,

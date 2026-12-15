@@ -847,6 +847,215 @@ async function d4ReadRevisionRegressions(tree) {
     }
     ctrl.dispose();
   }
+
+  // A3: Failed GET reads must advance readRevision so a delayed POST failure or 202
+  // (listed_from: null) cannot overwrite a newer read error or erase held rows.
+  for (const mode of ["post-error", "post-202-absent"]) {
+    const timers = new Map();
+    let timerId = 0;
+    let clock = 0;
+    let lastModel = null;
+    let releasePost = null;
+    const seenMethods = [];
+    const initialEnvelope =
+      mode === "post-error"
+        ? baseEnvelope({ listed_from: null, state: "absent" })
+        : baseEnvelope({
+            listed_from: "github",
+            generation: "a3-gen-1",
+            state: "stale",
+            fetched: 4,
+            complete: true,
+            offset: 0,
+            limit: 3000,
+            rows: [row("a.py"), row("b.py"), row("c.py"), row("d.py")],
+          });
+    let getCount = 0;
+    const ctrl = tree.createFileTreeController(
+      {
+        tree: shared,
+        request: (method) => {
+          seenMethods.push(method);
+          if (method === "POST") {
+            return new Promise((resolve) => {
+              releasePost = () =>
+                resolve(
+                  mode === "post-error"
+                    ? { status: 503, etag: null, body: null }
+                    : {
+                        status: 202,
+                        etag: null,
+                        body: {
+                          files: baseEnvelope({
+                            listed_from: null,
+                            state: "pending",
+                            refreshing: true,
+                          }),
+                        },
+                      },
+                );
+            });
+          }
+          getCount += 1;
+          if (getCount === 1) {
+            return Promise.resolve({ status: 200, etag: null, body: initialEnvelope });
+          }
+          return Promise.resolve({ status: 500, etag: null, body: null });
+        },
+        schedule: (cb, ms) => {
+          const id = ++timerId;
+          timers.set(id, { cb, at: clock + ms });
+          return id;
+        },
+        cancel: (id) => timers.delete(id),
+        now: () => clock,
+        isVisible: () => true,
+        render: (next) => {
+          lastModel = next;
+        },
+        open: () => {},
+        page: () => null,
+        markAnchor: () => {},
+        markCurrent: () => {},
+        markMuted: () => {},
+        leave: () => {},
+        formatTime: () => "12:00",
+        formatCount: (n) => String(n),
+      },
+      { number: 7, autoExpandFiles: 10 },
+    );
+    ctrl.setShown(true);
+    ctrl.expand();
+    await settleLocal();
+    const pollFail = [...timers.entries()][0];
+    timers.delete(pollFail[0]);
+    clock = pollFail[1].at;
+    pollFail[1].cb();
+    await settleLocal();
+    // Newer GET failed with 500; now resolve older POST.
+    releasePost();
+    await settleLocal();
+    if (mode === "post-202-absent" && lastModel.rows.length !== 4) {
+      throw Error(`A3 (${mode}): delayed POST 202 erased rows (${lastModel.rows.length})`);
+    }
+    seenMethods.length = 0;
+    ctrl.retry();
+    await settleLocal();
+    if (seenMethods[0] !== "GET") {
+      throw Error(`A3 (${mode}): Retry must repeat GET, got ${seenMethods[0]}`);
+    }
+    ctrl.dispose();
+  }
+
+  // B6: A stale POST rejected by readRevision must not call scheduleNext and cancel
+  // poll()'s immediate 0ms list-restart timer.
+  {
+    const timers = new Map();
+    let timerId = 0;
+    let clock = 0;
+    let releasePost = null;
+    let getCount = 0;
+    const ctrl = tree.createFileTreeController(
+      {
+        tree: shared,
+        request: (method) => {
+          if (method === "POST") {
+            return new Promise((resolve) => {
+              releasePost = () =>
+                resolve({
+                  status: 202,
+                  etag: null,
+                  body: {
+                    files: baseEnvelope({
+                      listed_from: "github",
+                      generation: "b6-gen-1",
+                      state: "stale",
+                      fetched: 2,
+                      complete: false,
+                      refreshing: true,
+                    }),
+                  },
+                });
+            });
+          }
+          getCount += 1;
+          if (getCount === 1) {
+            return Promise.resolve({
+              status: 200,
+              etag: null,
+              body: baseEnvelope({
+                listed_from: "github",
+                generation: "b6-gen-1",
+                state: "stale",
+                fetched: 2,
+                complete: false,
+                offset: 0,
+                limit: 1,
+                rows: [row("a.py")],
+              }),
+            });
+          }
+          // Mid-pagination GET returns a different list identity -> holder restarts at offset=0
+          // and poll() schedules an immediate 0ms timer.
+          return Promise.resolve({
+            status: 200,
+            etag: null,
+            body: baseEnvelope({
+              listed_from: "github",
+              generation: "b6-gen-2",
+              state: "current",
+              fetched: 1,
+              complete: true,
+              offset: 1,
+              limit: 1,
+              rows: [row("b.py")],
+            }),
+          });
+        },
+        schedule: (cb, ms) => {
+          const id = ++timerId;
+          timers.set(id, { cb, ms, at: clock + ms });
+          return id;
+        },
+        cancel: (id) => timers.delete(id),
+        now: () => clock,
+        isVisible: () => true,
+        render: () => {},
+        open: () => {},
+        page: () => null,
+        markAnchor: () => {},
+        markCurrent: () => {},
+        markMuted: () => {},
+        leave: () => {},
+        formatTime: () => "12:00",
+        formatCount: (n) => String(n),
+      },
+      { number: 7, autoExpandFiles: 10 },
+    );
+    ctrl.setShown(true);
+    ctrl.expand();
+    await settleLocal();
+    const page2 = [...timers.entries()][0];
+    timers.delete(page2[0]);
+    clock = page2[1].at;
+    page2[1].cb();
+    await settleLocal();
+    const delaysBefore = [...timers.values()].map((t) => t.ms);
+    if (delaysBefore.length !== 1 || delaysBefore[0] !== 0) {
+      throw Error(
+        `B6 setup: expected immediate 0ms restart timer, got ${JSON.stringify(delaysBefore)}`,
+      );
+    }
+    releasePost();
+    await settleLocal();
+    const delaysAfter = [...timers.values()].map((t) => t.ms);
+    if (delaysAfter.length !== 1 || delaysAfter[0] !== 0) {
+      throw Error(
+        `B6: stale POST must not replace 0ms restart timer, got ${JSON.stringify(delaysAfter)}`,
+      );
+    }
+    ctrl.dispose();
+  }
 }
 
 main().catch((error) => {

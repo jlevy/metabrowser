@@ -156,14 +156,22 @@ try {
 
   // 2. The reader scrolls the page, then 8 joins again: still adopted automatically, and
   //    preserves the reader's scrolled anchor position across the replacement (D3).
+  //    Shrink the viewport height for this step so the fixture diff genuinely scrolls.
   await mark("second");
-  const body = await centre(".github-pull-stack-page .github-pull-body");
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 360,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await frames();
+  const paneBox = await centre("[data-kpress-viewport]");
   await send("Input.dispatchMouseEvent", {
     type: "mouseWheel",
-    x: body.x,
-    y: body.y,
+    x: paneBox.x,
+    y: paneBox.y,
     deltaX: 0,
-    deltaY: 120,
+    deltaY: 240,
   });
   await frames();
   const SCROLL_ANCHOR = `(() => {
@@ -193,6 +201,8 @@ try {
   await frames();
   const scrollAfter = await evaluate(SCROLL_ANCHOR);
   measured.scroll_after = scrollAfter;
+  await send("Emulation.clearDeviceMetricsOverride");
+  await frames();
   phase("auto-adopted-after-scroll");
   measured.auto_adopted = await shown();
   check(
@@ -201,17 +211,20 @@ try {
       measured.auto_adopted.actionLabel === "Show earlier comparison",
     JSON.stringify(measured.auto_adopted),
   );
-  if (scrollBefore?.scrollable && scrollBefore.scrollTop > 0) {
-    check(
-      "auto-adoption preserves the reader's scrolled place instead of resetting to top",
-      scrollAfter !== null &&
-        scrollAfter.scrollTop > 0 &&
-        (scrollBefore.file === null ||
-          scrollAfter.file !== scrollBefore.file ||
-          Math.abs(scrollAfter.offset - scrollBefore.offset) <= 4),
-      JSON.stringify({ scrollBefore, scrollAfter }),
-    );
-  }
+  check(
+    "fixture scrolled before auto-adoption",
+    Boolean(scrollBefore?.scrollable && scrollBefore.scrollTop > 0),
+    JSON.stringify(scrollBefore),
+  );
+  check(
+    "auto-adoption preserves the reader's scrolled place instead of resetting to top",
+    scrollAfter !== null &&
+      scrollAfter.scrollTop > 0 &&
+      (scrollBefore?.file === null ||
+        (scrollAfter.file === scrollBefore.file &&
+          Math.abs(scrollAfter.offset - scrollBefore.offset) <= 4)),
+    JSON.stringify({ scrollBefore, scrollAfter }),
+  );
   const asked = await evaluate(
     `performance.getEntriesByType("resource").map((entry) => entry.name).filter((name) => name.includes("/api/plugin/github/stack?"))`,
   );

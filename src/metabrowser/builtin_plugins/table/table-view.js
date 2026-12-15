@@ -353,6 +353,9 @@ export function mountTable(container, ctx, host = {}) {
   /** Active AbortController for an in-flight live read, so Pause cancels only live work.
    * @type {AbortController | null} */
   let liveLoading = null;
+  /** Active AbortController for an in-flight non-live rows read, so live work defers to it.
+   * @type {AbortController | null} */
+  let userLoading = null;
   /** @type {ReturnType<typeof setTimeout> | 0} */
   let liveTimer = 0;
   let refreshing = false;
@@ -579,11 +582,14 @@ export function mountTable(container, ctx, host = {}) {
     return sdk.fetchPluginData("table", route, { ...scope, ...params }, { signal });
   }
 
-  async function loadSchema() {
+  /**
+   * @param {{signal?: AbortSignal, canCommit?: () => boolean}} [how]
+   */
+  async function loadSchema(how = {}) {
     const schema = /** @type {{table?: unknown, generation?: string, fields: TableField[]}} */ (
-      /** @type {unknown} */ (await ask("schema", {}, abort.signal))
+      /** @type {unknown} */ (await ask("schema", {}, how.signal ?? abort.signal))
     );
-    if (disposed) {
+    if (disposed || (how.canCommit && !how.canCommit())) {
       return;
     }
     schemaGeneration = schema.generation ?? null;
@@ -621,7 +627,7 @@ export function mountTable(container, ctx, host = {}) {
    * stationary when rows arrive above it, an answer whose rows are the same draws nothing,
    * and a failure is the caller's, after the schema is read again in case the question moved.
    *
-   * @param {{keep?: boolean, live?: boolean, canCommit?: () => boolean}} [how]
+   * @param {{keep?: boolean, live?: boolean, canCommit?: () => boolean, rechecked?: boolean}} [how]
    */
   async function loadRows(how = {}) {
     const seq = ++loadSeq;
@@ -630,6 +636,8 @@ export function mountTable(container, ctx, host = {}) {
     loading = controller;
     if (how.live) {
       liveLoading = controller;
+    } else {
+      userLoading = controller;
     }
     moreFailed = false;
     const question = state;
@@ -669,10 +677,10 @@ export function mountTable(container, ctx, host = {}) {
       if (seq !== loadSeq || disposed || (how.canCommit && !how.canCommit())) {
         return;
       }
-      if (how.live && refresh && held.columns.join("\n") !== columns.join("\n")) {
+      if (how.live && !how.rechecked && refresh && held.columns.join("\n") !== columns.join("\n")) {
         // The columns moved: the schema again, and the question with it if one it names
         // is gone.
-        if (await questionMoved(seq)) {
+        if (await questionMoved(seq, { signal: controller.signal, canCommit: how.canCommit })) {
           return;
         }
         if (how.canCommit && !how.canCommit()) {
@@ -706,13 +714,20 @@ export function mountTable(container, ctx, host = {}) {
       if (seq === loadSeq && !disposed && !isAbort(error) && (!how.canCommit || how.canCommit())) {
         if (!how.live) {
           failed(error);
-        } else if (!(await questionMoved(seq))) {
+        } else if (
+          how.rechecked ||
+          !(await questionMoved(seq, { signal: controller.signal, canCommit: how.canCommit }))
+        ) {
           throw error;
         }
       }
     } finally {
       if (liveLoading === controller) {
         liveLoading = null;
+      }
+      if (userLoading === controller) {
+        userLoading = null;
+        drainRefreshAgain();
       }
       if (seq === loadSeq) {
         root.removeAttribute("aria-busy");
@@ -917,6 +932,25 @@ export function mountTable(container, ctx, host = {}) {
     live.textContent = paused ? "Paused" : "Live";
   }
 
+  /** Reschedule a deferred live refresh once in-flight live or user work settles. */
+  function drainRefreshAgain() {
+    if (
+      !refreshAgain ||
+      refreshing ||
+      userLoading !== null ||
+      recordPane.getAttribute("aria-busy") === "true" ||
+      disposed
+    ) {
+      return;
+    }
+    refreshAgain = false;
+    if (paused) {
+      liveDirty = true;
+    } else {
+      scheduleLive();
+    }
+  }
+
   /**
    * Ask the question again, as refresh() does, and draw what changed automatically.
    */
@@ -924,7 +958,7 @@ export function mountTable(container, ctx, host = {}) {
     if (disposed || paused || !page) {
       return;
     }
-    if (refreshing) {
+    if (refreshing || userLoading !== null) {
       refreshAgain = true;
       return;
     }
@@ -934,7 +968,11 @@ export function mountTable(container, ctx, host = {}) {
     const began = now();
     try {
       if (state.record && !recordPane.hidden) {
-        void showRecord(state.record, true, false, canCommit);
+        if (recordPane.getAttribute("aria-busy") === "true") {
+          refreshAgain = true;
+        } else {
+          void showRecord(state.record, true, false, canCommit);
+        }
       }
       await loadRows({ keep: true, live: true, canCommit });
     } catch (error) {
@@ -944,14 +982,7 @@ export function mountTable(container, ctx, host = {}) {
     } finally {
       refreshing = false;
       liveCost = now() - began;
-      if (refreshAgain) {
-        refreshAgain = false;
-        if (canCommit()) {
-          scheduleLive();
-        } else if (paused) {
-          liveDirty = true;
-        }
-      }
+      drainRefreshAgain();
     }
   }
 
@@ -1013,16 +1044,17 @@ export function mountTable(container, ctx, host = {}) {
    * it named is gone, in which case its rows are read afresh.
    *
    * @param {number} seq the load the refresh began in
+   * @param {{signal?: AbortSignal, canCommit?: () => boolean}} [how]
    */
-  async function questionMoved(seq) {
-    await loadSchema();
-    if (seq !== loadSeq || disposed) {
+  async function questionMoved(seq, how = {}) {
+    await loadSchema(how);
+    if (seq !== loadSeq || disposed || (how.canCommit && !how.canCommit())) {
       return true;
     }
     if (sameRows(answered, state)) {
       return false;
     }
-    await loadRows();
+    await loadRows(how.canCommit ? { live: true, canCommit: how.canCommit, rechecked: true } : {});
     return true;
   }
 
@@ -2605,6 +2637,9 @@ export function mountTable(container, ctx, host = {}) {
     } finally {
       if (seq === recordSeq) {
         recordPane.removeAttribute("aria-busy");
+        if (!again) {
+          drainRefreshAgain();
+        }
       }
     }
   }
@@ -2872,6 +2907,7 @@ export function mountTable(container, ctx, host = {}) {
     releaseRecord();
     // The keyboard was in the record: it goes back to the row the record was opened from.
     const refocus = recordPane.contains(doc.activeElement);
+    recordPane.removeAttribute("aria-busy");
     recordPane.hidden = true;
     recordPane.replaceChildren();
     toolbar.hidden = false;
@@ -2881,6 +2917,7 @@ export function mountTable(container, ctx, host = {}) {
     if (refocus) {
       focusElement()?.focus({ preventScroll: true });
     }
+    drainRefreshAgain();
   }
 
   // ── Hover cards ──────────────────────────────────────────────
@@ -3290,6 +3327,7 @@ export function mountTable(container, ctx, host = {}) {
       disposed = true;
       liveEpoch += 1;
       liveLoading = null;
+      userLoading = null;
       abort.abort();
       loading?.abort();
       resize?.disconnect();

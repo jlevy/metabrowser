@@ -9228,7 +9228,7 @@ export function mountPullPage(container, ctx, mb) {
     const latest =
       shown?.comparison != null ? pullComparisonItem(shown.comparison) : changesState.drawn;
     const next = transitionComparison(changesState, { type: "goBack", offer: latest });
-    if (next.action !== "goBack" || next.drawn === null) {
+    if ((next.action !== "goBack" && next.action !== "follow") || next.drawn === null) {
       return;
     }
     changesState = next;

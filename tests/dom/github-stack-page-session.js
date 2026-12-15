@@ -1057,9 +1057,15 @@ async function main() {
     activity.adopted_omissions.find((notice) => notice.kind === "lacking")?.pulls,
     [8],
   );
+  const expiredWithFailure = {
+    ...newMissing,
+    moved: null,
+    pending: [8, 10],
+    members: activePending.members,
+  };
   activity.pinned_expired_with_failure = page.statusNotices(
-    { ...newMissing, moved: null, pending: [8, 10], members: activePending.members },
-    pinnedBody,
+    expiredWithFailure,
+    page.bodyAnswered(pinnedBody, expiredWithFailure, [10]),
     null,
     [10],
   );
@@ -1301,6 +1307,30 @@ async function main() {
       [c2Env.comparison.key, current.comparison.key],
       "D5: switching since reconciles with fresh 200 and updates rendered since",
     );
+
+    // A5: bodyTaken on a pending or null envelope preserves an active pin and offer.
+    const takenWhilePending = page.bodyTaken(d6PinnedA, pending);
+    assert.equal(takenWhilePending.pinned, true, "A5: pending envelope keeps pin");
+    assert.equal(
+      takenWhilePending.offer?.key,
+      c2Env.comparison.key,
+      "A5: pending envelope keeps existing offer",
+    );
+
+    // A7: onStackRoute scopes scroll-state ownership strictly to /stack/<number> and its active tab.
+    assert.equal(page.onStackRoute("/stack/70", 70, "changes"), true);
+    assert.equal(page.onStackRoute("/stack/70/changes", 70, "changes"), true);
+    assert.equal(page.onStackRoute("/stack/70/changes/src/a.js", 70, "changes"), true);
+    assert.equal(page.onStackRoute("/stack/70/docs", 70, "docs"), true);
+    assert.equal(page.onStackRoute("/stack/70/guided", 70, "changes"), false);
+    assert.equal(page.onStackRoute("/stack/71/changes", 70, "changes"), false);
+    assert.equal(page.onStackRoute("/pull/99/files", 70, "changes"), false);
+
+    // B4: bodyEarlier adopts A unpinned when upstream envelope already reverted to A.
+    const revertedEarlier = page.bodyEarlier(d6AfterB, current);
+    assert.equal(revertedEarlier.drawn?.key, current.comparison.key, "B4: switches drawn to A");
+    assert.equal(revertedEarlier.pinned, false, "B4: already-reverted goBack stays unpinned");
+    assert.equal(revertedEarlier.offer, null, "B4: already-reverted goBack has no offer");
   }
 
   const delays = {

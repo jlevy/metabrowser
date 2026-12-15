@@ -902,8 +902,8 @@ export function createFileTreeController(deps, options) {
       if (inflight !== controller || controller.signal.aborted || !live()) {
         return;
       }
+      readRevision += 1;
       if (response.status === 200 && isFilesEnvelope(response.body)) {
-        readRevision += 1;
         envelope = response.body;
         error = null;
         const changed = take(holder.accept(whole(envelope)));
@@ -918,6 +918,7 @@ export function createFileTreeController(deps, options) {
       if (inflight !== controller || controller.signal.aborted || !live()) {
         return;
       }
+      readRevision += 1;
       error = {
         operation: "read",
         message:
@@ -953,12 +954,14 @@ export function createFileTreeController(deps, options) {
     missingSettled = false;
     askedAt = deps.now();
     render();
+    let applied = false;
     try {
       const response = await source.refresh(retry, controller.signal);
       if (controller.signal.aborted || !live()) {
         return;
       }
       if (readRevision === askedRevision) {
+        applied = true;
         const answer = /** @type {{files?: unknown, code?: unknown} | null} */ (response.body);
         if (
           (response.status === 202 || response.status === 200) &&
@@ -992,6 +995,7 @@ export function createFileTreeController(deps, options) {
         return;
       }
       if (readRevision === askedRevision) {
+        applied = true;
         error = { operation: "refresh", message: "The request to list the files failed." };
       }
     } finally {
@@ -1000,8 +1004,10 @@ export function createFileTreeController(deps, options) {
       }
     }
     render();
-    // An answer that says the list holds files the tree has none of is read at once.
-    scheduleNext(rowsDue());
+    if (applied) {
+      // An answer that says the list holds files the tree has none of is read at once.
+      scheduleNext(rowsDue());
+    }
   }
 
   /**

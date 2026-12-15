@@ -462,6 +462,82 @@ for (const name of [
       mount.currentHandle() === null && disposed.join(",") === "B,A1,A2",
       disposed.join(","),
     );
+
+    // B3: commit() is re-entrancy-safe under invalidate(), claim()+commit(), and throwing dispose().
+    const m1 = createMountClaim();
+    const log1 = [];
+    const r1 = m1.claim();
+    m1.commit(r1, {
+      dispose() {
+        log1.push("H1");
+        m1.invalidate();
+      },
+    });
+    const r2 = m1.claim();
+    const ok1 = m1.commit(r2, {
+      dispose() {
+        log1.push("H2");
+      },
+    });
+    check(
+      "createMountClaim commit handles re-entrant invalidate without double-dispose or stale install",
+      ok1 === false && m1.currentHandle() === null && log1.join(",") === "H1,H2",
+      `${ok1} ${log1.join(",")}`,
+    );
+
+    const m2 = createMountClaim();
+    const log2 = [];
+    const h3 = {
+      id: "H3",
+      dispose() {
+        log2.push("H3");
+      },
+    };
+    const s1 = m2.claim();
+    m2.commit(s1, {
+      dispose() {
+        log2.push("H1");
+        const s3 = m2.claim();
+        m2.commit(s3, h3);
+      },
+    });
+    const s2 = m2.claim();
+    const ok2 = m2.commit(s2, {
+      dispose() {
+        log2.push("H2");
+      },
+    });
+    check(
+      "createMountClaim commit handles re-entrant claim+commit without leaking H3",
+      ok2 === false && m2.currentHandle() === h3 && log2.join(",") === "H1,H2",
+      `${ok2} ${m2.currentHandle()?.id} ${log2.join(",")}`,
+    );
+
+    const m3 = createMountClaim();
+    const log3 = [];
+    const e1 = m3.claim();
+    m3.commit(e1, {
+      dispose() {
+        log3.push("H1");
+        throw new Error("boom");
+      },
+    });
+    const e2 = m3.claim();
+    let threw = false;
+    try {
+      m3.commit(e2, {
+        dispose() {
+          log3.push("H2");
+        },
+      });
+    } catch {
+      threw = true;
+    }
+    check(
+      "createMountClaim commit clears active and disposes incoming handle when previous dispose throws",
+      threw && m3.currentHandle() === null && log3.join(",") === "H1,H2",
+      `${threw} ${log3.join(",")}`,
+    );
   }
   // transitionLiveComparison: unified view/history/offer invariants (D6, D8).
   {
@@ -546,6 +622,20 @@ for (const name of [
         !st.pinned &&
         st.followed === null &&
         st.offer === null,
+    );
+    // B4: goBack with candidateOffer matching earlier while drawn differs returns "follow", never "keep".
+    const revertedGoBack = transitionLiveComparison(
+      { drawn: B, pinned: false, followed: A, offer: null },
+      { type: "goBack", offer: A },
+    );
+    check(
+      "transitionLiveComparison goBack returns follow when offer already reverted to earlier",
+      revertedGoBack.action === "follow" &&
+        revertedGoBack.drawn === A &&
+        !revertedGoBack.pinned &&
+        revertedGoBack.followed === null &&
+        revertedGoBack.offer === null,
+      JSON.stringify(revertedGoBack),
     );
   }
   check(

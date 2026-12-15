@@ -1571,6 +1571,418 @@ async function d2d3d5MountRegressions(page, baseMb, poll, press) {
       );
       mounted.dispose();
     }
+
+    // ── A4: Microtask disposal between mountGuidedReview and adoptGuided disposes guide once ──
+    {
+      let guideDisposes = 0;
+      let disposeMidMount = null;
+      const guidedEnv = stack(revision(7), drawnFirst);
+      globalThis.fetch = async (route) => {
+        const url = String(route);
+        if (url.startsWith("/api/plugin/github/stack?")) {
+          return { status: 200, headers: { get: () => null }, json: async () => guidedEnv };
+        }
+        return { status: 200, headers: { get: () => null }, json: async () => ({}) };
+      };
+      const origCreateMount = baseMb.createMountClaim ?? window.metabrowser.createMountClaim;
+      const container = new Element("main");
+      const mounted = page.mountStackPage(
+        container,
+        { number: 70, tab: "guided" },
+        {
+          ...baseMb,
+          createMountClaim: () => {
+            const inner = origCreateMount();
+            return {
+              ...inner,
+              isCurrent(token) {
+                const ok = inner.isCurrent(token);
+                // Schedule page disposal right after paintGuided checks owns() and calls
+                // mountGuidedReview, firing in the microtask before adoptGuided runs.
+                if (ok && disposeMidMount === null) {
+                  disposeMidMount = true;
+                  Promise.resolve().then(() => {
+                    mounted.dispose();
+                  });
+                }
+                return ok;
+              },
+              commit(token, h, disposeFn) {
+                const wrapped =
+                  h && typeof h.dispose === "function"
+                    ? {
+                        ...h,
+                        dispose() {
+                          guideDisposes += 1;
+                          h.dispose();
+                        },
+                      }
+                    : h;
+                return inner.commit(token, wrapped, disposeFn);
+              },
+            };
+          },
+          getRegisteredView: () => ({
+            prefetch: async () => ({
+              manifest: {
+                files: [],
+                totals: { files: 0, additions: 0, deletions: 0, exact: true },
+                truncated: false,
+              },
+            }),
+            summary: async () => ({ dispose() {} }),
+            render: async () => ({ dispose() {} }),
+          }),
+        },
+      );
+      await settle();
+      assert.equal(guideDisposes, 1, "A4: invalidated guided view handle is disposed once");
+    }
+
+    // ── A6 + B2: Probe goes through controller (error recovery, stale poll fenced, expired->repoll) ──
+    {
+      const kA = "ab-probe-a".padEnd(32, "a").slice(0, 32);
+      const kB = "ab-probe-b".padEnd(32, "b").slice(0, 32);
+      const kC = "ab-probe-c".padEnd(32, "c").slice(0, 32);
+      const pA = { ...drawnFirst, key: kA, left: "1".repeat(40) };
+      const pB = { ...belowMoved, key: kB, left: "2".repeat(40) };
+      const pC = { ...belowMoved, key: kC, left: "3".repeat(40), right: "9".repeat(40) };
+      const envA = { ...stack(revision(1), pA), guide: null };
+      const envB = { ...stack(revision(1), pB), guide: null, moved: { since: kA, members: [] } };
+      const envCFromA = { ...stack(revision(1), pC), guide: null, moved: null };
+      const envCFromB = {
+        ...stack(revision(2), pC),
+        guide: null,
+        fetched_at: "2026-09-17T12:06:00Z",
+        moved: { since: kB, members: [] },
+      };
+
+      // B2a + B2b: failed 500 poll -> probe retained -> subsequent 500 poll still surfaces error;
+      // and an older in-flight poll resolving after a newer reverted probe cannot overwrite A.
+      let mode = "A";
+      let releaseSlowPoll = null;
+      const renderedKeys = [];
+      globalThis.fetch = (route) => {
+        const url = String(route);
+        if (!url.startsWith("/api/plugin/github/stack?")) {
+          return Promise.resolve({
+            status: 200,
+            headers: { get: () => null },
+            json: async () => ({}),
+          });
+        }
+        if (mode === "A") {
+          return Promise.resolve({
+            status: 200,
+            headers: { get: () => null },
+            json: async () => envA,
+          });
+        }
+        if (mode === "B") {
+          return Promise.resolve({
+            status: 200,
+            headers: { get: () => null },
+            json: async () => envB,
+          });
+        }
+        if (mode === "500") {
+          return Promise.resolve({
+            status: 500,
+            headers: { get: () => null },
+            json: async () => null,
+          });
+        }
+        if (mode === "probe-retained") {
+          return Promise.resolve({
+            status: 200,
+            headers: { get: () => null },
+            json: async () => envB,
+          });
+        }
+        if (mode === "slow-poll-vs-revert") {
+          if (url.includes(`since=${kB}`)) {
+            return new Promise((resolve) => {
+              releaseSlowPoll = () =>
+                resolve({ status: 200, headers: { get: () => null }, json: async () => envB });
+            });
+          }
+          // Probe for kA says upstream reverted to A.
+          return Promise.resolve({
+            status: 200,
+            headers: { get: () => null },
+            json: async () => envA,
+          });
+        }
+        return Promise.resolve({
+          status: 200,
+          headers: { get: () => null },
+          json: async () => envB,
+        });
+      };
+      const diffView = {
+        async prefetch() {
+          return {
+            manifest: {
+              files: [],
+              totals: { files: 0, additions: 0, deletions: 0, exact: true },
+              truncated: false,
+            },
+          };
+        },
+        async summary() {
+          return { dispose() {} };
+        },
+        async render(_host, options) {
+          const match = [pA, pB, pC].find((p) => p.left === options.comparison.left);
+          renderedKeys.push(match?.key ?? "other");
+          return { dispose() {} };
+        },
+      };
+      const container = new Element("main");
+      const mounted = page.mountStackPage(
+        container,
+        { number: 70, tab: "changes" },
+        { ...baseMb, getRegisteredView: () => diffView },
+      );
+      await settle();
+      mode = "B";
+      await poll();
+      await settle();
+      // Poll fails with 500 -> read error shown.
+      mode = "500";
+      await poll();
+      await settle();
+      assert.ok(
+        container.textContent.includes("Could not read this stack."),
+        "B2a setup: 500 poll shows read error",
+      );
+      // Probe succeeds (retained) -> clears error in BOTH page and controller.
+      mode = "probe-retained";
+      container.querySelector(".github-pull-stack-take").events.get("click")();
+      await settle();
+      assert.equal(
+        container.textContent.includes("Could not read this stack."),
+        false,
+        "B2a: successful probe clears read error",
+      );
+      // Subsequent 500 poll MUST surface the read error again (not suppressed).
+      mode = "500";
+      await poll();
+      await settle();
+      assert.ok(
+        container.textContent.includes("Could not read this stack."),
+        "B2a: subsequent 500 poll still surfaces read error after probe",
+      );
+      mounted.dispose();
+
+      // B2b: older in-flight poll for since=B resolving after reverted probe for since=A is ignored.
+      renderedKeys.length = 0;
+      mode = "A";
+      const container2 = new Element("main");
+      const mounted2 = page.mountStackPage(
+        container2,
+        { number: 70, tab: "changes" },
+        { ...baseMb, getRegisteredView: () => diffView },
+      );
+      await settle();
+      mode = "B";
+      await poll();
+      await settle();
+      mode = "slow-poll-vs-revert";
+      // Fire scheduled poll (starts slow GET with since=kB).
+      await poll();
+      assert.equal(typeof releaseSlowPoll, "function", "B2b setup: slow poll in flight");
+      // Click Show earlier comparison while slow poll is still pending -> probe reverts to A.
+      container2.querySelector(".github-pull-stack-take").events.get("click")();
+      await settle();
+      assert.deepEqual(renderedKeys, [kA, kB, kA], "B2b: reverted probe draws A");
+      // Older slow poll now resolves with envB: MUST be discarded.
+      releaseSlowPoll();
+      await settle();
+      assert.deepEqual(
+        renderedKeys,
+        [kA, kB, kA],
+        "B2b: stale in-flight poll cannot overwrite newer reverted probe",
+      );
+      mounted2.dispose();
+
+      // A6: expired probe (since=A -> envC with moved:null) while drawn is B retires A and
+      // re-polls with since=B, preserving backtrack link to B and firing refreshDetailListeners.
+      renderedKeys.length = 0;
+      const seenSince = [];
+      let detailTicks = 0;
+      let a6Phase = "A";
+      globalThis.fetch = async (route) => {
+        const url = String(route);
+        if (!url.startsWith("/api/plugin/github/stack?")) {
+          return { status: 200, headers: { get: () => null }, json: async () => ({}) };
+        }
+        const m = /[?&]since=([^&]+)/.exec(url);
+        seenSince.push(m ? m[1] : null);
+        if (a6Phase === "A") {
+          return { status: 200, headers: { get: () => null }, json: async () => envA };
+        }
+        if (a6Phase === "B") {
+          return { status: 200, headers: { get: () => null }, json: async () => envB };
+        }
+        if (m?.[1] === kA) {
+          return { status: 200, headers: { get: () => null }, json: async () => envCFromA };
+        }
+        return { status: 200, headers: { get: () => null }, json: async () => envCFromB };
+      };
+      const container3 = new Element("main");
+      const mounted3 = page.mountStackPage(
+        container3,
+        { number: 70, tab: "changes" },
+        { ...baseMb, getRegisteredView: () => diffView },
+      );
+      mounted3.onRefreshDetail(() => {
+        detailTicks += 1;
+      });
+      await settle();
+      a6Phase = "B";
+      await poll();
+      await settle();
+      a6Phase = "C";
+      container3.querySelector(".github-pull-stack-take").events.get("click")();
+      await settle();
+      assert.deepEqual(renderedKeys, [kA, kB, kC], "A6: expired probe to C re-polls and adopts C");
+      assert.equal(
+        seenSince.at(-1),
+        kB,
+        "A6: follow-up poll queries since=B so B retention is preserved",
+      );
+      assert.equal(
+        container3.querySelector(".github-pull-stack-take")?.textContent,
+        "Show earlier comparison",
+        "A6: backtrack link to B is preserved after moving B -> C",
+      );
+      assert.ok(detailTicks >= 1, "A6: refreshDetailListeners notified on fetched_at update");
+      mounted3.dispose();
+    }
+
+    // ── B5 + A7: Tab switch clears scrollPlace holdThrough; foreign pathname blocks history writes ──
+    {
+      const savedResize = globalThis.ResizeObserver;
+      const savedHistory = window.history;
+      const savedLocation = window.location;
+      const savedDocAdd = document.addEventListener;
+      const savedDocRemove = document.removeEventListener;
+      const resizeCallbacks = [];
+      let historyState = null;
+      const docListeners = new Map();
+      globalThis.ResizeObserver = class {
+        constructor(cb) {
+          resizeCallbacks.push(cb);
+        }
+        observe() {}
+        disconnect() {}
+      };
+      window.history = {
+        get state() {
+          return historyState;
+        },
+        replaceState(next) {
+          historyState = next;
+        },
+      };
+      window.location = { pathname: "/stack/70/changes", hash: "" };
+      document.addEventListener = (type, fn) => {
+        docListeners.set(type, fn);
+      };
+      document.removeEventListener = (type, fn) => {
+        if (docListeners.get(type) === fn) {
+          docListeners.delete(type);
+        }
+      };
+      try {
+        const k1 = "b5-hold-a".padEnd(32, "a").slice(0, 32);
+        const k2 = "b5-hold-b".padEnd(32, "b").slice(0, 32);
+        const c1 = { ...drawnFirst, key: k1, left: "4".repeat(40) };
+        const c2 = { ...belowMoved, key: k2, left: "5".repeat(40) };
+        let envNow = { ...stack(revision(1), c1), guide: null };
+        globalThis.fetch = async (route) => {
+          const url = String(route);
+          if (url.startsWith("/api/plugin/github/stack?")) {
+            return { status: 200, headers: { get: () => null }, json: async () => envNow };
+          }
+          return { status: 200, headers: { get: () => null }, json: async () => ({}) };
+        };
+        const pane = new Element("div");
+        pane.scrollTop = 0;
+        pane.getBoundingClientRect = () => ({ top: 0 });
+        const container = new Element("main");
+        container.closest = (sel) => (sel === "[data-kpress-viewport]" ? pane : null);
+        const diffView = {
+          async prefetch() {
+            return {
+              manifest: {
+                files: [],
+                totals: { files: 0, additions: 0, deletions: 0, exact: true },
+                truncated: false,
+              },
+            };
+          },
+          async summary() {
+            return { dispose() {} };
+          },
+          async render(host, options) {
+            const sec = new Element("section");
+            sec.className = "diff-file";
+            sec.getBoundingClientRect = () => ({ top: 1000 - pane.scrollTop });
+            host.append(sec);
+            return {
+              dispose() {},
+              pathForSection: () => (options.docs ? "docs/a.md" : "src/c.js"),
+              sectionForPath: (p) => (p === "src/c.js" && !options.docs ? sec : null),
+            };
+          },
+        };
+        const mounted = page.mountStackPage(
+          container,
+          { number: 70, tab: "changes" },
+          { ...baseMb, getRegisteredView: () => diffView },
+        );
+        await settle();
+        // Scroll Changes to 1040, trigger auto-follow (engages holdThrough), then switch to Docs at 0.
+        pane.scrollTop = 1040;
+        envNow = { ...stack(revision(1), c2), guide: null, moved: { since: k1, members: [] } };
+        await poll();
+        await settle();
+        pane.scrollTop = 0;
+        window.location.pathname = "/stack/70/docs";
+        mounted.setTab("docs");
+        await settle();
+        for (const cb of resizeCallbacks) {
+          cb();
+        }
+        assert.equal(
+          pane.scrollTop,
+          0,
+          "B5: ResizeObserver after switching Changes -> Docs must not snap Docs scrollTop",
+        );
+
+        // A7: Moving location.pathname to another route before dispose blocks scroll-place writes.
+        historyState = { foreign: true };
+        pane.scrollTop = 320;
+        window.location.pathname = "/pull/99/files";
+        pane.events.get("scroll")?.();
+        mounted.flush();
+        docListeners.get("click")?.({ target: new Element("a") });
+        assert.deepEqual(
+          historyState,
+          { foreign: true },
+          "A7: keepPlace must not write stack scroll state onto /pull/99/files history entry",
+        );
+        mounted.dispose();
+      } finally {
+        globalThis.ResizeObserver = savedResize;
+        window.history = savedHistory;
+        window.location = savedLocation;
+        document.addEventListener = savedDocAdd;
+        document.removeEventListener = savedDocRemove;
+      }
+    }
   } finally {
     document.activeElement = savedActive;
     Element.prototype.focus = savedFocus;

@@ -646,20 +646,36 @@ export function stackUpdating(envelope, body, failed, active) {
 }
 
 /**
+ * Whether *pathname* belongs to stack *number* (`/stack/<n>`, `/stack/<n>/<tab>`, or
+ * `/stack/<n>/changes/<path>`). Pure.
+ *
+ * @param {string} pathname
+ * @param {number} number
+ * @param {string} tab
+ */
+export function onStackRoute(pathname, number, tab) {
+  const base = `/stack/${number}`;
+  const here = pathname.replace(/\/$/, "");
+  if (here === base) {
+    return true;
+  }
+  const route = `${base}/${tab}`;
+  return here === route || (tab === "changes" && here.startsWith(`${route}/`));
+}
+
+/**
  * What the header's notice boxes say, in order: the read's failure, then what became of
- * the stack since the drawn comparison (`answerAction`): a newer comparison offered while
- * the reader pinned an earlier one, or a quiet note naming what changed when the page
- * automatically followed a newer comparison (with a way back when retained), then the
- * members its top lacks and terminal fetch failures.
+ * the stack since the drawn comparison (`body.offer` when pinned, or `body.followed` after
+ * an automatic follow with a way back when retained), then the members its top lacks and
+ * terminal fetch failures.
  *
  * @param {StackEnvelope | null} envelope
  * @param {StackBody} body What the body draws.
  * @param {string | null} error
  * @param {number[]} failed The members whose fetch ended without a usable record.
- * @param {{since?: string | null, resolve?: Window["metabrowser"]["resolveLiveComparison"]}} [options]
  * @returns {StackNotice[]}
  */
-export function statusNotices(envelope, body, error, failed, options = {}) {
+export function statusNotices(envelope, body, error, failed) {
   /** @type {StackNotice[]} */
   const notices = [];
   if (error !== null) {
@@ -674,12 +690,11 @@ export function statusNotices(envelope, body, error, failed, options = {}) {
   if (envelope === null || body.drawn === null) {
     return notices;
   }
-  const action = answerAction(body, envelope, failed, options);
-  if (action === "offer") {
+  if (body.offer != null && envelope.state === "current") {
     const preserved =
       envelope.moved?.since !== body.drawn.key &&
       body.pinnedText != null &&
-      envelope.comparison?.key === body.pinnedText.key
+      body.offer.key === body.pinnedText.key
         ? body.pinnedText.text
         : null;
     notices.push({
@@ -883,8 +898,16 @@ export function bodyTaken(body, envelope, options = {}) {
   const transition = options.transition ?? window.metabrowser.transitionLiveComparison;
   const result = transition(toLiveState(body), { type: "takeLatest", target: next });
   if (envelope === null || result.action !== "takeLatest" || result.drawn === null) {
-    if (result.action === "keep" && (body.pinned || body.offer != null)) {
-      return { ...body, pinned: false, pinnedText: null, offer: null };
+    if (
+      result.action === "keep" &&
+      (result.pinned !== body.pinned || (result.offer ?? null) !== (body.offer ?? null))
+    ) {
+      return {
+        ...body,
+        pinned: result.pinned,
+        pinnedText: result.pinned ? (body.pinnedText ?? null) : null,
+        offer: result.offer,
+      };
     }
     return body;
   }
@@ -921,16 +944,22 @@ export function bodyEarlier(body, envelope = null, options = {}) {
     target: earlier.drawn,
     offer: latest,
   });
-  if (result.action !== "goBack" || result.drawn === null) {
+  if ((result.action !== "goBack" && result.action !== "follow") || result.drawn === null) {
     return body;
   }
+  const answer =
+    result.action === "follow" &&
+    envelope?.state === "current" &&
+    envelope.comparison?.key === result.drawn.key
+      ? envelope
+      : earlier.answer;
   return {
     ...body,
     drawn: result.drawn,
-    answer: earlier.answer,
-    pinned: true,
+    answer,
+    pinned: result.pinned,
     pinnedText:
-      result.offer === null || body.followed === null
+      !result.pinned || result.offer === null || body.followed === null
         ? null
         : { key: result.offer.key, text: body.followed.text },
     followed: null,
@@ -951,9 +980,11 @@ export function bodyRetireEarlier(body, options = {}) {
     return body;
   }
   const transition = options.transition ?? window.metabrowser.transitionLiveComparison;
-  transition(toLiveState(body), { type: "retireEarlier" });
+  const result = transition(toLiveState(body), { type: "retireEarlier" });
   return {
     ...body,
+    pinned: result.pinned,
+    offer: result.offer,
     followed: { ...body.followed, earlier: null },
   };
 }
@@ -1123,6 +1154,7 @@ export function bodyMounted(body, key) {
 
 /**
  * @typedef {{status: number, etag: string | null, body: unknown}} StackResponse
+ * @typedef {{envelope: StackEnvelope | null, error: string | null, failed: number[], since?: string | null}} StackModel
  * @typedef {{
  *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown, signal: AbortSignal}): Promise<StackResponse>,
@@ -1131,7 +1163,7 @@ export function bodyMounted(body, key) {
  *   now(): number,
  *   isVisible(): boolean,
  *   since(): string | null,
- *   render(model: {envelope: StackEnvelope | null, error: string | null, failed: number[], since?: string | null}): void,
+ *   render(model: StackModel): void,
  * }} StackDependencies
  */
 
@@ -1173,10 +1205,51 @@ export function createStackController(deps, options) {
   // the one on its way may have left before what the new one is for.
   /** @type {Promise<void> | null} */
   let activeRead = null;
+  /** Per-read abort controller for the active GET read (poll or probe).
+   * @type {AbortController | null} */
+  let activeAbort = null;
   let readAgain = false;
   // How many reads have been sent, which an ask's answer records so that only a read sent
   // after it counts as seeing its fetch end.
   let reads = 0;
+
+  function cancelTimer() {
+    if (timer !== null) {
+      deps.cancel(timer);
+      timer = null;
+    }
+  }
+
+  function schedulePoll() {
+    const delay = nextDelay();
+    if (delay !== null && !disposed) {
+      timer = deps.schedule(() => {
+        timer = null;
+        void start();
+      }, delay);
+    }
+  }
+
+  /**
+   * @param {number} read
+   * @param {boolean} answered
+   */
+  function finishRead(read, answered) {
+    if (answered) {
+      const next = asksAfterRead(envelope, asks, read, deps.now(), reads);
+      asks.clear();
+      for (const [key, ask] of next) {
+        asks.set(key, ask);
+      }
+    }
+    const failed = failedMembers(envelope, asks);
+    const serialized = JSON.stringify(failed);
+    const failedChanged = serialized !== failedShown;
+    if (failedChanged) {
+      failedShown = serialized;
+    }
+    return { failed, failedChanged };
+  }
 
   /** @param {number} number @param {string | null} held @param {boolean} retry */
   async function send(number, held, retry) {
@@ -1247,12 +1320,16 @@ export function createStackController(deps, options) {
   }
 
   async function poll() {
-    timer = null;
+    cancelTimer();
     if (disposed) {
       return;
     }
     reads += 1;
     const read = reads;
+    const readController = new AbortController();
+    activeAbort = readController;
+    const onOwnerAbort = () => readController.abort();
+    owner.signal.addEventListener("abort", onOwnerAbort, { once: true });
     let changed = false;
     let answered = false;
     try {
@@ -1261,9 +1338,9 @@ export function createStackController(deps, options) {
       const requestEtag = etagRoute === route ? etag : null;
       const response = await requests.readMetadata(
         (signal) => deps.request("GET", route, { etag: requestEtag, signal }),
-        owner.signal,
+        readController.signal,
       );
-      if (disposed) {
+      if (disposed || read !== reads) {
         return;
       }
       if (response.status === 200 && isStackEnvelope(response.body)) {
@@ -1291,24 +1368,21 @@ export function createStackController(deps, options) {
         changed = true;
       }
     } catch {
-      if (disposed) {
+      if (disposed || read !== reads) {
         return;
       }
       if (error === null) {
         error = UNREADABLE;
         changed = true;
       }
-    }
-    if (answered) {
-      const next = asksAfterRead(envelope, asks, read, deps.now(), reads);
-      asks.clear();
-      for (const [key, ask] of next) {
-        asks.set(key, ask);
+    } finally {
+      owner.signal.removeEventListener("abort", onOwnerAbort);
+      if (activeAbort === readController) {
+        activeAbort = null;
       }
     }
-    const failed = failedMembers(envelope, asks);
-    if (JSON.stringify(failed) !== failedShown) {
-      failedShown = JSON.stringify(failed);
+    const { failed, failedChanged } = finishRead(read, answered);
+    if (failedChanged) {
       changed = true;
     }
     if (changed) {
@@ -1319,33 +1393,115 @@ export function createStackController(deps, options) {
       readAgain = false;
       return poll();
     }
-    const delay = nextDelay();
-    if (delay !== null) {
-      timer = deps.schedule(() => {
-        timer = null;
-        void start();
-      }, delay);
-    }
+    schedulePoll();
+  }
+
+  /**
+   * Track *run* as the single active read without letting a superseded read clear a newer one.
+   *
+   * @param {Promise<void>} run
+   */
+  function trackRead(run) {
+    /** @type {Promise<void>} */
+    const tracked = run.finally(() => {
+      if (activeRead === tracked) {
+        activeRead = null;
+      }
+    });
+    activeRead = tracked;
+    return tracked;
   }
 
   /** Read the stack now, as the first read and a page coming back into sight do. */
   function start() {
-    if (timer !== null) {
-      deps.cancel(timer);
-      timer = null;
-    }
+    cancelTimer();
     if (activeRead !== null) {
       readAgain = true;
       return activeRead;
     }
-    activeRead = poll().finally(() => {
-      activeRead = null;
-    });
-    return activeRead;
+    return trackRead(poll());
+  }
+
+  /**
+   * Probe whether *earlierKey* is still retained on the server under the controller's
+   * single-flight ownership, superseding any in-flight poll and keeping `envelope`,
+   * `answeredSince`, `etag`, `etagRoute`, and `error` single-sourced.
+   *
+   * @param {string} earlierKey
+   * @param {(
+   *   probed: ReturnType<typeof earlierProbeResult>,
+   *   commit: (nextEnvelope: StackEnvelope) => StackModel,
+   * ) => "applied" | "repoll" | "retired" | "ignore"} onProbed
+   */
+  function probe(earlierKey, onProbed) {
+    if (disposed) {
+      return Promise.resolve();
+    }
+    cancelTimer();
+    readAgain = false;
+    activeAbort?.abort();
+    reads += 1;
+    const read = reads;
+    const readController = new AbortController();
+    activeAbort = readController;
+    const onOwnerAbort = () => readController.abort();
+    owner.signal.addEventListener("abort", onOwnerAbort, { once: true });
+    const route = `${stackRoute}&since=${earlierKey}`;
+    return trackRead(
+      (async () => {
+        let applied = false;
+        let repoll = false;
+        try {
+          const response = await requests.readMetadata(
+            (signal) => deps.request("GET", route, { etag: null, signal }),
+            readController.signal,
+          );
+          if (disposed || read !== reads) {
+            return;
+          }
+          const probed = earlierProbeResult(earlierKey, response);
+          if (probed.outcome !== "unknown") {
+            const decision = onProbed(probed, (nextEnvelope) => {
+              envelope = nextEnvelope;
+              answeredSince = earlierKey;
+              etag = response.etag;
+              etagRoute = route;
+              error = null;
+              const { failed } = finishRead(read, true);
+              applied = true;
+              return { envelope, error, failed, since: answeredSince };
+            });
+            repoll = decision === "repoll";
+          }
+        } catch {
+          if (disposed || read !== reads) {
+            return;
+          }
+          // Temporarily unknown: retain the current comparison and controller state.
+        } finally {
+          owner.signal.removeEventListener("abort", onOwnerAbort);
+          if (activeAbort === readController) {
+            activeAbort = null;
+          }
+        }
+        if (disposed || read !== reads) {
+          return;
+        }
+        if (applied) {
+          askWhatIsDue();
+        }
+        if (repoll || readAgain) {
+          readAgain = false;
+          return poll();
+        }
+        schedulePoll();
+      })(),
+    );
   }
 
   return Object.freeze({
     start,
+    probe,
     reading: () => activeRead !== null,
     /** Ask again for each member whose fetch failed, as the reader's Retry does. */
     retry() {
@@ -1364,10 +1520,7 @@ export function createStackController(deps, options) {
     dispose() {
       disposed = true;
       owner.abort();
-      if (timer !== null) {
-        deps.cancel(timer);
-        timer = null;
-      }
+      cancelTimer();
     },
   });
 }
@@ -1925,8 +2078,6 @@ export function mountStackPage(container, ctx, mb) {
   let tab = shownTab(routeTab, null, guide);
   /** @type {StackEnvelope | null} */
   let envelope = null;
-  /** The `since` key that produced `envelope`. @type {string | null | undefined} */
-  let envelopeSince = undefined;
   /** @type {string | null} */
   let error = null;
   /** @type {number[]} */
@@ -1958,7 +2109,10 @@ export function mountStackPage(container, ctx, mb) {
       : keepPlace(
           pane,
           body,
-          () => !listening.signal.aborted && (tab === "changes" || tab === "docs"),
+          () =>
+            !listening.signal.aborted &&
+            (tab === "changes" || tab === "docs") &&
+            onStackRoute(window.location.pathname, number, tab),
           {
             pathOf: (block) => handle?.pathForSection?.(block) ?? null,
             sectionOf(path) {
@@ -1973,6 +2127,11 @@ export function mountStackPage(container, ctx, mb) {
   let preservedTab = null;
   /** @type {{file: string | null} | null} */
   let preservedFocus = null;
+  function clearHold() {
+    scrollPlace?.keeper.readerMoved();
+    keptThrough = false;
+    preservedFocus = null;
+  }
   let earlierProbeToken = 0;
   /** The guide's view while Guided Review is drawn, told each revision of the description
    * that carries the guide, and whether the stack has moved past the comparison drawn.
@@ -2471,7 +2630,7 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   function paintHeader() {
-    const notices = statusNotices(envelope, shown, error, failed, { since: envelopeSince });
+    const notices = statusNotices(envelope, shown, error, failed);
     const model = stackHeader(
       envelope,
       known,
@@ -2848,9 +3007,40 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   /**
+   * Apply a settled controller model (`poll()` or `probe()`), synchronizing guide/tab
+   * state, header/tabs/body, refresh detail listeners, and the earlier-button probe token.
+   *
+   * @param {StackModel} model
+   * @param {(body: StackBody, env: StackEnvelope | null, fail: number[], since: string | null | undefined) => StackBody} updateBody
+   */
+  function applyModel(model, updateBody) {
+    const fetchedAt = envelope?.fetched_at;
+    envelope = model.envelope;
+    if (fetchedAt !== envelope?.fetched_at) {
+      for (const listener of refreshDetailListeners) {
+        listener();
+      }
+    }
+    error = model.error;
+    failed = model.failed;
+    const prevEarlier = shown.followed?.earlier?.drawn.key ?? null;
+    shown = updateBody(shown, envelope, failed, model.since);
+    if ((shown.followed?.earlier?.drawn.key ?? null) !== prevEarlier) {
+      earlierProbeToken += 1;
+      earlier.disabled = false;
+    }
+    guide = guideShown(guide, envelope);
+    tab = shownTab(routeTab, envelope, guide);
+    paintHeader();
+    paintTabs();
+    void paintBody();
+    resolveReady();
+  }
+
+  /**
    * Probe whether the earlier pair is still retained before replacing the current comparison
-   * and pinning it. An expired pair retires the dead button while keeping the current view;
-   * a temporarily unknown probe retains the current view and leaves the button usable.
+   * and pinning it. Runs through `controller.probe` so concurrent polls cannot overwrite the
+   * outcome and controller state stays single-sourced.
    */
   async function showEarlierComparison() {
     const target = shown.followed?.earlier ?? null;
@@ -2861,50 +3051,48 @@ export function mountStackPage(container, ctx, mb) {
     const earlierKey = target.drawn.key;
     earlier.disabled = true;
     try {
-      const route = `${STACK_ROUTE}?number=${number}&since=${earlierKey}`;
-      const response = await requests.readMetadata(
-        (signal) => fetchStack("GET", route, { signal }),
-        listening.signal,
-      );
-      if (
-        listening.signal.aborted ||
-        probeToken !== earlierProbeToken ||
-        shown.followed?.earlier?.drawn.key !== earlierKey
-      ) {
-        return;
-      }
-      const probed = earlierProbeResult(earlierKey, response);
-      if (probed.outcome === "retained") {
-        envelope = probed.envelope;
-        envelopeSince = earlierKey;
-        error = null;
-        shown = bodyEarlier(shown, envelope);
-        paintHeader();
-        void paintBody();
-        return;
-      }
-      if (probed.outcome === "reverted") {
-        envelope = probed.envelope;
-        envelopeSince = earlierKey;
-        error = null;
-        shown = bodyAnswered(shown, envelope, failed, { since: envelopeSince });
-        paintHeader();
-        void paintBody();
-        return;
-      }
-      if (probed.outcome === "expired") {
-        shown = bodyRetireEarlier(shown);
-        if (probed.envelope !== null) {
-          envelope = probed.envelope;
-          envelopeSince = earlierKey;
-          error = null;
-          shown = bodyAnswered(shown, envelope, failed, { since: envelopeSince });
+      await controller.probe(earlierKey, (probed, commit) => {
+        if (
+          listening.signal.aborted ||
+          probeToken !== earlierProbeToken ||
+          shown.followed?.earlier?.drawn.key !== earlierKey
+        ) {
+          return "ignore";
         }
-        paintHeader();
-        void paintBody();
-      }
-    } catch {
-      // Temporarily unknown: retain the current comparison and keep the action available.
+        if (probed.outcome === "retained") {
+          applyModel(commit(probed.envelope), (body, env) => bodyEarlier(body, env));
+          return "applied";
+        }
+        if (probed.outcome === "reverted") {
+          applyModel(commit(probed.envelope), (body, env, fail, since) =>
+            bodyAnswered(body, env, fail, { since }),
+          );
+          return "applied";
+        }
+        if (probed.outcome === "expired") {
+          const movedOn =
+            probed.envelope !== null &&
+            probed.envelope.state === "current" &&
+            probed.envelope.comparison?.key !== shown.drawn?.key;
+          if (movedOn) {
+            shown = bodyRetireEarlier(shown);
+            paintHeader();
+            void paintBody();
+            return "repoll";
+          }
+          if (probed.envelope !== null) {
+            applyModel(commit(probed.envelope), (body, env, fail, since) =>
+              bodyAnswered(bodyRetireEarlier(body), env, fail, { since }),
+            );
+            return "applied";
+          }
+          shown = bodyRetireEarlier(shown);
+          paintHeader();
+          void paintBody();
+          return "retired";
+        }
+        return "ignore";
+      });
     } finally {
       if (probeToken === earlierProbeToken) {
         earlier.disabled = false;
@@ -3380,8 +3568,7 @@ export function mountStackPage(container, ctx, mb) {
     if (action.do === "notice") {
       preservedTab = null;
       preservedGuideStep = 1;
-      keptThrough = false;
-      preservedFocus = null;
+      clearHold();
       disposeBody();
       paintNotices(body, action.notices, bodyNotices, action.pending ? bodyProgress : null);
       return;
@@ -3395,8 +3582,7 @@ export function mountStackPage(container, ctx, mb) {
       } else if (preservedTab !== "guided") {
         preservedGuideStep = 1;
       }
-      keptThrough = false;
-      preservedFocus = null;
+      clearHold();
     } else {
       preservedGuideStep = 1;
       if (preservedTab === action.tab) {
@@ -3404,8 +3590,7 @@ export function mountStackPage(container, ctx, mb) {
         keptThrough = scrollPlace !== null;
         preservedFocus = captureDiffFocus();
       } else {
-        keptThrough = false;
-        preservedFocus = null;
+        clearHold();
       }
     }
     preservedTab = action.tab;
@@ -3419,7 +3604,10 @@ export function mountStackPage(container, ctx, mb) {
       const owns = () => !listening.signal.aborted && bodyMount.isCurrent(claim);
       /** @param {{dispose?: () => void} | null} mounted */
       const adoptGuided = (mounted) => {
-        if (!owns() || !bodyMount.commit(claim, mounted)) {
+        if (listening.signal.aborted) {
+          bodyMount.invalidate();
+        }
+        if (!bodyMount.commit(claim, mounted)) {
           return false;
         }
         handle = mounted;
@@ -3466,7 +3654,10 @@ export function mountStackPage(container, ctx, mb) {
       const owns = () => !listening.signal.aborted && bodyMount.isCurrent(claim);
       /** @param {{dispose?: () => void, scrollToFile?: (path: string) => unknown} | null} mounted */
       const adopt = (mounted) => {
-        if (!owns() || !bodyMount.commit(claim, mounted)) {
+        if (listening.signal.aborted) {
+          bodyMount.invalidate();
+        }
+        if (!bodyMount.commit(claim, mounted)) {
           return false;
         }
         handle = mounted;
@@ -3474,9 +3665,7 @@ export function mountStackPage(container, ctx, mb) {
         shown = done.body;
         if (done.scroll !== null) {
           if (keptThrough) {
-            scrollPlace?.keeper.readerMoved();
-            keptThrough = false;
-            preservedFocus = null;
+            clearHold();
           }
           handle?.scrollToFile?.(done.scroll);
         } else if (keptThrough) {
@@ -3511,23 +3700,7 @@ export function mountStackPage(container, ctx, mb) {
       isVisible: () => document.visibilityState === "visible",
       since: () => shown.drawn?.key ?? null,
       render(model) {
-        const fetchedAt = envelope?.fetched_at;
-        envelope = model.envelope;
-        envelopeSince = model.since;
-        if (fetchedAt !== envelope?.fetched_at) {
-          for (const listener of refreshDetailListeners) {
-            listener();
-          }
-        }
-        error = model.error;
-        failed = model.failed;
-        shown = bodyAnswered(shown, envelope, failed, { since: envelopeSince });
-        guide = guideShown(guide, envelope);
-        tab = shownTab(routeTab, envelope, guide);
-        paintHeader();
-        paintTabs();
-        void paintBody();
-        resolveReady();
+        applyModel(model, (body, env, fail, since) => bodyAnswered(body, env, fail, { since }));
       },
     },
     { number },
@@ -3589,8 +3762,12 @@ export function mountStackPage(container, ctx, mb) {
 
   /** @param {string} next */
   function setTab(next) {
+    const before = tab;
     routeTab = next;
     tab = shownTab(next, envelope, guide);
+    if (tab !== before) {
+      clearHold();
+    }
     shown = bodyOpened(shown, "");
     paintTabs();
     void paintBody();
@@ -3598,6 +3775,9 @@ export function mountStackPage(container, ctx, mb) {
 
   /** @param {string} path */
   function showFile(path) {
+    if (tab !== "changes") {
+      clearHold();
+    }
     routeTab = "changes";
     tab = "changes";
     shown = bodyOpened(shown, path);
@@ -3641,7 +3821,9 @@ export function mountStackPage(container, ctx, mb) {
       refreshDetailListeners.add(listener);
       return () => refreshDetailListeners.delete(listener);
     },
-    flush() {},
+    flush() {
+      scrollPlace?.keeper.flush();
+    },
     cancelPending: stop,
     dispose() {
       stop();
