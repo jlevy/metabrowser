@@ -26,7 +26,7 @@ from time import monotonic_ns
 from typing import Any, Final, Literal
 
 from metabrowser import event_log
-from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_list
+from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_catalog, pull_list
 from metabrowser.builtin_plugins.github.avatars import avatar_of
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import GhCursorError, GhError, GhServerError, gh_graphql
@@ -69,7 +69,7 @@ from metabrowser.builtin_plugins.github.pull_list import (
 )
 from metabrowser.builtin_plugins.github.pull_record import MAX_LABELS, PullRefreshStamp, cut_escaped
 from metabrowser.builtin_plugins.github.refresh_metrics import begin_counting, finish_counting
-from metabrowser.cache.locks import run_lock_section, source_alias_lock
+from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, PULL_LIST_NAMES, PullListName
 from metabrowser.home import PrivateStorageError
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
@@ -369,13 +369,6 @@ def _next_scan(
     return ("all", True) if not state.done["all"] else (None, False)
 
 
-def _confirm_missing_checkpoint(repository: ListedRepository) -> CatalogState | None:
-    # A status writer can briefly make a best-effort read look cold. Wait for
-    # its alias lock before spending a GitHub request to start the catalog.
-    with source_alias_lock(repository.home, repository.slug):
-        return read_catalog(repository.home, repository.slug)
-
-
 _LIST: Final = "the pull-request list"
 
 
@@ -482,8 +475,6 @@ async def refresh_pull_list(
         delta_asked = False
         while True:
             previous = await asyncio.to_thread(read_catalog, repository.home, repository.slug)
-            if previous is None:
-                previous = await run_lock_section(partial(_confirm_missing_checkpoint, repository))
             state = (
                 previous
                 if previous is not None
@@ -729,6 +720,8 @@ async def refresh_pull_list(
 
     assert state is not None
     if state.epoch == published_epoch:
+        if state.done["all"] and state.cached["all"] >= pull_catalog.POST_BACKFILL_VACUUM_MIN_ROWS:
+            await run_lock_section(partial(pull_catalog.vacuum_catalog_after_backfill, repository))
         timing = CatalogRefreshTiming(
             epoch=state.epoch, finished_at=finished_at, duration_ms=duration_ms, github=github
         )

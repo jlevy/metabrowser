@@ -2092,10 +2092,12 @@ def test_a_missing_borrowed_ancestor_is_commits_unavailable_and_not_no_merge_bas
     assert pinned_git(checkout, "cat-file", "-t", replica["M3"]) == "commit"
     envelope = linear.pull("--checkout", str(checkout))
     assert envelope["record"]["comparison"]["base"] == replica["M4"]
+    from metabrowser.builtin_plugins.github.pull_record import clear_pulls
+
     loose = checkout / ".git" / "objects" / replica["M3"][:2] / replica["M3"][2:]
     loose.unlink()
-    for record in linear.home.glob("sources/*/pulls/1*.json"):
-        record.unlink()
+    for source_dir in (linear.home / "sources").iterdir():
+        clear_pulls(linear.home, source_dir.name)
     again = linear.pull()["record"]
     assert again["comparison"] is None
     assert again["unavailable"] == {"comparison": "commits_unavailable"}
@@ -2198,12 +2200,13 @@ def test_an_unfinished_merge_base_walk_preserves_the_pull_record(
     failure: type[git_process.GitError],
     state: str,
 ) -> None:
+    from metabrowser.builtin_plugins.github.pull_record import clear_pulls
     from metabrowser.git import shallow
 
     checkout = clone_checkout(linear.replica, linear.tmp_path / "checkout")
     linear.pull("--checkout", str(checkout))
-    for record in linear.home.glob("sources/*/pulls/1*.json"):
-        record.unlink()
+    for source_dir in (linear.home / "sources").iterdir():
+        clear_pulls(linear.home, source_dir.name)
     real = shallow.run_git
 
     async def bounded(args: list[str], **kwargs: Any) -> bytes:

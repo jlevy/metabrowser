@@ -347,9 +347,11 @@ def test_golden_a_pull_request_beside_a_checkout(
     collected = clone_checkout(linear, tmp_path / "collected")
     _unpack_objects(collected, tmp_path / "collected-packs")
     session.comparison("--checkout", str(collected))
+    from metabrowser.builtin_plugins.github.pull_record import clear_pulls
+
     (collected / ".git" / "objects" / linear["M3"][:2] / linear["M3"][2:]).unlink()
-    for record in session.home.glob("sources/*/pulls/1*.json"):
-        record.unlink()
+    for source_dir in (session.home / "sources").iterdir():
+        clear_pulls(session.home, source_dir.name)
     session.comparison()
 
     rendered = normalize_pull_comparison_scopes("\n".join(session.blocks))

@@ -34,14 +34,19 @@ from typing import Any
 
 import pytest
 
-from metabrowser.builtin_plugins.github import gh, gh_budget, pull_list, pull_list_route, pulls
+from metabrowser.builtin_plugins.github import (
+    gh,
+    gh_budget,
+    pull_catalog,
+    pull_list,
+    pull_list_route,
+    pulls,
+)
 from metabrowser.builtin_plugins.github.pull_catalog import CATALOG_PROJECTION, read_catalog
 from metabrowser.builtin_plugins.github.pull_record import (
     MAX_REFRESH_MESSAGE_CHARS,
     PullRefreshStamp,
-    write_refresh_stamp,
 )
-from metabrowser.cache.paths import source_pull_list_refresh
 from metabrowser.cache.urls import GitSource
 from tests.github_pull_fixture import (
     ANOTHER_READER,
@@ -666,7 +671,7 @@ def test_golden_pull_list_failures(
         "A catalog a newer Metabrowser wrote is left as it is and named, before any page "
         "is asked for; the command it names clears it, and the list is fetched again."
     )
-    with sqlite3.connect(pulls_directory / "catalog.sqlite3") as db:
+    with contextlib.closing(sqlite3.connect(pulls_directory / "catalog.sqlite3")) as db, db:
         (value,) = db.execute("SELECT value FROM checkpoint").fetchone()
         newer = json.loads(value) | {"projection_version": CATALOG_PROJECTION + 1}
         db.execute("UPDATE checkpoint SET value=?", (json.dumps(newer | {"added": None}),))
@@ -683,12 +688,13 @@ def test_golden_pull_list_failures(
     assert rebuilt["fetched"] == baseline["fetched"]
 
     session.say(
-        "A catalog whose versions cannot be read, here a write-ahead-log database, which no "
-        "release writes, is left as it is and named the same way; the command clears it."
+        "A catalog whose versions cannot be read, here a checkpoint view instead of this "
+        "release's table, is left as it is and named the same way; the command clears it."
     )
     catalog = pulls_directory / "catalog.sqlite3"
-    with contextlib.closing(sqlite3.connect(catalog)) as db:
-        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+    with contextlib.closing(sqlite3.connect(catalog)) as db, db:
+        db.execute("ALTER TABLE checkpoint RENAME TO kept")
+        db.execute("CREATE VIEW checkpoint AS SELECT id, value FROM kept")
     kept = catalog.read_bytes()
     refused_unknown = session.post({"retry": True})
     assert refused_unknown.exit_code == 1
@@ -982,9 +988,13 @@ def test_a_started_refresh_answers_with_the_list_as_its_job_found_it(
         repository = view.repository
         assert repository is not None
         ended = PullRefreshStamp(outcome="gh_missing", at=f"{session.now:%Y-%m-%dT%H:%M:%SZ}")
-        # The stamp as the job's write leaves it on disk: its lock is a worker thread's.
-        relative = source_pull_list_refresh(repository.slug, "all")
-        write_refresh_stamp(repository.home, repository.slug, relative, ended)
+        # The stamp as the job's write leaves it in WAL: its transaction is a worker thread's.
+        pull_catalog.write_repo_op(
+            repository.home,
+            repository.slug,
+            "list_refresh:all",
+            ended.model_dump_json(),
+        )
         written.append(started)
         return started
 
@@ -1032,12 +1042,16 @@ def test_an_answer_that_starts_no_job_is_read_after_the_one_that_ended(
         changed = PullRefreshStamp(
             outcome="account_changed", at=f"{session.now:%Y-%m-%dT%H:%M:%SZ}"
         )
-        relative = source_pull_list_refresh(repository.slug, "all")
+        op_key = "list_refresh:all"
 
         async def another_requests_job() -> None:
             await release.wait()
             await asyncio.to_thread(
-                write_refresh_stamp, repository.home, repository.slug, relative, changed
+                pull_catalog.write_repo_op,
+                repository.home,
+                repository.slug,
+                op_key,
+                changed.model_dump_json(),
             )
 
         key = pull_list_route.catalog_job_key(repository.source)

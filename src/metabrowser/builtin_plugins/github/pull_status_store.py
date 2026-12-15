@@ -3,27 +3,21 @@
 A status (:class:`~.pull_status.PullStatus`) is a row of the repository's catalog
 database, in a table of its own (:func:`~.pull_catalog.write_pull_status`), so a status
 that changes with every check moves no catalog row, fingerprint, core, or window
-generation. The checks of the same head (:class:`~.pull_status.PullChecks`) are
-``pulls/<n>.checks.json`` beside the record, which only the pull request page needs.
-How the latest read of them ended is ``pulls/<n>.status.refresh.json``
-(:class:`StatusOutcome`), and what the probes of the head's checks last saw is
-``pulls/<n>.checks.probe.json`` (:class:`CheckProbes`).
-All four are under the source's ``pulls`` directory, so clearing the cache clears them
-(:func:`~.pull_record.clear_pulls`), and a checkout without a store has them as it has a
-catalog.
-
-A write keeps the newer observation: a status observed before the one kept is dropped, so
-two reads that end out of order leave the later one (:func:`~.pull_status.kept_observation`),
-and a list of checks is kept exactly when the status kept then names it, so the checks
-file is always the list a status's ``listed_at`` names, whatever order reads end in. How
-a read ended is kept likewise for the attempt that began last (:func:`write_status_outcome`),
-so an older read that fails after a newer one succeeded leaves the newer's outcome. Every
-file is written atomically by the home's private writer under the source-alias lock, and
-read lock-free with a size bound.
+generation. The checks of the same head (:class:`~.pull_status.PullChecks`) are stored
+as a Tier 2 blob through :class:`~metabrowser.cache.provider_blobs.ProviderBlobStore`
+(``blob_meta.kind = 'pull_checks'``), atomically verified against ``pull_status`` inside
+one SQLite WAL ``BEGIN IMMEDIATE`` transaction. How the latest read ended lives in
+``pull_ops`` (``kind = 'status_refresh'``, :class:`StatusOutcome`), and what the probes
+of the head's checks last saw lives in ``pull_ops`` (``kind = 'check_probes'``,
+:class:`CheckProbes`). All four live under ``sources/<slug>/pulls/``, so clearing the
+cache clears them (:func:`~.pull_record.clear_pulls`), and none of them touches
+``checkpoint.revision`` or acquires any source-alias lock.
 """
 
 from __future__ import annotations
 
+import sqlite3
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -31,32 +25,59 @@ from typing import Annotated, Final
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from metabrowser.builtin_plugins.github.pull_catalog import read_pull_status
+from metabrowser.builtin_plugins.github.pull_catalog import (
+    NewerCatalogError,
+    OpRow,
+    UnknownCatalogError,
+    catalog_blob_store,
+    read_pull_op,
+    read_pull_status,
+    select_pull_status,
+    update_pull_op,
+)
 from metabrowser.builtin_plugins.github.pull_record import (
     MAX_PULL_REFRESH_BYTES,
     PullRefreshStamp,
     Reader,
     Sha,
     Timestamp,
-    ensure_pulls_directory,
 )
 from metabrowser.builtin_plugins.github.pull_status import PullChecks, PullStatus, counted_list
-from metabrowser.cache.atomic import RecordError, read_bytes_bounded
-from metabrowser.cache.locks import source_alias_lock
-from metabrowser.cache.paths import (
-    source_pull_check_probes,
-    source_pull_checks,
-    source_pull_status_refresh,
-)
-from metabrowser.home import PrivateStorageError, write_private_file_atomic
+from metabrowser.cache.provider_blobs import BlobMeta
 
-# The most a checks file may be, written or read. Measured 2026-11-26 on this repository's
+# The most a checks blob may be, written or read. Measured 2026-11-26 on this repository's
 # pull requests #380, #498, #508, and #872, 15 to 35 checks each as GitHub Actions names
-# them: a written check took 261 to 270 bytes, so the most a file lists,
+# them: a written check took 261 to 270 bytes, so the most a list holds,
 # ``MAX_CHECK_ITEMS`` (400) checks, is about 110 KB. A mebibyte is nine times that, for
 # checks with longer names, links, and descriptions; a list that would pass it is cut
-# from the end until it fits, and marked ``truncated``, so every file written reads back.
+# from the end until it fits, and marked ``truncated``, so every blob written reads back.
 MAX_PULL_CHECKS_BYTES: Final = 1024 * 1024
+PULL_CHECKS_BLOB_KIND: Final = "pull_checks"
+STATUS_REFRESH_OP_KIND: Final = "status_refresh"
+CHECK_PROBES_OP_KIND: Final = "check_probes"
+
+# Outcomes whose catalog refused writes (e.g. a newer/unknown catalog that must remain
+# byte-for-byte untouched), remembered boundedly in-process so ``kept_status`` still
+# reports why the read failed until cache-clear or restart.
+_UNWRITTEN_OUTCOMES: OrderedDict[tuple[str, str, int], StatusOutcome] = OrderedDict()
+_MAX_UNWRITTEN_OUTCOMES: Final = 64
+
+
+def _clear_unwritten_for_source(home: str, slug: str) -> None:
+    for key in [k for k in _UNWRITTEN_OUTCOMES if k[0] == home and k[1] == slug]:
+        _UNWRITTEN_OUTCOMES.pop(key, None)
+
+
+def _remember_unwritten_outcome(home: Path, slug: str, number: int, outcome: StatusOutcome) -> bool:
+    key = (str(home), slug, number)
+    held = _UNWRITTEN_OUTCOMES.get(key)
+    if held is not None and held.started_at > outcome.started_at:
+        return False
+    _UNWRITTEN_OUTCOMES[key] = outcome
+    _UNWRITTEN_OUTCOMES.move_to_end(key)
+    while len(_UNWRITTEN_OUTCOMES) > _MAX_UNWRITTEN_OUTCOMES:
+        _UNWRITTEN_OUTCOMES.popitem(last=False)
+    return True
 
 
 def _fitted(checks: PullChecks) -> bytes:
@@ -81,45 +102,53 @@ def _fitted(checks: PullChecks) -> bytes:
 def read_pull_checks(home: Path, slug: str, number: int) -> PullChecks | None:
     """The kept checks of pull request *number*, or ``None``. Blocking and bounded.
 
-    A file that is missing, too large, malformed, outside the model, or of another number
-    is no checks; the next read of the status replaces it.
+    A blob that is missing, too large, malformed, fails SHA-256 verification, is outside
+    the model, or belongs to another number is no checks; the next status read replaces it.
     """
 
+    found = catalog_blob_store(home, slug).read_bytes(
+        PULL_CHECKS_BLOB_KIND,
+        str(number),
+        max_bytes=MAX_PULL_CHECKS_BYTES,
+        shared="refuse",
+    )
+    if found.status != "ok" or found.data is None:
+        return None
     try:
-        data = read_bytes_bounded(
-            home, source_pull_checks(slug, number), max_bytes=MAX_PULL_CHECKS_BYTES
-        )
-        checks = PullChecks.model_validate_json(data)
-    except (FileNotFoundError, RecordError, PrivateStorageError, OSError, ValueError):
+        checks = PullChecks.model_validate_json(found.data)
+    except ValueError:
         return None
     return checks if checks.number == number else None
 
 
 def write_pull_checks(home: Path, slug: str, checks: PullChecks) -> bool:
-    """Keep *checks* when the status kept names them; whether it did. Blocking.
+    """Keep *checks* when the status kept in ``pull_status`` names them; whether it did.
 
-    Write the status first (:func:`~.pull_catalog.write_pull_status`). The status names
-    the list its summary counts (``listed_at`` of its head), which is never an older list
-    than one it named before, so keeping only that list keeps the file and the status
-    agreeing whatever order reads end in, and a read whose list the status does not count,
-    one that ended after a newer list or after its checks moved, leaves the file as it is.
-
-    Under the source's alias lock, as every writer of the ``pulls`` directory; call it
-    through ``run_lock_section``. Raises the home's ``PrivateStorageError`` or an
-    ``OSError`` when the cache cannot take it, a slug no source holds among them.
+    Write the status first (:func:`~.pull_catalog.write_pull_status`). The Model 3 commit
+    verifies ``pull_status`` inside the same SQLite WAL ``BEGIN IMMEDIATE`` transaction as
+    ``blob_meta('pull_checks', number)``, so the blob pointer and ``pull_status.listed_at``
+    always agree whatever order reads finish in.
     """
 
     data = _fitted(checks)
-    with source_alias_lock(home, slug):
-        status = read_pull_status(home, slug, checks.number)
-        if status is None or (status.head, status.checks.listed_at) != (
+
+    def matches_kept_status(db: sqlite3.Connection, _current: BlobMeta | None) -> bool:
+        status = select_pull_status(db, checks.number)
+        return status is not None and (status.head, status.checks.listed_at) == (
             checks.head,
             checks.observed_at,
-        ):
-            return False
-        ensure_pulls_directory(home, slug)
-        write_private_file_atomic(home, source_pull_checks(slug, checks.number), data)
-        return True
+        )
+
+    committed, _ = catalog_blob_store(home, slug).put(
+        PULL_CHECKS_BLOB_KIND,
+        str(checks.number),
+        data,
+        revision=checks.observed_at,
+        reader="",
+        observed_at=checks.observed_at,
+        precondition=matches_kept_status,
+    )
+    return committed
 
 
 class StatusOutcome(PullRefreshStamp):
@@ -138,43 +167,52 @@ class StatusOutcome(PullRefreshStamp):
         return value
 
 
+def _parse_outcome(body: str) -> StatusOutcome | None:
+    if len(body.encode("utf-8")) > MAX_PULL_REFRESH_BYTES:
+        return None
+    try:
+        return StatusOutcome.model_validate_json(body)
+    except ValueError:
+        return None
+
+
 def write_status_outcome(home: Path, slug: str, number: int, outcome: StatusOutcome) -> bool:
-    """Keep how a read of pull request *number*'s status ended, unless a later attempt's
-    is kept; whether it is now the one kept. Blocking.
+    """Keep how a read of pull request *number*'s status ended in ``pull_ops``.
 
-    Reads run in several processes, a server's and the one-shot CLI's among them, and end
-    in any order, so an attempt that began earlier and failed later never replaces the
-    outcome of one that began after it: the outcome kept is the newest attempt's, by
-    ``started_at``, as the status kept is the newest observation. Of two that began in one
-    second, the one written last is kept, as one process's reads follow each other.
-
-    A failed read is the status's own part, as a refused part of a record is the record's:
-    the refresh that ran it still succeeded, so it is not noted in the event log as the
-    refresh's failure is (:func:`~.pull_record.note_refresh_outcome`). Under the source's
-    alias lock; call it through ``run_lock_section``.
+    Serializes via SQLite WAL ``BEGIN IMMEDIATE``: an attempt that began earlier and failed
+    later never replaces the outcome of one that began after it (by ``started_at``). When
+    the catalog belongs to a newer or unknown Metabrowser release and cannot be touched,
+    remembers the outcome boundedly in-process so ``kept_status`` still reports why.
     """
 
-    data = outcome.model_dump_json().encode("utf-8")
-    with source_alias_lock(home, slug):
-        kept = read_status_outcome(home, slug, number)
+    body = outcome.model_dump_json()
+
+    def update(_db: sqlite3.Connection, held_row: OpRow | None) -> tuple[str | None, bool]:
+        kept = _parse_outcome(held_row.body) if held_row is not None else None
         if kept is not None and kept.started_at > outcome.started_at:
-            return False
-        ensure_pulls_directory(home, slug)
-        write_private_file_atomic(home, source_pull_status_refresh(slug, number), data)
-        return True
+            return None, False
+        return body, True
+
+    try:
+        _, wrote = update_pull_op(home, slug, STATUS_REFRESH_OP_KIND, number, update)
+    except (NewerCatalogError, UnknownCatalogError):
+        return _remember_unwritten_outcome(home, slug, number, outcome)
+    if wrote:
+        _UNWRITTEN_OUTCOMES.pop((str(home), slug, number), None)
+    return wrote
 
 
 def read_status_outcome(home: Path, slug: str, number: int) -> StatusOutcome | None:
     """How the latest read of the status ended, or ``None`` when no usable stamp is kept."""
 
-    try:
-        data = read_bytes_bounded(
-            home, source_pull_status_refresh(slug, number), max_bytes=MAX_PULL_REFRESH_BYTES
-        )
-        return StatusOutcome.model_validate_json(data)
-    except (FileNotFoundError, RecordError, PrivateStorageError, OSError, ValueError):
-        # ValueError covers pydantic's ValidationError: anything unusable is no stamp.
-        return None
+    row = read_pull_op(home, slug, STATUS_REFRESH_OP_KIND, number)
+    durable = _parse_outcome(row.body) if row is not None else None
+    memory = _UNWRITTEN_OUTCOMES.get((str(home), slug, number))
+    if memory is None:
+        return durable
+    if durable is None or memory.started_at >= durable.started_at:
+        return memory
+    return durable
 
 
 class ProbedPage(BaseModel):
@@ -214,47 +252,48 @@ class CheckProbes(BaseModel):
     refused: bool = False
 
 
-# The most a probes file may be: two pages, each a path of at most 512 characters, an ETag
+# The most a probes row may be: two pages, each a path of at most 512 characters, an ETag
 # of at most 300, and a 64-digit digest, with a head, a reader, and their keys, comes to
 # under 2.5 KB; 4 KiB is the bound, written and read.
 MAX_CHECK_PROBES_BYTES: Final = 4096
 
 
-def read_check_probes(home: Path, slug: str, number: int) -> CheckProbes | None:
-    """What the probes of pull request *number*'s checks last saw, or ``None``. Blocking.
-
-    A file that is missing, too large, malformed, or of another number is none, and the
-    next probe seeds a baseline again.
-    """
-
+def _parse_probes(body: str, number: int) -> CheckProbes | None:
+    if len(body.encode("utf-8")) > MAX_CHECK_PROBES_BYTES:
+        return None
     try:
-        data = read_bytes_bounded(
-            home, source_pull_check_probes(slug, number), max_bytes=MAX_CHECK_PROBES_BYTES
-        )
-        probes = CheckProbes.model_validate_json(data)
-    except (FileNotFoundError, RecordError, PrivateStorageError, OSError, ValueError):
+        probes = CheckProbes.model_validate_json(body)
+    except ValueError:
         return None
     return probes if probes.number == number else None
 
 
-def write_check_probes(home: Path, slug: str, probes: CheckProbes) -> bool:
-    """Keep *probes* unless what a later probe saw is kept; whether it did. Blocking.
+def read_check_probes(home: Path, slug: str, number: int) -> CheckProbes | None:
+    """What the probes of pull request *number*'s checks last saw, or ``None``. Blocking.
 
-    Under the source's alias lock; call it through ``run_lock_section``. Raises the home's
-    ``PrivateStorageError`` or an ``OSError`` when the cache cannot take it, a slug no
-    source holds among them.
+    A row that is missing, too large, malformed, or of another number is none, and the
+    next probe seeds a baseline again.
     """
 
-    data = probes.model_dump_json().encode("utf-8")
-    if len(data) > MAX_CHECK_PROBES_BYTES:
+    row = read_pull_op(home, slug, CHECK_PROBES_OP_KIND, number)
+    return None if row is None else _parse_probes(row.body, number)
+
+
+def write_check_probes(home: Path, slug: str, probes: CheckProbes) -> bool:
+    """Keep *probes* in ``pull_ops`` unless what a later probe saw is kept; whether it did."""
+
+    body = probes.model_dump_json()
+    if len(body.encode("utf-8")) > MAX_CHECK_PROBES_BYTES:
         raise ValueError("what a probe saw is larger than its file may be")
-    with source_alias_lock(home, slug):
-        ensure_pulls_directory(home, slug)
-        kept = read_check_probes(home, slug, probes.number)
+
+    def update(_db: sqlite3.Connection, held_row: OpRow | None) -> tuple[str | None, bool]:
+        kept = _parse_probes(held_row.body, probes.number) if held_row is not None else None
         if kept is not None and kept.seen_at > probes.seen_at:
-            return False
-        write_private_file_atomic(home, source_pull_check_probes(slug, probes.number), data)
-        return True
+            return None, False
+        return body, True
+
+    _, wrote = update_pull_op(home, slug, CHECK_PROBES_OP_KIND, probes.number, update)
+    return wrote
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,7 +325,7 @@ class KeptStatus:
 def kept_status(home: Path, slug: str, number: int) -> KeptStatus:
     """The kept status, checks, and last outcome of pull request *number*. Blocking, bounded.
 
-    Reads one catalog row and two small files, and asks nothing of GitHub.
+    Reads from ``catalog.sqlite3`` and the checks blob, asking nothing of GitHub.
     """
 
     outcome = read_status_outcome(home, slug, number)
@@ -298,8 +337,11 @@ def kept_status(home: Path, slug: str, number: int) -> KeptStatus:
 
 
 __all__ = [
+    "CHECK_PROBES_OP_KIND",
     "MAX_CHECK_PROBES_BYTES",
     "MAX_PULL_CHECKS_BYTES",
+    "PULL_CHECKS_BLOB_KIND",
+    "STATUS_REFRESH_OP_KIND",
     "CheckProbes",
     "KeptStatus",
     "ProbedPage",

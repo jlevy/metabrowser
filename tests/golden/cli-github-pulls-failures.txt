@@ -1328,7 +1328,7 @@ status: 200
   "refreshing": false,
   "last_refresh": {
     "outcome": "cache_unwritable",
-    "message": "the pull-request list could not be written to the cache: attempt to write a readonly database. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry",
+    "message": "the pull-request list could not be written to the cache: Permission denied. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry",
     "reset_at": null,
     "at": "2026-09-17T12:03:02Z"
   },
@@ -1364,9 +1364,6 @@ Error: the refresh ended with cache_unwritable
 gh api user
 gh api graphql catalog state=updated cursor=start
 gh api graphql statuses cursor=start
-gh api graphql statuses cursor=statuses-25
-gh api graphql statuses cursor=statuses-50
-gh api graphql statuses cursor=statuses-75
 ## While the directory itself refuses writes, so does that command.
 # metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -
 exit: 1
@@ -1403,7 +1400,7 @@ status: 202
     "refreshing": true,
     "last_refresh": {
       "outcome": "cache_unwritable",
-      "message": "the pull-request list could not be written to the cache: attempt to write a readonly database. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry",
+      "message": "the pull-request list could not be written to the cache: Permission denied. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry",
       "reset_at": null,
       "at": "2026-09-17T12:03:02Z"
     },
@@ -1507,12 +1504,7 @@ status: 202
     "fresh_for_s": 60.0,
     "probe_every_s": null,
     "refreshing": true,
-    "last_refresh": {
-      "outcome": "succeeded",
-      "message": null,
-      "reset_at": null,
-      "at": "2026-09-17T12:03:02Z"
-    },
+    "last_refresh": null,
     "total": null,
     "repository_total": null,
     "filter_totals": null,
@@ -1528,7 +1520,7 @@ status: 202
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
   "status_scan": "not_due",
-  "status_scan_at": "2026-09-17T12:03:02Z"
+  "status_scan_at": null
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -1573,7 +1565,7 @@ exit: 0
 api: /api/plugin/github/cache-clear
 status: 200
 {
-  "cleared": 4,
+  "cleared": 1,
   "source": "https://github.com/octo/demo"
 }
 --- stderr ---
@@ -1667,7 +1659,7 @@ gh api user
 gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 gh api graphql catalog state=all cursor=all-100
-## A catalog whose versions cannot be read, here a write-ahead-log database, which no release writes, is left as it is and named the same way; the command clears it.
+## A catalog whose versions cannot be read, here a checkpoint view instead of this release's table, is left as it is and named the same way; the command clears it.
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
 exit: 1
 --- stdout ---
@@ -1686,12 +1678,7 @@ status: 202
     "fresh_for_s": 60.0,
     "probe_every_s": null,
     "refreshing": true,
-    "last_refresh": {
-      "outcome": "succeeded",
-      "message": null,
-      "reset_at": null,
-      "at": "2026-09-17T12:03:02Z"
-    },
+    "last_refresh": null,
     "total": null,
     "repository_total": null,
     "filter_totals": null,
@@ -1724,7 +1711,7 @@ status: 200
   "refreshing": false,
   "last_refresh": {
     "outcome": "unknown_cache",
-    "message": "the pull-request list in the cache cannot be checked for the Metabrowser that wrote it (the catalog is not in the rollback-journal mode this release writes), so this one leaves it as it is. Upgrade metab if a newer one wrote it, or run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -` to clear the GitHub cache of octo/demo and fetch it again with this one",
+    "message": "the pull-request list in the cache cannot be checked for the Metabrowser that wrote it (the catalog's checkpoint table is not one this release reads), so this one leaves it as it is. Upgrade metab if a newer one wrote it, or run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -` to clear the GitHub cache of octo/demo and fetch it again with this one",
     "reset_at": null,
     "at": "2026-09-17T12:03:02Z"
   },
@@ -1752,7 +1739,7 @@ exit: 0
 api: /api/plugin/github/cache-clear
 status: 200
 {
-  "cleared": 3,
+  "cleared": 1,
   "source": "https://github.com/octo/demo"
 }
 --- stderr ---

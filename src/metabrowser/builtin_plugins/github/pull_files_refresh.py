@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -51,9 +52,15 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     active_account,
     as_dict,
     cache_unwritable,
+    newer_cache,
     read_list,
     readable_items,
+    unknown_cache,
     utc_stamp,
+)
+from metabrowser.builtin_plugins.github.pull_catalog import (
+    NewerCatalogError,
+    UnknownCatalogError,
 )
 from metabrowser.builtin_plugins.github.pull_list import (
     MAX_FILE_PAGES,
@@ -262,7 +269,21 @@ def _assembled(
 async def _write(repository: ListedRepository, listed: PullFileList) -> None:
     try:
         await asyncio.to_thread(write_pull_files, repository.home, repository.slug, listed)
-    except (RecordTooLargeError, PrivateStorageError, OSError) as exc:
+    except NewerCatalogError as exc:
+        raise newer_cache(
+            f"the changed files of pull request #{listed.number}",
+            str(exc),
+            source=repository.source,
+            checkout=repository.checkout,
+        ) from exc
+    except UnknownCatalogError as exc:
+        raise unknown_cache(
+            f"the changed files of pull request #{listed.number}",
+            str(exc),
+            source=repository.source,
+            checkout=repository.checkout,
+        ) from exc
+    except (RecordTooLargeError, PrivateStorageError, OSError, sqlite3.Error) as exc:
         log.debug("could not write the list of changed files: %s", exc)
         raise cache_unwritable(
             f"the changed files of pull request #{listed.number}",

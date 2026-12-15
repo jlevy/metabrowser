@@ -354,16 +354,21 @@ and the measurements behind them are
   The pool’s size, queue, kill grace, and address-space limit are named constants there,
   with what set them; it creates, removes, and sweeps the private folders where copies
   and Git blobs go.
-- **The product’s own databases.** The GitHub plugin’s pull request catalog runs in the
-  server process, since it is written there.
-  It takes `apply_settings` and `is_database_header` from the helper, and closes every
-  handle it opens on the catalog through `PROCESS_HANDLES`, which defers a close until
-  the last connection in the process to that file has closed.
+- **The product’s own databases.** Local SQLite caches written in the server process
+  (the GitHub plugin’s pull request catalog and SoftSchema’s collection index) run
+  through `src/metabrowser/cache/local_sqlite.py` (`LocalSqlitePool`). They take
+  `apply_settings`, `bound_work`, `is_database_header`, and `_private_copy` from
+  `sqlite_access.py`, run cold `0 -> 1` `O_NOFOLLOW` admission before SQLite opens a
+  descriptor, and perform hot per-call privacy checks through FD-free
+  `PrivateDirectory.verify_entry` so no extra `open()` or `close()` drops SQLite’s WAL
+  POSIX locks.
 - **Evidence.** `tests/test_sqlite_guest_access.py` runs each case of
   `tests/sqlite_guest_scenarios.py` with a real owner in another process, as an
   unprivileged user, and compares the folder before and after;
   `tests/test_sqlite_access.py` checks the access table, settings, authorizer, and pool;
-  `tests/test_github_pull_catalog_locks.py` shows the catalog keeps its locks.
+  `tests/test_github_pull_catalog_locks.py` and `tests/test_local_sqlite_wal.py` show
+  the managed WAL databases keep their locks, stay side-effect-free on `GET`, and
+  contend cleanly across processes.
 
 ## Navigation Containers
 

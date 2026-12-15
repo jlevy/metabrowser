@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import hashlib
 import itertools
 import json
 import os
@@ -32,7 +33,7 @@ from pydantic import ValidationError
 from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
-from metabrowser.builtin_plugins.github import gh_budget, gh_lists, pulls
+from metabrowser.builtin_plugins.github import gh_budget, gh_lists, pull_catalog, pulls
 from metabrowser.builtin_plugins.github.gh import (
     GhError,
     GhFailureState,
@@ -52,7 +53,9 @@ from metabrowser.builtin_plugins.github.pull_record import (
     MAX_BODY_BYTES,
     MAX_DIFF_HUNK_BYTES,
     MAX_PULL_COMMITS,
+    PULL_RECORD_BLOB_KIND,
     PULL_RECORD_PROJECTION,
+    RECORD_REFRESH_OP_KIND,
     PullRecord,
     PullRefreshStamp,
     PullRefreshTiming,
@@ -86,7 +89,7 @@ from metabrowser.cache import pull_refs
 from metabrowser.cache.acquire import PublishedSource, acquire_source
 from metabrowser.cache.layout import open_cache
 from metabrowser.cache.locks import LockBusyError, store_fetch_lock
-from metabrowser.cache.paths import source_pull_record, source_pull_refresh
+from metabrowser.cache.paths import source_pulls_catalog, source_pulls_directory
 from metabrowser.cache.pull_refs import ref_commit
 from metabrowser.cache.repository_store import open_revision
 from metabrowser.cache.resolve import resolve_pin, store_ignores_case
@@ -116,6 +119,9 @@ from tests.github_pull_fixture import (
     READER,
     Origin,
     account,
+    blob_path,
+    delete_blob_entry,
+    delete_repo_op,
     graph_core_data,
     graph_core_entry,
     graph_status_entry,
@@ -124,6 +130,7 @@ from tests.github_pull_fixture import (
     ok,
     page,
     pull_bodies,
+    put_raw_blob,
     scenario,
 )
 from tests.golden_harness import read_recording, settle
@@ -733,15 +740,21 @@ def test_cut_text_respects_characters() -> None:
 
 def test_a_record_from_another_schema_or_damaged_is_refetched(stand: _Stand) -> None:
     record = stand.refresh(7)
-    path = stand.published.home / source_pull_record(stand.published.slug, 7)
+    home, slug = stand.published.home, stand.published.slug
+    path = blob_path(home, slug, PULL_RECORD_BLOB_KIND, "7")
+    assert path is not None
     payload = json.loads(path.read_bytes())
-    path.write_text(json.dumps({**payload, "schema_version": 0}), encoding="utf-8")
+
+    def replace(raw: bytes) -> None:
+        put_raw_blob(home, slug, PULL_RECORD_BLOB_KIND, "7", raw)
+
+    replace(json.dumps({**payload, "schema_version": 0}).encode("utf-8"))
     assert stand.record(7) == "schema_mismatch"
-    path.write_text("{not json", encoding="utf-8")
+    replace(b"{not json")
     assert stand.record(7) == "unreadable"
-    path.write_text(json.dumps({**payload, "reader": "anonymous"}), encoding="utf-8")
+    replace(json.dumps({**payload, "reader": "anonymous"}).encode("utf-8"))
     assert stand.record(7) == "unreadable"
-    path.write_text(json.dumps({**payload, "number": 8}), encoding="utf-8")
+    replace(json.dumps({**payload, "number": 8}).encode("utf-8"))
     assert stand.record(7) == "unreadable"
     # What a record may hold is checked again when it is read, not only when it is
     # written: a login that is not one, a link that is not https, and a field the record
@@ -754,7 +767,7 @@ def test_a_record_from_another_schema_or_damaged_is_refetched(stand: _Stand) -> 
         # A field an earlier schema had, now the status's.
         {**payload, "pull": {**pull, "mergeable": "mergeable"}},
     ):
-        path.write_text(json.dumps(damaged), encoding="utf-8")
+        replace(json.dumps(damaged).encode("utf-8"))
         assert stand.record(7) == "unreadable"
     stand.calls()
     pin = asyncio.run(open_pull_request(stand.published, 7, fetch="if_missing"))
@@ -777,7 +790,7 @@ def test_a_cached_record_is_read_without_gh(stand: _Stand, monkeypatch: pytest.M
         "; the refresh failed: Metabrowser could not find GitHub CLI (gh). Install it from https://cli.github.com/, then run gh auth login --hostname github.com. (gh_missing)"
     )
     # With no record to answer from, the failure is raised.
-    (stand.published.home / source_pull_record(stand.published.slug, 7)).unlink()
+    delete_blob_entry(stand.published.home, stand.published.slug, PULL_RECORD_BLOB_KIND, "7")
     with pytest.raises(PullDataError) as refused:
         asyncio.run(open_pull_request(stand.published, 7, fetch="if_missing"))
     assert refused.value.state == "gh_missing"
@@ -967,11 +980,18 @@ def test_labels_pending_holds_while_the_label_job_runs_and_the_set_lacks_a_shown
     from metabrowser.builtin_plugins.github import pull_labels
 
     stand, client = pinned_pull
-    path = stand.published.home / source_pull_record(stand.published.slug, 7)
+    path = blob_path(stand.published.home, stand.published.slug, PULL_RECORD_BLOB_KIND, "7")
+    assert path is not None
     old = json.loads(path.read_bytes())
     old["projection_version"] = 1
     old["pull"]["labels"] = ["enhancement", "deleted-on-github"]
-    path.write_text(json.dumps(old))
+    put_raw_blob(
+        stand.published.home,
+        stand.published.slug,
+        PULL_RECORD_BLOB_KIND,
+        "7",
+        json.dumps(old).encode("utf-8"),
+    )
     stand.calls()
     bare = _read(client, 7).json()
     assert (bare["repository_labels"], bare["labels_pending"]) == ([], False)
@@ -1148,7 +1168,8 @@ def test_a_record_that_is_gone_or_replaced_stops_being_answered(
 
     read, rendered = answers()
     assert (read[0], rendered) == ("current", (200, None)) and read[2] is not None
-    record = stand.published.home / source_pull_record(stand.published.slug, 7)
+    record = blob_path(stand.published.home, stand.published.slug, PULL_RECORD_BLOB_KIND, "7")
+    assert record is not None
     elsewhere = stand.tmp_path / "elsewhere.json"
     record.rename(elsewhere)
     assert answers() == (("absent", "not_cached", None), (404, "not_cached"))
@@ -1421,7 +1442,8 @@ def test_text_escaping_counts_against_the_read_bound(
         "metabrowser.builtin_plugins.github.pull_record.MAX_PULL_RECORD_BYTES", 120_000
     )
     record = stand.refresh(7)
-    written = stand.published.home / source_pull_record(stand.published.slug, 7)
+    written = blob_path(stand.published.home, stand.published.slug, PULL_RECORD_BLOB_KIND, "7")
+    assert written is not None
     assert written.stat().st_size <= 120_000
     assert record.truncated.text and record.issue_comments[0].body_truncated
     assert escaped_size(record.issue_comments[0].body) < 120_000
@@ -1448,17 +1470,18 @@ def test_a_body_that_is_not_json_is_a_typed_failure(stand: _Stand) -> None:
 
 
 def test_a_record_the_cache_cannot_hold_or_read_is_typed(stand: _Stand) -> None:
+    import shutil
+
     record = stand.refresh(7)
-    written = stand.published.home / source_pull_record(stand.published.slug, 7)
+    written = blob_path(stand.published.home, stand.published.slug, PULL_RECORD_BLOB_KIND, "7")
+    assert written is not None
     elsewhere = stand.tmp_path / "elsewhere.json"
     written.rename(elsewhere)
     written.symlink_to(elsewhere)
     assert stand.record(7) == "unreadable"
     written.unlink()
-    pulls_dir = written.parent
-    for leftover in pulls_dir.iterdir():
-        leftover.unlink()
-    pulls_dir.rmdir()
+    pulls_dir = stand.published.home / source_pulls_directory(stand.published.slug)
+    shutil.rmtree(pulls_dir)
     pulls_dir.write_text("not a directory", encoding="utf-8")
     with pytest.raises(PullDataError) as refused:
         stand.refresh(7)
@@ -1619,7 +1642,7 @@ def test_a_fetch_takes_the_mirror_fetch_lock_and_hands_it_to_git(
     store_fetch_lock(home, store_key).release()  # released after the fetch
 
     monkeypatch.setattr(pull_refs, "FETCH_LOCK_WAIT_S", 0.0)
-    (home / source_pull_record(stand.published.slug, 7)).unlink()
+    delete_blob_entry(home, stand.published.slug, PULL_RECORD_BLOB_KIND, "7")
     held = store_fetch_lock(home, store_key)
     try:
         with pytest.raises(PullDataError) as busy:
@@ -2298,7 +2321,7 @@ def test_on_a_repository_url_only_a_readers_action_adds_a_pull_request_to_the_ca
 
     stand.calls()
     home, slug = stand.published.home, stand.published.slug
-    pulls_dir = (home / source_pull_record(slug, 8)).parent
+    pulls_dir = home / source_pulls_directory(slug)
     try:
         _serving_repository_url(stand, monkeypatch)
         stand.calls()
@@ -2928,8 +2951,13 @@ def test_a_base_branch_folded_on_disk_does_not_fail_the_record(stand: _Stand) ->
 def test_an_unusable_refresh_stamp_is_no_stamp(stand: _Stand) -> None:
     stand.refresh(7)
     home, slug = stand.published.home, stand.published.slug
-    stamp = home / source_pull_refresh(slug, 7)
-    stamp.write_text('{"outcome": "succeeded", "at": "2026-13-45T25:61:61Z"}', encoding="utf-8")
+    pull_catalog.write_pull_op(
+        home,
+        slug,
+        RECORD_REFRESH_OP_KIND,
+        7,
+        '{"outcome": "succeeded", "at": "2026-13-45T25:61:61Z"}',
+    )
     assert read_pull_refresh(home, slug, 7) is None
     served = served_pull(stand.published, 7)
     assert served.last is None and served.fetched_at == "2026-09-17T12:00:00Z"
@@ -3153,7 +3181,7 @@ def test_pull_record_publications_serialize_both_writer_orderings(
 
     from metabrowser.builtin_plugins.github import pull_record
     from metabrowser.builtin_plugins.github.pull_list import ListedRepository
-    from metabrowser.cache.locks import LockBusyError, source_alias_lock
+    from metabrowser.cache.locks import source_alias_lock
 
     shared = stand.refresh(7)
     assert shared.comparison is not None
@@ -3172,22 +3200,25 @@ def test_pull_record_publications_serialize_both_writer_orderings(
         update={"pull": second_record.pull.model_copy(update={"title": "second"})}
     )
     entered, release, second_validated = Event(), Event(), Event()
-    write = pull_record.write_private_file_atomic
+    real_upsert = pull_record.upsert_blob_meta
     serialize = pull_record.serialize_pull_record
+    first_shas: set[str] = set()
 
-    def delayed(home: Path, relative_path: str, data: bytes) -> None:
-        if json.loads(data)["pull"]["title"] == "first":
+    def delayed(db: Any, meta: Any) -> Any:
+        if meta.blob_sha256 in first_shas:
             entered.set()
             assert release.wait(10)
-        write(home, relative_path, data)
+        return real_upsert(db, meta)
 
     def validated(record: PullRecord) -> bytes:
         data = serialize(record)
+        if record.pull.title == "first":
+            first_shas.add(hashlib.sha256(data).hexdigest())
         if record.pull.title == "second":
             second_validated.set()
         return data
 
-    monkeypatch.setattr(pull_record, "write_private_file_atomic", delayed)
+    monkeypatch.setattr(pull_record, "upsert_blob_meta", delayed)
     monkeypatch.setattr(pull_record, "serialize_pull_record", validated)
 
     async def run() -> None:
@@ -3197,17 +3228,15 @@ def test_pull_record_publications_serialize_both_writer_orderings(
         second = None
         try:
             assert await held_until(entered, 5)
-            with (
-                pytest.raises(LockBusyError),
-                source_alias_lock(stand.published.home, stand.published.slug, blocking=False),
-            ):
+            # WAL BEGIN IMMEDIATE serializes writers without holding source_alias_lock.
+            with source_alias_lock(stand.published.home, stand.published.slug, blocking=False):
                 pass
             assert await asyncio.to_thread(stand.record, 7) == initial, "readers wait for no lock"
             second = asyncio.create_task(
                 pulls._write(stand.published if metadata_first else listed, second_record)
             )  # pyright: ignore[reportPrivateUsage]
             assert await held_until(second_validated, 5)
-            assert not second.done(), "the other canonical writer bypassed the source lock"
+            assert not second.done(), "the other canonical writer bypassed the WAL write lock"
             release.set()
             await asyncio.wait_for(first, 5)
             saved = await asyncio.wait_for(second, 5)
@@ -3228,11 +3257,11 @@ def test_pull_record_publications_serialize_both_writer_orderings(
 def test_cancelled_pull_publication_does_not_write_after_its_lock_is_released(
     stand: _Stand, monkeypatch: pytest.MonkeyPatch, metadata_only: bool
 ) -> None:
+    import sqlite3
     from threading import Event
 
     from metabrowser.builtin_plugins.github.pull_list import ListedRepository
-    from metabrowser.cache import locks
-    from tests.test_cache_async_locks import _BoundedHolder  # pyright: ignore[reportPrivateUsage]
+    from metabrowser.cache import local_sqlite
 
     original = stand.refresh(7)
     changed = original.model_copy(
@@ -3244,16 +3273,16 @@ def test_cancelled_pull_publication_does_not_write_after_its_lock_is_released(
         else stand.published
     )
     entered = Event()
-    wait = locks._wait_for_flock  # pyright: ignore[reportPrivateUsage]
+    real_sleep = local_sqlite._sleep_cancelable  # pyright: ignore[reportPrivateUsage]
 
-    def waiting(*args: Any, **kwargs: Any) -> None:
+    def waiting(seconds: float) -> None:
         entered.set()
-        wait(*args, **kwargs)
+        real_sleep(seconds)
 
-    monkeypatch.setattr(locks, "_wait_for_flock", waiting)
-    holder = _BoundedHolder(
-        stand.published.home, f"locks.source_alias_lock(home, {stand.published.slug!r})"
-    )
+    monkeypatch.setattr(local_sqlite, "_sleep_cancelable", waiting)
+    catalog_path = stand.published.home / source_pulls_catalog(stand.published.slug)
+    blocker = sqlite3.connect(catalog_path, isolation_level=None)
+    blocker.execute("BEGIN IMMEDIATE")
     try:
 
         async def cancel() -> None:
@@ -3266,19 +3295,20 @@ def test_cancelled_pull_publication_does_not_write_after_its_lock_is_released(
             assert await asyncio.to_thread(stand.record, 7) == original
 
         asyncio.run(cancel())
-        assert holder.release() == "asked", "cancellation waited for the other process to release"
+        blocker.execute("ROLLBACK")
     finally:
-        holder.close()
+        blocker.close()
     assert stand.record(7) == original
     saved = asyncio.run(pulls._write(published, changed))  # pyright: ignore[reportPrivateUsage]
     assert saved.pull.title == "abandoned" and stand.record(7) == saved
 
 
-def test_metadata_publication_refits_after_merge_and_preserves_record_on_rename_failure(
+def test_metadata_publication_refits_after_merge_and_preserves_record_on_stage_failure(
     stand: _Stand, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from metabrowser.builtin_plugins.github import pull_record
     from metabrowser.builtin_plugins.github.pull_list import ListedRepository
+    from metabrowser.cache import provider_blobs
 
     shared = stand.refresh(7)
     assert shared.comparison is not None
@@ -3301,15 +3331,11 @@ def test_metadata_publication_refits_after_merge_and_preserves_record_on_rename_
     assert merged.comparison == shared.comparison
     assert merged.pull.body_truncated and len(serialize_pull_record(merged)) <= limit
     assert stand.record(7) == merged
-    rename = os.replace
-    target = stand.published.home / source_pull_record(stand.published.slug, 7)
 
-    def refused(source: Any, destination: Any) -> None:
-        if Path(destination) == target:
-            raise PermissionError("private path detail")
-        rename(source, destination)
+    def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise PermissionError("private path detail")
 
-    monkeypatch.setattr(os, "replace", refused)
+    monkeypatch.setattr(provider_blobs, "stage_blob", refused)
     with pytest.raises(PullDataError) as error:
         asyncio.run(pulls._write(listed, metadata))  # pyright: ignore[reportPrivateUsage]
     assert error.value.state == "cache_unwritable"
@@ -3351,22 +3377,29 @@ def test_author_and_merger_avatars_come_from_existing_detail_responses(stand: _S
         item.author_avatar_url == wanted for item in record.review_comments
     )
     stand.calls()
-    path = stand.published.home / source_pull_record(stand.published.slug, 7)
+    path = blob_path(stand.published.home, stand.published.slug, PULL_RECORD_BLOB_KIND, "7")
+    assert path is not None
     old = json.loads(path.read_bytes())
     del old["projection_version"]
     actors = [old["pull"], *old["issue_comments"], *old["reviews"], *old["review_comments"]]
     for actor in actors:
         del actor["author_avatar_url"]
     del old["pull"]["merged_by_avatar_url"]
-    path.write_text(json.dumps(old))
-    old_bytes = path.read_bytes()
+    old_path = put_raw_blob(
+        stand.published.home,
+        stand.published.slug,
+        PULL_RECORD_BLOB_KIND,
+        "7",
+        json.dumps(old).encode("utf-8"),
+    )
+    old_bytes = old_path.read_bytes()
     cached = stand.record(7)
     assert isinstance(cached, PullRecord) and cached.projection_version == 0
     assert cached.pull.author_avatar_url is None and stand.calls() == []
     stand.answer({**answers, "api_failure": {"stderr": "HTTP 503: Service Unavailable"}})
     with pytest.raises(PullDataError):
         stand.refresh(7)
-    assert path.read_bytes() == old_bytes
+    assert old_path.read_bytes() == old_bytes
     stand.calls()
     stand.answer(answers)
     upgraded = stand.refresh(7)
@@ -3414,11 +3447,18 @@ def test_a_record_of_bare_label_names_is_shown_neutral_until_its_refresh_colors_
         }
     ]
     stand.calls()
-    path = stand.published.home / source_pull_record(stand.published.slug, 7)
+    path = blob_path(stand.published.home, stand.published.slug, PULL_RECORD_BLOB_KIND, "7")
+    assert path is not None
     old = json.loads(path.read_bytes())
     old["projection_version"] = 1
     old["pull"]["labels"] = ["enhancement"]
-    path.write_text(json.dumps(old))
+    put_raw_blob(
+        stand.published.home,
+        stand.published.slug,
+        PULL_RECORD_BLOB_KIND,
+        "7",
+        json.dumps(old).encode("utf-8"),
+    )
     cached = stand.record(7)
     assert isinstance(cached, PullRecord) and cached.projection_version == 1
     assert [label.model_dump() for label in cached.pull.labels] == [
@@ -4602,7 +4642,9 @@ def _visible_core_fixture(
         ListedRepository(home, slug, "octo", "demo"), list(rest.values()), reader=READER
     )
     if untrustworthy:
-        (home / source_pull_record(slug, 8)).symlink_to("missing-untrusted-target")
+        bad = put_raw_blob(home, slug, PULL_RECORD_BLOB_KIND, "8", b"{}")
+        bad.unlink()
+        bad.symlink_to("missing-untrusted-target")
     calls: list[tuple[int, ...]] = []
 
     async def graph(query: str, variables: dict[str, str | int], **_kwargs: Any) -> dict[str, Any]:
@@ -5619,7 +5661,8 @@ def test_visible_core_does_not_follow_an_untrustworthy_record_entry(
     stand, client = pinned_pull
     _ask, _rest, calls = _visible_core_fixture(pinned_pull, monkeypatch, untrustworthy=True)
     assert calls == [(8,)] and _read(client, 8).json()["core_preview"]["number"] == 8
-    assert (stand.published.home / source_pull_record(stand.published.slug, 8)).is_symlink()
+    bad = blob_path(stand.published.home, stand.published.slug, PULL_RECORD_BLOB_KIND, "8")
+    assert bad is not None and bad.is_symlink()
     assert not (stand.published.home / "missing-untrusted-target").exists()
 
 
@@ -6034,7 +6077,7 @@ def test_timeline_bounds_and_reuses_the_ordered_discussion(
     pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from metabrowser.builtin_plugins.github import pull_timeline
-    from metabrowser.cache.paths import source_pull_timeline
+    from metabrowser.builtin_plugins.github.pull_timeline import PULL_TIMELINE_BLOB_KIND
     from metabrowser.mirror_refresh import refresh_coordinator
 
     stand, client = pinned_pull
@@ -6045,7 +6088,8 @@ def test_timeline_bounds_and_reuses_the_ordered_discussion(
     comment = record.issue_comments[0].model_copy(update={"id": ident})
     record = record.model_copy(update={"issue_comments": (comment,), "projection_version": 0})
     write_pull_record(home, slug, record)
-    record_path = home / source_pull_record(slug, 7)
+    record_path = blob_path(home, slug, PULL_RECORD_BLOB_KIND, "7")
+    assert record_path is not None
     before = record_path.read_bytes()
     envelope = _read(client, 7).json()
     revision = envelope["record_revision"]
@@ -6135,8 +6179,8 @@ def test_timeline_bounds_and_reuses_the_ordered_discussion(
     assert [item["kind"] for item in events if item["kind"] == "review"] == ["review"]
     assert cursors == [None, "page-two"]
     assert record_path.read_bytes() == before
-    cache = home / source_pull_timeline(slug, 7)
-    assert cache.is_file()
+    cache = blob_path(home, slug, PULL_TIMELINE_BLOB_KIND, "7")
+    assert cache is not None and cache.is_file()
     held = cache.read_bytes()
     assert client.post(_TIMELINE_ROUTE, json=cache_only, headers=_JSON).json() == timeline
 
@@ -6174,14 +6218,13 @@ def test_timeline_refuses_a_changed_viewer_or_superseded_record(
     pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from metabrowser.builtin_plugins.github import pull_timeline
-    from metabrowser.cache.paths import source_pull_timeline
+    from metabrowser.builtin_plugins.github.pull_timeline import PULL_TIMELINE_BLOB_KIND
 
     stand, client = pinned_pull
     home, slug = stand.published.home, stand.published.slug
     record = stand.record(7)
     assert isinstance(record, PullRecord)
     revision = _read(client, 7).json()["record_revision"]
-    cache = home / source_pull_timeline(slug, 7)
     ask = {"number": 7, "record_revision": revision}
     absent = {"record_revision": revision, "state": "unavailable", "events": []}
     cursors: list[str | None] = []
@@ -6210,7 +6253,7 @@ def test_timeline_refuses_a_changed_viewer_or_superseded_record(
     for reason in ("viewer", "target", "malformed", "superseded"):
         failure = reason
         assert client.post(_TIMELINE_ROUTE, json=ask, headers=_JSON).json() == absent
-        assert not cache.exists()
+        assert blob_path(home, slug, PULL_TIMELINE_BLOB_KIND, "7") is None
     assert client.post(_TIMELINE_ROUTE, json=ask, headers=_JSON).json() == absent
     assert cursors == [None, "page-two"] * 4
 
@@ -6221,7 +6264,7 @@ def test_timeline_disconnect_cancels_a_held_second_page(
     from starlette.types import Message, Receive, Scope, Send
 
     from metabrowser.builtin_plugins.github import pull_timeline
-    from metabrowser.cache.paths import source_pull_timeline
+    from metabrowser.builtin_plugins.github.pull_timeline import PULL_TIMELINE_BLOB_KIND
 
     stand, client = pinned_pull
     record = stand.record(7)
@@ -6269,14 +6312,16 @@ def test_timeline_disconnect_cancels_a_held_second_page(
         "events": [],
     }
     assert cancelled
-    assert not (stand.published.home / source_pull_timeline(stand.published.slug, 7)).exists()
+    assert (
+        blob_path(stand.published.home, stand.published.slug, PULL_TIMELINE_BLOB_KIND, "7") is None
+    )
 
 
 def test_timeline_keeps_only_verified_transient_results_in_the_current_view(
     pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from metabrowser.builtin_plugins.github import pull_timeline
-    from metabrowser.cache.paths import source_pull_timeline
+    from metabrowser.builtin_plugins.github.pull_timeline import PULL_TIMELINE_BLOB_KIND
 
     stand, client = pinned_pull
     record = stand.record(7)
@@ -6285,7 +6330,6 @@ def test_timeline_keeps_only_verified_transient_results_in_the_current_view(
     ask = {"number": 7, "record_revision": revision}
     absent = {"record_revision": revision, "state": "unavailable", "events": []}
     first = {"kind": "comment", "id": "7"}
-    cache = stand.published.home / source_pull_timeline(stand.published.slug, 7)
     provider_error: Exception | None = None
     failure_cursor: str | None = None
     cursors: list[str | None] = []
@@ -6336,7 +6380,10 @@ def test_timeline_keeps_only_verified_transient_results_in_the_current_view(
                 "events": [first],
                 "retryable": True,
             }
-            assert not cache.exists()
+            assert (
+                blob_path(stand.published.home, stand.published.slug, PULL_TIMELINE_BLOB_KIND, "7")
+                is None
+            )
     for error in (
         GhError("gh missing", state="gh_missing"),
         GhError("sign in", state="not_logged_in"),
@@ -6344,7 +6391,10 @@ def test_timeline_keeps_only_verified_transient_results_in_the_current_view(
     ):
         provider_error = error
         assert client.post(_TIMELINE_ROUTE, json=ask, headers=_JSON).json() == absent
-        assert not cache.exists()
+        assert (
+            blob_path(stand.published.home, stand.published.slug, PULL_TIMELINE_BLOB_KIND, "7")
+            is None
+        )
 
     provider_error = None
     complete = client.post(_TIMELINE_ROUTE, json=ask, headers=_JSON).json()
@@ -6353,7 +6403,10 @@ def test_timeline_keeps_only_verified_transient_results_in_the_current_view(
         "state": "complete",
         "events": [first, {"kind": "comment", "id": "8"}],
     }
-    assert cache.is_file()
+    saved_cache = blob_path(
+        stand.published.home, stand.published.slug, PULL_TIMELINE_BLOB_KIND, "7"
+    )
+    assert saved_cache is not None and saved_cache.is_file()
 
 
 def test_durable_core_batches_cross_viewports_and_restart_offline(
@@ -6536,7 +6589,7 @@ def test_core_ready_receipt_rechecks_complete_cache_coverage(
     pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from metabrowser.builtin_plugins.github import pull_cores
-    from metabrowser.cache.paths import source_pull_core
+    from metabrowser.builtin_plugins.github.pull_core_cache import PULL_CORE_BLOB_KIND
 
     stand, client = pinned_pull
     ask, _rest, calls = _visible_core_fixture(pinned_pull, monkeypatch)
@@ -6547,7 +6600,7 @@ def test_core_ready_receipt_rechecks_complete_cache_coverage(
         nonlocal checks
         checks += 1
         if checks == 2:
-            (stand.published.home / source_pull_core(stand.published.slug, 8)).unlink()
+            delete_blob_entry(stand.published.home, stand.published.slug, PULL_CORE_BLOB_KIND, "8")
         return read(pulls_set, request)
 
     monkeypatch.setattr(pull_cores, "cached_batch", lose_entry)
@@ -6731,8 +6784,9 @@ def test_unreadable_full_records_are_not_prepared_core_coverage(
     pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch, content: bytes
 ) -> None:
     stand, client = pinned_pull
-    path = stand.published.home / source_pull_record(stand.published.slug, 8)
-    path.write_bytes(content)
+    path = put_raw_blob(
+        stand.published.home, stand.published.slug, PULL_RECORD_BLOB_KIND, "8", content
+    )
     ask, _rest, calls = _visible_core_fixture(pinned_pull, monkeypatch)
     assert client.post(_PREPARE_CORES, json=ask).json() == {
         "preparation": "ready",
@@ -6783,10 +6837,10 @@ def test_success_replaces_an_expired_durable_core_failure(
 ) -> None:
     from metabrowser.builtin_plugins.github.pull_catalog import read_catalog
     from metabrowser.builtin_plugins.github.pull_core_cache import (
+        CORES_REFRESH_OP_KEY,
         read_core_failure,
         write_core_failure,
     )
-    from metabrowser.cache.paths import source_pull_cores_refresh
 
     stand, client = pinned_pull
     first, _rest, _calls = _visible_core_fixture(
@@ -6794,8 +6848,7 @@ def test_success_replaces_an_expired_durable_core_failure(
     )
     catalog = read_catalog(stand.published.home, stand.published.slug)
     assert catalog is not None
-    path = stand.published.home / source_pull_cores_refresh(stand.published.slug)
-    path.unlink()
+    delete_repo_op(stand.published.home, stand.published.slug, CORES_REFRESH_OP_KEY)
     expired = PullRefreshStamp(
         outcome="rate_limited",
         at=gh_lists.utc_stamp(pulls.utc_now() - timedelta(seconds=120)),

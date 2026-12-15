@@ -281,8 +281,20 @@ def _record(
             # GitHub's newest pull request in the catalog starts nothing and moves
             # `checked_at`, and one that finds a change starts the delta scan at once. The
             # catalog, its stamp, and the clock are then put back for the stories that follow.
-            probed_catalog = home / "sources" / published.slug / "pulls" / "catalog.sqlite3"
-            before_probes = probed_catalog.read_bytes()
+            from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+
+            catalog_rel = f"sources/{published.slug}/pulls/catalog.sqlite3"
+            probed_catalog = home / catalog_rel
+            probe_snapshot = tmp_path / "before-probes.sqlite3"
+            LOCAL_SQLITE_POOL.export_snapshot(home, catalog_rel, probe_snapshot)
+
+            def restore_catalog(snapshot: Path) -> None:
+                LOCAL_SQLITE_POOL.close_database(home, catalog_rel)
+                for suffix in ("-wal", "-shm", "-journal"):
+                    Path(f"{probed_catalog}{suffix}").unlink(missing_ok=True)
+                probed_catalog.write_bytes(snapshot.read_bytes())
+                probed_catalog.chmod(0o600)
+
             stamp_before = read_list_refresh(home, published.slug, "all")
             assert stamp_before is not None
             scanned_at = clock[0]
@@ -315,7 +327,7 @@ def _record(
             assert recorded["probe_scanned"]["body"]["rows"][0]["title"] == "Retitled between scans"
             provider_calls["list probes"] = calls()
             answering(online)
-            probed_catalog.write_bytes(before_probes)
+            restore_catalog(probe_snapshot)
             write_list_refresh(home, published.slug, "all", stamp_before)
             clock[0] = scanned_at
 
@@ -323,8 +335,9 @@ def _record(
             # newer release wrote, and one whose versions cannot be read. Each is asked for
             # through the refresh route, read back through the list route, and the catalog
             # put back as it was for the story that follows.
-            catalog = home / "sources" / published.slug / "pulls" / "catalog.sqlite3"
-            saved = catalog.read_bytes()
+            catalog = probed_catalog
+            saved_snapshot = tmp_path / "before-refusals.sqlite3"
+            LOCAL_SQLITE_POOL.export_snapshot(home, catalog_rel, saved_snapshot)
 
             def newer(db: sqlite3.Connection) -> None:
                 (value,) = db.execute("SELECT value FROM checkpoint").fetchone()
@@ -332,10 +345,13 @@ def _record(
                 db.execute("UPDATE checkpoint SET value=?", (json.dumps(declared),))
                 db.commit()
 
-            def write_ahead_log(db: sqlite3.Connection) -> None:
-                assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+            def unreadable_checkpoint(db: sqlite3.Connection) -> None:
+                db.execute("ALTER TABLE checkpoint RENAME TO kept")
+                db.execute("CREATE VIEW checkpoint AS SELECT id, value FROM kept")
+                db.commit()
 
-            for name, change in (("newer_cache", newer), ("unknown_cache", write_ahead_log)):
+            for name, change in (("newer_cache", newer), ("unknown_cache", unreadable_checkpoint)):
+                LOCAL_SQLITE_POOL.close_database(home, catalog_rel)
                 with contextlib.closing(sqlite3.connect(catalog)) as db:
                     change(db)
                 refused = ask(state="all", target=500, retry=True)
@@ -343,7 +359,7 @@ def _record(
                 settled()
                 recorded[f"failed {name}"] = read()
                 provider_calls[f"refused {name}"] = calls()
-                catalog.write_bytes(saved)
+                restore_catalog(saved_snapshot)
 
             # Actual persisted failure stamps, read through the production cache-only route.
             # Worker/network classification is covered by the catalog backend's own cases.

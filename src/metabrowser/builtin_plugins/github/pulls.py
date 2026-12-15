@@ -44,6 +44,7 @@ import hashlib
 import json
 import logging
 import re
+import sqlite3
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -71,11 +72,17 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     cache_unwritable,
     get_response,
     login_of,
+    newer_cache,
     read_list,
     readable_items,
     response_json,
     unconditional_304,
+    unknown_cache,
     utc_stamp,
+)
+from metabrowser.builtin_plugins.github.pull_catalog import (
+    NewerCatalogError,
+    UnknownCatalogError,
 )
 from metabrowser.builtin_plugins.github.pull_freshness import described, mergeability_pending
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
@@ -753,7 +760,23 @@ async def _write(
         )
     except RecordTooLargeError as exc:
         raise PullDataError("record_too_large", str(exc)) from exc
-    except (PrivateStorageError, OSError) as exc:
+    except NewerCatalogError as exc:
+        owner, repo = _owner_and_repo(published)
+        raise newer_cache(
+            f"the record of pull request #{record.number}",
+            str(exc),
+            source=f"https://github.com/{owner}/{repo}",
+            checkout=isinstance(published, ListedRepository) and published.checkout,
+        ) from exc
+    except UnknownCatalogError as exc:
+        owner, repo = _owner_and_repo(published)
+        raise unknown_cache(
+            f"the record of pull request #{record.number}",
+            str(exc),
+            source=f"https://github.com/{owner}/{repo}",
+            checkout=isinstance(published, ListedRepository) and published.checkout,
+        ) from exc
+    except (PrivateStorageError, OSError, sqlite3.Error) as exc:
         log.debug("could not write pull request %s: %s", record.number, exc)
         owner, repo = _owner_and_repo(published)
         raise cache_unwritable(
@@ -1519,7 +1542,14 @@ def _keep_stamp(
         write_pull_refresh(
             published.home, published.slug, number, stamp, expected=expected, timing=timing
         )
-    except (PrivateStorageError, OSError, ValidationError) as exc:
+    except (
+        PrivateStorageError,
+        OSError,
+        ValidationError,
+        sqlite3.Error,
+        NewerCatalogError,
+        UnknownCatalogError,
+    ) as exc:
         # Only the report of the refresh is lost; the record, if any, is written.
         log.debug("could not keep how pull request %s's refresh ended: %s", number, exc)
 

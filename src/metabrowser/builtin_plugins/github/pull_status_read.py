@@ -720,7 +720,7 @@ async def _keep_outcome(repository: ListedRepository, number: int, stamp: Status
         await run_lock_section(
             partial(write_status_outcome, repository.home, repository.slug, number, stamp)
         )
-    except (PrivateStorageError, OSError) as exc:
+    except (PrivateStorageError, OSError, sqlite3.Error) as exc:
         # Only the report of the read is lost; a status it read is kept.
         log.debug("could not keep how pull request %s's status read ended: %s", number, exc)
 
