@@ -234,6 +234,8 @@
   const headReads = new Map();
   let recoveringSession = false;
   let staleAutoRefreshes = 0;
+  /** @type {{shown: boolean, ordinal: number, offsetPx: number, through: number} | null} */
+  let staleRecoveryPlace = null;
   /** @type {{start: number, end: number} | null} */
   let wantedRange = null;
   /** @type {Promise<void> | null} */
@@ -867,8 +869,9 @@
       state.retryCursor = null;
       state.retryInitial = false;
       state.retryStaleRefresh = false;
-      if (!options.initial || state.endReached) {
+      if (!refreshing && (!options.initial || state.endReached)) {
         staleAutoRefreshes = 0;
+        staleRecoveryPlace = null;
       }
       loaded = true;
     } catch {
@@ -896,7 +899,12 @@
     if (recoverSession && requestGeneration === historyGeneration && state === requestState) {
       await recoverHistorySession();
     } else if (staleRefresh && requestGeneration === historyGeneration && state === requestState) {
-      await refreshHistory({ inPlace: true, selectedId: state.selectedId, supersede: true });
+      await refreshHistory({
+        inPlace: true,
+        selectedId: state.selectedId,
+        supersede: true,
+        _stale: true,
+      });
     }
     return loaded;
   }
@@ -2715,8 +2723,15 @@
       return;
     }
     if (state.retryStaleRefresh) {
+      const savedPlace = staleRecoveryPlace;
+      staleRecoveryPlace = null;
       staleAutoRefreshes = 0;
-      await refreshHistory({ inPlace: true, selectedId: state.selectedId, supersede: true });
+      await refreshHistory({
+        inPlace: true,
+        selectedId: state.selectedId,
+        supersede: true,
+        ...(savedPlace !== null ? { _place: savedPlace } : {}),
+      });
       return;
     }
     await loadPage(state.retryCursor, state.failedPage, { initial: state.retryInitial });
@@ -3785,7 +3800,7 @@
    * scrolled, and then the new rows replace them where they were, with no skeleton between
    * (docs/design-system.md, "Refresh, Retry, and Reload Page").
    *
-   * @param {{inPlace?: boolean, preserveDetail?: boolean, selectedId?: string | null, supersede?: boolean, _place?: {shown: boolean, ordinal: number, offsetPx: number, through: number} | null}} [options]
+   * @param {{inPlace?: boolean, preserveDetail?: boolean, selectedId?: string | null, supersede?: boolean, _stale?: boolean, _place?: {shown: boolean, ordinal: number, offsetPx: number, through: number} | null}} [options]
    * @returns {Promise<void>}
    */
   async function refreshHistory(options = {}) {
@@ -3799,6 +3814,10 @@
     }
 
     refreshing = true;
+    if (!options._stale) {
+      staleAutoRefreshes = 0;
+      staleRecoveryPlace = null;
+    }
     const place =
       options._place !== undefined
         ? options._place
@@ -3868,6 +3887,7 @@
       await loadRefColors();
       state.loading = false;
       await loadNextPage(true);
+      let replayed = false;
       while (
         place !== null &&
         walk === historyGeneration &&
@@ -3879,12 +3899,26 @@
         if (!(await loadNextPage(false))) {
           break;
         }
+        replayed = true;
+      }
+      if (
+        walk === historyGeneration &&
+        !state.failed &&
+        (state.endReached ||
+          !state.cursor ||
+          (replayed && place !== null && state.rowCount >= place.through))
+      ) {
+        staleAutoRefreshes = 0;
+        staleRecoveryPlace = null;
       }
       retryStale =
         walk === historyGeneration &&
         state.failed &&
         state.retryStaleRefresh &&
         staleAutoRefreshes < MAX_STALE_AUTO_REFRESHES;
+      if (!retryStale && walk === historyGeneration && state.failed && state.retryStaleRefresh) {
+        staleRecoveryPlace = place;
+      }
       // Fired, not awaited: the tally walks the whole graph server-side
       // and must never hold up the first page of history.
       if (!retryStale) {
@@ -3908,6 +3942,7 @@
         inPlace: true,
         selectedId: state.selectedId,
         supersede: true,
+        _stale: true,
         _place: place,
       });
       return;
@@ -3932,6 +3967,7 @@
       return;
     }
     staleAutoRefreshes = 0;
+    staleRecoveryPlace = null;
     await refreshHistory({ inPlace: true, selectedId: state.selectedId });
   }
 
@@ -4468,6 +4504,7 @@
           disposeHistoryState(state);
         }
         staleAutoRefreshes = 0;
+        staleRecoveryPlace = null;
         state = next;
       },
       stateForTests: () => {

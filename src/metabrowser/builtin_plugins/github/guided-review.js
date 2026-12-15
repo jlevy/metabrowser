@@ -173,6 +173,7 @@ import { stackMemberRow } from "./stack-member-row.js";
  *   prefetch?(step: number, revision: string, moved: boolean): void,
  *   peek?(step: number, revision: string, moved: boolean): Step | undefined,
  *   first?: 0 | 1,
+ *   initialStep?: number,
  * }} deps *read* is told the record revision the guide expects, and whether the head has
  *   moved past it (`show`'s *moved*). *render* is told the guide's step count, 0 while no
  *   answer has had a step. *peek* answers only a step read at *revision* with the same
@@ -188,7 +189,12 @@ export function createGuideNavigation(deps) {
   /** @type {string | null} */
   let held = null;
   /** @type {number} */
-  let selected = first;
+  let selected =
+    typeof deps.initialStep === "number" &&
+    Number.isInteger(deps.initialStep) &&
+    deps.initialStep >= first
+      ? deps.initialStep
+      : first;
   /** The step count of the last answer of this revision that had a step, which bounds a move. */
   let count = 0;
   /** @type {Map<number, Step | Refusal>} */
@@ -244,7 +250,11 @@ export function createGuideNavigation(deps) {
       if (request.signal.aborted) {
         return;
       }
-      if (result.record_revision === expected && result.state === "step_not_found" && asked > 1) {
+      if (
+        (result.record_revision === expected || result.record_revision === null) &&
+        result.state === "step_not_found" &&
+        asked > 1
+      ) {
         selected = 1;
         result = await deps.read(1, request.signal, expected, moved);
       }
@@ -342,6 +352,9 @@ export function createGuideNavigation(deps) {
       go(selected + by);
     },
     go,
+    currentStep() {
+      return selected;
+    },
     dispose() {
       disposed = true;
       pending?.abort();
@@ -1083,6 +1096,7 @@ let groupHeadings = 0;
  *   introductionReady?: () => Promise<unknown>,
  *   ahead?: (read: () => void) => () => void,
  *   moved?: () => void,
+ *   initialStep?: number,
  * }} deps *open* goes to a file's Changes address, and *openPull* to another pull
  *   request's page, or to a file in its Changes. *age* and *shortCommit* say when a commit
  *   was made and name it, as the Commits tab does; *identity* draws a pull request's
@@ -1631,6 +1645,7 @@ export function mountGuidedReview(host, introduction, subject, deps) {
 
   const navigation = createGuideNavigation({
     first,
+    initialStep: deps.initialStep,
     async read(step, _signal, revision, moved) {
       // The document's read, shared with any read ahead of it; the navigation drops an
       // answer for a step the reader has left.

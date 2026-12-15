@@ -151,6 +151,11 @@ class Element {
     }
   }
   prepend(...children) {
+    for (const child of children) {
+      if (typeof child !== "string") {
+        child.parentNode = this;
+      }
+    }
     this.children.unshift(...children);
   }
   replaceChildren(...children) {

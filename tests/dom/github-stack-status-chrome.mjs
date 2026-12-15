@@ -426,6 +426,11 @@ try {
     JSON.stringify(autoControls),
   );
   await evaluate("document.querySelector('.github-pull-stack-take').click()");
+  // Wait for the provisional retention probe to confirm and commit the pin before advancing
+  // the fake server to the next (evicted) comparison.
+  await waitFor(
+    "document.querySelector('.github-pull-stack-take')?.textContent?.includes('Show the new comparison')",
+  );
   answer = {
     ...drawnMissing,
     comparison: { ...current.comparison, key: "f".repeat(32), right: current.comparison.left },

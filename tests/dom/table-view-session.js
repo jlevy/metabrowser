@@ -2098,6 +2098,346 @@ async function liveEdgeRegressions() {
       announcedOnFail,
       "B6: successful N->0 live refresh keeps kept.live=true (no spurious count announcement)",
     );
+
+    // D7: Pause invalidates both queued coalescing timers and in-flight live reads,
+    // retaining dirty state for one coalesced read on Resume, while explicit manual
+    // refresh remains independent.
+    currentRows = Array.from({ length: 5 }, (_, index) => ({
+      key: `d7-${index}`,
+      original_position: index,
+      cells: { name: `row-${index}` },
+    }));
+    gen = "D7-0";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE);
+    await settle();
+    view.scroller.scrollTop = 170;
+    const pill = find(view.container, hasClass("table-live-pill"));
+    assert.ok(pill, "D7 setup: live pill is mounted");
+
+    // 1. Pause BEFORE the coalescing timer fires: prepend a row, fire onChange, click Pause
+    //    before LIVE_COALESCE elapses, then advance timers. Row count and scrollTop must NOT move!
+    currentRows = [
+      { key: "d7-pre1", original_position: 5, cells: { name: "prepended-1" } },
+      ...currentRows,
+    ];
+    gen = "D7-1";
+    onChange?.({ path: "edge.csv", generation: gen });
+    click(pill);
+    tick(LIVE_COALESCE * 2);
+    await settle();
+    assert.equal(rowsOf(view).length, 5, "D7: queued live timer must not update rows while paused");
+    assert.equal(
+      view.scroller.scrollTop,
+      170,
+      "D7: queued live timer must not shift scrollTop while paused",
+    );
+    assert.match(text(pill), /^Paused/, "D7: pill remains Paused");
+
+    // 2. Further notifications while paused accumulate dirty state, then Resume coalesces
+    //    into one live read.
+    currentRows = [
+      { key: "d7-pre2", original_position: 6, cells: { name: "prepended-2" } },
+      ...currentRows,
+    ];
+    gen = "D7-2";
+    onChange?.({ path: "edge.csv", generation: gen });
+    onChange?.({ path: "edge.csv", generation: "D7-2b" });
+    click(pill); // Resume
+    tick(LIVE_COALESCE * 2);
+    await settle();
+    assert.equal(
+      rowsOf(view).length,
+      7,
+      "D7: Resume coalesces retained dirty changes into one read",
+    );
+
+    // 3. Pause DURING an in-flight live read: hold the rows fetch, click Pause, then resolve
+    //    the fetch with another prepended row. It must NOT commit rows or shift scrollTop.
+    const topBeforeInflight = view.scroller.scrollTop;
+    let releaseInflight = null;
+    const prevFetch = sdk.fetchPluginData;
+    sdk.fetchPluginData = (pluginName, route, params, options) => {
+      if (route === "rows" && releaseInflight === null) {
+        return new Promise((resolve) => {
+          releaseInflight = () => resolve(prevFetch(pluginName, route, params, options));
+        });
+      }
+      return prevFetch(pluginName, route, params, options);
+    };
+    currentRows = [
+      { key: "d7-pre3", original_position: 7, cells: { name: "prepended-3" } },
+      ...currentRows,
+    ];
+    gen = "D7-3";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE * 2);
+    assert.equal(typeof releaseInflight, "function", "D7: in-flight live read started");
+    click(pill); // Pause while request is in flight
+    releaseInflight();
+    sdk.fetchPluginData = prevFetch;
+    await settle();
+    assert.equal(
+      rowsOf(view).length,
+      7,
+      "D7: in-flight live read must not commit rows after Pause",
+    );
+    assert.equal(
+      view.scroller.scrollTop,
+      topBeforeInflight,
+      "D7: in-flight live read must not move scrollTop after Pause",
+    );
+
+    // 4. Explicit manual refresh while paused still updates independently and keeps pill Paused.
+    await view.handle.refresh();
+    await settle();
+    assert.equal(
+      rowsOf(view).length,
+      8,
+      "D7: explicit manual refresh succeeds independently while paused",
+    );
+    assert.match(text(pill), /^Paused/, "D7: explicit manual refresh keeps live scheduler paused");
+
+    // A1: Pause -> Resume while an earlier live read is still settling must NOT drop refreshAgain.
+    click(pill); // Resume (no dirty changes yet)
+    await settle();
+    let releaseA1 = null;
+    let a1RowsReads = 0;
+    const baseFetch = sdk.fetchPluginData;
+    sdk.fetchPluginData = (pluginName, route, params, options) => {
+      if (route === "rows") {
+        a1RowsReads += 1;
+        if (a1RowsReads === 1) {
+          return new Promise((resolve) => {
+            releaseA1 = () => resolve(baseFetch(pluginName, route, params, options));
+          });
+        }
+      }
+      return baseFetch(pluginName, route, params, options);
+    };
+    currentRows = [{ key: "a1-new", cells: { k: "a1-new", v: 99 } }, ...currentRows];
+    gen = "A1-1";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE * 2);
+    assert.equal(a1RowsReads, 1, "A1: initial live read in flight");
+    click(pill); // Pause (bumps liveEpoch, marks liveDirty)
+    click(pill); // Resume while first read is still settling
+    tick(LIVE_COALESCE * 2); // Fires liveRefresh() -> sets refreshAgain = true
+    releaseA1(); // First read settles with superseded epoch
+    await settle();
+    tick(LIVE_COALESCE * 4); // Rescheduled follow-up live read must run
+    await settle();
+    sdk.fetchPluginData = baseFetch;
+    assert.equal(a1RowsReads, 2, "A1: resumed live read runs after superseded read settles");
+    assert.equal(rowsOf(view).length, 9, "A1: resumed live read commits updated rows");
+
+    // A2: Pause during questionMoved() aborts schema fetch and commits neither schema nor rows.
+    let a2OnChange = null;
+    let a2SchemaAborted = false;
+    let releaseA2Schema = null;
+    let a2SchemaCount = 0;
+    let a2RowsCount = 0;
+    const prevWatchA2 = sdk.watchFile;
+    sdk.watchFile = (_file, opts) => {
+      a2OnChange = opts.onChange;
+      void Promise.resolve().then(() => opts.onState?.("live", null));
+      return () => {
+        a2OnChange = null;
+      };
+    };
+    sdk.fetchPluginData = (_pluginId, route, _params, options) => {
+      if (route === "schema") {
+        a2SchemaCount += 1;
+        if (a2SchemaCount === 1) {
+          return Promise.resolve({
+            generation: "A2-0",
+            fields: [
+              { name: "k", type: "text", sortable: true },
+              { name: "v", type: "number", sortable: true },
+            ],
+          });
+        }
+        return new Promise((resolve) => {
+          options?.signal?.addEventListener("abort", () => {
+            a2SchemaAborted = true;
+          });
+          releaseA2Schema = () =>
+            resolve({
+              generation: "A2-1",
+              fields: [{ name: "k", type: "text", sortable: true }],
+            });
+        });
+      }
+      a2RowsCount += 1;
+      if (a2RowsCount === 1) {
+        return Promise.resolve({
+          generation: "A2-0",
+          columns: ["k", "v"],
+          rows: [
+            { key: "r1", cells: { k: "a", v: 1 } },
+            { key: "r2", cells: { k: "b", v: 2 } },
+          ],
+          count: 2,
+          count_complete: true,
+          complete: true,
+          next_after: null,
+        });
+      }
+      return Promise.resolve({
+        generation: "A2-1",
+        columns: ["k"],
+        rows: [
+          { key: "r1", cells: { k: "a" } },
+          { key: "r2", cells: { k: "b" } },
+          { key: "r3", cells: { k: "c" } },
+        ],
+        count: 3,
+        count_complete: true,
+        complete: true,
+        next_after: null,
+      });
+    };
+    const viewA2 = mount("edge-a2.csv", "sort=v&order=asc");
+    try {
+      await ready(viewA2);
+      const pillA2 = find(viewA2.container, hasClass("table-live-pill"));
+      a2OnChange?.({ path: "edge-a2.csv", generation: "A2-1" });
+      tick(LIVE_COALESCE * 2);
+      await settle();
+      assert.equal(typeof releaseA2Schema, "function", "A2: questionMoved schema fetch in flight");
+      click(pillA2); // Pause while schema fetch is in flight
+      assert.equal(a2SchemaAborted, true, "A2: Pause aborts in-flight live schema fetch");
+      releaseA2Schema();
+      await settle();
+      assert.equal(
+        viewA2.handle.state().sort,
+        "v",
+        "A2: paused schema response must not mutate state",
+      );
+      assert.equal(rowsOf(viewA2).length, 2, "A2: paused questionMoved must not commit rows");
+    } finally {
+      viewA2.handle.dispose();
+      viewA2.container.remove();
+      sdk.watchFile = prevWatchA2;
+      sdk.fetchPluginData = baseFetch;
+    }
+
+    // B1: Live refresh must neither abort an in-flight user filter load nor supersede an initial showRecord.
+    let b1OnChange = null;
+    let userFilterAborted = false;
+    let releaseUserFilter = null;
+    let releaseRecord = null;
+    let recordReads = 0;
+    const prevWatchB1 = sdk.watchFile;
+    sdk.watchFile = (_file, opts) => {
+      b1OnChange = opts.onChange;
+      void Promise.resolve().then(() => opts.onState?.("live", null));
+      return () => {
+        b1OnChange = null;
+      };
+    };
+    sdk.fetchPluginData = (_pluginId, route, params, options) => {
+      if (route === "schema") {
+        return Promise.resolve({
+          generation: "B1-0",
+          fields: [{ name: "k", type: "text", sortable: true, filterable: true }],
+        });
+      }
+      if (route === "record") {
+        recordReads += 1;
+        return new Promise((resolve) => {
+          releaseRecord = () =>
+            resolve({
+              key: params.key,
+              positional: false,
+              cells: { k: "cherry" },
+              referenced_by: [],
+            });
+        });
+      }
+      if (params.q === "cherry" && releaseUserFilter === null) {
+        return new Promise((resolve) => {
+          options?.signal?.addEventListener("abort", () => {
+            userFilterAborted = true;
+          });
+          releaseUserFilter = () =>
+            resolve({
+              generation: "B1-0",
+              columns: ["k"],
+              rows: [{ key: "r-cherry", cells: { k: "cherry" } }],
+              count: 1,
+              count_complete: true,
+              complete: true,
+              next_after: null,
+            });
+        });
+      }
+      return Promise.resolve({
+        generation: "B1-0",
+        columns: ["k"],
+        rows: [
+          { key: "r-apple", cells: { k: "apple" } },
+          { key: "r-banana", cells: { k: "banana" } },
+          { key: "r-cherry", cells: { k: "cherry" } },
+        ],
+        count: 3,
+        count_complete: true,
+        complete: true,
+        next_after: null,
+      });
+    };
+    const viewB1 = mount("edge-b1.csv");
+    try {
+      await ready(viewB1);
+      const pillB1 = find(viewB1.container, hasClass("table-live-pill"));
+      const searchB1 = find(viewB1.container, hasClass("table-search"));
+      // Queue a live change, then start a user filter before the coalescing timer fires.
+      b1OnChange?.({ path: "edge-b1.csv", generation: "B1-1" });
+      searchB1.value = "cherry";
+      dispatch(searchB1, "input");
+      tick(260); // Debounced search fires user loadRows()
+      assert.equal(typeof releaseUserFilter, "function", "B1a: user filter request in flight");
+      tick(LIVE_COALESCE); // Live timer fires while user filter is in flight
+      assert.equal(userFilterAborted, false, "B1a: live refresh must not abort user filter load");
+      click(pillB1); // Pause while user filter is still in flight
+      releaseUserFilter();
+      await settle();
+      assert.equal(
+        rowsOf(viewB1).length,
+        1,
+        "B1a: user filter commits its own rows even after Pause",
+      );
+      assert.equal(text(rowsOf(viewB1)[0]), "cherry");
+
+      // B1b: Resume, open a record, let live refresh fire before record resolves, then Pause.
+      click(pillB1); // Resume
+      await settle();
+      rowsOf(viewB1)[0].focus();
+      key(rowsOf(viewB1)[0], "Enter");
+      assert.equal(recordReads, 1, "B1b: initial showRecord in flight");
+      b1OnChange?.({ path: "edge-b1.csv", generation: "B1-2" });
+      tick(LIVE_COALESCE * 2);
+      assert.equal(
+        recordReads,
+        1,
+        "B1b: live refresh must not supersede in-flight initial showRecord",
+      );
+      click(pillB1); // Pause while initial showRecord is still in flight
+      releaseRecord();
+      await settle();
+      const recordPaneB1 = find(viewB1.container, hasClass("table-record"));
+      assert.equal(recordPaneB1.hidden, false, "B1b: record pane stays visible");
+      assert.match(
+        text(recordPaneB1),
+        /cherry/,
+        "B1b: initial showRecord renders cleanly after Pause",
+      );
+    } finally {
+      viewB1.handle.dispose();
+      viewB1.container.remove();
+      sdk.watchFile = prevWatchB1;
+      sdk.fetchPluginData = baseFetch;
+    }
   } finally {
     view.handle.dispose();
     view.container.remove();

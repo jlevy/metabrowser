@@ -850,6 +850,14 @@ Useful helpers include:
   `equivalent`, `pending`, `pinned`, `kept`), returning `"wait"`, `"show"`, `"keep"`,
   `"hold"`, `"follow"`, or `"offer"` (`"offer"` is returned only when `pinned` is true,
   enforcing [Automatic Live Updates](design-system.md#automatic-live-updates));
+- `transitionLiveComparison(state, event)` built on `resolveLiveComparison` to advance a
+  live comparison’s unified `{drawn, pinned, followed, offer}` state across `"answer"`,
+  `"goBack"`, `"takeLatest"`, `"retireEarlier"`, and `"reset"` events so views, history,
+  and controls never drift (`pinned` is created only by `"goBack"`, and upstream
+  reversion to `drawn` clears both `pinned` and `offer`);
+- `createMountClaim()` for async view replacement lifecycles (`claim()`, `isCurrent()`,
+  `commit(token, handle, disposeHandle?)`, `invalidate()`, `currentHandle()`), centrally
+  disposing obsolete handles when a superseded render finishes late;
 - `preserveScrollAnchor(scroller, readAnchor, mutate)` and `anchoredScrollTop(input)` to
   apply live row insertions and removals above a scrolled viewport without shifting what
   is on screen ([Automatic Live Updates](design-system.md#automatic-live-updates));

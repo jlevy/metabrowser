@@ -4499,6 +4499,58 @@ export function onPageRoute(pathname, number, tab) {
  */
 
 /**
+ * A comparison item carried through `window.metabrowser.transitionLiveComparison`.
+ *
+ * @typedef {ShownComparison & {key: string, branch?: {ref: string | null} | null}} PullComparisonItem
+ * @typedef {MetabrowserPublicLiveComparisonState<PullComparisonItem>} PullComparisonState
+ */
+
+/** @type {PullComparisonState} */
+export const NO_PULL_COMPARISON = Object.freeze({
+  drawn: null,
+  pinned: false,
+  followed: null,
+  offer: null,
+});
+
+/**
+ * Wrap a PR comparison with its stable identity key for `transitionLiveComparison`. Pure.
+ *
+ * @param {(ShownComparison & {branch?: {ref: string | null} | null}) | null | undefined} comparison
+ * @returns {PullComparisonItem | null}
+ */
+export function pullComparisonItem(comparison) {
+  if (comparison == null) {
+    return null;
+  }
+  const base = shownComparison(comparison);
+  if (base === null) {
+    return null;
+  }
+  return {
+    ...base,
+    ...(comparison.branch === undefined ? {} : { branch: comparison.branch }),
+    key: `${base.left}\0${base.right}\0${base.route ?? ""}`,
+  };
+}
+
+/**
+ * Advance a pull request's comparison state through the shared SDK transition. Pure.
+ *
+ * @param {PullComparisonState} state
+ * @param {MetabrowserPublicLiveComparisonEvent<PullComparisonItem>} event
+ * @param {Window["metabrowser"]["transitionLiveComparison"]} [transition]
+ * @returns {MetabrowserPublicLiveComparisonTransition<PullComparisonItem>}
+ */
+export function transitionPullComparison(
+  state,
+  event,
+  transition = window.metabrowser.transitionLiveComparison,
+) {
+  return transition(state, event);
+}
+
+/**
  * What Changes does with the record's comparison. Pure.
  *
  * Changes follows the pull request, as its served code follows the head (`follows_moves`
@@ -8368,16 +8420,11 @@ export function mountPullPage(container, ctx, mb) {
    * @type {{left: string, right: string, route?: string} | null}
    */
   let filesRefresh = null;
-  /** The comparison Changes last showed on this page, mounted or not (`followedFrom`).
-   * @type {ShownComparison | null}
-   */
-  let changesShown = null;
-  /** The diff that the one shown replaced by itself, which its note names.
-   * @type {ShownComparison | null}
-   */
-  let changesFrom = null;
-  /** Whether the reader went back to the diff shown, which then stays (`filesAction`). */
-  let changesChosen = false;
+  /** Unified live-comparison state for Changes and Docs (`transitionLiveComparison`).
+   * @type {PullComparisonState} */
+  let changesState = NO_PULL_COMPARISON;
+  const transitionComparison =
+    mb.transitionLiveComparison ?? window.metabrowser.transitionLiveComparison;
   /** Whether the keeper holds the place of a diff the one mounting replaces. */
   let keptThrough = false;
 
@@ -9152,7 +9199,7 @@ export function mountPullPage(container, ctx, mb) {
   /** What this history entry remembers of its diff, for a page first mounting one on it. */
   function entryMemory() {
     // The entry's memory is kept with its place: by a page in the pane that scrolls.
-    return changesShown === null && pane !== null
+    return changesState.drawn === null && pane !== null
       ? rememberedChanges(window.history.state?.[CHANGES_KEY])
       : null;
   }
@@ -9173,56 +9220,42 @@ export function mountPullPage(container, ctx, mb) {
     }
   }
 
-  /**
-   * Mount the record's comparison in Changes or Docs. One that replaces another diff, the
-   * one shown or the one this history entry showed when the page was last loaded, is noted
-   * (`followedNote`). *keep* holds the reader's place through the replacement.
-   *
-   * @param {NonNullable<PullModel["comparison"]>} comparison
-   * @param {boolean} keep
-   */
-  function showChanges(comparison, keep) {
-    const memory = entryMemory();
-    changesFrom = followedFrom(
-      changesShown ?? memory?.shown ?? null,
-      changesFrom ?? memory?.from ?? null,
-      comparison,
-    );
-    changesChosen = false;
-    if (keep) {
-      keepPlaceThrough();
-    }
-    diffMounted = mountDiff(comparison);
-  }
-
   /** The way back a followed diff's note offers: the diff it replaced, which then stays. */
   function showEarlier() {
-    const earlier = changesFrom;
-    if (earlier === null || listening.signal.aborted) {
+    if (changesState.followed === null || listening.signal.aborted) {
       return;
     }
-    changesFrom = null;
-    changesChosen = true;
+    const latest =
+      shown?.comparison != null ? pullComparisonItem(shown.comparison) : changesState.drawn;
+    const next = transitionComparison(changesState, { type: "goBack", offer: latest });
+    if ((next.action !== "goBack" && next.action !== "follow") || next.drawn === null) {
+      return;
+    }
+    changesState = next;
     // An explicit choice of the earlier diff ends an older repair's hold on Changes.
     filesRefresh = null;
     keepPlaceThrough();
-    diffMounted = mountDiff(earlier);
+    diffMounted = mountDiff(next.drawn);
   }
 
-  /**
-   * On a page loaded again on its entry: the earlier diff the reader had gone back to,
-   * mounted in place of the record's, so the choice outlives the reload each later push
-   * makes on a repository URL (`chosenEarlier`). The landing holds the place.
-   *
-   * @param {NonNullable<PullModel["comparison"]>} comparison
+  /** Adopt the latest offered comparison, clearing the pin and offer.
+   * @param {PullComparisonItem} offered
    */
-  function restoreChosen(comparison) {
-    const earlier = chosenEarlier(entryMemory(), comparison);
-    if (earlier !== null) {
-      changesFrom = null;
-      changesChosen = true;
-      diffMounted = mountDiff(earlier);
+  function takeLatestChanges(offered) {
+    const next = transitionComparison(changesState, {
+      type: "takeLatest",
+      target: offered,
+      keepEarlier: true,
+    });
+    changesState = next;
+    if (next.action === "takeLatest" && next.drawn !== null) {
+      keepPlaceThrough();
+      diffMounted = mountDiff(next.drawn);
+    } else {
+      rememberChanges();
     }
+    body.querySelector(".github-pull-newer-offer")?.remove();
+    paintFollowed();
   }
 
   /** Whether the address is this page's entry on a tab that shows the diff (`diffTab`). */
@@ -9240,7 +9273,11 @@ export function mountPullPage(container, ctx, mb) {
     if (pane === null || !onDiffRoute()) {
       return;
     }
-    const memory = { shown: changesShown, from: changesFrom, chosen: changesChosen };
+    const memory = {
+      shown: shownComparison(changesState.drawn),
+      from: shownComparison(changesState.followed),
+      chosen: changesState.pinned,
+    };
     // An entry that already holds it is not written again: the host lands the page more
     // often than the memory changes, and Safari limits how often `replaceState` may run.
     if (JSON.stringify(window.history.state?.[CHANGES_KEY]) !== JSON.stringify(memory)) {
@@ -9284,7 +9321,6 @@ export function mountPullPage(container, ctx, mb) {
     const { host, loading } = held;
     diffHost = host;
     diffFor = comparison;
-    changesShown = shownComparison(comparison);
     rememberChanges();
     diffShows = docs ? "docs" : "files";
     if (docs) {
@@ -9502,7 +9538,7 @@ export function mountPullPage(container, ctx, mb) {
       }
       filesRefresh = null;
       // A refresh that found another head is followed below, not repaired first.
-      const follows = filesAction(displayed, model.comparison, changesChosen) === "follow";
+      const follows = filesAction(displayed, model.comparison, changesState.pinned) === "follow";
       if (
         !follows &&
         (diffFor === null ||
@@ -9525,12 +9561,10 @@ export function mountPullPage(container, ctx, mb) {
       // Let the current route render normally instead of restoring the older repair.
     }
     const comparison = model.comparison;
-    if (diffFor === null && comparison !== null) {
-      restoreChosen(comparison);
-    }
-    const action = filesAction(diffFor, comparison, changesChosen);
-    if (comparison === null || action === "unavailable") {
+    const nextItem = pullComparisonItem(comparison);
+    if (comparison === null || nextItem === null) {
       disposeDiff();
+      changesState = transitionComparison(changesState, { type: "reset" });
       // The header was painted while the diff was mounted: its summary waited on that read.
       paintSummaryWait(model);
       if (model.changesPending) {
@@ -9566,14 +9600,66 @@ export function mountPullPage(container, ctx, mb) {
       body.replaceChildren(message);
       return;
     }
-    if (action === "mount" || action === "follow") {
-      showChanges(comparison, action === "follow");
-    } else if (diffFor !== null && diffShows !== model.tab) {
-      // Changes and Docs are two drawings of one comparison: moving between them draws it
-      // again, the record's as it is now, or an earlier one the reader chose (mb-825n).
-      diffMounted = mountDiff(action === "offer" ? diffFor : comparison, model.tab);
+    const hadDiff = diffFor !== null;
+    if (!hadDiff) {
+      const memory = entryMemory();
+      const earlier = chosenEarlier(memory, comparison);
+      if (earlier !== null) {
+        const earlierItem = pullComparisonItem(earlier);
+        changesState = transitionComparison(NO_PULL_COMPARISON, {
+          type: "goBack",
+          target: earlierItem,
+          offer: nextItem,
+        });
+        diffMounted = mountDiff(earlier);
+      } else if (memory !== null) {
+        const rememberedShown = pullComparisonItem(memory.shown);
+        if (rememberedShown !== null && rememberedShown.key !== nextItem.key) {
+          changesState = {
+            drawn: rememberedShown,
+            pinned: false,
+            followed: pullComparisonItem(memory.from),
+            offer: null,
+          };
+        } else {
+          const rememberedFrom = memory.chosen
+            ? null
+            : followedFrom(memory.shown, memory.from, comparison);
+          changesState = {
+            drawn: nextItem,
+            pinned: false,
+            followed: pullComparisonItem(rememberedFrom),
+            offer: null,
+          };
+          diffMounted = mountDiff(comparison);
+        }
+      }
     }
-    if (action === "offer") {
+    const transition = transitionComparison(changesState, {
+      type: "answer",
+      next: nextItem,
+    });
+    changesState = transition;
+    if (transition.action === "show" || transition.action === "follow") {
+      if (transition.action === "follow" && hadDiff) {
+        keepPlaceThrough();
+      }
+      diffMounted = mountDiff(comparison);
+    } else if (diffFor === null || diffShows !== model.tab) {
+      // Returning from another tab, or switching between Changes and Docs: draw the
+      // comparison again, the record's as it is now, or an earlier one the reader chose (mb-825n).
+      diffMounted = mountDiff(
+        changesState.offer !== null ? (changesState.drawn ?? comparison) : comparison,
+        model.tab,
+      );
+    } else {
+      // A keep transition can clear an obsolete pin when upstream reverts to the drawn head;
+      // keep history state in sync on every answer.
+      rememberChanges();
+    }
+    body.querySelector(".github-pull-newer-offer")?.remove();
+    if (changesState.offer !== null) {
+      const offered = changesState.offer;
       const offer = h("button", { type: "button", class: "btn github-pull-newer" }, [
         "Show the newer changes",
       ]);
@@ -9581,13 +9667,11 @@ export function mountPullPage(container, ctx, mb) {
         // A reader's explicit newer selection ends the older repair's UI ownership.
         filesRefresh = null;
         // What `whenFilesReady` waits for is the diff last asked for, this one included.
-        showChanges(comparison, true);
-        paintFollowed();
+        takeLatestChanges(offered);
       });
-      body.querySelector(".github-pull-newer-offer")?.remove();
       // The heads are on the record and the diff's own header, never in the sentence.
       const said = notice(null, [
-        diffFor?.right === comparison.right
+        changesState.drawn?.right === offered.right
           ? "The comparison has changed. "
           : "This pull request has newer commits. ",
         offer,
@@ -9599,7 +9683,7 @@ export function mountPullPage(container, ctx, mb) {
     // The repository's list says the head moved before the record was read again: the diff
     // shown stays until the refresh brings the newer one, which Changes then follows.
     body.querySelector(".github-pull-new-commits")?.remove();
-    if (model.newCommits !== null && action !== "offer") {
+    if (model.newCommits !== null && changesState.offer === null) {
       const said = notice(null, [model.newCommits]);
       said.classList.add("github-pull-new-commits");
       body.prepend(said);
@@ -9974,7 +10058,8 @@ export function mountPullPage(container, ctx, mb) {
    * Kept as painted while it says the same, so focus on its button survives a repaint.
    */
   function paintFollowed() {
-    const note = diffFor === null || changesChosen ? null : followedNote(changesFrom, diffFor);
+    const note =
+      diffFor === null || changesState.pinned ? null : followedNote(changesState.followed, diffFor);
     const key = JSON.stringify(note);
     const painted = /** @type {HTMLElement | null} */ (body.querySelector(".github-pull-followed"));
     if (painted !== null && painted.dataset.note === key) {
@@ -10974,7 +11059,7 @@ export function mountPullPage(container, ctx, mb) {
  *   says, so a place there is its file's whichever diff shows it (`PanePlace`). *sectionOf*
  *   answers null for a file the diff lacks and undefined while no diff can say.
  */
-function keepPlace(pane, body, owns, files) {
+export function keepPlace(pane, body, owns, files) {
   const blocks = () => Array.from(body.querySelectorAll(PLACE_BLOCKS));
   /** @param {Element[]} [of] */
   const tops = (of = blocks()) => {
@@ -10989,11 +11074,11 @@ function keepPlace(pane, body, owns, files) {
     return file === null ? at : { ...at, file };
   };
   const keeper = createScrollKeeper({
-    read: () => window.history.state?.[PLACE_KEY],
+    read: () => window.history?.state?.[PLACE_KEY],
     write(place) {
       // History can move on before this page is told: the entry is written only while
       // it is still this page's.
-      if (owns()) {
+      if (owns() && typeof window.history?.replaceState === "function") {
         window.history.replaceState({ ...window.history.state, [PLACE_KEY]: place }, "");
       }
     },

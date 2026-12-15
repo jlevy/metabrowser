@@ -3879,6 +3879,190 @@
   };
 
   /**
+   * Track ownership across async view replacements and centrally dispose obsolete handles.
+   *
+   * @type {Window["metabrowser"]["createMountClaim"]}
+   */
+  const createMountClaim = () => {
+    let current = 0;
+    /** @type {{ dispose?: () => void } | null} */
+    let active = null;
+    /** @type {((handle: any) => void) | null} */
+    let activeDispose = null;
+    /** @param {any} handle @param {((handle: any) => void) | undefined} disposeHandle */
+    const disposeOf = (handle, disposeHandle) => {
+      if (handle == null) {
+        return;
+      }
+      if (typeof disposeHandle === "function") {
+        disposeHandle(handle);
+      } else if (typeof handle.dispose === "function") {
+        handle.dispose();
+      }
+    };
+    return {
+      claim() {
+        current += 1;
+        return current;
+      },
+      isCurrent(token) {
+        return token === current && current > 0;
+      },
+      commit(token, handle, disposeHandle) {
+        if (token !== current || current === 0) {
+          disposeOf(handle, disposeHandle);
+          return false;
+        }
+        if (active !== null && active !== handle) {
+          const previous = active;
+          const previousDispose = activeDispose;
+          active = null;
+          activeDispose = null;
+          try {
+            disposeOf(previous, previousDispose ?? undefined);
+          } catch (error) {
+            disposeOf(handle, disposeHandle);
+            throw error;
+          }
+          if (token !== current) {
+            disposeOf(handle, disposeHandle);
+            return false;
+          }
+        }
+        active = handle ?? null;
+        activeDispose = typeof disposeHandle === "function" ? disposeHandle : null;
+        return true;
+      },
+      invalidate() {
+        current += 1;
+        if (active !== null) {
+          const previous = active;
+          const previousDispose = activeDispose;
+          active = null;
+          activeDispose = null;
+          disposeOf(previous, previousDispose ?? undefined);
+        }
+      },
+      currentHandle() {
+        return active;
+      },
+    };
+  };
+
+  /**
+   * Apply a live-comparison event (`answer`, `goBack`, `takeLatest`, `retireEarlier`,
+   * `reset`) on top of `resolveLiveComparison`, returning one unified state for the view,
+   * history, and controls. Only `goBack` can create `pinned: true`; `offer` is only non-null
+   * when `pinned === true`, differs from `drawn`, and targets the latest comparison; and an
+   * upstream answer matching `drawn` clears `pinned` and `offer` automatically.
+   *
+   * @type {Window["metabrowser"]["transitionLiveComparison"]}
+   */
+  const transitionLiveComparison = (state, event) => {
+    const drawn = state.drawn ?? null;
+    const pinned = state.pinned === true;
+    const followed = state.followed ?? null;
+    const currentOffer =
+      pinned && state.offer != null && drawn !== null && state.offer.key !== drawn.key
+        ? state.offer
+        : null;
+    if (event.type === "reset") {
+      return { action: "reset", drawn: null, pinned: false, followed: null, offer: null };
+    }
+    if (event.type === "retireEarlier") {
+      return { action: "retireEarlier", drawn, pinned, followed: null, offer: currentOffer };
+    }
+    if (event.type === "takeLatest") {
+      const latest = event.target !== undefined ? event.target : currentOffer;
+      if (latest === null) {
+        return { action: "keep", drawn, pinned, followed, offer: currentOffer };
+      }
+      if (drawn !== null && latest.key === drawn.key) {
+        return { action: "keep", drawn, pinned: false, followed, offer: null };
+      }
+      return {
+        action: "takeLatest",
+        drawn: latest,
+        pinned: false,
+        followed: event.keepEarlier === true && drawn !== null ? drawn : null,
+        offer: null,
+      };
+    }
+    if (event.type === "goBack") {
+      const earlier = event.target !== undefined ? event.target : followed;
+      if (earlier === null) {
+        return { action: "keep", drawn, pinned, followed, offer: currentOffer };
+      }
+      const candidateOffer = event.offer !== undefined ? event.offer : drawn;
+      if (candidateOffer !== null && candidateOffer.key === earlier.key) {
+        return {
+          action: drawn === null ? "show" : drawn.key === earlier.key ? "keep" : "follow",
+          drawn: earlier,
+          pinned: false,
+          followed: null,
+          offer: null,
+        };
+      }
+      if (drawn !== null && earlier.key === drawn.key) {
+        return { action: "keep", drawn, pinned, followed, offer: currentOffer };
+      }
+      const offer =
+        candidateOffer !== null && candidateOffer.key !== earlier.key ? candidateOffer : null;
+      return { action: "goBack", drawn: earlier, pinned: true, followed: null, offer };
+    }
+    const next = event.next ?? null;
+    const action = resolveLiveComparison({
+      drawnKey: drawn?.key ?? null,
+      nextKey: next?.key ?? null,
+      equivalent: event.equivalent,
+      pending: event.pending,
+      pinned,
+      kept: event.kept,
+    });
+    if (action === "wait") {
+      return { action, drawn: null, pinned: false, followed: null, offer: null };
+    }
+    if (action === "show") {
+      return { action, drawn: next, pinned: false, followed: null, offer: null };
+    }
+    if (action === "follow") {
+      const nextFollowed =
+        event.keepEarlier === false || next === null
+          ? null
+          : event.equivalent === true
+            ? followed !== null && followed.key !== next.key
+              ? followed
+              : null
+            : drawn !== null && drawn.key !== next.key
+              ? drawn
+              : null;
+      return { action, drawn: next, pinned: false, followed: nextFollowed, offer: null };
+    }
+    if (action === "offer") {
+      return { action, drawn, pinned: true, followed: null, offer: next };
+    }
+    if (action === "hold") {
+      return {
+        action,
+        drawn,
+        pinned: false,
+        followed: event.keepEarlier === false ? null : followed,
+        offer: null,
+      };
+    }
+    const reverted =
+      next !== null && drawn !== null && (next.key === drawn.key || event.equivalent === true);
+    const nextPinned = reverted ? false : pinned;
+    const nextFollowed =
+      nextPinned || event.keepEarlier === false
+        ? null
+        : followed !== null && drawn !== null && followed.key !== drawn.key
+          ? followed
+          : null;
+    return { action: "keep", drawn, pinned: nextPinned, followed: nextFollowed, offer: null };
+  };
+
+  /**
    * The `scrollTop` that keeps an anchored row at its previous viewport offset in a
    * virtualized fixed-row-height list when rows are inserted or removed above it.
    *
@@ -3959,12 +4143,14 @@
   Object.assign(mb, {
     anchoredScrollTop,
     createLoadingProgress,
+    createMountClaim,
     mountOperationalStatus,
     mountStructuredNodeTable,
     createStructuredPageReader,
     mountStructuredExcerpt,
     preserveScrollAnchor,
     resolveLiveComparison,
+    transitionLiveComparison,
 
     actorIdentity,
     actorIdentityHtml,

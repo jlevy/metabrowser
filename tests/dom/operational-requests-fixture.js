@@ -73,8 +73,12 @@ async function withOperationalRequests(module) {
   }
   for (const name of [
     "filesAction",
+    "transitionPullComparison",
     "answerAction",
     "bodyAnswered",
+    "bodyEarlier",
+    "bodyTaken",
+    "bodyRetireEarlier",
     "statusNotices",
     "stackUpdating",
   ]) {

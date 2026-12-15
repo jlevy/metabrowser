@@ -240,6 +240,31 @@ verification:
   `changelog.d/`; add the structural gate in `tests/test_design_vocabulary.py`; run
   `make verify`.
 
+### Phase 2: Post-Merge Ordering and Lifecycle Hardening (Review D)
+
+Follow-up hardening addressing Review D findings (`D1`–`D8`):
+
+- [x] Add `createMountClaim()` and `transitionLiveComparison(state, event)` to
+  `plugin-sdk-views.js` and `types.d.ts`, wired into both `pull-page.js` and
+  `stack-page.js` so render ownership and comparison state/history/controls stay
+  consistent by construction (`D2`, `D6`).
+- [x] Bind Git history stale recovery (`static/git-panel.js`) to one finite retry budget
+  and saved target place so intermediate replay pages never replenish
+  `MAX_STALE_AUTO_REFRESHES` (`D1`).
+- [x] Preserve stack Guided Review step identity across compatible revisions and reuse
+  `keepPlace` plus focus restoration for stack Changes/Docs auto-follow (`D3`).
+- [x] Guard `pull-files-tree.js` `POST` acknowledgments with a per-visit accepted-read
+  revision so delayed `202` replies never erase a newer `GET` snapshot (`D4`).
+- [x] Scope `createStackController` conditional `ETag` validators by request route
+  (`since`) and make `"Show earlier comparison"` provisional until retention is
+  confirmed (`D5`).
+- [x] Let the Live Data Table scheduler own pause, dirty state, and commit permission so
+  `Pause` cancels queued timers and invalidates in-flight live reads while keeping
+  explicit manual refresh independent (`D7`).
+- [x] Keep `test_live_updates_follow_automatically_by_construction` narrow for retired
+  UI markers and SDK wiring while enforcing behavioral guarantees through executable DOM
+  and Chrome tests (`D8`).
+
 ## Testing Strategy
 
 - **Unit and browserless DOM sessions:** Update and expand

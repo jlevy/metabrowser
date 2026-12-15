@@ -84,6 +84,7 @@ import {
   headerSentence,
   holdDiff,
   isPlainClick,
+  keepPlace,
   labelChip,
   manifestFiles,
   noFiles,
@@ -645,20 +646,36 @@ export function stackUpdating(envelope, body, failed, active) {
 }
 
 /**
+ * Whether *pathname* belongs to stack *number* (`/stack/<n>`, `/stack/<n>/<tab>`, or
+ * `/stack/<n>/changes/<path>`). Pure.
+ *
+ * @param {string} pathname
+ * @param {number} number
+ * @param {string} tab
+ */
+export function onStackRoute(pathname, number, tab) {
+  const base = `/stack/${number}`;
+  const here = pathname.replace(/\/$/, "");
+  if (here === base) {
+    return true;
+  }
+  const route = `${base}/${tab}`;
+  return here === route || (tab === "changes" && here.startsWith(`${route}/`));
+}
+
+/**
  * What the header's notice boxes say, in order: the read's failure, then what became of
- * the stack since the drawn comparison (`answerAction`): a newer comparison offered while
- * the reader pinned an earlier one, or a quiet note naming what changed when the page
- * automatically followed a newer comparison (with a way back when retained), then the
- * members its top lacks and terminal fetch failures.
+ * the stack since the drawn comparison (`body.offer` when pinned, or `body.followed` after
+ * an automatic follow with a way back when retained), then the members its top lacks and
+ * terminal fetch failures.
  *
  * @param {StackEnvelope | null} envelope
  * @param {StackBody} body What the body draws.
  * @param {string | null} error
  * @param {number[]} failed The members whose fetch ended without a usable record.
- * @param {{since?: string | null, resolve?: Window["metabrowser"]["resolveLiveComparison"]}} [options]
  * @returns {StackNotice[]}
  */
-export function statusNotices(envelope, body, error, failed, options = {}) {
+export function statusNotices(envelope, body, error, failed) {
   /** @type {StackNotice[]} */
   const notices = [];
   if (error !== null) {
@@ -673,12 +690,11 @@ export function statusNotices(envelope, body, error, failed, options = {}) {
   if (envelope === null || body.drawn === null) {
     return notices;
   }
-  const action = answerAction(body, envelope, failed, options);
-  if (action === "offer") {
+  if (body.offer != null && envelope.state === "current") {
     const preserved =
       envelope.moved?.since !== body.drawn.key &&
       body.pinnedText != null &&
-      envelope.comparison?.key === body.pinnedText.key
+      body.offer.key === body.pinnedText.key
         ? body.pinnedText.text
         : null;
     notices.push({
@@ -730,7 +746,8 @@ export function statusNotices(envelope, body, error, failed, options = {}) {
  * @typedef {{key: string, text: string}} PinnedOfferText
  * @typedef {{drawn: StackComparison | null, answer: StackEnvelope | null, shown: string,
  *   ready: boolean, jump: string | null, pinned: boolean,
- *   followed: FollowedStackChange | null, pinnedText?: PinnedOfferText | null}} StackBody
+ *   followed: FollowedStackChange | null, pinnedText?: PinnedOfferText | null,
+ *   offer?: StackComparison | null}} StackBody
  */
 
 /** The body before any answer. @type {StackBody} */
@@ -743,45 +760,80 @@ export const NO_BODY = Object.freeze({
   pinned: false,
   followed: null,
   pinnedText: null,
+  offer: null,
 });
+
+/**
+ * Project *body* onto the shared SDK live-comparison state shape.
+ *
+ * @param {StackBody} body
+ * @returns {MetabrowserPublicLiveComparisonState<StackComparison>}
+ */
+function toLiveState(body) {
+  return {
+    drawn: body.drawn,
+    pinned: body.pinned === true,
+    followed: body.followed?.earlier?.drawn ?? null,
+    offer: body.offer ?? null,
+  };
+}
 
 /**
  * The body after a new answer: its first comparison is drawn, and a later settled one is
  * adopted automatically unless the reader explicitly pinned an earlier comparison
- * (`answerAction`). Adopting a visually different comparison records a quiet change note
- * (`followed`) with the prior pair when the server retained it (`envelope.moved?.since ===
- * body.drawn.key`).
+ * (`transitionLiveComparison`). Adopting a visually different comparison records a quiet
+ * change note (`followed`) with the prior pair when the server retained it
+ * (`envelope.moved?.since === body.drawn.key`).
  *
  * @param {StackBody} body
  * @param {StackEnvelope | null} envelope
  * @param {number[]} failed The members whose fetch ended without a usable record.
- * @param {{since?: string | null, resolve?: Window["metabrowser"]["resolveLiveComparison"]}} [options]
+ * @param {{
+ *   since?: string | null,
+ *   resolve?: Window["metabrowser"]["resolveLiveComparison"],
+ *   transition?: Window["metabrowser"]["transitionLiveComparison"],
+ * }} [options]
  * @returns {StackBody}
  */
 export function bodyAnswered(body, envelope, failed, options = {}) {
-  const action = answerAction(body, envelope, failed, options);
   if (envelope === null) {
     return body;
   }
-  if (action === "show") {
+  const next = envelope.state === "current" ? (envelope.comparison ?? null) : null;
+  const drawnKey = body.drawn?.key ?? null;
+  const retained = envelope.moved !== null && envelope.moved.since === drawnKey;
+  const equivalent =
+    next !== null &&
+    body.drawn !== null &&
+    comparisonLook(envelope) === comparisonLook(body.answer);
+  const askedForDrawn = options.since === undefined || options.since === drawnKey;
+  const kept = retained || (!askedForDrawn && equivalent);
+  const pending = envelope.pending.some((number) => !failed.includes(number));
+  const transition = options.transition ?? window.metabrowser.transitionLiveComparison;
+  const result = transition(toLiveState(body), {
+    type: "answer",
+    next,
+    equivalent,
+    pending,
+    kept,
+    keepEarlier: envelope.state !== "absent" && (!equivalent || retained),
+  });
+  if (result.action === "show") {
     return {
       ...body,
-      drawn: envelope.comparison,
+      drawn: result.drawn,
       answer: envelope,
       pinned: false,
       pinnedText: null,
       followed: null,
+      offer: null,
     };
   }
-  const drawnKey = body.drawn?.key ?? null;
-  const retained = envelope.moved !== null && envelope.moved.since === drawnKey;
-  if (action === "adopt") {
-    const sameLook =
-      body.drawn !== null && comparisonLook(envelope) === comparisonLook(body.answer);
-    const followed = sameLook
+  if (result.action === "follow") {
+    const followed = equivalent
       ? body.followed === null
         ? null
-        : retained
+        : result.followed !== null
           ? body.followed
           : { ...body.followed, earlier: null }
       : {
@@ -793,30 +845,42 @@ export function bodyAnswered(body, envelope, failed, options = {}) {
         };
     return {
       ...body,
-      drawn: envelope.comparison,
+      drawn: result.drawn,
       answer: envelope,
       pinned: false,
       pinnedText: null,
       followed,
+      offer: null,
+    };
+  }
+  if (result.action === "offer") {
+    return {
+      ...body,
+      pinned: true,
+      followed: null,
+      offer: result.offer,
     };
   }
   if (envelope.state === "absent") {
-    return body.followed === null ? body : { ...body, followed: null };
+    return body.followed === null && (body.offer ?? null) === null
+      ? body
+      : { ...body, followed: null, offer: null };
   }
-  const next = envelope.state === "current" ? envelope.comparison : null;
   if (
-    action !== "keep" ||
+    result.action !== "keep" ||
     next === null ||
     body.drawn === null ||
-    (body.answer === envelope && !body.pinned)
+    (body.answer === envelope && !body.pinned && (body.offer ?? null) === null)
   ) {
-    return body;
+    return (body.offer ?? null) === result.offer ? body : { ...body, offer: result.offer };
   }
   return {
     ...body,
     answer: next.key === body.drawn.key ? envelope : { ...envelope, comparison: body.drawn },
-    pinned: false,
-    pinnedText: null,
+    pinned: result.pinned,
+    pinnedText: result.pinned ? (body.pinnedText ?? null) : null,
+    followed: result.pinned ? null : body.followed,
+    offer: result.offer,
   };
 }
 
@@ -826,20 +890,36 @@ export function bodyAnswered(body, envelope, failed, options = {}) {
  *
  * @param {StackBody} body
  * @param {StackEnvelope | null} envelope
+ * @param {{transition?: Window["metabrowser"]["transitionLiveComparison"]}} [options]
  * @returns {StackBody}
  */
-export function bodyTaken(body, envelope) {
+export function bodyTaken(body, envelope, options = {}) {
   const next = envelope?.state === "current" ? (envelope.comparison ?? null) : null;
-  return envelope === null || next === null || next.key === body.drawn?.key
-    ? body
-    : {
+  const transition = options.transition ?? window.metabrowser.transitionLiveComparison;
+  const result = transition(toLiveState(body), { type: "takeLatest", target: next });
+  if (envelope === null || result.action !== "takeLatest" || result.drawn === null) {
+    if (
+      result.action === "keep" &&
+      (result.pinned !== body.pinned || (result.offer ?? null) !== (body.offer ?? null))
+    ) {
+      return {
         ...body,
-        drawn: next,
-        answer: envelope,
-        pinned: false,
-        pinnedText: null,
-        followed: null,
+        pinned: result.pinned,
+        pinnedText: result.pinned ? (body.pinnedText ?? null) : null,
+        offer: result.offer,
       };
+    }
+    return body;
+  }
+  return {
+    ...body,
+    drawn: result.drawn,
+    answer: envelope,
+    pinned: false,
+    pinnedText: null,
+    followed: null,
+    offer: null,
+  };
 }
 
 /**
@@ -848,23 +928,101 @@ export function bodyTaken(body, envelope) {
  * overwriting it.
  *
  * @param {StackBody} body
+ * @param {StackEnvelope | null} [envelope]
+ * @param {{transition?: Window["metabrowser"]["transitionLiveComparison"]}} [options]
  * @returns {StackBody}
  */
-export function bodyEarlier(body) {
+export function bodyEarlier(body, envelope = null, options = {}) {
   const earlier = body.followed?.earlier ?? null;
-  return earlier === null
-    ? body
-    : {
-        ...body,
-        drawn: earlier.drawn,
-        answer: earlier.answer,
-        pinned: true,
-        pinnedText:
-          body.drawn === null || body.followed === null
-            ? null
-            : { key: body.drawn.key, text: body.followed.text },
-        followed: null,
-      };
+  if (earlier === null) {
+    return body;
+  }
+  const latest = envelope?.state === "current" ? (envelope.comparison ?? body.drawn) : body.drawn;
+  const transition = options.transition ?? window.metabrowser.transitionLiveComparison;
+  const result = transition(toLiveState(body), {
+    type: "goBack",
+    target: earlier.drawn,
+    offer: latest,
+  });
+  if ((result.action !== "goBack" && result.action !== "follow") || result.drawn === null) {
+    return body;
+  }
+  const answer =
+    result.action === "follow" &&
+    envelope?.state === "current" &&
+    envelope.comparison?.key === result.drawn.key
+      ? envelope
+      : earlier.answer;
+  return {
+    ...body,
+    drawn: result.drawn,
+    answer,
+    pinned: result.pinned,
+    pinnedText:
+      !result.pinned || result.offer === null || body.followed === null
+        ? null
+        : { key: result.offer.key, text: body.followed.text },
+    followed: null,
+    offer: result.offer,
+  };
+}
+
+/**
+ * Retire an expired earlier-comparison backtrack link while retaining the currently drawn
+ * comparison and quiet change note text.
+ *
+ * @param {StackBody} body
+ * @param {{transition?: Window["metabrowser"]["transitionLiveComparison"]}} [options]
+ * @returns {StackBody}
+ */
+export function bodyRetireEarlier(body, options = {}) {
+  if (body.followed === null || body.followed.earlier === null) {
+    return body;
+  }
+  const transition = options.transition ?? window.metabrowser.transitionLiveComparison;
+  const result = transition(toLiveState(body), { type: "retireEarlier" });
+  return {
+    ...body,
+    pinned: result.pinned,
+    offer: result.offer,
+    followed: { ...body.followed, earlier: null },
+  };
+}
+
+/**
+ * Classify a provisional probe of whether *earlierKey* is still retained on the server
+ * before committing a backtrack from the currently drawn comparison.
+ *
+ * @param {string} earlierKey
+ * @param {{status: number, body: unknown}} response
+ * @returns {
+ *   | {outcome: "retained", envelope: StackEnvelope}
+ *   | {outcome: "reverted", envelope: StackEnvelope}
+ *   | {outcome: "expired", envelope: StackEnvelope | null}
+ *   | {outcome: "unknown", envelope: StackEnvelope | null}
+ * }
+ */
+export function earlierProbeResult(earlierKey, response) {
+  if (response.status === 410) {
+    return { outcome: "expired", envelope: null };
+  }
+  if (response.status === 200 && isStackEnvelope(response.body)) {
+    const answer = response.body;
+    if (answer.state === "absent") {
+      return { outcome: "expired", envelope: answer };
+    }
+    if (answer.state === "current" && answer.comparison !== null) {
+      if (answer.comparison.key === earlierKey) {
+        return { outcome: "reverted", envelope: answer };
+      }
+      if (answer.moved !== null && answer.moved.since === earlierKey) {
+        return { outcome: "retained", envelope: answer };
+      }
+      return { outcome: "expired", envelope: answer };
+    }
+    return { outcome: "unknown", envelope: answer };
+  }
+  return { outcome: "unknown", envelope: null };
 }
 
 /**
@@ -996,6 +1154,7 @@ export function bodyMounted(body, key) {
 
 /**
  * @typedef {{status: number, etag: string | null, body: unknown}} StackResponse
+ * @typedef {{envelope: StackEnvelope | null, error: string | null, failed: number[], since?: string | null}} StackModel
  * @typedef {{
  *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown, signal: AbortSignal}): Promise<StackResponse>,
@@ -1004,7 +1163,7 @@ export function bodyMounted(body, key) {
  *   now(): number,
  *   isVisible(): boolean,
  *   since(): string | null,
- *   render(model: {envelope: StackEnvelope | null, error: string | null, failed: number[], since?: string | null}): void,
+ *   render(model: StackModel): void,
  * }} StackDependencies
  */
 
@@ -1029,6 +1188,9 @@ export function createStackController(deps, options) {
   let error = null;
   /** @type {string | null} */
   let etag = null;
+  /** The exact request route (including `since`) that `etag` and `envelope` belong to.
+   * @type {string | null} */
+  let etagRoute = null;
   /** Each member's ask, by its number and the head its record has. @type {Map<string, MemberAsk>} */
   const asks = new Map();
   /** The members whose fetch ended without a usable record, as last rendered. */
@@ -1043,10 +1205,51 @@ export function createStackController(deps, options) {
   // the one on its way may have left before what the new one is for.
   /** @type {Promise<void> | null} */
   let activeRead = null;
+  /** Per-read abort controller for the active GET read (poll or probe).
+   * @type {AbortController | null} */
+  let activeAbort = null;
   let readAgain = false;
   // How many reads have been sent, which an ask's answer records so that only a read sent
   // after it counts as seeing its fetch end.
   let reads = 0;
+
+  function cancelTimer() {
+    if (timer !== null) {
+      deps.cancel(timer);
+      timer = null;
+    }
+  }
+
+  function schedulePoll() {
+    const delay = nextDelay();
+    if (delay !== null && !disposed) {
+      timer = deps.schedule(() => {
+        timer = null;
+        void start();
+      }, delay);
+    }
+  }
+
+  /**
+   * @param {number} read
+   * @param {boolean} answered
+   */
+  function finishRead(read, answered) {
+    if (answered) {
+      const next = asksAfterRead(envelope, asks, read, deps.now(), reads);
+      asks.clear();
+      for (const [key, ask] of next) {
+        asks.set(key, ask);
+      }
+    }
+    const failed = failedMembers(envelope, asks);
+    const serialized = JSON.stringify(failed);
+    const failedChanged = serialized !== failedShown;
+    if (failedChanged) {
+      failedShown = serialized;
+    }
+    return { failed, failedChanged };
+  }
 
   /** @param {number} number @param {string | null} held @param {boolean} retry */
   async function send(number, held, retry) {
@@ -1117,33 +1320,43 @@ export function createStackController(deps, options) {
   }
 
   async function poll() {
-    timer = null;
+    cancelTimer();
     if (disposed) {
       return;
     }
     reads += 1;
     const read = reads;
+    const readController = new AbortController();
+    activeAbort = readController;
+    const onOwnerAbort = () => readController.abort();
+    owner.signal.addEventListener("abort", onOwnerAbort, { once: true });
     let changed = false;
     let answered = false;
     try {
       const since = deps.since();
       const route = since === null ? stackRoute : `${stackRoute}&since=${since}`;
+      const requestEtag = etagRoute === route ? etag : null;
       const response = await requests.readMetadata(
-        (signal) => deps.request("GET", route, { etag, signal }),
-        owner.signal,
+        (signal) => deps.request("GET", route, { etag: requestEtag, signal }),
+        readController.signal,
       );
-      if (disposed) {
+      if (disposed || read !== reads) {
         return;
       }
       if (response.status === 200 && isStackEnvelope(response.body)) {
         envelope = response.body;
         answeredSince = since;
         etag = response.etag;
+        etagRoute = route;
         error = null;
         changed = true;
         answered = true;
       } else if (response.status === 304) {
         answered = true;
+        if (answeredSince !== since) {
+          answeredSince = since;
+          changed = true;
+        }
         // The answer held is the current one again, so a failure said before is over.
         if (error !== null) {
           error = null;
@@ -1155,24 +1368,21 @@ export function createStackController(deps, options) {
         changed = true;
       }
     } catch {
-      if (disposed) {
+      if (disposed || read !== reads) {
         return;
       }
       if (error === null) {
         error = UNREADABLE;
         changed = true;
       }
-    }
-    if (answered) {
-      const next = asksAfterRead(envelope, asks, read, deps.now(), reads);
-      asks.clear();
-      for (const [key, ask] of next) {
-        asks.set(key, ask);
+    } finally {
+      owner.signal.removeEventListener("abort", onOwnerAbort);
+      if (activeAbort === readController) {
+        activeAbort = null;
       }
     }
-    const failed = failedMembers(envelope, asks);
-    if (JSON.stringify(failed) !== failedShown) {
-      failedShown = JSON.stringify(failed);
+    const { failed, failedChanged } = finishRead(read, answered);
+    if (failedChanged) {
       changed = true;
     }
     if (changed) {
@@ -1183,33 +1393,115 @@ export function createStackController(deps, options) {
       readAgain = false;
       return poll();
     }
-    const delay = nextDelay();
-    if (delay !== null) {
-      timer = deps.schedule(() => {
-        timer = null;
-        void start();
-      }, delay);
-    }
+    schedulePoll();
+  }
+
+  /**
+   * Track *run* as the single active read without letting a superseded read clear a newer one.
+   *
+   * @param {Promise<void>} run
+   */
+  function trackRead(run) {
+    /** @type {Promise<void>} */
+    const tracked = run.finally(() => {
+      if (activeRead === tracked) {
+        activeRead = null;
+      }
+    });
+    activeRead = tracked;
+    return tracked;
   }
 
   /** Read the stack now, as the first read and a page coming back into sight do. */
   function start() {
-    if (timer !== null) {
-      deps.cancel(timer);
-      timer = null;
-    }
+    cancelTimer();
     if (activeRead !== null) {
       readAgain = true;
       return activeRead;
     }
-    activeRead = poll().finally(() => {
-      activeRead = null;
-    });
-    return activeRead;
+    return trackRead(poll());
+  }
+
+  /**
+   * Probe whether *earlierKey* is still retained on the server under the controller's
+   * single-flight ownership, superseding any in-flight poll and keeping `envelope`,
+   * `answeredSince`, `etag`, `etagRoute`, and `error` single-sourced.
+   *
+   * @param {string} earlierKey
+   * @param {(
+   *   probed: ReturnType<typeof earlierProbeResult>,
+   *   commit: (nextEnvelope: StackEnvelope) => StackModel,
+   * ) => "applied" | "repoll" | "retired" | "ignore"} onProbed
+   */
+  function probe(earlierKey, onProbed) {
+    if (disposed) {
+      return Promise.resolve();
+    }
+    cancelTimer();
+    readAgain = false;
+    activeAbort?.abort();
+    reads += 1;
+    const read = reads;
+    const readController = new AbortController();
+    activeAbort = readController;
+    const onOwnerAbort = () => readController.abort();
+    owner.signal.addEventListener("abort", onOwnerAbort, { once: true });
+    const route = `${stackRoute}&since=${earlierKey}`;
+    return trackRead(
+      (async () => {
+        let applied = false;
+        let repoll = false;
+        try {
+          const response = await requests.readMetadata(
+            (signal) => deps.request("GET", route, { etag: null, signal }),
+            readController.signal,
+          );
+          if (disposed || read !== reads) {
+            return;
+          }
+          const probed = earlierProbeResult(earlierKey, response);
+          if (probed.outcome !== "unknown") {
+            const decision = onProbed(probed, (nextEnvelope) => {
+              envelope = nextEnvelope;
+              answeredSince = earlierKey;
+              etag = response.etag;
+              etagRoute = route;
+              error = null;
+              const { failed } = finishRead(read, true);
+              applied = true;
+              return { envelope, error, failed, since: answeredSince };
+            });
+            repoll = decision === "repoll";
+          }
+        } catch {
+          if (disposed || read !== reads) {
+            return;
+          }
+          // Temporarily unknown: retain the current comparison and controller state.
+        } finally {
+          owner.signal.removeEventListener("abort", onOwnerAbort);
+          if (activeAbort === readController) {
+            activeAbort = null;
+          }
+        }
+        if (disposed || read !== reads) {
+          return;
+        }
+        if (applied) {
+          askWhatIsDue();
+        }
+        if (repoll || readAgain) {
+          readAgain = false;
+          return poll();
+        }
+        schedulePoll();
+      })(),
+    );
   }
 
   return Object.freeze({
     start,
+    probe,
     reading: () => activeRead !== null,
     /** Ask again for each member whose fetch failed, as the reader's Retry does. */
     retry() {
@@ -1228,10 +1520,7 @@ export function createStackController(deps, options) {
     dispose() {
       disposed = true;
       owner.abort();
-      if (timer !== null) {
-        deps.cancel(timer);
-        timer = null;
-      }
+      cancelTimer();
     },
   });
 }
@@ -1789,8 +2078,6 @@ export function mountStackPage(container, ctx, mb) {
   let tab = shownTab(routeTab, null, guide);
   /** @type {StackEnvelope | null} */
   let envelope = null;
-  /** The `since` key that produced `envelope`. @type {string | null | undefined} */
-  let envelopeSince = undefined;
   /** @type {string | null} */
   let error = null;
   /** @type {number[]} */
@@ -1805,12 +2092,52 @@ export function mountStackPage(container, ctx, mb) {
   let knownSource = null;
   /** What the body shows (`bodyPlan`). @type {StackBody} */
   let shown = NO_BODY;
-  /** @type {{dispose?: () => void, scrollToFile?: (path: string) => unknown} | null} */
+  /** @type {{
+   *   dispose?: () => void,
+   *   scrollToFile?: (path: string) => unknown,
+   *   pathForSection?: (section: Element) => string | null,
+   *   sectionForPath?: (path: string) => Element | null,
+   * } | null} */
   let handle = null;
+  const bodyMount = (mb.createMountClaim ?? window.metabrowser.createMountClaim)();
+  const pane = /** @type {HTMLElement | null} */ (
+    typeof container.closest === "function" ? container.closest("[data-kpress-viewport]") : null
+  );
+  const scrollPlace =
+    pane === null
+      ? null
+      : keepPlace(
+          pane,
+          body,
+          () =>
+            !listening.signal.aborted &&
+            (tab === "changes" || tab === "docs") &&
+            onStackRoute(window.location.pathname, number, tab),
+          {
+            pathOf: (block) => handle?.pathForSection?.(block) ?? null,
+            sectionOf(path) {
+              const section = handle?.sectionForPath;
+              return typeof section === "function" ? section(path) : undefined;
+            },
+          },
+        );
+  let keptThrough = false;
+  let preservedGuideStep = 1;
+  /** @type {StackTab | null} */
+  let preservedTab = null;
+  /** @type {{file: string | null} | null} */
+  let preservedFocus = null;
+  function clearHold() {
+    scrollPlace?.keeper.readerMoved();
+    keptThrough = false;
+    preservedFocus = null;
+  }
+  let earlierProbeToken = 0;
   /** The guide's view while Guided Review is drawn, told each revision of the description
    * that carries the guide, and whether the stack has moved past the comparison drawn.
    * @type {{show: (revision: string | null, moved: boolean) => void,
-   *   behind: (at: string | null) => void} | null} */
+   *   behind: (at: string | null) => void,
+   *   currentStep: () => number} | null} */
   let guidedView = null;
   /** The revision of the guide read at the comparison drawn while that comparison was the
    * stack's current one. @type {string | null} */
@@ -1890,9 +2217,11 @@ export function mountStackPage(container, ctx, mb) {
     "Show the new comparison",
   ]);
   take.addEventListener("click", () => takeComparison(), { signal: listening.signal });
-  const earlier = h("button", { type: "button", class: "btn github-pull-stack-take" }, [
-    "Show earlier comparison",
-  ]);
+  const earlier = /** @type {HTMLButtonElement} */ (
+    h("button", { type: "button", class: "btn github-pull-stack-take" }, [
+      "Show earlier comparison",
+    ])
+  );
   earlier.addEventListener("click", () => showEarlierComparison(), { signal: listening.signal });
   const retry = h("button", { type: "button", class: "btn github-pull-remedy" }, ["Retry"]);
   retry.addEventListener("click", () => retryStack(), { signal: listening.signal });
@@ -2301,7 +2630,7 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   function paintHeader() {
-    const notices = statusNotices(envelope, shown, error, failed, { since: envelopeSince });
+    const notices = statusNotices(envelope, shown, error, failed);
     const model = stackHeader(
       envelope,
       known,
@@ -2622,7 +2951,52 @@ export function mountStackPage(container, ctx, mb) {
     }
   }
 
+  /**
+   * Perform a stack route request with connection generation tracking and JSON decoding.
+   *
+   * @param {"GET" | "POST"} method
+   * @param {string} route
+   * @param {{etag?: string | null, body?: unknown, signal: AbortSignal}} options
+   * @returns {Promise<StackResponse>}
+   */
+  async function fetchStack(method, route, options) {
+    const generation = connectionGeneration;
+    /** @type {Record<string, string>} */
+    const headers = {};
+    if (method === "GET" && options.etag) {
+      headers["if-none-match"] = options.etag;
+    }
+    if (method === "POST") {
+      headers["content-type"] = "application/json";
+    }
+    const response = await fetch(route, {
+      method,
+      headers,
+      cache: "no-store",
+      body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
+      signal: options.signal,
+    });
+    let decoded = null;
+    if (response.status !== 304) {
+      try {
+        decoded = await response.json();
+      } catch {
+        decoded = null;
+      }
+    }
+    if (
+      method === "GET" &&
+      (response.status === 200 || response.status === 304) &&
+      generation === connectionGeneration &&
+      globalThis.navigator?.onLine !== false
+    ) {
+      activityConfirmed = true;
+    }
+    return { status: response.status, etag: response.headers.get("etag"), body: decoded };
+  }
+
   function takeComparison() {
+    earlierProbeToken += 1;
     const prev = shown.drawn?.key ?? null;
     shown = bodyTaken(shown, envelope);
     paintHeader();
@@ -2632,13 +3006,145 @@ export function mountStackPage(container, ctx, mb) {
     }
   }
 
-  function showEarlierComparison() {
-    const prev = shown.drawn?.key ?? null;
-    shown = bodyEarlier(shown);
+  /**
+   * Apply a settled controller model (`poll()` or `probe()`), synchronizing guide/tab
+   * state, header/tabs/body, refresh detail listeners, and the earlier-button probe token.
+   *
+   * @param {StackModel} model
+   * @param {(body: StackBody, env: StackEnvelope | null, fail: number[], since: string | null | undefined) => StackBody} updateBody
+   */
+  function applyModel(model, updateBody) {
+    const fetchedAt = envelope?.fetched_at;
+    envelope = model.envelope;
+    if (fetchedAt !== envelope?.fetched_at) {
+      for (const listener of refreshDetailListeners) {
+        listener();
+      }
+    }
+    error = model.error;
+    failed = model.failed;
+    const prevEarlier = shown.followed?.earlier?.drawn.key ?? null;
+    shown = updateBody(shown, envelope, failed, model.since);
+    if ((shown.followed?.earlier?.drawn.key ?? null) !== prevEarlier) {
+      earlierProbeToken += 1;
+      earlier.disabled = false;
+    }
+    guide = guideShown(guide, envelope);
+    tab = shownTab(routeTab, envelope, guide);
     paintHeader();
+    paintTabs();
     void paintBody();
-    if (shown.drawn?.key !== prev) {
-      void controller.start();
+    resolveReady();
+  }
+
+  /**
+   * Probe whether the earlier pair is still retained before replacing the current comparison
+   * and pinning it. Runs through `controller.probe` so concurrent polls cannot overwrite the
+   * outcome and controller state stays single-sourced.
+   */
+  async function showEarlierComparison() {
+    const target = shown.followed?.earlier ?? null;
+    if (target === null || listening.signal.aborted) {
+      return;
+    }
+    const probeToken = ++earlierProbeToken;
+    const earlierKey = target.drawn.key;
+    earlier.disabled = true;
+    try {
+      await controller.probe(earlierKey, (probed, commit) => {
+        if (
+          listening.signal.aborted ||
+          probeToken !== earlierProbeToken ||
+          shown.followed?.earlier?.drawn.key !== earlierKey
+        ) {
+          return "ignore";
+        }
+        if (probed.outcome === "retained") {
+          applyModel(commit(probed.envelope), (body, env) => bodyEarlier(body, env));
+          return "applied";
+        }
+        if (probed.outcome === "reverted") {
+          applyModel(commit(probed.envelope), (body, env, fail, since) =>
+            bodyAnswered(body, env, fail, { since }),
+          );
+          return "applied";
+        }
+        if (probed.outcome === "expired") {
+          const movedOn =
+            probed.envelope !== null &&
+            probed.envelope.state === "current" &&
+            probed.envelope.comparison?.key !== shown.drawn?.key;
+          if (movedOn) {
+            shown = bodyRetireEarlier(shown);
+            paintHeader();
+            void paintBody();
+            return "repoll";
+          }
+          if (probed.envelope !== null) {
+            applyModel(commit(probed.envelope), (body, env, fail, since) =>
+              bodyAnswered(bodyRetireEarlier(body), env, fail, { since }),
+            );
+            return "applied";
+          }
+          shown = bodyRetireEarlier(shown);
+          paintHeader();
+          void paintBody();
+          return "retired";
+        }
+        return "ignore";
+      });
+    } finally {
+      if (probeToken === earlierProbeToken) {
+        earlier.disabled = false;
+      }
+    }
+  }
+
+  /** Capture focus inside the diff body before a replacement so surviving files keep focus. */
+  function captureDiffFocus() {
+    const active = document.activeElement;
+    if (
+      active === null ||
+      active === undefined ||
+      active === document.body ||
+      !body.contains?.(active)
+    ) {
+      return null;
+    }
+    const section = typeof active.closest === "function" ? active.closest(".diff-file") : null;
+    const file = section !== null ? (handle?.pathForSection?.(section) ?? null) : null;
+    return { file };
+  }
+
+  /**
+   * Restore focus inside the settled replacement diff when the reader did not move focus
+   * outside the body during the load.
+   *
+   * @param {{file: string | null} | null} saved
+   * @param {HTMLElement} host
+   */
+  function restoreDiffFocus(saved, host) {
+    if (saved === null) {
+      return;
+    }
+    const active = document.activeElement;
+    if (
+      active !== null &&
+      active !== undefined &&
+      active !== document.body &&
+      !body.contains?.(active)
+    ) {
+      return;
+    }
+    const section = saved.file !== null ? (handle?.sectionForPath?.(saved.file) ?? null) : null;
+    const selector =
+      "button:not([disabled]), a[href], summary, input:not([disabled]), [tabindex]:not([tabindex='-1'])";
+    const target =
+      section?.querySelector?.(selector) ??
+      section ??
+      host.querySelector?.(`.diff-file ${selector}`);
+    if (target !== null && typeof (/** @type {HTMLElement} */ (target).focus) === "function") {
+      /** @type {HTMLElement} */ (target).focus({ preventScroll: true });
     }
   }
 
@@ -2658,7 +3164,7 @@ export function mountStackPage(container, ctx, mb) {
         mb.disposePreviews(prose);
       }
     }
-    handle?.dispose?.();
+    bodyMount.invalidate();
     handle = null;
     guidedView = null;
   }
@@ -2675,23 +3181,25 @@ export function mountStackPage(container, ctx, mb) {
    *
    * @param {StackComparison} comparison
    * @param {() => boolean} owns Whether the body still shows what this was drawn for.
+   * @param {number} [initialStep] The step to preserve across compatible comparison updates.
    * @returns {Promise<ReturnType<import("./guided-review.js").mountGuidedReview> | null>} The
    *   guide's view, which the caller tells the guide's revision, or null when the body moved on.
    */
-  async function paintGuided(comparison, owns) {
+  async function paintGuided(comparison, owns, initialStep = 1) {
     /** @type {import("./guided-review.js").GuideSubject} */
     const subject = {
       kind: "stack",
       number,
       at: { left: comparison.left, right: comparison.right, key: comparison.key },
     };
-    // The guide's first step is asked for now, beside the module's import, rather than
+    // The guide's step is asked for now, beside the module's import, rather than
     // after it; the guide reads the same request (guide-reads.js). A stack's guide is shown
     // with no head moved past its record (`show`'s *moved*), since the stack's comparison
     // says what moved, so it is read ahead the same way.
+    const targetStep = Math.max(1, initialStep);
     const readAt = guideReadAt();
     if (readAt !== null) {
-      guideReads.prefetch(guideAsks(subject), 1, readAt, false);
+      guideReads.prefetch(guideAsks(subject), targetStep, readAt, false);
     }
     const host = h(
       "section",
@@ -2724,6 +3232,7 @@ export function mountStackPage(container, ctx, mb) {
     );
     const prose = inertReady;
     const view = mountGuidedReview(host, null, subject, {
+      initialStep: targetStep,
       open: (path) => open({ number, tab: "changes", file: path, stack: true }),
       openPull: (target, path) =>
         open(
@@ -2893,9 +3402,11 @@ export function mountStackPage(container, ctx, mb) {
    * @param {"docs" | "changes"} which
    * @param {StackComparison} comparison
    * @param {() => boolean} owns
-   * @param {(mounted: {dispose?: () => void, scrollToFile?: (path: string) => unknown} | null) => void} adopt
+   * @param {(mounted: {dispose?: () => void, scrollToFile?: (path: string) => unknown} | null) => boolean} adopt
+   * @param {() => Promise<void>} retryMount
+   * @param {(host: HTMLElement) => void} [onSettled]
    */
-  async function paintDiff(which, comparison, owns, adopt) {
+  async function paintDiff(which, comparison, owns, adopt, retryMount, onSettled) {
     const held = holdDiff(body);
     const { host, loading } = held;
     const docs = which === "docs";
@@ -2972,11 +3483,16 @@ export function mountStackPage(container, ctx, mb) {
       }
       // Landed before the wait, so the first screen the Markdown layer reports is the one
       // the reader lands on: a file the address names, not the top of the diff.
-      adopt(mounted);
+      const adopted = adopt(mounted);
       unadopted = null;
+      if (!adopted) {
+        loading.remove();
+        return;
+      }
       await held.firstScreen(mounted);
       if (owns()) {
         held.release();
+        onSettled?.(host);
       } else {
         loading.remove();
       }
@@ -2986,15 +3502,14 @@ export function mountStackPage(container, ctx, mb) {
         console.error("metabrowser github: the stack's diff could not load", failure);
         held.release();
         // A pull request's error notice and its Retry, in its words (`mountDiff` in
-        // pull-page.js), not a bare sentence in the diff's host. Retry disposes what the
-        // failed draw adopted before it draws again, as `paintBody` does before every draw.
+        // pull-page.js), not a bare sentence in the diff's host. Retry issues a fresh
+        // mount claim so an obsolete attempt can never reclaim the screen.
         const retry = h("button", { type: "button", class: "btn" }, ["Retry"]);
         retry.addEventListener(
           "click",
           () => {
             if (owns()) {
-              disposeBody();
-              void paintDiff(which, comparison, owns, adopt);
+              void retryMount();
             }
           },
           { signal: listening.signal },
@@ -3051,6 +3566,9 @@ export function mountStackPage(container, ctx, mb) {
       return;
     }
     if (action.do === "notice") {
+      preservedTab = null;
+      preservedGuideStep = 1;
+      clearHold();
       disposeBody();
       paintNotices(body, action.notices, bodyNotices, action.pending ? bodyProgress : null);
       return;
@@ -3058,30 +3576,48 @@ export function mountStackPage(container, ctx, mb) {
     bodyNotices.clear();
     announceNotices();
     const key = action.key;
-    disposeBody();
-    const owns = () => !listening.signal.aborted && shown.shown === key;
-    /** @param {{dispose?: () => void, scrollToFile?: (path: string) => unknown} | null} mounted */
-    const adopt = (mounted) => {
-      if (!owns()) {
-        mounted?.dispose?.();
-        return;
-      }
-      handle = mounted;
-      const done = bodyMounted(shown, key);
-      shown = done.body;
-      if (done.scroll !== null) {
-        handle?.scrollToFile?.(done.scroll);
-      }
-    };
     if (action.tab === "guided") {
+      if (guidedView !== null) {
+        preservedGuideStep = guidedView.currentStep();
+      } else if (preservedTab !== "guided") {
+        preservedGuideStep = 1;
+      }
+      clearHold();
+    } else {
+      preservedGuideStep = 1;
+      if (preservedTab === action.tab) {
+        scrollPlace?.keeper.holdThrough(handle !== null);
+        keptThrough = scrollPlace !== null;
+        preservedFocus = captureDiffFocus();
+      } else {
+        clearHold();
+      }
+    }
+    preservedTab = action.tab;
+    if (action.tab === "guided") {
+      disposeBody();
       const carried = guide;
       if (carried === null) {
         return;
       }
+      const claim = bodyMount.claim();
+      const owns = () => !listening.signal.aborted && bodyMount.isCurrent(claim);
+      /** @param {{dispose?: () => void} | null} mounted */
+      const adoptGuided = (mounted) => {
+        if (listening.signal.aborted) {
+          bodyMount.invalidate();
+        }
+        if (!bodyMount.commit(claim, mounted)) {
+          return false;
+        }
+        handle = mounted;
+        const done = bodyMounted(shown, key);
+        shown = done.body;
+        return true;
+      };
       try {
-        const view = await paintGuided(action.comparison, owns);
-        adopt(view);
-        if (view !== null && handle === view) {
+        const view = await paintGuided(action.comparison, owns, preservedGuideStep);
+        if (view !== null && adoptGuided(view)) {
           guidedView = view;
           // An answer that came while the guide was imported may name a newer revision,
           // which the keep path could not tell a view not yet mounted.
@@ -3109,7 +3645,47 @@ export function mountStackPage(container, ctx, mb) {
       }
       return;
     }
-    await paintDiff(action.tab, action.comparison, owns, adopt);
+    const diffTab = action.tab;
+    const diffComparisonTarget = action.comparison;
+    /** Issue a fresh mount claim for this diff attempt or an explicit Retry. */
+    const runDiffMount = () => {
+      disposeBody();
+      const claim = bodyMount.claim();
+      const owns = () => !listening.signal.aborted && bodyMount.isCurrent(claim);
+      /** @param {{dispose?: () => void, scrollToFile?: (path: string) => unknown} | null} mounted */
+      const adopt = (mounted) => {
+        if (listening.signal.aborted) {
+          bodyMount.invalidate();
+        }
+        if (!bodyMount.commit(claim, mounted)) {
+          return false;
+        }
+        handle = mounted;
+        const done = bodyMounted(shown, key);
+        shown = done.body;
+        if (done.scroll !== null) {
+          if (keptThrough) {
+            clearHold();
+          }
+          handle?.scrollToFile?.(done.scroll);
+        } else if (keptThrough) {
+          scrollPlace?.keeper.contentChanged();
+        }
+        return true;
+      };
+      return paintDiff(diffTab, diffComparisonTarget, owns, adopt, runDiffMount, (host) => {
+        if (keptThrough) {
+          scrollPlace?.keeper.contentChanged();
+          keptThrough = false;
+        }
+        if (preservedFocus !== null) {
+          const saved = preservedFocus;
+          preservedFocus = null;
+          restoreDiffFocus(saved, host);
+        }
+      });
+    };
+    await runDiffMount();
   }
 
   /** @type {Set<() => void>} */
@@ -3117,64 +3693,14 @@ export function mountStackPage(container, ctx, mb) {
   const controller = createStackController(
     {
       requests,
-      async request(method, route, options) {
-        const generation = connectionGeneration;
-        /** @type {Record<string, string>} */
-        const headers = {};
-        if (method === "GET" && options.etag) {
-          headers["if-none-match"] = options.etag;
-        }
-        if (method === "POST") {
-          headers["content-type"] = "application/json";
-        }
-        const response = await fetch(route, {
-          method,
-          headers,
-          cache: "no-store",
-          body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
-          signal: options.signal,
-        });
-        let decoded = null;
-        if (response.status !== 304) {
-          try {
-            decoded = await response.json();
-          } catch {
-            decoded = null;
-          }
-        }
-        if (
-          method === "GET" &&
-          (response.status === 200 || response.status === 304) &&
-          generation === connectionGeneration &&
-          globalThis.navigator?.onLine !== false
-        ) {
-          activityConfirmed = true;
-        }
-        return { status: response.status, etag: response.headers.get("etag"), body: decoded };
-      },
+      request: fetchStack,
       schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
       cancel: (timer) => window.clearTimeout(/** @type {number} */ (timer)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
       since: () => shown.drawn?.key ?? null,
       render(model) {
-        const fetchedAt = envelope?.fetched_at;
-        envelope = model.envelope;
-        envelopeSince = model.since;
-        if (fetchedAt !== envelope?.fetched_at) {
-          for (const listener of refreshDetailListeners) {
-            listener();
-          }
-        }
-        error = model.error;
-        failed = model.failed;
-        shown = bodyAnswered(shown, envelope, failed, { since: envelopeSince });
-        guide = guideShown(guide, envelope);
-        tab = shownTab(routeTab, envelope, guide);
-        paintHeader();
-        paintTabs();
-        void paintBody();
-        resolveReady();
+        applyModel(model, (body, env, fail, since) => bodyAnswered(body, env, fail, { since }));
       },
     },
     { number },
@@ -3236,8 +3762,12 @@ export function mountStackPage(container, ctx, mb) {
 
   /** @param {string} next */
   function setTab(next) {
+    const before = tab;
     routeTab = next;
     tab = shownTab(next, envelope, guide);
+    if (tab !== before) {
+      clearHold();
+    }
     shown = bodyOpened(shown, "");
     paintTabs();
     void paintBody();
@@ -3245,6 +3775,9 @@ export function mountStackPage(container, ctx, mb) {
 
   /** @param {string} path */
   function showFile(path) {
+    if (tab !== "changes") {
+      clearHold();
+    }
     routeTab = "changes";
     tab = "changes";
     shown = bodyOpened(shown, path);
@@ -3254,6 +3787,8 @@ export function mountStackPage(container, ctx, mb) {
 
   function stop() {
     listening.abort();
+    earlierProbeToken += 1;
+    scrollPlace?.dispose();
     cancelGuideAhead?.();
     cancelGuideAhead = null;
     controller.dispose();
@@ -3286,7 +3821,9 @@ export function mountStackPage(container, ctx, mb) {
       refreshDetailListeners.add(listener);
       return () => refreshDetailListeners.delete(listener);
     },
-    flush() {},
+    flush() {
+      scrollPlace?.keeper.flush();
+    },
     cancelPending: stop,
     dispose() {
       stop();

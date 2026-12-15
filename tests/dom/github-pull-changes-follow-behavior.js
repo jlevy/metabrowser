@@ -645,6 +645,89 @@ async function run() {
     handle.dispose();
   }
   assert.equal(resize.size, 0, "a disposed page left an observer");
+
+  // D6: A -> B (auto-follow) -> go back to A (pinned, offers B) -> upstream reverts to A.
+  // Reversion must clear pinned/chosen in both DOM and history, remove "Show the newer
+  // changes" so obsolete B can never be mounted, and allow the next push (C) and reload
+  // to auto-follow cleanly.
+  {
+    const revA = structuredClone(first);
+    const revB = structuredClone(moved);
+    const revC = structuredClone(newest);
+    window.location.pathname = "/pull/7/files";
+    window.history.state = null;
+    pane.scrollTop = 0;
+    current = revA;
+    ({ container, handle } = mount(revA, "files"));
+    await painted(handle);
+    // Push B -> auto-follow B
+    current = revB;
+    fire("visibilitychange");
+    await painted(handle);
+    assert.equal(mounted.at(-1), NEWER, "D6 PR: auto-followed B");
+    // Go back to A -> pinned A, offers B
+    container.querySelector(".github-pull-earlier").events.get("click")();
+    await painted(handle);
+    assert.equal(mounted.at(-1), earlier, "D6 PR: went back to A");
+    assert.equal(entry().pullChanges.chosen, true, "D6 PR: history records chosen=true");
+    assert.ok(
+      said(container, ".github-pull-newer-offer")?.includes("Show the newer changes"),
+      "D6 PR: offers B while pinned at A",
+    );
+    // Upstream reverts back to A!
+    const revertedA = structuredClone(revA);
+    revertedA.fetched_at = "2026-09-17T12:00:05Z";
+    current = revertedA;
+    fire("visibilitychange");
+    await settle();
+    assert.equal(
+      said(container, ".github-pull-newer-offer"),
+      null,
+      "D6 PR: reversion to A removes obsolete Show the newer changes offer",
+    );
+    assert.equal(
+      entry().pullChanges.chosen,
+      false,
+      "D6 PR: reversion to A clears history chosen=false",
+    );
+    // Next push C auto-follows automatically (no offer!).
+    const pushedC = structuredClone(revC);
+    pushedC.fetched_at = "2026-09-17T12:00:06Z";
+    current = pushedC;
+    fire("visibilitychange");
+    await painted(handle);
+    assert.equal(mounted.at(-1), NEWEST, "D6 PR: next push C auto-follows after reversion");
+    assert.equal(
+      said(container, ".github-pull-newer-offer"),
+      null,
+      "D6 PR: no offer shown after auto-following C",
+    );
+    assert.ok(
+      said(container, ".github-pull-followed")?.includes("Show the earlier changes"),
+      "D6 PR: quiet followed note points back to A",
+    );
+    handle.dispose();
+
+    // Reload trace: reload on reverted A (history has chosen: false) -> push C -> auto-follows.
+    window.history.state = {
+      ...entry(),
+      pullChanges: {
+        shown: { left: revA.record.comparison.merge_base, right: earlier },
+        from: null,
+        chosen: false,
+      },
+    };
+    current = revertedA;
+    ({ container, handle } = mount(revertedA, "files"));
+    await painted(handle);
+    assert.equal(said(container, ".github-pull-newer-offer"), null, "D6 PR reload: no stale offer");
+    current = pushedC;
+    fire("visibilitychange");
+    await painted(handle);
+    assert.equal(mounted.at(-1), NEWEST, "D6 PR reload: next push C auto-follows");
+    handle.dispose();
+  }
+  assert.equal(resize.size, 0, "D6 PR disposed page left an observer");
   return {
     placeNamesItsFile: true,
     clampIsNotWritten: true,

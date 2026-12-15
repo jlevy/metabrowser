@@ -5406,9 +5406,16 @@ above-viewport “Show more” / “new rows” buttons.
 Instead, each surface preserves the reader’s place through the shared SDK primitives in
 `static/plugin-sdk-views.js`:
 
-- **`resolveLiveComparison(input)`** governs live comparison surfaces (`pull-page.js`
-  and `stack-page.js`). It returns `"offer"` only when `pinned === true`, so withholding
-  a settled update on an unpinned view is structurally unreachable.
+- **`resolveLiveComparison(input)`** and **`transitionLiveComparison(state, event)`**
+  govern live comparison surfaces (`pull-page.js` and `stack-page.js`).
+  `resolveLiveComparison` returns `"offer"` only when `pinned === true`, and
+  `transitionLiveComparison` returns one unified state (`drawn`, `pinned`, `followed`,
+  `offer`) for the view, history, and controls so only an explicit `"goBack"` creates a
+  pin, every visible offer targets the latest comparison and differs from `drawn`, and
+  upstream reversion to `drawn` clears both `pinned` and `offer` automatically.
+- **`createMountClaim()`** issues a fresh ownership token for each async view
+  replacement, retry, or disposal and centrally disposes obsolete handles when a stale
+  render settles late (`stack-page.js`).
 - **`preserveScrollAnchor(scroller, readAnchor, mutate)`** keeps an anchored element
   stationary in its scroll container when DOM rows grow or shrink above it (used by the
   PR changed-files tree in `pull-files-view.js`).
@@ -5421,14 +5428,29 @@ Manual confirmation is permitted for exactly three named exceptions:
 1. **Explicit user pin or backtrack:** a pinned commit SHA whose branch moved (`Switch`
    in `source-freshness.js`), or an earlier PR/stack comparison the reader explicitly
    went back to (`pinned: true`).
-2. **Explicit user pause:** the Live Data Table’s `Live` / `Paused` toggle while paused.
+2. **Explicit user pause:** the Live Data Table’s `Live` / `Paused` toggle while paused,
+   which cancels queued timers and invalidates in-flight live commits until resumed.
 3. **Hard boundary or unrecoverable failure:** `Reload page` when the server switched to
    another revision, or `Retry` when a fetch failed or a continuously churning history
-   walk exhausted `MAX_STALE_AUTO_REFRESHES`.
+   walk exhausted `MAX_STALE_AUTO_REFRESHES` (`static/git-panel.js`).
 
-`test_live_updates_follow_automatically_by_construction` in
-`tests/test_design_vocabulary.py` enforces this rule across all browser scripts and
-stylesheets.
+Verification is split between static checks and executable behavioral tests:
+
+- `test_live_updates_follow_automatically_by_construction` in
+  `tests/test_design_vocabulary.py` checks that retired withheld-update identifiers, CSS
+  classes, and copy remain absent and that comparison and list views wire the shared SDK
+  primitives.
+- Executable DOM and Chrome suites (`tests/dom/browser-primitives-behavior.js`,
+  `tests/dom/git-panel-behavior.js`, `tests/dom/github-pull-changes-follow-behavior.js`,
+  `tests/dom/github-stack-page-session.js`,
+  `tests/dom/github-stack-guide-mount-session.js`,
+  `tests/dom/github-pull-files-tree-session.js`, `tests/dom/table-view-session.js`, and
+  `tests/dom/github-stack-page-notice-chrome.mjs`) assert the behavioral invariants on
+  the production modules: bounded stale-history recovery, mount-claim ownership and
+  single disposal, guide step and diff scroll/focus preservation, read-revision ordering
+  for file-tree refreshes, provisional stack backtracking with scoped conditional
+  validators, reversion cleanup across both PR and stack adapters, and strict pause
+  isolation in the live table scheduler.
 
 ### Live Row Arrivals
 

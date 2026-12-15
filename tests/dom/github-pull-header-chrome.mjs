@@ -281,6 +281,7 @@ const MEASURE = `async (name, change, tab, width) => {
     { number: body.number, tab, reader: { initial: { etag: null, body }, fetchAfterMs: 60000 } },
     {
       createLoadingProgress: mb.createLoadingProgress,
+      transitionLiveComparison: mb.transitionLiveComparison,
       errors: mb.errors,
       perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
       ensureAsset: async () => {},
@@ -1127,6 +1128,7 @@ const SUMMARY_WAIT = `async (width, theme, outcome, change = null) => {
     { number: body.number, tab: "", reader: { initial: { etag: null, body }, fetchAfterMs: 60000 } },
     {
       createLoadingProgress: mb.createLoadingProgress,
+      transitionLiveComparison: mb.transitionLiveComparison,
       errors: mb.errors,
       perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
       ensureAsset: async () => {},
@@ -1530,6 +1532,7 @@ const CORNER = `async (width, theme, longTitle, maxChars) => {
     { number: body.number, tab: "", reader: { initial: { etag: null, body }, fetchAfterMs: 60000 } },
     {
       createLoadingProgress: mb.createLoadingProgress,
+      transitionLiveComparison: mb.transitionLiveComparison,
       errors: mb.errors,
       perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
       ensureAsset: async () => {},

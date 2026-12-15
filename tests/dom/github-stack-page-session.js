@@ -1057,9 +1057,15 @@ async function main() {
     activity.adopted_omissions.find((notice) => notice.kind === "lacking")?.pulls,
     [8],
   );
+  const expiredWithFailure = {
+    ...newMissing,
+    moved: null,
+    pending: [8, 10],
+    members: activePending.members,
+  };
   activity.pinned_expired_with_failure = page.statusNotices(
-    { ...newMissing, moved: null, pending: [8, 10], members: activePending.members },
-    pinnedBody,
+    expiredWithFailure,
+    page.bodyAnswered(pinnedBody, expiredWithFailure, [10]),
     null,
     [10],
   );
@@ -1175,6 +1181,156 @@ async function main() {
     });
     assert.equal(injectedCalled, true);
     assert.equal(customAction, "adopt");
+
+    // D6: matching reversion, next-push, and reload traces on the stack adapter
+    // (same event sequence as pull-page.js via shared transitionLiveComparison).
+    const c3Env = {
+      ...left,
+      comparison: { ...left.comparison, key: "c3-next-push", right: "9".repeat(40) },
+      moved: { since: current.comparison.key, members: [] },
+    };
+    const d6AfterB = page.bodyAnswered(c1Body, c2Env, []);
+    const d6PinnedA = page.bodyEarlier(d6AfterB, c2Env);
+    assert.equal(d6PinnedA.pinned, true);
+    assert.equal(d6PinnedA.offer?.key, c2Env.comparison.key);
+    assert.ok(
+      page.statusNotices(c2Env, d6PinnedA, null, []).some((n) => n.action === "take"),
+      "D6 stack: pinned A offers B",
+    );
+    const d6RevertedA = page.bodyAnswered(d6PinnedA, current, []);
+    assert.equal(d6RevertedA.pinned, false, "D6 stack: reversion clears pinned");
+    assert.equal(d6RevertedA.offer ?? null, null, "D6 stack: reversion clears obsolete offer");
+    assert.equal(
+      page.statusNotices(current, d6RevertedA, null, []).some((n) => n.action === "take"),
+      false,
+      "D6 stack: reversion removes Show the new comparison action",
+    );
+    const d6NextC = page.bodyAnswered(d6RevertedA, c3Env, []);
+    assert.equal(
+      d6NextC.drawn?.key,
+      c3Env.comparison.key,
+      "D6 stack: next push C auto-follows after reversion",
+    );
+    assert.equal(d6NextC.pinned, false);
+    assert.equal(d6NextC.followed?.earlier?.drawn.key, current.comparison.key);
+
+    // D5: earlierProbeResult classifies retained, reverted, expired (410 / evicted / absent),
+    // and temporarily unknown (500 / 409 / pending) distinctly.
+    assert.equal(
+      page.earlierProbeResult(current.comparison.key, { status: 200, body: c2Env }).outcome,
+      "retained",
+    );
+    assert.equal(
+      page.earlierProbeResult(current.comparison.key, { status: 200, body: current }).outcome,
+      "reverted",
+    );
+    assert.equal(
+      page.earlierProbeResult(current.comparison.key, {
+        status: 410,
+        body: { code: "stack_moved" },
+      }).outcome,
+      "expired",
+    );
+    assert.equal(
+      page.earlierProbeResult(current.comparison.key, {
+        status: 200,
+        body: { ...c2Env, moved: null },
+      }).outcome,
+      "expired",
+    );
+    assert.equal(
+      page.earlierProbeResult(current.comparison.key, { status: 200, body: notLinear }).outcome,
+      "expired",
+    );
+    assert.equal(
+      page.earlierProbeResult(current.comparison.key, { status: 200, body: pending }).outcome,
+      "unknown",
+    );
+    assert.equal(
+      page.earlierProbeResult(current.comparison.key, { status: 503, body: null }).outcome,
+      "unknown",
+    );
+    const retired = page.bodyRetireEarlier(d6AfterB);
+    assert.equal(retired.drawn?.key, c2Env.comparison.key, "D5: retireEarlier keeps B mounted");
+    assert.equal(retired.followed?.earlier, null, "D5: retireEarlier removes dead earlier link");
+    assert.equal(
+      page.statusNotices(c2Env, retired, null, []).some((n) => n.action === "earlier"),
+      false,
+      "D5: retired earlier link hides Show earlier comparison button",
+    );
+
+    // D5: createStackController scopes conditional ETag validators by route/since so switching
+    // since from B to A never sends B's ETag and never skips reconciliation on a stale 304.
+    const seenRequests = [];
+    const renderedSince = [];
+    let currentSince = c2Env.comparison.key;
+    let pollStep = 0;
+    const ctrl = page.createStackController(
+      {
+        async request(method, route, opts) {
+          if (method !== "GET") {
+            return { status: 202, etag: null, body: null };
+          }
+          seenRequests.push({ route, etag: opts.etag ?? null });
+          pollStep += 1;
+          if (pollStep === 1) {
+            return { status: 200, etag: '"etag-B"', body: { ...c2Env, moved: null } };
+          }
+          if (pollStep === 2) {
+            // Steady-state same since=B must reuse etag-B and accept 304.
+            assert.equal(opts.etag, '"etag-B"', "D5: same since reuses scoped ETag");
+            return { status: 304, etag: '"etag-B"', body: null };
+          }
+          // Poll 3 asks since=A: must NOT send B's ETag!
+          assert.equal(opts.etag ?? null, null, "D5: changed since drops prior route's ETag");
+          return { status: 200, etag: '"etag-A"', body: { ...c2Env, moved: null } };
+        },
+        schedule: () => 1,
+        cancel: () => {},
+        now: () => 1000,
+        isVisible: () => true,
+        since: () => currentSince,
+        render(model) {
+          renderedSince.push(model.since);
+        },
+      },
+      { number: 70 },
+    );
+    await ctrl.start();
+    await ctrl.start();
+    currentSince = current.comparison.key;
+    await ctrl.start();
+    ctrl.dispose();
+    assert.equal(seenRequests.length, 3);
+    assert.deepEqual(
+      renderedSince,
+      [c2Env.comparison.key, current.comparison.key],
+      "D5: switching since reconciles with fresh 200 and updates rendered since",
+    );
+
+    // A5: bodyTaken on a pending or null envelope preserves an active pin and offer.
+    const takenWhilePending = page.bodyTaken(d6PinnedA, pending);
+    assert.equal(takenWhilePending.pinned, true, "A5: pending envelope keeps pin");
+    assert.equal(
+      takenWhilePending.offer?.key,
+      c2Env.comparison.key,
+      "A5: pending envelope keeps existing offer",
+    );
+
+    // A7: onStackRoute scopes scroll-state ownership strictly to /stack/<number> and its active tab.
+    assert.equal(page.onStackRoute("/stack/70", 70, "changes"), true);
+    assert.equal(page.onStackRoute("/stack/70/changes", 70, "changes"), true);
+    assert.equal(page.onStackRoute("/stack/70/changes/src/a.js", 70, "changes"), true);
+    assert.equal(page.onStackRoute("/stack/70/docs", 70, "docs"), true);
+    assert.equal(page.onStackRoute("/stack/70/guided", 70, "changes"), false);
+    assert.equal(page.onStackRoute("/stack/71/changes", 70, "changes"), false);
+    assert.equal(page.onStackRoute("/pull/99/files", 70, "changes"), false);
+
+    // B4: bodyEarlier adopts A unpinned when upstream envelope already reverted to A.
+    const revertedEarlier = page.bodyEarlier(d6AfterB, current);
+    assert.equal(revertedEarlier.drawn?.key, current.comparison.key, "B4: switches drawn to A");
+    assert.equal(revertedEarlier.pinned, false, "B4: already-reverted goBack stays unpinned");
+    assert.equal(revertedEarlier.offer, null, "B4: already-reverted goBack has no offer");
   }
 
   const delays = {

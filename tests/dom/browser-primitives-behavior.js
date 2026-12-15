@@ -374,9 +374,15 @@ for (const name of [
   unsubscribeActive();
   store.dispose();
 
-  // Live-update SDK primitives: comparison resolution, virtualized scroll anchor, and DOM scroll anchor.
-  const { resolveLiveComparison, anchoredScrollTop, preserveScrollAnchor } =
-    require("./sdk-sandbox.js").createSdkSandbox().metabrowser;
+  // Live-update SDK primitives: comparison resolution, transition state machine, mount claim,
+  // virtualized scroll anchor, and DOM scroll anchor.
+  const {
+    createMountClaim,
+    resolveLiveComparison,
+    transitionLiveComparison,
+    anchoredScrollTop,
+    preserveScrollAnchor,
+  } = require("./sdk-sandbox.js").createSdkSandbox().metabrowser;
   check(
     "live comparison waits with neither drawn nor next",
     resolveLiveComparison({ drawnKey: null, nextKey: null }) === "wait",
@@ -410,6 +416,228 @@ for (const name of [
     resolveLiveComparison({ drawnKey: "a", nextKey: "b", pinned: true }) === "offer" &&
       resolveLiveComparison({ drawnKey: "a", nextKey: "b", pinned: false }) === "follow",
   );
+  // createMountClaim: stale completions dispose immediately; replacement & invalidate dispose once.
+  {
+    const disposed = [];
+    const makeHandle = (id) => ({
+      id,
+      dispose() {
+        disposed.push(id);
+      },
+    });
+    const mount = createMountClaim();
+    const tA1 = mount.claim();
+    const tB = mount.claim();
+    check(
+      "createMountClaim invalidates superseded token",
+      !mount.isCurrent(tA1) && mount.isCurrent(tB),
+    );
+    const hB = makeHandle("B");
+    check(
+      "createMountClaim commits active token",
+      mount.commit(tB, hB) === true && mount.currentHandle() === hB,
+    );
+    const tA2 = mount.claim();
+    const hA2 = makeHandle("A2");
+    check("createMountClaim replaces previous active handle once", mount.commit(tA2, hA2) === true);
+    check(
+      "createMountClaim disposed replaced handle B once",
+      disposed.join(",") === "B",
+      disposed.join(","),
+    );
+    const hA1 = makeHandle("A1");
+    check(
+      "createMountClaim rejects stale A1 and disposes it centrally",
+      mount.commit(tA1, hA1) === false,
+    );
+    check(
+      "createMountClaim kept A2 active and disposed stale A1",
+      mount.currentHandle() === hA2 && disposed.join(",") === "B,A1",
+      disposed.join(","),
+    );
+    mount.invalidate();
+    mount.invalidate();
+    check(
+      "createMountClaim invalidate disposes active A2 exactly once",
+      mount.currentHandle() === null && disposed.join(",") === "B,A1,A2",
+      disposed.join(","),
+    );
+
+    // B3: commit() is re-entrancy-safe under invalidate(), claim()+commit(), and throwing dispose().
+    const m1 = createMountClaim();
+    const log1 = [];
+    const r1 = m1.claim();
+    m1.commit(r1, {
+      dispose() {
+        log1.push("H1");
+        m1.invalidate();
+      },
+    });
+    const r2 = m1.claim();
+    const ok1 = m1.commit(r2, {
+      dispose() {
+        log1.push("H2");
+      },
+    });
+    check(
+      "createMountClaim commit handles re-entrant invalidate without double-dispose or stale install",
+      ok1 === false && m1.currentHandle() === null && log1.join(",") === "H1,H2",
+      `${ok1} ${log1.join(",")}`,
+    );
+
+    const m2 = createMountClaim();
+    const log2 = [];
+    const h3 = {
+      id: "H3",
+      dispose() {
+        log2.push("H3");
+      },
+    };
+    const s1 = m2.claim();
+    m2.commit(s1, {
+      dispose() {
+        log2.push("H1");
+        const s3 = m2.claim();
+        m2.commit(s3, h3);
+      },
+    });
+    const s2 = m2.claim();
+    const ok2 = m2.commit(s2, {
+      dispose() {
+        log2.push("H2");
+      },
+    });
+    check(
+      "createMountClaim commit handles re-entrant claim+commit without leaking H3",
+      ok2 === false && m2.currentHandle() === h3 && log2.join(",") === "H1,H2",
+      `${ok2} ${m2.currentHandle()?.id} ${log2.join(",")}`,
+    );
+
+    const m3 = createMountClaim();
+    const log3 = [];
+    const e1 = m3.claim();
+    m3.commit(e1, {
+      dispose() {
+        log3.push("H1");
+        throw new Error("boom");
+      },
+    });
+    const e2 = m3.claim();
+    let threw = false;
+    try {
+      m3.commit(e2, {
+        dispose() {
+          log3.push("H2");
+        },
+      });
+    } catch {
+      threw = true;
+    }
+    check(
+      "createMountClaim commit clears active and disposes incoming handle when previous dispose throws",
+      threw && m3.currentHandle() === null && log3.join(",") === "H1,H2",
+      `${threw} ${log3.join(",")}`,
+    );
+  }
+  // transitionLiveComparison: unified view/history/offer invariants (D6, D8).
+  {
+    const A = { key: "A" };
+    const B = { key: "B" };
+    const C = { key: "C" };
+    let st = { drawn: null, pinned: false, followed: null, offer: null };
+    st = transitionLiveComparison(st, { type: "answer", next: A });
+    check(
+      "transitionLiveComparison shows first comparison unpinned without offer",
+      st.action === "show" &&
+        st.drawn === A &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: B });
+    check(
+      "transitionLiveComparison auto-follows B and records earlier A without offer",
+      st.action === "follow" &&
+        st.drawn === B &&
+        !st.pinned &&
+        st.followed === A &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "goBack" });
+    check(
+      "transitionLiveComparison goBack is the sole creator of pinned state and offers B",
+      st.action === "goBack" &&
+        st.drawn === A &&
+        st.pinned &&
+        st.followed === null &&
+        st.offer === B,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: C });
+    check(
+      "transitionLiveComparison offer always targets latest comparison C while pinned at A",
+      st.action === "offer" && st.drawn === A && st.pinned && st.offer === C,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: A });
+    check(
+      "transitionLiveComparison clears pin and obsolete offer when upstream reverts to A",
+      st.action === "keep" &&
+        st.drawn === A &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: C });
+    check(
+      "transitionLiveComparison auto-follows next push C after reversion cleared pin",
+      st.action === "follow" &&
+        st.drawn === C &&
+        !st.pinned &&
+        st.followed === A &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "retireEarlier" });
+    check(
+      "transitionLiveComparison retireEarlier clears dead earlier link while keeping drawn C",
+      st.action === "retireEarlier" &&
+        st.drawn === C &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "goBack", target: A, offer: C });
+    st = transitionLiveComparison(st, { type: "takeLatest" });
+    check(
+      "transitionLiveComparison takeLatest adopts latest C and clears pin and offer",
+      st.action === "takeLatest" &&
+        st.drawn === C &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "reset" });
+    check(
+      "transitionLiveComparison reset clears all state",
+      st.action === "reset" &&
+        st.drawn === null &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    // B4: goBack with candidateOffer matching earlier while drawn differs returns "follow", never "keep".
+    const revertedGoBack = transitionLiveComparison(
+      { drawn: B, pinned: false, followed: A, offer: null },
+      { type: "goBack", offer: A },
+    );
+    check(
+      "transitionLiveComparison goBack returns follow when offer already reverted to earlier",
+      revertedGoBack.action === "follow" &&
+        revertedGoBack.drawn === A &&
+        !revertedGoBack.pinned &&
+        revertedGoBack.followed === null &&
+        revertedGoBack.offer === null,
+      JSON.stringify(revertedGoBack),
+    );
+  }
   check(
     "anchoredScrollTop preserves virtual row offset and clamps at 0",
     anchoredScrollTop({ anchorIndex: 12, rowHeight: 24, offset: 6, fallbackTop: 50 }) === 294 &&

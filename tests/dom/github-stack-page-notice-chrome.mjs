@@ -154,20 +154,55 @@ try {
   );
   await shot("notice-1-caught-up");
 
-  // 2. The reader scrolls the page, then 8 joins again: still adopted automatically.
+  // 2. The reader scrolls the page, then 8 joins again: still adopted automatically, and
+  //    preserves the reader's scrolled anchor position across the replacement (D3).
+  //    Shrink the viewport height for this step so the fixture diff genuinely scrolls.
   await mark("second");
-  const body = await centre(".github-pull-stack-page .github-pull-body");
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 360,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await frames();
+  const paneBox = await centre("[data-kpress-viewport]");
   await send("Input.dispatchMouseEvent", {
     type: "mouseWheel",
-    x: body.x,
-    y: body.y,
+    x: paneBox.x,
+    y: paneBox.y,
     deltaX: 0,
-    deltaY: 120,
+    deltaY: 240,
   });
+  await frames();
+  const SCROLL_ANCHOR = `(() => {
+    const pane = document.querySelector("[data-kpress-viewport]");
+    if (!pane) return null;
+    const viewTop = pane.getBoundingClientRect().top;
+    const files = [...pane.querySelectorAll(".github-pull-body .diff-file")];
+    const tops = files.map((el) => el.getBoundingClientRect().top - viewTop + pane.scrollTop);
+    let idx = -1;
+    for (let i = 0; i < tops.length && tops[i] <= pane.scrollTop; i += 1) {
+      idx = i;
+    }
+    const anchor = idx >= 0 ? files[idx] : null;
+    return {
+      scrollTop: Math.round(pane.scrollTop),
+      scrollable: pane.scrollHeight > pane.clientHeight + 20,
+      file: anchor?.dataset?.filePath ?? anchor?.querySelector?.(".diff-file-path")?.textContent?.trim() ?? null,
+      offset: idx >= 0 ? Math.round(pane.scrollTop - tops[idx]) : Math.round(pane.scrollTop),
+    };
+  })()`;
+  const scrollBefore = await evaluate(SCROLL_ANCHOR);
+  measured.scroll_before = scrollBefore;
   await move(together);
   await waitFor(
     `(${SHOWN}).members.length === 2 && (${SHOWN}).ready && (${SHOWN}).marked === null && (${SHOWN}).actionLabel === "Show earlier comparison"`,
   );
+  await frames();
+  const scrollAfter = await evaluate(SCROLL_ANCHOR);
+  measured.scroll_after = scrollAfter;
+  await send("Emulation.clearDeviceMetricsOverride");
+  await frames();
   phase("auto-adopted-after-scroll");
   measured.auto_adopted = await shown();
   check(
@@ -175,6 +210,20 @@ try {
     measured.auto_adopted.status?.includes("#8") === true &&
       measured.auto_adopted.actionLabel === "Show earlier comparison",
     JSON.stringify(measured.auto_adopted),
+  );
+  check(
+    "fixture scrolled before auto-adoption",
+    Boolean(scrollBefore?.scrollable && scrollBefore.scrollTop > 0),
+    JSON.stringify(scrollBefore),
+  );
+  check(
+    "auto-adoption preserves the reader's scrolled place instead of resetting to top",
+    scrollAfter !== null &&
+      scrollAfter.scrollTop > 0 &&
+      (scrollBefore?.file === null ||
+        (scrollAfter.file === scrollBefore.file &&
+          Math.abs(scrollAfter.offset - scrollBefore.offset) <= 4)),
+    JSON.stringify({ scrollBefore, scrollAfter }),
   );
   const asked = await evaluate(
     `performance.getEntriesByType("resource").map((entry) => entry.name).filter((name) => name.includes("/api/plugin/github/stack?"))`,

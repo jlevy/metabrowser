@@ -1959,6 +1959,77 @@ type MetabrowserLiveComparisonInput = Readonly<{
   kept?: boolean;
 }>;
 
+type MetabrowserMountClaim = {
+  /** Issue a fresh unique ownership token, invalidating any earlier uncommitted token. */
+  claim(): number;
+  /** Whether *token* is still the active claim. */
+  isCurrent(token: number): boolean;
+  /**
+   * Commit *handle* for *token*, disposing any previously committed handle.
+   * When *token* is stale, disposes *handle* immediately and returns false.
+   */
+  commit<T extends { dispose?: () => void } | null>(
+    token: number,
+    handle: T,
+    disposeHandle?: (handle: NonNullable<T>) => void,
+  ): boolean;
+  /** Advance ownership and dispose any currently committed handle once. */
+  invalidate(): void;
+  /** Return the currently committed handle, or null. */
+  currentHandle(): { dispose?: () => void } | null;
+};
+
+type MetabrowserLiveComparisonItem = Readonly<{ key: string }>;
+
+type MetabrowserLiveComparisonState<
+  T extends MetabrowserLiveComparisonItem = MetabrowserLiveComparisonItem,
+> = Readonly<{
+  drawn: T | null;
+  pinned: boolean;
+  followed: T | null;
+  offer: T | null;
+}>;
+
+type MetabrowserLiveComparisonEvent<
+  T extends MetabrowserLiveComparisonItem = MetabrowserLiveComparisonItem,
+> =
+  | Readonly<{
+      type: "answer";
+      next: T | null;
+      equivalent?: boolean;
+      pending?: boolean;
+      kept?: boolean;
+      keepEarlier?: boolean;
+    }>
+  | Readonly<{
+      type: "goBack";
+      target?: T | null;
+      offer?: T | null;
+    }>
+  | Readonly<{
+      type: "takeLatest";
+      target?: T | null;
+      keepEarlier?: boolean;
+    }>
+  | Readonly<{
+      type: "retireEarlier";
+    }>
+  | Readonly<{
+      type: "reset";
+    }>;
+
+type MetabrowserLiveComparisonTransitionAction =
+  | MetabrowserLiveComparisonAction
+  | "goBack"
+  | "takeLatest"
+  | "retireEarlier"
+  | "reset";
+
+type MetabrowserLiveComparisonTransition<
+  T extends MetabrowserLiveComparisonItem = MetabrowserLiveComparisonItem,
+> = MetabrowserLiveComparisonState<T> &
+  Readonly<{ action: MetabrowserLiveComparisonTransitionAction }>;
+
 type MetabrowserAnchoredScrollInput = Readonly<{
   anchorIndex: number;
   rowHeight: number;
@@ -1974,8 +2045,15 @@ type MetabrowserSdk = {
   /** Tint a visible live change with the shared row flash, ending on animation or disposal. */
   highlightChange(element: HTMLElement, options?: { signal?: AbortSignal }): void;
   clearChangeHighlight(element: HTMLElement): void;
+  /** Track ownership across async view replacements and centrally dispose obsolete handles. */
+  createMountClaim(): MetabrowserMountClaim;
   /** Decide how a live comparison view handles a newer answer (`offer` only when `pinned`). */
   resolveLiveComparison(input: MetabrowserLiveComparisonInput): MetabrowserLiveComparisonAction;
+  /** Apply a live-comparison event (`answer`, `goBack`, `takeLatest`, `retireEarlier`, `reset`). */
+  transitionLiveComparison<T extends MetabrowserLiveComparisonItem>(
+    state: MetabrowserLiveComparisonState<T>,
+    event: MetabrowserLiveComparisonEvent<T>,
+  ): MetabrowserLiveComparisonTransition<T>;
   /** Compute `scrollTop` to keep a fixed-height anchored row stationary after insertions above it. */
   anchoredScrollTop(input: MetabrowserAnchoredScrollInput): number;
   /** Patch DOM inside *mutate* while keeping the anchored element stationary in *scroller*. */
@@ -5509,6 +5587,17 @@ declare global {
   }>;
 
   type MetabrowserPublicSdk = MetabrowserSdk;
+  type MetabrowserPublicMountClaim = MetabrowserMountClaim;
+  type MetabrowserPublicLiveComparisonItem = MetabrowserLiveComparisonItem;
+  type MetabrowserPublicLiveComparisonState<
+    T extends MetabrowserLiveComparisonItem = MetabrowserLiveComparisonItem,
+  > = MetabrowserLiveComparisonState<T>;
+  type MetabrowserPublicLiveComparisonEvent<
+    T extends MetabrowserLiveComparisonItem = MetabrowserLiveComparisonItem,
+  > = MetabrowserLiveComparisonEvent<T>;
+  type MetabrowserPublicLiveComparisonTransition<
+    T extends MetabrowserLiveComparisonItem = MetabrowserLiveComparisonItem,
+  > = MetabrowserLiveComparisonTransition<T>;
   type MetabrowserOperationalStatus = OperationalStatus;
   type KpressStructuredFence = Readonly<{
     id: string;

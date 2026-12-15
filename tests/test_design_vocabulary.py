@@ -3327,13 +3327,13 @@ def test_no_pull_request_surface_says_it_may_be_out_of_date() -> None:
 
 
 def test_live_updates_follow_automatically_by_construction() -> None:
-    """Every live view updates automatically in place through shared SDK primitives.
+    """Retired withheld-update UI stays absent and live surfaces wire the shared SDK primitives.
 
-    Guards the design-system rule ("Automatic Live Updates"): comparison controllers
-    delegate to `window.metabrowser.resolveLiveComparison` (where `"offer"` is only
-    reachable for an explicit user pin), scrolled lists and trees anchor through
-    `preserveScrollAnchor` or `anchoredScrollTop`, and no browser script or stylesheet
-    withholds refreshed rows behind timer, interaction, or above-viewport offer buttons.
+    This narrow static check guards retired withheld-update identifiers, CSS classes, and
+    copy, plus shared SDK wiring (`resolveLiveComparison`, `transitionLiveComparison`,
+    `createMountClaim`, `preserveScrollAnchor`, `anchoredScrollTop`). The executable
+    behavioral guarantees for ordering, retry budgets, mount claims, backtracking, pause,
+    and scroll preservation live in the browserless DOM suites (`tests/dom/*`).
     """
 
     doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
@@ -3345,8 +3345,17 @@ def test_live_updates_follow_automatically_by_construction() -> None:
     assert "window.metabrowser.resolveLiveComparison" in pull_page, (
         "pull-page.js must use resolveLiveComparison"
     )
+    assert "transitionLiveComparison" in pull_page, (
+        "pull-page.js must drive comparison state through transitionLiveComparison"
+    )
     assert "window.metabrowser.resolveLiveComparison" in stack_page, (
         "stack-page.js must use resolveLiveComparison"
+    )
+    assert "transitionLiveComparison" in stack_page, (
+        "stack-page.js must drive comparison state through transitionLiveComparison"
+    )
+    assert "createMountClaim" in stack_page, (
+        "stack-page.js must guard async body replacements with createMountClaim"
     )
 
     pull_files_view = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-files-view.js").read_text(
@@ -3377,36 +3386,6 @@ def test_live_updates_follow_automatically_by_construction() -> None:
         if (match := forbidden.search(path.read_text(encoding="utf-8"))) is not None
     ]
     assert not offenders, "Withheld live-update patterns are forbidden: " + ", ".join(offenders)
-
-    # Closed three-exception set: only these browser JS files may host an `"offer"`
-    # action (explicit user pin), `"Reload page"` notice (hard server revision switch),
-    # or `"Paused"` live-update toggle (explicit user pause).
-    js_sources = sorted([*STATIC.rglob("*.js"), *(REPO_ROOT / BUILTIN_PLUGINS).rglob("*.js")])
-    allowed_exceptions = {
-        '"offer"': {
-            "src/metabrowser/static/plugin-sdk-views.js",
-            "src/metabrowser/builtin_plugins/github/pull-page.js",
-            "src/metabrowser/builtin_plugins/github/stack-page.js",
-        },
-        '"Reload page"': {
-            "src/metabrowser/static/source-freshness.js",
-            "src/metabrowser/static/source-ref-selector.js",
-        },
-        '"Paused"': {
-            "src/metabrowser/builtin_plugins/table/table-model.js",
-            "src/metabrowser/builtin_plugins/table/table-view.js",
-        },
-    }
-    for token, allowed in allowed_exceptions.items():
-        actual = {
-            str(path.relative_to(REPO_ROOT))
-            for path in js_sources
-            if token in path.read_text(encoding="utf-8")
-        }
-        assert actual <= allowed, (
-            f"Live-update exception token {token} appeared outside its closed set: "
-            f"{sorted(actual - allowed)}"
-        )
 
 
 def _srgb(value: str) -> tuple[float, float, float]:
