@@ -428,7 +428,7 @@
       return;
     }
     var changed = viewport.querySelector?.(".srow-disclosure-changed");
-    changed?.firstElementChild?.getAnimations?.();
+    changed?.querySelector?.(".toggle-chevron")?.getAnimations?.();
     changed?.classList.remove("srow-disclosure-changed");
   }
 

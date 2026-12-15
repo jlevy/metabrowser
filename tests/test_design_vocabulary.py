@@ -4972,3 +4972,28 @@ def test_text_fields_carry_the_field_primitive() -> None:
     server = (STATIC.parent / "server.py").read_text(encoding="utf-8")
     assert '<select class="field menu-select"' in server
     assert '<input class="field menu-number"' in server
+
+
+_CHEVRON_WRAPPER_SUBJECT = re.compile(r"\.[a-z][\w-]*-chevron\b")
+
+
+def test_disclosure_chevron_wrappers_never_double_rotate() -> None:
+    """Only `.toggle-chevron` rotates on disclosure; rotating its wrapper doubles to 180deg (left).
+
+    `styles.css` rotates `.disclosure-toggle[aria-expanded="true"] > * > .toggle-chevron`
+    by 90deg. Any stylesheet rule that also applies `rotate(...)` to a `*-chevron` wrapper
+    composes with the core rule to point expanded chevrons left (`mb-0i0y`).
+    """
+
+    problems: list[str] = []
+    for sheet in _stylesheets():
+        for selector, declarations in _rules_of(sheet):
+            transform = declarations.get("transform", "")
+            if "rotate(" not in transform:
+                continue
+            subject = selector.split()[-1]
+            if ".toggle-chevron" in subject:
+                continue
+            if _CHEVRON_WRAPPER_SUBJECT.search(subject):
+                problems.append(f"{_sheet_name(sheet)} {selector}: transform: {transform}")
+    assert not problems, "\n".join(problems)

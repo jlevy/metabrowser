@@ -335,6 +335,18 @@ try {
     const branchMotion = await chrome.evaluate(`(async () => {
       await window.page.mount([{ change: "added", value: { branch: { leaf: 1 }, sibling: 2 } }]);
       const find = (path) => window.page.rows().find((row) => row.dataset.path === path);
+      const composedAngle = (svg) => {
+        // Compose wrapper and SVG transforms so a double 90deg turn reads as 180deg (left).
+        let matrix = new DOMMatrixReadOnly();
+        for (const node of [svg.parentElement, svg]) {
+          const raw = getComputedStyle(node).transform;
+          if (raw && raw !== "none") {
+            matrix = matrix.multiply(new DOMMatrixReadOnly(raw));
+          }
+        }
+        return Math.round((Math.atan2(matrix.b, matrix.a) * 180) / Math.PI);
+      };
+      const initialExpandedAngle = composedAngle(find("$/0").querySelector(".srow-chevron > .toggle-chevron"));
       const initial = document.querySelectorAll(".srow-chevron").length > 0 &&
         document.querySelectorAll(".srow-disclosure-changed").length === 0;
       const toggle = async (closing) => {
@@ -345,44 +357,82 @@ try {
         focused.focus();
         branch.click();
         const replacement = find("$/0");
-        const chevron = replacement.querySelector(".srow-chevron");
-        const animation = chevron.getAnimations().find((a) => a.transitionProperty === "transform");
+        const glyph = replacement.querySelector(".srow-chevron > .toggle-chevron");
+        const animation = glyph.getAnimations().find((a) => a.transitionProperty === "transform");
         const moving = window.page.rows().filter((row) =>
-          row.querySelector(".srow-chevron").getAnimations().some((a) => a.transitionProperty === "transform"))
+          row.querySelector(".srow-chevron > .toggle-chevron")?.getAnimations().some((a) => a.transitionProperty === "transform"))
           .map((row) => row.dataset.path);
         let midpoint = 0;
         if (animation) {
           animation.pause();
           animation.currentTime = animation.effect.getTiming().duration / 2;
-          const matrix = new DOMMatrixReadOnly(getComputedStyle(chevron).transform);
-          midpoint = Math.atan2(matrix.b, matrix.a) * 180 / Math.PI;
+          midpoint = composedAngle(glyph);
           animation.finish();
           await new Promise(requestAnimationFrame);
         }
-        return { midpoint, focused: document.activeElement === replacement && replacement.tabIndex === 0,
-          drawnChild: !!find("$/0/0"), glyphs: chevron.querySelectorAll("svg").length,
+        const settledAngle = composedAngle(glyph);
+        return { midpoint, settledAngle, focused: document.activeElement === replacement && replacement.tabIndex === 0,
+          drawnChild: !!find("$/0/0"), glyphs: replacement.querySelectorAll(".srow-chevron svg").length,
           markers: document.querySelectorAll(".srow-disclosure-changed").length, moving };
       };
       const closed = await toggle(true);
       const opened = await toggle(false);
+      // Verify the standalone renderInlineTree path has the same 0deg/90deg composed angles.
+      const standalone = document.createElement("div");
+      document.getElementById("preview-pane").append(standalone);
+      const handle = window.structuredDiff.helpers.renderInlineTree(
+        standalone,
+        { branch: { leaf: 1 } },
+        { virtualize: false, expandRoot: true },
+      );
+      const standaloneExpandedAngle = composedAngle(
+        standalone.querySelector(".srow-expanded .srow-chevron > .toggle-chevron"),
+      );
+      standalone.querySelector(".srow-expanded").click();
+      const standaloneCollapsedGlyph = standalone.querySelector(
+        ".srow-collapsed .srow-chevron > .toggle-chevron",
+      );
+      for (const a of standaloneCollapsedGlyph.getAnimations()) {
+        a.finish();
+      }
+      const standaloneCollapsedAngle = composedAngle(standaloneCollapsedGlyph);
+      handle.dispose();
+      standalone.remove();
       const tree = document.getElementById("tree");
       tree.hidden = true;
       tree.getBoundingClientRect();
       tree.hidden = false;
-      const replayed = [...tree.querySelectorAll(".srow-chevron")].some((glyph) => glyph.getAnimations().length > 0);
-      return { initial, closed, opened, replayed };
+      const replayed = [...tree.querySelectorAll(".srow-chevron, .srow-chevron > .toggle-chevron")].some(
+        (node) => node.getAnimations().length > 0,
+      );
+      return {
+        initial,
+        initialExpandedAngle,
+        closed,
+        opened,
+        standaloneExpandedAngle,
+        standaloneCollapsedAngle,
+        replayed,
+      };
     })()`);
     check(
-      "structured diff initial mount stays still",
-      branchMotion.initial,
+      "structured diff initial mount stays still with expanded chevron pointing down (90deg)",
+      branchMotion.initial && branchMotion.initialExpandedAngle === 90,
+      JSON.stringify(branchMotion),
+    );
+    check(
+      "standalone structured tree chevrons point down (90deg) when open and right (0deg) when closed",
+      branchMotion.standaloneExpandedAngle === 90 && branchMotion.standaloneCollapsedAngle === 0,
       JSON.stringify(branchMotion),
     );
     for (const state of ["closed", "opened"]) {
       const motion = branchMotion[state];
+      const expectedAngle = state === "opened" ? 90 : 0;
       check(
-        `${state}: only the clicked branch turns through a real midpoint and keeps focus`,
+        `${state}: only the clicked branch turns through a real midpoint, settles at ${expectedAngle}deg, and keeps focus`,
         motion.midpoint > 0 &&
           motion.midpoint < 90 &&
+          motion.settledAngle === expectedAngle &&
           motion.focused &&
           motion.glyphs === 1 &&
           motion.markers === 0 &&

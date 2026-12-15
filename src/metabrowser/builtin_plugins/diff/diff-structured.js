@@ -421,7 +421,7 @@ export function mountStructuredDiff(container, root, tree, options = {}) {
       const changed = viewport.children[at];
       // Resolve the inserted glyph's starting style once, then retire its marker so
       // hiding and showing a retained tab cannot replay that interaction.
-      changed?.firstElementChild?.getAnimations?.();
+      changed?.querySelector?.(".toggle-chevron")?.getAnimations?.();
       changed?.classList.remove("srow-disclosure-changed");
     }
     if (restoreFocus) {
