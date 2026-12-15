@@ -140,20 +140,19 @@ $ node tests/dom/diff-current-session.js
         },
         "config/app.yaml": {
           "rendered": [
-            "modified: {4 keys}",
-            "  context: name: \"demo\"",
-            "  removed: version: 3",
-            "  added: version: 4",
-            "  modified: services: {1 keys}",
-            "    modified: web: {2 keys}",
-            "      context: image: \"nginx\"",
-            "      modified: ports: [2 items]",
-            "        context: - 80",
-            "        added: - 443",
-            "    removed: db: {2 keys}",
-            "      removed: image: \"postgres\"",
-            "      removed: port: 5432",
-            "  context: flags: [\"fast\", \"safe\"]"
+            "context: name: demo",
+            "removed: version: 3",
+            "added: version: 4",
+            "modified: services: (1 key)",
+            "  modified: web: (2 keys)",
+            "    context: image: nginx",
+            "    modified: ports: (2 items)",
+            "      context: -: 80",
+            "      added: -: 443",
+            "  removed: db: (2 keys)",
+            "    removed: image: postgres",
+            "    removed: port: 5432",
+            "context: flags: [\"fast\", \"safe\"] (2 items)"
           ]
         }
       }
@@ -203,14 +202,13 @@ $ node tests/dom/diff-current-session.js
         },
         "config/app.yaml": {
           "rendered": [
-            "modified: {4 keys}",
-            "  removed: version: removed",
-            "  added: version: 4",
-            "  modified: services: {1 keys}",
-            "    modified: web: {2 keys}",
-            "      modified: ports: [2 items]",
-            "        added: - 443",
-            "    removed: db: removed"
+            "removed: version: removed",
+            "added: version: 4",
+            "modified: services: (1 key)",
+            "  modified: web: (2 keys)",
+            "    modified: ports: (2 items)",
+            "      added: -: 443",
+            "  removed: db: removed"
           ]
         },
         "old.txt": {
@@ -418,20 +416,19 @@ $ node tests/dom/diff-current-session.js
         },
         "config/app.yaml": {
           "rendered": [
-            "modified: {4 keys}",
-            "  context: name: \"demo\"",
-            "  removed: version: 3",
-            "  added: version: 4",
-            "  modified: services: {1 keys}",
-            "    modified: web: {2 keys}",
-            "      context: image: \"nginx\"",
-            "      modified: ports: [2 items]",
-            "        context: - 80",
-            "        added: - 443",
-            "    removed: db: {2 keys}",
-            "      removed: image: \"postgres\"",
-            "      removed: port: 5432",
-            "  context: flags: [\"fast\", \"safe\"]"
+            "context: name: demo",
+            "removed: version: 3",
+            "added: version: 4",
+            "modified: services: (1 key)",
+            "  modified: web: (2 keys)",
+            "    context: image: nginx",
+            "    modified: ports: (2 items)",
+            "      context: -: 80",
+            "      added: -: 443",
+            "  removed: db: (2 keys)",
+            "    removed: image: postgres",
+            "    removed: port: 5432",
+            "context: flags: [\"fast\", \"safe\"] (2 items)"
           ]
         },
         "old.txt": {
@@ -535,14 +532,13 @@ $ node tests/dom/diff-current-session.js
         },
         "config/app.yaml": {
           "rendered": [
-            "modified: {4 keys}",
-            "  removed: version: removed",
-            "  added: version: 4",
-            "  modified: services: {1 keys}",
-            "    modified: web: {2 keys}",
-            "      modified: ports: [2 items]",
-            "        added: - 443",
-            "    removed: db: removed"
+            "removed: version: removed",
+            "added: version: 4",
+            "modified: services: (1 key)",
+            "  modified: web: (2 keys)",
+            "    modified: ports: (2 items)",
+            "      added: -: 443",
+            "  removed: db: removed"
           ]
         },
         "old.txt": {
@@ -609,20 +605,19 @@ $ node tests/dom/diff-current-session.js
         },
         "config/app.yaml": {
           "rendered": [
-            "modified: {4 keys}",
-            "  context: name: \"demo\"",
-            "  removed: version: 3",
-            "  added: version: 4",
-            "  modified: services: {1 keys}",
-            "    modified: web: {2 keys}",
-            "      context: image: \"nginx\"",
-            "      modified: ports: [2 items]",
-            "        context: - 80",
-            "        added: - 443",
-            "    removed: db: {2 keys}",
-            "      removed: image: \"postgres\"",
-            "      removed: port: 5432",
-            "  context: flags: [\"fast\", \"safe\"]"
+            "context: name: demo",
+            "removed: version: 3",
+            "added: version: 4",
+            "modified: services: (1 key)",
+            "  modified: web: (2 keys)",
+            "    context: image: nginx",
+            "    modified: ports: (2 items)",
+            "      context: -: 80",
+            "      added: -: 443",
+            "  removed: db: (2 keys)",
+            "    removed: image: postgres",
+            "    removed: port: 5432",
+            "context: flags: [\"fast\", \"safe\"] (2 items)"
           ]
         },
         "old.txt": {
@@ -730,14 +725,13 @@ $ node tests/dom/diff-current-session.js
         },
         "config/app.yaml": {
           "rendered": [
-            "modified: {4 keys}",
-            "  removed: version: removed",
-            "  added: version: 4",
-            "  modified: services: {1 keys}",
-            "    modified: web: {2 keys}",
-            "      modified: ports: [2 items]",
-            "        added: - 443",
-            "    removed: db: removed"
+            "removed: version: removed",
+            "added: version: 4",
+            "modified: services: (1 key)",
+            "  modified: web: (2 keys)",
+            "    modified: ports: (2 items)",
+            "      added: -: 443",
+            "  removed: db: removed"
           ]
         },
         "old.txt": {
@@ -801,20 +795,19 @@ $ node tests/dom/diff-current-session.js
         },
         "config/app.yaml": {
           "rendered": [
-            "modified: {4 keys}",
-            "  context: name: \"demo\"",
-            "  removed: version: 3",
-            "  added: version: 4",
-            "  modified: services: {1 keys}",
-            "    modified: web: {2 keys}",
-            "      context: image: \"nginx\"",
-            "      modified: ports: [2 items]",
-            "        context: - 80",
-            "        added: - 443",
-            "    removed: db: {2 keys}",
-            "      removed: image: \"postgres\"",
-            "      removed: port: 5432",
-            "  context: flags: [\"fast\", \"safe\"]"
+            "context: name: demo",
+            "removed: version: 3",
+            "added: version: 4",
+            "modified: services: (1 key)",
+            "  modified: web: (2 keys)",
+            "    context: image: nginx",
+            "    modified: ports: (2 items)",
+            "      context: -: 80",
+            "      added: -: 443",
+            "  removed: db: (2 keys)",
+            "    removed: image: postgres",
+            "    removed: port: 5432",
+            "context: flags: [\"fast\", \"safe\"] (2 items)"
           ]
         },
         "old.txt": {
@@ -891,16 +884,15 @@ $ node tests/dom/diff-current-session.js
         },
         "config/app.yaml": {
           "rendered": [
-            "modified: {4 keys}",
-            "  context: name: \"demo\"",
-            "  added: version: 4",
-            "  modified: services: {1 keys}",
-            "    modified: web: {2 keys}",
-            "      context: image: \"nginx\"",
-            "      modified: ports: [2 items]",
-            "        context: - 80",
-            "        added: - 443",
-            "  context: flags: [\"fast\", \"safe\"]"
+            "context: name: demo",
+            "added: version: 4",
+            "modified: services: (1 key)",
+            "  modified: web: (2 keys)",
+            "    context: image: nginx",
+            "    modified: ports: (2 items)",
+            "      context: -: 80",
+            "      added: -: 443",
+            "context: flags: [\"fast\", \"safe\"] (2 items)"
           ]
         },
         "old.txt": {
@@ -1089,16 +1081,15 @@ $ node tests/dom/diff-current-session.js
         },
         "config/app.yaml": {
           "rendered": [
-            "modified: {4 keys}",
-            "  context: name: \"demo\"",
-            "  added: version: 4",
-            "  modified: services: {1 keys}",
-            "    modified: web: {2 keys}",
-            "      context: image: \"nginx\"",
-            "      modified: ports: [2 items]",
-            "        context: - 80",
-            "        added: - 443",
-            "  context: flags: [\"fast\", \"safe\"]"
+            "context: name: demo",
+            "added: version: 4",
+            "modified: services: (1 key)",
+            "  modified: web: (2 keys)",
+            "    context: image: nginx",
+            "    modified: ports: (2 items)",
+            "      context: -: 80",
+            "      added: -: 443",
+            "context: flags: [\"fast\", \"safe\"] (2 items)"
           ]
         },
         "old.txt": {

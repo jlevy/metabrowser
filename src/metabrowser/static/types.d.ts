@@ -1573,6 +1573,22 @@ type StructuredExpansion = Readonly<{
   indentChars: number;
 }>;
 
+type StructuredFormattedValue = {
+  text: string;
+  colorClass: string;
+};
+
+type StructuredPreviewPart = {
+  kind: string;
+  text: string;
+  colorClass?: string;
+};
+
+type StructuredPreview = {
+  parts: StructuredPreviewPart[];
+  hasMore: boolean;
+};
+
 type StructuredExports = {
   renderRecordValue(host: HTMLElement, value: unknown): DisposableHandle | undefined;
   calculateOptimalExpansion: (
@@ -1580,8 +1596,8 @@ type StructuredExports = {
     options: { maxLines?: number; maxExpandThreshold?: number; indentChars?: number },
   ) => Set<string>;
   expansion: StructuredExpansion;
-  formatValue: (...args: Array<unknown>) => unknown;
-  generateStructuredPreview: (...args: Array<unknown>) => unknown;
+  formatValue: (value: unknown) => StructuredFormattedValue;
+  generateStructuredPreview: (data: unknown, options?: { maxWidth?: number }) => StructuredPreview;
   materializeRows: (
     parsed: unknown,
     expandedPaths: ReadonlySet<string>,
@@ -2395,8 +2411,8 @@ type MetabrowserSdk = {
 
 type StructuredPreviewGlobal = {
   calculateOptimalExpansion: StructuredExports["calculateOptimalExpansion"];
-  formatValue: (...args: Array<unknown>) => unknown;
-  generateStructuredPreview: (...args: Array<unknown>) => unknown;
+  formatValue: StructuredExports["formatValue"];
+  generateStructuredPreview: StructuredExports["generateStructuredPreview"];
 };
 
 type StructuredTreeGlobal = {

@@ -101,30 +101,26 @@
   background: var(--hover-bg);
 }
 
-/* Chevron */
+/* Chevron — `.toggle-chevron` inside is rotated solely by the core disclosure rule
+   in styles.css (0deg right when closed, 90deg down when open). Never rotate the wrapper
+   `.srow-chevron` itself, or the two 90deg turns compose to 180deg (pointing left). */
 .srow-chevron {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   width: 1em;
-  text-align: center;
   margin-right: 4px;
-  transition: transform var(--transition-disclosure);
   color: var(--muted);
 }
 
-.srow-collapsed .srow-chevron {
-  transform: rotate(0deg);
-}
-
-.srow-expanded .srow-chevron {
-  transform: rotate(90deg);
-}
 /* The flat tree replaces a window of rows. Animate only the glyph of the
    row the reader toggled, from its previous direction. */
 @starting-style {
-  .srow-disclosure-changed.srow-expanded .srow-chevron {
+  .srow-disclosure-changed.srow-expanded > .srow-chevron > .toggle-chevron {
     transform: rotate(0deg);
   }
-  .srow-disclosure-changed.srow-collapsed .srow-chevron {
+  .srow-disclosure-changed.srow-collapsed > .srow-chevron > .toggle-chevron {
     transform: rotate(90deg);
   }
 }
@@ -193,10 +189,4 @@
    otherwise makes a 661px viewport 675px wide, hiding the end of even short rows. */
 .kpress-frontmatter .srow {
   box-sizing: border-box;
-}
-
-/* A narrow excerpt must keep its disclosure target while the selectable text
-   ellipsizes. Its compact indentation is supplied by the front-matter caller. */
-.kpress-frontmatter .srow-chevron {
-  flex-shrink: 0;
 }

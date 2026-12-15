@@ -2195,6 +2195,9 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
         '"changed-file-row diff-summary-row diff-summary-folder disclosure-toggle"',
     ),
     "diff/diff-markdown.js": ('heading.classList.add("disclosure-toggle")',),
+    "diff/diff-structured.js": (
+        'class="structured-branch-toggle disclosure-toggle${toggleState}"',
+    ),
     "github/pulls-panel.js": (
         '"github-pulls-change disclosure-toggle collapsed"',
         '"github-pulls-row github-pulls-stack-row disclosure-toggle"',
@@ -2282,6 +2285,12 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "diff/diff-markdown.js": (
         ('createElement("summary")', 'heading.classList.add("disclosure-toggle")'),
+    ),
+    "diff/diff-structured.js": (
+        (
+            "MetabrowserIcons?.toggle ??",
+            'class="structured-branch-toggle disclosure-toggle${toggleState}"',
+        ),
     ),
     "github/pulls-panel.js": (
         ("[chevron()]", '"github-pulls-change disclosure-toggle collapsed"'),
@@ -4972,3 +4981,36 @@ def test_text_fields_carry_the_field_primitive() -> None:
     server = (STATIC.parent / "server.py").read_text(encoding="utf-8")
     assert '<select class="field menu-select"' in server
     assert '<input class="field menu-number"' in server
+
+
+_CHEVRON_WRAPPER_SUBJECT = re.compile(r"\.[a-z][\w-]*-chevron\b")
+_ROTATE_FN = re.compile(r"\brotate(?:Z|3d)?\(", re.IGNORECASE)
+
+
+def test_disclosure_chevron_wrappers_never_double_rotate() -> None:
+    """Only `.toggle-chevron` rotates on disclosure; rotating its wrapper doubles to 180deg (left).
+
+    `styles.css` rotates `.disclosure-toggle[aria-expanded="true"] > * > .toggle-chevron`
+    by 90deg. Any stylesheet rule that also rotates a `*-chevron` wrapper (via `transform`
+    or the standalone `rotate` property) composes with the core rule to point expanded
+    chevrons left (`mb-0i0y`).
+    """
+
+    problems: list[str] = []
+    for sheet in _stylesheets():
+        for selector, declarations in _rules_of(sheet):
+            transform = declarations.get("transform", "")
+            rotate_prop = declarations.get("rotate", "")
+            has_rotate = bool(_ROTATE_FN.search(transform)) or (
+                bool(rotate_prop) and rotate_prop.lower() not in {"none", "0", "0deg"}
+            )
+            if not has_rotate:
+                continue
+            compounds = _compounds(selector)
+            subject = compounds[-1] if compounds else selector
+            if ".toggle-chevron" in subject:
+                continue
+            if _CHEVRON_WRAPPER_SUBJECT.search(subject):
+                prop = f"rotate: {rotate_prop}" if rotate_prop else f"transform: {transform}"
+                problems.append(f"{_sheet_name(sheet)} {selector}: {prop}")
+    assert not problems, "\n".join(problems)
