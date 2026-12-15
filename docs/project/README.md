@@ -94,6 +94,20 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Local SQLite WAL and hybrid blob provider cache](specs/active/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md):
+  prerequisite storage cleanup replacing GitHub provider `flock` (`source_alias_lock`),
+  `sqlite_access.PROCESS_HANDLES`, and tiny `< 4 KiB` JSON sidecars with a reusable
+  flock-free WAL connection manager (`cache/local_sqlite.py`), unified per-source WAL
+  `catalog.sqlite3` (`CATALOG_SCHEMA = 4`), and Model 3 `ProviderBlobStore` for
+  `>= 4–16 KiB` detail records while keeping core Git-cache `flock` scoped to
+  `repos/<store key>/`
+- [Repository pulse, contributors, activity feed, issues, and comprehensive overviews](specs/active/plan-2026-12-14-repository-pulse-and-overview.md):
+  a draft for GitHub-parity repository standing (stars, forks, watchers, license, latest
+  release, default-branch CI), a concise `Repository Pulse` overview summary above the
+  `README`, two root detail tabs (`Activity` and `Contributors` with in-app profiles),
+  and phased read-only GitHub Issue tracking (`Issues` main tab beside `Pulls` reusing
+  Pull Request Conversation), building on the prerequisite WAL and hybrid blob cache and
+  aligned with the unified object data model and cache-first async refresh architecture
 - [Automatic live updates by construction](specs/active/plan-2026-12-14-automatic-live-updates.md):
   shared SDK primitives, structural vocabulary guardrails, and automatic in-place
   updates across the PR changed-files tree, Stack Overview, Commits tab, and Live Data
