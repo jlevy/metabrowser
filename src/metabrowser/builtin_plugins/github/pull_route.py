@@ -43,8 +43,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import os
-import stat
 import threading
 from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager
@@ -86,6 +84,7 @@ from metabrowser.builtin_plugins.github.pull_record import (
     PullRecord,
     RecordAbsence,
     pull_observation_key,
+    pull_record_stamp,
     read_pull_record,
     read_pull_refresh_timing,
 )
@@ -107,7 +106,8 @@ from metabrowser.builtin_plugins.github.served_pull import (
     written_without_store,
 )
 from metabrowser.builtin_plugins.github.served_pull import record_revision as _record_revision
-from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, source_pull_record
+from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
+from metabrowser.cache.provider_blobs import BlobStamp
 from metabrowser.git.tree_source import GitRevisionSubject
 from metabrowser.git.wire import is_full_revision
 from metabrowser.http_caching import BUILD_TAG, build_scoped_etag, store_tag
@@ -360,7 +360,7 @@ def comparison_route(record: PullRecord, *, store: str) -> str | None:
 
 @dataclass(frozen=True)
 class _Parsed:
-    stamp: tuple[int, int, int] | None
+    stamp: BlobStamp | None
     record: PullRecord
     dumped: dict[str, Any]
     revision: str
@@ -370,23 +370,23 @@ class _Parsed:
         return pull_observation_key(self.record)
 
 
-# Records parsed for this route, keyed by home, slug, and number, each kept with the
-# inode, modification time, and size it was read at. A browser polls the route, and a
-# record is rewritten only by atomic replacement, which changes the inode, so an
-# unchanged file is answered without reading or parsing it again.
+# Records parsed for this route, keyed by home, slug, and number, each kept with
+# ``blob_meta``'s ``(revision, blob_sha256, byte_size)`` stamp. A browser polls the route,
+# and every published update changes the revision and digest, so an unchanged blob is
+# answered without re-reading or re-parsing it.
 _PARSED: dict[tuple[str, str, int], _Parsed] = {}
 _PARSED_LOCK: Final = threading.Lock()
 MAX_PARSED_RECORDS: Final = 16
 
 
-def _file_stamp(home: Path, slug: str, number: int) -> tuple[int, int, int] | None:
-    try:
-        status = os.lstat(home / source_pull_record(slug, number))
-    except OSError:
-        return None
-    if not stat.S_ISREG(status.st_mode):
-        return None
-    return status.st_ino, status.st_mtime_ns, status.st_size
+def _clear_parsed_for_source(home: str, slug: str) -> None:
+    with _PARSED_LOCK:
+        for key in [k for k in _PARSED if k[0] == home and k[1] == slug]:
+            _PARSED.pop(key, None)
+
+
+def _file_stamp(home: Path, slug: str, number: int) -> BlobStamp | None:
+    return pull_record_stamp(home, slug, number)
 
 
 def cached_pull_record(
@@ -888,15 +888,15 @@ def cached_core_preview_current(view: PullView, preview: PullCorePreview) -> boo
     return cached is not None and cached == preview
 
 
-def record_stamp(view: PullView) -> tuple[int, int, int] | None:
-    """The record file's inode, modification time in nanoseconds, and size."""
+def record_stamp(view: PullView) -> BlobStamp | None:
+    """The cached record's ``blob_meta`` ``(revision, blob_sha256, byte_size)`` stamp."""
 
     if view.host is None:
         return None
     return _file_stamp(view.host.pulls.home, view.host.pulls.slug, view.number)
 
 
-def envelope_etag(envelope: PullEnvelope, stamp: tuple[int, int, int] | None) -> str:
+def envelope_etag(envelope: PullEnvelope, stamp: BlobStamp | None) -> str:
     """An entity tag for *envelope* that never serializes the record.
 
     Every field but the record and the verdict's time is in it, and so is *stamp*, the

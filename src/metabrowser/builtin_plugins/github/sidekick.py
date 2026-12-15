@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from metabrowser.builtin_plugins.github.pull_freshness import RecordFreshness
     from metabrowser.builtin_plugins.github.pull_route import PullEnvelope, PullView
     from metabrowser.builtin_plugins.github.served_pull import PullCorePreview
+    from metabrowser.cache.provider_blobs import BlobStamp
 
 # The answer changes as the record ages and as a refresh replaces it.
 _NO_STORE: Final = {"cache-control": "no-store"}
@@ -183,9 +184,7 @@ async def pull_handler(request: Request) -> Response:
         pinned_subject = get_source_session().subject
     await _resolve(request)
 
-    async def snapshot() -> tuple[
-        PullView, tuple[int, int, int] | None, PullEnvelope, RecordFreshness | None
-    ]:
+    async def snapshot() -> tuple[PullView, BlobStamp | None, PullEnvelope, RecordFreshness | None]:
         subject = pinned_subject if pinned_subject is not None else get_source_session().subject
         view = pull_view(pull_host(request.app), subject, number)
         stamp = await asyncio.to_thread(record_stamp, view)

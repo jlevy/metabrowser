@@ -15,16 +15,18 @@ from typing import Any
 import pytest
 
 from metabrowser.builtin_plugins.github import pull_list, pulls
-from metabrowser.cache.paths import source_pull_record
+from metabrowser.builtin_plugins.github.pull_record import PULL_RECORD_BLOB_KIND
 from metabrowser.cache.urls import GitSource
 from tests.cache_home_fixture import FixtureSource
 from tests.github_pull_fixture import (
     CANONICAL,
     FETCHED_AT,
     Origin,
+    blob_path,
     in_a_stable_order,
     install_fake_gh,
     logged_gh_calls,
+    put_raw_blob,
     scenario,
 )
 from tests.golden_harness import (
@@ -111,11 +113,12 @@ def test_golden_repository_labels(
     colored = run("/api/plugin/github/pull?number=7")
     assert colored["repository_labels"] == [] and colored["labels_pending"] is False
     slug = FixtureSource("https", CANONICAL).slug
-    path = home / source_pull_record(slug, 7)
+    path = blob_path(home, slug, PULL_RECORD_BLOB_KIND, "7")
+    assert path is not None
     old = json.loads(path.read_bytes())
     old["projection_version"] = 1
     old["pull"]["labels"] = ["enhancement", "deleted-on-github"]
-    path.write_text(json.dumps(old))
+    put_raw_blob(home, slug, PULL_RECORD_BLOB_KIND, "7", json.dumps(old).encode("utf-8"))
     bare = run("/api/plugin/github/pull?number=7")
     assert [label["color"] for label in bare["record"]["pull"]["labels"]] == [None, None]
     assert bare["repository_labels"] == [

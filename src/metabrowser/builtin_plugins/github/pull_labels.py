@@ -25,8 +25,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import os
-import stat
 import threading
 import uuid
 from collections import OrderedDict
@@ -43,6 +41,7 @@ from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import GhResponse, gh_api
 from metabrowser.builtin_plugins.github.gh_lists import PullDataError, as_dict, utc_stamp
 from metabrowser.builtin_plugins.github.gh_lists import active_account as active_account
+from metabrowser.builtin_plugins.github.pull_catalog import catalog_blob_store
 from metabrowser.builtin_plugins.github.pull_list import ETAG_PATTERN, ListedRepository
 from metabrowser.builtin_plugins.github.pull_record import (
     LabelColor,
@@ -65,10 +64,8 @@ from metabrowser.builtin_plugins.github.repository_snapshot import (
 from metabrowser.builtin_plugins.github.repository_snapshot import (
     remaining_freshness as snapshot_freshness,
 )
-from metabrowser.cache.atomic import RecordError, read_bytes_bounded
 from metabrowser.cache.locks import run_lock_section
-from metabrowser.cache.paths import source_labels
-from metabrowser.home import PrivateStorageError
+from metabrowser.cache.provider_blobs import BlobStamp
 
 # A label set changes rarely, and only a page showing a label named alone asks for it, so
 # a set is read again at most once in this age, as the native stack snapshot is
@@ -223,13 +220,23 @@ def labels_for(home: Path, slug: str, source: str, labels: Iterable[object]) -> 
     return LabelLookup(entries, tuple(missing))
 
 
+LABELS_BLOB_KIND: Final = "repo_labels"
+LABELS_ENTITY_KEY: Final = "labels"
+
 # A refused cache write must still back off in this process (:class:`.Unwritten`).
 _UNWRITTEN: Final = Unwritten()
-# The parsed set of each file, by home and source, with the file's inode, modification
-# time, and size: a pull read reads the set on every poll, and a replaced file has a new
-# inode.
-_INDEXES: OrderedDict[tuple[str, str], tuple[tuple[int, int, int], LabelIndex]] = OrderedDict()
+# The parsed set of each blob, by home and source, keyed on ``blob_meta``'s
+# ``(revision, blob_sha256, byte_size)`` stamp: a pull read reads the set on every poll,
+# and a published update changes the revision and digest.
+_INDEXES: OrderedDict[tuple[str, str], tuple[BlobStamp, LabelIndex]] = OrderedDict()
 _INDEX_LOCK = threading.Lock()
+
+
+def _clear_caches_for_source(home: str, _slug: str) -> None:
+    _UNWRITTEN.clear_home(home)
+    with _INDEX_LOCK:
+        for key in [k for k in _INDEXES if k[0] == home]:
+            _INDEXES.pop(key, None)
 
 
 def forget() -> None:
@@ -243,39 +250,39 @@ def forget() -> None:
         _INDEXES.clear()
 
 
-def _file_stamp(home: Path, slug: str) -> tuple[int, int, int] | None:
-    try:
-        found = os.lstat(home / source_labels(slug))
-    except OSError:
-        return None
-    if not stat.S_ISREG(found.st_mode):
-        return None
-    return found.st_ino, found.st_mtime_ns, found.st_size
+def read_labels_stamp(home: Path, slug: str) -> BlobStamp | None:
+    """Return ``(revision, blob_sha256, byte_size)`` of cached labels, or ``None``."""
+    return catalog_blob_store(home, slug).read_stamp(LABELS_BLOB_KIND, LABELS_ENTITY_KEY)
 
 
 def read_labels(home: Path, slug: str, source: str) -> LabelCache | None:
     """The cached set of *source*, or ``None``. Blocking and bounded; never repairs."""
 
+    found = catalog_blob_store(home, slug).read_bytes(
+        LABELS_BLOB_KIND,
+        LABELS_ENTITY_KEY,
+        max_bytes=MAX_LABELS_BYTES,
+        shared="refuse",
+    )
+    if found.status != "ok" or found.data is None:
+        return None
     try:
-        data = read_bytes_bounded(
-            home, source_labels(slug), max_bytes=MAX_LABELS_BYTES, shared="refuse"
-        )
-        cache = LabelCache.model_validate_json(data)
-    except (RecordError, PrivateStorageError, OSError, ValueError):
+        cache = LabelCache.model_validate_json(found.data)
+    except ValueError:
         return None
     return cache if cache.source == source else None
 
 
 def label_index(home: Path, slug: str, source: str) -> LabelIndex | None:
-    """The cached set as an index, parsed once a file. Blocking and bounded.
+    """The cached set as an index, parsed once per blob revision. Blocking and bounded.
 
     A pull read calls this on every poll, and a refresh for each of its rate-limit checks.
     Parsing and indexing home-assistant/core's 2,894 labels took a median 3.5 ms, at most
-    5.7, in 30 runs at a load average of 18 (2026-11-15); a file that has not changed
-    since costs a stat.
+    5.7, in 30 runs at a load average of 18 (2026-11-15); an unchanged set costs one
+    indexed ``blob_meta`` lookup.
     """
 
-    stamp = _file_stamp(home, slug)
+    stamp = read_labels_stamp(home, slug)
     if stamp is None:
         return None
     key = (str(home), source)
@@ -368,7 +375,8 @@ def publish_labels(
         stamp,
         read=partial(read_labels, repository.home, repository.slug, repository.source),
         compose=compose,
-        relative=source_labels(repository.slug),
+        blob_kind=LABELS_BLOB_KIND,
+        entity_key=LABELS_ENTITY_KEY,
         max_bytes=MAX_LABELS_BYTES,
         unwritten=_UNWRITTEN,
         too_large="the label set exceeds its cache bound",

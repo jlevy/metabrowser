@@ -6,6 +6,45 @@ All notable changes to Metabrowser are documented here.
 
 New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds them.
 
+## 0.18.0
+
+### Features
+
+- Live and refreshed views now update automatically in place across the pull request
+  changed-files tree, Stack Overview comparisons, the Commits tab, and Live Data Tables,
+  preserving scroll position, selection, and focus instead of withholding ready updates
+  behind manual offer buttons (such as “Show N more files” or “N new rows”). Added
+  additive `window.metabrowser` SDK helpers (`resolveLiveComparison`,
+  `preserveScrollAnchor`, and `anchoredScrollTop`), hardened multi-page replay, mount
+  claim, stack auto-follow, and pause lifecycles, and documented the policy in
+  [Automatic Live Updates](docs/design-system.md#automatic-live-updates).
+- Aligned rendered YAML and JSON diffs with the shared Values grid used by the main
+  structured file view and Markdown diff frontmatter, unwrapping an expanded single root
+  container under `Field | Value` or `Index | Value` headers while sharing branch
+  disclosure toggles, paging controls, scalar formatting, and change gutters and
+  preserving incremental subtree redraws and row budgets.
+- Eliminated multi-server SQLite and GitHub cache lock contention by running
+  Metabrowser-owned SQLite caches (the GitHub pull-request catalog and SoftSchema
+  collection index) in WAL mode through a shared connection pool with explicit
+  `BEGIN IMMEDIATE` write retries, FD-free per-call privacy checks, and zero-side-effect
+  read-only `GET` access, and by storing GitHub operational sidecars in WAL and Tier 2
+  JSON blobs in a content-addressed write-ahead blob store with grace-period orphan
+  cleanup. Existing pull-request catalogs upgrade in place without refetching from
+  GitHub.
+
+### Fixes
+
+- Fixed expanded disclosure chevrons in structured YAML/JSON Tree and diff views
+  pointing left (180°) instead of down (90°) so every disclosure chevron rotates solely
+  via the shared core rule (0° right when collapsed, 90° down when expanded).
+- Fixed clicking **Rendered** | **Source** on a diff file bar collapsing or expanding
+  the file card instead of only switching views across Changes, Docs, Guided Review, and
+  Stack views, whether the card is open or collapsed.
+- Cache cleanup accepts ordinary Finder `.DS_Store` files at the cache root and in
+  `sources/` and `repos/`, preserving complete inventory, alias checks, and unversioned
+  legacy admission. Their bytes count toward cache totals; links, foreign ownership,
+  unsafe modes, nested placements, and shared ACLs remain refused.
+
 ## 0.17.0
 
 ### Features

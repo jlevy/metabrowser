@@ -24,7 +24,7 @@ from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
 from metabrowser.builtin_plugins.github.pull_stacks import read_stacks, refresh_stacks
 from metabrowser.builtin_plugins.github.pull_stacks_route import StackView, stack_envelope
 from metabrowser.builtin_plugins.github.served_pull import FULL_REFRESH_S
-from metabrowser.cache.locks import run_lock_section, source_alias_lock
+from metabrowser.cache.locks import run_lock_section
 from metabrowser.server import app
 from tests.cache_home_fixture import FixtureSource, _stage_and_publish_source, build_empty_home
 from tests.github_pull_fixture import (
@@ -172,7 +172,11 @@ def test_titles_follow_the_matching_catalog_without_refetching_native_membership
     assert envelope(repository)["stacks"][0]["labels"] == [["bug", "needs review"], None]
     assert read_stacks(repository) == stored
     assert len(calls) == 4, "projecting cached titles never invokes the provider"
-    data = (repository.home / f"sources/{repository.slug}/pulls/stacks.json").read_text()
+    from tests.github_pull_fixture import blob_path
+
+    stacks_file = blob_path(repository.home, repository.slug, "repo_stacks", "stacks")
+    assert stacks_file is not None
+    data = stacks_file.read_text()
     assert '"titles"' not in data, "native membership does not duplicate catalog metadata"
     assert '"authors"' not in data and '"avatars"' not in data
 
@@ -486,7 +490,11 @@ def test_cached_route_etag_ignores_countdown_but_changes_at_expiry(
         raise AssertionError("cache-only GET started a process")
 
     monkeypatch.setattr(gh, "_run", forbidden)
-    before = (repository.home / f"sources/{repository.slug}/pulls/stacks.json").read_bytes()
+    from tests.github_pull_fixture import blob_path
+
+    stacks_blob = blob_path(repository.home, repository.slug, "repo_stacks", "stacks")
+    assert stacks_blob is not None
+    before = stacks_blob.read_bytes()
     with TestClient(app) as client:
         first = client.get("/api/plugin/github/stacks")
         # A snapshot that was read is read again FULL_REFRESH_S later, where a failed
@@ -511,7 +519,7 @@ def test_cached_route_etag_ignores_countdown_but_changes_at_expiry(
         assert client.get("/api/plugin/github/stacks?number=7").status_code == 400
         for body in ({"number": 7}, {"retry": 1}, {"retry": None}):
             assert client.post("/api/plugin/github/stacks-refresh", json=body).status_code == 400
-    assert (repository.home / f"sources/{repository.slug}/pulls/stacks.json").read_bytes() == before
+    assert stacks_blob.read_bytes() == before
 
 
 def test_cache_byte_bound_keeps_only_completed_pages_and_marks_partial(
@@ -535,9 +543,12 @@ def test_cache_read_refuses_symlink_and_atomic_write_leaves_target_untouched(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    from tests.github_pull_fixture import blob_path
+
     provider(monkeypatch, [response([native(1)])])
     asyncio.run(refresh_stacks(repository))
-    path = repository.home / f"sources/{repository.slug}/pulls/stacks.json"
+    path = blob_path(repository.home, repository.slug, "repo_stacks", "stacks")
+    assert path is not None
     outside = tmp_path / "outside.json"
     outside.write_bytes(path.read_bytes())
     path.unlink()
@@ -546,8 +557,10 @@ def test_cache_read_refuses_symlink_and_atomic_write_leaves_target_untouched(
     before = outside.read_bytes()
     provider(monkeypatch, [response([native(2)])])
     asyncio.run(refresh_stacks(repository, retry=True))
-    assert outside.read_bytes() == before and not path.is_symlink()
+    assert outside.read_bytes() == before
     assert envelope(repository)["stacks"][0]["number"] == 2
+    republished = blob_path(repository.home, repository.slug, "repo_stacks", "stacks")
+    assert republished is not None and not republished.is_symlink()
 
 
 def test_membership_budget_never_truncates_one_stack(
@@ -575,16 +588,22 @@ def test_cancelled_publication_lock_waiter_never_writes_later(
     repository: ListedRepository,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import contextlib
+    import sqlite3
+
     provider(monkeypatch, [response([native(1)])])
     asyncio.run(refresh_stacks(repository))
     old = read_stacks(repository)
     assert old is not None
     entered, release = threading.Event(), threading.Event()
+    catalog_path = repository.home / f"sources/{repository.slug}/pulls/catalog.sqlite3"
 
     def hold() -> None:
-        with source_alias_lock(repository.home, repository.slug):
+        with contextlib.closing(sqlite3.connect(catalog_path, isolation_level=None)) as db:
+            db.execute("BEGIN IMMEDIATE")
             entered.set()
             release.wait(5)
+            db.execute("ROLLBACK")
 
     thread = threading.Thread(target=hold)
     thread.start()

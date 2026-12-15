@@ -49,9 +49,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
-import os
 import re
-import stat
 import threading
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
@@ -70,6 +68,7 @@ from metabrowser.builtin_plugins.github.pull_list import (
     ListedRepository,
     LocalComparison,
     PullFileList,
+    pull_files_stamp,
     rate_limit_holds,
     read_files_refresh,
     read_pull_files,
@@ -88,7 +87,8 @@ from metabrowser.builtin_plugins.github.pull_record import (
 )
 from metabrowser.builtin_plugins.github.pull_route import cached_pull_record, pull_host
 from metabrowser.builtin_plugins.github.served_pull import FULL_REFRESH_S
-from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, source_pull_files
+from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
+from metabrowser.cache.provider_blobs import BlobStamp
 from metabrowser.http_caching import build_scoped_etag
 from metabrowser.invisible_chars import display_segment
 from metabrowser.mirror_refresh import (
@@ -273,30 +273,29 @@ def _wire_rows(listed: PullFileList) -> list[FileRowWire]:
 
 @dataclass(frozen=True, slots=True)
 class _Parsed:
-    stamp: tuple[int, int, int]
+    stamp: BlobStamp
     listed: PullFileList
     rows: list[FileRowWire]
 
 
-# File lists parsed for this route, by home, slug, and number, each with the inode,
-# modification time, and size it was read at, as the list route keeps its lists. A list is
-# replaced atomically, page by page while it fills, so each page is parsed once.
+# File lists parsed for this route, by home, slug, and number, each keyed on
+# ``blob_meta``'s ``(revision, blob_sha256, byte_size)`` stamp. A list advances its
+# revision page by page while it fills, so each page is parsed once.
 _PARSED: dict[tuple[str, str, int], _Parsed] = {}
 _PARSED_LOCK: Final = threading.Lock()
 _MAX_PARSED: Final = 16
 
 
-def list_file_stamp(home: Path, slug: str, number: int) -> tuple[int, int, int] | None:
-    """The cached list file's inode, modification time in nanoseconds, and size, which an
-    atomic replacement changes, or ``None`` with no regular file. One stat."""
+def _clear_parsed_for_source(home: str, slug: str) -> None:
+    with _PARSED_LOCK:
+        for key in [k for k in _PARSED if k[0] == home and k[1] == slug]:
+            _PARSED.pop(key, None)
 
-    try:
-        status = os.lstat(home / source_pull_files(slug, number))
-    except OSError:
-        return None
-    if not stat.S_ISREG(status.st_mode):
-        return None
-    return status.st_ino, status.st_mtime_ns, status.st_size
+
+def list_file_stamp(home: Path, slug: str, number: int) -> BlobStamp | None:
+    """Return ``(revision, blob_sha256, byte_size)`` of *number*'s cached file list."""
+
+    return pull_files_stamp(home, slug, number)
 
 
 def _cached_files(
@@ -560,8 +559,8 @@ def files_envelope(
     }
 
 
-def files_file_stamp(view: FilesView) -> tuple[int, int, int] | None:
-    """The list file's inode, modification time in nanoseconds, and size."""
+def files_file_stamp(view: FilesView) -> BlobStamp | None:
+    """The cached file list's ``(revision, blob_sha256, byte_size)`` stamp."""
 
     repository = view.repository
     if repository is None:
@@ -569,7 +568,7 @@ def files_file_stamp(view: FilesView) -> tuple[int, int, int] | None:
     return list_file_stamp(repository.home, repository.slug, view.number)
 
 
-def envelope_etag(envelope: PullFilesEnvelope, stamp: tuple[int, int, int] | None) -> str:
+def envelope_etag(envelope: PullFilesEnvelope, stamp: BlobStamp | None) -> str:
     """An entity tag for *envelope* that never serializes its rows; see the list route's."""
 
     fields: dict[str, Any] = {name: value for name, value in envelope.items() if name != "rows"}

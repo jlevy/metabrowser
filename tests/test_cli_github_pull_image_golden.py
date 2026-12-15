@@ -104,10 +104,21 @@ def test_golden_images_open_only_from_an_admitted_pair(
     assert '"code": "invalid_image"' in missing_side.stdout
     assert '"code": "file_not_found"' in image(first, f"path={_wire('src/absent.png')}")
     assert '"code": "not_a_file"' in image(first, f"path={_wire('src')}")
-    history = sorted((session.home / "sources").glob("*/pulls/7.snapshots.json"))
-    assert len(history) == 1, history
-    snapshots = history[0]
-    session.blocks.append(f"# sources/<SLUG>/pulls/7.snapshots.json\n{snapshots.read_text()}\n\n")
+    from metabrowser.builtin_plugins.github import pull_catalog
+    from metabrowser.builtin_plugins.github.pull_snapshot_cache import PULL_SNAPSHOTS_OP_KIND
+
+    catalogs = sorted((session.home / "sources").glob("*/pulls/catalog.sqlite3"))
+    assert len(catalogs) == 1, catalogs
+    slug = catalogs[0].parent.parent.name
+
+    def _snapshots_body() -> str:
+        row = pull_catalog.read_pull_op(session.home, slug, PULL_SNAPSHOTS_OP_KIND, 7)
+        assert row is not None
+        return row.body
+
+    session.blocks.append(
+        f"# sources/<SLUG>/pulls/catalog.sqlite3 pull_ops(pull_snapshots, 7)\n{_snapshots_body()}\n\n"
+    )
 
     # The pull request gains a commit that adds an image, and a reader's refresh reads it.
     # Its bytes are a few of text, which the route serves by its name's type.
@@ -119,7 +130,9 @@ def test_golden_images_open_only_from_an_admitted_pair(
     assert refreshed.exit_code == 0, refreshed.stderr
     later = run_metab((selected, "--api", f"{ROUTE}?number=7")).payload()["image_route"]
     assert later != first and f"right={head}" in later
-    session.blocks.append(f"# sources/<SLUG>/pulls/7.snapshots.json\n{snapshots.read_text()}\n\n")
+    session.blocks.append(
+        f"# sources/<SLUG>/pulls/catalog.sqlite3 pull_ops(pull_snapshots, 7)\n{_snapshots_body()}\n\n"
+    )
     served = session.run(selected, "--api", f"{later}&side=new&path={_wire('logo.png')}")
     assert served.exit_code == 0, served.stdout
     assert served.stdout.endswith(f"status: 200\n{_LOGO.decode()}\n"), served.stdout
@@ -134,5 +147,5 @@ def test_golden_images_open_only_from_an_admitted_pair(
         label_home(labels.apply("".join(session.blocks)), session.home)
     )
     assert str(tmp_path) not in rendered
-    assert json.loads(snapshots.read_text())[0]["reader"] == "gh:octo-reader"
+    assert json.loads(_snapshots_body())[0]["reader"] == "gh:octo-reader"
     check_golden("cli-github-pull-image.txt", operational_once(rendered))

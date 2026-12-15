@@ -62,8 +62,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import os
-import stat
 from collections.abc import Iterator
 from dataclasses import dataclass
 from threading import Lock
@@ -71,8 +69,9 @@ from typing import TYPE_CHECKING, Final, Literal, TypedDict
 from weakref import WeakKeyDictionary
 
 from metabrowser.builtin_plugins.github.pull_change_sums import ChangeSums, accumulate
+from metabrowser.builtin_plugins.github.pull_list import pull_files_stamps
 from metabrowser.builtin_plugins.github.pull_stacks import read_stacks
-from metabrowser.cache.paths import source_pull_files
+from metabrowser.cache.provider_blobs import BlobStamp
 from metabrowser.http_caching import BUILD_TAG, build_scoped_etag
 from metabrowser.loading_cache import LoadingCache
 
@@ -96,7 +95,7 @@ MAX_KEPT_STACK_CHANGES: Final = 256
 MAX_STACK_LIST_BYTES: Final = 16 * 1024 * 1024
 
 type StackChangeAbsence = Literal["not_github", "not_stacked", "not_cached", "too_large"]
-type _Stamp = tuple[int, int, int]
+type _Stamp = BlobStamp
 
 
 class StatusCount(TypedDict):
@@ -158,21 +157,12 @@ def absent(
     )
 
 
-def _list_stamp(repository: ListedRepository, number: int) -> _Stamp | None:
-    try:
-        status = os.lstat(repository.home / source_pull_files(repository.slug, number))
-    except OSError:
-        return None
-    if not stat.S_ISREG(status.st_mode):
-        return None
-    return status.st_ino, status.st_mtime_ns, status.st_size
-
-
 def stack_lists(
     repository: ListedRepository, number: int
 ) -> tuple[tuple[int, ...], tuple[_Stamp | None, ...]] | StackChangeAbsence:
-    """Stack *number*'s members, bottom first, and the stamp of each one's cached list, or
-    ``None`` for a member with none. Blocking; one bounded snapshot read and a stat a member."""
+    """Stack *number*'s members, bottom first, and the ``blob_meta`` stamp of each one's cached
+    file list, or ``None`` for a member with none. Blocking; one snapshot read and one batched
+    SQLite lookup."""
 
     cache = read_stacks(repository)
     snapshot = cache.snapshot if cache is not None else None
@@ -186,7 +176,8 @@ def stack_lists(
     )
     if stack is None:
         return "not_stacked"
-    stamps = tuple(_list_stamp(repository, member) for member in stack.pulls)
+    by_member = pull_files_stamps(repository.home, repository.slug, stack.pulls)
+    stamps = tuple(by_member.get(member) for member in stack.pulls)
     if sum(stamp[2] for stamp in stamps if stamp is not None) > MAX_STACK_LIST_BYTES:
         return "too_large"
     return stack.pulls, stamps

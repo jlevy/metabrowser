@@ -95,7 +95,9 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     NewerCatalogError,
     UnknownCatalogError,
     failure_line,
+    read_repo_op,
     write_pull_statuses,
+    write_repo_op,
 )
 from metabrowser.builtin_plugins.github.pull_record import (
     MAX_REFRESH_MESSAGE_CHARS,
@@ -103,7 +105,6 @@ from metabrowser.builtin_plugins.github.pull_record import (
     Sha,
     Short,
     Timestamp,
-    ensure_pulls_directory,
 )
 from metabrowser.builtin_plugins.github.pull_status import ChecksSummary, PullStatus
 from metabrowser.builtin_plugins.github.pull_status_read import (
@@ -116,10 +117,8 @@ from metabrowser.builtin_plugins.github.pull_status_read import (
     unreadable_status,
 )
 from metabrowser.builtin_plugins.github.served_pull import FULL_REFRESH_S, MERGEABLE_SETTLE_S
-from metabrowser.cache.atomic import RecordError, read_bytes_bounded
-from metabrowser.cache.locks import run_lock_section, source_alias_lock
-from metabrowser.cache.paths import source_pull_status_scan
-from metabrowser.home import PrivateStorageError, write_private_file_atomic
+from metabrowser.cache.locks import run_lock_section
+from metabrowser.home import PrivateStorageError
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
 
 if TYPE_CHECKING:
@@ -246,28 +245,28 @@ class ScanStamp(BaseModel):
         return value
 
 
-def read_scan_stamp(home: Path, slug: str) -> ScanStamp | None:
-    """How the last scan ended, or ``None``. Blocking and bounded; a file that cannot be read
-    is none, and the next scan writes it again."""
+STATUSES_SCAN_OP_KEY: Final = "statuses_scan"
 
+
+def read_scan_stamp(home: Path, slug: str) -> ScanStamp | None:
+    """How the last scan ended, from ``repo_ops``, or ``None``. Blocking and bounded."""
+
+    row = read_repo_op(home, slug, STATUSES_SCAN_OP_KEY)
+    if row is None or len(row.body.encode("utf-8")) > MAX_SCAN_STAMP_BYTES:
+        return None
     try:
-        data = read_bytes_bounded(
-            home, source_pull_status_scan(slug), max_bytes=MAX_SCAN_STAMP_BYTES
-        )
-        return ScanStamp.model_validate_json(data)
-    except (FileNotFoundError, RecordError, PrivateStorageError, OSError, ValueError):
+        return ScanStamp.model_validate_json(row.body)
+    except ValueError:
         return None
 
 
 def write_scan_stamp(home: Path, slug: str, stamp: ScanStamp) -> None:
-    """Keep *stamp* under the source's alias lock; call it through ``run_lock_section``."""
+    """Keep *stamp* in ``repo_ops`` via SQLite WAL ``BEGIN IMMEDIATE``."""
 
-    data = stamp.model_dump_json().encode("utf-8")
-    if len(data) > MAX_SCAN_STAMP_BYTES:
+    body = stamp.model_dump_json()
+    if len(body.encode("utf-8")) > MAX_SCAN_STAMP_BYTES:
         raise ValueError("a scan's stamp is larger than its file may be")
-    with source_alias_lock(home, slug):
-        ensure_pulls_directory(home, slug)
-        write_private_file_atomic(home, source_pull_status_scan(slug), data)
+    write_repo_op(home, slug, STATUSES_SCAN_OP_KEY, body)
 
 
 def _parse(stamp: str) -> datetime:
@@ -592,7 +591,7 @@ async def _leave(
         remember(stamp)
     try:
         await run_lock_section(partial(write_scan_stamp, repository.home, repository.slug, stamp))
-    except (PrivateStorageError, OSError, ValueError) as exc:
+    except (PrivateStorageError, OSError, ValueError, sqlite3.Error) as exc:
         # Only the file is lost: the statuses the scan read are kept, and this process
         # spaces the next scan by the stamp it remembers.
         log.warning(

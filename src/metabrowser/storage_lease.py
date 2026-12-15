@@ -33,6 +33,28 @@ _PROCESS = CacheUseScope()
 _CURRENT: ContextVar[CacheUseScope] = ContextVar("metabrowser_cache_use", default=_PROCESS)
 _LEASES: dict[tuple[int, int], _Lease] = {}
 _lease_lock = threading.Lock()
+_SCOPE_CLOSE_CALLBACKS: list[Callable[[CacheUseScope, tuple[tuple[int, int], ...]], None]] = []
+
+
+def current_cache_use_scope() -> CacheUseScope:
+    """Return the active cache-use scope for this context (or the process-wide fallback)."""
+
+    return _CURRENT.get()
+
+
+def register_scope_close_callback(
+    callback: Callable[[CacheUseScope, tuple[tuple[int, int], ...]], None],
+) -> None:
+    """Register *callback* to run when a cache-use scope exits, before leases are released.
+
+    Receives the closing :class:`CacheUseScope` and the ``(st_dev, st_ino)`` roots whose
+    last shared lease in this process is being released. Callbacks run outside the lease
+    lock so they may close pooled connections cleanly without lock inversion.
+    """
+
+    with _lease_lock:
+        if callback not in _SCOPE_CLOSE_CALLBACKS:
+            _SCOPE_CLOSE_CALLBACKS.append(callback)
 
 
 @contextmanager
@@ -69,19 +91,30 @@ def cache_use_scope(*, inherit: bool = False, reuse: bool = False) -> Generator[
 
 
 def _close_scope(scope: CacheUseScope) -> None:
+    released_roots: list[tuple[int, int]] = []
+    fds_to_close: list[int] = []
     with _lease_lock:
         scope.closed = True
         cancel_workers = tuple(scope.workers.values())
+        callbacks = tuple(_SCOPE_CLOSE_CALLBACKS)
         for root in scope.roots:
             lease = _LEASES[root]
             lease.scopes.remove(scope)
             if not lease.scopes:
                 del _LEASES[root]
-                # Closing this copy leaves the lock with any surviving child.
-                os.close(lease.fd)
+                released_roots.append(root)
+                fds_to_close.append(lease.fd)
         scope.roots.clear()
-    for cancel in cancel_workers:
-        cancel()
+    try:
+        for cancel in cancel_workers:
+            cancel()
+        released = tuple(released_roots)
+        for callback in callbacks:
+            callback(scope, released)
+    finally:
+        for fd in fds_to_close:
+            # Closing this copy leaves the lock with any surviving child.
+            os.close(fd)
 
 
 def bound_cache_worker[ResultT](

@@ -1,4 +1,4 @@
-"""The pull-request record: one validated JSON file per pull request, and its bounds.
+"""The pull-request record: one validated JSON blob per pull request, and its bounds.
 
 A record holds what ``gh api`` said about one pull request, as the reader it names saw
 it at ``fetched_at``: the pull request, its issue comments, reviews, and review comments,
@@ -6,10 +6,12 @@ plus the comparison endpoints Git computed from it. Whether it conflicts and how
 checks stand are its operational status, which changes without anyone touching the pull
 request and is kept apart from the record (:mod:`.pull_status`), so a check that
 finishes gives the record no new revision.
-It lives at ``sources/<slug>/pulls/<n>.json``, written by the home's private
-atomic file write under the source-alias lock and read lock-free with a size bound.
-Pydantic validates it on write and parses it on read; a record whose ``schema_version``
-is not :data:`PULL_RECORD_SCHEMA` is refetched, never migrated.
+It lives in the source's Model 3 :class:`~metabrowser.cache.provider_blobs.ProviderBlobStore`
+(``sources/<slug>/pulls/blobs/<h[:2]>/<h>.json`` indexed by ``blob_meta`` in
+``catalog.sqlite3``), staged lock-free and committed via SQLite WAL ``BEGIN IMMEDIATE``
+with zero source-alias lock contention. Pydantic validates it on write and parses it
+on read; a record whose ``schema_version`` is not :data:`PULL_RECORD_SCHEMA` is
+refetched, never migrated.
 
 Every list and every free-text field is bounded, and a bound that cut something says so
 in ``truncated`` or in the item's own ``*_truncated`` flag. The bounds are measured
@@ -24,7 +26,9 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import stat
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Final, Literal
@@ -43,20 +47,24 @@ from pydantic import (
 from metabrowser import event_log
 from metabrowser.builtin_plugins.github.avatars import AvatarUrl
 from metabrowser.builtin_plugins.github.refresh_metrics import GitHubAnswers, RefreshTiming
-from metabrowser.cache.atomic import RecordError, read_bytes_bounded
-from metabrowser.cache.locks import source_alias_lock
 from metabrowser.cache.paths import (
-    source_pull_record,
-    source_pull_refresh,
-    source_pull_timing,
+    source_pulls_blobs,
     source_pulls_directory,
     source_record,
 )
+from metabrowser.cache.provider_blobs import (
+    BlobMeta,
+    BlobStamp,
+    BlobTxResult,
+    StagedBlob,
+    blob_relative_path,
+    select_blob_meta,
+    stat_blob_mtime_ns,
+    upsert_blob_meta,
+)
 from metabrowser.home import (
-    PrivateStorageError,
     SharedEntryPolicy,
     ensure_private_directory,
-    write_private_file_atomic,
 )
 
 log = logging.getLogger(__name__)
@@ -511,20 +519,45 @@ def _require_published_source(home: Path, slug: str) -> None:
         raise FileNotFoundError("no source is published under this slug")
 
 
+def _clear_process_caches(home: Path, slug: str) -> None:
+    """Drop in-process unwritten refresh stamps and route memos for ``(home, slug)``."""
+    import sys
+
+    prefix = (str(home), slug)
+    for module_name, hook in (
+        ("metabrowser.builtin_plugins.github.pull_catalog", "_clear_warm_overlay_for_source"),
+        ("metabrowser.builtin_plugins.github.pull_list", "_clear_unwritten_for_source"),
+        ("metabrowser.builtin_plugins.github.pull_status_store", "_clear_unwritten_for_source"),
+        ("metabrowser.builtin_plugins.github.pull_stacks", "_clear_unwritten_for_source"),
+        ("metabrowser.builtin_plugins.github.pull_labels", "_clear_caches_for_source"),
+        ("metabrowser.builtin_plugins.github.pull_route", "_clear_parsed_for_source"),
+        ("metabrowser.builtin_plugins.github.pull_files_route", "_clear_parsed_for_source"),
+        ("metabrowser.builtin_plugins.github.pull_files_summary", "_clear_kept_for_source"),
+        ("metabrowser.builtin_plugins.github.pull_snapshot", "_clear_admitted_for_source"),
+        ("metabrowser.builtin_plugins.github.pull_stack", "_clear_snapshots_for_source"),
+        ("metabrowser.builtin_plugins.github.pull_stack_retained", "_clear_last_for_source"),
+    ):
+        module = sys.modules.get(module_name)
+        if module is not None:
+            fn = getattr(module, hook, None)
+            if callable(fn):
+                fn(*prefix)
+
+
 def clear_pulls(home: Path, slug: str) -> int:
     """Remove every entry of the source's ``pulls`` directory; how many. Blocking.
 
-    That directory is this plugin's whole cache of the repository: records, changed-file
-    lists, timelines, previews, the catalog and its sidecars, the stack snapshot, and every
-    refresh outcome, each fetched again when it is next wanted. The source's own records
-    and its store are the cache's and stay. A slug no source holds has nothing to clear,
-    and nothing is created for it.
+    That directory is this plugin's whole cache of the repository: ``catalog.sqlite3``
+    (with its WAL sidecars, statuses, operational tables, and ``blob_meta``) and
+    ``blobs/`` (records, changed-file lists, checks, cores, timelines, stacks, and
+    labels), each fetched again when it is next wanted. The source's own records and its
+    store are the cache's and stay. A slug no source holds has nothing to clear, and
+    nothing is created for it.
 
-    It runs under the source's alias lock, which every writer of the directory takes, so a
-    writer finds each of its files whole or gone, never half removed, and a job still
-    running publishes into an empty directory as it would into a new one. Entries are
-    removed through the directory's descriptor, so a link is removed, never followed.
-    The work is one unlink for each cached file, as many as the cache holds.
+    It runs under the source's maintenance :class:`DirLock`, closing pooled SQLite
+    connections first so no handle pins files or replays an old WAL over a fresh catalog.
+    Entries are removed through the directory's descriptor, so a link is removed, never
+    followed.
     """
 
     try:
@@ -532,21 +565,35 @@ def clear_pulls(home: Path, slug: str) -> int:
     except FileNotFoundError:
         return 0
     relative = source_pulls_directory(slug)
-    with source_alias_lock(home, slug):
-        try:
-            os.lstat(home / relative)
-        except FileNotFoundError:
-            return 0
-        directory = ensure_private_directory(home, relative)
-        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    from metabrowser.cache.local_sqlite import (
+        LOCAL_SQLITE_POOL,
+        MAINTENANCE_LOCK_NAME,
+        DirLock,
+    )
+
+    LOCAL_SQLITE_POOL.close_prefix(home, relative)
+    try:
+        os.lstat(home / relative)
+    except FileNotFoundError:
+        _clear_process_caches(home, slug)
+        return 0
+    directory = ensure_private_directory(home, relative)
+    with DirLock(directory, MAINTENANCE_LOCK_NAME):
+        LOCAL_SQLITE_POOL.close_prefix(home, relative)
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
             with os.scandir(fd) as listed:
-                entries = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in listed]
+                entries = [
+                    (entry.name, entry.is_dir(follow_symlinks=False))
+                    for entry in listed
+                    if entry.name != MAINTENANCE_LOCK_NAME
+                ]
             for name, is_directory in entries:
                 if is_directory:
                     shutil.rmtree(name, dir_fd=fd)
                 else:
                     os.unlink(name, dir_fd=fd)
+            _clear_process_caches(home, slug)
             return len(entries)
         finally:
             os.close(fd)
@@ -575,114 +622,13 @@ def _metadata_record(record: PullRecord, current: PullRecord | RecordAbsence) ->
     return record.model_copy(update={"comparison": comparison, "unavailable": unavailable})
 
 
-def write_pull_record(
-    home: Path,
-    slug: str,
-    record: PullRecord,
-    *,
-    metadata_only: bool = False,
-    store_id: str | None = None,
-    expected: PullRecord | RecordAbsence | None = None,
-) -> PullRecord:
-    """Publish *record* under its source's alias lock and return what was written. Blocking.
-
-    Every writer takes the same lock. A metadata-only writer merges a compatible
-    comparison from the latest shared record inside that publication boundary, and
-    returns that merged record. Readers remain lock-free and see the old or the complete
-    new record. Async callers use ``run_lock_section`` so cancellation abandons a queued
-    lock wait.
-
-    *expected* is what the caller read of the record before the work that produced
-    *record*: a record, or ``"not_cached"`` for no file. When the file under the lock is
-    a different record, another writer published first, and nothing is written; this
-    raises :class:`PullObservationSuperseded` with that record. A read that failed
-    (``"unreadable"``, ``"schema_mismatch"``) observed nothing of the disk, so it is no
-    expectation, and neither is ``None``.
-
-    *store_id* names the store a mirror computed *record*'s comparison in. The pair it
-    replaces and its own pair are kept in the bounded history the rendered diff and its
-    images admit (:mod:`.pull_snapshot_cache`). Any write keeps only its own reader's pairs there, with
-    a store or without. A history that cannot be read or saved is left as it was and
-    logged, and the record is still published.
-
-    Raises :class:`RecordTooLargeError`, or the home's ``PrivateStorageError`` or an
-    ``OSError`` when the cache cannot take it, a slug no source holds among them.
-    """
-    from metabrowser.builtin_plugins.github.pull_snapshot_cache import (
-        retain_reader,
-        retain_replaced_pair,
-        retain_snapshot_binding,
-    )
-
-    data = serialize_pull_record(record)
-    # Do not create a lock or any source path for an unclaimed source. Check again
-    # under the lock before creating the pulls directory or publishing the record.
-    _require_published_source(home, slug)
-    observed = expected if isinstance(expected, PullRecord) or expected == "not_cached" else None
-    with source_alias_lock(home, slug):
-        ensure_pulls_directory(home, slug)
-        if observed is not None or metadata_only or store_id is not None:
-            current = read_pull_record(home, slug, record.number)
-            if (
-                observed is not None
-                and isinstance(current, PullRecord)
-                and current != observed
-                and (
-                    not same_observation(current, observed)
-                    # A writer that changes only the comparison of the same read loses
-                    # to one that computed it: it adopts that comparison rather than
-                    # replacing it with its own failure or pending base.
-                    or (current.comparison is not None and same_observation(record, observed))
-                )
-            ):
-                raise PullObservationSuperseded(current)
-        else:
-            current = "not_cached"
-        if metadata_only:
-            record = fit_record(_metadata_record(record, current))
-            data = serialize_pull_record(record)
-        try:
-            if store_id is not None:
-                # The current record still authorizes its exact pair if history cannot be
-                # saved.
-                retain_replaced_pair(home, slug, store_id, current, record)
-            else:
-                # No store, so no pair to keep; another reader's pairs still go.
-                retain_reader(home, slug, record.number, record.reader)
-        except (PrivateStorageError, OSError) as exc:
-            _history_not_kept(record.number, exc)
-        write_private_file_atomic(home, source_pull_record(slug, record.number), data)
-        if store_id is not None and record.comparison is not None:
-            try:
-                retain_snapshot_binding(home, slug, store_id, record)
-            except (PrivateStorageError, OSError) as exc:
-                _history_not_kept(record.number, exc)
-    return record
+PULL_RECORD_BLOB_KIND: Final = "pull_record"
+RECORD_REFRESH_OP_KIND: Final = "record_refresh"
+RECORD_TIMING_OP_KIND: Final = "record_timing"
+_RECORD_CAS_ATTEMPTS: Final = 6
 
 
-def _history_not_kept(number: int, exc: Exception) -> None:
-    # The record is published either way; only older revision links can expire early.
-    log.debug("could not keep pull request %s's revision history: %s", number, exc)
-
-
-def read_pull_record(
-    home: Path, slug: str, number: int, *, shared: SharedEntryPolicy = "keep"
-) -> PullRecord | RecordAbsence:
-    """The cached record, or why there is none. Blocking and bounded; run it off the loop.
-
-    A record another schema wrote is ``schema_mismatch``. One that is too large,
-    malformed, outside the model, or not a private regular file (a symbolic link, one
-    shared with other users) is ``unreadable``; either way the caller refetches.
-    """
-
-    try:
-        data = read_bytes_bounded(
-            home, source_pull_record(slug, number), max_bytes=MAX_PULL_RECORD_BYTES, shared=shared
-        )
-    except FileNotFoundError:
-        return "not_cached"
-    except (RecordError, PrivateStorageError, OSError):
-        return "unreadable"
+def _parse_pull_record_bytes(data: bytes, number: int) -> PullRecord | RecordAbsence:
     try:
         payload = json.loads(data)
     except ValueError:
@@ -696,6 +642,186 @@ def read_pull_record(
     if record.number != number:
         return "unreadable"
     return record
+
+
+def _check_record_superseded(
+    observed: PullRecord | Literal["not_cached"] | None,
+    current: PullRecord | RecordAbsence,
+    record: PullRecord,
+) -> None:
+    if (
+        observed is not None
+        and isinstance(current, PullRecord)
+        and current != observed
+        and (
+            not same_observation(current, observed)
+            # A writer that changes only the comparison of the same read loses
+            # to one that computed it: it adopts that comparison rather than
+            # replacing it with its own failure or pending base.
+            or (current.comparison is not None and same_observation(record, observed))
+        )
+    ):
+        raise PullObservationSuperseded(current)
+
+
+def write_pull_record(
+    home: Path,
+    slug: str,
+    record: PullRecord,
+    *,
+    metadata_only: bool = False,
+    store_id: str | None = None,
+    expected: PullRecord | RecordAbsence | None = None,
+) -> PullRecord:
+    """Publish *record* via Model 3 :class:`ProviderBlobStore` and return what was written.
+
+    Writes stage the content-addressed blob lock-free outside SQLite, then verify
+    preconditions and commit ``blob_meta`` atomically alongside ``pull_ops('pull_snapshots')``
+    inside a short SQLite WAL ``BEGIN IMMEDIATE`` transaction. A metadata-only writer merges
+    a compatible comparison from the latest committed record and retries if another writer
+    wins first. Async callers use ``run_lock_section`` so cancellation abandons a queued wait.
+
+    *expected* is what the caller read of the record before the work that produced
+    *record*: a record, or ``"not_cached"`` for no cached record. When the committed
+    record differs, another writer published first, nothing is committed, and this raises
+    :class:`PullObservationSuperseded` with that record. A read that failed
+    (``"unreadable"``, ``"schema_mismatch"``) observed nothing usable, so it is no
+    expectation, and neither is ``None``.
+
+    *store_id* names the store a mirror computed *record*'s comparison in. The pair it
+    replaces and its own pair are kept in ``pull_ops('pull_snapshots')`` inside the same
+    SQLite transaction as the record's pointer row (:mod:`.pull_snapshot_cache`).
+    """
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_blob_store
+    from metabrowser.builtin_plugins.github.pull_snapshot_cache import (
+        retain_reader_in_tx,
+        retain_replaced_pair_in_tx,
+        retain_snapshot_binding_in_tx,
+    )
+
+    serialize_pull_record(record)
+    _require_published_source(home, slug)
+    observed: PullRecord | Literal["not_cached"] | None = (
+        expected if isinstance(expected, PullRecord) or expected == "not_cached" else None
+    )
+    needs_current = observed is not None or metadata_only or store_id is not None
+    entity_key = str(record.number)
+    store = catalog_blob_store(home, slug, source_label=record.source)
+
+    for _ in range(_RECORD_CAS_ATTEMPTS):
+        current: PullRecord | RecordAbsence = "not_cached"
+        pre_meta: BlobMeta | None = None
+        if needs_current:
+            found = store.read_bytes(
+                PULL_RECORD_BLOB_KIND,
+                entity_key,
+                max_bytes=MAX_PULL_RECORD_BYTES,
+                shared="keep",
+            )
+            pre_meta = found.meta
+            if found.status == "ok" and found.data is not None:
+                current = _parse_pull_record_bytes(found.data, record.number)
+            elif found.status == "unreadable":
+                current = "unreadable"
+            else:
+                current = "not_cached"
+            _check_record_superseded(observed, current, record)
+
+        candidate = fit_record(_metadata_record(record, current)) if metadata_only else record
+        data = serialize_pull_record(candidate)
+        meta_json = json.dumps(
+            {"observation": pull_observation_key(candidate)}, separators=(",", ":")
+        )
+        revision = uuid.uuid4().hex
+        pre_key = (pre_meta.revision, pre_meta.blob_sha256) if pre_meta is not None else None
+
+        def tx(
+            db: sqlite3.Connection,
+            staged: StagedBlob,
+            *,
+            _candidate: PullRecord = candidate,
+            _current: PullRecord | RecordAbsence = current,
+            _meta_json: str = meta_json,
+            _revision: str = revision,
+            _pre_key: tuple[str, str] | None = pre_key,
+        ) -> BlobTxResult[PullRecord | None]:
+            live_meta = select_blob_meta(db, PULL_RECORD_BLOB_KIND, entity_key)
+            live_key = (
+                (live_meta.revision, live_meta.blob_sha256) if live_meta is not None else None
+            )
+            if needs_current and live_key != _pre_key:
+                return BlobTxResult(committed=False, value=None)
+            if store_id is not None:
+                retain_replaced_pair_in_tx(db, store_id, _current, _candidate)
+                if _candidate.comparison is not None:
+                    retain_snapshot_binding_in_tx(db, store_id, _candidate)
+            else:
+                retain_reader_in_tx(db, _candidate.number, _candidate.reader)
+            old_mtime = (
+                stat_blob_mtime_ns(home, source_pulls_blobs(slug), live_meta.blob_sha256)
+                if live_meta is not None and live_meta.blob_sha256 != staged.blob_sha256
+                else None
+            )
+            new_meta = BlobMeta(
+                kind=PULL_RECORD_BLOB_KIND,
+                entity_key=entity_key,
+                revision=_revision,
+                blob_sha256=staged.blob_sha256,
+                byte_size=staged.byte_size,
+                reader=_candidate.reader,
+                observed_at=_candidate.fetched_at,
+                meta_json=_meta_json,
+            )
+            replaced_sha = upsert_blob_meta(db, new_meta)
+            return BlobTxResult(
+                committed=True,
+                value=_candidate,
+                replaced_sha256=replaced_sha,
+                replaced_mtime_ns=old_mtime,
+            )
+
+        _, outcome = store.commit(data, tx)
+        if outcome.committed and outcome.value is not None:
+            return outcome.value
+
+    raise OSError("could not publish pull-request record after concurrent updates")
+
+
+def pull_record_stamp(home: Path, slug: str, number: int) -> BlobStamp | None:
+    """Return ``(revision, blob_sha256, byte_size)`` of cached record *number*, or ``None``."""
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_blob_store
+
+    return catalog_blob_store(home, slug).read_stamp(PULL_RECORD_BLOB_KIND, str(number))
+
+
+def read_pull_record(
+    home: Path,
+    slug: str,
+    number: int,
+    *,
+    shared: SharedEntryPolicy = "refuse",
+    initial_meta: BlobMeta | None = None,
+) -> PullRecord | RecordAbsence:
+    """The cached record, or why there is none. Blocking and bounded; run it off the loop.
+
+    A record another schema wrote is ``schema_mismatch``. One that is too large,
+    malformed, outside the model, fails SHA-256 verification, or is not a private regular
+    file is ``unreadable``; a missing pointer row or missing blob file is ``not_cached``.
+    """
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_blob_store
+
+    found = catalog_blob_store(home, slug).read_bytes(
+        PULL_RECORD_BLOB_KIND,
+        str(number),
+        max_bytes=MAX_PULL_RECORD_BYTES,
+        shared=shared,
+        initial_meta=initial_meta,
+    )
+    if found.status == "missing":
+        return "not_cached"
+    if found.status != "ok" or found.data is None:
+        return "unreadable"
+    return _parse_pull_record_bytes(found.data, number)
 
 
 # How a refresh last ended, kept beside what it refreshes (a pull request's record, or a
@@ -740,29 +866,6 @@ def note_refresh_outcome(stamp: PullRefreshStamp) -> None:
 
     if stamp.outcome != "succeeded":
         event_log.current().note_failure(stamp.outcome, stamp.message)
-
-
-def write_refresh_stamp(home: Path, slug: str, relative: str, stamp: PullRefreshStamp) -> None:
-    """Publish *stamp* atomically at *relative*, under the source's ``pulls`` directory.
-
-    Blocking; run it off the event loop. A failure it records is noted first
-    (:func:`note_refresh_outcome`), so a write that fails leaves it noted.
-    """
-
-    note_refresh_outcome(stamp)
-    ensure_pulls_directory(home, slug)
-    write_private_file_atomic(home, relative, stamp.model_dump_json().encode("utf-8"))
-
-
-def read_refresh_stamp(home: Path, relative: str) -> PullRefreshStamp | None:
-    """The stamp at *relative*, or ``None`` when there is no usable one. Blocking."""
-
-    try:
-        data = read_bytes_bounded(home, relative, max_bytes=MAX_PULL_REFRESH_BYTES)
-        return PullRefreshStamp.model_validate_json(data)
-    except (FileNotFoundError, RecordError, PrivateStorageError, OSError, ValueError):
-        # ValueError covers pydantic's ValidationError: anything unusable is no stamp.
-        return None
 
 
 def same_observation(current: PullRecord, observed: PullRecord | RecordAbsence | None) -> bool:
@@ -810,24 +913,41 @@ def pull_observation_key(record: PullRecord) -> str:
     return hashlib.sha256(data.encode()).hexdigest()
 
 
-def _read_pull_timing(home: Path, relative: str) -> PullRefreshTiming | None:
+def _parse_pull_timing(body: str) -> PullRefreshTiming | None:
+    if len(body.encode("utf-8")) > MAX_PULL_REFRESH_BYTES:
+        return None
     try:
-        data = read_bytes_bounded(home, relative, max_bytes=MAX_PULL_REFRESH_BYTES)
-        return PullRefreshTiming.model_validate_json(data)
-    except (FileNotFoundError, RecordError, PrivateStorageError, OSError, ValueError):
+        return PullRefreshTiming.model_validate_json(body)
+    except ValueError:
         return None
 
 
 def read_pull_refresh_timing(
     home: Path, slug: str, record: PullRecord, *, observation: str | None = None
 ) -> PullRefreshTiming | None:
-    """Read the last-success receipt only if it still names the current observation."""
+    """Read the last-success receipt from ``pull_ops`` only if it matches *record*."""
+    from metabrowser.builtin_plugins.github.pull_catalog import read_pull_op
 
-    timing = _read_pull_timing(home, source_pull_timing(slug, record.number))
+    row = read_pull_op(home, slug, RECORD_TIMING_OP_KIND, record.number)
+    if row is None:
+        return None
+    timing = _parse_pull_timing(row.body)
     if timing is None:
         return None
     identity = observation if observation is not None else pull_observation_key(record)
     return timing if timing.observation == identity else None
+
+
+def _meta_observation_key(meta: BlobMeta) -> str | None:
+    try:
+        parsed = json.loads(meta.meta_json)
+    except ValueError:
+        return None
+    if isinstance(parsed, dict):
+        obs = parsed.get("observation")
+        if isinstance(obs, str):
+            return obs
+    return None
 
 
 def write_pull_refresh(
@@ -836,40 +956,69 @@ def write_pull_refresh(
     number: int,
     stamp: PullRefreshStamp,
     *,
-    expected: PullRecord | RecordAbsence,
+    expected: PullRecord | RecordAbsence | None = None,
     timing: PullRefreshTiming | None = None,
 ) -> bool:
-    """Keep the outcome only while the observation it describes is current.
+    """Keep the outcome in ``pull_ops`` only while the observation it describes is current.
 
     *expected* is the record the outcome describes, or ``"not_cached"`` when there was
-    none. As for :func:`write_pull_record`, only those observe the disk; another absence,
-    such as an unreadable record, checks nothing. A different record there now refuses
+    none. As for :func:`write_pull_record`, only those observe the cache; another absence,
+    such as an unreadable record, checks nothing. A different record committed now refuses
     the stamp, and the answer is ``False``.
     """
+    from metabrowser.builtin_plugins.github.pull_catalog import (
+        catalog_write_tx,
+        select_pull_op,
+        upsert_pull_op,
+    )
+
     note_refresh_outcome(stamp)
     _require_published_source(home, slug)
     observed = expected if isinstance(expected, PullRecord) or expected == "not_cached" else None
-    with source_alias_lock(home, slug):
-        current = read_pull_record(home, slug, number) if observed is not None else None
-        if isinstance(current, PullRecord) and not same_observation(current, observed):
-            return False
-        write_refresh_stamp(home, slug, source_pull_refresh(slug, number), stamp)
+    observed_key = pull_observation_key(observed) if isinstance(observed, PullRecord) else None
+    stamp_body = stamp.model_dump_json()
+
+    def apply(db: sqlite3.Connection) -> bool:
+        if observed is not None:
+            live_meta = select_blob_meta(db, PULL_RECORD_BLOB_KIND, str(number))
+            if live_meta is not None:
+                blob_path = home / blob_relative_path(
+                    source_pulls_blobs(slug), live_meta.blob_sha256
+                )
+                try:
+                    blob_present = stat.S_ISREG(os.stat(blob_path, follow_symlinks=False).st_mode)
+                except OSError:
+                    blob_present = False
+                if blob_present:
+                    live_obs = _meta_observation_key(live_meta)
+                    if observed_key is None or (live_obs is not None and live_obs != observed_key):
+                        return False
+        upsert_pull_op(db, RECORD_REFRESH_OP_KIND, number, stamp_body)
         if timing is not None and stamp.outcome == "succeeded":
-            relative = source_pull_timing(slug, number)
-            previous = _read_pull_timing(home, relative)
+            prev_row = select_pull_op(db, RECORD_TIMING_OP_KIND, number)
+            previous = _parse_pull_timing(prev_row.body) if prev_row is not None else None
             if (
                 previous is None
                 or previous.observation != timing.observation
                 or previous.finished_at <= timing.finished_at
             ):
-                write_private_file_atomic(home, relative, timing.model_dump_json().encode())
+                upsert_pull_op(db, RECORD_TIMING_OP_KIND, number, timing.model_dump_json())
         return True
+
+    return catalog_write_tx(home, slug, apply)
 
 
 def read_pull_refresh(home: Path, slug: str, number: int) -> PullRefreshStamp | None:
-    """The last refresh's stamp, or ``None`` when there is no usable one. Blocking."""
+    """The last refresh's stamp from ``pull_ops``, or ``None``. Blocking, read-only."""
+    from metabrowser.builtin_plugins.github.pull_catalog import read_pull_op
 
-    return read_refresh_stamp(home, source_pull_refresh(slug, number))
+    row = read_pull_op(home, slug, RECORD_REFRESH_OP_KIND, number)
+    if row is None or len(row.body.encode("utf-8")) > MAX_PULL_REFRESH_BYTES:
+        return None
+    try:
+        return PullRefreshStamp.model_validate_json(row.body)
+    except ValueError:
+        return None
 
 
 __all__ = [
@@ -885,9 +1034,12 @@ __all__ = [
     "MAX_TEXT_BYTES",
     "MAX_TITLE_BYTES",
     "MAX_REFRESH_MESSAGE_CHARS",
+    "PULL_RECORD_BLOB_KIND",
     "PULL_RECORD_SCHEMA",
     "PullObservationSuperseded",
     "PullRefreshStamp",
+    "RECORD_REFRESH_OP_KIND",
+    "RECORD_TIMING_OP_KIND",
     "Reader",
     "Comparison",
     "IssueComment",
@@ -913,12 +1065,11 @@ __all__ = [
     "label_color",
     "label_description",
     "note_refresh_outcome",
+    "pull_record_stamp",
     "read_pull_record",
     "read_pull_refresh",
-    "read_refresh_stamp",
     "same_observation",
     "serialize_pull_record",
     "write_pull_record",
     "write_pull_refresh",
-    "write_refresh_stamp",
 ]
