@@ -31,6 +31,7 @@ from metabrowser.cache.listing import ListingLimitError
 from metabrowser.cache.locks import CACHE_USE_LOCK_PATH, exclusive_cache_lease, is_entry_name
 from metabrowser.cache.maintenance_protection import guard_protected_paths
 from metabrowser.cache.maintenance_tree import (
+    FINDER_METADATA,
     Bytes,
     CacheTree,
     Parts,
@@ -79,7 +80,9 @@ PLUGINS: Final = "plugins"
 CLEANUP: Final = "cleanup"
 _ADMISSION: Final = "legacy-admission-v1"
 _AREAS: Final = (SOURCES, REPOSITORY_STORES, LEGACY_REPOSITORY_STORES, STAGING, PLUGINS)
-_TOP_LEVEL: Final = frozenset((*_AREAS, LAYOUT_RECORD, CACHEDIR_TAG_PATH, "locks", CLEANUP))
+_TOP_LEVEL: Final = frozenset(
+    (*_AREAS, LAYOUT_RECORD, CACHEDIR_TAG_PATH, "locks", CLEANUP, FINDER_METADATA)
+)
 _SOURCE: Final = "source"
 _STORE: Final = "store"
 _SOFTSCHEMA_DATABASE: Final = re.compile(r"[0-9a-f]{64}\.sqlite")
@@ -199,6 +202,12 @@ class _Target:
     def git_payload(self) -> bool:
         return self.original[0] in (REPOSITORY_STORES, LEGACY_REPOSITORY_STORES, STAGING)
 
+    @property
+    def finder_metadata(self) -> Parts | None:
+        if self.original in ((SOURCES,), (REPOSITORY_STORES,)):
+            return (*self.path, FINDER_METADATA)
+        return None
+
     def link_paths(self) -> dict[Parts, str]:
         return {(*self.path, *parts): target for parts, target in self.links}
 
@@ -238,6 +247,7 @@ class _Scan:
                 opaque_at=target.opaque_at,
                 links={(*target.path, *parts): link for parts, link in links},
                 git_payload=target.git_payload,
+                finder_metadata=target.finder_metadata,
             )
         except (RecordError, *_REFUSALS) as error:
             self.problem(f"Cannot measure {'/'.join(target.path)!r}. {error}")
@@ -251,12 +261,21 @@ class _Scan:
             links,
         )
 
-    def names(self, tree: CacheTree, path: Parts, *, present: bool = False) -> tuple[str, ...]:
+    def names(
+        self, tree: CacheTree, path: Parts, *, present: bool = False, finder_metadata: bool = False
+    ) -> tuple[str, ...]:
         try:
-            return tree.names(path, absent_ok=not present)
+            names = tree.names(path, absent_ok=not present)
         except _REFUSALS as error:
             self.problem(f"Cannot enumerate {'/'.join(path) or '.'!r}. {error}")
             return ()
+        if finder_metadata and FINDER_METADATA in names:
+            try:
+                tree.finder_metadata((*path, FINDER_METADATA))
+            except _REFUSALS as error:
+                self.problem(f"Cannot validate {'/'.join((*path, FINDER_METADATA))!r}. {error}")
+            names = tuple(name for name in names if name != FINDER_METADATA)
+        return names
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,6 +284,7 @@ class _Root:
     layout: CacheLayout | None
     admission: Literal["current", "legacy", "empty", "audit_only"]
     blocked: str | None = None
+    metadata: Bytes | None = field(default_factory=Bytes)
 
 
 @dataclass(slots=True)
@@ -273,6 +293,7 @@ class _Inventory:
     scan: _Scan
     candidates: list[_Candidate] = field(default_factory=list[_Candidate])
     areas: dict[str, _Target] = field(default_factory=dict[str, _Target])
+    metadata: Bytes | None = field(default_factory=Bytes)
     pending: list[_Target] = field(default_factory=list[_Target])
     alias_complete: bool = True
     pending_complete: bool = True
@@ -401,16 +422,23 @@ def _interrupted_tag_write(tree: CacheTree, names: Sequence[str]) -> bool:
 def _root(tree: CacheTree) -> _Root:
     names = tree.names(())
     layout: CacheLayout | None = None
+    metadata: Bytes | None = None if FINDER_METADATA in names else Bytes()
     if LAYOUT_RECORD in names:
         try:
             record = _bounded_record(tree, LAYOUT_RECORD, CACHE_LAYOUT_CONTRACT_ID)
             assert isinstance(record, CacheLayout)
             layout = record
         except (RecordError, *_REFUSALS) as error:
-            return _Root(names, None, "audit_only", f"Cannot validate {LAYOUT_RECORD}. {error}")
+            return _Root(
+                names, None, "audit_only", f"Cannot validate {LAYOUT_RECORD}. {error}", metadata
+            )
     if layout is not None and layout.format not in FORMAT_HISTORY:
         return _Root(
-            names, layout, "audit_only", f"This release does not support layout {layout.format}."
+            names,
+            layout,
+            "audit_only",
+            f"This release does not support layout {layout.format}.",
+            metadata,
         )
 
     tag = b""
@@ -419,40 +447,79 @@ def _root(tree: CacheTree) -> _Root:
             tag = tree.read_prefix((CACHEDIR_TAG_PATH,), len(CACHEDIR_TAG_CONTENT) + 1)
         except _REFUSALS as error:
             return _Root(
-                names, layout, "audit_only", f"Cannot validate {CACHEDIR_TAG_PATH}. {error}"
+                names,
+                layout,
+                "audit_only",
+                f"Cannot validate {CACHEDIR_TAG_PATH}. {error}",
+                metadata,
             )
         if tag != CACHEDIR_TAG_CONTENT:
             return _Root(
-                names, layout, "audit_only", "The cache tag does not identify a Metabrowser cache."
+                names,
+                layout,
+                "audit_only",
+                "The cache tag does not identify a Metabrowser cache.",
+                metadata,
+            )
+
+    if FINDER_METADATA in names:
+        try:
+            metadata = tree.finder_metadata((FINDER_METADATA,))
+        except _REFUSALS as error:
+            return _Root(
+                names,
+                layout,
+                "audit_only",
+                f"Cannot validate {FINDER_METADATA}. {error}",
+                None,
             )
 
     unknown = sorted(set(names) - _TOP_LEVEL)
     if unknown:
         return _Root(
-            names, layout, "audit_only", f"Unrecognized top-level cache area {unknown[0]!r}."
+            names,
+            layout,
+            "audit_only",
+            f"Unrecognized top-level cache area {unknown[0]!r}.",
+            metadata,
         )
     if layout is not None:
         if not tag:
             return _Root(
-                names, layout, "audit_only", "The repository cache has no Metabrowser cache tag."
+                names,
+                layout,
+                "audit_only",
+                "The repository cache has no Metabrowser cache tag.",
+                metadata,
             )
-        return _Root(names, layout, "current" if layout.format == LAYOUT_FORMAT else "legacy")
+        return _Root(
+            names, layout, "current" if layout.format == LAYOUT_FORMAT else "legacy", None, metadata
+        )
     if not names:
-        return _Root(names, None, "empty")
+        return _Root(names, None, "empty", None, metadata)
 
     # Legacy SDK-only and staging-only roots are the only admitted unversioned homes.
     # This directory is created only after offline admission has independently verified
     # the legacy root, so a retry can finish if its last identifying payload was detached.
     try:
-        if any(
-            tree.names((area,)) for area in (SOURCES, REPOSITORY_STORES, LEGACY_REPOSITORY_STORES)
-        ):
-            return _Root(
-                names, None, "audit_only", "Repository payloads have no recognized layout."
-            )
+        for area in (SOURCES, REPOSITORY_STORES, LEGACY_REPOSITORY_STORES):
+            area_names = tree.names((area,))
+            if area in (SOURCES, REPOSITORY_STORES) and FINDER_METADATA in area_names:
+                tree.finder_metadata((area, FINDER_METADATA))
+                area_names = tuple(name for name in area_names if name != FINDER_METADATA)
+            if area_names:
+                return _Root(
+                    names,
+                    None,
+                    "audit_only",
+                    "Repository payloads have no recognized layout.",
+                    metadata,
+                )
         admitted = _ADMISSION in tree.names((CLEANUP,))
         if admitted and tree.names((CLEANUP, _ADMISSION), absent_ok=False):
-            return _Root(names, None, "audit_only", "The legacy admission marker is not empty.")
+            return _Root(
+                names, None, "audit_only", "The legacy admission marker is not empty.", metadata
+            )
         staged = tree.names((STAGING,))
         if staged and not tag and not (admitted and _interrupted_tag_write(tree, staged)):
             return _Root(
@@ -460,17 +527,28 @@ def _root(tree: CacheTree) -> _Root:
                 None,
                 "audit_only",
                 "Unversioned staging payloads have no Metabrowser cache tag.",
+                metadata,
             )
         if tree.names((PLUGINS,)) and not _legacy_plugins_verified(tree):
             return _Root(
-                names, None, "audit_only", "An unversioned plugin payload could not be identified."
+                names,
+                None,
+                "audit_only",
+                "An unversioned plugin payload could not be identified.",
+                metadata,
             )
         if tag or admitted or tree.names((PLUGINS,)):
-            return _Root(names, None, "legacy")
+            return _Root(names, None, "legacy", None, metadata)
     except _REFUSALS as error:
-        return _Root(names, None, "audit_only", f"Cannot verify the legacy cache. {error}")
+        return _Root(
+            names, None, "audit_only", f"Cannot verify the legacy cache. {error}", metadata
+        )
     return _Root(
-        names, None, "audit_only", "This root has no recognized Metabrowser cache ownership marker."
+        names,
+        None,
+        "audit_only",
+        "This root has no recognized Metabrowser cache ownership marker.",
+        metadata,
     )
 
 
@@ -678,10 +756,15 @@ def _entry(
 
 def _catalog(tree: CacheTree, inventory: _Inventory) -> None:
     scan = inventory.scan
-    source_names = scan.names(tree, (SOURCES,), present=SOURCES in inventory.root.names)
+    source_names = scan.names(
+        tree, (SOURCES,), present=SOURCES in inventory.root.names, finder_metadata=True
+    )
     inventory.alias_complete = not scan.incomplete and all(is_slug(name) for name in source_names)
     store_names = scan.names(
-        tree, (REPOSITORY_STORES,), present=REPOSITORY_STORES in inventory.root.names
+        tree,
+        (REPOSITORY_STORES,),
+        present=REPOSITORY_STORES in inventory.root.names,
+        finder_metadata=True,
     )
     source_rows = [_source(tree, scan, name) for name in source_names if is_slug(name)]
     store_rows = [_store(tree, scan, name) for name in store_names if is_store_key(name)]
@@ -784,7 +867,7 @@ def _row_order(candidate: _Candidate) -> tuple[bool, int, str, str]:
 
 
 def _inventory(tree: CacheTree, root: _Root) -> _Inventory:
-    inventory = _Inventory(root, _Scan())
+    inventory = _Inventory(root, _Scan(), metadata=root.metadata)
     scan = inventory.scan
     if root.blocked:
         scan.problem(root.blocked)
@@ -842,16 +925,21 @@ def _result(
     home: Path, inventory: _Inventory, rows: Sequence[_Candidate], status: Status
 ) -> CacheResult:
     root = inventory.root
-    totals_known = not (set(root.names) - _TOP_LEVEL) and inventory.pending_complete
+    totals_known = (
+        not (set(root.names) - _TOP_LEVEL)
+        and inventory.pending_complete
+        and inventory.metadata is not None
+    )
+    total = _sum([*inventory.areas.values(), *inventory.pending]) if totals_known else None
+    if total is not None and inventory.metadata is not None:
+        total += inventory.metadata
     return {
         "status": status,
         "cache_root": str(home),
         "layout": root.layout.format if root.layout else None,
         "admission": root.admission,
         "entries": [item.row for item in rows],
-        "total": _size(
-            _sum([*inventory.areas.values(), *inventory.pending]) if totals_known else None
-        ),
+        "total": _size(total),
         "matching": _size(_sum([item.target for item in rows])),
         "staging": _area_size(inventory, STAGING),
         "plugins": _area_size(inventory, PLUGINS),
@@ -1090,6 +1178,7 @@ def _apply(
                 opaque_at=target.opaque_at,
                 links=target.link_paths(),
                 git_payload=target.git_payload,
+                finder_metadata=target.finder_metadata,
             )
             result["removed"].append(target.result())
             completed += 1
