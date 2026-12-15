@@ -36,19 +36,22 @@ Outcomes, each a JSON answer with a stable ``code``:
 from __future__ import annotations
 
 import asyncio
-import os
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Final, Literal
 from urllib.parse import quote, unquote_to_bytes, urlencode, urlsplit
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from metabrowser.builtin_plugins.github.pull_record import PullRecord, read_pull_record
+from metabrowser.builtin_plugins.github.pull_record import (
+    PullRecord,
+    pull_record_stamp,
+    read_pull_record,
+)
 from metabrowser.builtin_plugins.github.pull_route import (
     IMAGE_ROUTE,
     NUMBER_REQUIRED,
@@ -57,9 +60,11 @@ from metabrowser.builtin_plugins.github.pull_route import (
     pull_host,
     requested_number,
 )
-from metabrowser.builtin_plugins.github.pull_snapshot_cache import read_snapshot_bindings
+from metabrowser.builtin_plugins.github.pull_snapshot_cache import (
+    read_snapshot_bindings,
+    read_snapshot_bindings_stamp,
+)
 from metabrowser.cache.acquire import PublishedSource
-from metabrowser.cache.paths import source_pull_record, source_pull_snapshots
 from metabrowser.cache.repository_store import open_revision
 from metabrowser.git.process import GitError, repository_store_target
 from metabrowser.git.tree_source import (
@@ -172,21 +177,18 @@ def _extension(path: GitPath) -> str:
 # ── Admission ───────────────────────────────────────────────────
 
 
-def _file_stamp(path: Path) -> tuple[int, int, int] | None:
-    try:
-        status = os.lstat(path)
-    except FileNotFoundError:
-        return None
-    return status.st_ino, status.st_mtime_ns, status.st_size
-
-
-# Decisions for the files they were read from: both are replaced atomically, so an
-# unchanged inode, time, and size is an unchanged file. A rendered file's images each ask
-# again, and this answers them from two `lstat` calls instead of a record read and
-# validation.
+# Decisions for the record and snapshot-history versions they were read from: a rendered
+# file's images each ask again, and this answers them from two indexed SQLite lookups
+# (``blob_meta`` and ``pull_ops.version``) instead of reading and validating the record.
 _ADMITTED: OrderedDict[tuple[object, ...], Admission] = OrderedDict()
 _ADMITTED_LOCK: Final = threading.Lock()
 _MAX_ADMITTED: Final = 256
+
+
+def _clear_admitted_for_source(home: str, slug: str) -> None:
+    with _ADMITTED_LOCK:
+        for key in [k for k in _ADMITTED if k[0] == home and k[1] == slug]:
+            _ADMITTED.pop(key, None)
 
 
 def _admission(
@@ -197,13 +199,10 @@ def _admission(
     ``unknown`` when the record or the history cannot be read now. Blocking.
     """
     home, slug, number = published.home, published.slug, snapshot.number
-    try:
-        stamps = (
-            _file_stamp(home / source_pull_record(slug, number)),
-            _file_stamp(home / source_pull_snapshots(slug, number)),
-        )
-    except OSError:
-        stamps = None
+    stamps = (
+        pull_record_stamp(home, slug, number),
+        read_snapshot_bindings_stamp(home, slug, number),
+    )
     key = (
         str(home),
         slug,
@@ -215,14 +214,14 @@ def _admission(
         snapshot.head,
         stamps,
     )
-    if stamps is not None:
+    if stamps[0] is not None:
         with _ADMITTED_LOCK:
             known = _ADMITTED.get(key)
             if known is not None:
                 _ADMITTED.move_to_end(key)
                 return known
     verdict = _decide(published, snapshot, observed_reader)
-    if stamps is not None and verdict != "unknown":
+    if stamps[0] is not None and verdict != "unknown":
         with _ADMITTED_LOCK:
             _ADMITTED[key] = verdict
             while len(_ADMITTED) > _MAX_ADMITTED:

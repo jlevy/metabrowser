@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from starlette.testclient import TestClient
 
-from metabrowser.builtin_plugins.github import pull_snapshot, pull_snapshot_cache
+from metabrowser.builtin_plugins.github import pull_catalog, pull_snapshot
 from metabrowser.builtin_plugins.github.pull_record import (
     PullRecord,
     read_pull_record,
@@ -24,11 +24,13 @@ from metabrowser.builtin_plugins.github.pull_snapshot import (
     Snapshot,
     _admission,  # pyright: ignore[reportPrivateUsage]
 )
-from metabrowser.builtin_plugins.github.pull_snapshot_cache import read_snapshot_bindings
-from metabrowser.cache.paths import source_pull_snapshots
+from metabrowser.builtin_plugins.github.pull_snapshot_cache import (
+    PULL_SNAPSHOTS_OP_KIND,
+    read_snapshot_bindings,
+)
 from metabrowser.git.tree_source import GitPath, GitTreeSource
 from tests.git_pin_harness import git_env
-from tests.github_pull_fixture import Origin
+from tests.github_pull_fixture import Origin, delete_pull_op
 from tests.test_github_pulls import (
     _answering_head,  # pyright: ignore[reportPrivateUsage]
     _move_pull_head,  # pyright: ignore[reportPrivateUsage]
@@ -144,7 +146,7 @@ def test_an_image_link_survives_a_record_without_a_comparison(
     assert answer.headers["cache-control"] == "no-store"
     latest = stand.refresh(7)
     assert latest.comparison is not None
-    (stand.published.home / source_pull_snapshots(stand.published.slug, 7)).unlink()
+    delete_pull_op(stand.published.home, stand.published.slug, PULL_SNAPSHOTS_OP_KIND, 7)
     write_pull_record(
         stand.published.home,
         stand.published.slug,
@@ -431,7 +433,7 @@ def test_a_replaced_pair_stays_with_the_store_that_computed_it(stand: _Stand) ->
     home, slug = stand.published.home, stand.published.slug
     first = stand.refresh(7)
     assert first.comparison is not None
-    (home / source_pull_snapshots(slug, 7)).unlink()
+    delete_pull_op(home, slug, PULL_SNAPSHOTS_OP_KIND, 7)
     write_pull_record(home, slug, first, store_id="old-store")
     write_pull_record(home, slug, _with_head(first, "d" * 40), store_id="new-store")
     head = first.comparison.head[:4]
@@ -440,48 +442,54 @@ def test_a_replaced_pair_stays_with_the_store_that_computed_it(stand: _Stand) ->
     assert _admits(stand, first.comparison.base, first.comparison.head) == "refused"
 
 
-def test_history_is_kept_through_a_transient_failure_and_restarted_from_a_foreign_file(
+def test_history_is_kept_through_a_transient_failure_and_restarted_from_a_foreign_row(
     stand: _Stand, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Review C3 (R1) and A18: a read that fails now changes nothing, and says so."""
+    """Review C3 (R1) and A18: a transient WAL read failure aborts atomically without losing
+    retained pairs, a foreign row restarts with the replaced pair, and an unreadable catalog
+    fails closed."""
     home, slug, store = stand.published.home, stand.published.slug, stand.published.store_id
     first = stand.refresh(7)
     assert first.comparison is not None
     base, p0 = first.comparison.base, first.comparison.head
     for head in ("1" * 40, "2" * 40):
         write_pull_record(home, slug, _with_head(first, head), store_id=store)
-    real = pull_snapshot_cache.read_bytes_bounded
+    real_select = pull_catalog.select_pull_op
     calls = 0
 
-    def failing_once(*args: Any, **kwargs: Any) -> bytes:
+    def failing_once(*args: Any, **kwargs: Any) -> Any:
         nonlocal calls
         calls += 1
         if calls == 1:
             raise OSError(errno.EIO, "transient I/O error")
-        return real(*args, **kwargs)
+        return real_select(*args, **kwargs)
 
     caplog.set_level(logging.DEBUG, logger="metabrowser.builtin_plugins.github")
     with monkeypatch.context() as patch:
-        patch.setattr(pull_snapshot_cache, "read_bytes_bounded", failing_once)
-        write_pull_record(home, slug, _with_head(first, "3" * 40), store_id=store)
-    assert [pair[2] for pair in _pairs(stand)] == [p0[:4], "1111", "2222", "3333"]
+        patch.setattr(pull_catalog, "select_pull_op", failing_once)
+        with pytest.raises(OSError):
+            write_pull_record(home, slug, _with_head(first, "3" * 40), store_id=store)
+    # Atomic rollback preserved every previously retained pair.
+    assert [pair[2] for pair in _pairs(stand)] == [p0[:4], "1111", "2222"]
     assert _admits(stand, base, p0) == "retained"
-    assert "could not keep pull request 7's revision history" in caplog.text
-    # A file this format never writes is started over, with the pair it replaces.
-    (home / source_pull_snapshots(slug, 7)).write_text('{"version": 2, "pairs": []}')
+    write_pull_record(home, slug, _with_head(first, "3" * 40), store_id=store)
+    assert [pair[2] for pair in _pairs(stand)] == [p0[:4], "1111", "2222", "3333"]
+    # A row body this format never writes is started over, with the pair it replaces.
+    pull_catalog.write_pull_op(home, slug, PULL_SNAPSHOTS_OP_KIND, 7, '{"version": 2, "pairs": []}')
     write_pull_record(home, slug, _with_head(first, "4" * 40), store_id=store)
     assert [pair[2] for pair in _pairs(stand)] == ["3333", "4444"]
     assert "discarding pull request 7's revision history" in caplog.text
-    # One that cannot be opened now, such as a symbolic link, stays as it is.
-    history = home / source_pull_snapshots(slug, 7)
-    kept = history.with_name("kept.json")
-    history.rename(kept)
-    history.symlink_to(kept.name)
-    write_pull_record(home, slug, _with_head(first, "5" * 40), store_id=store)
-    assert history.is_symlink()
-    assert read_snapshot_bindings(home, slug, 7) is None
-    assert _admits(stand, base, "4" * 40) == "unknown"
-    assert read_pull_record(home, slug, 7) == _with_head(first, "5" * 40)
+
+    # When the catalog cannot be read now, admission fails closed ("unknown") instead of
+    # returning an empty retained set.
+    def unreadable(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError(errno.EIO, "catalog unreadable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pull_catalog, "read_pull_op", unreadable)
+        assert read_snapshot_bindings(home, slug, 7) is None
+        assert _admits(stand, base, "3" * 40) == "unknown"
+    assert read_pull_record(home, slug, 7) == _with_head(first, "4" * 40)
 
 
 def test_undecided_admission_and_lost_objects_answer_what_the_reader_can_do(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import sqlite3
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
@@ -18,19 +19,24 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     as_dict,
     asked_repository,
 )
+from metabrowser.builtin_plugins.github.pull_catalog import (
+    NewerCatalogError,
+    UnknownCatalogError,
+    catalog_blob_store,
+)
 from metabrowser.builtin_plugins.github.pull_record import (
+    PULL_RECORD_BLOB_KIND,
     PullRecord,
     Timestamp,
     cut_text,
-    ensure_pulls_directory,
 )
 from metabrowser.builtin_plugins.github.pull_route import cached_pull_record
 from metabrowser.builtin_plugins.github.served_pull import ServedPulls
 from metabrowser.builtin_plugins.github.urls import parse_repository_url
-from metabrowser.cache.atomic import RecordError, read_bytes_bounded
-from metabrowser.cache.locks import run_lock_section, source_alias_lock
-from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, source_pull_timeline
-from metabrowser.home import PrivateStorageError, write_private_file_atomic
+from metabrowser.cache.locks import run_lock_section
+from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
+from metabrowser.cache.provider_blobs import BlobMeta, select_blob_meta
+from metabrowser.home import PrivateStorageError
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
 
 # Public timeline samples and the 50/100 request comparison are in the Pulls plan.
@@ -256,15 +262,23 @@ def _current_record(home: Path, slug: str, source: str, ask: TimelineRequest) ->
     return None
 
 
+PULL_TIMELINE_BLOB_KIND: Final = "pull_timeline"
+
+
 def _read_sidecar(
     home: Path, slug: str, ask: TimelineRequest, record: PullRecord
 ) -> _Timeline | None:
+    found = catalog_blob_store(home, slug).read_bytes(
+        PULL_TIMELINE_BLOB_KIND,
+        str(ask.number),
+        max_bytes=MAX_SIDECAR_BYTES,
+        shared="refuse",
+    )
+    if found.status != "ok" or found.data is None:
+        return None
     try:
-        data = read_bytes_bounded(
-            home, source_pull_timeline(slug, ask.number), max_bytes=MAX_SIDECAR_BYTES
-        )
-        stored = _StoredTimeline.model_validate_json(data)
-    except (OSError, RecordError, PrivateStorageError, ValidationError):
+        stored = _StoredTimeline.model_validate_json(found.data)
+    except ValidationError:
         return None
     if (
         stored.timeline.state == "unavailable"
@@ -285,19 +299,44 @@ def _snapshot(
 def _publish(
     home: Path, slug: str, source: str, ask: TimelineRequest, timeline: _Timeline
 ) -> _Timeline:
-    with source_alias_lock(home, slug):
-        record, cached = _snapshot(home, slug, source, ask)
-        if record is None:
+    record, cached = _snapshot(home, slug, source, ask)
+    if record is None:
+        return unavailable(ask)
+    if cached is not None:
+        return cached
+    store = catalog_blob_store(home, slug, source_label=source)
+    entity_key = str(ask.number)
+    rec_meta = store.read_meta(PULL_RECORD_BLOB_KIND, entity_key)
+    if rec_meta is None:
+        return unavailable(ask)
+    disc_rev = _discussion_revision(record)
+    stored = _StoredTimeline(discussion_revision=disc_rev, timeline=timeline)
+    data = stored.model_dump_json().encode("utf-8")
+    if len(data) > MAX_SIDECAR_BYTES:
+        return timeline
+
+    def still_matches(db: sqlite3.Connection, current: BlobMeta | None) -> bool:
+        live_rec = select_blob_meta(db, PULL_RECORD_BLOB_KIND, entity_key)
+        if live_rec is None or live_rec.blob_sha256 != rec_meta.blob_sha256:
+            return False
+        return not (current is not None and current.revision == disc_rev)
+
+    committed, _ = store.put(
+        PULL_TIMELINE_BLOB_KIND,
+        entity_key,
+        data,
+        revision=disc_rev,
+        reader=record.reader,
+        observed_at=record.fetched_at,
+        meta_json=json.dumps({"discussion_revision": disc_rev}, separators=(",", ":")),
+        precondition=still_matches,
+    )
+    if not committed:
+        record_after, cached_after = _snapshot(home, slug, source, ask)
+        if record_after is None:
             return unavailable(ask)
-        if cached is not None:
-            return cached
-        stored = _StoredTimeline(
-            discussion_revision=_discussion_revision(record), timeline=timeline
-        )
-        data = stored.model_dump_json().encode("utf-8")
-        if len(data) <= MAX_SIDECAR_BYTES:
-            ensure_pulls_directory(home, slug)
-            write_private_file_atomic(home, source_pull_timeline(slug, ask.number), data)
+        if cached_after is not None:
+            return cached_after
     return timeline
 
 
@@ -345,10 +384,13 @@ async def read_timeline(served: ServedPulls, ask: TimelineRequest, gate: asyncio
     except (
         GhError,
         KeyError,
+        NewerCatalogError,
         OSError,
         PrivateStorageError,
+        UnknownCatalogError,
         UnreadableItemError,
         ValueError,
+        sqlite3.Error,
     ):
         return unavailable(ask)
     finally:

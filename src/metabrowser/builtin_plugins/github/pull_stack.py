@@ -79,8 +79,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
-import stat
 import threading
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Sequence
@@ -93,10 +91,15 @@ from weakref import WeakKeyDictionary
 from metabrowser.builtin_plugins.diff.comparison_cache import ResolvedManifest
 from metabrowser.builtin_plugins.diff.sidekick import comparison_cache_key, listed_totals
 from metabrowser.builtin_plugins.github.pull_record import PullLabel, PullRecord
-from metabrowser.builtin_plugins.github.pull_stacks import NativeStack, StackCache, read_stacks
+from metabrowser.builtin_plugins.github.pull_stacks import (
+    NativeStack,
+    StackCache,
+    read_stacks,
+    read_stacks_stamp,
+)
 from metabrowser.builtin_plugins.github.served_pull import ATTENDED_PROBE_S
 from metabrowser.cache.locks import run_lock_section
-from metabrowser.cache.paths import source_stacks
+from metabrowser.cache.provider_blobs import BlobStamp
 from metabrowser.diff.adapters.git import GitDiffSource
 from metabrowser.git.process import (
     GitCommandError,
@@ -454,24 +457,23 @@ class StackRead:
     fetching: frozenset[int] = frozenset()
 
 
-_SNAPSHOTS: OrderedDict[tuple[str, str, tuple[int, int, int]], StackCache | None] = OrderedDict()
+_SNAPSHOTS: OrderedDict[tuple[str, str, BlobStamp], StackCache | None] = OrderedDict()
 _SNAPSHOTS_LOCK: Final = threading.Lock()
 
 
-def _snapshot(repository: ListedRepository) -> StackCache | None:
-    """The stack snapshot, parsed once for each version of its file. Blocking and bounded."""
+def _clear_snapshots_for_source(home: str, slug: str) -> None:
+    with _SNAPSHOTS_LOCK:
+        for key in [k for k in _SNAPSHOTS if k[0] == home and k[1] == slug]:
+            _SNAPSHOTS.pop(key, None)
 
-    try:
-        status = os.lstat(repository.home / source_stacks(repository.slug))
-    except OSError:
+
+def _snapshot(repository: ListedRepository) -> StackCache | None:
+    """The stack snapshot, parsed once for each ``blob_meta`` stamp. Blocking and bounded."""
+
+    stamp = read_stacks_stamp(repository)
+    if stamp is None:
         return None
-    if not stat.S_ISREG(status.st_mode):
-        return None
-    key = (
-        str(repository.home),
-        repository.slug,
-        (status.st_ino, status.st_mtime_ns, status.st_size),
-    )
+    key = (str(repository.home), repository.slug, stamp)
     with _SNAPSHOTS_LOCK:
         if key in _SNAPSHOTS:
             _SNAPSHOTS.move_to_end(key)

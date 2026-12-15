@@ -1239,11 +1239,11 @@
     "same_as": "current"
    },
    "refresh_timing": {
-    "finished_at": "2026-09-17T12:01:21Z",
+    "finished_at": "2026-09-17T12:01:01Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 2,
-    "response_body_bytes": 44502
+    "response_body_bytes": 44493
    }
   }
  },
@@ -1286,11 +1286,11 @@
     "same_as": "current"
    },
    "refresh_timing": {
-    "finished_at": "2026-09-17T12:01:21Z",
+    "finished_at": "2026-09-17T12:01:01Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 2,
-    "response_body_bytes": 44502
+    "response_body_bytes": 44493
    }
   }
  },
@@ -1333,11 +1333,11 @@
     "same_as": "current"
    },
    "refresh_timing": {
-    "finished_at": "2026-09-17T12:01:21Z",
+    "finished_at": "2026-09-17T12:01:01Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 2,
-    "response_body_bytes": 44502
+    "response_body_bytes": 44493
    }
   }
  },
@@ -1380,11 +1380,11 @@
     "same_as": "current"
    },
    "refresh_timing": {
-    "finished_at": "2026-09-17T12:01:21Z",
+    "finished_at": "2026-09-17T12:01:01Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 2,
-    "response_body_bytes": 44502
+    "response_body_bytes": 44493
    }
   }
  },
@@ -1427,11 +1427,11 @@
     "same_as": "current"
    },
    "refresh_timing": {
-    "finished_at": "2026-09-17T12:01:21Z",
+    "finished_at": "2026-09-17T12:01:01Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 2,
-    "response_body_bytes": 44502
+    "response_body_bytes": 44493
    }
   }
  },
@@ -1474,11 +1474,11 @@
     "same_as": "current"
    },
    "refresh_timing": {
-    "finished_at": "2026-09-17T12:01:21Z",
+    "finished_at": "2026-09-17T12:01:01Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 2,
-    "response_body_bytes": 44502
+    "response_body_bytes": 44493
    }
   }
  },
@@ -1521,11 +1521,11 @@
     "same_as": "current"
    },
    "refresh_timing": {
-    "finished_at": "2026-09-17T12:01:21Z",
+    "finished_at": "2026-09-17T12:01:01Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 2,
-    "response_body_bytes": 44502
+    "response_body_bytes": 44493
    }
   }
  },
@@ -1568,11 +1568,11 @@
     "same_as": "current"
    },
    "refresh_timing": {
-    "finished_at": "2026-09-17T12:01:21Z",
+    "finished_at": "2026-09-17T12:01:01Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 2,
-    "response_body_bytes": 44502
+    "response_body_bytes": 44493
    }
   }
  },
@@ -1615,11 +1615,11 @@
     "same_as": "current"
    },
    "refresh_timing": {
-    "finished_at": "2026-09-17T12:01:21Z",
+    "finished_at": "2026-09-17T12:01:01Z",
     "duration_ms": 300,
     "provider": "github_cli",
     "request_count": 2,
-    "response_body_bytes": 44502
+    "response_body_bytes": 44493
    }
   }
  },
@@ -1662,11 +1662,11 @@
     "next_after": null,
     "rows": [],
     "refresh_timing": {
-     "finished_at": "2026-09-17T12:01:21Z",
+     "finished_at": "2026-09-17T12:01:01Z",
      "duration_ms": 300,
      "provider": "github_cli",
      "request_count": 2,
-     "response_body_bytes": 44502
+     "response_body_bytes": 44493
     }
    },
    "status_route": "/api/plugin/github/pulls?state=all&limit=0",

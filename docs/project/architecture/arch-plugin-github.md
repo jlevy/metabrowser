@@ -223,35 +223,44 @@ records the live runs.
 
 ## Files Beside a Source
 
-Every file is disposable and carries its own schema version.
+Every entry under `sources/<slug>/pulls/` is disposable and carries its own schema
+version. None holds the source-alias lock: ordinary reads and writes serialize through
+SQLite WAL (`cache/local_sqlite.py`) and content-addressed blobs
+(`cache/provider_blobs.py`), leaving `source_alias_lock` to core Git store acquisition
+and layout migration alone.
 
-- **The JSON files** are Pydantic models with their own bounds, read with a size bound
-  and written atomically by the home’s private file writer under the source-alias lock.
-  A file another schema wrote is fetched again, never migrated.
-- **The catalog** is a SQLite WAL database managed through `cache/local_sqlite.py`: a
-  page’s rows, counts, and resume cursor commit together in one `BEGIN IMMEDIATE`
-  transaction without holding the source-alias lock, and `pull_catalog.py`’s docstring
-  says when a catalog this release cannot use is replaced.
+- **The catalog and operational tables** live in `sources/<slug>/pulls/catalog.sqlite3`
+  (`CATALOG_SCHEMA` in `pull_catalog.py`), a SQLite WAL database managed through
+  `LOCAL_SQLITE_POOL` (`cache/local_sqlite.py`). Catalog pages commit rows, counts, and
+  resume cursors in one `BEGIN IMMEDIATE` transaction; `pull_status`, `pull_ops` (per-PR
+  tiny operational state), `repo_ops` (per-repository tiny operational state), and
+  `blob_meta` (pointer rows for Tier 2 blobs) commit in short `BEGIN IMMEDIATE`
+  transactions without ever touching `checkpoint` or bumping `checkpoint.revision`.
+  `pull_catalog.py`’s docstring says when a catalog this release cannot use is replaced.
+- **The Tier 2 blobs** live under `sources/<slug>/pulls/blobs/<h[0:2]>/<h>.json`,
+  written through Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`): Step 1 writes
+  and `fsync`s a private temporary file in `blobs/.tmp/` outside any SQLite transaction
+  and publishes it into its 256-bucket path with no-replace rename plus an ABA
+  `utimensat` mtime guard on deduplication; Step 2 verifies caller CAS preconditions and
+  upserts `blob_meta` (plus any paired operational row such as `pull_ops` or
+  `pull_status`) in one atomic SQLite `BEGIN IMMEDIATE` transaction; Step 3 unlinks any
+  replaced unreferenced blob best-effort, with bounded grace-period orphan GC
+  (`ORPHAN_GRACE_S`, `GC_MAX_UNLINKS_PER_SWEEP`) on maintenance/write paths and never on
+  `GET`. Reads validate `blob_meta` and SHA-256 with zero filesystem side effects; a
+  blob another schema wrote is fetched again, never migrated.
 - **The prepared manifests** beside a store are written atomically without a lock: each
   pull request has one, so a comparison of it at another pair replaces it and costs only
   a later miss (`pull_manifest.py`).
 
-| File | Holds | Module |
+| Storage | Holds | Module |
 | --- | --- | --- |
-| `sources/<slug>/pulls/<n>.json` | The pull-request record | `pull_record.py` |
-| `<n>.refresh.json` | How its last refresh ended | `pull_record.py` |
-| `<n>.core.json`, `cores.refresh.json` | Its lightweight core, and the repository’s core holds | `pull_core_cache.py` |
-| `<n>.files.json`, `<n>.files.refresh.json` | Its changed files, and how their refresh ended | `pull_list.py` |
-| `<n>.snapshots.json` | Earlier comparison pairs a revision link may open | `pull_snapshot_cache.py` |
-| `stack-<n>.snapshots.json` | A native stack’s earlier comparison pairs, which its page keeps drawn | `pull_stack_retained.py` |
-| `<n>.timeline.json` | The Conversation timeline projection | `pull_timeline.py` |
-| `<n>.checks.json`, `<n>.status.refresh.json`, `<n>.checks.probe.json` | Its head’s checks as its status read found them, how that read ended, and what the probes of those checks last saw | `pull_status_store.py` |
-| `catalog.sqlite3`, `list-<filter>.refresh.json` | The repository catalog, each pull request’s newest operational status in its `pull_status` table, and how the catalog’s refreshes ended | `pull_catalog.py`, `pull_list.py` |
-| `statuses.scan.json` | How the last scan of every open pull request’s status ended, and what the next needs of it | `pull_status_scan.py` |
-| `stacks.json` | The native stack snapshot | `pull_stacks.py` |
+| `catalog.sqlite3` (`checkpoint`, `pulls`, `pull_status`) | The repository catalog and each pull request’s newest operational status | `pull_catalog.py` |
+| `catalog.sqlite3` (`pull_ops`) | Per-PR operational rows: `record_refresh`, `record_timing`, `files_refresh`, `status_refresh`, `check_probes`, `pull_snapshots`, and `stack_snapshots` | `pull_record.py`, `pull_list.py`, `pull_status_store.py`, `pull_snapshot_cache.py`, `pull_stack_retained.py` |
+| `catalog.sqlite3` (`repo_ops`) | Per-repository operational rows: `cores_refresh`, `list_refresh:<filter>`, `catalog_timing`, and `statuses_scan` | `pull_core_cache.py`, `pull_list.py`, `pull_catalog.py`, `pull_status_scan.py` |
+| `catalog.sqlite3` (`blob_meta`) + `blobs/<h[0:2]>/<h>.json` | Content-addressed Tier 2 JSON blobs: `pull_record`, `pull_files`, `pull_checks`, `pull_core`, `pull_timeline`, `repo_stacks`, and `repo_labels` | `pull_record.py`, `pull_list.py`, `pull_status_store.py`, `pull_core_cache.py`, `pull_timeline.py`, `pull_stacks.py`, `pull_labels.py`, `repository_snapshot.py` |
 | `repos/<store key>/github-pull-manifests/pull-<n>.json`, `github-pull-manifest-<slot>.epoch` | Each pull request’s prepared comparison manifest, and the epochs, direct-mapped by comparison | `pull_manifest.py` |
 
-`cache/paths.py` spells the source-side names.
+`cache/paths.py` spells the source-side catalog and blob directory names.
 
 ## Pull-Request Records
 
@@ -315,11 +324,11 @@ detected corruption for every pull request that keeps that comparison, even when
 manifest cannot be rewritten.
 A read-only bank still serves recomputed comparisons.
 
-A mirror’s record write also keeps `<n>.snapshots.json`, the pairs earlier records
-named, so a revision link opened at an earlier base and head keeps opening after a
-refresh moves the record on.
-It holds one reader’s pairs, starts over when another reader writes the record, and
-admits each pair only for the store that computed it.
+A mirror’s record write also updates `pull_ops('pull_snapshots', <n>)` in the same
+SQLite WAL transaction as `blob_meta`, keeping the pairs earlier records named so a
+revision link opened at an earlier base and head keeps opening after a refresh moves the
+record on. It holds one reader’s pairs, starts over when another reader writes the
+record, and admits each pair only for the store that computed it.
 
 ## Operational Status
 
@@ -377,7 +386,7 @@ has the rules.
   catalog’s scans do; the module docstring has the rules, and the page size, the bound
   on pages, and their cost and latency on three repositories are beside `SCAN_ROWS` and
   `MAX_SCAN_PAGES`. How the last scan ended, and what the next needs of it, is
-  `statuses.scan.json` (`ScanStamp`). The ask answers `status_scan`, whether it
+  `repo_ops('statuses_scan')` (`ScanStamp`). The ask answers `status_scan`, whether it
   `started` the scan, `joined` it, or found it `not_due`, and `status_scan_at`, when the
   last scan ended (`scan_ended_at`), so a page learns of a scan that ended since its
   last ask whoever started it, a look at the mirror after an ask had answered among
@@ -385,9 +394,9 @@ has the rules.
   waits for every job a job starts.
 - **Failing alone.** A read that fails fails the status alone, as a refused part fails
   only that part of a record: the record is published and its refresh succeeds, how the
-  read ended is kept in `<n>.status.refresh.json`, and what an earlier read kept stays.
-  That file keeps the outcome of the attempt that began last (`StatusOutcome`), so an
-  older read that fails after a newer one succeeded, as another process’s can, never
+  read ended is kept in `pull_ops('status_refresh', <n>)`, and what an earlier read kept
+  stays. That row keeps the outcome of the attempt that began last (`StatusOutcome`), so
+  an older read that fails after a newer one succeeded, as another process’s can, never
   reports a failure beside the newer status.
   A scan that fails keeps every status kept before it, and its stamp says why.
 - **Budget.** The prefetch’s records, which nobody is looking at, read no status
@@ -411,12 +420,13 @@ has the rules.
   It is a table of its own, so a check that finishes moves no catalog row, fingerprint,
   core, or window generation; a catalog whose rows start over for another account keeps
   it, as the records beside it are kept.
-  The checks are `<n>.checks.json` beside the record, within `MAX_PULL_CHECKS_BYTES`
-  (`pull_status_store.py`), cut from the end to fit, and kept exactly when the status
-  kept then counts them, so the file is always the list a status’s `listed_at` names.
+  The checks are stored as a `ProviderBlobStore` blob (`kind = 'pull_checks'`) within
+  `MAX_PULL_CHECKS_BYTES` (`pull_status_store.py`), cut from the end to fit, and
+  committed atomically against `pull_status` exactly when the kept status counts them,
+  so the blob is always the list a status’s `listed_at` names.
   What the probes of a head’s checks last saw, each page’s ETag and a digest of what a
-  status keeps of it, is `<n>.checks.probe.json` (`CheckProbes`), since the GraphQL read
-  has no ETag to probe with.
+  status keeps of it, lives in `pull_ops('check_probes', <n>)` (`CheckProbes`), since
+  the GraphQL read has no ETag to probe with.
   Both are in the `pulls` directory, so [clearing the cache](#clearing-the-cache)
   removes them, and a checkout without a store keeps them as it keeps its catalog.
 - **Serving.** The pull envelope carries `status`, `checks`, and `readiness` beside
@@ -511,12 +521,12 @@ The provider hands it `ServedPulls` (`served_pull.py`), a `PullRequestSet` that 
   the measurement. It carries neither the mergeability nor the head, which the read a
   change starts reads.
   The status is read with GraphQL, which has no ETag, so the checks pages are probed on
-  ETags of their own, kept beside the status (`<n>.checks.probe.json`): the first probe
-  of a head asks each page unconditionally, a paid `200` that seeds the baseline and
-  counts as a change, one `core` a page and a status read, and every later one is
-  conditional. A `200` whose digest of what a status keeps is the one kept, as a run’s
-  output moving, is no change, and its ETag is kept; a page GitHub refuses marks the
-  head’s pages refused, and they are not probed again.
+  ETags of their own, kept beside the status in `pull_ops('check_probes', <n>)`: the
+  first probe of a head asks each page unconditionally, a paid `200` that seeds the
+  baseline and counts as a change, one `core` a page and a status read, and every later
+  one is conditional. A `200` whose digest of what a status keeps is the one kept, as a
+  run’s output moving, is no change, and its ETag is kept; a page GitHub refuses marks
+  the head’s pages refused, and they are not probed again.
   GitHub computes the mergeability after the read that first asks, so while the kept
   status holds an `unknown` `conflicts` or `merge_state` the probe asks the pull too,
   for `MERGEABLE_SETTLE_S`, and a known answer that differs reads the status alone; past
@@ -690,10 +700,12 @@ cache. One whose versions cannot all be read safely ends `unknown_cache`. One an
 release wrote, of a version `_UPGRADES` names and with exactly its schema, is brought to
 `CATALOG_SCHEMA` (WAL) in place, preserving cached rows and needing no GitHub access, by
 the first writer in a single transaction.
-A v1 upgrade adds the activity indexes and status table, retains the creation-order
-backfill cursor, and clears incomplete prefix coverage so each filter can resume in
-update order; a v3 upgrade switches the journal mode to WAL and advances `user_version`
-without resetting coverage.
+A v1 upgrade adds the activity indexes, `pull_status`, and the v5 operational and blob
+tables (`pull_ops`, `repo_ops`, `blob_meta`), updates the checkpoint schema, retains the
+creation-order backfill cursor, and clears incomplete prefix coverage so each filter can
+resume in update order; v3 and v4 upgrades add `pull_ops`, `repo_ops`, and `blob_meta`
+in place (switching v3 to WAL) and sweep superseded legacy flat/sidecar JSON files in
+`pulls/` after commit without resetting coverage.
 Anything else a writer cannot use is replaced with an empty catalog under the catalog’s
 `DirLock`. The module docstring gives each case, and `tests/test_github_pull_list.py`
 pins the shape each version names.
@@ -740,11 +752,12 @@ so its listing has no pull requests.
 
 A **core** is a pull request’s validated header and description, prepared ahead of
 selection so a row shows its description before the full record exists.
-`pull_core_cache.py` stores each in `<n>.core.json`, bound to the source, repository,
-reader, catalog epoch, and the row’s summary fingerprint: an unchanged core stays usable
-across refreshes and restarts, a changed fingerprint shows the older core marked stale
-while preparation fetches the update, and a changed account, repository, or epoch
-refuses it. A complete record always takes precedence.
+`pull_core_cache.py` stores each as a `ProviderBlobStore` blob (`kind = 'pull_core'`),
+bound to the source, repository, reader, catalog epoch, and the row’s summary
+fingerprint: an unchanged core stays usable across refreshes and restarts, a changed
+fingerprint shows the older core marked stale while preparation fetches the update, and
+a changed account, repository, or epoch refuses it.
+A complete record always takes precedence.
 `POST pull-cores-prepare` prepares a bounded batch admitted against the exact catalog
 generation, one core job per source, a `visible` batch preempting a `background` one,
 each the lane its calls record; `pull_cores.py`’s docstring gives its outcomes, retries,
@@ -952,8 +965,9 @@ view.
 `POST pull-timeline` (`pull_timeline.py`) gives Conversation the order of commits,
 comments, and reviews from GitHub’s timeline connection, for a record revision the page
 names. It reads at most `MAX_PAGES` pages of `PAGE_SIZE` events and keeps the projection
-in `<n>.timeline.json`, bound to the inputs it orders (`_discussion_revision`): the
-source, number, reader, base branch, head, and the discussion’s identifiers.
+as a `ProviderBlobStore` blob (`kind = 'pull_timeline'`), bound to the inputs it orders
+(`_discussion_revision`): the source, number, reader, base branch, head, and the
+discussion’s identifiers.
 An advance of the base branch keeps it usable; a retarget or a new head needs a new one.
 It answers `complete`, `partial` with a retryable verified prefix, or `unavailable`,
 retryable with `retry_after_s` when the budget held the read, which the page asks again
@@ -963,9 +977,9 @@ metadata refresh settles.
 
 ## Native Stacks
 
-`pull_stacks.py` keeps one optional `stacks.json` per repository, apart from the catalog
-and records: native stack numbers, which are labels and not pull-request numbers, with
-their ordered bottom-to-top members.
+`pull_stacks.py` keeps one optional `ProviderBlobStore` blob (`kind = 'repo_stacks'`)
+per repository, apart from the catalog rows: native stack numbers, which are labels and
+not pull-request numbers, with their ordered bottom-to-top members.
 A coordinator job probes `gh stack --version` from an isolated directory and reads
 GitHub’s REST stack pages, checking the account before and after them, since the pages
 name no reader; it never runs `gh stack view` or a checkout, sync, or tracking command.
@@ -1056,9 +1070,10 @@ the record’s comparison as `rendered_route` does and is admitted the same way
 A record carries each label’s color, but a record or a core cached before label colors
 names its labels alone.
 `pull_labels.py` keeps the repository’s whole label set, one bounded snapshot of
-`repos/<owner>/<repo>/labels` in `labels.json` beside the stack snapshot, so such a chip
-is colored by name from first paint; it shares its stamps, its hold, and its publish
-step with `pull_stacks.py` (`repository_snapshot.py`).
+`repos/<owner>/<repo>/labels` as a `ProviderBlobStore` blob (`kind = 'repo_labels'`)
+beside the stack snapshot, so such a chip is colored by name from first paint; it shares
+its stamps, its hold, and its publish step with `pull_stacks.py`
+(`repository_snapshot.py`).
 
 - **Reads never ask GitHub.** `GET labels` reads the cached set with no query
   parameters: `state`, `reason`, `source`, `reader`, `fetched_at`, remaining
@@ -1247,10 +1262,11 @@ failure:
 ## Clearing the Cache
 
 `POST cache-clear` takes an empty object and removes every entry of the source’s `pulls`
-directory (`clear_pulls` in `pull_record.py`), the catalog with its statuses and each
-pull request’s checks among them, closing pooled SQLite connections under the
-source-alias lock and the catalog’s maintenance `DirLock`; each is fetched again when
-next wanted. The source’s own records, its store, and the store’s manifest bank stay.
+directory (`clear_pulls` in `pull_record.py`), including `catalog.sqlite3` (with its WAL
+sidecars, statuses, operational tables, and `blob_meta`) and `blobs/`, closing pooled
+SQLite connections and clearing process-local fallback caches under the source’s
+maintenance `DirLock`; each is fetched again when next wanted.
+The source’s own records, its store, and the store’s manifest bank stay.
 The `cache_unwritable`, `newer_cache`, and `unknown_cache` messages name it as the
 command to paste (`cache_clear_command` in `gh_lists.py`).
 
@@ -1354,10 +1370,11 @@ measurements that set them:
   (`_stack_admission` in `pull_snapshot.py`). Each keeps answering a pair the `stack`
   route answered after the stack moves, since a page keeps the comparison it drew:
   `pull_stack_retained.py` keeps a stack’s last `MAX_RETAINED_STACK_PAIRS` pairs in
-  `sources/<slug>/pulls/stack-<n>.snapshots.json`, for the store that computed them and
-  the reader whose records named them, as `pull_snapshot_cache.py` keeps a pull
-  request’s. A pair no longer kept answers `stack_moved` or `snapshot_expired`, and a
-  file that cannot be read now answers `snapshot_unavailable` (409).
+  `pull_ops('stack_snapshots', <n>)` in `catalog.sqlite3`, keyed in memory by its
+  monotonic `(version, updated_at)` stamp, for the store that computed them and the
+  reader whose records named them, as `pull_snapshot_cache.py` keeps a pull request’s. A
+  pair no longer kept answers `stack_moved` or `snapshot_expired`, and a file that
+  cannot be read now answers `snapshot_unavailable` (409).
 
 - **The page** (`stack-page.js`) is a pull request’s page for the whole stack
   ([The Stack Page](../../design-system.md#the-stack-page)): a pull request’s page
