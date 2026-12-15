@@ -994,8 +994,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     {
       "method": "GET",
-      "route": "/api/plugin/github/stack?number=70&since=ebfe45cd812c6d00f8d4a921576b31d7",
-      "etag": "\"current\""
+      "route": "/api/plugin/github/stack?number=70&since=ebfe45cd812c6d00f8d4a921576b31d7"
     },
     {
       "method": "POST",
@@ -1007,8 +1006,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     {
       "method": "GET",
-      "route": "/api/plugin/github/stack?number=70&since=ebfe45cd812c6d00f8d4a921576b31d7",
-      "etag": "\"current\""
+      "route": "/api/plugin/github/stack?number=70&since=ebfe45cd812c6d00f8d4a921576b31d7"
     },
     {
       "method": "POST",
@@ -1036,6 +1034,14 @@ $ node tests/dom/github-stack-page-session.js
       "pending": [],
       "lacking": [],
       "comparison": "show",
+      "error": null,
+      "failed": []
+    },
+    {
+      "state": "current",
+      "pending": [],
+      "lacking": [],
+      "comparison": "keep",
       "error": null,
       "failed": []
     },

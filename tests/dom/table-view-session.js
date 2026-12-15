@@ -2098,6 +2098,105 @@ async function liveEdgeRegressions() {
       announcedOnFail,
       "B6: successful N->0 live refresh keeps kept.live=true (no spurious count announcement)",
     );
+
+    // D7: Pause invalidates both queued coalescing timers and in-flight live reads,
+    // retaining dirty state for one coalesced read on Resume, while explicit manual
+    // refresh remains independent.
+    currentRows = Array.from({ length: 5 }, (_, index) => ({
+      key: `d7-${index}`,
+      original_position: index,
+      cells: { name: `row-${index}` },
+    }));
+    gen = "D7-0";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE);
+    await settle();
+    view.scroller.scrollTop = 170;
+    const pill = find(view.container, hasClass("table-live-pill"));
+    assert.ok(pill, "D7 setup: live pill is mounted");
+
+    // 1. Pause BEFORE the coalescing timer fires: prepend a row, fire onChange, click Pause
+    //    before LIVE_COALESCE elapses, then advance timers. Row count and scrollTop must NOT move!
+    currentRows = [
+      { key: "d7-pre1", original_position: 5, cells: { name: "prepended-1" } },
+      ...currentRows,
+    ];
+    gen = "D7-1";
+    onChange?.({ path: "edge.csv", generation: gen });
+    click(pill);
+    tick(LIVE_COALESCE * 2);
+    await settle();
+    assert.equal(rowsOf(view).length, 5, "D7: queued live timer must not update rows while paused");
+    assert.equal(
+      view.scroller.scrollTop,
+      170,
+      "D7: queued live timer must not shift scrollTop while paused",
+    );
+    assert.match(text(pill), /^Paused/, "D7: pill remains Paused");
+
+    // 2. Further notifications while paused accumulate dirty state, then Resume coalesces
+    //    into one live read.
+    currentRows = [
+      { key: "d7-pre2", original_position: 6, cells: { name: "prepended-2" } },
+      ...currentRows,
+    ];
+    gen = "D7-2";
+    onChange?.({ path: "edge.csv", generation: gen });
+    onChange?.({ path: "edge.csv", generation: "D7-2b" });
+    click(pill); // Resume
+    tick(LIVE_COALESCE * 2);
+    await settle();
+    assert.equal(
+      rowsOf(view).length,
+      7,
+      "D7: Resume coalesces retained dirty changes into one read",
+    );
+
+    // 3. Pause DURING an in-flight live read: hold the rows fetch, click Pause, then resolve
+    //    the fetch with another prepended row. It must NOT commit rows or shift scrollTop.
+    const topBeforeInflight = view.scroller.scrollTop;
+    let releaseInflight = null;
+    const prevFetch = sdk.fetchPluginData;
+    sdk.fetchPluginData = (pluginName, route, params, options) => {
+      if (route === "rows" && releaseInflight === null) {
+        return new Promise((resolve) => {
+          releaseInflight = () => resolve(prevFetch(pluginName, route, params, options));
+        });
+      }
+      return prevFetch(pluginName, route, params, options);
+    };
+    currentRows = [
+      { key: "d7-pre3", original_position: 7, cells: { name: "prepended-3" } },
+      ...currentRows,
+    ];
+    gen = "D7-3";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE * 2);
+    assert.equal(typeof releaseInflight, "function", "D7: in-flight live read started");
+    click(pill); // Pause while request is in flight
+    releaseInflight();
+    sdk.fetchPluginData = prevFetch;
+    await settle();
+    assert.equal(
+      rowsOf(view).length,
+      7,
+      "D7: in-flight live read must not commit rows after Pause",
+    );
+    assert.equal(
+      view.scroller.scrollTop,
+      topBeforeInflight,
+      "D7: in-flight live read must not move scrollTop after Pause",
+    );
+
+    // 4. Explicit manual refresh while paused still updates independently and keeps pill Paused.
+    await view.handle.refresh();
+    await settle();
+    assert.equal(
+      rowsOf(view).length,
+      8,
+      "D7: explicit manual refresh succeeds independently while paused",
+    );
+    assert.match(text(pill), /^Paused/, "D7: explicit manual refresh keeps live scheduler paused");
   } finally {
     view.handle.dispose();
     view.container.remove();

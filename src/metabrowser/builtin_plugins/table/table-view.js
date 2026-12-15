@@ -346,6 +346,13 @@ export function mountTable(container, ctx, host = {}) {
   let paused = false;
   /** Changes held back while paused. */
   let heldBack = 0;
+  /** Whether a live change was queued, in flight, or received while paused. */
+  let liveDirty = false;
+  /** Permission-to-commit token for live work; incremented on pause and disposal. */
+  let liveEpoch = 0;
+  /** Active AbortController for an in-flight live read, so Pause cancels only live work.
+   * @type {AbortController | null} */
+  let liveLoading = null;
   /** @type {ReturnType<typeof setTimeout> | 0} */
   let liveTimer = 0;
   let refreshing = false;
@@ -614,13 +621,16 @@ export function mountTable(container, ctx, host = {}) {
    * stationary when rows arrive above it, an answer whose rows are the same draws nothing,
    * and a failure is the caller's, after the schema is read again in case the question moved.
    *
-   * @param {{keep?: boolean, live?: boolean}} [how]
+   * @param {{keep?: boolean, live?: boolean, canCommit?: () => boolean}} [how]
    */
   async function loadRows(how = {}) {
     const seq = ++loadSeq;
     loading?.abort();
     const controller = new AbortController();
     loading = controller;
+    if (how.live) {
+      liveLoading = controller;
+    }
     moreFailed = false;
     const question = state;
     const refresh = Boolean(how.keep) && page !== null && sameRows(answered, question);
@@ -656,13 +666,16 @@ export function mountTable(container, ctx, host = {}) {
         paused = next.reason === "budget" && next.rows.length === 0;
         held = joinPage(held, next);
       }
-      if (seq !== loadSeq || disposed) {
+      if (seq !== loadSeq || disposed || (how.canCommit && !how.canCommit())) {
         return;
       }
       if (how.live && refresh && held.columns.join("\n") !== columns.join("\n")) {
         // The columns moved: the schema again, and the question with it if one it names
         // is gone.
         if (await questionMoved(seq)) {
+          return;
+        }
+        if (how.canCommit && !how.canCommit()) {
           return;
         }
       }
@@ -690,7 +703,7 @@ export function mountTable(container, ctx, host = {}) {
       drawTable(kept);
       watchFile();
     } catch (error) {
-      if (seq === loadSeq && !disposed && !isAbort(error)) {
+      if (seq === loadSeq && !disposed && !isAbort(error) && (!how.canCommit || how.canCommit())) {
         if (!how.live) {
           failed(error);
         } else if (!(await questionMoved(seq))) {
@@ -698,6 +711,9 @@ export function mountTable(container, ctx, host = {}) {
         }
       }
     } finally {
+      if (liveLoading === controller) {
+        liveLoading = null;
+      }
       if (seq === loadSeq) {
         root.removeAttribute("aria-busy");
       }
@@ -801,6 +817,7 @@ export function mountTable(container, ctx, host = {}) {
       return;
     }
     if (paused) {
+      liveDirty = true;
       heldBack += 1;
       drawPill();
       return;
@@ -821,9 +838,13 @@ export function mountTable(container, ctx, host = {}) {
       hiddenHeld = true;
       return;
     }
+    const epoch = liveEpoch;
     liveTimer = win.setTimeout(
       () => {
         liveTimer = 0;
+        if (disposed || paused || epoch !== liveEpoch) {
+          return;
+        }
         if (pageHidden()) {
           hiddenHeld = true;
         } else {
@@ -838,7 +859,11 @@ export function mountTable(container, ctx, host = {}) {
   function onVisibility() {
     if (!pageHidden() && hiddenHeld) {
       hiddenHeld = false;
-      scheduleLive();
+      if (paused) {
+        liveDirty = true;
+      } else {
+        scheduleLive();
+      }
     }
   }
 
@@ -862,10 +887,29 @@ export function mountTable(container, ctx, host = {}) {
 
   function togglePaused() {
     paused = !paused;
-    const held = heldBack;
-    if (!paused) {
+    if (paused) {
+      liveEpoch += 1;
+      const hadQueued = liveTimer !== 0;
+      if (liveTimer) {
+        win.clearTimeout(liveTimer);
+        liveTimer = 0;
+      }
+      const hadWork = hadQueued || refreshing || refreshAgain || hiddenHeld;
+      refreshAgain = false;
+      hiddenHeld = false;
+      if (liveLoading !== null) {
+        liveLoading.abort();
+        liveLoading = null;
+      }
+      if (hadWork) {
+        liveDirty = true;
+        heldBack = Math.max(heldBack, 1);
+      }
+    } else {
+      const shouldRefresh = liveDirty || heldBack > 0;
+      liveDirty = false;
       heldBack = 0;
-      if (held) {
+      if (shouldRefresh) {
         scheduleLive();
       }
     }
@@ -877,7 +921,7 @@ export function mountTable(container, ctx, host = {}) {
    * Ask the question again, as refresh() does, and draw what changed automatically.
    */
   async function liveRefresh() {
-    if (disposed || !page) {
+    if (disposed || paused || !page) {
       return;
     }
     if (refreshing) {
@@ -885,14 +929,16 @@ export function mountTable(container, ctx, host = {}) {
       return;
     }
     refreshing = true;
+    const epoch = liveEpoch;
+    const canCommit = () => !disposed && !paused && epoch === liveEpoch;
     const began = now();
     try {
       if (state.record && !recordPane.hidden) {
-        void showRecord(state.record, true);
+        void showRecord(state.record, true, false, canCommit);
       }
-      await loadRows({ keep: true, live: true });
+      await loadRows({ keep: true, live: true, canCommit });
     } catch (error) {
-      if (!disposed && !isAbort(error)) {
+      if (canCommit() && !isAbort(error)) {
         liveFailed(error);
       }
     } finally {
@@ -900,7 +946,11 @@ export function mountTable(container, ctx, host = {}) {
       liveCost = now() - began;
       if (refreshAgain) {
         refreshAgain = false;
-        scheduleLive();
+        if (canCommit()) {
+          scheduleLive();
+        } else if (paused) {
+          liveDirty = true;
+        }
       }
     }
   }
@@ -2488,8 +2538,9 @@ export function mountTable(container, ctx, host = {}) {
    * @param {string} key
    * @param {boolean} [again] a live refresh of the record on screen
    * @param {boolean} [metadataChanged] Refresh field descriptions and backlinks even when cells agree.
+   * @param {() => boolean} [canCommit] Permission check for live record updates.
    */
-  async function showRecord(key, again = false, metadataChanged = false) {
+  async function showRecord(key, again = false, metadataChanged = false, canCommit) {
     const seq = ++recordSeq;
     if (!again) {
       hideCard();
@@ -2509,11 +2560,14 @@ export function mountTable(container, ctx, host = {}) {
       const record = /** @type {RecordAnswer} */ (
         /** @type {unknown} */ (await ask("record", params, abort.signal))
       );
-      if (seq !== recordSeq || disposed) {
+      if (seq !== recordSeq || disposed || (canCommit && !canCommit())) {
         return;
       }
       if (fields.length === 0) {
         await schemaReady;
+        if (seq !== recordSeq || disposed || (canCommit && !canCommit())) {
+          return;
+        }
       }
       // A row named by position may be another row once its file changed: the server
       // says so for a key read under an older generation, and the view when a live
@@ -2540,7 +2594,7 @@ export function mountTable(container, ctx, host = {}) {
       }
       drawRecord(shownRecord.moved ? { ...record, generation_moved: true } : record, again);
     } catch (error) {
-      if (seq !== recordSeq || disposed || isAbort(error)) {
+      if (seq !== recordSeq || disposed || isAbort(error) || (canCommit && !canCommit())) {
         return;
       }
       releaseRecord();
@@ -3234,6 +3288,8 @@ export function mountTable(container, ctx, host = {}) {
         return;
       }
       disposed = true;
+      liveEpoch += 1;
+      liveLoading = null;
       abort.abort();
       loading?.abort();
       resize?.disconnect();

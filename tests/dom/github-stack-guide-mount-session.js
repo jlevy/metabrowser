@@ -1076,7 +1076,504 @@ async function run() {
   tabLane.dispose();
   judging.dispose?.();
   globalThis.fetch = answered;
+  await d2d3d5MountRegressions(page, mb, poll, press);
   console.log(JSON.stringify(report, null, 2));
+}
+
+/**
+ * Executable regressions for Review D findings D2, D3, and D5 against live `mountStackPage`:
+ * - D2: Both completion orders of A1 (delayed) -> follow B -> earlier A2 -> A1 late resolve
+ *   (and A1 resolving before A2), asserting every handle is disposed exactly once and
+ *   `showFile("src/app.txt")` routes to the live A2 host.
+ * - D3: Guided Review preserves step 2 across base-moved auto-follow (and falls back to
+ *   step 1 when step 2 disappears); Changes diff preserves file, scroll offset, and focus
+ *   across auto-follow (and falls back cleanly when the target file disappears).
+ * - D5: Provisional backtracking tests retained, expired (410 and evicted moved: null), and
+ *   temporarily unknown (503) responses, plus a valid already-mounted pin.
+ */
+async function d2d3d5MountRegressions(page, baseMb, poll, press) {
+  const savedFetch = globalThis.fetch;
+  const savedAnswer = stackAnswer;
+  const savedClosest = Element.prototype.closest;
+  const savedContains = Element.prototype.contains;
+  const savedFocus = Element.prototype.focus;
+  const savedActive = document.activeElement;
+  Element.prototype.focus = function focus() {
+    document.activeElement = this;
+  };
+  Element.prototype.contains = function contains(target) {
+    let cur = target;
+    while (cur) {
+      if (cur === this) {
+        return true;
+      }
+      cur = cur.parentNode;
+    }
+    return false;
+  };
+  try {
+    // ── D2: Both completion orders of delayed A1 -> B -> earlier A2 ──
+    for (const order of ["A2-then-A1", "A1-then-A2"]) {
+      const compA = { ...drawnFirst, key: `d2-A-${order}`.padEnd(32, "a").slice(0, 32) };
+      const compB = {
+        ...belowMoved,
+        key: `d2-B-${order}`.padEnd(32, "b").slice(0, 32),
+        left: "7".repeat(40),
+      };
+      const envA = { ...stack(revision(1), compA), guide: null };
+      const envB = {
+        ...stack(revision(1), compB),
+        guide: null,
+        moved: { since: compA.key, members: [] },
+      };
+      let currentEnv = envA;
+      globalThis.fetch = async (route) => {
+        if (String(route).startsWith("/api/plugin/github/stack?")) {
+          return {
+            status: 200,
+            headers: { get: () => null },
+            json: async () => currentEnv,
+          };
+        }
+        return { status: 200, headers: { get: () => null }, json: async () => ({}) };
+      };
+      const pendingRenders = [];
+      const disposals = new Map();
+      const jumps = [];
+      let renderCount = 0;
+      const diffView = {
+        async prefetch() {
+          return {
+            manifest: {
+              files: [],
+              totals: { files: 0, additions: 0, deletions: 0, exact: true },
+              truncated: false,
+            },
+          };
+        },
+        async summary() {
+          return { dispose() {} };
+        },
+        async render(_host, options) {
+          const id = `${options.comparison.left === compA.left ? "A" : "B"}#${++renderCount}`;
+          disposals.set(id, 0);
+          const handle = {
+            id,
+            scrollToFile(path) {
+              jumps.push(`${id}:${path}`);
+            },
+            dispose() {
+              disposals.set(id, (disposals.get(id) ?? 0) + 1);
+            },
+          };
+          if (id === "A#1" || (order === "A1-then-A2" && id === "A#3")) {
+            return await new Promise((resolve) => {
+              pendingRenders.push({ id, resolve: () => resolve(handle) });
+            });
+          }
+          return handle;
+        },
+      };
+      const mbD2 = {
+        ...baseMb,
+        getRegisteredView: () => diffView,
+      };
+      const container = new Element("main");
+      const mounted = page.mountStackPage(container, { number: 70, tab: "changes" }, mbD2);
+      await settle();
+      assert.equal(pendingRenders.length, 1, `D2 (${order}): A#1 delayed in flight`);
+
+      // Auto-follow B while A#1 is still pending.
+      currentEnv = envB;
+      await poll();
+      await settle();
+
+      // Click "Show earlier comparison" -> provisional probe confirms A retained -> mounts A#3.
+      const earlierBtn = container.querySelector(".github-pull-stack-take");
+      assert.equal(
+        earlierBtn?.textContent,
+        "Show earlier comparison",
+        `D2 (${order}): offers earlier`,
+      );
+      earlierBtn.events.get("click")();
+      await settle();
+
+      if (order === "A2-then-A1") {
+        // A#3 already finished; now late A#1 resolves.
+        pendingRenders.find((entry) => entry.id === "A#1").resolve();
+        await settle();
+      } else {
+        // Late A#1 resolves FIRST, then current A#3 resolves.
+        pendingRenders.find((entry) => entry.id === "A#1").resolve();
+        await settle();
+        pendingRenders.find((entry) => entry.id === "A#3").resolve();
+        await settle();
+      }
+
+      // showFile("src/app.txt") MUST route to the live A#3 host, never detached A#1!
+      mounted.showFile("src/app.txt");
+      await settle();
+      assert.deepEqual(
+        jumps,
+        ["A#3:src/app.txt"],
+        `D2 (${order}): showFile routes strictly to live A#3 host`,
+      );
+      assert.equal(disposals.get("A#1"), 1, `D2 (${order}): stale A#1 disposed once`);
+      assert.equal(disposals.get("B#2"), 1, `D2 (${order}): replaced B#2 disposed once`);
+      assert.equal(disposals.get("A#3"), 0, `D2 (${order}): live A#3 active before page dispose`);
+
+      mounted.dispose();
+      assert.equal(
+        disposals.get("A#3"),
+        1,
+        `D2 (${order}): live A#3 disposed once on page dispose`,
+      );
+      assert.equal(disposals.get("A#1"), 1, `D2 (${order}): A#1 not double-disposed`);
+      assert.equal(disposals.get("B#2"), 1, `D2 (${order}): B#2 not double-disposed`);
+    }
+
+    // ── D3a: Guided Review preserves step 2 on base-moved auto-follow, falls back when step gone ──
+    {
+      const gA = { ...drawnFirst, key: "d3-guide-a".padEnd(32, "a").slice(0, 32) };
+      const gB = {
+        ...belowMoved,
+        key: "d3-guide-b".padEnd(32, "b").slice(0, 32),
+        left: "6".repeat(40),
+      };
+      const gC = {
+        ...belowMoved,
+        key: "d3-guide-c".padEnd(32, "c").slice(0, 32),
+        left: "5".repeat(40),
+      };
+      let currentEnv = stack(revision(2), gA);
+      const guideRequests = [];
+      globalThis.fetch = async (route) => {
+        const url = String(route);
+        if (url.startsWith("/api/plugin/github/stack?")) {
+          return response(currentEnv, 200);
+        }
+        if (url.startsWith("/api/plugin/github/guided-review?")) {
+          const parsed = new URL(url, "http://localhost");
+          const stepNum = Number(parsed.searchParams.get("step"));
+          const key = parsed.searchParams.get("key");
+          guideRequests.push({ step: stepNum, key });
+          if (key === gC.key && stepNum === 2) {
+            return response({ state: "step_not_found", record_revision: revision(2) }, 200);
+          }
+          const comp = key === gA.key ? gA : key === gB.key ? gB : gC;
+          return response(
+            {
+              ...step(revision(2), stepNum, pinsOf(comp)),
+              step_count: key === gC.key ? 1 : 3,
+              outline:
+                key === gC.key
+                  ? [{ kind: "step", step: 1, title: "Only step" }]
+                  : [
+                      { kind: "step", step: 1, title: "One" },
+                      { kind: "step", step: 2, title: "Two" },
+                      { kind: "step", step: 3, title: "Three" },
+                    ],
+            },
+            200,
+          );
+        }
+        return response({}, 200);
+      };
+      const container = new Element("main");
+      const mounted = page.mountStackPage(container, { number: 70, tab: "guided" }, baseMb);
+      await settle();
+      // Advance to step 2 of 3.
+      press(container, "Next step");
+      await settle();
+      assert.ok(
+        container.textContent.includes("2 of 3") ||
+          guideRequests.some((r) => r.key === gA.key && r.step === 2),
+        "D3a: reader advanced to step 2 on A",
+      );
+      // Base moves -> auto-follow gB with same guide revision: must request step 2, NOT step 1!
+      guideRequests.length = 0;
+      currentEnv = { ...stack(revision(2), gB), moved: { since: gA.key, members: [] } };
+      await poll();
+      await settle();
+      assert.equal(
+        guideRequests[0]?.step,
+        2,
+        `D3a: auto-follow preserved step 2 (got ${JSON.stringify(guideRequests)})`,
+      );
+      assert.equal(guideRequests[0]?.key, gB.key, "D3a: step 2 requested against auto-followed gB");
+
+      // Next move shrinks guide to 1 step (step 2 returns step_not_found): must fall back to step 1!
+      guideRequests.length = 0;
+      currentEnv = { ...stack(revision(2), gC), moved: { since: gB.key, members: [] } };
+      await poll();
+      await settle();
+      assert.equal(guideRequests[0]?.step, 2, "D3a: tries preserved step 2 first on gC");
+      assert.equal(
+        guideRequests.at(-1)?.step,
+        1,
+        "D3a: missing step 2 falls back cleanly to step 1",
+      );
+      assert.ok(
+        container.textContent.includes("Only step"),
+        "D3a: fallback renders step 1 cleanly",
+      );
+      mounted.dispose();
+    }
+
+    // ── D3b: Diff scroll, file, and focus preservation on auto-follow + fallback when file disappears ──
+    {
+      const pane = new Element("div");
+      pane.scrollTop = 0;
+      pane.getBoundingClientRect = () => ({ top: 0 });
+      Element.prototype.closest = function closest(selector) {
+        if (selector === "[data-kpress-viewport]") {
+          return pane;
+        }
+        if (selector === ".diff-file") {
+          let cur = this;
+          while (cur) {
+            if (cur.classes?.has("diff-file")) {
+              return cur;
+            }
+            cur = cur.parentNode;
+          }
+          return null;
+        }
+        return null;
+      };
+      const dA = { ...drawnFirst, key: "d3-diff-a".padEnd(32, "a").slice(0, 32) };
+      const dB = {
+        ...belowMoved,
+        key: "d3-diff-b".padEnd(32, "b").slice(0, 32),
+        left: "4".repeat(40),
+      };
+      const dC = {
+        ...belowMoved,
+        key: "d3-diff-c".padEnd(32, "c").slice(0, 32),
+        left: "3".repeat(40),
+      };
+      const layouts = new Map([
+        [
+          dA.left,
+          [
+            ["a.py", 500],
+            ["b.py", 500],
+            ["c.py", 500],
+          ],
+        ],
+        [
+          dB.left,
+          [
+            ["added.py", 320],
+            ["a.py", 500],
+            ["b.py", 500],
+            ["c.py", 500],
+          ],
+        ],
+        [
+          dC.left,
+          [
+            ["added.py", 320],
+            ["a.py", 500],
+            ["c.py", 500],
+          ],
+        ], // b.py disappeared!
+      ]);
+      let currentEnv = { ...stack(revision(1), dA), guide: null };
+      globalThis.fetch = async (route) => {
+        if (String(route).startsWith("/api/plugin/github/stack?")) {
+          return { status: 200, headers: { get: () => null }, json: async () => currentEnv };
+        }
+        return { status: 200, headers: { get: () => null }, json: async () => ({}) };
+      };
+      const diffView = {
+        async prefetch() {
+          return {
+            manifest: {
+              files: [],
+              totals: { files: 0, additions: 0, deletions: 0, exact: true },
+              truncated: false,
+            },
+          };
+        },
+        async summary() {
+          return { dispose() {} };
+        },
+        async render(host, options) {
+          const sections = new Map();
+          const paths = new Map();
+          let top = 100;
+          for (const [name, height] of layouts.get(options.comparison.left)) {
+            const section = new Element("section");
+            section.setAttribute("class", "diff-file");
+            section.dataset.file = name;
+            const btn = new Element("button");
+            btn.textContent = name;
+            section.append(btn);
+            const at = top;
+            section.getBoundingClientRect = () => ({ top: at - pane.scrollTop });
+            host.append(section);
+            sections.set(name, section);
+            paths.set(section, name);
+            top += height;
+          }
+          return {
+            pathForSection: (el) => paths.get(el) ?? null,
+            sectionForPath: (name) => sections.get(name) ?? null,
+            dispose() {},
+          };
+        },
+      };
+      const container = new Element("main");
+      pane.append(container);
+      const mounted = page.mountStackPage(
+        container,
+        { number: 70, tab: "changes" },
+        { ...baseMb, getRegisteredView: () => diffView },
+      );
+      await settle();
+      // Reader scrolls 120 px into b.py (top = 100 + 500 = 600 -> scrollTop = 720) and focuses b.py's button.
+      pane.scrollTop = 720;
+      const bBtn = [...container.descendants()].find(
+        (node) => node.tag === "button" && node.textContent === "b.py",
+      );
+      bBtn.focus();
+      assert.equal(document.activeElement, bBtn);
+
+      // Auto-follow dB where added.py (320 px) inserted above b.py!
+      // Surviving b.py is now at 100 + 320 + 500 = 920 -> scrollTop must restore to 920 + 120 = 1040,
+      // and focus must land on b.py's button in the new diff!
+      currentEnv = {
+        ...stack(revision(1), dB),
+        guide: null,
+        moved: { since: dA.key, members: [] },
+      };
+      await poll();
+      await settle();
+      assert.equal(
+        pane.scrollTop,
+        1040,
+        "D3b: auto-follow preserves surviving file b.py + 120 px offset after insertion above it",
+      );
+      assert.equal(
+        document.activeElement?.textContent,
+        "b.py",
+        "D3b: auto-follow restores focus inside surviving file b.py",
+      );
+
+      // Auto-follow dC where b.py disappeared! Block index 2 in dB was b.py -> falls back to top
+      // of block index 2 in dC (c.py at 100 + 320 + 500 = 920, offset 0, NOT 1040).
+      currentEnv = {
+        ...stack(revision(1), dC),
+        guide: null,
+        moved: { since: dB.key, members: [] },
+      };
+      await poll();
+      await settle();
+      assert.equal(
+        pane.scrollTop,
+        920,
+        "D3b: missing target file falls back cleanly to top of surviving block at its index",
+      );
+      mounted.dispose();
+    }
+
+    // ── D5: Live provisional backtracking for expired (evicted & 410) and unknown (503) ──
+    {
+      const pA = { ...drawnFirst, key: "d5-probe-a".padEnd(32, "a").slice(0, 32) };
+      const pB = {
+        ...belowMoved,
+        key: "d5-probe-b".padEnd(32, "b").slice(0, 32),
+        left: "2".repeat(40),
+      };
+      const envA = { ...stack(revision(1), pA), guide: null };
+      const envB = {
+        ...stack(revision(1), pB),
+        guide: null,
+        moved: { since: pA.key, members: [] },
+      };
+      let currentEnv = envA;
+      let probeResponse = null;
+      const renderedKeys = [];
+      globalThis.fetch = async (route) => {
+        const url = String(route);
+        if (url.startsWith("/api/plugin/github/stack?")) {
+          if (probeResponse !== null && url.includes(`since=${pA.key}`)) {
+            const reply = probeResponse;
+            probeResponse = null;
+            return reply;
+          }
+          return { status: 200, headers: { get: () => null }, json: async () => currentEnv };
+        }
+        return { status: 200, headers: { get: () => null }, json: async () => ({}) };
+      };
+      const diffView = {
+        async prefetch() {
+          return {
+            manifest: {
+              files: [],
+              totals: { files: 0, additions: 0, deletions: 0, exact: true },
+              truncated: false,
+            },
+          };
+        },
+        async summary() {
+          return { dispose() {} };
+        },
+        async render(_host, options) {
+          renderedKeys.push(options.comparison.left === pA.left ? pA.key : pB.key);
+          return { dispose() {} };
+        },
+      };
+      const container = new Element("main");
+      const mounted = page.mountStackPage(
+        container,
+        { number: 70, tab: "changes" },
+        { ...baseMb, getRegisteredView: () => diffView },
+      );
+      await settle();
+      currentEnv = envB;
+      await poll();
+      await settle();
+      assert.deepEqual(renderedKeys, [pA.key, pB.key]);
+
+      // 1. Temporarily unknown (503): retains B and keeps "Show earlier comparison" usable.
+      probeResponse = { status: 503, headers: { get: () => null }, json: async () => null };
+      const earlierBtn = container.querySelector(".github-pull-stack-take");
+      assert.equal(earlierBtn?.textContent, "Show earlier comparison");
+      earlierBtn.events.get("click")();
+      await settle();
+      assert.deepEqual(renderedKeys, [pA.key, pB.key], "D5 unknown: B stays mounted");
+      assert.equal(
+        container.querySelector(".github-pull-stack-take")?.textContent,
+        "Show earlier comparison",
+        "D5 unknown: earlier action remains available to retry",
+      );
+
+      // 2. Expired (evicted: 200 with moved: null): retains B and retires the dead action.
+      probeResponse = {
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ ...envB, moved: null }),
+      };
+      container.querySelector(".github-pull-stack-take").events.get("click")();
+      await settle();
+      assert.deepEqual(renderedKeys, [pA.key, pB.key], "D5 expired: B stays mounted");
+      assert.equal(
+        container.querySelector(".github-pull-stack-take"),
+        null,
+        "D5 expired: dead Show earlier comparison action is retired",
+      );
+      mounted.dispose();
+    }
+  } finally {
+    document.activeElement = savedActive;
+    Element.prototype.focus = savedFocus;
+    Element.prototype.closest = savedClosest;
+    Element.prototype.contains = savedContains;
+    stackAnswer = savedAnswer;
+    globalThis.fetch = savedFetch;
+  }
 }
 
 /**

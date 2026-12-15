@@ -5715,6 +5715,152 @@ async function run() {
       !internals.stateForTests().failed,
     );
     internals.setStateForTests(internals.emptyState());
+
+    // D1: multi-page stale replay with the production 8-page cache and 2 rows/page.
+    // Rows 4-5 are visible (pages 0, 1, 2 loaded), row 4 is selected, and page 3 goes
+    // stale. Each replay gets pages 0 and 1 (an intermediate continuation succeeds), then
+    // hits 409 history_stale on page 2. The successful page 1 must NOT replenish the
+    // retry budget: auto-refresh must stop after exactly MAX_STALE_AUTO_REFRESHES (2)
+    // restarts, release paint with a working Retry button, and preserve selection.
+    {
+      const savedPanel = sandbox.MetabrowserGitPanel;
+      const savedCachePages = sandbox.METABROWSER_SETTINGS.GIT_HISTORY_PAGE_CACHE_PAGES;
+      const savedRegisteredPanel = registeredPanel;
+      const scroller = document.getElementById("tab-git");
+      const savedClientHeight = scroller.clientHeight;
+      const savedScrollTop = scroller.scrollTop;
+      sandbox.METABROWSER_SETTINGS.GIT_HISTORY_PAGE_CACHE_PAGES = 8;
+      try {
+        const gitPanelSource = fs.readFileSync(
+          path.join(repoRoot, "src/metabrowser/static", "git-panel.js"),
+          "utf-8",
+        );
+        vm.runInContext(gitPanelSource, sandbox, { filename: "git-panel.js" });
+        const deepPanel = sandbox.MetabrowserGitPanel;
+        const deepInternals = deepPanel._internals;
+        let deepRestarts = 0;
+        let deepPage1Hits = 0;
+        let deepPage2Hits = 0;
+        let allowPage2 = false;
+        const pageCommits = [
+          [commit(SHA_A, [SHA_B], "d1-0"), commit(SHA_B, [SHA_C], "d1-1")],
+          [commit(SHA_C, [SHA_D], "d1-2"), commit(SHA_D, [SHA_E], "d1-3")],
+          [commit(SHA_E, [SHA_F], "d1-4"), commit(SHA_F, [], "d1-5")],
+        ];
+        responses.set("/api/git/log", (url) => {
+          const parsed = new URL(url, "http://localhost");
+          const cursor = parsed.searchParams.get("cursor");
+          if (!cursor) {
+            deepRestarts += 1;
+            return {
+              ...historyPage(0, pageCommits[0], 8, SHA_A),
+              cursor: `d1-walk-${deepRestarts}:p1`,
+            };
+          }
+          if (cursor.endsWith(":p1")) {
+            deepPage1Hits += 1;
+            return {
+              ...historyPage(1, pageCommits[1], 8, SHA_A),
+              cursor: cursor.replace(":p1", ":p2"),
+            };
+          }
+          if (cursor.endsWith(":p2")) {
+            deepPage2Hits += 1;
+            if (allowPage2) {
+              return {
+                ...historyPage(2, pageCommits[2], 6, SHA_A),
+                cursor: null,
+              };
+            }
+            return {
+              httpStatus: 409,
+              body: { error: "git history changed; refresh required", code: "history_stale" },
+            };
+          }
+          // Initial page 3 request goes stale.
+          return {
+            httpStatus: 409,
+            body: { error: "git history changed; refresh required", code: "history_stale" },
+          };
+        });
+        await deepPanel.init();
+        const deepState = deepInternals.emptyState();
+        deepState.headRevision = SHA_A;
+        deepState.selectedId = SHA_E;
+        deepInternals.setStateForTests(deepState);
+        for (let pageIndex = 0; pageIndex < 3; pageIndex += 1) {
+          deepInternals.appendPage(
+            pageCommits[pageIndex],
+            pageIndex === 2 ? "initial:p3" : `initial:p${pageIndex + 1}`,
+            historyPage(pageIndex, pageCommits[pageIndex], 8, SHA_A),
+          );
+        }
+        // Scroll so rows 4-5 are visible on screen (`visibleEnd = 6` -> target place `through = 6`).
+        const rowPitch = sandbox.MetabrowserGitGraph.SWIMLANE_HEIGHT;
+        scroller.clientHeight = rowPitch * 2;
+        scroller.scrollTop = rowPitch * 4;
+        deepInternals.renderPanel();
+        await deepInternals.loadNextPage(false);
+        assertEqual(
+          "D1 multi-page churn: exactly 2 restarts despite page 1 succeeding on each replay",
+          deepRestarts,
+          2,
+        );
+        assertEqual(
+          "D1 multi-page churn: intermediate page 1 succeeded on both replays",
+          deepPage1Hits,
+          2,
+        );
+        assertEqual("D1 multi-page churn: page 2 hit stale on both replays", deepPage2Hits, 2);
+        assertTrue(
+          "D1 multi-page churn: surfaces retryable failure after budget exhausted",
+          deepInternals.stateForTests().failed && deepInternals.stateForTests().retryStaleRefresh,
+        );
+        assertEqual(
+          "D1 multi-page churn: preserves selected row across bounded restarts",
+          deepInternals.stateForTests().selectedId,
+          SHA_E,
+        );
+        const deepRetry =
+          panelNode.querySelector(".git-history-retry") ??
+          panelNode.querySelector(".git-panel-retry");
+        assertTrue(
+          "D1 multi-page churn: releases paint and exposes working Retry button",
+          Boolean(deepRetry),
+        );
+        allowPage2 = true;
+        deepRetry?.dispatch("click");
+        for (
+          let tick = 0;
+          tick < 50 &&
+          (deepInternals.stateForTests().loading || deepInternals.stateForTests().rowCount < 6);
+          tick += 1
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        assertEqual(
+          "D1 multi-page churn: Retry recovers all 6 rows to the saved place",
+          deepInternals.stateForTests().rowCount,
+          6,
+        );
+        assertTrue(
+          "D1 multi-page churn: Retry clears failed and retryStaleRefresh",
+          !deepInternals.stateForTests().failed && !deepInternals.stateForTests().retryStaleRefresh,
+        );
+        assertEqual(
+          "D1 multi-page churn: Retry preserves selected row",
+          deepInternals.stateForTests().selectedId,
+          SHA_E,
+        );
+        deepInternals.setStateForTests(deepInternals.emptyState());
+      } finally {
+        scroller.clientHeight = savedClientHeight;
+        scroller.scrollTop = savedScrollTop;
+        registeredPanel = savedRegisteredPanel;
+        sandbox.METABROWSER_SETTINGS.GIT_HISTORY_PAGE_CACHE_PAGES = savedCachePages;
+        sandbox.MetabrowserGitPanel = savedPanel;
+      }
+    }
   }
 
   // ── Teardown restores the shared scroller ──────────────────

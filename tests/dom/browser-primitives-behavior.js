@@ -374,9 +374,15 @@ for (const name of [
   unsubscribeActive();
   store.dispose();
 
-  // Live-update SDK primitives: comparison resolution, virtualized scroll anchor, and DOM scroll anchor.
-  const { resolveLiveComparison, anchoredScrollTop, preserveScrollAnchor } =
-    require("./sdk-sandbox.js").createSdkSandbox().metabrowser;
+  // Live-update SDK primitives: comparison resolution, transition state machine, mount claim,
+  // virtualized scroll anchor, and DOM scroll anchor.
+  const {
+    createMountClaim,
+    resolveLiveComparison,
+    transitionLiveComparison,
+    anchoredScrollTop,
+    preserveScrollAnchor,
+  } = require("./sdk-sandbox.js").createSdkSandbox().metabrowser;
   check(
     "live comparison waits with neither drawn nor next",
     resolveLiveComparison({ drawnKey: null, nextKey: null }) === "wait",
@@ -410,6 +416,138 @@ for (const name of [
     resolveLiveComparison({ drawnKey: "a", nextKey: "b", pinned: true }) === "offer" &&
       resolveLiveComparison({ drawnKey: "a", nextKey: "b", pinned: false }) === "follow",
   );
+  // createMountClaim: stale completions dispose immediately; replacement & invalidate dispose once.
+  {
+    const disposed = [];
+    const makeHandle = (id) => ({
+      id,
+      dispose() {
+        disposed.push(id);
+      },
+    });
+    const mount = createMountClaim();
+    const tA1 = mount.claim();
+    const tB = mount.claim();
+    check(
+      "createMountClaim invalidates superseded token",
+      !mount.isCurrent(tA1) && mount.isCurrent(tB),
+    );
+    const hB = makeHandle("B");
+    check(
+      "createMountClaim commits active token",
+      mount.commit(tB, hB) === true && mount.currentHandle() === hB,
+    );
+    const tA2 = mount.claim();
+    const hA2 = makeHandle("A2");
+    check("createMountClaim replaces previous active handle once", mount.commit(tA2, hA2) === true);
+    check(
+      "createMountClaim disposed replaced handle B once",
+      disposed.join(",") === "B",
+      disposed.join(","),
+    );
+    const hA1 = makeHandle("A1");
+    check(
+      "createMountClaim rejects stale A1 and disposes it centrally",
+      mount.commit(tA1, hA1) === false,
+    );
+    check(
+      "createMountClaim kept A2 active and disposed stale A1",
+      mount.currentHandle() === hA2 && disposed.join(",") === "B,A1",
+      disposed.join(","),
+    );
+    mount.invalidate();
+    mount.invalidate();
+    check(
+      "createMountClaim invalidate disposes active A2 exactly once",
+      mount.currentHandle() === null && disposed.join(",") === "B,A1,A2",
+      disposed.join(","),
+    );
+  }
+  // transitionLiveComparison: unified view/history/offer invariants (D6, D8).
+  {
+    const A = { key: "A" };
+    const B = { key: "B" };
+    const C = { key: "C" };
+    let st = { drawn: null, pinned: false, followed: null, offer: null };
+    st = transitionLiveComparison(st, { type: "answer", next: A });
+    check(
+      "transitionLiveComparison shows first comparison unpinned without offer",
+      st.action === "show" &&
+        st.drawn === A &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: B });
+    check(
+      "transitionLiveComparison auto-follows B and records earlier A without offer",
+      st.action === "follow" &&
+        st.drawn === B &&
+        !st.pinned &&
+        st.followed === A &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "goBack" });
+    check(
+      "transitionLiveComparison goBack is the sole creator of pinned state and offers B",
+      st.action === "goBack" &&
+        st.drawn === A &&
+        st.pinned &&
+        st.followed === null &&
+        st.offer === B,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: C });
+    check(
+      "transitionLiveComparison offer always targets latest comparison C while pinned at A",
+      st.action === "offer" && st.drawn === A && st.pinned && st.offer === C,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: A });
+    check(
+      "transitionLiveComparison clears pin and obsolete offer when upstream reverts to A",
+      st.action === "keep" &&
+        st.drawn === A &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: C });
+    check(
+      "transitionLiveComparison auto-follows next push C after reversion cleared pin",
+      st.action === "follow" &&
+        st.drawn === C &&
+        !st.pinned &&
+        st.followed === A &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "retireEarlier" });
+    check(
+      "transitionLiveComparison retireEarlier clears dead earlier link while keeping drawn C",
+      st.action === "retireEarlier" &&
+        st.drawn === C &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "goBack", target: A, offer: C });
+    st = transitionLiveComparison(st, { type: "takeLatest" });
+    check(
+      "transitionLiveComparison takeLatest adopts latest C and clears pin and offer",
+      st.action === "takeLatest" &&
+        st.drawn === C &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "reset" });
+    check(
+      "transitionLiveComparison reset clears all state",
+      st.action === "reset" &&
+        st.drawn === null &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+  }
   check(
     "anchoredScrollTop preserves virtual row offset and clamps at 0",
     anchoredScrollTop({ anchorIndex: 12, rowHeight: 24, offset: 6, fallbackTop: 50 }) === 294 &&

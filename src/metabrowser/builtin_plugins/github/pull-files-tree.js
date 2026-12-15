@@ -659,6 +659,9 @@ export function createFileTreeController(deps, options) {
   let askedAt = null;
   // An owned POST that started nothing ends the recent-attempt grace period.
   let missingSettled = false;
+  // Monotonic accepted-read revision per visit: a delayed POST acknowledgment captured
+  // before a newer GET committed cannot replace the newer snapshot or its read error.
+  let readRevision = 0;
   /** Retry repeats the operation that failed, not a refresh in place of a failed read.
    * @type {{operation: "read" | "refresh", message: string} | null}
    */
@@ -797,6 +800,7 @@ export function createFileTreeController(deps, options) {
   // Replies belong to one visible visit. Cancellation releases the GET immediately even
   // when its transport takes time to abort; an old finally cannot release a newer read.
   function cancelRequests() {
+    readRevision += 1;
     inflight?.abort();
     inflight = null;
     refreshRequest?.abort();
@@ -899,6 +903,7 @@ export function createFileTreeController(deps, options) {
         return;
       }
       if (response.status === 200 && isFilesEnvelope(response.body)) {
+        readRevision += 1;
         envelope = response.body;
         error = null;
         const changed = take(holder.accept(whole(envelope)));
@@ -943,6 +948,7 @@ export function createFileTreeController(deps, options) {
       return;
     }
     const controller = new AbortController();
+    const askedRevision = readRevision;
     refreshRequest = controller;
     missingSettled = false;
     askedAt = deps.now();
@@ -952,38 +958,42 @@ export function createFileTreeController(deps, options) {
       if (controller.signal.aborted || !live()) {
         return;
       }
-      const answer = /** @type {{files?: unknown, code?: unknown} | null} */ (response.body);
-      if (
-        (response.status === 202 || response.status === 200) &&
-        answer !== null &&
-        isFilesEnvelope(answer.files)
-      ) {
-        // Its envelope has no rows: it says how the list stands, and the rows held stay,
-        // unless it says there is no list, as an absent read does, or lists no files at all,
-        // which no read could add a row to. Either is taken as a read's answer would be.
-        envelope = { ...answer.files, rows: [] };
-        if (envelope.listed_from === null || listsNoFiles(envelope)) {
-          take(holder.accept(whole(envelope)));
+      if (readRevision === askedRevision) {
+        const answer = /** @type {{files?: unknown, code?: unknown} | null} */ (response.body);
+        if (
+          (response.status === 202 || response.status === 200) &&
+          answer !== null &&
+          isFilesEnvelope(answer.files)
+        ) {
+          // Its envelope has no rows: it says how the list stands, and the rows held stay,
+          // unless it says there is no list, as an absent read does, or lists no files at all,
+          // which no read could add a row to. Either is taken as a read's answer would be.
+          envelope = { ...answer.files, rows: [] };
+          if (envelope.listed_from === null || listsNoFiles(envelope)) {
+            take(holder.accept(whole(envelope)));
+          }
+          missingSettled =
+            envelope.listed_from === null && !envelope.refreshing && envelope.state !== "pending";
+          // An acknowledgement carries no rows and cannot resolve a comparison read that
+          // failed while this request was in flight. Its Retry still belongs to that read.
+          if (error?.operation !== "read") {
+            error = null;
+          }
+        } else {
+          const code = answer !== null && typeof answer.code === "string" ? answer.code : null;
+          error = {
+            operation: "refresh",
+            message: refreshRefusedText("The refresh of the list of files", code),
+          };
         }
-        missingSettled =
-          envelope.listed_from === null && !envelope.refreshing && envelope.state !== "pending";
-        // An acknowledgement carries no rows and cannot resolve a comparison read that
-        // failed while this request was in flight. Its Retry still belongs to that read.
-        if (error?.operation !== "read") {
-          error = null;
-        }
-      } else {
-        const code = answer !== null && typeof answer.code === "string" ? answer.code : null;
-        error = {
-          operation: "refresh",
-          message: refreshRefusedText("The refresh of the list of files", code),
-        };
       }
     } catch {
       if (controller.signal.aborted || !live()) {
         return;
       }
-      error = { operation: "refresh", message: "The request to list the files failed." };
+      if (readRevision === askedRevision) {
+        error = { operation: "refresh", message: "The request to list the files failed." };
+      }
     } finally {
       if (refreshRequest === controller) {
         refreshRequest = null;
