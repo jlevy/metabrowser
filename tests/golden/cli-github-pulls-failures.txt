@@ -1364,9 +1364,6 @@ Error: the refresh ended with cache_unwritable
 gh api user
 gh api graphql catalog state=updated cursor=start
 gh api graphql statuses cursor=start
-gh api graphql statuses cursor=statuses-25
-gh api graphql statuses cursor=statuses-50
-gh api graphql statuses cursor=statuses-75
 ## While the directory itself refuses writes, so does that command.
 # metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -
 exit: 1
@@ -1667,7 +1664,7 @@ gh api user
 gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 gh api graphql catalog state=all cursor=all-100
-## A catalog whose versions cannot be read, here a write-ahead-log database, which no release writes, is left as it is and named the same way; the command clears it.
+## A catalog whose versions cannot be read, here a checkpoint view instead of this release's table, is left as it is and named the same way; the command clears it.
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
 exit: 1
 --- stdout ---
@@ -1724,7 +1721,7 @@ status: 200
   "refreshing": false,
   "last_refresh": {
     "outcome": "unknown_cache",
-    "message": "the pull-request list in the cache cannot be checked for the Metabrowser that wrote it (the catalog is not in the rollback-journal mode this release writes), so this one leaves it as it is. Upgrade metab if a newer one wrote it, or run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -` to clear the GitHub cache of octo/demo and fetch it again with this one",
+    "message": "the pull-request list in the cache cannot be checked for the Metabrowser that wrote it (the catalog's checkpoint table is not one this release reads), so this one leaves it as it is. Upgrade metab if a newer one wrote it, or run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -` to clear the GitHub cache of octo/demo and fetch it again with this one",
     "reset_at": null,
     "at": "2026-09-17T12:03:02Z"
   },

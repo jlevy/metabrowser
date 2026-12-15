@@ -794,62 +794,6 @@ def is_database_header(header: bytes) -> bool:
     return len(header) >= HEADER_BYTES and header.startswith(SQLITE_MAGIC)
 
 
-# ── The product's own databases ────────────────────────────────
-
-
-class _ProcessHandles:
-    """Handles this process opened on a database it also has connections to.
-
-    A POSIX lock belongs to a process and a file, so closing any handle on a database
-    drops every lock any connection in the process holds there (the exploration's
-    Access record). A database the product owns is read and written in the server
-    process, where one thread's handle may close while another thread's connection
-    holds a lock; this defers that close until the last connection in the process to
-    the same file has closed, as SQLite defers its own.
-
-    Deferred handles accumulate while connections to one file overlap without a moment
-    at zero, as SQLite's own deferred closes do: each request adds the few it opened (the
-    catalog opens the file and two sidecars), bounded only by the process's descriptor
-    limit, and all close when the last overlapping connection does.
-    """
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._open: dict[tuple[int, int], int] = {}
-        self._deferred: dict[tuple[int, int], list[int]] = {}
-
-    @contextlib.contextmanager
-    def connected(self, key: tuple[int, int]) -> Generator[None]:
-        """Mark a connection to the file *key* (device, inode) open for the block."""
-        with self._lock:
-            self._open[key] = self._open.get(key, 0) + 1
-        try:
-            yield
-        finally:
-            with self._lock:
-                left = self._open[key] - 1
-                if left:
-                    self._open[key] = left
-                    closing: list[int] = []
-                else:
-                    del self._open[key]
-                    closing = self._deferred.pop(key, [])
-                for fd in closing:
-                    os.close(fd)
-
-    def close(self, fd: int, key: tuple[int, int]) -> None:
-        """Close *fd*, a handle on the file *key* or one of its sidecars, now or, while a
-        connection in this process is open on that file, after the last one closes."""
-        with self._lock:
-            if self._open.get(key):
-                self._deferred.setdefault(key, []).append(fd)
-                return
-            os.close(fd)
-
-
-PROCESS_HANDLES: Final = _ProcessHandles()
-
-
 @contextlib.contextmanager
 def _connection(uri: str, *, deadline: float, opcodes: int) -> Generator[sqlite3.Connection]:
     """A configured connection that a watchdog interrupts at *deadline*."""

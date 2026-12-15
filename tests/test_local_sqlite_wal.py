@@ -1,0 +1,643 @@
+"""Focused tests for ``cache/local_sqlite.py``, four-case read-only WAL, DirLock, and SoftSchema."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import signal
+import sqlite3
+import stat
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+from metabrowser import sqlite_access
+from metabrowser.builtin_plugins.github import pull_catalog
+from metabrowser.builtin_plugins.github.pull_list import ListedRepository
+from metabrowser.builtin_plugins.github.pull_list_refresh import (  # pyright: ignore[reportPrivateUsage]
+    _row,
+)
+from metabrowser.builtin_plugins.softschema import indexer
+from metabrowser.cache import local_sqlite
+from metabrowser.cache.local_sqlite import (
+    LOCAL_SQLITE_POOL,
+    DirLock,
+    OversizedUnrecoveredWalError,
+)
+from metabrowser.home import PrivateStorageError, ensure_private_directory
+from metabrowser.storage_lease import bound_cache_worker, cache_use_scope
+from tests.cache_home_fixture import (  # pyright: ignore[reportPrivateUsage]
+    FixtureSource,
+    _stage_and_publish_source,
+    build_empty_home,
+)
+from tests.github_pull_fixture import (
+    CANONICAL,
+    FETCHED_AT,
+    READER,
+    generated_item,
+    seed_catalog,
+)
+
+SOURCE = FixtureSource("https", CANONICAL)
+STAMP = FETCHED_AT.isoformat().replace("+00:00", "Z")
+
+
+def _fingerprint(directory: Path) -> set[tuple[str, int, bytes, int]]:
+    return {
+        (
+            path.relative_to(directory).as_posix(),
+            stat.S_IMODE(path.stat().st_mode),
+            path.read_bytes(),
+            path.stat().st_mtime_ns,
+        )
+        for path in directory.rglob("*")
+        if path.is_file()
+    }
+
+
+@pytest.fixture
+def repository(tmp_path: Path) -> ListedRepository:
+    home = tmp_path / "home"
+    build_empty_home(home)
+    _stage_and_publish_source(home, SOURCE, opened=False)
+    return ListedRepository(home, SOURCE.slug, "octo", "demo")
+
+
+def _catalog_path(repository: ListedRepository) -> Path:
+    return repository.home / pull_catalog._relative(repository.slug)  # pyright: ignore[reportPrivateUsage]
+
+
+# ── Multi-process WAL contention stress test ────────────────────────────────────
+
+
+_MP_WRITER = """
+import sys
+from pathlib import Path
+from metabrowser.builtin_plugins.github import pull_catalog
+from metabrowser.builtin_plugins.github.pull_list import ListedRepository
+from metabrowser.builtin_plugins.github.pull_list_refresh import _row
+from metabrowser.builtin_plugins.github.pull_status import BUCKETS, ChecksSummary, PullStatus
+from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+from tests.github_pull_fixture import generated_item
+
+home = Path(sys.argv[1])
+slug = sys.argv[2]
+worker = int(sys.argv[3])
+iterations = int(sys.argv[4])
+repo = ListedRepository(home, slug, "octo", "demo")
+try:
+    for i in range(iterations):
+        number = 1000 + worker * 100 + i
+        item = generated_item(number)
+        row, _ = _row(item)
+        while True:
+            current = pull_catalog.read_catalog(home, slug)
+            assert current is not None
+            if pull_catalog.publish_page(repo, current, current, (row,)):
+                break
+        status = PullStatus(
+            number=number,
+            head="a" * 40,
+            base_ref="main",
+            observed_at=item["updated_at"],
+            observed_by="read",
+            conflicts="mergeable",
+            merge_state="clean",
+            checks=ChecksSummary(
+                state="success", counts={bucket: int(bucket == "pass") for bucket in BUCKETS}
+            ),
+        )
+        pull_catalog.write_pull_statuses(repo, (status,))
+finally:
+    LOCAL_SQLITE_POOL.close_all()
+print("ok")
+"""
+
+_MP_READER = """
+import sys
+from pathlib import Path
+from metabrowser.builtin_plugins.github import pull_catalog
+from metabrowser.builtin_plugins.github.pull_list import ListedRepository
+from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+
+home = Path(sys.argv[1])
+slug = sys.argv[2]
+iterations = int(sys.argv[3])
+repo = ListedRepository(home, slug, "octo", "demo")
+try:
+    for _ in range(iterations):
+        state, rows, _ = pull_catalog.catalog_window(home, slug, "all", limit=50)
+        assert state is not None and rows, "expected consistent non-empty catalog window"
+        found = pull_catalog.catalog_search(repo, "#1")
+        assert found["rows"], "expected seeded pull request 1 in search"
+        heads = pull_catalog.catalog_heads(repo)
+        assert heads.state is not None
+finally:
+    LOCAL_SQLITE_POOL.close_all()
+print("ok")
+"""
+
+
+def test_multiprocess_wal_contention_has_zero_lock_errors(repository: ListedRepository) -> None:
+    """Concurrent writer and reader OS processes commit pages, statuses, and queries with zero SQLITE_BUSY."""
+    seed_catalog(repository, [generated_item(1)], reader=READER)
+    LOCAL_SQLITE_POOL.close_all()
+
+    env = dict(os.environ)
+    writers = [
+        subprocess.Popen(
+            [sys.executable, "-c", _MP_WRITER, str(repository.home), repository.slug, str(w), "12"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        for w in range(3)
+    ]
+    readers = [
+        subprocess.Popen(
+            [sys.executable, "-c", _MP_READER, str(repository.home), repository.slug, "25"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        for _ in range(3)
+    ]
+    for proc in (*writers, *readers):
+        out, err = proc.communicate(timeout=45)
+        assert proc.returncode == 0, (
+            f"worker failed (rc={proc.returncode}):\nstdout={out}\nstderr={err}"
+        )
+        assert out.strip() == "ok"
+
+    state, rows, _ = pull_catalog.catalog_window(repository.home, repository.slug, "all", limit=100)
+    assert state is not None
+    # 1 seeded + 3 writers * 12 PRs = 37 rows, zero lost commits.
+    assert state.cached["all"] == 37
+    assert len(rows) == 37
+    assert pull_catalog.read_pull_status(repository.home, repository.slug, 1000) is not None
+
+
+# ── Four-case read-only and zero-side-effect GET WAL matrix ─────────────────────
+
+
+def test_ro_wal_case_1_active_pool_is_zero_side_effect(repository: ListedRepository) -> None:
+    """Case 1: Active pooled WAL connection serves reads with byte-identical disk state."""
+    seed_catalog(repository, [generated_item(1), generated_item(2)], reader=READER)
+    path = _catalog_path(repository)
+    assert Path(f"{path}-wal").exists()
+    assert Path(f"{path}-shm").exists()
+    assert stat.S_IMODE(Path(f"{path}-wal").stat().st_mode) == 0o600
+    assert stat.S_IMODE(Path(f"{path}-shm").stat().st_mode) == 0o600
+
+    before = _fingerprint(repository.home)
+    state, rows, _ = pull_catalog.catalog_window(repository.home, repository.slug, "all", limit=10)
+    assert state is not None and [r["number"] for r in rows] == [2, 1]
+    assert _fingerprint(repository.home) == before
+
+
+def test_ro_wal_case_2_quiescent_immutable_works_on_chmod_500_and_retries_change(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Case 2: Quiescent WAL opens ``immutable=1`` on ``chmod 500`` and retries on concurrent stat change."""
+    seed_catalog(repository, [generated_item(7)], reader=READER)
+    LOCAL_SQLITE_POOL.close_all()
+    path = _catalog_path(repository)
+    pulls_dir = path.parent
+    assert not Path(f"{path}-wal").exists()
+    assert not Path(f"{path}-shm").exists()
+
+    pulls_dir.chmod(0o500)
+    try:
+        before = _fingerprint(repository.home)
+        state, rows, _ = pull_catalog.catalog_window(
+            repository.home, repository.slug, "all", limit=10
+        )
+        assert state is not None and [r["number"] for r in rows] == [7]
+        assert not Path(f"{path}-wal").exists()
+        assert not Path(f"{path}-shm").exists()
+        assert _fingerprint(repository.home) == before
+    finally:
+        pulls_dir.chmod(0o700)
+
+    # Pre/post stat validation retry: inject one transient mismatch on _reobserve_fast.
+    real_reobserve = local_sqlite._reobserve_fast  # pyright: ignore[reportPrivateUsage]
+    calls = 0
+
+    def flaky_reobserve(target: Path) -> sqlite_access.Observation | None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return None
+        return real_reobserve(target)
+
+    monkeypatch.setattr(local_sqlite, "_reobserve_fast", flaky_reobserve)
+    state2 = pull_catalog.read_catalog(repository.home, repository.slug)
+    assert state2 is not None and calls >= 2
+
+
+_LIVE_EXTERNAL_WRITER = """
+import json, sqlite3, sys
+path = sys.argv[1]
+conn = sqlite3.connect(path, isolation_level=None)
+conn.execute("PRAGMA journal_mode=WAL")
+conn.execute("PRAGMA wal_autocheckpoint=0")
+conn.execute("BEGIN IMMEDIATE")
+conn.execute(
+    "INSERT INTO pulls VALUES (99, 'open', '2026-10-02T00:00:00Z', ?)",
+    (sys.argv[2],),
+)
+conn.execute("COMMIT")
+conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
+print("ready", flush=True)
+sys.stdin.readline()
+conn.close()
+"""
+
+
+def test_ro_wal_case_3_live_external_wal_on_chmod_500_and_fallthrough_to_case_4(
+    repository: ListedRepository,
+) -> None:
+    """Case 3 reads live external WAL on ``chmod 500`` via ``?mode=ro`` and falls through on unwritable ``-shm``."""
+    seed_catalog(repository, [generated_item(1)], reader=READER)
+    LOCAL_SQLITE_POOL.close_all()
+    path = _catalog_path(repository)
+    pulls_dir = path.parent
+    row99, _ = _row(generated_item(99))
+
+    proc = subprocess.Popen(
+        [sys.executable, "-c", _LIVE_EXTERNAL_WRITER, str(path), row99.model_dump_json()],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert proc.stdout is not None and proc.stdout.readline().strip() == "ready"
+        wal = Path(f"{path}-wal")
+        shm = Path(f"{path}-shm")
+        assert wal.stat().st_size > sqlite_access.WAL_HEADER_BYTES
+        assert shm.exists()
+
+        # Case 3: directory is chmod 500 while existing files stay 0600 -> ?mode=ro sees item 99.
+        pulls_dir.chmod(0o500)
+        try:
+            before = _fingerprint(repository.home)
+            found = pull_catalog.catalog_row(repository.home, repository.slug, 99)
+            assert found is not None and found.number == 99
+            assert _fingerprint(repository.home) == before
+
+            # Fallthrough to Case 4: make -shm read-only (0400) so ?mode=ro hits SQLITE_READONLY/EACCES.
+            shm.chmod(0o400)
+            try:
+                before_ro = _fingerprint(repository.home)
+                found_fallback = pull_catalog.catalog_row(repository.home, repository.slug, 99)
+                assert found_fallback is not None and found_fallback.number == 99
+                assert _fingerprint(repository.home) == before_ro
+            finally:
+                shm.chmod(0o600)
+        finally:
+            pulls_dir.chmod(0o700)
+    finally:
+        if proc.stdin is not None:
+            proc.stdin.write("quit\n")
+            proc.stdin.flush()
+        proc.communicate(timeout=10)
+
+
+@pytest.mark.parametrize("keep_unlocked_shm", [False, True])
+def test_ro_wal_case_4_crashed_dirty_wal_private_copy_and_oversized_degrade(
+    repository: ListedRepository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    keep_unlocked_shm: bool,
+) -> None:
+    """Case 4 reads crashed WAL via bounded private 0700 copy leaving cache untouched, and degrades if oversized."""
+    seed_catalog(repository, [generated_item(1)], reader=READER)
+    LOCAL_SQLITE_POOL.close_all()
+    path = _catalog_path(repository)
+    row77, _ = _row(generated_item(77))
+
+    # Stage a crashed uncheckpointed WAL (written in a staging copy, then moved in after closing).
+    stage = tmp_path / "stage.sqlite3"
+    stage.write_bytes(path.read_bytes())
+    writer = sqlite3.connect(stage, isolation_level=None)
+    try:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("BEGIN IMMEDIATE")
+        writer.execute(
+            "INSERT INTO pulls VALUES (77, 'open', '2026-10-02T00:00:00Z', ?)",
+            (row77.model_dump_json(),),
+        )
+        writer.execute("COMMIT")
+        suffixes = ("", "-wal", "-shm") if keep_unlocked_shm else ("", "-wal")
+        for suffix in suffixes:
+            dest = Path(f"{path}{suffix}")
+            dest.write_bytes(Path(f"{stage}{suffix}").read_bytes())
+            dest.chmod(0o600)
+    finally:
+        writer.close()
+
+    assert Path(f"{path}-wal").stat().st_size > sqlite_access.WAL_HEADER_BYTES
+    assert Path(f"{path}-shm").exists() is keep_unlocked_shm
+
+    # Read from chmod 500 dir: Case 4 copies to 0700 $TMPDIR, reads item 77, leaves home untouched.
+    path.parent.chmod(0o500)
+    try:
+        before = _fingerprint(repository.home)
+        found = pull_catalog.catalog_row(repository.home, repository.slug, 77)
+        assert found is not None and found.number == 77
+        assert _fingerprint(repository.home) == before
+
+        # Oversized (> COPY_MAX_BYTES) raises OversizedUnrecoveredWalError and degrades to cache miss.
+        monkeypatch.setattr(sqlite_access, "COPY_MAX_BYTES", 100)
+        with pytest.raises(OversizedUnrecoveredWalError):
+            LOCAL_SQLITE_POOL.read(
+                repository.home,
+                pull_catalog._relative(repository.slug),  # pyright: ignore[reportPrivateUsage]
+                lambda db: db.execute("SELECT 1").fetchone(),
+            )
+        assert pull_catalog.catalog_row(repository.home, repository.slug, 77) is None
+        assert _fingerprint(repository.home) == before
+    finally:
+        path.parent.chmod(0o700)
+
+
+# ── SQLite < 3.51.3 fallback test ───────────────────────────────────────────────
+
+
+def test_sqlite_below_3_51_3_disables_autocheckpoint_and_uses_dirlock_passive_checkpoint(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On SQLite < 3.51.3, wal_autocheckpoint=0 and oversized -wal triggers PASSIVE checkpoint under DirLock."""
+    monkeypatch.setattr(sqlite_access, "library_version", lambda: (3, 51, 2))
+    monkeypatch.setattr(local_sqlite, "WAL_FALLBACK_CHECKPOINT_BYTES", 1)
+
+    checkpoints: list[tuple[Path, str]] = []
+    real_passive = LOCAL_SQLITE_POOL.passive_checkpoint
+
+    def tracked_passive(home: Path, relative_path: str, **kwargs: object) -> tuple[int, int, int]:
+        checkpoints.append((home, relative_path))
+        return real_passive(home, relative_path, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(LOCAL_SQLITE_POOL, "passive_checkpoint", tracked_passive)
+    seed_catalog(repository, [generated_item(1)], reader=READER)
+
+    with pull_catalog._database(repository.home, repository.slug, write=True) as db:  # pyright: ignore[reportPrivateUsage]
+        assert db.execute("PRAGMA wal_autocheckpoint").fetchone() == (0,)
+    assert checkpoints, "expected DirLock-serialized passive checkpoint on SQLite < 3.51.3"
+
+
+# ── DirLock dead-PID reclaim, heartbeat expiry, and token-checked release ──────
+
+
+def test_dirlock_owner_schema_dead_pid_reclaim_pid_reuse_and_token_guard(
+    tmp_path: Path,
+) -> None:
+    """DirLock records owner.json, instantly reclaims SIGKILLed / reused PIDs, expires stale heartbeats, and guards release by token."""
+    parent = tmp_path / "lock-parent"
+    parent.mkdir(mode=0o700)
+
+    # 1. Normal acquire records complete owner.json and removes lock cleanly on release.
+    with DirLock(parent) as lock:
+        owner = json.loads((lock.path / "owner.json").read_text(encoding="utf-8"))
+        assert set(owner) == {
+            "host",
+            "boot_id",
+            "pid",
+            "pid_start",
+            "token",
+            "created_at",
+            "heartbeat_at",
+        }
+        assert owner["pid"] == os.getpid()
+        assert owner["token"] == lock.token
+    assert not (parent / local_sqlite.MAINTENANCE_LOCK_NAME).exists()
+
+    # 2. Instant same-host ESRCH dead-PID reclaim after SIGKILL.
+    holder_script = """
+import sys, time
+from pathlib import Path
+from metabrowser.cache.local_sqlite import DirLock
+lock = DirLock(Path(sys.argv[1]), stale_s=3600.0)
+lock.acquire()
+print("acquired", flush=True)
+time.sleep(60)
+"""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", holder_script, str(parent)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert proc.stdout is not None and proc.stdout.readline().strip() == "acquired"
+    os.kill(proc.pid, signal.SIGKILL)
+    proc.wait(timeout=5)
+    t0 = time.monotonic()
+    with DirLock(parent, stale_s=3600.0):
+        elapsed = time.monotonic() - t0
+    assert elapsed < 1.0, f"expected instant ESRCH reclaim, took {elapsed:.2f}s"
+
+    # 3. Same-host PID reuse detection via mismatched pid_start.
+    lock_dir = parent / local_sqlite.MAINTENANCE_LOCK_NAME
+    lock_dir.mkdir(mode=0o700)
+    (lock_dir / "owner.json").write_text(
+        json.dumps(
+            {
+                "host": os.uname().nodename if hasattr(os, "uname") else "",
+                "boot_id": local_sqlite._boot_id(),  # pyright: ignore[reportPrivateUsage]
+                "pid": os.getpid(),
+                "pid_start": "0.0",
+                "token": "stale-reuse",
+                "created_at": time.time(),
+                "heartbeat_at": time.time(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    if local_sqlite._pid_start_time(os.getpid()) is not None:  # pyright: ignore[reportPrivateUsage]
+        with DirLock(parent, stale_s=3600.0) as reclaimed:
+            assert reclaimed.token != "stale-reuse"
+
+    # 4. Cross-host heartbeat expiry reclaim.
+    lock_dir.mkdir(mode=0o700, exist_ok=True)
+    (lock_dir / "owner.json").write_text(
+        json.dumps(
+            {
+                "host": "other-host.example",
+                "boot_id": "remote-boot",
+                "pid": 12345,
+                "pid_start": None,
+                "token": "remote-stale",
+                "created_at": time.time() - 600,
+                "heartbeat_at": time.time() - 600,
+            }
+        ),
+        encoding="utf-8",
+    )
+    with DirLock(parent, stale_s=1.0) as expired_reclaim:
+        assert expired_reclaim.token != "remote-stale"
+
+    # 5. Token-checked release guard: if ownership changed, old holder's release leaves new lock intact.
+    first = DirLock(parent, heartbeat_s=0)
+    first.acquire()
+    second_token = "replacement-owner-token"
+    (lock_dir / "owner.json").write_text(
+        json.dumps(
+            {
+                "host": "other-host.example",
+                "boot_id": "b",
+                "pid": 999999,
+                "pid_start": None,
+                "token": second_token,
+                "created_at": time.time(),
+                "heartbeat_at": time.time(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    first.release()
+    assert lock_dir.exists()
+    assert json.loads((lock_dir / "owner.json").read_text())["token"] == second_token
+
+
+# ── Lifecycle: cache_use_scope teardown, VACUUM INTO, and fork safety ───────────
+
+
+def test_cache_use_scope_exit_closes_pooled_connections_and_vacuum_into_exports_snapshot(
+    repository: ListedRepository, tmp_path: Path
+) -> None:
+    """Exiting ``cache_use_scope`` runs ``PRAGMA optimize`` and closes WAL sidecars; ``VACUUM INTO`` captures WAL frames."""
+    path = _catalog_path(repository)
+    relative = pull_catalog._relative(repository.slug)  # pyright: ignore[reportPrivateUsage]
+    snapshot = tmp_path / "exported.sqlite3"
+
+    with cache_use_scope():
+        seed_catalog(repository, [generated_item(1), generated_item(2)], reader=READER)
+        assert Path(f"{path}-wal").exists()
+        LOCAL_SQLITE_POOL.export_snapshot(repository.home, relative, snapshot)
+
+    # Exiting cache_use_scope closed pooled handles cleanly, checkpointing and removing sidecars.
+    assert not Path(f"{path}-wal").exists()
+    assert not Path(f"{path}-shm").exists()
+
+    with contextlib.closing(sqlite3.connect(snapshot)) as snap:
+        assert snap.execute("SELECT COUNT(*) FROM pulls").fetchone() == (2,)
+
+
+_FORK_TEST_SCRIPT = """
+import os, sys
+from pathlib import Path
+from metabrowser.builtin_plugins.github import pull_catalog
+from metabrowser.builtin_plugins.github.pull_list import ListedRepository
+from metabrowser.builtin_plugins.github.pull_list_refresh import _row
+from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+from tests.github_pull_fixture import READER, generated_item, seed_catalog
+
+home = Path(sys.argv[1])
+slug = sys.argv[2]
+repo = ListedRepository(home, slug, "octo", "demo")
+seed_catalog(repo, [generated_item(1)], reader=READER)
+with pull_catalog._database(repo.home, repo.slug, write=True) as writer:
+    writer.execute("BEGIN IMMEDIATE")
+    writer.execute(
+        "INSERT INTO pulls VALUES (2, 'open', '2026-10-02T00:00:00Z', ?)",
+        (_row(generated_item(2))[0].model_dump_json(),),
+    )
+    pid = os.fork()
+    if pid == 0:
+        try:
+            row1 = pull_catalog.catalog_row(repo.home, repo.slug, 1)
+            row2 = pull_catalog.catalog_row(repo.home, repo.slug, 2)
+            ok = row1 is not None and row1.number == 1 and row2 is None
+            os._exit(0 if ok else 2)
+        except BaseException:
+            os._exit(3)
+    _, status = os.waitpid(pid, 0)
+    assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, f"child status {status}"
+    writer.execute("COMMIT")
+assert pull_catalog.catalog_row(repo.home, repo.slug, 2) is not None
+LOCAL_SQLITE_POOL.close_all()
+print("fork-ok")
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires POSIX fork")
+def test_forked_child_detaches_from_parent_pool_without_disturbing_active_writer(
+    repository: ListedRepository,
+) -> None:
+    """A forked child resets LocalSqlitePool cleanly without calling sqlite3_close on parent handles."""
+    done = subprocess.run(
+        [sys.executable, "-c", _FORK_TEST_SCRIPT, str(repository.home), repository.slug],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert done.returncode == 0, f"stdout={done.stdout}\nstderr={done.stderr}"
+    assert done.stdout.strip() == "fork-ok"
+
+
+# ── SoftSchema indexer concurrency and privacy tests ────────────────────────────
+
+
+def test_softschema_indexer_uses_managed_wal_and_refuses_shared_or_symlinked_cache(
+    tmp_path: Path,
+) -> None:
+    """``softschema/indexer.py`` runs under WAL mode with owner-only privacy and clean teardown."""
+    home = tmp_path / "home"
+    ensure_private_directory(home, "plugins/softschema")
+    db_path = home / "plugins" / "softschema" / "collection.sqlite"
+
+    # Concurrent _save calls across bound worker threads succeed with zero SQLITE_BUSY and 0600 permissions.
+    payloads = [
+        (json.dumps({"records": [], "schemas": [], "index": i}), f"gen-{i:04d}") for i in range(16)
+    ]
+    with cache_use_scope():
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = [
+                pool.submit(
+                    bound_cache_worker(
+                        lambda r=raw, g=gen: indexer.CollectionIndex._save(db_path, r, g)  # pyright: ignore[reportPrivateUsage]
+                    )
+                )
+                for raw, gen in payloads
+            ]
+            for future in futures:
+                future.result()
+
+        assert stat.S_IMODE(db_path.stat().st_mode) == 0o600
+        assert Path(f"{db_path}-wal").exists()
+
+    # Exiting cache_use_scope closed pooled handles cleanly (after bound workers returned).
+    assert not Path(f"{db_path}-wal").exists()
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        row = conn.execute("SELECT contents, generation FROM snapshot WHERE id = 1").fetchone()
+        assert row is not None and row[1].startswith("gen-")
+
+    # Shared (0644) database is refused by _save and returns None on _load without repairing.
+    db_path.chmod(0o644)
+    try:
+        assert indexer.CollectionIndex._load(db_path) is None  # pyright: ignore[reportPrivateUsage]
+        with pytest.raises(PrivateStorageError):
+            indexer.CollectionIndex._save(db_path, "{}", "gen-shared")  # pyright: ignore[reportPrivateUsage]
+        assert stat.S_IMODE(db_path.stat().st_mode) == 0o644
+    finally:
+        db_path.chmod(0o600)
+
+    # Symlinked database is refused by _save and returns None on _load.
+    saved = tmp_path / "external.sqlite"
+    db_path.rename(saved)
+    db_path.symlink_to(saved)
+    assert indexer.CollectionIndex._load(db_path) is None  # pyright: ignore[reportPrivateUsage]
+    with pytest.raises(PrivateStorageError):
+        indexer.CollectionIndex._save(db_path, "{}", "gen-link")  # pyright: ignore[reportPrivateUsage]

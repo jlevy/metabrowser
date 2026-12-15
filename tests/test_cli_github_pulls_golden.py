@@ -666,7 +666,7 @@ def test_golden_pull_list_failures(
         "A catalog a newer Metabrowser wrote is left as it is and named, before any page "
         "is asked for; the command it names clears it, and the list is fetched again."
     )
-    with sqlite3.connect(pulls_directory / "catalog.sqlite3") as db:
+    with contextlib.closing(sqlite3.connect(pulls_directory / "catalog.sqlite3")) as db, db:
         (value,) = db.execute("SELECT value FROM checkpoint").fetchone()
         newer = json.loads(value) | {"projection_version": CATALOG_PROJECTION + 1}
         db.execute("UPDATE checkpoint SET value=?", (json.dumps(newer | {"added": None}),))
@@ -683,12 +683,13 @@ def test_golden_pull_list_failures(
     assert rebuilt["fetched"] == baseline["fetched"]
 
     session.say(
-        "A catalog whose versions cannot be read, here a write-ahead-log database, which no "
-        "release writes, is left as it is and named the same way; the command clears it."
+        "A catalog whose versions cannot be read, here a checkpoint view instead of this "
+        "release's table, is left as it is and named the same way; the command clears it."
     )
     catalog = pulls_directory / "catalog.sqlite3"
-    with contextlib.closing(sqlite3.connect(catalog)) as db:
-        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+    with contextlib.closing(sqlite3.connect(catalog)) as db, db:
+        db.execute("ALTER TABLE checkpoint RENAME TO kept")
+        db.execute("CREATE VIEW checkpoint AS SELECT id, value FROM kept")
     kept = catalog.read_bytes()
     refused_unknown = session.post({"retry": True})
     assert refused_unknown.exit_code == 1

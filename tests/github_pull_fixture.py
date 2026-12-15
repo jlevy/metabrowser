@@ -1581,14 +1581,19 @@ _SCAN_ROLLUPS: dict[int, dict[str, Any] | None] = {}
 
 
 def make_released_catalog(repository: ListedRepository, **updates: object) -> None:
-    """Restore the released schema-1 catalog: creation-ordered, v1 cursors, no status.
+    """Restore the released schema-1 rollback catalog: creation-ordered, v1 cursors, no status.
 
     *updates* replace checkpoint fields as that release wrote them.
     """
     import sqlite3
 
-    path = repository.home / f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+
+    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    path = repository.home / relative
     with contextlib.closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA journal_mode=DELETE")
         db.execute("DROP TABLE pull_status")
         db.execute("DROP INDEX pulls_updated_number")
         db.execute("DROP INDEX pulls_state_updated_number")
@@ -1599,6 +1604,20 @@ def make_released_catalog(repository: ListedRepository, **updates: object) -> No
         del checkpoint["backfill_cursor"]
         del checkpoint["prefix_heads"]
         db.execute("UPDATE checkpoint SET value=?", (json.dumps(checkpoint),))
+
+
+def make_v3_catalog(repository: ListedRepository) -> None:
+    """Downgrade a catalog to the released 0.17.0 schema-3 rollback-journal format."""
+    import sqlite3
+
+    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+
+    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    path = repository.home / relative
+    with contextlib.closing(sqlite3.connect(path)) as db, db:
+        assert db.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+        db.execute("PRAGMA user_version=3")
 
 
 def seed_catalog(

@@ -73,6 +73,7 @@ from metabrowser.builtin_plugins.github.pull_record import (
     clear_pulls,
 )
 from metabrowser.builtin_plugins.github.refresh_metrics import record_answer
+from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
 from metabrowser.cache.locks import run_lock_section, source_alias_lock
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, PullListName
 from metabrowser.home import (
@@ -95,6 +96,7 @@ from tests.github_pull_fixture import (
     generated_item,
     install_fake_gh,
     make_released_catalog,
+    make_v3_catalog,
     next_link,
     ok,
     seed_catalog,
@@ -1173,18 +1175,29 @@ def test_cache_only_get_is_nonmutating_and_counts_are_not_cached_counts(
 
 
 @pytest.mark.parametrize(
-    "damage", ["wal", "oversized-row", "bad-checkpoint", "future-schema", "symlink", "shared"]
+    "damage",
+    [
+        "unsupported-journal",
+        "oversized-row",
+        "bad-checkpoint",
+        "future-schema",
+        "symlink",
+        "shared",
+    ],
 )
 def test_untrusted_catalog_reads_are_bounded_and_never_modify(
     repository: ListedRepository, tmp_path: Path, damage: str
 ) -> None:
     _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
     path = _path(repository)
-    if damage in {"wal", "oversized-row", "bad-checkpoint", "future-schema"}:
-        with sqlite3.connect(path) as db:
-            if damage == "wal":
-                assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
-            elif damage == "oversized-row":
+    if damage == "unsupported-journal":
+        data = bytearray(path.read_bytes())
+        data[18:20] = b"\x03\x03"
+        path.write_bytes(bytes(data))
+    elif damage in {"oversized-row", "bad-checkpoint", "future-schema"}:
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            if damage == "oversized-row":
                 db.execute("UPDATE pulls SET body=?", (" " * 100_000,))
             elif damage == "bad-checkpoint":
                 db.execute("UPDATE checkpoint SET value=?", ('{"schema_version": 1}',))
@@ -1215,7 +1228,8 @@ def test_empty_initialization_recovers_but_future_schema_refuses_explicitly(
     write_private_file_atomic(repository.home, relative, b"")
     _provider(monkeypatch, [generated_item(1)])
     assert asyncio.run(refresh_pull_list(repository, "all")).cached["all"] == 1
-    with sqlite3.connect(_path(repository)) as db:
+    LOCAL_SQLITE_POOL.close_all()
+    with contextlib.closing(sqlite3.connect(_path(repository))) as db, db:
         db.execute("PRAGMA user_version=999")
     before = _path(repository).read_bytes()
     calls = _provider(monkeypatch, [generated_item(1)])
@@ -1233,7 +1247,8 @@ def test_empty_initialization_recovers_but_future_schema_refuses_explicitly(
 def _newer_checkpoint(repository: ListedRepository, **fields: object) -> None:
     """Rewrite the checkpoint as a later release might, with fields this one never wrote."""
 
-    with sqlite3.connect(_path(repository)) as db:
+    LOCAL_SQLITE_POOL.close_all()
+    with contextlib.closing(sqlite3.connect(_path(repository))) as db, db:
         (value,) = db.execute("SELECT value FROM checkpoint").fetchone()
         db.execute("UPDATE checkpoint SET value=?", (json.dumps(json.loads(value) | fields),))
 
@@ -1304,13 +1319,14 @@ def test_a_catalog_this_release_cannot_use_is_replaced_by_the_next_write(
     """
 
     _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
     path = _path(repository)
     if damage == "unknown-field":
         _newer_checkpoint(repository, delta_finished_at=None)
     elif damage == "garbage":
         path.write_bytes(b"not a database" * 10)
     else:
-        with sqlite3.connect(path) as db:
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
             if damage == "bad-checkpoint":
                 db.execute("UPDATE checkpoint SET value=?", ('{"schema_version": 1}',))
             elif damage == "foreign-table":
@@ -1328,6 +1344,8 @@ def test_a_catalog_this_release_cannot_use_is_replaced_by_the_next_write(
     assert state.cached["all"] == 3
     window = catalog_window(repository.home, repository.slug, "all", limit=10)
     assert [row["number"] for row in window[1]] == [3, 2, 1]
+    assert not Path(f"{path}-journal").exists()
+    LOCAL_SQLITE_POOL.close_all()
     for suffix in ("-wal", "-shm", "-journal"):
         assert not Path(f"{path}{suffix}").exists()
     replaced = [r.getMessage() for r in caplog.records if r.getMessage().startswith("replacing")]
@@ -1350,13 +1368,14 @@ def _catalog_files(repository: ListedRepository) -> dict[str, bytes]:
 
 
 def _to_wal(repository: ListedRepository, *, live_log: dict[str, object] | None = None) -> None:
-    """Turn the catalog into a write-ahead-log database, as no release of this one writes.
+    """Stage a quiescent or uncheckpointed WAL catalog on disk with no pooled handles open.
 
     With *live_log*, those checkpoint fields are written to the log and not the file, and
     the three files are taken while that writer still has them open, as a newer build's
     would be found while it runs or after it was killed.
     """
 
+    LOCAL_SQLITE_POOL.close_all()
     path = _path(repository)
     if live_log is None:
         with contextlib.closing(sqlite3.connect(path)) as db:
@@ -1398,12 +1417,11 @@ def test_a_write_ahead_log_catalog_that_declares_a_newer_version_is_never_replac
     declared: str,
     log: str,
 ) -> None:
-    """Admission's refusal of a journal mode does not permit replacing the catalog.
+    """A WAL catalog declaring a newer version is refused as ``newer_cache`` without touching disk.
 
-    A file whose checkpoint declares the newer version is read in memory and named
-    ``newer_cache``. One whose newer checkpoint is still in its log cannot be read without
-    that log, so it is ``unknown_cache``: either way GitHub is not asked, and no byte of
-    the catalog or its sidecars changes, through the refresh or through a direct write.
+    Whether the newer checkpoint is checkpointed into the main file (Case 2 immutable read)
+    or sits only in an uncheckpointed ``-wal`` (Case 4 private copy), GitHub is not asked,
+    and no byte of the catalog or its sidecars changes, through refresh or direct publish.
     """
 
     _seed(repository, [generated_item(1)])
@@ -1417,12 +1435,8 @@ def test_a_write_ahead_log_catalog_that_declares_a_newer_version_is_never_replac
     with pytest.raises(PullDataError) as caught:
         asyncio.run(refresh_pull_list(repository, "all", retry=True))
     message = str(caught.value)
-    if log == "checkpointed":
-        assert caught.value.state == "newer_cache"
-        assert f"({declared} " in message
-    else:
-        assert caught.value.state == "unknown_cache"
-        assert "(the catalog is not in the rollback-journal mode this release writes)" in message
+    assert caught.value.state == "newer_cache"
+    assert f"({declared} " in message
     assert "--api /api/plugin/github/cache-clear --data -" in message
     assert calls == []
     assert _catalog_files(repository) == before
@@ -1435,15 +1449,13 @@ def test_a_write_ahead_log_catalog_that_declares_a_newer_version_is_never_replac
         fetched_at=STAMP,
         count_at=STAMP,
     )
-    refused = pull_catalog.NewerCatalogError if log == "checkpointed" else UnknownCatalogError
-    with pytest.raises(refused):
+    with pytest.raises(pull_catalog.NewerCatalogError):
         publish_page(repository, None, proposed, (_row(generated_item(2))[0],))
     assert _catalog_files(repository) == before
 
 
 _UNREAD = [
-    "wal",
-    "large-wal",
+    "unsupported-journal-format",
     "checkpoint-definition",
     "quoted-checkpoint",
     "view-named-checkpoint",
@@ -1476,15 +1488,14 @@ def test_a_catalog_whose_versions_cannot_be_read_is_left_alone_and_named(
     """Nothing says it may go, so nothing replaces it; its message names the clear."""
 
     _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
     path = _path(repository)
-    if unread in {"wal", "large-wal"}:
-        if unread == "large-wal":
-            # The checkpoint says newer, but a file past the bound is not read.
-            _newer_checkpoint(repository, projection_version=CATALOG_PROJECTION + 1)
-            monkeypatch.setattr(pull_catalog, "_INSPECT_MAX_BYTES", path.stat().st_size - 1)
-        _to_wal(repository)
+    if unread == "unsupported-journal-format":
+        data = bytearray(path.read_bytes())
+        data[18:20] = b"\x03\x03"
+        path.write_bytes(bytes(data))
     elif unread == "checkpoint-definition":
-        with sqlite3.connect(path) as db:
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
             db.execute("ALTER TABLE checkpoint ADD COLUMN extra TEXT")
     elif unread == "quoted-checkpoint":
         # The same name, quoted: its definition no longer reads as this release's.
@@ -1540,7 +1551,9 @@ def test_a_newer_checkpoint_in_another_letter_case_is_never_replaced(
     with contextlib.closing(sqlite3.connect(path)) as db:
         tables = db.execute("SELECT name FROM sqlite_schema WHERE type='table'").fetchall()
         written = {table for kind, table, *_ in pull_catalog._SCHEMA if kind == "table"}  # pyright: ignore[reportPrivateUsage]
-        assert {table for (table,) in tables} == written - {"checkpoint"} | {name}
+        assert {table for (table,) in tables} - {"sqlite_stat1"} == written - {"checkpoint"} | {
+            name
+        }
     before = _catalog_files(repository)
     calls = _provider(monkeypatch, [generated_item(1), generated_item(2)])
     if route == "refresh":
@@ -1741,9 +1754,11 @@ def test_lock_waiter_cancellation_cannot_publish_later(repository: ListedReposit
     entered, release = threading.Event(), threading.Event()
 
     def hold() -> None:
-        with source_alias_lock(repository.home, repository.slug):
+        with contextlib.closing(sqlite3.connect(_path(repository), isolation_level=None)) as db:
+            db.execute("BEGIN IMMEDIATE")
             entered.set()
             release.wait(5)
+            db.execute("ROLLBACK")
 
     thread = threading.Thread(target=hold)
     thread.start()
@@ -2231,15 +2246,15 @@ def test_busy_catalog_checkpoint_does_not_restart_the_open_scan(
     monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT + timedelta(hours=2))
 
     def read_during_commit(home: Path, slug: str) -> CatalogState | None:
-        # The parallel status scan writes the same rollback-journal database.
-        # Hold its exclusive commit phase across the first best-effort read.
+        # In WAL mode, a concurrent writer holding BEGIN IMMEDIATE never blocks readers
+        # or makes read_catalog look cold.
         monkeypatch.setattr(pull_list_refresh, "read_catalog", read_catalog)
-        with (
-            source_alias_lock(home, slug),
-            contextlib.closing(sqlite3.connect(_path(repository))) as db,
-        ):
-            db.execute("BEGIN EXCLUSIVE")
-            return read_catalog(home, slug)
+        with contextlib.closing(sqlite3.connect(_path(repository), isolation_level=None)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                return read_catalog(home, slug)
+            finally:
+                db.execute("ROLLBACK")
 
     monkeypatch.setattr(pull_list_refresh, "read_catalog", read_during_commit)
     refreshed = asyncio.run(refresh_pull_list(repository, "open"))
@@ -2393,6 +2408,7 @@ def test_catalog_sidecars_follow_private_path_admission(
     repository: ListedRepository, tmp_path: Path, suffix: str, kind: str
 ) -> None:
     _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
     side = Path(str(_path(repository)) + suffix)
     if kind == "shared":
         side.write_bytes(b"untrusted")
@@ -2624,15 +2640,16 @@ def test_incompatible_sqlite_schema_is_refused_by_reads_and_replaced_by_a_write(
     repository: ListedRepository, alter: str
 ) -> None:
     state = _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
     path = _path(repository)
-    with sqlite3.connect(path) as db:
+    with contextlib.closing(sqlite3.connect(path)) as db, db:
         db.execute(alter)
     before = _fingerprint(repository.home)
     assert catalog_window(repository.home, repository.slug, "all", limit=100) == (None, [], None)
     assert _fingerprint(repository.home) == before
     # The publisher expected the checkpoint it read before, which is gone with the file.
     assert publish_page(repository, state, state, (_row(generated_item(2))[0],)) is False
-    with sqlite3.connect(path) as db:
+    with contextlib.closing(sqlite3.connect(path)) as db:
         # The empty catalog this release writes: its own tables and index, and nothing else.
         assert set(db.execute("SELECT type,name FROM sqlite_schema")) == {
             (kind, name)
@@ -2696,12 +2713,79 @@ def test_each_catalog_shape_is_pinned_to_the_version_that_names_it() -> None:
         ),
         "rows, CATALOG_PROJECTION": (CATALOG_PROJECTION, _shape(PullListRow.model_json_schema())),
     } == {
-        "tables, CATALOG_SCHEMA": (3, "32b7c936900d0cfd"),
+        "tables, CATALOG_SCHEMA": (4, "32b7c936900d0cfd"),
         "checkpoint, CHECKPOINT_SCHEMA": (2, "4de1321ec0ef518d"),
         "rows, CATALOG_PROJECTION": (2, "327ef662914d936d"),
     }
     # A checkpoint writes the version it names, or an older release cannot see it.
     assert CatalogState.model_fields["schema_version"].default == pull_catalog.CHECKPOINT_SCHEMA
+
+
+def test_v3_rollback_catalog_upgrades_in_place_to_v4_wal_preserving_rows_and_status(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Existing 0.17.0 schema-3 rollback catalogs upgrade in place to v4 WAL with zero refetches."""
+    from metabrowser.builtin_plugins.github.pull_status import (
+        BUCKETS,
+        ChecksSummary,
+        PullStatus,
+    )
+
+    items = [generated_item(1), generated_item(2)]
+    initial = _seed(repository, items)
+    kept_status = PullStatus(
+        number=1,
+        head="a" * 40,
+        base_ref="main",
+        observed_at=STAMP,
+        observed_by="read",
+        conflicts="mergeable",
+        merge_state="clean",
+        review_decision="approved",
+        checks=ChecksSummary(
+            state="success", counts={bucket: int(bucket == "pass") for bucket in BUCKETS}
+        ),
+    )
+    assert pull_catalog.write_pull_status(repository, kept_status)
+    make_v3_catalog(repository)
+
+    # Read-only GET on a v3 rollback catalog succeeds with zero mutations on disk.
+    before = _fingerprint(repository.home)
+    state_ro, rows_ro, _ = catalog_window(repository.home, repository.slug, "all", limit=10)
+    assert state_ro == initial and [r["number"] for r in rows_ro] == [2, 1]
+    assert pull_catalog.read_pull_status(repository.home, repository.slug, 1) == kept_status
+    assert _fingerprint(repository.home) == before
+
+    # First writer (upgrade_catalog / refresh) upgrades in place to v4 WAL with zero GitHub calls.
+    calls = _provider(monkeypatch, items)
+    assert pull_catalog.upgrade_catalog(repository)
+    assert calls == []
+    LOCAL_SQLITE_POOL.close_all()
+    with contextlib.closing(sqlite3.connect(_path(repository))) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        assert db.execute("PRAGMA user_version").fetchone() == (4,)
+        assert db.execute("SELECT COUNT(*) FROM pulls").fetchone() == (2,)
+        assert db.execute("SELECT COUNT(*) FROM pull_status").fetchone() == (1,)
+    assert read_catalog(repository.home, repository.slug) == initial
+    assert pull_catalog.read_pull_status(repository.home, repository.slug, 1) == kept_status
+
+
+def test_older_release_header_check_refuses_v4_wal_catalog_as_newer_cache(
+    repository: ListedRepository,
+) -> None:
+    """Shipped <= 0.17.0 builds read ``header[60:64]`` before WAL refusal and report ``newer_cache``."""
+    _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
+    header = _path(repository).read_bytes()[:100]
+    assert header[18:20] == b"\x02\x02"
+    found_user_version = int.from_bytes(header[60:64])
+    assert found_user_version == 4
+    # Replicate shipped 0.17.0 _admit order: header[18:20] != b"\x01\x01" checks user_version <= 3 FIRST.
+    with pytest.raises(
+        pull_catalog.NewerCatalogError,
+        match="catalog schema 4, where this release reads up to 3",
+    ):
+        pull_catalog._refuse_newer("catalog schema", found_user_version, 3)  # pyright: ignore[reportPrivateUsage]
 
 
 @pytest.mark.parametrize("owner", ["OcTo", "someone"])

@@ -65,7 +65,9 @@ Its module docstring states each rule and the threat it answers; in short:
 - the root and every entry below it have no group or other permissions and no ACL entry
   for another principal, and a regular file has one link;
 - entries are reached by directory descriptor with `O_NOFOLLOW` and judged again on the
-  opened descriptor, on every call;
+  opened descriptor, on every call (with `PrivateDirectory.verify_entry` providing an
+  FD-free `os.stat` and macOS link-ACL check for live SQLite WAL connections whose POSIX
+  locks would drop on any extra `open()` or `close()`);
 - an entry the user owns that has become shared is tightened, with a warning, except
   where a caller must change nothing: the read routes ask for `shared="refuse"` and are
   refused instead; and
@@ -487,6 +489,19 @@ A read-only hit opens the existing lease and writes nothing.
 `f04` records admission to this protocol.
 Stop older clients before changing the cache and use separate roots for builds that lack
 the lease.
+
+Local SQLite caches owned by Metabrowser (`cache/local_sqlite.py`, used by the GitHub
+pull-request catalog and SoftSchema’s collection index) run in WAL mode through
+`LocalSqlitePool` rather than holding `cache/locks.py` `flock` around ordinary reads and
+writes. Each database keeps at most one pooled writer and one pooled reader per process,
+runs writes in explicit `BEGIN IMMEDIATE` transactions with bounded `SQLITE_BUSY` retry,
+and tears down cleanly with `PRAGMA optimize` when `cache_use_scope` exits.
+Coarse maintenance (`VACUUM`, catalog initialization or replacement, `clear_pulls`, and
+passive checkpoints on SQLite builds older than `AUTOCHECKPOINT_MIN_LIBRARY`) serializes
+through `DirLock`, an atomic `mkdir` directory lock carrying an `owner.json` lease with
+host, boot ID, PID, PID start time, heartbeat, and release token.
+Core Git store locks (`home.lock`, source-alias, store, fetch, staging, and `use.lock`)
+remain kernel `flock`.
 
 `tests/fixtures/repository-cache/state-machines.json` freezes the hierarchy, the side
 locks, the lock sequences, and the startup sweep’s machine.
