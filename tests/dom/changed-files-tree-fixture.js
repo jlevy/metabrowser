@@ -57,7 +57,21 @@ function shellPainters() {
     // The size line is a view helper (plugin-sdk-views.js), taken from the SDK as a page
     // has it, drawing into the caller's document.
     ...sizeLinePainters(),
+    ...liveUpdateSdk(),
     formatSize: (bytes) => formatters.formatBytes(bytes),
+  };
+}
+
+/**
+ * The SDK's live-update primitives, verbatim from plugin-sdk-views.js.
+ * @returns {Pick<MetabrowserPublicSdk, "resolveLiveComparison" | "preserveScrollAnchor" | "anchoredScrollTop">}
+ */
+function liveUpdateSdk() {
+  const sandbox = require("./sdk-sandbox.js").createSdkSandbox();
+  return {
+    resolveLiveComparison: sandbox.metabrowser.resolveLiveComparison,
+    preserveScrollAnchor: sandbox.metabrowser.preserveScrollAnchor,
+    anchoredScrollTop: sandbox.metabrowser.anchoredScrollTop,
   };
 }
 
@@ -95,4 +109,4 @@ function changedFilesTree() {
   return page.MetabrowserChangedFilesTree;
 }
 
-module.exports = { changedFilesTree, shellFormatters, shellPainters, source };
+module.exports = { changedFilesTree, liveUpdateSdk, shellFormatters, shellPainters, source };

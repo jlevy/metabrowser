@@ -58,23 +58,17 @@ them.
   `CHANGES_NAMED` changes, one fewer and a count once there are more, says when only the
   order changed, and otherwise that the stack changed.
 - `notices` is a reader on Changes of 70 while the stack moves: a comparison that looks
-  the same leaves 70’s drawn, before the reader does anything on the page and after;
-  before, one that looks different is drawn at once with no notice; after they scroll,
-  one that looks different is held while 10 is fetched, then offered with what changed,
-  and drawn when the reader takes it, which clears the notice.
-  Once the server no longer keeps 70’s, one that looks the same is drawn in its place
-  without a word, and one that looks different is offered while 10 is still fetched.
-  `since` is the key each next read asks the route `since`: the comparison drawn, which
-  the server keeps while the page asks.
+  the same leaves 70’s drawn while retained; one that looks different is held while 10
+  is fetched, then adopted automatically once settled with a quiet change note and an
+  `earlier` link back.
+  Explicitly clicking back (`bodyEarlier`) pins 70 and offers the newer comparison
+  (`take`), which unpins and returns to the latest.
+  Once the server no longer keeps 70’s, an equivalent or newer comparison is adopted at
+  once.
 - `caught_up` is a reader on Changes of 70 whose page draws it; 8’s record then catches
   up to a head the comparison drawn already shows, an answer that looks the same, and
-  after the reader scrolls, 10 gains two commits.
-  The notice names 10 alone: the answer kept from is what it says changed since, and the
-  route counts no commit for 8.
-- `reader_keys` is which keys the document hears count as the reader’s move on the page
-  (`readerKey`): one pressed in the page, or with focus on nothing in particular, the
-  body or the document’s root, and not a key typed into the shell’s own fields, nor a
-  modifier pressed alone, which may begin a chord that leaves the page.
+  then 10 gains two commits.
+  The new comparison is adopted automatically and the quiet note names 10 alone.
 - `header` is the page’s header, row by row (`stackHeader`), a pull request’s header in
   a pull request’s order, said of the stack: its title, the View on GitHub corner, the
   row of ages, the author’s row, the merge it makes, its labels, the status line while
@@ -206,15 +200,23 @@ $ node tests/dom/github-stack-page-session.js
       "column": "reading"
     },
     {
-      "step": "current again, another comparison",
+      "step": "current again, another comparison (auto-adopted)",
       "guide": "#10",
       "tab": "guided",
-      "do": "keep",
+      "do": "mount guided",
+      "drawn": "other",
+      "column": "reading"
+    },
+    {
+      "step": "the reader goes back to earlier comparison",
+      "guide": "#10",
+      "tab": "guided",
+      "do": "mount guided",
       "drawn": "current",
       "column": "reading"
     },
     {
-      "step": "the reader takes it",
+      "step": "the reader takes newer comparison",
       "guide": "#10",
       "tab": "guided",
       "do": "mount guided",
@@ -264,11 +266,11 @@ $ node tests/dom/github-stack-page-session.js
       "adopt"
     ],
     [
-      "drawn, another, before the reader's move",
+      "drawn, another, settled (auto-adopt)",
       "adopt"
     ],
     [
-      "drawn, another, after the reader's move",
+      "drawn, another, pinned by reader (offer)",
       "offer"
     ],
     [
@@ -277,11 +279,11 @@ $ node tests/dom/github-stack-page-session.js
     ],
     [
       "drawn, another, once 10's fetch failed",
-      "offer"
+      "adopt"
     ],
     [
       "drawn, another, while 10 is fetched, gone",
-      "offer"
+      "adopt"
     ]
   ],
   "guide_current": [
@@ -327,62 +329,44 @@ $ node tests/dom/github-stack-page-session.js
       "since": "70"
     },
     {
-      "step": "looks the same, before the reader's move: 70's stays",
+      "step": "looks the same: 70's stays",
       "do": "keep",
       "drawn": "70",
       "notices": [
         "The top branch does not include the latest revisions of #7. This overview may omit some of their changes."
       ],
-      "since": "70"
-    },
-    {
-      "step": "looks different, before the reader's move: drawn at once",
-      "do": "mount changes",
-      "drawn": "70 without 8",
-      "notices": [],
-      "since": "70 without 8"
-    },
-    {
-      "step": "70 again, drawn",
-      "do": "mount changes",
-      "drawn": "70",
-      "notices": [],
-      "since": "70"
-    },
-    {
-      "step": "looks the same, after the reader scrolls: 70's stays",
-      "do": "keep",
-      "drawn": "70",
-      "notices": [
-        "The top branch does not include the latest revisions of #7. This overview may omit some of their changes."
-      ],
-      "since": "70"
-    },
-    {
-      "step": "70's again",
-      "do": "keep",
-      "drawn": "70",
-      "notices": [],
       "since": "70"
     },
     {
       "step": "looks different while 10 is fetched: held",
       "do": "keep",
       "drawn": "70",
-      "notices": [],
-      "since": "70"
-    },
-    {
-      "step": "looks different, 10 fetched: offered",
-      "do": "keep",
-      "drawn": "70",
       "notices": [
-        "#8 left the stack. [take]"
+        "The top branch does not include the latest revisions of #7. This overview may omit some of their changes."
       ],
       "since": "70"
     },
     {
-      "step": "the reader takes it",
+      "step": "looks different, 10 fetched: adopted automatically",
+      "do": "mount changes",
+      "drawn": "70 without 8",
+      "notices": [
+        "#7 left the stack and #8 left the stack. [earlier]"
+      ],
+      "since": "70 without 8"
+    },
+    {
+      "step": "the reader goes back to 70 (pinned, newer offered)",
+      "do": "mount changes",
+      "drawn": "70",
+      "notices": [
+        "#7 left the stack and #8 left the stack. [take]",
+        "The top branch does not include the latest revisions of #7. This overview may omit some of their changes."
+      ],
+      "since": "70"
+    },
+    {
+      "step": "the reader takes the newer comparison",
       "do": "mount changes",
       "drawn": "70 without 8",
       "notices": [],
@@ -412,19 +396,12 @@ $ node tests/dom/github-stack-page-session.js
       "since": "70"
     },
     {
-      "step": "looks different while 10 is fetched, 70's gone: offered",
-      "do": "keep",
-      "drawn": "70",
-      "notices": [
-        "#8 left the stack. [take]"
-      ],
-      "since": "70"
-    },
-    {
-      "step": "the reader takes it, 70's gone",
+      "step": "looks different while 10 is fetched, 70's gone: adopted at once",
       "do": "mount changes",
       "drawn": "70 without 8",
-      "notices": [],
+      "notices": [
+        "#8 left the stack."
+      ],
       "since": "70 without 8"
     }
   ],
@@ -519,7 +496,7 @@ $ node tests/dom/github-stack-page-session.js
         ]
       },
       {
-        "step": "offered",
+        "step": "pinned_offer",
         "notices": [
           {
             "kind": "change",
@@ -559,7 +536,13 @@ $ node tests/dom/github-stack-page-session.js
         ]
       }
     ],
-    "accepted_omissions": [
+    "adopted_omissions": [
+      {
+        "kind": "change",
+        "text": "#8 left the stack.",
+        "severity": null,
+        "action": "earlier"
+      },
       {
         "kind": "lacking",
         "text": "The top branch does not include the latest revisions of #8. This overview may omit some of their changes.",
@@ -570,7 +553,7 @@ $ node tests/dom/github-stack-page-session.js
         ]
       }
     ],
-    "expired_with_failure": [
+    "pinned_expired_with_failure": [
       {
         "kind": "change",
         "text": "#10 was updated and #8 was reopened.",
@@ -608,51 +591,13 @@ $ node tests/dom/github-stack-page-session.js
       "notices": []
     },
     {
-      "step": "the reader scrolls; 10 gains two commits: offered",
-      "action": "offer",
-      "drawn": "70",
+      "step": "10 gains two commits: adopted automatically with quiet note",
+      "action": "adopt",
+      "drawn": "another",
       "notices": [
-        "#10 has 2 new commits. [take]"
+        "#10 has 2 new commits. [earlier]"
       ]
     }
-  ],
-  "reader_keys": [
-    [
-      "j in the page",
-      true
-    ],
-    [
-      "Enter on the page's link",
-      true
-    ],
-    [
-      "j on the body",
-      true
-    ],
-    [
-      "Escape on the root",
-      true
-    ],
-    [
-      "a in the shell's search field",
-      false
-    ],
-    [
-      "Meta alone in the page",
-      false
-    ],
-    [
-      "Shift alone on the body",
-      false
-    ],
-    [
-      "Control alone on the body",
-      false
-    ],
-    [
-      "Alt alone on the body",
-      false
-    ]
   ],
   "header": {
     "first_paint": {
@@ -1377,8 +1322,17 @@ $ node tests/dom/github-stack-page-session.js
       ]
     },
     {
-      "step": "8 leaves instead: another comparison, offered",
-      "do": "keep",
+      "step": "8 leaves instead: another comparison, adopted automatically",
+      "do": "mount changes",
+      "drawn": "other",
+      "column": "full pane",
+      "notices": [
+        "#8 left the stack. [earlier]"
+      ]
+    },
+    {
+      "step": "the reader goes back to earlier comparison (pinned)",
+      "do": "mount changes",
       "drawn": "current",
       "column": "full pane",
       "notices": [
@@ -1386,7 +1340,7 @@ $ node tests/dom/github-stack-page-session.js
       ]
     },
     {
-      "step": "the reader takes it",
+      "step": "the reader takes the newer comparison",
       "do": "mount changes",
       "drawn": "other",
       "column": "full pane",

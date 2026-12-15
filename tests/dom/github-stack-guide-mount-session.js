@@ -71,6 +71,7 @@ globalThis.document = {
   importNode: () => new Element("svg"),
 };
 globalThis.window = {
+  metabrowser: require("./changed-files-tree-fixture.js").liveUpdateSdk(),
   MetabrowserGitPath: routeContext.MetabrowserGitPath,
   MetabrowserNavigationRoute: routeContext.MetabrowserNavigationRoute,
   location: { pathname: "/stack/70" },
@@ -111,6 +112,7 @@ let stackAnswer = null;
 const otherAnswers = new Map();
 /** How many times the page has read the stack route. */
 let stackReads = 0;
+let lastStackSince = null;
 /** The repository's stacks, as the Pulls tab reads them: 70 of 8 and then 10, titled as the
  * stack route's recorded answer titles them. */
 const stacksAnswer = {
@@ -166,7 +168,9 @@ const response = (body, status = 200, etag = null) => ({
 globalThis.fetch = async (route, init = {}) => {
   if (route.startsWith(`${STACK_ROUTE}?`)) {
     stackReads += 1;
-    const number = Number(new URL(route, "http://localhost").searchParams.get("number"));
+    const params = new URL(route, "http://localhost").searchParams;
+    lastStackSince = params.get("since");
+    const number = Number(params.get("number"));
     const answer = otherAnswers.get(number) ?? stackAnswer;
     return response(answer, 200, `"${number}-${JSON.stringify(answer).length}"`);
   }
@@ -657,46 +661,71 @@ async function run() {
   await settle();
   report.edited = { reads: reads.length, asks: asks(reads[1]) };
 
-  // The reader has pressed on the page, as they did to open each file above, so from here a
-  // comparison that looks different is offered, not drawn under them.
-  container.events.get("pointerdown")();
   // The bottom member moves the stack: its base and key change, while 10, the top member that
-  // carries the guide, keeps its head and its record. The new comparison is offered, not
-  // swapped in, its notice naming 8, whose new commits came after the head its record
-  // caught up to. The guide keeps the comparison drawn: nothing is read again, and the next
-  // step is read there and draws its document there. The notice's words are the golden's.
+  // carries the guide, keeps its head and its record. The page adopts the new comparison
+  // automatically, showing a quiet change note naming 8 with "Show earlier comparison".
   stackAnswer = stack(revision(2), belowMoved);
   await poll();
+  const autoNote = container.querySelector(".github-pull-status")?.textContent ?? "";
+  assert.ok(autoNote.includes("#8"), "the quiet note names 8");
+  const earlierButton = container.querySelector(".github-pull-stack-take");
+  assert.equal(earlierButton?.textContent, "Show earlier comparison");
+  assert.equal(reads.length, 3, "an auto-adopted comparison reads at the new comparison");
+  assert.equal(asks(reads[2]), `70 1 ${belowMoved.left} ${belowMoved.right} ${belowMoved.key}`);
+  reads[2].answer(step(revision(2), 1, pinsOf(belowMoved)));
+  await settle();
+  assert.equal(
+    documents.at(-1).right,
+    belowMoved.right,
+    "a document is drawn at the auto-adopted comparison",
+  );
+  // The reader explicitly goes back to the earlier comparison: it pins that earlier pair,
+  // immediately re-polls the stack with since=earlier.key (B2), reuses step 1 from the
+  // guide-reads keep without re-fetching, and offers "Show the new comparison".
+  const readsBeforeEarlier = stackReads;
+  earlierButton.events.get("click")();
+  await settle();
+  assert.equal(
+    stackReads,
+    readsBeforeEarlier + 1,
+    "B2: Show earlier comparison triggers an immediate stack re-poll",
+  );
+  assert.equal(
+    lastStackSince,
+    drawnFirst.key,
+    "B2: re-poll sends since=earlier.key so the server pins the earlier pair",
+  );
   const offer = container.querySelector(".github-pull-status")?.textContent ?? "";
-  assert.ok(offer.includes("#8"), "the notice names 8");
-  assert.notEqual(container.querySelector(".github-pull-stack-take"), null, "and offers it");
-  assert.equal(reads.length, 2, "an offered comparison reads nothing");
+  assert.equal(
+    container.querySelector(".github-pull-stack-take")?.textContent,
+    "Show the new comparison",
+  );
+  assert.equal(reads.length, 3, "step 1 of the earlier comparison is served from the keep");
   press(container, "Next step");
   await settle();
-  assert.equal(reads.length, 3);
-  assert.equal(asks(reads[2]), `70 2 ${drawnFirst.left} ${drawnFirst.right} ${drawnFirst.key}`);
-  reads[2].answer(step(revision(2), 2, pinsOf(drawnFirst)));
+  assert.equal(reads.length, 4);
+  assert.equal(asks(reads[3]), `70 2 ${drawnFirst.left} ${drawnFirst.right} ${drawnFirst.key}`);
+  reads[3].answer(step(revision(2), 2, pinsOf(drawnFirst)));
   await settle();
   assert.equal(
     documents.at(-1).right,
     drawnFirst.right,
-    "a document is drawn at the comparison drawn",
+    "a document is drawn at the pinned earlier comparison",
   );
   report.below_moved = {
+    auto_note: autoNote,
     offer,
-    reads_before_next: 2,
-    asks: asks(reads[2]),
+    asks: asks(reads[3]),
     document_at: documents.at(-1).right,
   };
 
-  // Then 10 moves too, and its author pins the guide again, so the carrier's revision and the
-  // comparison change together (B1 of review B on #838). Nothing is read; a step not read
-  // yet, read at the comparison drawn, names the new revision, or the route answers
-  // `stack_moved` for a guide pinned past it: either is that step's refusal in the stack's
-  // words, under the steps the guide keeps, and Show the new comparison is how to read it.
+  // Then 10 moves too while the reader still has the earlier comparison pinned (B1 of review B
+  // on #838). Nothing is read; a step not read yet, read at the pinned comparison, names the
+  // new revision, or the route answers `stack_moved`, and Show the new comparison is how to
+  // move forward.
   stackAnswer = stack(revision(3), movedTo);
   await poll();
-  assert.equal(reads.length, 3, "a carrier that moves with the stack reads nothing");
+  assert.equal(reads.length, 4, "a carrier that moves while pinned reads nothing");
   const guided = () => container.querySelector(".github-pull-guided-review");
   const said = () => guided().querySelector(".github-pull-quiet")?.textContent ?? "";
   const listed = () => guided().querySelectorAll(".github-pull-guide-steps-item").length;
@@ -704,21 +733,21 @@ async function run() {
     "This stack has moved since its comparison was drawn. Show the new comparison to read its guide.";
   press(container, "Next step");
   await settle();
-  assert.equal(asks(reads[3]), `70 3 ${drawnFirst.left} ${drawnFirst.right} ${drawnFirst.key}`);
-  reads[3].answer(step(revision(3), 3, pinsOf(drawnFirst)));
+  assert.equal(asks(reads[4]), `70 3 ${drawnFirst.left} ${drawnFirst.right} ${drawnFirst.key}`);
+  reads[4].answer(step(revision(3), 3, pinsOf(drawnFirst)));
   await settle();
   assert.equal(said(), MOVED);
   assert.equal(listed(), 3, "the guide keeps its steps");
   press(container, "Previous step");
   await settle();
-  assert.equal(reads.length, 4, "a step in hand is not read again");
+  assert.equal(reads.length, 5, "a step in hand is not read again");
   press(container, "Next step");
   await settle();
-  assert.equal(asks(reads[4]), `70 3 ${drawnFirst.left} ${drawnFirst.right} ${drawnFirst.key}`);
+  assert.equal(asks(reads[5]), `70 3 ${drawnFirst.left} ${drawnFirst.right} ${drawnFirst.key}`);
   // The route's own `stack_moved` says the comparison drawn may be gone, so the page reads
   // the stack at once, not at its next poll, and keeps its offer.
   const readsBefore = stackReads;
-  reads[4].answer({
+  reads[5].answer({
     stack: 70,
     carrier: 10,
     carrier_url: "https://github.com/octo/demo/pull/8",
@@ -731,22 +760,19 @@ async function run() {
   assert.equal(stackReads - readsBefore, 1, "the route's stack_moved reads the stack now");
   assert.notEqual(container.querySelector(".github-pull-stack-take"), null, "and offers it");
   const kept = listed();
-  // Back on the tab before taking the new comparison: the guide is not the one read at the
-  // comparison drawn, so nothing is read there, and the stack's words say why. The steps
-  // went with the view the tab disposed, and the route has only the guide pinned again.
   handle.setTab("changes");
   await settle();
   handle.setTab("guided");
   await settle();
-  assert.equal(reads.length, 5, "reopened, the guide reads nothing at the comparison drawn");
+  assert.equal(reads.length, 6, "reopened, the guide reads nothing at the comparison drawn");
   assert.equal(said(), MOVED);
   report.carrier_moved = {
-    asks: asks(reads[3]),
+    asks: asks(reads[4]),
     step_refused: MOVED,
     steps_kept: kept,
-    route_refused_step: reads[4].asked.get("step"),
+    route_refused_step: reads[5].asked.get("step"),
     route_refused_reads_stack: stackReads - readsBefore,
-    reopened_reads: reads.length - 5,
+    reopened_reads: reads.length - 6,
     reopened_steps: listed(),
   };
 
@@ -755,25 +781,25 @@ async function run() {
   container.querySelector(".github-pull-stack-take").events.get("click")();
   await settle();
   assert.ok(documents.every((drawn) => drawn.disposed) && patches.every((drawn) => drawn.disposed));
-  assert.equal(reads.length, 6);
-  assert.equal(asks(reads[5]), `70 1 ${movedTo.left} ${movedTo.right} ${movedTo.key}`);
-  report.taken = { asks: asks(reads[5]), earlier_views_disposed: true };
+  assert.equal(reads.length, 7);
+  assert.equal(asks(reads[6]), `70 1 ${movedTo.left} ${movedTo.right} ${movedTo.key}`);
+  report.taken = { asks: asks(reads[6]), earlier_views_disposed: true };
 
   // Leaving the tab while that read is on its way disposes the view; the read goes on for
   // the document's keep of the guide's answers (guide-reads.js), and its late answer draws
   // nothing.
   handle.setTab("changes");
   await settle();
-  assert.equal(reads[5].signal.aborted, false);
+  assert.equal(reads[6].signal.aborted, false);
   assert.equal(container.querySelector(".github-pull-guided-review"), null);
-  reads[5].answer(step(revision(3), 1, pinsOf(movedTo)));
+  reads[6].answer(step(revision(3), 1, pinsOf(movedTo)));
   await settle();
   assert.equal(container.querySelector(".github-pull-guided-review"), null);
   const changes = drawings.findLast((drawing) => drawing.render)?.render;
   assert.equal(changes.summary, false, "the header draws the Diff summary, the diff none");
   report.left = {
     tab: active(),
-    read_aborted: reads[5].signal.aborted,
+    read_aborted: reads[6].signal.aborted,
     // The header's Diff summary, once for each comparison drawn, and the diffs drawn.
     summaries_drawn: files.summaries,
     diffs_drawn: files.rendered,

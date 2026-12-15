@@ -8478,12 +8478,11 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 
 /* A notice in the history list is its sentence, then its control: Retry after a page that
-   failed, Refresh after history that moved. They share a line where both fit and wrap
-   where they do not, a toolbar's one spacing apart either way. As a plain block a failed
-   page's Retry touched its sentence's last word, both edges at 224.31 px in a 300 px
-   column (measured in Chrome on 2026-11-24, mb-qkvr). */
-.git-history-failed,
-.git-history-stale {
+   failed. They share a line where both fit and wrap where they do not, a toolbar's one
+   spacing apart either way. As a plain block a failed page's Retry touched its sentence's
+   last word, both edges at 224.31 px in a 300 px column (measured in Chrome on 2026-11-24,
+   mb-qkvr). */
+.git-history-failed {
   display: flex;
   flex-wrap: wrap;
   align-items: center;

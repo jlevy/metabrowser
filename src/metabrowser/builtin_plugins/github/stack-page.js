@@ -48,23 +48,20 @@
 // keeps the repository's list probed so that the catalog keeps reporting every member's
 // head (docs/project/specs/done/plan-2026-11-24-stack-review.md, "Staying Current").
 //
-// A comparison drawn stays drawn while the stack moves, since the server keeps answering a
-// pair it gave, and keeps the one each poll names `since` (pull_stack_retained.py); a new
-// one is drawn, kept from, or offered by one rule (`answerAction`). One the reader would see
-// no difference in, the same two commits and the same files, is no change: the drawn one
-// stays, nothing is drawn again, and a later notice says what changed since that answer.
-// Any other, until the reader does anything on the page, is drawn in its place silently,
-// since a stack whose members' records arrive one by one catches up and has not changed;
-// after that it is offered, its notice saying what changed in each member (`changeText`),
-// from the members of the two answers and the commits each new head adds (`moved`, which
-// the poll asks `since` the comparison drawn), naming no member whose new head the drawn
-// comparison already shows, or, while a member it waits on is fetched, held until it
-// arrives. An answer without `moved` says the server no longer keeps the comparison drawn:
-// the new one is drawn in its place if it looks the same, and otherwise offered at once.
+// A comparison follows the stack automatically through the SDK's `resolveLiveComparison`
+// (`answerAction`), matching single-PR Changes (`filesAction` in pull-page.js). One the
+// reader would see no difference in, the same two commits and the same files, stays drawn
+// while the server still retains it (`since` / `pull_stack_retained.py`). While a member it
+// waits on is actively fetching and the drawn pair is still retained, the new comparison is
+// held briefly so the page does not repaint twice mid-refresh; once settled (or if the drawn
+// pair was evicted), it is adopted automatically with a quiet note naming what changed
+// (`changeText`) and a link back to the earlier comparison when retained. Only when the
+// reader explicitly clicks "Show earlier comparison" (`pinned: true`) does `answerAction`
+// return `"offer"` with "Show the new comparison".
 // `bodyPlan` decides what the body does with each answer, and a file is scrolled to once,
 // when the reader opens it, never again by a later answer. Guided Review stays with it
-// (`guideShown`): the guide is read again when the reader takes the comparison offered, or
-// when the description that carries it changes.
+// (`guideShown`): the guide is read again when the comparison updates, or when the
+// description that carries it changes.
 //
 // tests/dom/github-stack-page-session.js runs the pure parts and the controller here from
 // the command line.
@@ -243,48 +240,40 @@ export function comparisonLook(envelope) {
 }
 
 /**
- * What a new answer does to the comparison the body draws: `wait` while there is none to
- * show, `show` the first, and `keep` the drawn one while the stack is pending or cannot be
- * shown, and for another comparison that looks the same (`comparisonLook`), since nothing
- * the reader sees would change; any other is drawn in its place, `adopt`, before the reader
- * has done anything on the page, is held, `hold`, while a member it waits on is fetched, and
- * is otherwise offered, `offer`, for the reader to take.
- *
- * The server keeps the comparison drawn while the page's poll names it (`since`), and says
- * so in `moved`, which it answers only for a comparison it keeps. An answer with another
- * comparison and no `moved` says the drawn one is gone, so the reads of what is drawn would
- * be refused: one that looks the same is drawn in its place at once, and any other is
- * offered without waiting for a member's fetch, so the reader always has a way on.
+ * What a new answer does to the comparison the body draws, delegated to the shared SDK
+ * contract `window.metabrowser.resolveLiveComparison`: `wait` while there is none to show,
+ * `show` the first, `keep` while pending/absent or while an equivalent look stays retained,
+ * `hold` while a member it waits on is actively fetching and the drawn pair is retained,
+ * `adopt` automatically once settled (or if the drawn pair was evicted), and `offer` only
+ * when the reader explicitly pinned an earlier comparison (`body.pinned === true`).
  *
  * @param {StackBody} body
  * @param {StackEnvelope | null} envelope
- * @param {boolean} interacted Whether the reader has scrolled, clicked, pressed a key, or
- *   opened a tab or a file on the page.
  * @param {number[]} failed The members whose fetch ended without a usable record.
+ * @param {{since?: string | null, resolve?: Window["metabrowser"]["resolveLiveComparison"]}} [options]
  * @returns {"wait" | "show" | "keep" | "adopt" | "hold" | "offer"}
  */
-export function answerAction(body, envelope, interacted, failed) {
+export function answerAction(body, envelope, failed, options = {}) {
   const next = envelope?.state === "current" ? (envelope.comparison ?? null) : null;
-  if (envelope === null || next === null) {
-    return body.drawn === null ? "wait" : "keep";
-  }
-  if (body.drawn === null) {
-    return "show";
-  }
-  if (next.key === body.drawn.key) {
-    return "keep";
-  }
-  const kept = envelope.moved !== null;
-  if (comparisonLook(envelope) === comparisonLook(body.answer)) {
-    return kept ? "keep" : "adopt";
-  }
-  if (!interacted) {
-    return "adopt";
-  }
-  if (!kept) {
-    return "offer";
-  }
-  return envelope.pending.some((number) => !failed.includes(number)) ? "hold" : "offer";
+  const drawnKey = body.drawn?.key ?? null;
+  const retained =
+    envelope !== null && envelope.moved !== null && envelope.moved.since === drawnKey;
+  const equivalent =
+    next !== null &&
+    body.drawn !== null &&
+    comparisonLook(envelope) === comparisonLook(body.answer);
+  const askedForDrawn = options.since === undefined || options.since === drawnKey;
+  const kept = retained || (!askedForDrawn && equivalent);
+  const resolve = options.resolve ?? window.metabrowser.resolveLiveComparison;
+  const decision = resolve({
+    drawnKey,
+    nextKey: next?.key ?? null,
+    equivalent,
+    pending: envelope?.pending.some((number) => !failed.includes(number)) ?? false,
+    pinned: body.pinned === true,
+    kept,
+  });
+  return decision === "follow" ? "adopt" : decision;
 }
 
 // How many changes a notice of a new comparison names before it counts the rest.
@@ -611,7 +600,7 @@ export function pollDelay(envelope, visible, busy = false) {
  * members it could not fetch. `take` shows the new comparison; `retry` asks again for the
  * members named.
  *
- * @typedef {{kind: "read" | "change" | "absent" | "lacking" | "failed", text: string, severity: "error" | "warning" | null, action: "take" | "retry" | null, pulls?: number[]}} StackNotice
+ * @typedef {{kind: "read" | "change" | "absent" | "lacking" | "failed", text: string, severity: "error" | "warning" | null, action: "take" | "earlier" | "retry" | null, pulls?: number[]}} StackNotice
  */
 
 /**
@@ -637,16 +626,15 @@ function failedNotices(failed) {
  * @param {StackEnvelope | null} envelope
  * @param {StackBody} body
  * @param {number[]} failed
- * @param {boolean} interacted
  * @param {boolean} active
  */
-export function stackUpdating(envelope, body, failed, interacted, active) {
+export function stackUpdating(envelope, body, failed, active) {
   return (
     active &&
     envelope !== null &&
     body.drawn !== null &&
     envelope.state !== "absent" &&
-    (envelope.state === "pending" || answerAction(body, envelope, interacted, failed) === "hold") &&
+    (envelope.state === "pending" || answerAction(body, envelope, failed) === "hold") &&
     envelope.members.some(
       (member) =>
         member.fetching === true &&
@@ -658,18 +646,19 @@ export function stackUpdating(envelope, body, failed, interacted, active) {
 
 /**
  * What the header's notice boxes say, in order: the read's failure, then what became of
- * the stack since the drawn comparison (`answerAction`): a new comparison offered, saying
- * what changed (`changeText`), then the members its top lacks and terminal fetch failures.
- * With nothing drawn, the body says why itself (`bodyPlan`).
+ * the stack since the drawn comparison (`answerAction`): a newer comparison offered while
+ * the reader pinned an earlier one, or a quiet note naming what changed when the page
+ * automatically followed a newer comparison (with a way back when retained), then the
+ * members its top lacks and terminal fetch failures.
  *
  * @param {StackEnvelope | null} envelope
  * @param {StackBody} body What the body draws.
  * @param {string | null} error
  * @param {number[]} failed The members whose fetch ended without a usable record.
- * @param {boolean} interacted Whether the reader has done anything on the page.
+ * @param {{since?: string | null, resolve?: Window["metabrowser"]["resolveLiveComparison"]}} [options]
  * @returns {StackNotice[]}
  */
-export function statusNotices(envelope, body, error, failed, interacted) {
+export function statusNotices(envelope, body, error, failed, options = {}) {
   /** @type {StackNotice[]} */
   const notices = [];
   if (error !== null) {
@@ -684,13 +673,26 @@ export function statusNotices(envelope, body, error, failed, interacted) {
   if (envelope === null || body.drawn === null) {
     return notices;
   }
-  const action = answerAction(body, envelope, interacted, failed);
+  const action = answerAction(body, envelope, failed, options);
   if (action === "offer") {
+    const preserved =
+      envelope.moved?.since !== body.drawn.key &&
+      body.pinnedText != null &&
+      envelope.comparison?.key === body.pinnedText.key
+        ? body.pinnedText.text
+        : null;
     notices.push({
       kind: "change",
-      text: changeText(body.answer, envelope),
+      text: preserved ?? changeText(body.answer, envelope),
       severity: null,
       action: "take",
+    });
+  } else if (body.followed !== null && envelope.state === "current") {
+    notices.push({
+      kind: "change",
+      text: body.followed.text,
+      severity: null,
+      action: body.followed.earlier !== null ? "earlier" : null,
     });
   }
   // Omissions describe the comparison on screen, including while a replacement waits.
@@ -719,11 +721,16 @@ export function statusNotices(envelope, body, error, failed, interacted) {
 
 /**
  * What the body shows and has shown: the comparison drawn and the answer that named it, the
- * key of what is mounted ("" for nothing or a notice), whether that mount has finished, and
- * a file to scroll to once, which the reader's opening a file sets and the scroll clears.
+ * key of what is mounted ("" for nothing or a notice), whether that mount has finished, a
+ * file to scroll to once, whether the reader explicitly pinned an earlier comparison, and
+ * what changed when the page automatically followed a newer comparison.
  *
+ * @typedef {{drawn: StackComparison, answer: StackEnvelope}} EarlierStackComparison
+ * @typedef {{text: string, earlier: EarlierStackComparison | null}} FollowedStackChange
+ * @typedef {{key: string, text: string}} PinnedOfferText
  * @typedef {{drawn: StackComparison | null, answer: StackEnvelope | null, shown: string,
- *   ready: boolean, jump: string | null}} StackBody
+ *   ready: boolean, jump: string | null, pinned: boolean,
+ *   followed: FollowedStackChange | null, pinnedText?: PinnedOfferText | null}} StackBody
  */
 
 /** The body before any answer. @type {StackBody} */
@@ -733,43 +740,89 @@ export const NO_BODY = Object.freeze({
   shown: "",
   ready: false,
   jump: null,
+  pinned: false,
+  followed: null,
+  pinnedText: null,
 });
 
 /**
- * The body after a new answer: its first comparison is drawn, and a later one is drawn in
- * its place when `answerAction` adopts it; otherwise the drawn one stays, while the stack is
- * pending or absent, while a new one looks the same, and while a new one is held or
- * offered. An answer kept from, the drawn one's or one that looks the same, becomes what a
- * later notice says changed since: the answer, at the comparison drawn, so a member whose
- * record caught up meanwhile is not named as a change.
+ * The body after a new answer: its first comparison is drawn, and a later settled one is
+ * adopted automatically unless the reader explicitly pinned an earlier comparison
+ * (`answerAction`). Adopting a visually different comparison records a quiet change note
+ * (`followed`) with the prior pair when the server retained it (`envelope.moved?.since ===
+ * body.drawn.key`).
  *
  * @param {StackBody} body
  * @param {StackEnvelope | null} envelope
- * @param {boolean} interacted Whether the reader has done anything on the page.
  * @param {number[]} failed The members whose fetch ended without a usable record.
+ * @param {{since?: string | null, resolve?: Window["metabrowser"]["resolveLiveComparison"]}} [options]
  * @returns {StackBody}
  */
-export function bodyAnswered(body, envelope, interacted, failed) {
-  const action = answerAction(body, envelope, interacted, failed);
+export function bodyAnswered(body, envelope, failed, options = {}) {
+  const action = answerAction(body, envelope, failed, options);
   if (envelope === null) {
     return body;
   }
-  if (action === "show" || action === "adopt") {
-    return { ...body, drawn: envelope.comparison, answer: envelope };
+  if (action === "show") {
+    return {
+      ...body,
+      drawn: envelope.comparison,
+      answer: envelope,
+      pinned: false,
+      pinnedText: null,
+      followed: null,
+    };
+  }
+  const drawnKey = body.drawn?.key ?? null;
+  const retained = envelope.moved !== null && envelope.moved.since === drawnKey;
+  if (action === "adopt") {
+    const sameLook =
+      body.drawn !== null && comparisonLook(envelope) === comparisonLook(body.answer);
+    const followed = sameLook
+      ? body.followed === null
+        ? null
+        : retained
+          ? body.followed
+          : { ...body.followed, earlier: null }
+      : {
+          text: changeText(body.answer, envelope),
+          earlier:
+            retained && body.drawn !== null && body.answer !== null
+              ? { drawn: body.drawn, answer: body.answer }
+              : null,
+        };
+    return {
+      ...body,
+      drawn: envelope.comparison,
+      answer: envelope,
+      pinned: false,
+      pinnedText: null,
+      followed,
+    };
+  }
+  if (envelope.state === "absent") {
+    return body.followed === null ? body : { ...body, followed: null };
   }
   const next = envelope.state === "current" ? envelope.comparison : null;
-  if (action !== "keep" || next === null || body.drawn === null || body.answer === envelope) {
+  if (
+    action !== "keep" ||
+    next === null ||
+    body.drawn === null ||
+    (body.answer === envelope && !body.pinned)
+  ) {
     return body;
   }
   return {
     ...body,
     answer: next.key === body.drawn.key ? envelope : { ...envelope, comparison: body.drawn },
+    pinned: false,
+    pinnedText: null,
   };
 }
 
 /**
- * The body after the reader takes the comparison offered: the answer's own, whatever it
- * holds or offers, since the reader asked for it.
+ * The body after the reader takes the comparison offered: unpins and adopts the answer's
+ * own comparison.
  *
  * @param {StackBody} body
  * @param {StackEnvelope | null} envelope
@@ -779,7 +832,39 @@ export function bodyTaken(body, envelope) {
   const next = envelope?.state === "current" ? (envelope.comparison ?? null) : null;
   return envelope === null || next === null || next.key === body.drawn?.key
     ? body
-    : { ...body, drawn: next, answer: envelope };
+    : {
+        ...body,
+        drawn: next,
+        answer: envelope,
+        pinned: false,
+        pinnedText: null,
+        followed: null,
+      };
+}
+
+/**
+ * The body after the reader explicitly goes back to the earlier comparison named by a
+ * quiet auto-follow note: pins that earlier comparison so later polls offer instead of
+ * overwriting it.
+ *
+ * @param {StackBody} body
+ * @returns {StackBody}
+ */
+export function bodyEarlier(body) {
+  const earlier = body.followed?.earlier ?? null;
+  return earlier === null
+    ? body
+    : {
+        ...body,
+        drawn: earlier.drawn,
+        answer: earlier.answer,
+        pinned: true,
+        pinnedText:
+          body.drawn === null || body.followed === null
+            ? null
+            : { key: body.drawn.key, text: body.followed.text },
+        followed: null,
+      };
 }
 
 /**
@@ -799,28 +884,6 @@ export function drawnCurrent(body, envelope) {
     return null;
   }
   return current.key === body.drawn.key || comparisonLook(envelope) === comparisonLook(body.answer);
-}
-
-// Keys pressed alone that begin a chord, as one that leaves the page for another window or
-// tab does, and so are not the reader's move on the page.
-const MODIFIER_KEYS = Object.freeze(new Set(["Shift", "Control", "Alt", "AltGraph", "Meta"]));
-
-/**
- * Whether a key the document hears is the reader's move on the page: one pressed with focus
- * in the page, or on nothing in particular, the document's body or root, and not a modifier
- * pressed alone. A key typed into the shell's own fields is not.
- *
- * @param {{key: string, target: unknown}} event
- * @param {{contains(node: unknown): boolean}} container The page's own element.
- * @param {{body: unknown, documentElement: unknown}} doc
- * @returns {boolean}
- */
-export function readerKey(event, container, doc) {
-  if (MODIFIER_KEYS.has(event.key)) {
-    return false;
-  }
-  const { target } = event;
-  return target === doc.body || target === doc.documentElement || container.contains(target);
 }
 
 /**
@@ -941,7 +1004,7 @@ export function bodyMounted(body, key) {
  *   now(): number,
  *   isVisible(): boolean,
  *   since(): string | null,
- *   render(model: {envelope: StackEnvelope | null, error: string | null, failed: number[]}): void,
+ *   render(model: {envelope: StackEnvelope | null, error: string | null, failed: number[], since?: string | null}): void,
  * }} StackDependencies
  */
 
@@ -960,6 +1023,8 @@ export function createStackController(deps, options) {
   const stackRoute = `${STACK_ROUTE}?number=${options.number}`;
   /** @type {StackEnvelope | null} */
   let envelope = null;
+  /** The `since` key that produced `envelope`. @type {string | null} */
+  let answeredSince = null;
   /** @type {string | null} */
   let error = null;
   /** @type {string | null} */
@@ -1072,6 +1137,7 @@ export function createStackController(deps, options) {
       }
       if (response.status === 200 && isStackEnvelope(response.body)) {
         envelope = response.body;
+        answeredSince = since;
         etag = response.etag;
         error = null;
         changed = true;
@@ -1110,7 +1176,7 @@ export function createStackController(deps, options) {
       changed = true;
     }
     if (changed) {
-      deps.render({ envelope, error, failed });
+      deps.render({ envelope, error, failed, since: answeredSince });
     }
     askWhatIsDue();
     if (readAgain) {
@@ -1144,6 +1210,7 @@ export function createStackController(deps, options) {
 
   return Object.freeze({
     start,
+    reading: () => activeRead !== null,
     /** Ask again for each member whose fetch failed, as the reader's Retry does. */
     retry() {
       for (const [key, ask] of asks) {
@@ -1153,7 +1220,7 @@ export function createStackController(deps, options) {
       }
       if (failedShown !== "[]") {
         failedShown = "[]";
-        deps.render({ envelope, error, failed: [] });
+        deps.render({ envelope, error, failed: [], since: answeredSince });
       }
       return start();
     },
@@ -1722,6 +1789,8 @@ export function mountStackPage(container, ctx, mb) {
   let tab = shownTab(routeTab, null, guide);
   /** @type {StackEnvelope | null} */
   let envelope = null;
+  /** The `since` key that produced `envelope`. @type {string | null | undefined} */
+  let envelopeSince = undefined;
   /** @type {string | null} */
   let error = null;
   /** @type {number[]} */
@@ -1736,9 +1805,6 @@ export function mountStackPage(container, ctx, mb) {
   let knownSource = null;
   /** What the body shows (`bodyPlan`). @type {StackBody} */
   let shown = NO_BODY;
-  /** Whether the reader has done anything on the page, after which a new comparison that
-   * looks different is offered rather than drawn (`answerAction`). */
-  let interacted = false;
   /** @type {{dispose?: () => void, scrollToFile?: (path: string) => unknown} | null} */
   let handle = null;
   /** The guide's view while Guided Review is drawn, told each revision of the description
@@ -1824,6 +1890,10 @@ export function mountStackPage(container, ctx, mb) {
     "Show the new comparison",
   ]);
   take.addEventListener("click", () => takeComparison(), { signal: listening.signal });
+  const earlier = h("button", { type: "button", class: "btn github-pull-stack-take" }, [
+    "Show earlier comparison",
+  ]);
+  earlier.addEventListener("click", () => showEarlierComparison(), { signal: listening.signal });
   const retry = h("button", { type: "button", class: "btn github-pull-remedy" }, ["Retry"]);
   retry.addEventListener("click", () => retryStack(), { signal: listening.signal });
   /** The status line's numbered controls, as a pull request's (`numberHeaderControls`).
@@ -2157,7 +2227,13 @@ export function mountStackPage(container, ctx, mb) {
         held.copy.replaceChildren(...words);
         place(held.row, [
           held.message,
-          ...(notice.action === "retry" ? [retry] : notice.action === "take" ? [take] : []),
+          ...(notice.action === "retry"
+            ? [retry]
+            : notice.action === "take"
+              ? [take]
+              : notice.action === "earlier"
+                ? [earlier]
+                : []),
         ]);
       }
     }
@@ -2185,8 +2261,8 @@ export function mountStackPage(container, ctx, mb) {
     paintNotices(
       status,
       [
-        ...notices.filter((notice) => notice.action !== "take"),
-        ...notices.filter((notice) => notice.action === "take"),
+        ...notices.filter((notice) => notice.action !== "take" && notice.action !== "earlier"),
+        ...notices.filter((notice) => notice.action === "take" || notice.action === "earlier"),
       ],
       headerNotices,
       updating ? headerProgress : null,
@@ -2199,6 +2275,8 @@ export function mountStackPage(container, ctx, mb) {
     }
     if (notices.some((notice) => notice.action === "take")) {
       numbered.set("take", { element: take, run: takeComparison });
+    } else if (notices.some((notice) => notice.action === "earlier")) {
+      numbered.set("earlier", { element: earlier, run: showEarlierComparison });
     }
     numberHeaderControls(mb.shortcuts, headerNumbers, numbered, listening.signal);
   }
@@ -2223,7 +2301,7 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   function paintHeader() {
-    const notices = statusNotices(envelope, shown, error, failed, interacted);
+    const notices = statusNotices(envelope, shown, error, failed, { since: envelopeSince });
     const model = stackHeader(
       envelope,
       known,
@@ -2246,7 +2324,6 @@ export function mountStackPage(container, ctx, mb) {
         envelope,
         shown,
         failed,
-        interacted,
         globalThis.navigator?.onLine !== false && activityConfirmed && error === null,
       ),
     );
@@ -2546,38 +2623,24 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   function takeComparison() {
+    const prev = shown.drawn?.key ?? null;
     shown = bodyTaken(shown, envelope);
     paintHeader();
     void paintBody();
+    if (shown.drawn?.key !== prev && controller.reading()) {
+      void controller.start();
+    }
   }
 
-  // What the reader does on the page: a wheel, a finger, a click, or a scrollbar in the pane
-  // that scrolls it, and a key on the page (`readerKey`), as a pull request's page tells the
-  // reader's own scroll from the browser's; opening a tab or a file is the reader's too
-  // (`setTab`, `showFile`). From then on a new comparison that looks different is offered,
-  // not drawn (`answerAction`).
-  const pane = /** @type {HTMLElement} */ (
-    container.closest("[data-kpress-viewport]") ?? container
-  );
-  const interact = () => {
-    interacted = true;
-  };
-  for (const type of ["wheel", "touchstart", "pointerdown"]) {
-    pane.addEventListener(type, interact, {
-      capture: true,
-      passive: true,
-      signal: listening.signal,
-    });
+  function showEarlierComparison() {
+    const prev = shown.drawn?.key ?? null;
+    shown = bodyEarlier(shown);
+    paintHeader();
+    void paintBody();
+    if (shown.drawn?.key !== prev) {
+      void controller.start();
+    }
   }
-  document.addEventListener(
-    "keydown",
-    (event) => {
-      if (readerKey(event, container, document)) {
-        interacted = true;
-      }
-    },
-    { capture: true, signal: listening.signal },
-  );
 
   /** Retry: the stack read again, and a Diff summary whose draw failed drawn again. */
   function retryStack() {
@@ -3097,6 +3160,7 @@ export function mountStackPage(container, ctx, mb) {
       render(model) {
         const fetchedAt = envelope?.fetched_at;
         envelope = model.envelope;
+        envelopeSince = model.since;
         if (fetchedAt !== envelope?.fetched_at) {
           for (const listener of refreshDetailListeners) {
             listener();
@@ -3104,7 +3168,7 @@ export function mountStackPage(container, ctx, mb) {
         }
         error = model.error;
         failed = model.failed;
-        shown = bodyAnswered(shown, envelope, interacted, failed);
+        shown = bodyAnswered(shown, envelope, failed, { since: envelopeSince });
         guide = guideShown(guide, envelope);
         tab = shownTab(routeTab, envelope, guide);
         paintHeader();
@@ -3173,10 +3237,7 @@ export function mountStackPage(container, ctx, mb) {
   /** @param {string} next */
   function setTab(next) {
     routeTab = next;
-    const before = tab;
     tab = shownTab(next, envelope, guide);
-    // Another tab is the reader's: the shell lands the page on its own route's too.
-    interacted ||= tab !== before && before !== "";
     shown = bodyOpened(shown, "");
     paintTabs();
     void paintBody();
@@ -3184,7 +3245,6 @@ export function mountStackPage(container, ctx, mb) {
 
   /** @param {string} path */
   function showFile(path) {
-    interacted = true;
     routeTab = "changes";
     tab = "changes";
     shown = bodyOpened(shown, path);

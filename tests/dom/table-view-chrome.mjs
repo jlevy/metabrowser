@@ -356,12 +356,11 @@ async function main() {
       note: __t().q(".table-fit-note").hidden ? null : __t().q(".table-fit-note").textContent,
       overflows: __t().scroll.scrollWidth > __t().scroll.clientWidth + 1,
     })`);
-    // The toolbar keeps its box as the Live pill and the new-rows offer come and go: the
-    // controls before them stay put, and once shown each keeps its slot while hidden.
+    // The toolbar keeps its box as the Live pill comes and goes: the controls before it
+    // stay put, and once shown it keeps its slot while hidden.
     measured.toolbar = await chrome.evaluate(`(async () => {
       const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const pill = __t().q(".table-live-pill");
-      const offer = __t().q(".table-offer");
       const columns = __t().q(".table-columns-button");
       const note = __t().q(".table-fit-note");
       const bar = __t().q(".table-toolbar");
@@ -380,16 +379,9 @@ async function main() {
       await frame();
       const waiting = box();
       pill.hidden = false;
-      // Rows arrive above the reader's place, and the offer is taken.
-      offer.textContent = "1,234 new rows";
-      offer.dataset.slot = "";
-      offer.hidden = false;
       await frame();
-      const offered = box();
-      offer.hidden = true;
-      await frame();
-      const taken = box();
-      return { pillLive, live, waiting, offered, taken };
+      const returned = box();
+      return { pillLive, live, waiting, returned };
     })()`);
     await shot("4-fit");
     // `cols` names one field a parameter, repeated (docs/plugin-sdk-reference.md, "Table Sources").

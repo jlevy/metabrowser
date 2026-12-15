@@ -374,6 +374,128 @@ for (const name of [
   unsubscribeActive();
   store.dispose();
 
+  // Live-update SDK primitives: comparison resolution, virtualized scroll anchor, and DOM scroll anchor.
+  const { resolveLiveComparison, anchoredScrollTop, preserveScrollAnchor } =
+    require("./sdk-sandbox.js").createSdkSandbox().metabrowser;
+  check(
+    "live comparison waits with neither drawn nor next",
+    resolveLiveComparison({ drawnKey: null, nextKey: null }) === "wait",
+  );
+  check(
+    "live comparison shows first arrival",
+    resolveLiveComparison({ drawnKey: null, nextKey: "a" }) === "show",
+  );
+  check(
+    "live comparison keeps drawn when next absent or unchanged",
+    resolveLiveComparison({ drawnKey: "a", nextKey: null }) === "keep" &&
+      resolveLiveComparison({ drawnKey: "a", nextKey: "a" }) === "keep",
+  );
+  check(
+    "live comparison keeps equivalent pair when retained and follows when evicted",
+    resolveLiveComparison({ drawnKey: "a", nextKey: "b", equivalent: true, kept: true }) ===
+      "keep" &&
+      resolveLiveComparison({ drawnKey: "a", nextKey: "b", equivalent: true, kept: false }) ===
+        "follow",
+  );
+  check(
+    "live comparison holds only while pending and retained, and follows when settled or evicted",
+    resolveLiveComparison({ drawnKey: "a", nextKey: "b", pending: true, kept: true }) === "hold" &&
+      resolveLiveComparison({ drawnKey: "a", nextKey: "b", pending: true, kept: false }) ===
+        "follow" &&
+      resolveLiveComparison({ drawnKey: "a", nextKey: "b", pending: false, kept: true }) ===
+        "follow",
+  );
+  check(
+    "live comparison offers strictly when explicitly pinned",
+    resolveLiveComparison({ drawnKey: "a", nextKey: "b", pinned: true }) === "offer" &&
+      resolveLiveComparison({ drawnKey: "a", nextKey: "b", pinned: false }) === "follow",
+  );
+  check(
+    "anchoredScrollTop preserves virtual row offset and clamps at 0",
+    anchoredScrollTop({ anchorIndex: 12, rowHeight: 24, offset: 6, fallbackTop: 50 }) === 294 &&
+      anchoredScrollTop({ anchorIndex: -1, rowHeight: 24, offset: 6, fallbackTop: 50 }) === 50 &&
+      anchoredScrollTop({ anchorIndex: 0, rowHeight: 24, offset: -10, fallbackTop: 50 }) === 0,
+  );
+  check(
+    "anchoredScrollTop rejects non-finite inputs with a finite fallback",
+    anchoredScrollTop({ anchorIndex: Number.NaN, rowHeight: 24, offset: 0, fallbackTop: 50 }) ===
+      50 &&
+      anchoredScrollTop({
+        anchorIndex: 2,
+        rowHeight: Number.POSITIVE_INFINITY,
+        offset: 0,
+        fallbackTop: 50,
+      }) === 50 &&
+      anchoredScrollTop({ anchorIndex: 2, rowHeight: 24, offset: Number.NaN, fallbackTop: 50 }) ===
+        50 &&
+      anchoredScrollTop({ anchorIndex: -1, rowHeight: 24, offset: 0, fallbackTop: Number.NaN }) ===
+        0 &&
+      anchoredScrollTop({
+        anchorIndex: -1,
+        rowHeight: 24,
+        offset: 0,
+        fallbackTop: Number.POSITIVE_INFINITY,
+      }) === 0 &&
+      anchoredScrollTop({ anchorIndex: 1e308, rowHeight: 10, offset: 0, fallbackTop: 40 }) === 40,
+  );
+  let anchorTop = 100;
+  const scroller = {
+    scrollTop: 240,
+    getBoundingClientRect: () => ({ top: 20 }),
+  };
+  const anchorNode = {
+    isConnected: true,
+    getBoundingClientRect: () => ({ top: anchorTop }),
+  };
+  preserveScrollAnchor(
+    scroller,
+    () => anchorNode,
+    () => {
+      anchorTop += 72;
+    },
+  );
+  check(
+    "preserveScrollAnchor compensates scrollTop when content inserts above anchor",
+    scroller.scrollTop === 312,
+    String(scroller.scrollTop),
+  );
+  const topScroller = {
+    scrollTop: 0,
+    getBoundingClientRect: () => ({ top: 20 }),
+  };
+  preserveScrollAnchor(
+    topScroller,
+    () => anchorNode,
+    () => {
+      anchorTop += 48;
+    },
+  );
+  check(
+    "preserveScrollAnchor leaves scrollTop at 0 when reader is already at top",
+    topScroller.scrollTop === 0,
+    String(topScroller.scrollTop),
+  );
+  const detachedScroller = {
+    scrollTop: 200,
+    getBoundingClientRect: () => ({ top: 0 }),
+  };
+  let detachedMutated = false;
+  preserveScrollAnchor(
+    detachedScroller,
+    () => ({
+      element: { isConnected: false, getBoundingClientRect: () => ({ top: 0 }) },
+      resolve: () => ({ isConnected: true, getBoundingClientRect: () => ({ top: 320 }) }),
+    }),
+    () => {
+      detachedMutated = true;
+    },
+  );
+  check(
+    "preserveScrollAnchor skips scroll adjustment when before anchor is disconnected",
+    detachedMutated && detachedScroller.scrollTop === 200,
+    String(detachedScroller.scrollTop),
+  );
+
   if (failures.length) {
     console.error(`browser primitives FAILURES:\n- ${failures.join("\n- ")}`);
     process.exit(1);

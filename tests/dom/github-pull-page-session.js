@@ -110,6 +110,7 @@ globalThis.window = {
   // shell's own formatter.
   metabrowser: {
     shortCommit: require("./changed-files-tree-fixture.js").shellPainters().shortCommit,
+    ...require("./changed-files-tree-fixture.js").liveUpdateSdk(),
   },
 };
 

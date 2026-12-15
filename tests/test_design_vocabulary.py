@@ -1741,7 +1741,6 @@ _INHERITED_METADATA: tuple[tuple[str, str], ...] = (
     ("github/styles.css", ".github-pulls-empty"),
     ("github/styles.css", ".github-pulls-foot"),
     ("github/styles.css", ".github-pull-files-line"),
-    ("github/styles.css", ".github-pull-files-offer-floating"),
     ("structured-tree.css", ".tok-meta"),
 )
 
@@ -3325,6 +3324,89 @@ def test_no_pull_request_surface_says_it_may_be_out_of_date() -> None:
     assert sources
     for source in sources:
         assert "may be out of date" not in source.read_text(encoding="utf-8").lower(), source.name
+
+
+def test_live_updates_follow_automatically_by_construction() -> None:
+    """Every live view updates automatically in place through shared SDK primitives.
+
+    Guards the design-system rule ("Automatic Live Updates"): comparison controllers
+    delegate to `window.metabrowser.resolveLiveComparison` (where `"offer"` is only
+    reachable for an explicit user pin), scrolled lists and trees anchor through
+    `preserveScrollAnchor` or `anchoredScrollTop`, and no browser script or stylesheet
+    withholds refreshed rows behind timer, interaction, or above-viewport offer buttons.
+    """
+
+    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    assert "### Automatic Live Updates" in doc
+    assert "test_live_updates_follow_automatically_by_construction" in doc
+
+    pull_page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
+    stack_page = (REPO_ROOT / BUILTIN_PLUGINS / "github/stack-page.js").read_text(encoding="utf-8")
+    assert "window.metabrowser.resolveLiveComparison" in pull_page, (
+        "pull-page.js must use resolveLiveComparison"
+    )
+    assert "window.metabrowser.resolveLiveComparison" in stack_page, (
+        "stack-page.js must use resolveLiveComparison"
+    )
+
+    pull_files_view = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-files-view.js").read_text(
+        encoding="utf-8"
+    )
+    table_view = (REPO_ROOT / BUILTIN_PLUGINS / "table/table-view.js").read_text(encoding="utf-8")
+    assert "preserveScrollAnchor(" in pull_files_view, (
+        "pull-files-view.js must anchor scrolled live updates via preserveScrollAnchor"
+    )
+    assert "anchoredScrollTop(" in table_view, (
+        "table-view.js must anchor virtualized live updates via anchoredScrollTop"
+    )
+
+    forbidden = re.compile(
+        r"(?:\bLATE_ROWS_MS\b|\bofferFloats\b|\btable-offer\b|\bgit-history-stale\b"
+        r"|Show the updated list|History changed since this list loaded\."
+        r"|Show \$\{[^}]*\} more file)",
+    )
+    browser_sources = [
+        *STATIC.rglob("*.js"),
+        *STATIC.rglob("*.css"),
+        *(REPO_ROOT / BUILTIN_PLUGINS).rglob("*.js"),
+        *(REPO_ROOT / BUILTIN_PLUGINS).rglob("*.css"),
+    ]
+    offenders = [
+        f"{path.relative_to(REPO_ROOT)}: {match.group(0)}"
+        for path in sorted(browser_sources)
+        if (match := forbidden.search(path.read_text(encoding="utf-8"))) is not None
+    ]
+    assert not offenders, "Withheld live-update patterns are forbidden: " + ", ".join(offenders)
+
+    # Closed three-exception set: only these browser JS files may host an `"offer"`
+    # action (explicit user pin), `"Reload page"` notice (hard server revision switch),
+    # or `"Paused"` live-update toggle (explicit user pause).
+    js_sources = sorted([*STATIC.rglob("*.js"), *(REPO_ROOT / BUILTIN_PLUGINS).rglob("*.js")])
+    allowed_exceptions = {
+        '"offer"': {
+            "src/metabrowser/static/plugin-sdk-views.js",
+            "src/metabrowser/builtin_plugins/github/pull-page.js",
+            "src/metabrowser/builtin_plugins/github/stack-page.js",
+        },
+        '"Reload page"': {
+            "src/metabrowser/static/source-freshness.js",
+            "src/metabrowser/static/source-ref-selector.js",
+        },
+        '"Paused"': {
+            "src/metabrowser/builtin_plugins/table/table-model.js",
+            "src/metabrowser/builtin_plugins/table/table-view.js",
+        },
+    }
+    for token, allowed in allowed_exceptions.items():
+        actual = {
+            str(path.relative_to(REPO_ROOT))
+            for path in js_sources
+            if token in path.read_text(encoding="utf-8")
+        }
+        assert actual <= allowed, (
+            f"Live-update exception token {token} appeared outside its closed set: "
+            f"{sorted(actual - allowed)}"
+        )
 
 
 def _srgb(value: str) -> tuple[float, float, float]:

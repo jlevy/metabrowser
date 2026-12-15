@@ -281,16 +281,6 @@ export const FILE_WALK_SETTLE_MS = 120;
 // click (median 23, p90 42, n 17), none at this bound. OPEN_WAIT_MS's 100 would have been
 // within 6 ms of that maximum on a machine at load average 5.
 export const FILES_OPEN_HOLD_MS = 150;
-// A change to rows already drawn that arrives this long after the reader's last press or key,
-// or after the tree opened, is offered rather than drawn, so a drawn list a GitHub job extends
-// or replaces never moves under the reader without input. A tree with no rows drawn has
-// nothing to move: it draws its first rows whenever they come, and its loading line stands
-// until then. The bound separates two measured cases by more than five times each way: a
-// cached list answered within 94 ms of the click (FILES_OPEN_HOLD_MS's runs), and a list GitHub
-// fills took 2 to 5 s (the 2026-11-11 research). It is also the window in which Chrome's
-// layout-shift entry counts a shift as the input's; WebKit has no such entry, and growth
-// inside it still moves the rows below, as the reader's own click.
-export const LATE_ROWS_MS = 500;
 
 /**
  * What a failed listing says to a reader where the tree words it itself, beside copy.js's
@@ -352,18 +342,15 @@ export function fileListFailure(envelope, formatTime, formatCount) {
  * stale list says nothing of being stale: it is being refreshed, or its notice says why not.
  *
  * `opening` is an expanded tree still waiting, briefly, for its first read, which the paint
- * keeps closed; `offer` stands in for a change to rows already drawn that came with no recent
- * input (`LATE_ROWS_MS`), a list's further pages or a refresh that replaces it, which the tree
- * offers instead of drawing. It is on the line when the line is already shown, and
- * `offerFloats` over the tree's top when it is not, so offering moves nothing either. A tree
- * with no rows drawn never has an offer: it shows its loading line, or a notice, until its
- * first rows come, and draws them however late.
+ * keeps closed. Once open, every arriving page or refreshed file list updates the rows
+ * automatically in place ("Automatic Live Updates" in docs/design-system.md).
  *
  * @typedef {{
  *   number: number,
  *   expanded: boolean,
  *   rows: TreeRow[],
  *   rowsVersion: number,
+ *   listVersion: number,
  *   label: string,
  *   line: string | null,
  *   notice: {severity: "warning" | "error" | null, text: string, action: "retry" | null, help?: "install" | "update"} | null,
@@ -371,18 +358,11 @@ export function fileListFailure(envelope, formatTime, formatCount) {
  *   refreshing: boolean,
  *   live: string,
  *   opening: boolean,
- *   offer: string | null,
- *   offerFloats: boolean,
  * }} FileTreeModel
  */
 
 /**
- * `withheld` is how many files the rows held and not drawn list, and `drawn` how many the
- * drawn tree lists. An offer stands in only for a change to drawn rows, so it needs `drawn`:
- * the controller never holds rows from a tree with none drawn. `withheld` is 0, not absent,
- * when what is held is a list of no files, or no list at all, which are offered too;
- * `listed` is false for no list at all. The offer says what is held, not what the latest
- * answer says: a refresh's answer carries no rows, so the offer stands until rows are read.
+ * Describe the tree's model for what it draws.
  *
  * @param {FilesEnvelope | null} envelope
  * @param {{
@@ -391,72 +371,24 @@ export function fileListFailure(envelope, formatTime, formatCount) {
  *   expanded: boolean,
  *   rows: TreeRow[],
  *   rowsVersion: number,
+ *   listVersion?: number,
  *   asking: boolean,
  *   recentMissing?: boolean,
  *   error: string | null,
  *   formatTime: (iso: string) => string,
  *   formatCount: (count: number) => string,
  *   opening?: boolean,
- *   withheld?: number,
- *   listed?: boolean,
- *   drawn?: number,
- *   floats?: boolean,
  * }} held
  * @returns {FileTreeModel}
  */
 export function describeFileTree(envelope, held) {
-  const model = describeDrawnTree(envelope, held);
-  const withheld = held.withheld ?? 0;
-  const drawn = held.drawn ?? 0;
-  // With no rows held, what is held is either a list of no files or no list at all, as an
-  // answer said; either replaces every drawn row as well.
-  const none = held.withheld === 0 && drawn > 0 && envelope !== null;
-  if (none && held.listed === false) {
-    // The rows drawn stay as the files last listed, while the list is listed again or its
-    // notice says why not; they breathe rather than sit under the loading line, as rows
-    // drawn always do, and the offer tells the reader they are no longer the list.
-    if (model.loading) {
-      model.loading = false;
-      model.refreshing = true;
-    }
-    model.offer = "Show the updated list (not listed)";
-    model.offerFloats = held.floats === true;
-  } else if (none) {
-    // The rows drawn stay until the reader asks for the empty list, so the line does not say
-    // there are none while they show; it says so once they are gone.
-    if (listsNoFiles(envelope)) {
-      model.line = null;
-    }
-    model.offer = "Show the updated list (no files)";
-    model.offerFloats = held.floats === true;
-    model.live = model.notice?.text ?? "No files listed";
-  } else if (withheld > 0 && drawn > 0) {
-    // What is drawn keeps its line and notices; the offer only joins them.
-    const more = withheld - drawn;
-    model.offer =
-      more > 0
-        ? `Show ${plural(more, "more file", held.formatCount)}`
-        : `Show the updated list of ${plural(withheld, "file", held.formatCount)}`;
-    model.offerFloats = held.floats === true;
-    model.live = model.notice?.text ?? `${plural(withheld, "file", held.formatCount)} listed`;
-  }
-  return model;
-}
-
-/**
- * The tree's model for what it draws, without an offer.
- *
- * @param {FilesEnvelope | null} envelope
- * @param {Parameters<typeof describeFileTree>[1]} held
- * @returns {FileTreeModel}
- */
-function describeDrawnTree(envelope, held) {
   /** @type {FileTreeModel} */
   const model = {
     number: held.number,
     expanded: held.expanded,
     rows: held.rows,
     rowsVersion: held.rowsVersion,
+    listVersion: held.listVersion ?? 0,
     label: held.label ?? pullFilesLabel(held.number),
     line: null,
     notice: null,
@@ -464,8 +396,6 @@ function describeDrawnTree(envelope, held) {
     refreshing: false,
     live: "",
     opening: held.opening === true,
-    offer: null,
-    offerFloats: false,
   };
   if (envelope === null) {
     model.loading = held.error === null;
@@ -659,8 +589,7 @@ export function isFilesEnvelope(value) {
  *   open(route: {file: string, replace: boolean, jumped: boolean}): void,
  *   routable?(path: string): boolean,
  *   leave(): void,
- *   lastInput?(): number | null,
- *   held?(hold: "opening" | "lateRows", heldMs: number, outcome: "met" | "failed" | "bound" | "reader" | "closed" | "withdrawn"): void,
+ *   held?(hold: "opening", heldMs: number, outcome: "met" | "failed" | "bound" | "closed"): void,
  *   tree: MetabrowserChangedFilesTree | (() => PromiseLike<MetabrowserChangedFilesTree>),
  * }} FileTreeDependencies
  */
@@ -710,6 +639,7 @@ export function createFileTreeController(deps, options) {
   /** @type {Map<string, number>} */
   let index = new Map();
   let version = 0;
+  let listVersion = 0;
   let expanded = false;
   let shown = options.shown !== false;
   let disposed = false;
@@ -746,17 +676,8 @@ export function createFileTreeController(deps, options) {
   let opening = false;
   /** @type {unknown} */
   let openTimer = null;
-  /** Rows held and offered, not drawn: a change to rows drawn that came with no recent input. */
-  let withheld = false;
-  /** The held rows' offer floats over a drawn tree whose line was not shown. */
-  let offerFloats = false;
-  /** Whether the last paint showed the tree's line. */
-  let lineShown = false;
-  /** When the tree last opened, by `now()`: lateness counts from it before any input. */
-  /** @type {number | null} */
+  /** When the tree last opened, by `now()`. @type {number | null} */
   let openedAt = null;
-  /** When the held rows were first held, for the hold's span. @type {number | null} */
-  let heldSince = null;
 
   function live() {
     return expanded && shown && !disposed && deps.isVisible();
@@ -769,20 +690,13 @@ export function createFileTreeController(deps, options) {
       expanded,
       rows,
       rowsVersion: version,
+      listVersion,
       asking: refreshRequest !== null,
       recentMissing: recentMissing(),
       error: error?.message ?? null,
       formatTime: deps.formatTime,
       formatCount: deps.formatCount,
       opening,
-      ...(withheld
-        ? {
-            withheld: holder.rows().length,
-            listed: holder.listed(),
-            drawn: tree?.files ?? 0,
-            floats: offerFloats,
-          }
-        : {}),
     });
   }
 
@@ -802,54 +716,12 @@ export function createFileTreeController(deps, options) {
     }
   }
 
-  /**
-   * Whether rows arriving now came without a recent press or key. The tree's own opening is a
-   * reference too, so on a landing, where the address opened it with no input yet, a change to
-   * drawn rows that takes longer than `LATE_ROWS_MS` is offered as well. A host that reports
-   * no input at all (`lastInput` absent) draws every row as it comes.
-   */
-  function late() {
-    if (deps.lastInput === undefined) {
-      return false;
-    }
-    const last = deps.lastInput();
-    const reference =
-      last === null ? openedAt : openedAt === null ? last : Math.max(last, openedAt);
-    return reference !== null && deps.now() - reference > LATE_ROWS_MS;
-  }
-
-  /**
-   * End an offer's wait once, saying how long the rows were offered and why that ended: the
-   * reader asked for them, the tree closed with them still offered, or a later answer brought
-   * back the rows drawn.
-   *
-   * @param {"reader" | "closed" | "withdrawn"} why
-   */
-  function endOffer(why) {
-    if (withheld && heldSince !== null) {
-      deps.held?.("lateRows", deps.now() - heldSince, why);
-    }
-    heldSince = null;
-  }
-
-  /** Draw the rows the tree offered: the reader asked for them. */
-  function reveal() {
-    if (withheld) {
-      endOffer("reader");
-      withheld = false;
-      offerFloats = false;
-      rebuild();
-      render();
-    }
-  }
-
   // Compared without its rows, which their version stands for.
   function render() {
     if (disposed) {
       return;
     }
     const next = model();
-    lineShown = next.line !== null || next.loading || (next.offer !== null && !next.offerFloats);
     const key = JSON.stringify({ ...next, rows: null });
     if (key !== painted) {
       painted = key;
@@ -901,21 +773,9 @@ export function createFileTreeController(deps, options) {
     settleAnchor();
   }
 
-  /**
-   * Whether the rows held would draw the rows drawn now, the same rows in the same order, as a
-   * refresh that changes nothing does: drawing such a change moves nothing.
-   */
-  function drawsSameRows() {
-    const held = holder.rows();
-    if (rows.length === 0 || held.length === 0 || expansion === null || shared === null) {
-      return false;
-    }
-    const next = shared.visibleRows(shared.buildFileTree(held), expansion);
-    return next.length === rows.length && next.every((row, at) => row.id === rows[at]?.id);
-  }
-
   /** The tree again, from the rows held: the first rows decide which folders start open. */
   function rebuild() {
+    listVersion += 1;
     const held = shared === null ? [] : holder.rows();
     if (shared !== null && expansion === null && held.length > 0 && envelope !== null) {
       expansion = initialExpansion(envelope, options.autoExpandFiles);
@@ -1001,28 +861,14 @@ export function createFileTreeController(deps, options) {
   }
 
   /**
-   * A change to the rows held, drawn or held for the reader. A late change to rows already
-   * drawn waits for the reader: a list's further pages and a refresh that replaces it. A tree
-   * with no rows drawn has nothing to move, so its first rows are drawn whenever they come, as
-   * the reader who expanded it expects.
+   * Apply any change to the rows held immediately so the drawn tree always reflects the
+   * latest file list without requiring a manual reveal action.
    *
    * @param {boolean} changed
    * @returns {boolean} *changed*
    */
   function take(changed) {
-    if (changed && withheld && drawsSameRows()) {
-      // A later answer brought back the rows drawn: the offer has nothing to show.
-      endOffer("withdrawn");
-      withheld = false;
-      offerFloats = false;
-      rebuild();
-    } else if (changed && rows.length > 0 && (withheld || (late() && !drawsSameRows()))) {
-      if (!withheld) {
-        offerFloats = !lineShown;
-        heldSince = deps.now();
-      }
-      withheld = true;
-    } else if (changed) {
+    if (changed) {
       rebuild();
     }
     return changed;
@@ -1332,8 +1178,6 @@ export function createFileTreeController(deps, options) {
         }
         render();
       }
-      // Opening is the reader's own: rows the line offered are drawn.
-      reveal();
       if (opens || envelope === null) {
         void poll();
       } else {
@@ -1341,14 +1185,12 @@ export function createFileTreeController(deps, options) {
         scheduleNext();
       }
     },
-    reveal,
     collapse() {
       if (disposed || !expanded) {
         return;
       }
       expanded = false;
       stopOpening("closed");
-      endOffer("closed");
       clearTimer();
       cancelRequests();
       clearWalk();
@@ -1512,7 +1354,6 @@ export function createFileTreeController(deps, options) {
     },
     /** Focus the row that takes Tab, as Right from the pull request's row does. */
     enter() {
-      reveal();
       if (disposed || !expanded || anchor === null) {
         return false;
       }
@@ -1541,7 +1382,6 @@ export function createFileTreeController(deps, options) {
     dispose() {
       disposed = true;
       stopOpening("closed");
-      endOffer("closed");
       clearTimer();
       clearWalk();
       cancelRequests();
@@ -1549,7 +1389,6 @@ export function createFileTreeController(deps, options) {
     snapshot: () => ({
       expanded,
       opening,
-      withheld,
       rows: rows.length,
       held: holder.rows().length,
       anchor,

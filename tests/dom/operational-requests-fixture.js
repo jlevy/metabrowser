@@ -18,6 +18,28 @@ function requestErrors(signalType = () => globalThis.AbortSignal) {
   return context.window.MetabrowserRequestErrors;
 }
 const errors = requestErrors();
+const { liveUpdateSdk } = require("./changed-files-tree-fixture.js");
+/** @type {ReturnType<typeof liveUpdateSdk> | null} */
+let cachedLiveSdk = null;
+function liveSdk() {
+  if (cachedLiveSdk === null) {
+    cachedLiveSdk = liveUpdateSdk();
+  }
+  return cachedLiveSdk;
+}
+function ensureWindowLiveSdk() {
+  if (typeof globalThis.window !== "object" || globalThis.window === null) {
+    globalThis.window = {};
+  }
+  if (!globalThis.window.metabrowser) {
+    globalThis.window.metabrowser = {};
+  }
+  for (const [key, value] of Object.entries(liveSdk())) {
+    if (typeof globalThis.window.metabrowser[key] !== "function") {
+      globalThis.window.metabrowser[key] = value;
+    }
+  }
+}
 const policy = import(
   pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/operational-requests.js"))
     .href
@@ -28,6 +50,7 @@ const policy = import(
 async function withOperationalRequests(module) {
   const requests = (await policy).createOperationalRequests(errors);
   const result = { ...module };
+  ensureWindowLiveSdk();
   for (const name of [
     "createRowReadiness",
     "createComparisonKeep",
@@ -42,7 +65,24 @@ async function withOperationalRequests(module) {
   }
   for (const name of ["mountPullsPanel", "mountStackPage", "mountPullPage"]) {
     if (typeof module[name] === "function") {
-      result[name] = (container, ctx, mb) => module[name](container, ctx, { ...mb, errors });
+      result[name] = (container, ctx, mb) => {
+        ensureWindowLiveSdk();
+        return module[name](container, ctx, { ...liveSdk(), ...mb, errors });
+      };
+    }
+  }
+  for (const name of [
+    "filesAction",
+    "answerAction",
+    "bodyAnswered",
+    "statusNotices",
+    "stackUpdating",
+  ]) {
+    if (typeof module[name] === "function") {
+      result[name] = (...args) => {
+        ensureWindowLiveSdk();
+        return module[name](...args);
+      };
     }
   }
   if (module.createPullController) {

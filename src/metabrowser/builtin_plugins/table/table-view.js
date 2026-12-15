@@ -226,6 +226,7 @@ const CELL_PAD_PX = 20;
  *   tooltip?: Window["metabrowser"]["tooltip"],
  *   escapeHtml: Window["metabrowser"]["escapeHtml"],
  *   watchFile?: Window["metabrowser"]["watchFile"],
+ *   anchoredScrollTop: Window["metabrowser"]["anchoredScrollTop"],
  *   menus: MetabrowserMenus,
  * }} TableSdk
  */
@@ -363,8 +364,7 @@ export function mountTable(container, ctx, host = {}) {
   let liveCost = 0;
   /** A change arrived while the page was hidden: one refresh when it is shown. */
   let hiddenHeld = false;
-  /** What the live region last said of the offer and of a failed refresh, so neither repeats. */
-  let offerAnnounced = false;
+  /** Whether a failed refresh has been announced, so it does not repeat. */
   let failureAnnounced = false;
   /** A notice that the file's watch was refused, so the table does not follow it. @type {HTMLElement | null} */
   let watchNotice = null;
@@ -403,17 +403,15 @@ export function mountTable(container, ctx, host = {}) {
   // its own, since the toolbar is hidden while a record shows.
   const livePill = el("button", { type: "button", class: "btn table-live-pill", hidden: "" });
   const recordPill = el("button", { type: "button", class: "btn table-live-pill", hidden: "" });
-  // New rows that would land above the reader's place, offered rather than drawn.
-  const offer = el("button", { type: "button", class: "btn table-offer", hidden: "" });
   // After the fit note, and before Columns, which its own margin holds at the toolbar's
-  // end, so neither moves as these come and go; once shown, each keeps its slot while
-  // hidden (styles.css).
+  // end, so neither moves as the Live pill comes and goes; once shown, it keeps its slot
+  // while hidden (styles.css).
   if (ctx.catalogAddress) {
     toolbar.append(
       parentLink("table-catalog-link", sdk.navigation.href(ctx.catalogAddress), "Tables"),
     );
   }
-  toolbar.append(search, chips, status, fitNote, offer, livePill, columnsButton);
+  toolbar.append(search, chips, status, fitNote, livePill, columnsButton);
   const notes = el("div", { class: "table-notes" });
   /** On paper only: which rows a windowed table printed, when rows past them were not read. */
   const printNote = el("p", { class: "table-print-note" });
@@ -611,12 +609,12 @@ export function mountTable(container, ctx, host = {}) {
    * reads as far as that place, so its row and scroll are held to return to.
    *
    * A live refresh (*live*, liveRefresh) is a refresh that merges the new answer with
-   * the rows held (table-model.js's liveMerge): rows that would land above the reader's
-   * place are offered rather than drawn unless *accept*, what changed or arrived flashes,
-   * an answer whose rows are the same draws nothing, and a failure is the caller's, after
-   * the schema is read again in case the question moved.
+   * the rows held (table-model.js's liveMerge): every new and changed row is drawn
+   * automatically and flashes, `anchoredScrollTop` keeps the reader's visible row
+   * stationary when rows arrive above it, an answer whose rows are the same draws nothing,
+   * and a failure is the caller's, after the schema is read again in case the question moved.
    *
-   * @param {{keep?: boolean, live?: {accept: boolean}}} [how]
+   * @param {{keep?: boolean, live?: boolean}} [how]
    */
   async function loadRows(how = {}) {
     const seq = ++loadSeq;
@@ -670,8 +668,13 @@ export function mountTable(container, ctx, host = {}) {
       }
       scanPaused = paused;
       const kept = refresh ? keptPlace() : null;
+      if (how.live && kept) {
+        liveNotice = null;
+        failureAnnounced = false;
+        kept.live = true;
+      }
       if (how.live && kept && rows.length > 0 && held.rows.length > 0) {
-        const merged = liveDrawn(held, kept, how.live.accept);
+        const merged = liveDrawn(held, kept);
         if (merged === null) {
           rows = held.rows;
           page = held;
@@ -757,9 +760,9 @@ export function mountTable(container, ctx, host = {}) {
   // The view watches its file through the page's event stream (metabrowser.watchFile).
   // A change, gathered for LIVE_COALESCE_MS and spaced by LIVE_COST_SPACING, asks the
   // question again as refresh() does (loadRows with keep), reading as far as the reader
-  // has reached, and table-model.js's liveMerge says what changed: the rows under the
-  // reader stay where they were, rows that would land above them are offered, and the
-  // focus and the selection follow their rows by key. A read that fails keeps the rows on
+  // has reached, and table-model.js's liveMerge merges every new and changed row directly:
+  // rows arriving above the viewport compensate `scrollTop` via `anchoredScrollTop`, and
+  // the focus and selection follow their rows by key. A read that fails keeps the rows on
   // screen and says so. Nothing is read while the page is hidden.
 
   function watchFile() {
@@ -871,12 +874,9 @@ export function mountTable(container, ctx, host = {}) {
   }
 
   /**
-   * Ask the question again, as refresh() does, and draw what changed. With *accept*, new
-   * rows above the reader's place are drawn too, and the view goes to the first of them.
-   *
-   * @param {boolean} [accept]
+   * Ask the question again, as refresh() does, and draw what changed automatically.
    */
-  async function liveRefresh(accept = false) {
+  async function liveRefresh() {
     if (disposed || !page) {
       return;
     }
@@ -890,7 +890,7 @@ export function mountTable(container, ctx, host = {}) {
       if (state.record && !recordPane.hidden) {
         void showRecord(state.record, true);
       }
-      await loadRows({ keep: true, live: { accept } });
+      await loadRows({ keep: true, live: true });
     } catch (error) {
       if (!disposed && !isAbort(error)) {
         liveFailed(error);
@@ -907,34 +907,30 @@ export function mountTable(container, ctx, host = {}) {
 
   /**
    * Merge a live refresh's answer, *held*, into the rows drawn: the rows to draw, or null
-   * when they read the same and need no drawing. Rows that would land above the first
-   * row on screen are offered, and left out, unless *accept*; with *accept*, *kept* puts
-   * the view and the keyboard on the first row that arrived.
+   * when they read the same and need no drawing. Every new row is drawn automatically,
+   * while `kept.anchorKey` pins the first visible row so `anchoredScrollTop` prevents any
+   * viewport jump when rows insert above the reader's place.
    *
    * @param {TablePage} held
    * @param {ReturnType<typeof keptPlace>} kept
-   * @param {boolean} accept
    * @returns {TableRow[] | null}
    */
-  function liveDrawn(held, kept, accept) {
+  function liveDrawn(held, kept) {
     const atTop = scroller.scrollTop <= 0;
     const anchorAt = atTop ? -1 : rows.findIndex((row) => row.key === kept.anchorKey);
     const merged = liveMerge({
       before: rows,
       after: held.rows,
       anchor: anchorAt >= 0 ? anchorAt : null,
-      accept,
     });
     const same =
       held.columns.join("\n") === columns.join("\n") &&
       merged.changed.length === 0 &&
       merged.arrived.length === 0 &&
-      merged.offered === 0 &&
       merged.rows.length === rows.length &&
       merged.rows.every((row, index) => row.key === rows[index].key);
     liveNotice = null;
     failureAnnounced = false;
-    drawOffer(merged.offered);
     if (same) {
       // Nothing the grid shows changed (a touched file, or a change outside the
       // question): the rows, the selection, and any text selected in them stay drawn.
@@ -949,18 +945,15 @@ export function mountTable(container, ctx, host = {}) {
       flashing = new Set();
     }, LIVE_FLASH_MS);
     kept.live = true;
-    const arrived = accept ? merged.arrived[0] : undefined;
-    if (arrived !== undefined) {
-      // The offer's button is gone: the keyboard goes to the first row it drew.
-      kept.header = null;
-      kept.focusKey = arrived;
-      kept.anchorKey = arrived;
-      kept.offset = 0;
-      kept.hadFocus = true;
-    } else if (atTop) {
+    if (atTop) {
       // At the top nothing is above the reader: rows that arrived first are in view.
       kept.anchorKey = null;
       kept.top = 0;
+    } else if (merged.anchorKey !== null) {
+      if (merged.anchorKey !== kept.anchorKey) {
+        kept.offset = 0;
+      }
+      kept.anchorKey = merged.anchorKey;
     }
     return merged.rows;
   }
@@ -981,22 +974,6 @@ export function mountTable(container, ctx, host = {}) {
     }
     await loadRows();
     return true;
-  }
-
-  /** @param {number} count */
-  function drawOffer(count) {
-    offer.hidden = count === 0;
-    // Hidden, it keeps its last words, so its slot keeps their width.
-    if (count) {
-      offer.textContent = `${formatCount(count)} new ${count === 1 ? "row" : "rows"}`;
-      offer.dataset.slot = "";
-      offer.dataset.tipText = "Rows that arrived above this place; press to show them";
-      // Said when the offer appears, not again as its count grows while rows arrive.
-      if (!offerAnnounced) {
-        live.textContent = offer.textContent;
-      }
-    }
-    offerAnnounced = count > 0;
   }
 
   /**
@@ -1092,7 +1069,7 @@ export function mountTable(container, ctx, host = {}) {
       rowHeightMeasured = false;
     }
     status.textContent = countText(page, isFiltered(state));
-    // A live refresh says only what it offers or what failed, each once.
+    // A live refresh announces only failures, once each.
     if (!kept?.live) {
       live.textContent = status.textContent;
     }
@@ -1125,7 +1102,12 @@ export function mountTable(container, ctx, host = {}) {
     if (kept) {
       const anchor = kept.anchorKey !== null ? (keyIndex().get(kept.anchorKey) ?? -1) : -1;
       refit(true);
-      scroller.scrollTop = anchor >= 0 ? anchor * rowHeight + kept.offset : kept.top;
+      scroller.scrollTop = sdk.anchoredScrollTop({
+        anchorIndex: anchor,
+        rowHeight,
+        offset: kept.offset,
+        fallbackTop: kept.top,
+      });
       if (windowed) {
         drawWindow(true);
       }
@@ -3187,10 +3169,6 @@ export function mountTable(container, ctx, host = {}) {
   win.addEventListener("afterprint", onAfterPrint);
   livePill.addEventListener("click", togglePaused);
   recordPill.addEventListener("click", togglePaused);
-  offer.addEventListener("click", () => {
-    drawOffer(0);
-    void liveRefresh(true);
-  });
   doc.addEventListener?.("visibilitychange", onVisibility);
   win.addEventListener("pagehide", onPageHide);
   win.addEventListener("visibilitychange", onVisibilityChange);

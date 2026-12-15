@@ -63,6 +63,7 @@ async function run() {
     importNode: () => new Element("svg"),
   };
   globalThis.window = {
+    metabrowser: require("./changed-files-tree-fixture.js").liveUpdateSdk(),
     location: { pathname: "/pull/7/files", hash: "" },
     history: {
       state: null,

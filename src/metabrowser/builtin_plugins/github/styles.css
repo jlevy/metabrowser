@@ -1605,21 +1605,6 @@
 .github-pull-files-rows {
   position: relative;
 }
-/* A changed file list offered over a drawn tree whose line is not shown: it floats at the
-   tree's top, so offering it moves no row (LATE_ROWS_MS in pull-files-tree.js). */
-.github-pull-files {
-  position: relative;
-}
-.github-pull-files-offer-floating {
-  position: absolute;
-  z-index: 1;
-  top: 0;
-  right: var(--pane-header-padding-x);
-  padding: 0 var(--nav-toolbar-gap);
-  border-radius: var(--radius-tag);
-  background: var(--bg);
-  line-height: var(--ui-row-height);
-}
 /* A changed file's and a folder's row are the shell's changed-file rows (static/styles.css,
    `.changed-file-row`), the Diff summary's too. Here is only where a row sits: its depth's
    indent, one level in from the state icon, and the room the sticky filters keep. */

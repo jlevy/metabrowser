@@ -10,12 +10,15 @@
 // asking the server to read the stacks again, as the Pulls tab's refresh does, and the page
 // reads the move on its own poll:
 //
-// 1. Before the reader does anything on the page, 8 leaves: the page is catching up, so the
-//    new comparison is drawn with no notice.
-// 2. The reader scrolls the page, then 8 joins again: the comparison looks different, so it
-//    is offered, not drawn, and the notice names #8. Its words are the browserless golden's.
-// 3. The reader presses Show the new comparison: the body is drawn at it, and the notice
-//    goes.
+// 1. 8 leaves: the page adopts the new comparison automatically and shows a quiet change
+//    note naming #8 with Show earlier comparison.
+// 2. The reader scrolls the page, then 8 joins again: the page still adopts the new
+//    comparison automatically (interaction never withholds updates), showing "#8 joined
+//    the stack." with Show earlier comparison.
+// 3. The reader presses Show earlier comparison: the earlier comparison is pinned and
+//    Show the new comparison is offered.
+// 4. The reader presses Show the new comparison: the latest comparison is drawn and the
+//    notice goes.
 //
 // What the rule decides is the browserless session's (tests/dom/github-stack-page-session.js,
 // `answerAction`); this holds the page's glue to it in a real browser: that a press or a wheel
@@ -73,12 +76,13 @@ try {
   const SHOWN = `(() => {
     const page = document.querySelector(".github-pull-stack-page");
     const status = page?.querySelector(".github-pull-status") ?? null;
+    const action = status?.querySelector(".github-pull-stack-take") ?? null;
     const drawn = page?.querySelector(".github-pull-body > .github-pull-diff") ?? null;
     return {
       members: [...(page?.querySelectorAll(".github-pull-stack-members .github-pull-stack-member") ?? [])]
         .map((row) => row.innerText.replace(/\\s+/g, " ").trim()),
       status: status === null || status.hidden ? null : status.innerText.replace(/\\s+/g, " ").trim(),
-      offered: status?.querySelector(".github-pull-stack-take") != null,
+      actionLabel: action === null || action.hidden ? null : action.innerText.replace(/\\s+/g, " ").trim(),
       marked: drawn?.dataset.checkDrawn ?? null,
       ready: drawn !== null && page.querySelector(".github-pull-diff-holding, .github-pull-diff-loading") === null &&
         page.querySelector(".github-pull-summary .diff-summary") !== null,
@@ -135,21 +139,22 @@ try {
   measured.opened = await shown();
   await mark("first");
 
-  // 1. Before the reader does anything, 8 leaves: drawn at once, with no notice.
+  // 1. 8 leaves: adopted automatically with a quiet change note naming #8.
   await move(apart);
   await waitFor(
     `(${SHOWN}).members.length === 1 && (${SHOWN}).ready && (${SHOWN}).marked === null`,
   );
-  phase("caught up");
+  phase("auto-adopted-left");
   measured.caught_up = await shown();
   check(
-    "before the reader's move, a new comparison is drawn with no notice",
-    measured.caught_up.status === null && !measured.caught_up.offered,
+    "when 8 leaves, the new comparison is adopted automatically with a quiet change note",
+    measured.caught_up.status?.includes("#8") === true &&
+      measured.caught_up.actionLabel === "Show earlier comparison",
     JSON.stringify(measured.caught_up),
   );
   await shot("notice-1-caught-up");
 
-  // 2. The reader scrolls the page, then 8 joins again: offered, saying so, and not drawn.
+  // 2. The reader scrolls the page, then 8 joins again: still adopted automatically.
   await mark("second");
   const body = await centre(".github-pull-stack-page .github-pull-body");
   await send("Input.dispatchMouseEvent", {
@@ -160,23 +165,16 @@ try {
     deltaY: 120,
   });
   await move(together);
-  await waitFor(`(${SHOWN}).offered`);
-  phase("offered");
-  measured.offered = await shown();
-  check(
-    "after the reader's move, a notice names 8 and offers the new comparison",
-    measured.offered.status?.includes("#8") === true && measured.offered.offered,
-    JSON.stringify(measured.offered),
+  await waitFor(
+    `(${SHOWN}).members.length === 2 && (${SHOWN}).ready && (${SHOWN}).marked === null && (${SHOWN}).actionLabel === "Show earlier comparison"`,
   );
+  phase("auto-adopted-after-scroll");
+  measured.auto_adopted = await shown();
   check(
-    "the comparison offered is not drawn under the reader",
-    measured.offered.marked === "second",
-    JSON.stringify(measured.offered),
-  );
-  check(
-    "the header lists the members as they are now",
-    measured.offered.members.length === 2,
-    JSON.stringify(measured.offered.members),
+    "even after scrolling, a new comparison is adopted automatically with a quiet note naming 8",
+    measured.auto_adopted.status?.includes("#8") === true &&
+      measured.auto_adopted.actionLabel === "Show earlier comparison",
+    JSON.stringify(measured.auto_adopted),
   );
   const asked = await evaluate(
     `performance.getEntriesByType("resource").map((entry) => entry.name).filter((name) => name.includes("/api/plugin/github/stack?"))`,
@@ -187,14 +185,40 @@ try {
     JSON.stringify(asked.slice(-3)),
   );
   check(
-    "the new-comparison offer is boxed beside its button",
+    "the change note is boxed beside its button",
     await evaluate(
       "document.querySelector('.github-pull-stack-take')?.previousElementSibling?.classList.contains('notice') === true",
     ),
   );
-  await shot("notice-2-offered");
+  await shot("notice-2-auto-adopted");
 
-  // 3. The reader presses Show the new comparison: drawn, and the notice goes.
+  // 3. The reader presses Show earlier comparison: pins the earlier comparison and offers the new one.
+  await mark("third");
+  const earlierBtn = await centre(".github-pull-status .github-pull-stack-take");
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await send("Input.dispatchMouseEvent", {
+      type,
+      x: earlierBtn.x,
+      y: earlierBtn.y,
+      button: "left",
+      clickCount: 1,
+    });
+  }
+  await waitFor(
+    `(${SHOWN}).ready && (${SHOWN}).marked === null && (${SHOWN}).actionLabel === "Show the new comparison"`,
+  );
+  phase("pinned-earlier");
+  measured.offered = await shown();
+  check(
+    "clicking Show earlier comparison pins the prior comparison and offers Show the new comparison",
+    measured.offered.status?.includes("#8") === true &&
+      measured.offered.actionLabel === "Show the new comparison",
+    JSON.stringify(measured.offered),
+  );
+  await shot("notice-3-pinned-offer");
+
+  // 4. The reader presses Show the new comparison: latest is drawn, and the notice goes.
+  await mark("fourth");
   const take = await centre(".github-pull-status .github-pull-stack-take");
   for (const type of ["mousePressed", "mouseReleased"]) {
     await send("Input.dispatchMouseEvent", {
@@ -205,7 +229,9 @@ try {
       clickCount: 1,
     });
   }
-  await waitFor(`(${SHOWN}).ready && (${SHOWN}).marked === null && !(${SHOWN}).offered`);
+  await waitFor(
+    `(${SHOWN}).ready && (${SHOWN}).marked === null && (${SHOWN}).actionLabel === null`,
+  );
   phase("taken");
   measured.taken = await shown();
   check(
@@ -213,7 +239,7 @@ try {
     measured.taken.status === null && measured.taken.members.length === 2,
     JSON.stringify(measured.taken),
   );
-  await shot("notice-3-taken");
+  await shot("notice-4-taken");
 
   check("no script error on the page", pageErrors.length === 0, pageErrors.join("\n"));
 } finally {

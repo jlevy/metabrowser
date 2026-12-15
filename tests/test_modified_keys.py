@@ -194,7 +194,6 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             checks=("tests/dom/diff-view-behavior.js",),
         ),
     ),
-    "builtin_plugins/github/pulls-panel.js": (Listener("the reader's last input time", None),),
     "builtin_plugins/table/table-view.js": (
         Listener(
             "a table's rows and cells, and Escape in a record",
@@ -211,9 +210,6 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             checks=("tests/dom/github-pull-stack-mount-behavior.js",),
         ),
         Listener("the files pane's scroll keeper, which only notes a key", None),
-    ),
-    "builtin_plugins/github/stack-page.js": (
-        Listener("a stack's page noting the reader's first key, which only notes it", None),
     ),
 }
 

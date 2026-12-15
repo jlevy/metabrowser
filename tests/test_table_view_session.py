@@ -564,7 +564,7 @@ def test_a_burst_of_changes_is_one_read_once_the_window_ends(session: dict[str, 
     assert burst["menu open, its unsent filter kept"] == "4"
 
 
-def test_a_row_above_the_reader_is_offered_and_the_focus_follows_its_row(
+def test_a_row_above_the_reader_merges_automatically_with_scroll_anchoring(
     session: dict[str, Any],
 ) -> None:
     paused = session[
@@ -572,17 +572,15 @@ def test_a_row_above_the_reader_is_offered_and_the_focus_follows_its_row(
     ]
     assert (paused["pill"], paused["requests"]) == ("Paused · 2 changes", [])
     resumed = session[
-        "live: resumed: the row that sorts above the reader's place offered, the one below "
-        "drawn, the focus kept"
+        "live: resumed: rows above and below drawn automatically, scrollTop compensated, focus kept"
     ]
-    assert (resumed["offer"], resumed["scrollTop"]) == ("1 new row", 66)
-    assert resumed["focus"] == paused["focus"]
-    taken = session[
-        "live: the offer taken: the new row drawn, the view at it, and the keyboard on it"
-    ]
-    assert taken["rows"][0].startswith("8 | g")
-    # Review A of #675, A8: the button pressed is gone, so the keyboard goes to the row.
-    assert taken["focus"]["text"] == "8g100"
+    # One row inserted above the anchor (1-line rowHeight 32): scrollTop advances by one
+    # row height (66 -> 98) so the visible row under the reader stays stationary while the
+    # new row is drawn automatically at index 0.
+    assert resumed["scrollTop"] - paused["scrollTop"] == 32
+    assert resumed["rows"][0].startswith("8 | g")
+    assert resumed["focus"]["text"] == paused["focus"]["text"]
+    assert int(resumed["focus"]["row"]) == int(paused["focus"]["row"]) + 1
 
 
 def test_a_position_named_record_says_when_another_row_is_there(session: dict[str, Any]) -> None:

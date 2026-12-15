@@ -310,6 +310,7 @@ function keyOf(route, params) {
 const shellSdk = require("./sdk-sandbox.js").createSdkSandbox().metabrowser;
 const sdk = {
   menus: shellSdk.menus,
+  anchoredScrollTop: shellSdk.anchoredScrollTop,
   fileTypeIcon: (path) => ({
     ...shellSdk.fileTypeIcon(path),
     style: `--fixture-file-color:${path}`,
@@ -951,11 +952,9 @@ function flashing(view) {
 
 function liveShown(view, extra = {}) {
   const page = shown(view, { rows: 10 });
-  const offer = find(view.container, hasClass("table-offer"));
   return {
     requests: takeRequests(),
     pill: pill(view),
-    offer: offer.hidden ? null : text(offer),
     flashing: flashing(view),
     announced: text(find(view.container, (node) => node.attributes.get("aria-live") === "polite")),
     status: page.status,
@@ -1043,15 +1042,9 @@ async function liveTable() {
   tick(LIVE_COALESCE);
   await settle();
   step(
-    "live: resumed: the row that sorts above the reader's place offered, the one below drawn, the focus kept",
+    "live: resumed: rows above and below drawn automatically, scrollTop compensated, focus kept",
     { scrollTop: view.scroller.scrollTop, ...liveShown(view) },
   );
-  click(find(view.container, hasClass("table-offer")));
-  await settle();
-  step("live: the offer taken: the new row drawn, the view at it, and the keyboard on it", {
-    scrollTop: view.scroller.scrollTop,
-    ...liveShown(view),
-  });
 
   // Every write to the live region, so a step can say what was announced and how often.
   const announcements = [];
@@ -1069,7 +1062,9 @@ async function liveTable() {
     },
   });
 
-  // Two rows selected, and a row element marked, so a step can tell it was not drawn again.
+  // Two rows selected from the top, and a row element marked, so a step can tell it was not drawn again.
+  rowsOf(view)[0].focus();
+  key(rowsOf(view)[0], "Home");
   key(documentStandIn.activeElement, "ArrowDown", { shiftKey: true });
   rowsOf(view)[0].kept = true;
   fileChanges("G5");
@@ -1253,7 +1248,8 @@ async function liveWindowTable() {
 function liveInvariants() {
   const row = (key, value) => ({ key, cells: { v: value } });
   const before = [row("a", 1), row("b", 2), row("c", 3), row("d", 4)];
-  // A row before the reader's place arrives offered; one after it, drawn; a changed one flashes.
+  // Rows before and after the reader's place are both merged directly; changed and arrived flash;
+  // anchorKey names the surviving anchor row for scrollTop compensation.
   const merged = model.liveMerge({
     before,
     after: [row("n", 0), row("a", 1), row("b", 2), row("c", 30), row("m", 9), row("d", 4)],
@@ -1261,30 +1257,30 @@ function liveInvariants() {
   });
   assert.deepEqual(
     merged.rows.map((item) => item.key),
-    ["a", "b", "c", "m", "d"],
+    ["n", "a", "b", "c", "m", "d"],
   );
-  assert.deepEqual([merged.changed, merged.arrived, merged.offered], [["c"], ["m"], 1]);
-  // At the top nothing is above the reader: every new row is drawn.
+  assert.deepEqual([merged.changed, merged.arrived, merged.anchorKey], [["c"], ["n", "m"], "c"]);
+  // At the top nothing is anchored: anchorKey is null so scrollTop stays at 0.
   assert.equal(
-    model.liveMerge({ before, after: [row("n", 0), ...before], anchor: null }).offered,
-    0,
+    model.liveMerge({ before, after: [row("n", 0), ...before], anchor: null }).anchorKey,
+    null,
   );
-  // The anchor row gone: the next row still there places "above".
+  // The anchor row gone: anchorKey falls back to the next surviving row after it.
   const gone = model.liveMerge({
     before,
     after: [row("n", 0), row("a", 1), row("d", 4)],
     anchor: 1,
   });
-  assert.deepEqual([gone.offered, gone.removed], [1, 2]);
-  // Accepted, the offered rows are drawn.
-  assert.equal(
-    model.liveMerge({ before, after: [row("n", 0), ...before], anchor: 2, accept: true })
-      .arrived[0],
-    "n",
-  );
+  assert.deepEqual([gone.anchorKey, gone.removed], ["d", 2]);
   assert.equal(model.livePillText(false, 4), "Live");
   assert.equal(model.livePillText(true, 0), "Paused");
   assert.equal(model.livePillText(true, 1), "Paused · 1 change");
+  // B5: liveMerge ignores negative anchor instead of throwing TypeError.
+  assert.equal(
+    model.liveMerge({ before, after: before, anchor: -1 }).anchorKey,
+    null,
+    "liveMerge guards negative anchor",
+  );
   // A busy source's refusal keeps the rows and says why, as every other refusal does.
   assert.match(model.liveFailure("busy"), /file is busy/);
   assert.match(model.liveFailure(null), /rows last read/);
@@ -2004,6 +2000,116 @@ async function collectionRefreshInvariant() {
   }
 }
 
+async function liveEdgeRegressions() {
+  // Regression checks for A7 (deleted anchor resets sub-row offset to 0) and B6 (liveNotice
+  // cleared across N->0 and 0->N live refreshes).
+  const originalFetch = sdk.fetchPluginData;
+  const originalWatch = sdk.watchFile;
+  let currentRows = Array.from({ length: 20 }, (_, i) => ({
+    key: `r${i}`,
+    cells: { k: `r${i}`, v: i },
+  }));
+  let failNext = false;
+  let onChange = null;
+  let gen = "E0";
+  sdk.watchFile = (_file, opts) => {
+    onChange = opts.onChange;
+    void Promise.resolve().then(() => opts.onState?.("live", null));
+    return () => {
+      onChange = null;
+    };
+  };
+  sdk.fetchPluginData = async (_pluginId, route) => {
+    if (route === "schema") {
+      return {
+        generation: gen,
+        fields: [
+          { name: "k", type: "text", sortable: true, filterable: true },
+          { name: "v", type: "number", sortable: true, filterable: true },
+        ],
+      };
+    }
+    if (failNext) {
+      throw Object.assign(new Error("fetchPluginData table/rows: 500"), {
+        status: 500,
+        payload: { error: "boom" },
+      });
+    }
+    return {
+      generation: gen,
+      columns: ["k", "v"],
+      rows: currentRows,
+      count: currentRows.length,
+      count_complete: true,
+      complete: true,
+      next_after: null,
+    };
+  };
+  const view = mount("edge.csv");
+  try {
+    view.scroller.clientHeight = 200;
+    await ready(view);
+    const firstRow = rowsOf(view)[0];
+    const rowH = firstRow?.getBoundingClientRect().height || 32;
+    // A7: scroll partially into row r5 (offset = 18px), then delete r5 while inserting a new row
+    // above it. Surviving row r6 moves to index 6; scrollTop must align cleanly to 6 * rowH (offset 0).
+    view.scroller.scrollTop = 5 * rowH + 18;
+    emit("scroll", view.scroller);
+    currentRows = [
+      { key: "new0", cells: { k: "new0", v: -1 } },
+      ...currentRows.filter((row) => row.key !== "r5"),
+    ];
+    gen = "E1";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE);
+    await settle();
+    assert.equal(
+      view.scroller.scrollTop,
+      6 * rowH,
+      "A7: fallback to surviving anchorKey resets deleted row's sub-row pixel offset to 0",
+    );
+
+    // B6: live refresh fails (sets liveNotice warning), then succeeds with 0 rows (N -> 0):
+    // stale liveNotice failure banner must clear and live aria region must not re-announce count.
+    failNext = true;
+    gen = "E2";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE);
+    await settle();
+    assert.ok(
+      shown(view).notes.some((n) => n.includes("rows last read")),
+      "B6 setup: failed live refresh displays failure banner",
+    );
+    const liveNode = find(view.container, (node) => node.attributes.get("aria-live") === "polite");
+    const announcedOnFail = text(liveNode);
+    failNext = false;
+    currentRows = [];
+    gen = "E3";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE);
+    await settle();
+    assert.equal(
+      shown(view).notes.some((n) => n.includes("rows last read")),
+      false,
+      "B6: successful N->0 live refresh clears stale liveNotice failure banner",
+    );
+    assert.equal(
+      text(liveNode),
+      announcedOnFail,
+      "B6: successful N->0 live refresh keeps kept.live=true (no spurious count announcement)",
+    );
+  } finally {
+    view.handle.dispose();
+    view.container.remove();
+    sdk.fetchPluginData = originalFetch;
+    if (originalWatch) {
+      sdk.watchFile = originalWatch;
+    } else {
+      delete sdk.watchFile;
+    }
+  }
+}
+
 async function main() {
   model = await import(pathToFileURL(path.join(plugin, "table-model.js")).href);
   const view = await import(pathToFileURL(path.join(plugin, "table-view.js")).href);
@@ -2031,6 +2137,7 @@ async function main() {
   await recordActionInvariant();
   await liveTable();
   await liveWindowTable();
+  await liveEdgeRegressions();
   step("requests asked of the server", { unrecorded });
   assert.deepEqual(unrecorded, [], "every request the page made is recorded");
   // Every scenario runs either way; the transcript prints the live table's steps as a

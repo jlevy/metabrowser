@@ -357,9 +357,9 @@ The server watches the served folder and streams changes to the page.
   newly arrived row is highlighted briefly.
 - **Overview and Treemap** recount when the folder’s contents change.
 - **An open table** (a CSV or TSV file, and any other table) refreshes when its file
-  changes, whether or not the file is ignored or deep in the folder: changed rows flash
-  once, new rows above where you are reading are offered rather than pushed in, and your
-  scroll position, focused row, open menus, and unsent filter text stay.
+  changes, whether or not the file is ignored or deep in the folder: new and changed
+  rows flash once, rows arriving above where you are reading are inserted automatically
+  while your scroll position, focused row, open menus, and unsent filter text stay.
   The **Live** button above the table pauses it, and counts the changes it holds back.
 - **A container’s entries**, such as a patch file’s changed paths, are read again when
   the file changes.

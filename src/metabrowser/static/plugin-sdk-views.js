@@ -3847,6 +3847,98 @@
     };
   }
 
+  /**
+   * Decide what a live comparison surface does when a newer comparison answer arrives.
+   *
+   * Every live surface follows new data automatically by default ("Automatic Live Updates"
+   * in docs/design-system.md). `"offer"` is structurally unreachable unless `pinned === true`
+   * (the reader explicitly navigated back to or pinned an earlier comparison).
+   *
+   * @type {Window["metabrowser"]["resolveLiveComparison"]}
+   */
+  const resolveLiveComparison = (input) => {
+    if (input.nextKey === null) {
+      return input.drawnKey === null ? "wait" : "keep";
+    }
+    if (input.drawnKey === null) {
+      return "show";
+    }
+    if (input.nextKey === input.drawnKey) {
+      return "keep";
+    }
+    if (input.equivalent === true) {
+      return input.kept === false ? "follow" : "keep";
+    }
+    if (input.pinned === true) {
+      return "offer";
+    }
+    if (input.pending === true && input.kept !== false) {
+      return "hold";
+    }
+    return "follow";
+  };
+
+  /**
+   * The `scrollTop` that keeps an anchored row at its previous viewport offset in a
+   * virtualized fixed-row-height list when rows are inserted or removed above it.
+   *
+   * @type {Window["metabrowser"]["anchoredScrollTop"]}
+   */
+  const anchoredScrollTop = (input) => {
+    const fallback = Number.isFinite(input.fallbackTop) ? Math.max(0, input.fallbackTop) : 0;
+    if (
+      !Number.isFinite(input.anchorIndex) ||
+      input.anchorIndex < 0 ||
+      !Number.isFinite(input.rowHeight) ||
+      !(input.rowHeight > 0) ||
+      !Number.isFinite(input.offset)
+    ) {
+      return fallback;
+    }
+    const target = input.anchorIndex * input.rowHeight + input.offset;
+    return Number.isFinite(target) ? Math.max(0, target) : fallback;
+  };
+
+  /**
+   * Run *mutate* while keeping an anchored element stationary inside *scroller* when
+   * content above it grows or shrinks. Leaves `scrollTop` untouched at the top of the
+   * scroller (`scrollTop <= 0`) or when the anchor element is absent before or after.
+   *
+   * @type {Window["metabrowser"]["preserveScrollAnchor"]}
+   */
+  const preserveScrollAnchor = (scroller, readAnchor, mutate) => {
+    if (scroller === null || scroller.scrollTop <= 0) {
+      mutate();
+      return;
+    }
+    const captured = readAnchor();
+    if (captured === null) {
+      mutate();
+      return;
+    }
+    const before = "element" in captured ? captured.element : captured;
+    const resolve = "element" in captured ? captured.resolve : undefined;
+    if (
+      !before.isConnected ||
+      typeof before.getBoundingClientRect !== "function" ||
+      typeof scroller.getBoundingClientRect !== "function"
+    ) {
+      mutate();
+      return;
+    }
+    const beforeOffset = before.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    mutate();
+    const after = before.isConnected ? before : (resolve?.() ?? null);
+    if (after === null || !after.isConnected || typeof after.getBoundingClientRect !== "function") {
+      return;
+    }
+    const afterOffset = after.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    const delta = afterOffset - beforeOffset;
+    if (Number.isFinite(delta) && Math.abs(delta) > 0.5) {
+      scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
+    }
+  };
+
   /** @type {Window["metabrowser"]["mountStructuredNodeTable"]} */
   const mountStructuredNodeTable = async (host, readPage, options) => {
     const { mountNodeTable } = await import("./structured-node-table.js");
@@ -3865,11 +3957,14 @@
   };
 
   Object.assign(mb, {
+    anchoredScrollTop,
     createLoadingProgress,
     mountOperationalStatus,
     mountStructuredNodeTable,
     createStructuredPageReader,
     mountStructuredExcerpt,
+    preserveScrollAnchor,
+    resolveLiveComparison,
 
     actorIdentity,
     actorIdentityHtml,

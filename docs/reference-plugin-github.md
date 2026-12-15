@@ -153,8 +153,8 @@ Move between pull requests with `J` and `K` or the arrow keys; each pull request
 row. Enter opens the focused pull request, and Space shows or hides its files.
 Right shows them, or moves into them once shown, and Left hides them.
 The file list says **Listing changed files…** until GitHub answers.
-Once the files show, a later page or an updated list does not move the rows you are
-reading: it is offered as **Show N more files** or **Show the updated list of N files**.
+Once the files show, later pages and updated file lists apply automatically in place
+while keeping your scroll position steady.
 
 To start over, click the folder’s name at the top of the navigation pane, or press `0`.
 That is Home: the folder as a fresh load shows it, with every tab at its first, so
