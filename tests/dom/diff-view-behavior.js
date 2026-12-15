@@ -151,16 +151,27 @@ class FakeElement {
   }
 
   dispatch(type) {
-    // Bubbles like the real event: handlers up the ancestor chain all
-    // see the original target, and any of them can stop it.
+    // Bubbles like the real event: the path is snapshotted before any listener
+    // runs (exposed as `composedPath()`), so a child that replaces its markup on
+    // click still propagates to ancestors with the original path intact.
+    const path = [];
+    for (let node = this; node; node = node.parentNode) {
+      path.push(node);
+    }
     let stopped = false;
     const event = {
       target: this,
+      composedPath() {
+        return path.slice();
+      },
       stopPropagation() {
         stopped = true;
       },
     };
-    for (let node = this; node && !stopped; node = node.parentNode) {
+    for (const node of path) {
+      if (stopped) {
+        break;
+      }
       for (const handler of node.listeners.get(type) ?? []) {
         handler(event);
       }
@@ -3685,6 +3696,61 @@ async function main() {
     check(
       "the trigger, which a key presses, opens it again",
       JSON.stringify(cardFolds()) === JSON.stringify(opened),
+    );
+    // On a real browser click, a control inside the bar that replaces its markup
+    // on click (or in the microtask checkpoint right after its listener returns)
+    // detaches `event.target` before `bar`'s bubble listener runs; `composedPath()`
+    // still carries the control, so the bar neither collapses nor expands the card.
+    const chooser = new FakeElement("div");
+    chooser.className = "diff-markdown-control";
+    const group = new FakeElement("span");
+    group.className = "chip-group";
+    const sourceChip = new FakeElement("button");
+    sourceChip.className = "chip";
+    group.append(sourceChip);
+    chooser.append(group);
+    disclosure.bar.append(chooser);
+    let repaints = 0;
+    chooser.addEventListener("click", () => {
+      repaints += 1;
+      const nextGroup = new FakeElement("span");
+      nextGroup.className = "chip-group";
+      nextGroup.append(new FakeElement("button"));
+      chooser.replaceChildren(nextGroup);
+    });
+    sourceChip.click();
+    check(
+      "a chooser press that detaches its button before bubbling keeps an open card open",
+      repaints === 1 &&
+        sourceChip.closest(".diff-markdown-control") === null &&
+        JSON.stringify(cardFolds()) === JSON.stringify(opened),
+      JSON.stringify({ repaints, state: cardFolds() }),
+    );
+    disclosure.setExpanded(false);
+    const secondChip = chooser.children[0].children[0];
+    secondChip.click();
+    check(
+      "a chooser press that detaches its button before bubbling keeps a folded card folded",
+      repaints === 2 &&
+        secondChip.closest(".diff-markdown-control") === null &&
+        JSON.stringify(cardFolds()) === JSON.stringify(shut),
+      JSON.stringify({ repaints, state: cardFolds() }),
+    );
+    disclosure.setExpanded(true);
+    const copy = new FakeElement("button");
+    copy.setAttribute("data-mb-copy", "text");
+    const copyGlyph = new FakeElement("span");
+    copy.append(copyGlyph);
+    disclosure.bar.append(copy);
+    copy.addEventListener("click", () => {
+      copy.replaceChildren(new FakeElement("span"));
+    });
+    copyGlyph.click();
+    check(
+      "a copy press that replaces its inner glyph keeps the card open",
+      copyGlyph.closest("[data-mb-copy]") === null &&
+        JSON.stringify(cardFolds()) === JSON.stringify(opened),
+      JSON.stringify(cardFolds()),
     );
     const otherCard = fileDisclosure(new FakeElement("section"), new FakeElement("div"));
     check(

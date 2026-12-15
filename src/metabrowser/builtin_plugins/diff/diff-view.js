@@ -2612,6 +2612,66 @@ function renderFileBar(change, disclosure, factsId, view) {
   return { end, notice };
 }
 
+const BAR_OPT_OUT_SELECTOR = "[data-mb-copy], .diff-file-view, .diff-markdown-control";
+
+/** @param {unknown} node */
+function isBarOptOutNode(node) {
+  if (node === null || typeof node !== "object") {
+    return false;
+  }
+  const element =
+    /** @type {{matches?: (selector: string) => boolean, getAttribute?: (name: string) => string | null, classList?: {contains?: (name: string) => boolean}}} */ (
+      node
+    );
+  if (typeof element.matches === "function") {
+    return element.matches(BAR_OPT_OUT_SELECTOR);
+  }
+  return (
+    (element.getAttribute?.("data-mb-copy") ?? null) !== null ||
+    element.classList?.contains?.("diff-file-view") === true ||
+    element.classList?.contains?.("diff-markdown-control") === true
+  );
+}
+
+/**
+ * Whether a click on a file bar landed in one of the controls that opts out of folding
+ * the card: Copy path (`[data-mb-copy]`), View file / View on branch / Open full diff
+ * (`.diff-file-view`), or the file's Rendered | Source chooser (`.diff-markdown-control`).
+ *
+ * Walks `event.composedPath()` when available before falling back to `event.target.closest`:
+ * on a real browser click, a descendant listener — or a microtask checkpoint after it returns
+ * while the JS stack is empty, as `diff-markdown.js` runs to repaint `control.innerHTML` —
+ * can detach `event.target` from its control before `bar`'s bubble listener runs, leaving
+ * `event.target.closest(...)` unable to reach the control even though the event's dispatch
+ * path still contains it.
+ *
+ * @param {Event} event
+ * @param {HTMLElement} bar
+ */
+function barClickOptedOut(event, bar) {
+  const path = typeof event.composedPath === "function" ? event.composedPath() : null;
+  if (Array.isArray(path) && path.length > 0) {
+    for (const node of path) {
+      if (node === bar) {
+        return false;
+      }
+      if (isBarOptOutNode(node)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  const origin = /** @type {{closest?: (selector: string) => unknown}} */ (event.target);
+  return (
+    typeof origin?.closest === "function" &&
+    Boolean(
+      origin.closest("[data-mb-copy]") ||
+        origin.closest(".diff-file-view") ||
+        origin.closest(".diff-markdown-control"),
+    )
+  );
+}
+
 /**
  * A file card's disclosure, the one every card that shows a file's changes has
  * (docs/design-system.md, "Diff File Bar"): Changes' files (`renderFileSection`), and the
@@ -2674,13 +2734,7 @@ export function fileDisclosure(section, folded, changed) {
     changed?.(expanded);
   };
   bar.addEventListener("click", (event) => {
-    const origin = /** @type {{closest?: (selector: string) => unknown}} */ (event.target);
-    if (
-      typeof origin?.closest === "function" &&
-      (origin.closest("[data-mb-copy]") ||
-        origin.closest(".diff-file-view") ||
-        origin.closest(".diff-markdown-control"))
-    ) {
+    if (barClickOptedOut(event, bar)) {
       return;
     }
     setExpanded(!expanded);
