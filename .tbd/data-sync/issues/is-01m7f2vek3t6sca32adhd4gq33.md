@@ -5,7 +5,7 @@ title: "Object data model and views: plan and decisions"
 kind: epic
 status: in_progress
 priority: 0
-version: 26
+version: 27
 spec_path: docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md
 refs:
   - kind: pr
@@ -14,6 +14,9 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/570
     at: 2026-11-20T19:14:54.879Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1125
+    at: 2026-12-15T15:51:07.366Z
 labels:
   - linear
   - Feature
@@ -37,7 +40,7 @@ child_order_hints:
   - is-01m7r76k6f8m2een1fvgt1a1ea
   - is-01m7wy7nzthzeq8efj0p7qckbd
 created_at: 2026-11-15T07:48:21.218Z
-updated_at: 2026-11-22T21:15:37.012Z
+updated_at: 2026-12-15T15:51:07.367Z
 duplicate_of: null
 extensions:
   linear:

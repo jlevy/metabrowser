@@ -5,8 +5,12 @@ title: Revise the object data model plan against main as of 2026-11-18 and the P
 kind: task
 status: in_progress
 priority: 2
-version: 12
+version: 13
 spec_path: docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1125
+    at: 2026-12-15T15:51:07.747Z
 delegate: claude-code@spud10
 labels: []
 dependencies: []
@@ -14,7 +18,7 @@ parent_id: is-01m7f2vek3t6sca32adhd4gq33
 hold: null
 hold_until: null
 created_at: 2026-11-18T20:57:30.574Z
-updated_at: 2026-11-19T16:42:58.855Z
+updated_at: 2026-12-15T15:51:07.747Z
 started_at: 2026-11-18T20:57:35.381Z
 ---
 Since #453 merged, #487, #491, #484, #536, #522, #529, #506, #528, #558, #546, #540, #559, #511, #493 landed and #550/#552, #380, #534, the fdu stack are open. Fold reuse points (pull-files-summary, ChangeSums, actorIdentity, page/view header, drawn-from-disk fixture), fix Background, terms (view, recent, kind), Pulls row structure, readers list, decision options, and 33 drifted anchors. Decisions stay open for the owner.
