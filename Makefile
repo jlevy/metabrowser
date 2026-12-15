@@ -35,6 +35,11 @@ unexport NPM_CONFIG_BEFORE
 
 .PHONY: default install hooks-install biome-fix browser-types format format-markdown lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git audit lock upgrade build verify clean
 
+ENV_STAMP := .venv/.metab-env.stamp
+PYTHON_LOCK_DEPS := pyproject.toml uv.lock uv.toml
+NODE_LOCK_DEPS := package.json package-lock.json .npmrc
+NODE_MODULES_STAMP := node_modules/.package-lock.json
+
 default: install format lint test
 
 install:
@@ -42,8 +47,19 @@ install:
 	# stale or locally contaminated lock fails here instead of shipping.
 	$(UV) sync --all-groups --locked
 	npm ci
+	@touch $(ENV_STAMP)
 
-hooks-install: install
+$(NODE_MODULES_STAMP): $(NODE_LOCK_DEPS)
+	npm ci
+	@touch $@
+
+$(ENV_STAMP): $(PYTHON_LOCK_DEPS) $(NODE_MODULES_STAMP)
+	# --locked also asserts uv.lock matches pyproject.toml and uv.toml, so a
+	# stale or locally contaminated lock fails here instead of shipping.
+	$(UV) sync --all-groups --locked
+	@touch $@
+
+hooks-install: | $(ENV_STAMP)
 	npx --no-install lefthook install
 
 biome-fix:
@@ -54,8 +70,9 @@ browser-types:
 	npx --no-install tsc --noEmit -p tsconfig.legacy.json
 	npx --no-install tsc --noEmit -p apps/macos/webkit-gate/tsconfig.json
 
-# A CI job calls each test tier's target directly, so each installs first, as `test` does.
-format lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git audit build: | install
+# A CI job calls each test tier's target directly, so each ensures locked environments
+# are installed first through a file-backed stamp that skips reinstalling unchanged locks.
+format lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git audit build: | $(ENV_STAMP)
 
 lint:
 	$(UV_RUN) python -m devtools.lint
@@ -89,19 +106,10 @@ vendor-assets: install
 	$(UV_RUN) python devtools/vendor_assets.py --write
 
 # Check-only lint, matching CI (does not modify files).
+# devtools.lint --check --repo-checks runs the independent checks concurrently alongside
+# basedpyright; check_startup_scripts and flowmark stay explicit here.
 lint-check:
-	$(UV_RUN) python -m devtools.lint --check
-	$(UV_RUN) python -m devtools.public_hygiene
-	$(UV_RUN) python -m devtools.check_file_type_colors --quiet
-	$(UV_RUN) python -m devtools.check_tooltips
-	$(UV_RUN) python -m devtools.check_supply_chain
-	$(UV_RUN) python -m devtools.check_ci
-	$(UV_RUN) python -m devtools.check_artifact_contracts
-	$(UV_RUN) python -m devtools.check_parity
-	$(UV_RUN) python -m devtools.check_plugin_deps
-	$(UV_RUN) python -m devtools.check_app_contract check --against $(CHANGELOG_BASE)
-	$(UV_RUN) python -m devtools.check_goldens
-	$(UV_RUN) python -m devtools.changelog check --against $(CHANGELOG_BASE)
+	$(UV_RUN) python -m devtools.lint --check --repo-checks --changelog-base $(CHANGELOG_BASE)
 	$(UV_RUN) python -m devtools.check_startup_scripts
 	$(FLOWMARK) --auto --check .
 
@@ -115,12 +123,19 @@ TRYSCRIPT := $(CURDIR)/devtools/tryscript.sh
 # tests/golden/cli-api-*.tryscript.md'` runs those alone. Each word reaches them quoted.
 GOLDENS := tests/golden/*.tryscript.md
 QUOTED_GOLDENS = $(foreach golden,$(GOLDENS),'$(golden)')
-# How many golden files devtools/run_goldens.py runs at a time: one per processor of a CI
-# runner, which has four. tryscript runs a file's commands one after another, each in a
-# process of its own. On a shared 4-processor machine at a load average near 1, the 82
-# goldens and their 457 commands took 307 s one at a time and 81 s four at a time, with
-# the same verdict for every file (2026-11-17); the longest file alone is 38 s.
-GOLDEN_JOBS ?= 4
+# How many golden files devtools/run_goldens.py runs at a time: 4 on CI runners (one per
+# processor) and up to 8 locally (min(logical CPUs, 8)). tryscript runs a file's commands
+# one after another, each in a process of its own. On a shared 4-processor machine at a
+# load average near 1, the 82 goldens and their 457 commands took 307 s one at a time and
+# 81 s four at a time, with the same verdict for every file (2026-11-17); the longest file
+# alone is 38 s.
+ifeq ($(origin GOLDEN_JOBS),undefined)
+ifdef CI
+GOLDEN_JOBS := 4
+else
+GOLDEN_JOBS := $(shell n=$$(nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 4); [ "$$n" -ge 1 ] 2>/dev/null || n=4; [ "$$n" -gt 8 ] && echo 8 || echo "$$n")
+endif
+endif
 # devtools/run_goldens.py adds each golden's path to the command after its `--`.
 RUN_GOLDENS = $(UV_RUN) python -m devtools.run_goldens --jobs $(GOLDEN_JOBS)
 
@@ -130,13 +145,10 @@ RUN_GOLDENS = $(UV_RUN) python -m devtools.run_goldens --jobs $(GOLDEN_JOBS)
 # the caller sets the variable; see tests/suite_gates.py.
 STRICT_SKIPS := $(if $(CI),METABROWSER_STRICT_SKIPS=1)
 
-# Workers for the parallel tier and test-admitted-git, one per logical processor. xdist's
-# `auto` counts physical cores through psutil, which this project installs, and a CI
-# runner's four processors can be two cores with two threads each. A shared or loaded
-# machine lowers it, as in `make test PYTEST_WORKERS=2`. Measured only at three workers
-# (a shared 4-processor machine) and four (CI's runners), as the fast CI plan's Phase 1
-# Measurements record; a machine with more processors may want a cap.
-PYTEST_WORKERS ?= logical
+# Workers for the parallel tier and test-admitted-git. Defaulting to 4 matches CI's
+# 4-processor runners and avoids CPU thrashing on multi-core developer Macs (where
+# `logical` spawned 10+ workers). Callers can override with `make test PYTEST_WORKERS=2`.
+PYTEST_WORKERS ?= 4
 # `SHARD=I/N` runs the Ith of N disjoint parts of a pytest tier (tests/suite_tiers.py) or
 # of the goldens (devtools/run_goldens.py); empty runs the whole tier. The parts are dealt
 # by the seconds CI measured (devtools/shard_weights.py), which `make shard-weights`
@@ -172,8 +184,11 @@ CHROME_TIER := chrome
 # then built once; the serial and Chrome tiers still deal by test.
 test: test-parallel test-serial test-chrome test-goldens
 
+# --max-worker-restart=0 fails fast with StackDumps when a worker crashes or times out
+# instead of hitting pytest-xdist 3.8.0's loadscope remove_node infinite empty-work-unit
+# deadlock.
 test-parallel:
-	$(PYTEST) -m "$(PARALLEL_TIER)" -n $(PYTEST_WORKERS) --dist loadfile --shard-by=file
+	$(PYTEST) -m "$(PARALLEL_TIER)" -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0 --shard-by=file
 
 test-serial:
 	$(PYTEST) $(EVERY_TEST) -m "$(SERIAL_TIER)"
@@ -221,7 +236,7 @@ shard-weights:
 BENCHMARK_SIZES := 100000 300000
 BENCHMARK_PROVIDER ?= python
 .PHONY: benchmark
-benchmark: | install
+benchmark: | $(ENV_STAMP)
 	@for files in $(BENCHMARK_SIZES); do \
 		$(UV_RUN) python -m devtools.bench_serving --files $$files \
 			--provider $(BENCHMARK_PROVIDER) --skip-cold-scan --label benchmark-$$files \
@@ -327,13 +342,13 @@ ADMITTED_GIT_TESTS := \
 	tests/test_admitted_git_gate.py
 
 test-admitted-git:
-	$(STRICT_SKIPS) $(UV_RUN) pytest -rs --file-durations=25 -n $(PYTEST_WORKERS) --dist loadfile \
+	$(STRICT_SKIPS) $(UV_RUN) pytest -rs --file-durations=25 -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0 \
 		$(if $(SHARD),--shard=$(SHARD) --shard-by=file) $(ADMITTED_GIT_TESTS)
 
 # The outer tiers nothing in CI runs. docs/dev-e2e-testing.md ("Test Tiers") says what each
 # covers and when to run it.
 .PHONY: test-macos test-live-github
-test-macos test-live-github: | install
+test-macos test-live-github: | $(ENV_STAMP)
 
 # Tests that need macOS: its extended ACLs, or a case-insensitive file system. They are
 # part of `make test` on a Mac and skip on Linux. Here a skip is a failure, so this

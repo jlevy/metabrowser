@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 import subprocess
+from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 
@@ -48,7 +49,16 @@ BANNED_TOKEN_HASHES: dict[str, str] = {
     "6ec084924a26e0b8d74aed80306fd4212cd96dbe1be6371ad8d48652c27b732a": "private name",
 }
 TOKEN_PATTERN = re.compile(r"[a-z][a-z0-9_-]*", re.IGNORECASE)
+_LOWER_TOKEN_PATTERN = re.compile(r"[a-z][a-z0-9_-]*")
 ISSUE_ID_PATTERN = re.compile(r"\b([a-z][a-z0-9]{1,15})-[a-z0-9]{4,}\b", re.IGNORECASE)
+_LOWER_ISSUE_ID_PATTERN = re.compile(r"\b([a-z][a-z0-9]{1,15})-[a-z0-9]{4,}\b")
+_LOWER_PR_PATTERN = re.compile(r"\bpr[- ]?#?\d+\b")
+_DANGLING_DOC_SUBSTRINGS = (
+    "browser-smoke.playbook.md",
+    "realtime-debugging.runbook.md",
+    "metabrowser-plugins.md",
+    "kpress-design.md",
+)
 PRIVATE_ISSUE_PREFIX_HASHES = frozenset(
     {"0035e3bed3a10ebe81bc85bbf80cc092871ba344926efa491f195e36cc7e003b"}
 )
@@ -145,6 +155,13 @@ def _git_local_env_names() -> frozenset[str]:
     return frozenset(result.stdout.splitlines())
 
 
+def _git_env() -> dict[str, str]:
+    env = os.environ.copy()
+    for name in _git_local_env_names():
+        env.pop(name, None)
+    return env
+
+
 def _git_ignored(paths: list[Path]) -> set[Path]:
     """Return the subset of ``paths`` that git ignores.
 
@@ -161,10 +178,6 @@ def _git_ignored(paths: list[Path]) -> set[Path]:
         return set()
     stdin = "".join(f"{path.relative_to(ROOT)}\0" for path in paths)
     try:
-        env = os.environ.copy()
-        local_env_names = _git_local_env_names()
-        for name in local_env_names:
-            env.pop(name, None)
         result = subprocess.run(
             ["git", "-C", str(ROOT), "check-ignore", "--stdin", "-z"],
             input=stdin,
@@ -172,7 +185,7 @@ def _git_ignored(paths: list[Path]) -> set[Path]:
             text=True,
             timeout=GIT_CHECK_IGNORE_TIMEOUT_SECONDS,
             check=False,
-            env=env,
+            env=_git_env(),
         )
     except (OSError, subprocess.SubprocessError):
         return set()
@@ -183,15 +196,55 @@ def _git_ignored(paths: list[Path]) -> set[Path]:
     return {ROOT / path for path in result.stdout.split("\0") if path}
 
 
-def _text_files() -> list[Path]:
-    """Every candidate file in the work tree, ignored trees never descended into.
+def _git_candidate_files() -> list[Path] | None:
+    """Enumerate tracked and untracked non-ignored files in a single git call.
 
-    Pruning rather than filtering is the point. Walking first and discarding
-    afterwards means reading a gitignored tree in full before deciding it was
-    out of scope, and ``devtools/bench_serving.py`` puts a benchmark corpus of
-    up to a million files at ``.bench/`` by default -- an ordinary developer's
-    checkout, on which the scan stopped finishing.
+    Returns ``None`` when git is unavailable or ``ROOT`` is not a git work tree,
+    allowing callers to fall back to walking the filesystem.
     """
+    try:
+        result = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(ROOT),
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=GIT_CHECK_IGNORE_TIMEOUT_SECONDS,
+            check=False,
+            env=_git_env(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    self_path = Path(__file__).resolve()
+    seen: set[Path] = set()
+    candidates: list[Path] = []
+    for relative in sorted(name for name in result.stdout.split("\0") if name):
+        rel_path = Path(relative)
+        if SKIP_PARTS.intersection(rel_path.parts):
+            continue
+        path = ROOT / rel_path
+        if path in seen or path == self_path:
+            continue
+        if any(path.is_relative_to(skip_root) for skip_root in SKIP_ROOTS):
+            continue
+        if not path.is_file():
+            continue
+        seen.add(path)
+        candidates.append(path)
+    return candidates
+
+
+def _walk_candidate_files() -> list[Path]:
+    """Fallback filesystem walk when ``ROOT`` is outside a git work tree."""
     self_path = Path(__file__).resolve()
     files: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(ROOT):
@@ -206,20 +259,56 @@ def _text_files() -> list[Path]:
             and not any((here / name).is_relative_to(skip_root) for skip_root in SKIP_ROOTS)
         ]
         ignored_dirs = _git_ignored(candidates)
-        dirnames[:] = [directory.name for directory in candidates if directory not in ignored_dirs]
-        for name in filenames:
+        dirnames[:] = sorted(
+            directory.name for directory in candidates if directory not in ignored_dirs
+        )
+        for name in sorted(filenames):
             path = here / name
             if path == self_path or name in SKIP_PARTS:
                 continue
             if any(path.is_relative_to(skip_root) for skip_root in SKIP_ROOTS):
                 continue
-            try:
-                path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
             files.append(path)
     ignored = _git_ignored(files)
     return [path for path in files if path not in ignored]
+
+
+def _iter_text_files() -> Iterator[tuple[Path, str]]:
+    """Yield ``(path, text)`` once for each UTF-8 candidate file in scope."""
+    candidates = _git_candidate_files()
+    if candidates is None:
+        candidates = _walk_candidate_files()
+    for path in candidates:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        yield path, text
+
+
+def _text_files() -> list[Path]:  # pyright: ignore[reportUnusedFunction]
+    """Every candidate UTF-8 text file in the work tree, ignored trees excluded."""
+    return [path for path, _text in _iter_text_files()]
+
+
+@lru_cache(maxsize=262144)
+def _sha256_hex(lower_token: str) -> str:
+    return hashlib.sha256(lower_token.encode()).hexdigest()
+
+
+def _banned_pattern_may_match(label: str, text: str, lowered_text: str) -> bool:
+    """Cheap necessary pre-filter before running regex ``finditer`` on *text*."""
+    if label == "private guidance path":
+        return "docs/general/" in lowered_text
+    if label == "private pull-request reference":
+        return "pr" in lowered_text and _LOWER_PR_PATTERN.search(lowered_text) is not None
+    if label == "private home path":
+        return "/Users/" in text or "/home/" in text
+    if label == "dangling legacy documentation name":
+        return any(name in text for name in _DANGLING_DOC_SUBSTRINGS)
+    if label == "double-encoded UTF-8":
+        return not text.isascii() and ("\xe2" in text or "\xc2" in text or "\xc3" in text)
+    return True
 
 
 def find_hygiene_findings(source: str, text: str) -> list[str]:
@@ -232,18 +321,38 @@ def find_hygiene_findings(source: str, text: str) -> list[str]:
         return []
     findings: list[str] = []
     combined = f"{source}\n{text}"
-    for match in TOKEN_PATTERN.finditer(combined):
-        digest = hashlib.sha256(match.group(0).lower().encode()).hexdigest()
-        label = BANNED_TOKEN_HASHES.get(digest)
-        if label is not None:
-            line = text.count("\n", 0, max(0, match.start() - len(source) - 1)) + 1
-            findings.append(f"{source}:{line}: {label}")
-    for match in ISSUE_ID_PATTERN.finditer(combined):
-        prefix_digest = hashlib.sha256(match.group(1).lower().encode()).hexdigest()
-        if prefix_digest in PRIVATE_ISSUE_PREFIX_HASHES:
-            line = text.count("\n", 0, max(0, match.start() - len(source) - 1)) + 1
-            findings.append(f"{source}:{line}: copied issue identifier")
+    lowered_source = source.lower()
+    lowered_text = text.lower()
+    unique_tokens = set(_LOWER_TOKEN_PATTERN.findall(lowered_source))
+    unique_tokens.update(_LOWER_TOKEN_PATTERN.findall(lowered_text))
+
+    has_banned_token = False
+    has_private_issue = False
+    for token in unique_tokens:
+        if not has_banned_token and _sha256_hex(token) in BANNED_TOKEN_HASHES:
+            has_banned_token = True
+        if not has_private_issue and "-" in token:
+            for prefix in _LOWER_ISSUE_ID_PATTERN.findall(token):
+                if _sha256_hex(prefix) in PRIVATE_ISSUE_PREFIX_HASHES:
+                    has_private_issue = True
+                    break
+
+    if has_banned_token:
+        for match in TOKEN_PATTERN.finditer(combined):
+            digest = _sha256_hex(match.group(0).lower())
+            label = BANNED_TOKEN_HASHES.get(digest)
+            if label is not None:
+                line = text.count("\n", 0, max(0, match.start() - len(source) - 1)) + 1
+                findings.append(f"{source}:{line}: {label}")
+    if has_private_issue:
+        for match in ISSUE_ID_PATTERN.finditer(combined):
+            prefix_digest = _sha256_hex(match.group(1).lower())
+            if prefix_digest in PRIVATE_ISSUE_PREFIX_HASHES:
+                line = text.count("\n", 0, max(0, match.start() - len(source) - 1)) + 1
+                findings.append(f"{source}:{line}: copied issue identifier")
     for label, pattern in BANNED_PATTERNS:
+        if not _banned_pattern_may_match(label, text, lowered_text):
+            continue
         for match in pattern.finditer(text):
             line = text.count("\n", 0, match.start()) + 1
             findings.append(f"{source}:{line}: {label}")
@@ -273,9 +382,8 @@ def find_documentation_findings(path: Path, text: str) -> list[str]:
 
 def main() -> int:
     findings: list[str] = []
-    for path in _text_files():
+    for path, text in _iter_text_files():
         relative = path.relative_to(ROOT)
-        text = path.read_text(encoding="utf-8")
         findings.extend(find_hygiene_findings(str(relative), text))
         findings.extend(find_documentation_findings(path, text))
     if findings:
