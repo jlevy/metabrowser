@@ -95,11 +95,11 @@ status.
 Implementation, review, and measurement work currently tracked.
 
 - [Local SQLite WAL and hybrid blob provider cache](specs/active/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md):
-  prerequisite storage cleanup replacing GitHub provider `flock` (`source_alias_lock`),
-  `sqlite_access.PROCESS_HANDLES`, and tiny `< 4 KiB` JSON sidecars with a reusable
-  flock-free WAL connection manager (`cache/local_sqlite.py`), unified per-source WAL
-  `catalog.sqlite3` (`CATALOG_SCHEMA = 4`), and Model 3 `ProviderBlobStore` for
-  `>= 4–16 KiB` detail records while keeping core Git-cache `flock` scoped to
+  prerequisite storage cleanup (Phases 1–3 merged to `main` at `CATALOG_SCHEMA = 6`;
+  optional Phase 4 tracked as `mb-9jfz`) replacing GitHub provider `flock`
+  (`source_alias_lock`), `sqlite_access.PROCESS_HANDLES`, and tiny `< 4 KiB` JSON
+  sidecars with `cache/local_sqlite.py`, `ProviderBlobStore`, `pulls_fts`, warm RAM
+  overlay, and post-backfill `VACUUM` while keeping core Git-cache `flock` scoped to
   `repos/<store key>/`
 - [Repository pulse, contributors, activity feed, issues, and comprehensive overviews](specs/active/plan-2026-12-14-repository-pulse-and-overview.md):
   a draft for GitHub-parity repository standing (stars, forks, watchers, license, latest

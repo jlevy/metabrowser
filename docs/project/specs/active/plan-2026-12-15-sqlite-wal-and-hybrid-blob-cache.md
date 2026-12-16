@@ -4,10 +4,15 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft for maintainer review (epic `mb-vzw0`). Written against `main` at
-`e40bb64ee` (CLI `0.17.0`), grounding the local SQLite WAL and hybrid blob research
-brief in [fsqlite#12](https://github.com/jlevy/fsqlite/pull/12). Every item under
-[Key Decisions](#key-decisions) is open, and nothing here is built.
+**Status:** Phases 1–3 completed and merged to `main` (epic `mb-vzw0`, closed): Phase 1
+(`mb-8bfc`, pull request [#1126](https://github.com/jlevy/metabrowser/pull/1126),
+`5a15ac779`, `CATALOG_SCHEMA = 4`), Phase 2 (`mb-k3sd`, pull request
+[#1127](https://github.com/jlevy/metabrowser/pull/1127), `56e7b5fb0`,
+`CATALOG_SCHEMA = 5`), and Phase 3 (`mb-jkfb`, pull request
+[#1129](https://github.com/jlevy/metabrowser/pull/1129), `5f6b81064`,
+`CATALOG_SCHEMA = 6`). Optional orthogonal Phase 4 (cloud-agent NFS `$HOME`
+auto-relocation and `~/.config` `DirLock`) remains tracked as follow-up bead `mb-9jfz`.
+Grounded in [fsqlite#12](https://github.com/jlevy/fsqlite/pull/12).
 
 ## Overview
 
@@ -643,51 +648,51 @@ and deterministic cleanup on `_reset` and `cache_use_scope` exit.
 Work splits into three focused prerequisite phases (one pull request per phase) plus one
 optional orthogonal phase.
 
-### Phase 1: Local SQLite WAL Engine, FD-Free Privacy Check, and `CATALOG_SCHEMA = 4`
+### Phase 1: Local SQLite WAL Engine, FD-Free Privacy Check, and `CATALOG_SCHEMA = 4` (Merged: Pull Request [#1126](https://github.com/jlevy/metabrowser/pull/1126), `mb-8bfc`)
 
-- [ ] Add `PrivateDirectory.verify_entry(name)` in `src/metabrowser/home.py` using
+- [x] Add `PrivateDirectory.verify_entry(name)` in `src/metabrowser/home.py` using
   `os.stat(name, dir_fd=self._fd, follow_symlinks=False)` and macOS
   `_foreign_grants(None, ...)` (`acl_get_link_np`), verifying privacy and
   `(st_dev, st_ino)` with zero file opens or closes.
-- [ ] Add `src/metabrowser/cache/local_sqlite.py` implementing `LocalSqlitePool`, the
+- [x] Add `src/metabrowser/cache/local_sqlite.py` implementing `LocalSqlitePool`, the
   hardened WAL PRAGMA profile, the `library_version() >= (3, 51, 3)`
   `wal_autocheckpoint` gate, `isolation_level=None` with `BEGIN IMMEDIATE` and jittered
   `SQLITE_BUSY` retry, the four-case read-only and zero-side-effect `GET` WAL matrix,
   `DirLock` for coarse maintenance (`VACUUM`, `clear_pulls`, and `< 3.51.3` passive
   checkpoints), `PRAGMA optimize` on close, and `VACUUM INTO` snapshot export.
-- [ ] Wire pool teardown into `cache_use_scope` exit in
+- [x] Wire pool teardown into `cache_use_scope` exit in
   `src/metabrowser/storage_lease.py`, `os.register_at_fork(after_in_child=...)`,
   `clear_pulls`, and `tests/conftest.py`.
-- [ ] Upgrade `src/metabrowser/builtin_plugins/github/pull_catalog.py` to
+- [x] Upgrade `src/metabrowser/builtin_plugins/github/pull_catalog.py` to
   `CATALOG_SCHEMA = 4` in WAL mode with in-place v1/v3-to-v4 migration, remove
   `pull_catalog.py`’s four `source_alias_lock` call sites, remove
   `pull_list_refresh._confirm_missing_checkpoint`, and delete
   `sqlite_access.PROCESS_HANDLES`.
-- [ ] Migrate `src/metabrowser/builtin_plugins/softschema/indexer.py` onto
+- [x] Migrate `src/metabrowser/builtin_plugins/softschema/indexer.py` onto
   `cache/local_sqlite.py`.
-- [ ] Update affected catalog tests (`tests/test_github_pull_list.py`,
+- [x] Update affected catalog tests (`tests/test_github_pull_list.py`,
   `tests/test_github_pulls_panel_session.py`, `tests/test_github_pull_catalog_locks.py`,
   `tests/test_cache_permissions.py`) and add multi-process contention, four-case
   read-only WAL, and symlinked `-wal`/`-shm` tests.
 
-### Phase 2: `ProviderBlobStore` and Consolidation of All Eleven Tiny Sidecar Families
+### Phase 2: `ProviderBlobStore` and Consolidation of All Eleven Tiny Sidecar Families (Merged: Pull Request [#1127](https://github.com/jlevy/metabrowser/pull/1127), `mb-k3sd`)
 
-- [ ] Add `src/metabrowser/cache/provider_blobs.py` implementing `ProviderBlobStore`
+- [x] Add `src/metabrowser/cache/provider_blobs.py` implementing `ProviderBlobStore`
   under Model 3 (Write-Ahead Blob, Pointer-Last) with sharded `blobs/<h[0:2]>/<h>.json`
   files, ABA `utimensat` dedup guard, SQLite `BEGIN IMMEDIATE` CAS in `blob_meta`,
   post-commit unlink, and grace-period orphan sweep.
-- [ ] Add `pull_ops`, `repo_ops`, and `blob_meta` tables to `catalog.sqlite3` (decoupled
-  from `checkpoint.revision`).
-- [ ] Migrate all eleven tiny sidecar JSON families (`pull_record.py`, `pull_list.py`,
+- [x] Add `pull_ops`, `repo_ops`, and `blob_meta` tables to `catalog.sqlite3`
+  (`CATALOG_SCHEMA = 5`, decoupled from `checkpoint.revision`).
+- [x] Migrate all eleven tiny sidecar JSON families (`pull_record.py`, `pull_list.py`,
   `pull_status_store.py`, `pull_snapshot_cache.py`, `pull_stack_retained.py`,
   `pull_core_cache.py`, `pull_catalog.py`, `pull_status_scan.py`) into `pull_ops` and
   `repo_ops`, updating `_file_stamp` and `os.lstat` checks in `pull_snapshot.py` and
   `pull_stack_retained.py` to use SQLite row versions.
-- [ ] Migrate all Tier 2 GitHub blobs (`<n>.json`, `<n>.files.json`, `<n>.checks.json`,
+- [x] Migrate all Tier 2 GitHub blobs (`<n>.json`, `<n>.files.json`, `<n>.checks.json`,
   `<n>.core.json`, `<n>.timeline.json`, `stacks.json`, `labels.json`) and
   `repository_snapshot.publish_revision` onto `ProviderBlobStore`, removing all
   remaining `source_alias_lock` imports under `src/metabrowser/builtin_plugins/github/`.
-- [ ] Update `clear_pulls` to close pooled connections and clear `pulls/` under the
+- [x] Update `clear_pulls` to close pooled connections and clear `pulls/` under the
   per-source maintenance `DirLock`, update
   [GitHub Plugin Architecture](../../architecture/arch-plugin-github.md) and
   [Repository Cache](../../architecture/arch-repository-cache.md), and update affected
@@ -695,23 +700,26 @@ optional orthogonal phase.
   `tests/test_github_pull_snapshot.py`, `tests/test_github_checkout.py`,
   `tests/test_github_comparison_recovery.py`, `tests/test_cli_github_labels_golden.py`).
 
-### Phase 3: Indexed Columns, FTS5 Search, Warm RAM Overlay, and Post-Backfill `VACUUM`
+### Phase 3: Indexed Columns, FTS5 Search, Warm RAM Overlay, and Post-Backfill `VACUUM` (Merged: Pull Request [#1129](https://github.com/jlevy/metabrowser/pull/1129), `mb-jkfb`)
 
-- [ ] Populate indexed scalar columns (`title`, `author`, `head_repository`, `head_ref`,
+- [x] Populate indexed scalar columns (`title`, `author`, `head_repository`, `head_ref`,
   `draft`, `merged_at`), indexes (`pulls_head_repo_number`, `pulls_author_number`), and
-  external-content `pulls_fts` with sync triggers on `pulls` (backfilling from
-  `pulls.body` during upgrade).
-- [ ] Rewrite `catalog_heads` to use `pulls_head_repo_number` and `catalog_search` to
-  use `pulls_fts` alongside exact/prefix `#<number>` lookups and a bounded substring
-  fallback.
-- [ ] Add the bounded process-local `(epoch, revision)` warm RAM overlay keyed by
+  external-content `pulls_fts` (`CATALOG_SCHEMA = 6`, maintained explicitly inside
+  `_commit`’s `BEGIN IMMEDIATE` transaction for deterministic `trusted_schema = OFF`
+  compatibility across SQLite builds, backfilling from `pulls.body` during upgrade).
+- [x] Rewrite `catalog_heads` to use `pulls_head_repo_number` and `catalog_search` to
+  use `pulls_fts` alongside exact/prefix `#<number>` lookups and a bounded scalar
+  `pulls.title` substring fallback.
+- [x] Add the bounded process-local `(epoch, revision)` warm RAM overlay keyed by
   `(home_identity, slug, epoch, revision)` and invalidated on checkpoint or
   `cache_use_epoch` change.
-- [ ] Add one-shot post-backfill `VACUUM` under maintenance `DirLock` once bulk
-  descending backfill completes above 5,000 rows, measure against synthetic and real
-  50,000-row catalogs, and record the measurements beside the new constants.
+- [x] Add one-shot post-backfill `VACUUM` + `PRAGMA wal_checkpoint(TRUNCATE)` under
+  maintenance `DirLock` once bulk descending backfill completes above 5,000 rows,
+  measure against 50,000-row catalogs (`66.98 MiB` → `39.27 MiB`, `−41.4%`; FTS5 search
+  `0.434 ms`–`1.840 ms`; warm overlay `0.293 ms`–`0.337 ms`), and record the
+  measurements beside the constants in `pull_catalog.py`.
 
-### Phase 4 (Optional, Orthogonal): Cloud-Agent NFS `$HOME` Auto-Relocation and `~/.config` `DirLock`
+### Phase 4 (Optional, Orthogonal): Cloud-Agent NFS `$HOME` Auto-Relocation and `~/.config` `DirLock` (`mb-9jfz`)
 
 - [ ] Add read-only OS mount-locality detection (`statfs` `MNT_LOCAL` on macOS;
   `/proc/self/mountinfo` last longest prefix with `>=` on Linux) in

@@ -1199,35 +1199,37 @@ WAL caching, and Conversation infrastructure.
 Each phase is bounded to one reviewable stack (at most eight pull requests) and ends
 with full CLI parity, goldens, documentation updates, and measured performance gates.
 
-### Phase 0 (Prerequisite Foundation): Flock-Free Local SQLite WAL and Hybrid Blob Cache
+### Phase 0 (Prerequisite Foundation — Completed): Flock-Free Local SQLite WAL and Hybrid Blob Cache
 
 Tracked in full in
 [Local SQLite WAL and Hybrid Blob Provider Cache](plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)
-(epic `mb-vzw0`) and executed first so every subsequent Pulse, Issues, and Object Data
-Model surface builds on one clean, flock-free SQLite WAL and blob foundation:
+(epic `mb-vzw0`, closed) and now merged on `main` (`CATALOG_SCHEMA = 6`), so Phases 1–5
+build directly on the live flock-free SQLite WAL and hybrid blob foundation:
 
-- [ ] **Local SQLite WAL engine, FD-free privacy check, and `CATALOG_SCHEMA = 4` (first
-  pull request):** ship `PrivateDirectory.verify_entry` (`home.py`),
-  `cache/local_sqlite.py` (`LocalSqlitePool`, hardened WAL PRAGMA profile, version-gated
-  `wal_autocheckpoint`, `BEGIN IMMEDIATE` + jittered retry, four-case RO and
-  zero-side-effect `GET` reader matrix), upgrade `pull_catalog.py` to WAL
-  `CATALOG_SCHEMA = 4` (retiring `sqlite_access.PROCESS_HANDLES`, catalog
-  `source_alias_lock`, and `_confirm_missing_checkpoint`, while keeping zero-bump
-  cross-release `newer_cache` safety via `_admit`), and migrate `softschema/indexer.py`.
-- [ ] **`ProviderBlobStore` and consolidation of all 11 tiny sidecar families (second
-  pull request):** ship `cache/provider_blobs.py` (Model 3 write-ahead sharded blobs +
-  `BEGIN IMMEDIATE` CAS in `blob_meta`), fold all 11 `< 4 KiB` operational sidecar
-  families into `pull_ops` and `repo_ops` decoupled from `checkpoint.revision`, migrate
+- [x] **Local SQLite WAL engine, FD-free privacy check, and `CATALOG_SCHEMA = 4` (pull
+  request [#1126](https://github.com/jlevy/metabrowser/pull/1126), `mb-8bfc`):** shipped
+  `PrivateDirectory.verify_entry` (`home.py`), `cache/local_sqlite.py`
+  (`LocalSqlitePool`, hardened WAL PRAGMA profile, version-gated `wal_autocheckpoint`,
+  `BEGIN IMMEDIATE` + jittered retry, four-case RO and zero-side-effect `GET` reader
+  matrix), upgraded `pull_catalog.py` to WAL `CATALOG_SCHEMA = 4` (retiring
+  `sqlite_access.PROCESS_HANDLES`, catalog `source_alias_lock`, and
+  `_confirm_missing_checkpoint`, while keeping zero-bump cross-release `newer_cache`
+  safety via `_admit`), and migrated `softschema/indexer.py`.
+- [x] **`ProviderBlobStore` and consolidation of all 11 tiny sidecar families (pull
+  request [#1127](https://github.com/jlevy/metabrowser/pull/1127), `mb-k3sd`):** shipped
+  `cache/provider_blobs.py` (Model 3 write-ahead sharded blobs + `BEGIN IMMEDIATE` CAS
+  in `blob_meta`), folded all 11 `< 4 KiB` operational sidecar families into `pull_ops`
+  and `repo_ops` (`CATALOG_SCHEMA = 5`, decoupled from `checkpoint.revision`), migrated
   Tier 2 GitHub blobs (`<n>.json`, etc.)
-  and `repository_snapshot.publish_revision`, and remove all remaining GitHub
+  and `repository_snapshot.publish_revision`, and removed all remaining GitHub
   `source_alias_lock` writes (keeping core Git-cache `flock` strictly on
   `repos/<store key>/`).
-- [ ] **Indexed columns, FTS5 search, warm RAM overlay, and post-backfill `VACUUM`
-  (third pull request):** populate indexed scalar columns and `pulls_fts`, rewrite
-  `catalog_heads` and `catalog_search` off `json_extract`/UDF scans, add the
-  `(epoch, revision)` warm RAM overlay, and run one-shot post-backfill `VACUUM` above
-  5,000 rows (with optional orthogonal Phase 4 handling cloud-agent NFS `$HOME`
-  auto-relocation and `~/.config` `DirLock`).
+- [x] **Indexed columns, FTS5 search, warm RAM overlay, and post-backfill `VACUUM` (pull
+  request [#1129](https://github.com/jlevy/metabrowser/pull/1129), `mb-jkfb`):**
+  populated indexed scalar columns and `pulls_fts` (`CATALOG_SCHEMA = 6`), rewrote
+  `catalog_heads` and `catalog_search` off `json_extract`/UDF scans, added the
+  `(epoch, revision)` warm RAM overlay, and added one-shot post-backfill `VACUUM` above
+  5,000 rows (with optional orthogonal Phase 4 tracked as `mb-9jfz`).
 
 ### Phase 1: Repository Header, Git Pulse, and Overview Summary
 
