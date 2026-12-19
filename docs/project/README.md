@@ -94,6 +94,15 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Repository pulse, contributors, activity feed, issues, and comprehensive overviews](specs/active/plan-2026-12-14-repository-pulse-and-overview.md):
+  approved plan (`mb-6xlj`; `RP-1`–`RP-5` settled) for GitHub-parity repository standing
+  (stars, forks, watchers, license, latest release, default-branch CI in root
+  `.view-header`), an expanded `Repository Pulse` overview above `File Overview` and
+  `README`, two root detail tabs (`Activity` and `Contributors` with cached/refreshed
+  GitHub profiles), and phased read-only GitHub Issues (`Issues` `I` beside `Pulls`
+  reusing Pull Request Conversation), building natively on Object Model Phase 1 (Track
+  Order A) and the shipped WAL + `ProviderBlobStore` cache (`CATALOG_SCHEMA = 6` ->
+  `7+`)
 - [Automatic live updates by construction](specs/active/plan-2026-12-14-automatic-live-updates.md):
   shared SDK primitives, structural vocabulary guardrails, and automatic in-place
   updates across the PR changed-files tree, Stack Overview, Commits tab, and Live Data
@@ -194,6 +203,13 @@ Implementation, review, and measurement work currently tracked.
 ## Done Plans
 
 Delivered work. A plan can name separate follow-up beads.
+
+- [Local SQLite WAL and hybrid blob provider cache](specs/done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md):
+  Phases 1–3 merged to `main` in #1126, #1127, and #1129 (`mb-vzw0` closed,
+  `CATALOG_SCHEMA = 6`), shipping `cache/local_sqlite.py`, Model 3 `ProviderBlobStore`,
+  consolidated `pull_ops`/`repo_ops`, `pulls_fts`, warm RAM overlay, and post-backfill
+  `VACUUM` with zero GitHub `source_alias_lock` or `PROCESS_HANDLES`; optional Phase 4
+  (NFS `$HOME` auto-relocation and `~/.config` `DirLock`) remains tracked as `mb-9jfz`.
 
 - [Documentation refactor](specs/done/plan-2026-12-02-documentation-refactor.md):
   reader-oriented manuals, installed help, and a single UI walkthrough.
