@@ -460,7 +460,11 @@ def stat_generation(path: Path) -> str:
     and time. Raises ``OSError`` when the file is gone.
     """
 
-    info = os.stat(path)
+    return stat_result_generation(os.stat(path))
+
+
+def stat_result_generation(info: os.stat_result) -> str:
+    """Use the same watch generation for a path and its open file descriptor."""
     material = f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}"
     return hashlib.sha256(material.encode()).hexdigest()[:16]
 
