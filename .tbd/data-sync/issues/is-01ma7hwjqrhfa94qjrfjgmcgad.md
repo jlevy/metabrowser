@@ -3,14 +3,18 @@ type: is
 id: is-01ma7hwjqrhfa94qjrfjgmcgad
 title: "Object Model Phase 1.1: Shared Python primitives (objects/), --show object line, and OD-6 token alignment"
 kind: task
-status: open
+status: in_progress
 priority: 1
-version: 1
+version: 2
 spec_path: docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md
+delegate: antigravity-f9c9953b@192.168.2.128
 labels: []
 dependencies: []
 parent_id: is-01ma7gv250zyv2vsrrfy1982cf
+hold: null
+hold_until: null
 created_at: 2026-12-19T16:24:16.887Z
-updated_at: 2026-12-19T16:24:16.887Z
+updated_at: 2026-12-19T16:25:05.232Z
+started_at: 2026-12-19T16:25:05.230Z
 ---
 Layer 1 of mb-ihv9 formal stack: Pydantic v2 shared primitives in src/metabrowser/objects/common.py (ObjectHeader, Reference, CollectionRef, Actor, ChangeTotals, BranchSide, FolderTotals, Label, UTC timestamps, four-valued PR state), --show object: line, and OD-6 PresentKind/SelectionKind + macOS app contract alignment.
