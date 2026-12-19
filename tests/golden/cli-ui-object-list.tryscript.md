@@ -37,6 +37,7 @@ $ node tests/dom/object-list-session.js
     },
     {
       "step": "pane keyboard contract, disclosure, sections, and in-place live update",
+      "modifierChordsUntouched": true,
       "expandedAfterRight": [
         "pull-request\u00001"
       ],
@@ -50,6 +51,7 @@ $ node tests/dom/object-list-session.js
       "focusPreserved": true,
       "disclosurePreserved": true,
       "avatarNodePreserved": true,
+      "sectionHeadingNodePreservedOnPrepend": true,
       "imgCreations": 4,
       "sectionHeadings": [
         "Today",
@@ -73,7 +75,45 @@ $ node tests/dom/object-list-session.js
       "skeletonsImmediate": 0,
       "skeletonsAfterDelay": 5,
       "scrollTopAfterPrepend": 400
+    },
+    {
+      "step": "disclosure initialization on mount/remount and fresh object/position closures",
+      "initialDisclosureClean": true,
+      "row1UnmountedWhileFar": true,
+      "remountedExpandedWithChildren": true,
+      "labelUpdated": true,
+      "becameExpandableAndClicked": true,
+      "storeUpdateUsedFreshPosition": true
+    },
+    {
+      "step": "virtualized scroll avoids rebuilds/repaints and large prepend keeps viewport populated",
+      "scrollDelta": {
+        "describeDelta": 0,
+        "updateDelta": 0,
+        "sectionOfDelta": 0,
+        "collectionRowsDelta": 0
+      },
+      "spacerReused": true,
+      "sectionHeadingsMeasured": true,
+      "scrollTopAfterLargePrepend": 1000,
+      "anchorMountedImmediately": true
+    },
+    {
+      "step": "interactive target guards, single focus callback, J/K, pending cleanup, setCurrent, and href safety",
+      "sanitizedUnsafeHref": true,
+      "interactiveTargetsIgnored": true,
+      "focusChangesForJThenK": [
+        "2",
+        "1"
+      ],
+      "focusedAfterCollapse": "pull-request\u00003",
+      "hiddenFocusRejected": true,
+      "offscreenCurrentMounted": true,
+      "childrenImmediatelyOnPending": 0,
+      "nativeEnterPrevented": false,
+      "parentKeysDistinct": true
     }
   ]
 }
+? 0
 ```

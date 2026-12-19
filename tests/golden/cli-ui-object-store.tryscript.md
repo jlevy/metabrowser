@@ -31,6 +31,26 @@ $ node tests/dom/object-store-session.js
         {
           "label": "non-UTC timestamp",
           "error": "TypeError"
+        },
+        {
+          "label": "javascript href",
+          "error": "TypeError"
+        },
+        {
+          "label": "data href",
+          "error": "TypeError"
+        },
+        {
+          "label": "protocol-relative href",
+          "error": "TypeError"
+        },
+        {
+          "label": "control-padded href",
+          "error": "TypeError"
+        },
+        {
+          "label": "vbscript href",
+          "error": "TypeError"
         }
       ],
       "titleAfterStale": "Initial title",
@@ -46,6 +66,7 @@ $ node tests/dom/object-store-session.js
           "deletions": 4
         }
       },
+      "parentKeysDistinct": true,
       "notificationCount": 4
     },
     {
@@ -125,11 +146,65 @@ $ node tests/dom/object-store-session.js
       "htmlHasRuled": true,
       "initialHadRuled": true,
       "initialCounterpart": true,
+      "slotsFrozenInitially": true,
       "sameElementAfterUpdate": true,
       "tabbedAfterUpdate": true,
+      "pathAndClassUpdated": true,
+      "slotsFrozenAfterTabs": true,
       "ruledAfterClearingTabs": true,
       "hostEmptyAfterDispose": true
+    },
+    {
+      "step": "scope-guarded async ensure and projection prevent cross-scope poisoning",
+      "firstEnsureSignalAborted": true,
+      "ensureCalls": 2,
+      "poisonedByOldEnsure": false,
+      "freshCommitTitle": "Fresh rev-2 commit",
+      "afterStaleRead": {
+        "freshness": "absent",
+        "value": null,
+        "seededCount": 0,
+        "poisonInStore": false
+      },
+      "afterStaleRejection": {
+        "freshness": "absent",
+        "error": null
+      },
+      "disposedOnInvalidatedRelease": 1
+    },
+    {
+      "step": "aborted ensure relaunches cleanly, direct load caches facets, and cap stays O(1)",
+      "p1Outcome": "AbortError",
+      "loadsAfterSecondCaller": 2,
+      "loadsAfterCacheCheck": 2,
+      "directCompany": "Compiler Lab",
+      "directCacheHit": true,
+      "pinnedSubsIntact": true,
+      "unsubsEvictedWhileOverCap": true
+    },
+    {
+      "step": "projection mid-read refresh, bounded idle eviction, collection invalidation, and pin-changed wiring",
+      "refreshInvocations": 1,
+      "refreshedVersion": 2,
+      "valueAfterSupersededRead": 2,
+      "postReleaseRefreshSkipped": true,
+      "postReleaseNotifications": 0,
+      "disposedByIdleCap": [
+        "race"
+      ],
+      "disposedAfterInvalidation": [
+        "race",
+        "a",
+        "b"
+      ],
+      "invalidatedSawEmpty": true,
+      "pinChangedResult": {
+        "revision": "sha-next",
+        "commitEvicted": true,
+        "pullRetained": true
+      }
     }
   ]
 }
+? 0
 ```

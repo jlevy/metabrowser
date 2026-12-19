@@ -44,6 +44,11 @@ def test_normalizer_merge_precedence_and_atomic_facets(
         "TypeError",
         "TypeError",
         "TypeError",
+        "TypeError",
+        "TypeError",
+        "TypeError",
+        "TypeError",
+        "TypeError",
     ]
     assert step["titleAfterStale"] == "Initial title"
     assert step["idempotentDelta"] == 0
@@ -52,6 +57,7 @@ def test_normalizer_merge_precedence_and_atomic_facets(
         "readiness": {"verdict": "ready"},
         "changes": {"files": 3, "additions": 20, "deletions": 4},
     }
+    assert step["parentKeysDistinct"] is True
 
 
 def test_coalesced_ensure_isolates_caller_cancellation(
@@ -115,7 +121,62 @@ def test_sdk_view_header_frame_updates_in_place_and_disposes(
     assert step["htmlHasRuled"] is True
     assert step["initialHadRuled"] is True
     assert step["initialCounterpart"] is True
+    assert step["slotsFrozenInitially"] is True
     assert step["sameElementAfterUpdate"] is True
     assert step["tabbedAfterUpdate"] is True
+    assert step["pathAndClassUpdated"] is True
+    assert step["slotsFrozenAfterTabs"] is True
     assert step["ruledAfterClearingTabs"] is True
     assert step["hostEmptyAfterDispose"] is True
+
+
+def test_scope_guarded_async_ensure_and_projection_prevent_poisoning(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps["scope-guarded async ensure and projection prevent cross-scope poisoning"]
+    assert step["firstEnsureSignalAborted"] is True
+    assert step["ensureCalls"] == 2
+    assert step["poisonedByOldEnsure"] is False
+    assert step["freshCommitTitle"] == "Fresh rev-2 commit"
+    assert step["afterStaleRead"] == {
+        "freshness": "absent",
+        "value": None,
+        "seededCount": 0,
+        "poisonInStore": False,
+    }
+    assert step["afterStaleRejection"] == {"freshness": "absent", "error": None}
+    assert step["disposedOnInvalidatedRelease"] == 1
+
+
+def test_aborted_ensure_relaunches_direct_load_caches_facets_and_cap_stays_o1(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps["aborted ensure relaunches cleanly, direct load caches facets, and cap stays O(1)"]
+    assert step["p1Outcome"] == "AbortError"
+    assert step["loadsAfterSecondCaller"] == 2
+    assert step["loadsAfterCacheCheck"] == 2
+    assert step["directCompany"] == "Compiler Lab"
+    assert step["directCacheHit"] is True
+    assert step["pinnedSubsIntact"] is True
+    assert step["unsubsEvictedWhileOverCap"] is True
+
+
+def test_projection_refresh_during_read_idle_eviction_collection_invalidation_and_pin_event(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "projection mid-read refresh, bounded idle eviction, collection invalidation, and pin-changed wiring"
+    ]
+    assert step["refreshInvocations"] == 1
+    assert step["refreshedVersion"] == 2
+    assert step["valueAfterSupersededRead"] == 2
+    assert step["postReleaseRefreshSkipped"] is True
+    assert step["postReleaseNotifications"] == 0
+    assert step["disposedByIdleCap"] == ["race"]
+    assert step["disposedAfterInvalidation"] == ["race", "a", "b"]
+    assert step["invalidatedSawEmpty"] is True
+    assert step["pinChangedResult"] == {
+        "revision": "sha-next",
+        "commitEvicted": True,
+        "pullRetained": True,
+    }

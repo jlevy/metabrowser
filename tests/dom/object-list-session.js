@@ -391,15 +391,38 @@ async function main() {
 
     // Focus first row, expand via ArrowRight, verify disclosure opens.
     handle.focusRow();
-    const dispatchKey = (key) =>
+    const dispatchKey = (key, extra = {}) => {
+      let prevented = false;
       handle.element.dispatchEvent({
         type: "keydown",
         key,
         altKey: false,
         ctrlKey: false,
         metaKey: false,
-        preventDefault() {},
+        target: doc.activeElement ?? handle.element,
+        get defaultPrevented() {
+          return prevented;
+        },
+        preventDefault() {
+          prevented = true;
+        },
+        ...extra,
       });
+      return prevented;
+    };
+
+    // Modifier chords (Command, Control, Option) must never be cancelled or move focus (A11).
+    const focusBeforeChords = handle.state().focused;
+    const chordDefaultPrevented = [];
+    for (const modifier of ["altKey", "ctrlKey", "metaKey"]) {
+      for (const chordKey of ["ArrowDown", "j", "J", "Enter", "Home", "End"]) {
+        chordDefaultPrevented.push(dispatchKey(chordKey, { [modifier]: true }));
+      }
+    }
+    const modifierChordsUntouched =
+      chordDefaultPrevented.every((p) => p === false) &&
+      handle.state().focused === focusBeforeChords &&
+      activations.length === 0;
 
     dispatchKey("ArrowRight");
     const expandedAfterRight = handle.state().expanded;
@@ -413,6 +436,10 @@ async function main() {
     const avatarBeforeUpdate = firstItem.childNodes[0].childNodes[1].childNodes[0].childNodes[0];
 
     // Live update prepends a new pull request and updates pull request 1's title in place.
+    const earlierHeadingBefore = handle.element.childNodes.find(
+      (n) =>
+        n.classList?.contains("mb-object-section-heading") && n.dataset?.sectionId === "Earlier",
+    );
     col.emit([
       makePR(0, "Newest"),
       makePR(1, "Alpha updated"),
@@ -423,15 +450,21 @@ async function main() {
     const firstItemAfter = handle.element.childNodes.find((n) => n.dataset?.objectId === "1");
     const avatarAfterUpdate =
       firstItemAfter.childNodes[0].childNodes[1].childNodes[0].childNodes[0];
+    const earlierHeadingAfter = handle.element.childNodes.find(
+      (n) =>
+        n.classList?.contains("mb-object-section-heading") && n.dataset?.sectionId === "Earlier",
+    );
 
     steps.push({
       step: "pane keyboard contract, disclosure, sections, and in-place live update",
+      modifierChordsUntouched,
       expandedAfterRight,
       activationsAfterJ,
       activationsAfterEnter: activations,
       focusPreserved: doc.activeElement === focusedLinkBeforeUpdate,
       disclosurePreserved: handle.state().expanded.includes("pull-request\u00001"),
       avatarNodePreserved: avatarBeforeUpdate === avatarAfterUpdate,
+      sectionHeadingNodePreservedOnPrepend: earlierHeadingBefore === earlierHeadingAfter,
       imgCreations,
       sectionHeadings: handle.element.childNodes
         .filter((n) => n.classList?.contains("mb-object-section-heading"))
@@ -552,6 +585,469 @@ async function main() {
       skeletonsImmediate,
       skeletonsAfterDelay,
       scrollTopAfterPrepend,
+    });
+  }
+
+  // 6. Initial & virtual re-mount disclosure state and fresh object/position closures (A2).
+  {
+    const doc = createFakeDocument();
+    const scroller = doc.createElement("div");
+    scroller.clientHeight = 150;
+    const container = doc.createElement("div");
+    scroller.appendChild(container);
+    doc.body.appendChild(scroller);
+
+    const storeObjects = new Map();
+    const storeListeners = new Map();
+    const observedPositions = new Map();
+    const liveStore = {
+      get: (ref) => storeObjects.get(mod.objectRefKey(ref)),
+      subscribe(ref, fn) {
+        const key = mod.objectRefKey(ref);
+        if (!storeListeners.has(key)) {
+          storeListeners.set(key, new Set());
+        }
+        storeListeners.get(key).add(fn);
+        return () => storeListeners.get(key)?.delete(fn);
+      },
+      put(obj) {
+        const key = mod.objectRefKey(obj);
+        storeObjects.set(key, obj);
+        for (const fn of [...(storeListeners.get(key) ?? [])]) {
+          fn(obj);
+        }
+      },
+      views: new Map(),
+      registerView(type, shape, spec) {
+        this.views.set(`${type}\0${shape}`, spec);
+      },
+      getView(type, shape) {
+        return this.views.get(`${type}\0${shape}`) ?? null;
+      },
+    };
+    liveStore.registerView("pull-request", "wide-row", {
+      describe(obj, ctx) {
+        observedPositions.set(obj.id, ctx.position);
+        return { title: obj.title };
+      },
+      paint(frame, desc) {
+        const span = frame.element.ownerDocument.createElement("span");
+        span.textContent = desc.title;
+        frame.slots.title.replaceChildren(span);
+        return {
+          update(next) {
+            span.textContent = next.title;
+          },
+          dispose() {},
+        };
+      },
+    });
+
+    const items = Array.from({ length: 30 }, (_, i) => makePR(i + 1, `PR ${i + 1}`));
+    for (const item of items) {
+      liveStore.put(item);
+    }
+    const col = createMockCollection(items);
+    const handle = mod.mountList(container, {
+      collection: col,
+      store: liveStore,
+      shape: "wide-row",
+      windowed: true,
+      rowEstimate: 50,
+      overscan: 1,
+      scrollRoot: scroller,
+      canExpand: (obj) => Boolean(obj.hasFiles),
+      renderChildren(host, obj) {
+        const el = host.ownerDocument.createElement("div");
+        el.textContent = `children-${obj.id}`;
+        host.appendChild(el);
+      },
+    });
+
+    const item1 = handle.element.childNodes.find((n) => n.dataset?.objectId === "1");
+    const item2 = handle.element.childNodes.find((n) => n.dataset?.objectId === "2");
+    const toggle1 = item1.childNodes[0].childNodes[0];
+    const toggle2 = item2.childNodes[0].childNodes[0];
+    const initialDisclosureClean =
+      toggle1.hidden === false &&
+      toggle1.getAttribute("aria-expanded") === "false" &&
+      item1.getAttribute("aria-expanded") === "false" &&
+      toggle2.hidden === true &&
+      item2.getAttribute("aria-expanded") === null;
+
+    // Expand row 1 via its toggle button, move focus far away, scroll row 1 out and back in.
+    toggle1.dispatchEvent({ type: "click", preventDefault() {}, stopPropagation() {} });
+    // Move focus to row 25 so row 1 is not protected when scrolled away.
+    scroller.scrollTop = 1200;
+    scroller.dispatchEvent({ type: "scroll" });
+    const row25 = handle.element.childNodes.find((n) => n.dataset?.objectId === "25");
+    row25.childNodes[0].childNodes[1].focus();
+    scroller.dispatchEvent({ type: "scroll" });
+    const row1UnmountedWhileFar = !handle.element.childNodes.some(
+      (n) => n.dataset?.objectId === "1",
+    );
+    // Scroll back to top: row 1 re-mounts with childrenHost visible and children rendered (A2).
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent({ type: "scroll" });
+    const item1Remounted = handle.element.childNodes.find((n) => n.dataset?.objectId === "1");
+    const childrenHostRemounted = item1Remounted.childNodes[1];
+    const remountedExpandedWithChildren =
+      childrenHostRemounted.hidden === false &&
+      childrenHostRemounted.textContent === "children-1" &&
+      item1Remounted.getAttribute("aria-expanded") === "true";
+
+    // Row 2 becomes expandable on update and receives a new title; clicking its toggle works.
+    const updated2 = { ...items[1], title: "Item two now expandable", hasFiles: true };
+    liveStore.put(updated2);
+    const item2After = handle.element.childNodes.find((n) => n.dataset?.objectId === "2");
+    const toggle2After = item2After.childNodes[0].childNodes[0];
+    const labelUpdated =
+      toggle2After.hidden === false &&
+      toggle2After.getAttribute("aria-label") === "Toggle details for Item two now expandable";
+    toggle2After.dispatchEvent({ type: "click", preventDefault() {}, stopPropagation() {} });
+    const becameExpandableAndClicked = handle.state().expanded.includes("pull-request\u00002");
+
+    // Prepend a new row, then emit a store update on row 1; context.position must be 1, not stale 0.
+    const prependedItem = makePR(999, "Prepended");
+    liveStore.put(prependedItem);
+    col.emit([prependedItem, ...items]);
+    liveStore.put({ ...items[0], title: "Item one store update" });
+    const storeUpdateUsedFreshPosition = observedPositions.get("1") === 1;
+
+    handle.dispose();
+    steps.push({
+      step: "disclosure initialization on mount/remount and fresh object/position closures",
+      initialDisclosureClean,
+      row1UnmountedWhileFar,
+      remountedExpandedWithChildren,
+      labelUpdated,
+      becameExpandableAndClicked,
+      storeUpdateUsedFreshPosition,
+    });
+  }
+
+  // 7. Virtualized O(log N + visible) scroll, section measurement, and large live prepend without blank viewport (A3).
+  {
+    const doc = createFakeDocument();
+    const scroller = doc.createElement("div");
+    scroller.clientHeight = 150;
+    const container = doc.createElement("div");
+    scroller.appendChild(container);
+    doc.body.appendChild(scroller);
+
+    let describeCalls = 0;
+    let updateCalls = 0;
+    let sectionOfCalls = 0;
+    let collectionRowsCalls = 0;
+
+    const store = createMockStore();
+    store.registerView("pull-request", "wide-row", {
+      describe(obj) {
+        describeCalls += 1;
+        return { title: obj.title };
+      },
+      paint(frame, desc) {
+        const span = frame.element.ownerDocument.createElement("span");
+        span.textContent = desc.title;
+        frame.slots.title.replaceChildren(span);
+        return {
+          update(next) {
+            updateCalls += 1;
+            span.textContent = next.title;
+          },
+          dispose() {},
+        };
+      },
+    });
+
+    const bigList = Array.from({ length: 200 }, (_, i) => makePR(i + 1, `PR ${i + 1}`));
+    const baseCol = createMockCollection(bigList);
+    const countedCol = {
+      rows() {
+        collectionRowsCalls += 1;
+        return baseCol.rows();
+      },
+      freshness: () => baseCol.freshness(),
+      subscribe: (fn) => baseCol.subscribe(fn),
+      emit: (rows, f) => baseCol.emit(rows, f),
+    };
+
+    const handle = mod.mountList(container, {
+      collection: countedCol,
+      store,
+      shape: "wide-row",
+      windowed: true,
+      rowEstimate: 50,
+      overscan: 2,
+      scrollRoot: scroller,
+      sectionOf(obj) {
+        sectionOfCalls += 1;
+        return obj.id === "1" || obj.id === "2" ? "Today" : "Earlier";
+      },
+    });
+
+    // Give mounted section headings a non-default measured height (28px) and verify measurement.
+    for (const child of handle.element.childNodes) {
+      if (child.classList?.contains("mb-object-section-heading")) {
+        child._rectHeight = 28;
+      }
+    }
+    handle.sync();
+
+    // Scroll by 5px: must NOT rebuild entries, call collection.rows(), or re-patch mounted rows (A3).
+    const beforeScroll = { describeCalls, updateCalls, sectionOfCalls, collectionRowsCalls };
+    const spacersBeforeScroll = handle.element.childNodes.filter((n) =>
+      n.classList?.contains("mb-object-spacer"),
+    );
+    scroller.scrollTop = 5;
+    scroller.dispatchEvent({ type: "scroll" });
+    const scrollDelta = {
+      describeDelta: describeCalls - beforeScroll.describeCalls,
+      updateDelta: updateCalls - beforeScroll.updateCalls,
+      sectionOfDelta: sectionOfCalls - beforeScroll.sectionOfCalls,
+      collectionRowsDelta: collectionRowsCalls - beforeScroll.collectionRowsCalls,
+    };
+    const spacersAfterScroll = handle.element.childNodes.filter((n) =>
+      n.classList?.contains("mb-object-spacer"),
+    );
+    const spacerReused =
+      spacersBeforeScroll.length > 0 && spacersBeforeScroll[0] === spacersAfterScroll[0];
+    // Total virtual height = 200 rows * 50px + 2 measured section headings * 28px = 10056px (A3).
+    const virtualTotalHeight = handle.element.childNodes.reduce(
+      (sum, child) =>
+        sum +
+        (child.style?.height ? Number.parseFloat(child.style.height) : (child._rectHeight ?? 50)),
+      0,
+    );
+    const sectionHeadingsMeasured = virtualTotalHeight === 200 * 50 + 2 * 28;
+
+    // Large live prepend (15 rows = 750px) above scrollTop = 250 must anchor BEFORE range() so
+    // the anchor row stays mounted immediately with zero blank viewport (A3).
+    handle.dispose();
+    const scroller2 = doc.createElement("div");
+    scroller2.clientHeight = 150;
+    const container2 = doc.createElement("div");
+    scroller2.appendChild(container2);
+    doc.body.appendChild(scroller2);
+    const prependBase = Array.from({ length: 20 }, (_, i) => makePR(i + 1, `PR ${i + 1}`));
+    const prependCol = createMockCollection(prependBase);
+    const handle2 = mod.mountList(container2, {
+      collection: prependCol,
+      store,
+      shape: "wide-row",
+      windowed: true,
+      rowEstimate: 50,
+      overscan: 2,
+      scrollRoot: scroller2,
+    });
+    scroller2.scrollTop = 250; // anchor row is id="6" (index 5)
+    scroller2.dispatchEvent({ type: "scroll" });
+    const fifteen = Array.from({ length: 15 }, (_, i) => makePR(1000 + i, `Live ${i + 1}`));
+    prependCol.emit([...fifteen, ...prependBase]);
+    const scrollTopAfterLargePrepend = scroller2.scrollTop;
+    const anchorMountedImmediately = handle2.element.childNodes.some(
+      (n) => n.dataset?.objectId === "6",
+    );
+    handle2.dispose();
+
+    steps.push({
+      step: "virtualized scroll avoids rebuilds/repaints and large prepend keeps viewport populated",
+      scrollDelta,
+      spacerReused,
+      sectionHeadingsMeasured,
+      scrollTopAfterLargePrepend,
+      anchorMountedImmediately,
+    });
+  }
+
+  // 8. Interactive target guard, native Enter without onActivate, single onFocusChange, J/K, pending cleanup, collapsed focus, no-window fallback, setCurrent, and unsafe href sanitization (A6, A8, A9, A13).
+  {
+    const doc = createFakeDocument();
+    const scroller = doc.createElement("div");
+    scroller.clientHeight = 150;
+    const container = doc.createElement("div");
+    scroller.appendChild(container);
+    doc.body.appendChild(scroller);
+
+    const focusChanges = [];
+    const activations = [];
+    const currentSnapshots = new Map();
+    const store = createMockStore();
+    store.registerView("pull-request", "wide-row", {
+      describe(obj, ctx) {
+        currentSnapshots.set(obj.id, ctx.current);
+        return { title: obj.title };
+      },
+      paint(frame, desc) {
+        const span = frame.element.ownerDocument.createElement("span");
+        span.textContent = desc.title;
+        frame.slots.title.replaceChildren(span);
+        return {
+          update(next) {
+            span.textContent = next.title;
+          },
+          dispose() {},
+        };
+      },
+    });
+
+    const rows = [
+      { ...makePR(1, "One"), href: "javascript:alert(1)" },
+      makePR(2, "Two"),
+      makePR(3, "Three"),
+      ...Array.from({ length: 15 }, (_, i) => makePR(i + 4, `Row ${i + 4}`)),
+    ];
+    const col = createMockCollection(rows);
+    const handle = mod.mountList(container, {
+      collection: col,
+      store,
+      shape: "wide-row",
+      windowed: true,
+      rowEstimate: 50,
+      overscan: 1,
+      scrollRoot: scroller,
+      sectionOf: (obj) => ({
+        id: obj.section,
+        label: obj.section,
+        collapsible: true,
+      }),
+      canExpand: (obj) => obj.id === "1",
+      renderChildren(host) {
+        const btn = host.ownerDocument.createElement("button");
+        btn.textContent = "Child action";
+        host.appendChild(btn);
+      },
+      onActivate: (obj) => activations.push(obj.id),
+      onFocusChange: (obj) => focusChanges.push(obj.id),
+    });
+
+    // Unsafe javascript: href is sanitized to "#" defensively in object-list.js.
+    const firstItem = handle.element.childNodes.find((n) => n.dataset?.objectId === "1");
+    const sanitizedUnsafeHref = firstItem.childNodes[0].childNodes[1].href === "#";
+
+    // Expand row 1 so we have a real child button inside `.mb-object-children`.
+    firstItem.childNodes[0].childNodes[0].dispatchEvent({
+      type: "click",
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    const sectionToggle = handle.element.childNodes.find((n) =>
+      n.classList?.contains("mb-object-section-heading"),
+    ).childNodes[0];
+    const disclosureToggle = firstItem.childNodes[0].childNodes[0];
+    const childButton = firstItem.childNodes[1].childNodes[0];
+
+    const fireEnterOn = (target) => {
+      let prevented = false;
+      handle.element.dispatchEvent({
+        type: "keydown",
+        key: "Enter",
+        target,
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        get defaultPrevented() {
+          return prevented;
+        },
+        preventDefault() {
+          prevented = true;
+        },
+      });
+      return prevented;
+    };
+
+    const interactiveTargetsIgnored =
+      fireEnterOn(sectionToggle) === false &&
+      fireEnterOn(disclosureToggle) === false &&
+      fireEnterOn(childButton) === false &&
+      activations.length === 0;
+
+    // Uppercase J / K move focus and fire onFocusChange ONCE per step (A6).
+    handle.focusRow();
+    const fireNavKey = (key) => {
+      handle.element.dispatchEvent({
+        type: "keydown",
+        key,
+        target: doc.activeElement,
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        preventDefault() {},
+      });
+    };
+    fireNavKey("J");
+    fireNavKey("K");
+    const focusChangesForJThenK = focusChanges.slice();
+
+    // Collapsing "Today" section keeps focus on visible "Earlier" row and refuses hidden focus (A8).
+    sectionToggle.dispatchEvent({ type: "click" });
+    const focusedAfterCollapse = handle.state().focused;
+    const modelCheck = mod.createListModel({
+      sectionOf: (obj) => ({ id: obj.section, label: obj.section, collapsible: true }),
+    });
+    modelCheck.setObjects(rows.slice(0, 4));
+    modelCheck.setSectionCollapsed("Today", true);
+    const hiddenFocusRejected = modelCheck.setFocus("pull-request\u00001") === false;
+
+    // setCurrent() on an off-screen row mounts it and re-describes context.current (A8).
+    handle.setCurrent({ type: "pull-request", id: "18" });
+    const offscreenCurrentMounted =
+      handle.element.childNodes.some((n) => n.dataset?.objectId === "18") &&
+      currentSnapshots.get("18") === true;
+
+    // Transitioning from populated windowed/sectioned list to empty "pending" clears sections & spacers immediately (A8).
+    col.emit([], "pending");
+    const childrenImmediatelyOnPending = handle.element.childNodes.length;
+    handle.dispose();
+
+    // Omitting `onActivate` leaves native Enter navigation un-cancelled (A6), and omitting `store`
+    // works cleanly when `window` is undefined in Node (A8).
+    const container3 = doc.createElement("div");
+    doc.body.appendChild(container3);
+    const nativeCol = createMockCollection([makePR(1, "Native")]);
+    const nativeHandle = mod.mountList(container3, {
+      collection: nativeCol,
+      windowed: false,
+    });
+    nativeHandle.focusRow();
+    let nativeEnterPrevented = false;
+    nativeHandle.element.dispatchEvent({
+      type: "keydown",
+      key: "Enter",
+      target: doc.activeElement,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      preventDefault() {
+        nativeEnterPrevented = true;
+      },
+    });
+    nativeHandle.dispose();
+
+    // objectRefKey includes parent references consistently with MetabrowserObjectStore (A9/A13).
+    const parentKeysDistinct =
+      mod.objectRefKey({
+        type: "changed-file",
+        id: "README.md",
+        parent: { type: "pull-request", id: "1" },
+      }) !==
+      mod.objectRefKey({
+        type: "changed-file",
+        id: "README.md",
+        parent: { type: "pull-request", id: "2" },
+      });
+
+    steps.push({
+      step: "interactive target guards, single focus callback, J/K, pending cleanup, setCurrent, and href safety",
+      sanitizedUnsafeHref,
+      interactiveTargetsIgnored,
+      focusChangesForJThenK,
+      focusedAfterCollapse,
+      hiddenFocusRejected,
+      offscreenCurrentMounted,
+      childrenImmediatelyOnPending,
+      nativeEnterPrevented,
+      parentKeysDistinct,
     });
   }
 

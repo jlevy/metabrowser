@@ -6160,6 +6160,7 @@ declare global {
         prefetchListModule?: () => void;
         getScope?: () => { revision?: string | null; repository?: string | null };
         provideRefreshPart?: (id: MetabrowserRefreshPart, fn: () => unknown) => () => void;
+        maxIdleProjections?: number;
       }): MetabrowserObjectsApi;
       canonicalObjectKey(ref: MetabrowserObjectRef): string;
       canonicalParameterizedKey(ref: {
@@ -6167,6 +6168,7 @@ declare global {
         params?: Record<string, string> | null;
         parent?: MetabrowserObjectRef | null;
       }): string;
+      isSafeObjectHref(href: unknown): boolean;
       validateObjectHeader(raw: unknown): MetabrowserObjectRecord;
     }>;
     MetabrowserTreemapLayout: MetabrowserTreemapLayoutApi;

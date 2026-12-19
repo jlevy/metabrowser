@@ -62,12 +62,14 @@ def test_pane_keyboard_disclosure_sections_and_in_place_updates(
     steps: dict[str, dict[str, Any]],
 ) -> None:
     step = steps["pane keyboard contract, disclosure, sections, and in-place live update"]
+    assert step["modifierChordsUntouched"] is True
     assert step["expandedAfterRight"] == ["pull-request\x001"]
     assert step["activationsAfterJ"] == 0
     assert step["activationsAfterEnter"] == [{"id": "2", "replace": False}]
     assert step["focusPreserved"] is True
     assert step["disclosurePreserved"] is True
     assert step["avatarNodePreserved"] is True
+    assert step["sectionHeadingNodePreservedOnPrepend"] is True
     # Three initial rows plus one newly prepended row; zero surviving rows recreated.
     assert step["imgCreations"] == 4
     assert step["sectionHeadings"] == ["Today", "Earlier"]
@@ -90,3 +92,50 @@ def test_loading_skeleton_delay_and_scrolled_prepend_anchor(
     assert step["skeletonsImmediate"] == 0
     assert step["skeletonsAfterDelay"] == 5
     assert step["scrollTopAfterPrepend"] == 400
+
+
+def test_disclosure_init_remount_and_fresh_closures(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps["disclosure initialization on mount/remount and fresh object/position closures"]
+    assert step["initialDisclosureClean"] is True
+    assert step["row1UnmountedWhileFar"] is True
+    assert step["remountedExpandedWithChildren"] is True
+    assert step["labelUpdated"] is True
+    assert step["becameExpandableAndClicked"] is True
+    assert step["storeUpdateUsedFreshPosition"] is True
+
+
+def test_virtualized_scroll_avoids_rebuilds_and_large_prepend_mounts_anchor(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "virtualized scroll avoids rebuilds/repaints and large prepend keeps viewport populated"
+    ]
+    assert step["scrollDelta"] == {
+        "describeDelta": 0,
+        "updateDelta": 0,
+        "sectionOfDelta": 0,
+        "collectionRowsDelta": 0,
+    }
+    assert step["spacerReused"] is True
+    assert step["sectionHeadingsMeasured"] is True
+    assert step["scrollTopAfterLargePrepend"] == 1000
+    assert step["anchorMountedImmediately"] is True
+
+
+def test_interactive_target_guards_single_focus_callback_jk_pending_and_href_safety(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "interactive target guards, single focus callback, J/K, pending cleanup, setCurrent, and href safety"
+    ]
+    assert step["sanitizedUnsafeHref"] is True
+    assert step["interactiveTargetsIgnored"] is True
+    assert step["focusChangesForJThenK"] == ["2", "1"]
+    assert step["focusedAfterCollapse"] == "pull-request\x003"
+    assert step["hiddenFocusRejected"] is True
+    assert step["offscreenCurrentMounted"] is True
+    assert step["childrenImmediatelyOnPending"] == 0
+    assert step["nativeEnterPrevented"] is False
+    assert step["parentKeysDistinct"] is True

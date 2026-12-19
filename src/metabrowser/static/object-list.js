@@ -23,14 +23,86 @@ export const DEFAULT_OVERSCAN = 6;
 export const DEFAULT_SKELETON_DELAY_MS = 50;
 export const DEFAULT_SKELETON_COUNT = 5;
 
+/** @param {string} value */
+function hasControlChar(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Canonical store key for an object reference.
+ * Validate an object `href` before placing it on `<a href>`. Delegates to
+ * `window.MetabrowserObjectStore.isSafeObjectHref` when loaded alongside the SDK.
  *
- * @param {{type: string, id: string}} ref
+ * @param {unknown} href
+ * @returns {boolean}
+ */
+export function isSafeRowHref(href) {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.MetabrowserObjectStore?.isSafeObjectHref === "function"
+  ) {
+    return window.MetabrowserObjectStore.isSafeObjectHref(href);
+  }
+  if (typeof href !== "string" || href.length === 0 || href !== href.trim()) {
+    return false;
+  }
+  if (hasControlChar(href)) {
+    return false;
+  }
+  if (href.startsWith("#")) {
+    return true;
+  }
+  if (href.startsWith("/")) {
+    return !href.startsWith("//") && !href.startsWith("/\\");
+  }
+  if (/^https?:\/\//i.test(href)) {
+    try {
+      const parsed = new URL(href);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/** @param {unknown} href @returns {string} */
+function safeRowHref(href) {
+  return isSafeRowHref(href) ? /** @type {string} */ (href) : "#";
+}
+
+/**
+ * Canonical store key for an object reference (including any recursive `parent` chain).
+ * Delegates to `window.MetabrowserObjectStore.canonicalObjectKey` when available so both
+ * modules share one key representation, with an identical standalone fallback for ES imports.
+ *
+ * @param {MetabrowserObjectRef} ref
+ * @param {Set<unknown>} [seen]
  * @returns {string}
  */
-export function objectRefKey(ref) {
-  return `${ref.type}\0${ref.id}`;
+export function objectRefKey(ref, seen) {
+  if (
+    !seen &&
+    typeof window !== "undefined" &&
+    typeof window.MetabrowserObjectStore?.canonicalObjectKey === "function"
+  ) {
+    return window.MetabrowserObjectStore.canonicalObjectKey(ref);
+  }
+  if (ref.parent === undefined || ref.parent === null) {
+    return `${ref.type}\0${ref.id}`;
+  }
+  const visited = seen ?? new Set();
+  if (visited.has(ref)) {
+    throw new TypeError("object reference parent chain must be acyclic");
+  }
+  visited.add(ref);
+  const parentKey = objectRefKey(ref.parent, visited);
+  return `\x01${parentKey.length}:${parentKey}\0${ref.type}\0${ref.id}`;
 }
 
 /**
@@ -117,6 +189,8 @@ export function createVariableWindow(options) {
       const index = indices.get(key);
       return index === undefined ? -1 : index;
     },
+    /** First item index whose bottom lies strictly past *y*. @param {number} y */
+    indexAt: at,
     totalHeight() {
       const prefix = positions();
       return prefix[prefix.length - 1] ?? 0;
@@ -238,16 +312,30 @@ export function createListModel(options = {}) {
   const closedSections = new Set();
 
   /**
-   * Build contiguous section groups and visible entries.
-   *
-   * @returns {Array<
+   * @typedef {
    *   | {kind: "section", key: string, sectionId: string, label: string, collapsible: boolean, collapsed: boolean, count: number}
    *   | {kind: "row", key: string, object: MetabrowserObjectRecord, index: number, sectionId: string | null}
-   * >}
+   * } ListEntry
    */
-  function entries() {
-    /** @type {Array<{kind: "section", key: string, sectionId: string, label: string, collapsible: boolean, collapsed: boolean, count: number} | {kind: "row", key: string, object: MetabrowserObjectRecord, index: number, sectionId: string | null}>} */
+  /** @typedef {{kind: "row", key: string, object: MetabrowserObjectRecord, index: number, sectionId: string | null}} ListRowEntry */
+
+  /** @type {ListEntry[]} */
+  let cachedEntries = [];
+  /** @type {ListRowEntry[]} */
+  let cachedVisibleRows = [];
+  /** @type {Set<string>} */
+  let visibleRowKeySet = new Set();
+
+  /** Build contiguous section groups and visible entries, keying sections by `(id, occurrence)`. */
+  function rebuildEntries() {
+    /** @type {ListEntry[]} */
     const out = [];
+    /** @type {ListRowEntry[]} */
+    const rowsOut = [];
+    /** @type {Set<string>} */
+    const visibleKeys = new Set();
+    /** @type {Map<string, number>} */
+    const sectionOccurrences = new Map();
     /** @type {string | null} */
     let activeSectionId = null;
     /** @type {{kind: "section", key: string, sectionId: string, label: string, collapsible: boolean, collapsed: boolean, count: number} | null} */
@@ -259,9 +347,11 @@ export function createListModel(options = {}) {
       const sectionId = section ? section.id : null;
       if (section && sectionId !== activeSectionId) {
         activeSectionId = sectionId;
+        const occurrence = sectionOccurrences.get(section.id) ?? 0;
+        sectionOccurrences.set(section.id, occurrence + 1);
         activeHeader = {
           kind: "section",
-          key: `section\0${section.id}\0${index}`,
+          key: `section\0${section.id}\0${occurrence}`,
           sectionId: section.id,
           label: section.label,
           collapsible: section.collapsible,
@@ -279,38 +369,47 @@ export function createListModel(options = {}) {
           continue;
         }
       }
-      out.push({
+      const key = objectRefKey(object);
+      /** @type {ListRowEntry} */
+      const rowEntry = {
         kind: "row",
-        key: objectRefKey(object),
+        key,
         object,
         index,
         sectionId,
-      });
+      };
+      out.push(rowEntry);
+      rowsOut.push(rowEntry);
+      visibleKeys.add(key);
     }
-    return out;
+    cachedEntries = out;
+    cachedVisibleRows = rowsOut;
+    visibleRowKeySet = visibleKeys;
   }
 
-  /** @returns {Array<{kind: "row", key: string, object: MetabrowserObjectRecord, index: number, sectionId: string | null}>} */
+  /** @returns {ListEntry[]} */
+  function entries() {
+    return cachedEntries.slice();
+  }
+
+  /** @returns {ListRowEntry[]} */
   function visibleRows() {
-    return /** @type {Array<{kind: "row", key: string, object: MetabrowserObjectRecord, index: number, sectionId: string | null}>} */ (
-      entries().filter((entry) => entry.kind === "row")
-    );
+    return cachedVisibleRows.slice();
   }
 
   function reconcileFocus() {
-    const visible = visibleRows();
-    if (visible.length === 0) {
+    if (cachedVisibleRows.length === 0) {
       focusedKey = null;
       return;
     }
-    if (focusedKey !== null && visible.some((row) => row.key === focusedKey)) {
+    if (focusedKey !== null && visibleRowKeySet.has(focusedKey)) {
       return;
     }
-    if (currentKey !== null && visible.some((row) => row.key === currentKey)) {
+    if (currentKey !== null && visibleRowKeySet.has(currentKey)) {
       focusedKey = currentKey;
       return;
     }
-    focusedKey = visible[0].key;
+    focusedKey = cachedVisibleRows[0].key;
   }
 
   /** @param {readonly MetabrowserObjectRecord[]} nextObjects */
@@ -324,20 +423,24 @@ export function createListModel(options = {}) {
         expanded.delete(key);
       }
     }
+    rebuildEntries();
     reconcileFocus();
   }
 
   /** @param {string | null} key */
   function setCurrent(key) {
     currentKey = key;
-    if (focusedKey === null && key !== null && keyToIndex.has(key)) {
+    if (focusedKey === null && key !== null && visibleRowKeySet.has(key)) {
       focusedKey = key;
     }
   }
 
   /** @param {string | null} key */
   function setFocus(key) {
-    if (key !== null && keyToIndex.has(key)) {
+    if (key !== null && visibleRowKeySet.has(key)) {
+      if (focusedKey === key) {
+        return false;
+      }
       focusedKey = key;
       return true;
     }
@@ -366,6 +469,7 @@ export function createListModel(options = {}) {
     } else {
       closedSections.delete(sectionId);
     }
+    rebuildEntries();
     reconcileFocus();
     return next;
   }
@@ -382,7 +486,7 @@ export function createListModel(options = {}) {
    * }}
    */
   function moveFocus(target) {
-    const visible = visibleRows();
+    const visible = cachedVisibleRows;
     if (visible.length === 0) {
       return { moved: false, key: null, object: null, activate: false };
     }
@@ -418,29 +522,32 @@ export function createListModel(options = {}) {
    * @param {string} key
    * @returns {{
    *   handled: boolean,
+   *   moved: boolean,
    *   action: "none" | "focus" | "activate" | "expand" | "collapse",
    *   key: string | null,
    *   object: MetabrowserObjectRecord | null,
    * }}
    */
   function keyStep(key) {
-    const visible = visibleRows();
+    const visible = cachedVisibleRows;
     if (visible.length === 0) {
-      return { handled: false, action: "none", key: null, object: null };
+      return { handled: false, moved: false, action: "none", key: null, object: null };
     }
-    if (key === "ArrowDown" || key === "j") {
+    if (key === "ArrowDown" || key === "j" || key === "J") {
       const result = moveFocus(1);
       return {
         handled: true,
+        moved: result.moved,
         action: result.activate ? "activate" : "focus",
         key: result.key,
         object: result.object,
       };
     }
-    if (key === "ArrowUp" || key === "k") {
+    if (key === "ArrowUp" || key === "k" || key === "K") {
       const result = moveFocus(-1);
       return {
         handled: true,
+        moved: result.moved,
         action: result.activate ? "activate" : "focus",
         key: result.key,
         object: result.object,
@@ -450,6 +557,7 @@ export function createListModel(options = {}) {
       const result = moveFocus("first");
       return {
         handled: true,
+        moved: result.moved,
         action: result.activate ? "activate" : "focus",
         key: result.key,
         object: result.object,
@@ -459,6 +567,7 @@ export function createListModel(options = {}) {
       const result = moveFocus("last");
       return {
         handled: true,
+        moved: result.moved,
         action: result.activate ? "activate" : "focus",
         key: result.key,
         object: result.object,
@@ -467,23 +576,53 @@ export function createListModel(options = {}) {
     const active = visible.find((row) => row.key === focusedKey) ?? visible[0];
     if (key === "Enter") {
       currentKey = active.key;
-      return { handled: true, action: "activate", key: active.key, object: active.object };
+      return {
+        handled: true,
+        moved: false,
+        action: "activate",
+        key: active.key,
+        object: active.object,
+      };
     }
     if (key === "ArrowRight" && canExpand && canExpand(active.object)) {
       if (!expanded.has(active.key)) {
         expanded.add(active.key);
-        return { handled: true, action: "expand", key: active.key, object: active.object };
+        return {
+          handled: true,
+          moved: false,
+          action: "expand",
+          key: active.key,
+          object: active.object,
+        };
       }
-      return { handled: true, action: "none", key: active.key, object: active.object };
+      return {
+        handled: true,
+        moved: false,
+        action: "none",
+        key: active.key,
+        object: active.object,
+      };
     }
     if (key === "ArrowLeft" && canExpand && canExpand(active.object)) {
       if (expanded.has(active.key)) {
         expanded.delete(active.key);
-        return { handled: true, action: "collapse", key: active.key, object: active.object };
+        return {
+          handled: true,
+          moved: false,
+          action: "collapse",
+          key: active.key,
+          object: active.object,
+        };
       }
-      return { handled: true, action: "none", key: active.key, object: active.object };
+      return {
+        handled: true,
+        moved: false,
+        action: "none",
+        key: active.key,
+        object: active.object,
+      };
     }
-    return { handled: false, action: "none", key: null, object: null };
+    return { handled: false, moved: false, action: "none", key: null, object: null };
   }
 
   return Object.freeze({
@@ -626,7 +765,8 @@ export function mountList(container, options) {
       ? options.overscan
       : DEFAULT_OVERSCAN;
   const scrollRoot = options.scrollRoot ?? (windowed ? container : null);
-  const store = options.store ?? window.metabrowser?.objects;
+  const store =
+    options.store ?? (typeof window !== "undefined" ? window.metabrowser?.objects : undefined);
   const canExpand = typeof options.canExpand === "function" ? options.canExpand : null;
   const renderChildren =
     typeof options.renderChildren === "function" ? options.renderChildren : null;
@@ -664,6 +804,8 @@ export function mountList(container, options) {
    * @typedef {{
    *   key: string,
    *   type: string,
+   *   object: MetabrowserObjectRecord,
+   *   position: number,
    *   item: HTMLElement,
    *   link: HTMLAnchorElement,
    *   slots: Readonly<{lead: HTMLElement, title: HTMLElement, meta: HTMLElement, trail: HTMLElement}>,
@@ -686,6 +828,14 @@ export function mountList(container, options) {
   const mountedRows = new Map();
   /** @type {Map<string, HTMLElement>} */
   const mountedSections = new Map();
+  /** Reusable spacer elements for virtualized gaps so scroll ticks allocate zero DOM nodes. */
+  /** @type {HTMLElement[]} */
+  const spacerPool = [];
+  /** @type {ReturnType<typeof model.entries>} */
+  let cachedEntries = [];
+  /** @type {Map<string, ReturnType<typeof model.entries>[number]>} */
+  let cachedEntryByKey = new Map();
+  let isEmptyState = false;
 
   let disposed = false;
   let skeletonShown = false;
@@ -715,6 +865,41 @@ export function mountList(container, options) {
       expanded: model.isExpanded(objectRefKey(object)),
       state: options.state ?? null,
     });
+  }
+
+  /**
+   * Synchronize a row's disclosure button visibility, ARIA attributes, and child subtree
+   * against the record's latest `object` and `model.isExpanded(record.key)`. Called on both
+   * initial/virtual re-mount (`createRowRecord`) and in-place updates (`patchRowRecord`).
+   *
+   * @param {MountedRowRecord} record
+   */
+  function syncRowDisclosure(record) {
+    if (!canExpand || !record.toggle || !record.childrenHost) {
+      return;
+    }
+    const obj = record.object;
+    const expandable = Boolean(canExpand(obj));
+    const isOpen = expandable && model.isExpanded(record.key);
+    record.toggle.hidden = !expandable;
+    record.toggle.setAttribute("aria-label", `Toggle details for ${obj.title || obj.id}`);
+    record.toggle.setAttribute("aria-expanded", String(isOpen));
+    if (expandable) {
+      record.item.setAttribute("aria-expanded", String(isOpen));
+    } else {
+      record.item.removeAttribute("aria-expanded");
+    }
+    record.childrenHost.hidden = !isOpen;
+    if (isOpen && !record.childrenMounted && renderChildren) {
+      record.childrenMounted = true;
+      const maybeDispose = renderChildren(record.childrenHost, obj);
+      record.childrenDispose = typeof maybeDispose === "function" ? maybeDispose : null;
+    } else if (!isOpen && record.childrenMounted) {
+      record.childrenDispose?.();
+      record.childrenDispose = null;
+      record.childrenHost.replaceChildren();
+      record.childrenMounted = false;
+    }
   }
 
   /**
@@ -749,15 +934,6 @@ export function mountList(container, options) {
       toggle.type = "button";
       toggle.className = "mb-object-disclosure disclosure-toggle";
       toggle.setAttribute("tabindex", "-1");
-      toggle.setAttribute("aria-label", `Toggle details for ${object.title || object.id}`);
-      toggle.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (canExpand(object)) {
-          model.setExpanded(key);
-          syncMounted();
-        }
-      });
       rowLine.appendChild(toggle);
     }
 
@@ -769,7 +945,7 @@ export function mountList(container, options) {
     ]
       .filter(Boolean)
       .join(" ");
-    link.href = object.href || "#";
+    link.href = safeRowHref(object.href);
     link.setAttribute("tabindex", "-1");
     link.dataset.objectKey = key;
 
@@ -804,35 +980,6 @@ export function mountList(container, options) {
       slots: Object.freeze({ lead, title, meta, trail }),
     });
 
-    link.addEventListener("click", (event) => {
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        event.altKey
-      ) {
-        return;
-      }
-      model.setFocus(key);
-      currentRefKey = key;
-      model.setCurrent(key);
-      syncRowMarks();
-      if (onActivate) {
-        event.preventDefault();
-        const latest = store?.get(object) ?? object;
-        void onActivate(latest, { replace: false, event });
-      }
-    });
-
-    link.addEventListener("focus", () => {
-      if (model.setFocus(key)) {
-        syncRowMarks();
-        onFocusChange?.(store?.get(object) ?? object);
-      }
-    });
-
     const view = store?.getView(object.type, shape) ?? null;
     let fallback = false;
     /** @type {{update(desc: unknown): void, dispose(): void}} */
@@ -855,32 +1002,91 @@ export function mountList(container, options) {
       viewHandle = paintHeaderFallback(frame, describeHeaderFallback(object));
     }
 
-    const unsubscribeObject = store
+    /** @type {MountedRowRecord} */
+    const record = {
+      key,
+      type: object.type,
+      object,
+      position,
+      item,
+      link,
+      slots: frame.slots,
+      toggle,
+      childrenHost,
+      childrenDispose: null,
+      childrenMounted: false,
+      viewHandle,
+      fallback,
+      unsubscribeObject: null,
+    };
+
+    if (toggle && canExpand) {
+      toggle.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (canExpand(record.object)) {
+          model.setExpanded(key);
+          patchRowRecord(record, record.object, record.position);
+          measureMountedInWindow([key], []);
+        }
+      });
+    }
+
+    link.addEventListener("click", (event) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      const focusChanged = model.setFocus(key);
+      const prevCurrent = currentRefKey;
+      currentRefKey = key;
+      model.setCurrent(key);
+      if (prevCurrent !== currentRefKey) {
+        if (prevCurrent !== null) {
+          const prevRec = mountedRows.get(prevCurrent);
+          if (prevRec) {
+            patchRowRecord(prevRec, prevRec.object, prevRec.position);
+          }
+        }
+        patchRowRecord(record, record.object, record.position);
+      }
+      syncRowMarks();
+      const latest = store?.get(record.object) ?? record.object;
+      if (focusChanged) {
+        onFocusChange?.(latest);
+      }
+      if (onActivate) {
+        event.preventDefault();
+        void onActivate(latest, { replace: false, event });
+      }
+    });
+
+    link.addEventListener("focus", () => {
+      if (model.setFocus(key)) {
+        syncRowMarks();
+        onFocusChange?.(store?.get(record.object) ?? record.object);
+      }
+    });
+
+    record.unsubscribeObject = store
       ? store.subscribe(object, (updated) => {
           if (disposed || !updated) {
             return;
           }
           const rec = mountedRows.get(key);
           if (rec) {
-            patchRowRecord(rec, updated, position);
+            patchRowRecord(rec, updated, rec.position);
           }
         })
       : null;
 
-    const record = {
-      key,
-      type: object.type,
-      item,
-      link,
-      slots: frame.slots,
-      toggle,
-      childrenHost,
-      childrenDispose: /** @type {(() => void) | null} */ (null),
-      childrenMounted: false,
-      viewHandle,
-      fallback,
-      unsubscribeObject,
-    };
+    syncRowDisclosure(record);
     return record;
   }
 
@@ -893,8 +1099,11 @@ export function mountList(container, options) {
    * @param {number} position
    */
   function patchRowRecord(record, object, position) {
-    if (object.href && record.link.getAttribute("href") !== object.href) {
-      record.link.setAttribute("href", object.href);
+    record.object = object;
+    record.position = position;
+    const safeHref = safeRowHref(object.href);
+    if (record.link.getAttribute("href") !== safeHref) {
+      record.link.setAttribute("href", safeHref);
     }
     const view = !record.fallback ? (store?.getView(object.type, shape) ?? null) : null;
     if (view) {
@@ -918,24 +1127,7 @@ export function mountList(container, options) {
       record.viewHandle.update(describeHeaderFallback(object));
     }
 
-    if (canExpand && record.toggle && record.childrenHost) {
-      const expandable = canExpand(object);
-      const isOpen = expandable && model.isExpanded(record.key);
-      record.toggle.hidden = !expandable;
-      record.toggle.setAttribute("aria-expanded", String(isOpen));
-      record.item.setAttribute("aria-expanded", String(isOpen));
-      record.childrenHost.hidden = !isOpen;
-      if (isOpen && !record.childrenMounted && renderChildren) {
-        record.childrenMounted = true;
-        const maybeDispose = renderChildren(record.childrenHost, object);
-        record.childrenDispose = typeof maybeDispose === "function" ? maybeDispose : null;
-      } else if (!isOpen && record.childrenMounted) {
-        record.childrenDispose?.();
-        record.childrenDispose = null;
-        record.childrenHost.replaceChildren();
-        record.childrenMounted = false;
-      }
-    }
+    syncRowDisclosure(record);
   }
 
   /** @param {MountedRowRecord} record */
@@ -974,10 +1166,13 @@ export function mountList(container, options) {
    * @param {string} label
    * @param {boolean} collapsible
    * @param {boolean} collapsed
+   * @returns {{heading: HTMLElement, created: boolean}}
    */
   function getOrCreateSection(key, sectionId, label, collapsible, collapsed) {
     let heading = mountedSections.get(key);
+    let created = false;
     if (!heading) {
+      created = true;
       heading = doc.createElement("div");
       heading.className = "mb-object-section-heading";
       heading.setAttribute("role", "presentation");
@@ -988,7 +1183,7 @@ export function mountList(container, options) {
         button.className = "mb-object-section-toggle disclosure-toggle";
         button.addEventListener("click", () => {
           model.setSectionCollapsed(sectionId);
-          syncMounted();
+          syncData();
         });
         heading.appendChild(button);
       }
@@ -1003,7 +1198,24 @@ export function mountList(container, options) {
     } else {
       heading.textContent = label;
     }
-    return heading;
+    return { heading, created };
+  }
+
+  /** @param {number} index @param {number} height */
+  function acquireSpacer(index, height) {
+    let spacer = spacerPool[index];
+    if (!spacer) {
+      spacer = doc.createElement("div");
+      spacer.className = "mb-object-spacer";
+      spacer.setAttribute("role", "presentation");
+      spacer.setAttribute("aria-hidden", "true");
+      spacerPool[index] = spacer;
+    }
+    const nextHeight = `${Math.max(0, Math.round(height))}px`;
+    if (spacer.style.height !== nextHeight) {
+      spacer.style.height = nextHeight;
+    }
+    return spacer;
   }
 
   function renderSkeletons() {
@@ -1063,10 +1275,169 @@ export function mountList(container, options) {
   }
 
   /**
+   * Reconcile DOM children in place in O(visible) so surviving row nodes never detach
+   * (keeping focus and unchanged avatar `<img>` elements intact!).
+   *
+   * @param {Node[]} orderedNodes
+   */
+  function reconcileDomChildren(orderedNodes) {
+    const orderedSet = new Set(orderedNodes);
+    let cursor = root.firstChild;
+    for (const desired of orderedNodes) {
+      while (cursor !== null && cursor !== desired && !orderedSet.has(cursor)) {
+        const next = cursor.nextSibling;
+        root.removeChild(cursor);
+        cursor = next;
+      }
+      if (cursor === desired) {
+        cursor = cursor.nextSibling;
+      } else {
+        root.insertBefore(desired, cursor);
+      }
+    }
+    while (cursor !== null) {
+      const next = cursor.nextSibling;
+      root.removeChild(cursor);
+      cursor = next;
+    }
+  }
+
+  /**
+   * Measure mounted rows and section headings into `virtualWindow`. When explicit key lists
+   * are passed (e.g. on scroll ticks), only newly mounted nodes are measured to avoid forced
+   * layout reads across unchanged rows.
+   *
+   * @param {Iterable<string>} [rowKeysToMeasure]
+   * @param {Iterable<string>} [sectionKeysToMeasure]
+   */
+  function measureMountedInWindow(rowKeysToMeasure, sectionKeysToMeasure) {
+    if (!virtualWindow) {
+      return;
+    }
+    const rowKeys = rowKeysToMeasure ?? mountedRows.keys();
+    for (const key of rowKeys) {
+      const record = mountedRows.get(key);
+      if (!record) {
+        continue;
+      }
+      const height = record.item.getBoundingClientRect?.().height ?? 0;
+      if (height > 0) {
+        virtualWindow.measure(key, height);
+      }
+    }
+    const sectionKeys = sectionKeysToMeasure ?? mountedSections.keys();
+    for (const key of sectionKeys) {
+      const heading = mountedSections.get(key);
+      if (!heading) {
+        continue;
+      }
+      const height = heading.getBoundingClientRect?.().height ?? 0;
+      if (height > 0) {
+        virtualWindow.measure(key, height);
+      }
+    }
+  }
+
+  /**
+   * Mount and reconcile the visible viewport window in O(log N + visible) using cached
+   * entries and prefix sums. On scroll ticks (`patchExisting: false`), unchanged mounted rows
+   * are never re-described or re-painted.
+   *
+   * @param {{patchExisting: boolean}} opts
+   */
+  function renderWindow(opts) {
+    if (!virtualWindow || isEmptyState) {
+      return;
+    }
+    /** @type {Set<string>} */
+    const wantedRows = new Set();
+    /** @type {Set<string>} */
+    const wantedSections = new Set();
+    /** @type {string[]} */
+    const newlyMountedRows = [];
+    /** @type {string[]} */
+    const newlyMountedSections = [];
+    /** @type {Node[]} */
+    const orderedNodes = [];
+
+    const state = model.state();
+    const bounds = readViewportBounds();
+    const slices = virtualWindow.range(bounds.top, bounds.bottom, [state.focused, state.current]);
+    let spacerIndex = 0;
+
+    for (const slice of slices) {
+      if (slice.kind === "gap") {
+        orderedNodes.push(acquireSpacer(spacerIndex, slice.height));
+        spacerIndex += 1;
+        continue;
+      }
+      const entry = cachedEntryByKey.get(slice.key);
+      if (!entry) {
+        continue;
+      }
+      if (entry.kind === "section") {
+        wantedSections.add(entry.key);
+        const { heading, created } = getOrCreateSection(
+          entry.key,
+          entry.sectionId,
+          entry.label,
+          entry.collapsible,
+          entry.collapsed,
+        );
+        if (created) {
+          newlyMountedSections.push(entry.key);
+        }
+        orderedNodes.push(heading);
+        continue;
+      }
+      wantedRows.add(entry.key);
+      let record = mountedRows.get(entry.key);
+      if (!record) {
+        record = createRowRecord(entry.object, entry.index);
+        mountedRows.set(entry.key, record);
+        newlyMountedRows.push(entry.key);
+      } else if (opts.patchExisting) {
+        patchRowRecord(record, entry.object, entry.index);
+      }
+      orderedNodes.push(record.item);
+    }
+
+    for (const [key, record] of mountedRows.entries()) {
+      if (!wantedRows.has(key)) {
+        disposeRowRecord(record);
+        mountedRows.delete(key);
+      }
+    }
+    for (const [key, heading] of mountedSections.entries()) {
+      if (!wantedSections.has(key)) {
+        heading.remove();
+        mountedSections.delete(key);
+      }
+    }
+
+    reconcileDomChildren(orderedNodes);
+    syncRowMarks();
+
+    if (opts.patchExisting) {
+      measureMountedInWindow();
+    } else if (newlyMountedRows.length > 0 || newlyMountedSections.length > 0) {
+      measureMountedInWindow(newlyMountedRows, newlyMountedSections);
+    }
+  }
+
+  /** Fast O(log N + visible) scroll handler for virtualized lists. */
+  function syncWindow() {
+    if (disposed || !virtualWindow || isEmptyState) {
+      return;
+    }
+    renderWindow({ patchExisting: false });
+  }
+
+  /**
    * Reconcile mounted DOM rows against the current collection snapshot, preserving focus,
    * open disclosures, avatar `<img>` nodes, and scroll position automatically.
    */
-  function syncMounted() {
+  function syncData() {
     if (disposed) {
       return;
     }
@@ -1074,15 +1445,16 @@ export function mountList(container, options) {
     const resolved = rawRows.map((row) => store?.get(row) ?? row);
     const freshness = collection.freshness();
 
-    // Capture virtual anchor before changing keys when scrolled down in a windowed list.
+    // Capture virtual anchor in O(log N) before changing keys when scrolled down.
     let virtualAnchorKey = /** @type {string | null} */ (null);
     let virtualAnchorOffset = 0;
-    if (virtualWindow && scrollRoot && scrollRoot.scrollTop > 0) {
-      const prevEntries = model.entries();
-      for (const entry of prevEntries) {
+    if (virtualWindow && scrollRoot && scrollRoot.scrollTop > 0 && cachedEntries.length > 0) {
+      const startIndex = virtualWindow.indexAt(scrollRoot.scrollTop);
+      for (let i = startIndex; i < cachedEntries.length; i += 1) {
+        const entry = cachedEntries[i];
         if (entry.kind === "row") {
           const off = virtualWindow.offset(entry.key);
-          if (off !== null && off >= scrollRoot.scrollTop) {
+          if (off !== null) {
             virtualAnchorKey = entry.key;
             virtualAnchorOffset = scrollRoot.scrollTop - off;
             break;
@@ -1093,30 +1465,41 @@ export function mountList(container, options) {
 
     const mutate = () => {
       model.setObjects(resolved);
-      const listEntries = model.entries();
+      cachedEntries = model.entries();
+      cachedEntryByKey = new Map(cachedEntries.map((entry) => [entry.key, entry]));
 
       if (resolved.length === 0) {
+        isEmptyState = true;
         for (const record of mountedRows.values()) {
           disposeRowRecord(record);
         }
         mountedRows.clear();
+        for (const heading of mountedSections.values()) {
+          heading.remove();
+        }
         mountedSections.clear();
+        if (virtualWindow) {
+          virtualWindow.setKeys([]);
+        }
         if (freshness === "pending") {
           if (skeletonShown) {
             renderSkeletons();
-          } else if (skeletonTimer === null) {
-            const delay = readSkeletonDelayMs(root);
-            skeletonTimer = setTimeout(() => {
-              skeletonTimer = null;
-              if (
-                !disposed &&
-                collection.rows().length === 0 &&
-                collection.freshness() === "pending"
-              ) {
-                skeletonShown = true;
-                renderSkeletons();
-              }
-            }, delay);
+          } else {
+            root.replaceChildren();
+            if (skeletonTimer === null) {
+              const delay = readSkeletonDelayMs(root);
+              skeletonTimer = setTimeout(() => {
+                skeletonTimer = null;
+                if (
+                  !disposed &&
+                  collection.rows().length === 0 &&
+                  collection.freshness() === "pending"
+                ) {
+                  skeletonShown = true;
+                  renderSkeletons();
+                }
+              }, delay);
+            }
           }
           return;
         }
@@ -1134,136 +1517,16 @@ export function mountList(container, options) {
         return;
       }
 
+      isEmptyState = false;
       clearSkeletonTimer();
       skeletonShown = false;
 
-      /** @type {Set<string>} */
-      const wantedRows = new Set();
-      /** @type {Set<string>} */
-      const wantedSections = new Set();
-      /** @type {Node[]} */
-      const orderedNodes = [];
-
       if (virtualWindow) {
-        const entryKeys = listEntries.map((entry) => entry.key);
-        const entryByKey = new Map(listEntries.map((entry) => [entry.key, entry]));
+        const entryKeys = cachedEntries.map((entry) => entry.key);
         virtualWindow.setKeys(entryKeys);
-        const state = model.state();
-        const bounds = readViewportBounds();
-        const slices = virtualWindow.range(bounds.top, bounds.bottom, [
-          state.focused,
-          state.current,
-        ]);
-        for (const slice of slices) {
-          if (slice.kind === "gap") {
-            const spacer = doc.createElement("div");
-            spacer.className = "mb-object-spacer";
-            spacer.setAttribute("role", "presentation");
-            spacer.setAttribute("aria-hidden", "true");
-            spacer.style.height = `${Math.max(0, Math.round(slice.height))}px`;
-            orderedNodes.push(spacer);
-            continue;
-          }
-          const entry = entryByKey.get(slice.key);
-          if (!entry) {
-            continue;
-          }
-          if (entry.kind === "section") {
-            wantedSections.add(entry.key);
-            orderedNodes.push(
-              getOrCreateSection(
-                entry.key,
-                entry.sectionId,
-                entry.label,
-                entry.collapsible,
-                entry.collapsed,
-              ),
-            );
-            continue;
-          }
-          wantedRows.add(entry.key);
-          let record = mountedRows.get(entry.key);
-          if (!record) {
-            record = createRowRecord(entry.object, entry.index);
-            mountedRows.set(entry.key, record);
-          } else {
-            patchRowRecord(record, entry.object, entry.index);
-          }
-          orderedNodes.push(record.item);
-        }
-      } else {
-        for (const entry of listEntries) {
-          if (entry.kind === "section") {
-            wantedSections.add(entry.key);
-            orderedNodes.push(
-              getOrCreateSection(
-                entry.key,
-                entry.sectionId,
-                entry.label,
-                entry.collapsible,
-                entry.collapsed,
-              ),
-            );
-            continue;
-          }
-          wantedRows.add(entry.key);
-          let record = mountedRows.get(entry.key);
-          if (!record) {
-            record = createRowRecord(entry.object, entry.index);
-            mountedRows.set(entry.key, record);
-          } else {
-            patchRowRecord(record, entry.object, entry.index);
-          }
-          orderedNodes.push(record.item);
-        }
-      }
 
-      // Dispose unmounted rows and stale section headings before patching child order.
-      for (const [key, record] of mountedRows.entries()) {
-        if (!wantedRows.has(key)) {
-          disposeRowRecord(record);
-          mountedRows.delete(key);
-        }
-      }
-      for (const [key, heading] of mountedSections.entries()) {
-        if (!wantedSections.has(key)) {
-          heading.remove();
-          mountedSections.delete(key);
-        }
-      }
-
-      // Reconcile DOM children in place in O(n) so surviving row nodes never detach (keeping
-      // focus and unchanged avatar `<img>` elements intact!).
-      const orderedSet = new Set(orderedNodes);
-      let cursor = root.firstChild;
-      for (const desired of orderedNodes) {
-        while (cursor !== null && cursor !== desired && !orderedSet.has(cursor)) {
-          const next = cursor.nextSibling;
-          root.removeChild(cursor);
-          cursor = next;
-        }
-        if (cursor === desired) {
-          cursor = cursor.nextSibling;
-        } else {
-          root.insertBefore(desired, cursor);
-        }
-      }
-      while (cursor !== null) {
-        const next = cursor.nextSibling;
-        root.removeChild(cursor);
-        cursor = next;
-      }
-
-      syncRowMarks();
-
-      // Measure mounted rows in windowed mode and adjust virtual scroll anchor cleanly.
-      if (virtualWindow) {
-        for (const [key, record] of mountedRows.entries()) {
-          const height = record.item.getBoundingClientRect?.().height ?? 0;
-          if (height > 0) {
-            virtualWindow.measure(key, height);
-          }
-        }
+        // Apply anchored `scrollTop` BEFORE computing `virtualWindow.range()` so large live
+        // prepends mount the post-anchor viewport in a single pass with zero blank frames.
         if (virtualAnchorKey !== null && scrollRoot) {
           const nextOff = virtualWindow.offset(virtualAnchorKey);
           if (nextOff !== null) {
@@ -1283,7 +1546,58 @@ export function mountList(container, options) {
             }
           }
         }
+
+        renderWindow({ patchExisting: true });
+        return;
       }
+
+      /** @type {Set<string>} */
+      const wantedRows = new Set();
+      /** @type {Set<string>} */
+      const wantedSections = new Set();
+      /** @type {Node[]} */
+      const orderedNodes = [];
+
+      for (const entry of cachedEntries) {
+        if (entry.kind === "section") {
+          wantedSections.add(entry.key);
+          const { heading } = getOrCreateSection(
+            entry.key,
+            entry.sectionId,
+            entry.label,
+            entry.collapsible,
+            entry.collapsed,
+          );
+          orderedNodes.push(heading);
+          continue;
+        }
+        wantedRows.add(entry.key);
+        let record = mountedRows.get(entry.key);
+        if (!record) {
+          record = createRowRecord(entry.object, entry.index);
+          mountedRows.set(entry.key, record);
+        } else {
+          patchRowRecord(record, entry.object, entry.index);
+        }
+        orderedNodes.push(record.item);
+      }
+
+      // Dispose unmounted rows and stale section headings before patching child order.
+      for (const [key, record] of mountedRows.entries()) {
+        if (!wantedRows.has(key)) {
+          disposeRowRecord(record);
+          mountedRows.delete(key);
+        }
+      }
+      for (const [key, heading] of mountedSections.entries()) {
+        if (!wantedSections.has(key)) {
+          heading.remove();
+          mountedSections.delete(key);
+        }
+      }
+
+      reconcileDomChildren(orderedNodes);
+      syncRowMarks();
     };
 
     if (
@@ -1298,9 +1612,63 @@ export function mountList(container, options) {
     }
   }
 
+  /**
+   * Decide whether a `keydown` event's target belongs to this list's own row surface (`root`
+   * itself or one of this list's direct `.mb-object-row` links) rather than a section toggle,
+   * disclosure button, editable control, or descendant inside `.mb-object-children`.
+   *
+   * @param {EventTarget | null | undefined} target
+   * @returns {boolean}
+   */
+  function isListKeyTarget(target) {
+    if (!target || target === root) {
+      return true;
+    }
+    let node = /** @type {HTMLElement | null} */ (/** @type {unknown} */ (target));
+    let insideOwnRow = false;
+    while (node && node !== root) {
+      const tag = typeof node.tagName === "string" ? node.tagName.toUpperCase() : "";
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        tag === "BUTTON" ||
+        node.isContentEditable === true
+      ) {
+        return false;
+      }
+      if (node.classList?.contains("mb-object-children")) {
+        return false;
+      }
+      if (node.classList?.contains("mb-object-section-heading")) {
+        return false;
+      }
+      if (node.classList?.contains("mb-object-row")) {
+        const rowLine = node.parentNode;
+        const item = rowLine?.parentNode;
+        if (item?.parentNode === root) {
+          insideOwnRow = true;
+        } else {
+          return false;
+        }
+      } else if (tag === "A") {
+        return false;
+      }
+      node = /** @type {HTMLElement | null} */ (node.parentNode);
+    }
+    return node === root && insideOwnRow;
+  }
+
   /** @param {KeyboardEvent} event */
   function onKeyDown(event) {
     if (event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    if (event.defaultPrevented || !isListKeyTarget(event.target)) {
+      return;
+    }
+    if (event.key === "Enter" && !onActivate) {
+      // Allow native `<a href>` navigation when no custom `onActivate` handler is provided.
       return;
     }
     const result = model.keyStep(event.key);
@@ -1309,20 +1677,46 @@ export function mountList(container, options) {
     }
     event.preventDefault();
     if (result.action === "expand" || result.action === "collapse") {
-      syncMounted();
       const target = result.key ? mountedRows.get(result.key) : null;
-      target?.link.focus();
+      if (target) {
+        patchRowRecord(target, target.object, target.position);
+        measureMountedInWindow([target.key], []);
+        target.link.focus();
+      } else {
+        syncData();
+        const mounted = result.key ? mountedRows.get(result.key) : null;
+        mounted?.link.focus();
+      }
       return;
     }
     if (result.key !== null) {
       if (!mountedRows.has(result.key)) {
-        syncMounted();
-      } else {
-        syncRowMarks();
+        if (virtualWindow) {
+          renderWindow({ patchExisting: false });
+        } else {
+          syncData();
+        }
       }
+      if (result.action === "activate") {
+        const prevCurrent = currentRefKey;
+        currentRefKey = result.key;
+        if (prevCurrent !== currentRefKey) {
+          if (prevCurrent !== null) {
+            const prevRec = mountedRows.get(prevCurrent);
+            if (prevRec) {
+              patchRowRecord(prevRec, prevRec.object, prevRec.position);
+            }
+          }
+          const nextRec = mountedRows.get(currentRefKey);
+          if (nextRec) {
+            patchRowRecord(nextRec, nextRec.object, nextRec.position);
+          }
+        }
+      }
+      syncRowMarks();
       const target = mountedRows.get(result.key);
       target?.link.focus();
-      if (result.object) {
+      if (result.moved && result.object) {
         onFocusChange?.(store?.get(result.object) ?? result.object);
       }
       if (result.action === "activate" && result.object && onActivate) {
@@ -1336,17 +1730,17 @@ export function mountList(container, options) {
 
   function onScroll() {
     if (windowed && !disposed) {
-      syncMounted();
+      syncWindow();
     }
   }
 
   root.addEventListener("keydown", onKeyDown);
   scrollRoot?.addEventListener("scroll", onScroll, { passive: true });
   const unsubscribeCollection = collection.subscribe(() => {
-    syncMounted();
+    syncData();
   });
 
-  syncMounted();
+  syncData();
 
   return Object.freeze({
     element: root,
@@ -1357,7 +1751,11 @@ export function mountList(container, options) {
         return false;
       }
       if (!mountedRows.has(state.focused)) {
-        syncMounted();
+        if (virtualWindow) {
+          renderWindow({ patchExisting: false });
+        } else {
+          syncData();
+        }
       }
       const record = mountedRows.get(state.focused);
       if (!record) {
@@ -1366,14 +1764,34 @@ export function mountList(container, options) {
       record.link.focus();
       return true;
     },
-    /** @param {{type: string, id: string} | null} ref */
+    /** @param {MetabrowserObjectRef | null} ref */
     setCurrent(ref) {
-      currentRefKey = ref ? objectRefKey(ref) : null;
+      const prevKey = currentRefKey;
+      const nextKey = ref ? objectRefKey(ref) : null;
+      if (prevKey === nextKey) {
+        return;
+      }
+      currentRefKey = nextKey;
       model.setCurrent(currentRefKey);
+      if (virtualWindow && nextKey !== null && !mountedRows.has(nextKey) && !isEmptyState) {
+        renderWindow({ patchExisting: false });
+      }
+      if (prevKey !== null) {
+        const prevRec = mountedRows.get(prevKey);
+        if (prevRec) {
+          patchRowRecord(prevRec, prevRec.object, prevRec.position);
+        }
+      }
+      if (nextKey !== null) {
+        const nextRec = mountedRows.get(nextKey);
+        if (nextRec) {
+          patchRowRecord(nextRec, nextRec.object, nextRec.position);
+        }
+      }
       syncRowMarks();
     },
     /** Trigger a manual refresh sync (e.g., after container resize). */
-    sync: syncMounted,
+    sync: syncData,
     state: () => model.state(),
     dispose() {
       if (disposed) {
@@ -1389,6 +1807,7 @@ export function mountList(container, options) {
       }
       mountedRows.clear();
       mountedSections.clear();
+      spacerPool.length = 0;
       root.remove();
     },
   });

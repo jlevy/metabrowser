@@ -9354,6 +9354,9 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .view-header-frame--ruled {
   border-bottom: 1px solid var(--border);
 }
+.view-header-frame--tabbed {
+  padding-block-end: 0;
+}
 .view-header-tabs {
   margin-block-start: 8px;
 }

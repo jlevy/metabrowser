@@ -462,8 +462,13 @@
 
     container.replaceChildren(element);
 
-    let slots = { eyebrow, icon, title, line, end, tabs };
+    let slots = Object.freeze({ eyebrow, icon, title, line, end, tabs });
     let disposed = false;
+
+    function syncHeaderClasses() {
+      const modeClass = tabs !== null ? "view-header-frame--tabbed" : "view-header-frame--ruled";
+      element.className = `view-header view-header-frame ${modeClass}${current.className ? ` ${current.className}` : ""}`;
+    }
 
     /** @param {Partial<MetabrowserViewHeaderFrameParts>} next */
     function update(next) {
@@ -471,6 +476,13 @@
         return;
       }
       current = { ...current, ...next };
+      if ("path" in next) {
+        if (typeof current.path === "string") {
+          element.setAttribute("data-path", current.path);
+        } else {
+          element.removeAttribute("data-path");
+        }
+      }
       if (next.title !== undefined) {
         slots.title.textContent = current.title;
       }
@@ -503,6 +515,7 @@
           slots.end.removeAttribute("data-counterpart");
         }
       }
+      let tabsModeChanged = false;
       if (next.tabsHtml !== undefined) {
         const wantsTabs = Boolean(current.tabsHtml);
         if (wantsTabs) {
@@ -511,18 +524,19 @@
             tabs.className = "tab-bar view-header-tabs";
             tabs.setAttribute("role", "tablist");
             element.appendChild(tabs);
-            slots = { eyebrow, icon, title, line, end, tabs };
+            slots = Object.freeze({ eyebrow, icon, title, line, end, tabs });
+            tabsModeChanged = true;
           }
           tabs.innerHTML = current.tabsHtml ?? "";
-          element.classList.add("view-header-frame--tabbed");
-          element.classList.remove("view-header-frame--ruled");
         } else if (tabs !== null) {
           tabs.remove();
           tabs = null;
-          slots = { eyebrow, icon, title, line, end, tabs };
-          element.classList.remove("view-header-frame--tabbed");
-          element.classList.add("view-header-frame--ruled");
+          slots = Object.freeze({ eyebrow, icon, title, line, end, tabs });
+          tabsModeChanged = true;
         }
+      }
+      if ("className" in next || tabsModeChanged) {
+        syncHeaderClasses();
       }
     }
 

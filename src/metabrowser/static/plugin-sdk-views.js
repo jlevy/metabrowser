@@ -4160,14 +4160,63 @@
     "error",
   ]);
   const DEFAULT_MAX_TYPE_ENTRIES = 2000;
+  const DEFAULT_MAX_IDLE_PROJECTIONS = 64;
+  const GENERATION_PAIR_RE = /^(\d+):(\d+)$/;
+
+  /** @param {string} value */
+  function hasControlChar(value) {
+    for (let i = 0; i < value.length; i += 1) {
+      const code = value.charCodeAt(i);
+      if (code <= 0x1f || code === 0x7f) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /**
-   * Deterministic canonical key for an object reference `{type, id}`.
+   * Validate an object `href` before admitting it to the store or painting `<a href>`.
+   * Allows root-relative paths (`/` excluding protocol-relative `//` and `/\`), in-document
+   * fragments (`#`), and explicit `http:` / `https:` URLs; rejects `javascript:`, `data:`,
+   * `vbscript:`, control characters, and whitespace-padded schemes.
    *
-   * @param {{type: string, id: string}} ref
+   * @param {unknown} href
+   * @returns {boolean}
+   */
+  function isSafeObjectHref(href) {
+    if (typeof href !== "string" || href.length === 0 || href !== href.trim()) {
+      return false;
+    }
+    if (hasControlChar(href)) {
+      return false;
+    }
+    if (href.startsWith("#")) {
+      return true;
+    }
+    if (href.startsWith("/")) {
+      return !href.startsWith("//") && !href.startsWith("/\\");
+    }
+    if (/^https?:\/\//i.test(href)) {
+      try {
+        const parsed = new URL(href);
+        return parsed.protocol === "http:" || parsed.protocol === "https:";
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Deterministic canonical key for an object reference `{type, id, parent?}`. Top-level
+   * references encode as `${type}\0${id}`; parented references encode a length-prefixed
+   * recursive parent chain led by `\x01` so they cannot collide with top-level keys.
+   *
+   * @param {MetabrowserObjectRef} ref
+   * @param {Set<unknown>} [seen]
    * @returns {string}
    */
-  function canonicalObjectKey(ref) {
+  function canonicalObjectKey(ref, seen) {
     if (
       !ref ||
       typeof ref !== "object" ||
@@ -4177,7 +4226,16 @@
     ) {
       throw new TypeError("object reference requires canonical type and string id");
     }
-    return `${ref.type}\0${ref.id}`;
+    if (ref.parent === undefined || ref.parent === null) {
+      return `${ref.type}\0${ref.id}`;
+    }
+    const visited = seen ?? new Set();
+    if (visited.has(ref)) {
+      throw new TypeError("object reference parent chain must be acyclic");
+    }
+    visited.add(ref);
+    const parentKey = canonicalObjectKey(ref.parent, visited);
+    return `\x01${parentKey.length}:${parentKey}\0${ref.type}\0${ref.id}`;
   }
 
   /**
@@ -4231,8 +4289,11 @@
     if (typeof obj.id !== "string") {
       throw new TypeError(`object ${obj.type} requires string id`);
     }
-    if (typeof obj.href !== "string" || obj.href.length === 0) {
-      throw new TypeError(`object ${obj.type}/${obj.id} requires non-empty href`);
+    if (obj.parent !== undefined && obj.parent !== null) {
+      canonicalObjectKey(/** @type {MetabrowserObjectRef} */ (obj.parent));
+    }
+    if (!isSafeObjectHref(obj.href)) {
+      throw new TypeError(`object ${obj.type}/${obj.id} requires safe href`);
     }
     if (typeof obj.title !== "string") {
       throw new TypeError(`object ${obj.type}/${obj.id} requires string title`);
@@ -4278,6 +4339,40 @@
   }
 
   /**
+   * Decide whether *candidate* generation supersedes *current* on the same owning feed.
+   * Finite numbers and `<epoch>:<seq>` pairs are ordered monotonically; distinct opaque
+   * string tokens supersede one another.
+   *
+   * @param {string | number | null} candidate
+   * @param {string | number | null} current
+   * @returns {boolean}
+   */
+  function isNewerGeneration(candidate, current) {
+    if (candidate === null) {
+      return false;
+    }
+    if (current === null) {
+      return true;
+    }
+    if (typeof candidate === "number" && typeof current === "number") {
+      return Number.isFinite(candidate) && Number.isFinite(current) && candidate > current;
+    }
+    if (typeof candidate === "string" && typeof current === "string") {
+      const candMatch = GENERATION_PAIR_RE.exec(candidate);
+      const currMatch = GENERATION_PAIR_RE.exec(current);
+      if (candMatch && currMatch) {
+        const cEpoch = Number(candMatch[1]);
+        const pEpoch = Number(currMatch[1]);
+        if (cEpoch !== pEpoch) {
+          return cEpoch > pEpoch;
+        }
+        return Number(candMatch[2]) > Number(currMatch[2]);
+      }
+    }
+    return candidate !== current;
+  }
+
+  /**
    * Create an isolated `mb.objects` store instance (objects, atomic facets, collections,
    * ref-counted projections, view registry, pin/repository scoping, and refresh-plan bridge).
    *
@@ -4286,6 +4381,7 @@
    *   prefetchListModule?: () => void,
    *   getScope?: () => {revision?: string | null, repository?: string | null},
    *   provideRefreshPart?: (id: MetabrowserRefreshPart, fn: () => unknown) => () => void,
+   *   maxIdleProjections?: number,
    * }} [deps]
    * @returns {MetabrowserObjectsApi}
    */
@@ -4293,25 +4389,60 @@
     /**
      * @typedef {{
      *   summary: MetabrowserObjectRecord,
-     *   feedGenerations: Map<string, string | number>,
+     *   summaryFeed: string,
+     *   summaryGeneration: string | number | null,
      *   facets: Map<string, {value: unknown, revision: string | number | null}>,
      *   snapshot: MetabrowserObjectRecord,
      * }} StoredEntry
      */
 
+    const maxIdleProjections =
+      typeof deps.maxIdleProjections === "number" &&
+      Number.isFinite(deps.maxIdleProjections) &&
+      deps.maxIdleProjections >= 0
+        ? Math.floor(deps.maxIdleProjections)
+        : DEFAULT_MAX_IDLE_PROJECTIONS;
+
     /** @type {Map<string, {normalize?: (raw: unknown) => unknown, load?: MetabrowserObjectLoader, scope: "revision" | "repository" | "root", maxEntries: number}>} */
     const types = new Map();
     /** @type {Map<string, Map<string, StoredEntry>>} */
     const tables = new Map();
+    /**
+     * Unsubscribed (evictable) keys per type in LRU order so `enforceCap()` runs in O(1)
+     * amortized even when subscribed entries outnumber `maxEntries`.
+     *
+     * @type {Map<string, Set<string>>}
+     */
+    const evictableByType = new Map();
     /** @type {Map<string, Set<(obj: MetabrowserObjectRecord | undefined) => void>>} */
     const objectListeners = new Map();
-    /** @type {Map<string, {promise: Promise<MetabrowserObjectRecord | undefined>, controller: AbortController, waiters: number}>} */
+    /**
+     * @typedef {{
+     *   promise: Promise<MetabrowserObjectRecord | undefined>,
+     *   controller: AbortController,
+     *   waiters: number,
+     *   scope: "revision" | "repository" | "root",
+     *   epoch: number,
+     *   abortedByInvalidation: boolean,
+     * }} InFlightEnsure
+     */
+    /** @type {Map<string, InFlightEnsure>} */
     const inFlightEnsures = new Map();
     /** @type {Map<string, MetabrowserObjectViewSpec>} */
     const views = new Map();
     /** @type {Map<string, MetabrowserCollectionFactory>} */
     const collectionFactories = new Map();
-    /** @type {Map<string, {scope: "revision" | "repository" | "root", handle: MetabrowserCollectionSource, refs: number}>} */
+    /**
+     * @typedef {{
+     *   scope: "revision" | "repository" | "root",
+     *   handle: MetabrowserCollectionSource,
+     *   refs: number,
+     *   invalidated: boolean,
+     *   listeners: Set<() => void>,
+     *   unsubscribeSource: (() => void) | null,
+     * }} ActiveCollection
+     */
+    /** @type {Map<string, ActiveCollection>} */
     const activeCollections = new Map();
     /** @type {Map<string, MetabrowserProjectionFactory>} */
     const projectionFactories = new Map();
@@ -4326,11 +4457,28 @@
      *   refs: number,
      *   listeners: Set<() => void>,
      *   inFlight: Promise<unknown> | null,
+     *   inFlightIsRefresh: boolean,
+     *   epoch: number,
+     *   invalidatedWhileHeld: boolean,
      *   source: MetabrowserProjectionSource,
      * }} ActiveProjection
      */
     /** @type {Map<string, ActiveProjection>} */
     const activeProjections = new Map();
+    /**
+     * Idle (`refs === 0`) projection keys ordered least-recently-idled first for bounded LRU
+     * eviction with `source.dispose?.()`.
+     *
+     * @type {Set<string>}
+     */
+    const idleProjectionKeys = new Set();
+
+    /** Monotonic scope epochs prevent stale pre-invalidation async flights from poisoning a new scope. */
+    const scopeEpochs = {
+      revision: 0,
+      repository: 0,
+      root: 0,
+    };
 
     const initialScope = deps.getScope?.() ?? {};
     let revisionScope = /** @type {string | null} */ (initialScope.revision ?? null);
@@ -4364,6 +4512,22 @@
       return table;
     }
 
+    /** @param {string} type */
+    function evictableSetFor(type) {
+      let set = evictableByType.get(type);
+      if (!set) {
+        set = new Set();
+        evictableByType.set(type, set);
+      }
+      return set;
+    }
+
+    /** @param {string} key */
+    function hasObjectSubscribers(key) {
+      const subs = objectListeners.get(key);
+      return Boolean(subs && subs.size > 0);
+    }
+
     /** @param {StoredEntry} entry */
     function rebuildSnapshot(entry) {
       /** @type {Record<string, unknown>} */
@@ -4390,52 +4554,111 @@
       }
     }
 
+    /** @param {ActiveCollection} entry */
+    function notifyCollection(entry) {
+      for (const listener of [...entry.listeners]) {
+        try {
+          listener();
+        } catch (error) {
+          console.error("metabrowser collection subscriber error", error);
+        }
+      }
+    }
+
     /** @param {string} type @param {Map<string, StoredEntry>} table */
     function enforceCap(type, table) {
       const maxEntries = types.get(type)?.maxEntries ?? DEFAULT_MAX_TYPE_ENTRIES;
       if (table.size <= maxEntries) {
         return;
       }
-      for (const key of table.keys()) {
+      const evictable = evictableByType.get(type);
+      if (!evictable || evictable.size === 0) {
+        return;
+      }
+      for (const key of evictable) {
         if (table.size <= maxEntries) {
           break;
         }
-        const subs = objectListeners.get(key);
-        if (subs && subs.size > 0) {
-          continue;
-        }
+        evictable.delete(key);
         table.delete(key);
       }
     }
 
+    /** @param {ActiveProjection} proj */
+    function disposeProjection(proj) {
+      proj.epoch += 1;
+      proj.inFlight = null;
+      proj.inFlightIsRefresh = false;
+      idleProjectionKeys.delete(proj.key);
+      if (activeProjections.get(proj.key) === proj) {
+        activeProjections.delete(proj.key);
+      }
+      proj.source.dispose?.();
+    }
+
+    function evictIdleProjections() {
+      while (idleProjectionKeys.size > maxIdleProjections) {
+        const oldestKey = idleProjectionKeys.values().next().value;
+        if (oldestKey === undefined) {
+          break;
+        }
+        idleProjectionKeys.delete(oldestKey);
+        const victim = activeProjections.get(oldestKey);
+        if (victim && victim.refs === 0) {
+          disposeProjection(victim);
+        }
+      }
+    }
+
     /**
-     * Drop every object table, collection, and projection matching *targetScope*.
+     * Drop every object table, in-flight ensure, collection, and projection matching
+     * *targetScope*.
      *
      * @param {"revision" | "repository" | "root"} targetScope
      */
     function invalidateScope(targetScope) {
+      scopeEpochs[targetScope] += 1;
+
+      for (const [flightKey, flight] of inFlightEnsures.entries()) {
+        if (flight.scope === targetScope) {
+          flight.abortedByInvalidation = true;
+          inFlightEnsures.delete(flightKey);
+          flight.controller.abort();
+        }
+      }
+
       for (const [type, table] of tables.entries()) {
         if (scopeForType(type) !== targetScope) {
           continue;
         }
         const keys = [...table.keys()];
         table.clear();
+        evictableByType.get(type)?.clear();
         for (const key of keys) {
           notifyObject(key, undefined);
         }
       }
+
       for (const [key, entry] of activeCollections.entries()) {
         if (entry.scope === targetScope) {
+          entry.invalidated = true;
+          entry.unsubscribeSource?.();
+          entry.unsubscribeSource = null;
           entry.handle.release?.();
           activeCollections.delete(key);
+          notifyCollection(entry);
+          entry.listeners.clear();
         }
       }
-      for (const [key, proj] of activeProjections.entries()) {
+
+      for (const proj of activeProjections.values()) {
         if (proj.scope === targetScope) {
+          proj.epoch += 1;
           proj.value = undefined;
           proj.freshness = "absent";
           proj.error = null;
           proj.inFlight = null;
+          proj.inFlightIsRefresh = false;
           for (const listener of [...proj.listeners]) {
             try {
               listener();
@@ -4444,8 +4667,9 @@
             }
           }
           if (proj.refs <= 0) {
-            proj.source.dispose?.();
-            activeProjections.delete(key);
+            disposeProjection(proj);
+          } else {
+            proj.invalidatedWhileHeld = true;
           }
         }
       }
@@ -4530,35 +4754,35 @@
       if (!existing) {
         entry = {
           summary: Object.freeze({ ...validated }),
-          feedGenerations: new Map(),
+          summaryFeed: feed,
+          summaryGeneration: generation,
           facets: new Map(),
           snapshot: Object.freeze({ ...validated }),
         };
-        if (generation !== null) {
-          entry.feedGenerations.set(feed, generation);
-        }
         changed = true;
       } else {
         entry = existing;
         // Refresh LRU order on touch.
         table.delete(key);
+        const timestampRegression = isStrictlyNewerTimestamp(
+          entry.summary.updated_at,
+          validated.updated_at,
+        );
+        const sameFeedUpdate =
+          feed === entry.summaryFeed &&
+          !timestampRegression &&
+          isNewerGeneration(generation, entry.summaryGeneration);
         const shouldUpdateSummary =
           options.facetsOnly !== true &&
           (options.force === true ||
-            (generation !== null &&
-              entry.feedGenerations.has(feed) &&
-              entry.feedGenerations.get(feed) !== generation) ||
-            (generation !== null && !entry.feedGenerations.has(feed) && feed === "default") ||
-            isStrictlyNewerTimestamp(validated.updated_at, entry.summary.updated_at));
+            isStrictlyNewerTimestamp(validated.updated_at, entry.summary.updated_at) ||
+            sameFeedUpdate);
 
         if (shouldUpdateSummary) {
           entry.summary = Object.freeze({ ...validated });
-          if (generation !== null) {
-            entry.feedGenerations.set(feed, generation);
-          }
+          entry.summaryFeed = feed;
+          entry.summaryGeneration = generation;
           changed = true;
-        } else if (generation !== null && !entry.feedGenerations.has(feed)) {
-          entry.feedGenerations.set(feed, generation);
         }
       }
 
@@ -4572,9 +4796,27 @@
               ? options.facetRevisions[facetName]
               : generation;
           const prev = entry.facets.get(facetName);
-          if (prev && revision !== null && prev.revision === revision) {
-            // Identical revision token on an atomic facet lane: idempotent no-op, zero repaint.
-            continue;
+          if (prev && options.force !== true) {
+            if (revision === null) {
+              if (prev.revision !== null) {
+                // Do not clobber a versioned facet with an unversioned write unless forced.
+                continue;
+              }
+            } else if (prev.revision !== null) {
+              if (prev.revision === revision) {
+                // Identical revision token on an atomic facet lane: idempotent no-op, zero repaint.
+                continue;
+              }
+              if (
+                typeof revision === "number" &&
+                typeof prev.revision === "number" &&
+                Number.isFinite(revision) &&
+                Number.isFinite(prev.revision) &&
+                revision < prev.revision
+              ) {
+                continue;
+              }
+            }
           }
           entry.facets.set(facetName, { value: facetValue, revision });
           changed = true;
@@ -4582,6 +4824,11 @@
       }
 
       table.set(key, entry);
+      const evictable = evictableSetFor(validated.type);
+      evictable.delete(key);
+      if (!hasObjectSubscribers(key)) {
+        evictable.add(key);
+      }
       enforceCap(validated.type, table);
 
       if (changed) {
@@ -4614,11 +4861,20 @@
         listeners = new Set();
         objectListeners.set(key, listeners);
       }
+      const wasEmpty = listeners.size === 0;
       listeners.add(listener);
+      if (wasEmpty) {
+        evictableByType.get(ref.type)?.delete(key);
+      }
       return () => {
         listeners?.delete(listener);
         if (listeners && listeners.size === 0) {
           objectListeners.delete(key);
+          if (tables.get(ref.type)?.has(key)) {
+            const evictable = evictableSetFor(ref.type);
+            evictable.delete(key);
+            evictable.add(key);
+          }
         }
       };
     }
@@ -4651,34 +4907,86 @@
         return Promise.resolve(existing?.snapshot);
       }
 
+      const targetScope = scopeForType(ref.type);
+      const startEpoch = scopeEpochs[targetScope];
       const flightKey = `${key}\0${missingFacets.join(",")}`;
       let flight = inFlightEnsures.get(flightKey);
+      if (
+        flight &&
+        (flight.controller.signal.aborted ||
+          flight.abortedByInvalidation ||
+          flight.epoch !== startEpoch)
+      ) {
+        inFlightEnsures.delete(flightKey);
+        flight = undefined;
+      }
       if (!flight) {
         const controller = new AbortController();
-        const promise = Promise.resolve()
+        /** @type {InFlightEnsure} */
+        const created = {
+          promise: Promise.resolve(undefined),
+          controller,
+          waiters: 0,
+          scope: targetScope,
+          epoch: startEpoch,
+          abortedByInvalidation: false,
+        };
+        created.promise = Promise.resolve()
           .then(() => typeSpec.load?.(ref, { facets: missingFacets, signal: controller.signal }))
           .then((loaded) => {
+            if (
+              scopeEpochs[targetScope] !== startEpoch ||
+              controller.signal.aborted ||
+              created.abortedByInvalidation
+            ) {
+              return undefined;
+            }
             if (loaded && typeof loaded === "object") {
-              return put(loaded);
+              const rec = /** @type {Record<string, unknown>} */ (loaded);
+              if (
+                "object" in rec &&
+                rec.object &&
+                typeof rec.object === "object" &&
+                !("type" in rec && "id" in rec)
+              ) {
+                const facets =
+                  rec.facets && typeof rec.facets === "object"
+                    ? /** @type {Record<string, unknown>} */ (rec.facets)
+                    : undefined;
+                const facetRevisions =
+                  rec.facetRevisions && typeof rec.facetRevisions === "object"
+                    ? /** @type {Record<string, string | number | null>} */ (rec.facetRevisions)
+                    : undefined;
+                return put(rec.object, { facets, facetRevisions });
+              }
+              /** @type {Record<string, unknown>} */
+              const extractedFacets = {};
+              let hasExtractedFacets = false;
+              for (const facetName of missingFacets) {
+                if (Object.hasOwn(rec, facetName) && rec[facetName] !== undefined) {
+                  extractedFacets[facetName] = rec[facetName];
+                  hasExtractedFacets = true;
+                }
+              }
+              return put(rec, hasExtractedFacets ? { facets: extractedFacets } : undefined);
             }
             return get(ref);
           })
           .finally(() => {
-            if (inFlightEnsures.get(flightKey)?.controller === controller) {
+            if (inFlightEnsures.get(flightKey) === created) {
               inFlightEnsures.delete(flightKey);
             }
           });
-        flight = { promise, controller, waiters: 0 };
+        flight = created;
         inFlightEnsures.set(flightKey, flight);
       }
 
-      flight.waiters += 1;
+      const activeFlight = flight;
+      activeFlight.waiters += 1;
       const callerSignal = options.signal;
       if (!callerSignal) {
-        return flight.promise.finally(() => {
-          if (flight) {
-            flight.waiters = Math.max(0, flight.waiters - 1);
-          }
+        return activeFlight.promise.finally(() => {
+          activeFlight.waiters = Math.max(0, activeFlight.waiters - 1);
         });
       }
 
@@ -4690,27 +4998,26 @@
           }
           settled = true;
           callerSignal.removeEventListener("abort", onAbort);
-          if (flight) {
-            flight.waiters = Math.max(0, flight.waiters - 1);
-            if (flight.waiters === 0) {
-              flight.controller.abort();
+          activeFlight.waiters = Math.max(0, activeFlight.waiters - 1);
+          if (activeFlight.waiters === 0) {
+            if (inFlightEnsures.get(flightKey) === activeFlight) {
+              inFlightEnsures.delete(flightKey);
             }
+            activeFlight.controller.abort();
           }
           reject(
             callerSignal.reason ?? new DOMException("The operation was aborted.", "AbortError"),
           );
         };
         callerSignal.addEventListener("abort", onAbort, { once: true });
-        flight?.promise.then(
+        activeFlight.promise.then(
           (value) => {
             if (settled) {
               return;
             }
             settled = true;
             callerSignal.removeEventListener("abort", onAbort);
-            if (flight) {
-              flight.waiters = Math.max(0, flight.waiters - 1);
-            }
+            activeFlight.waiters = Math.max(0, activeFlight.waiters - 1);
             resolve(value);
           },
           (error) => {
@@ -4719,9 +5026,7 @@
             }
             settled = true;
             callerSignal.removeEventListener("abort", onAbort);
-            if (flight) {
-              flight.waiters = Math.max(0, flight.waiters - 1);
-            }
+            activeFlight.waiters = Math.max(0, activeFlight.waiters - 1);
             reject(error);
           },
         );
@@ -4750,26 +5055,71 @@
         }
         const source = factory(ref, api);
         const scope = source.scope ?? "revision";
-        entry = { scope, handle: source, refs: 0 };
+        /** @type {ActiveCollection} */
+        const created = {
+          scope,
+          handle: source,
+          refs: 0,
+          invalidated: false,
+          listeners: new Set(),
+          unsubscribeSource: null,
+        };
+        const unsub = source.subscribe(() => {
+          if (!created.invalidated) {
+            notifyCollection(created);
+          }
+        });
+        created.unsubscribeSource = typeof unsub === "function" ? unsub : null;
+        entry = created;
         activeCollections.set(key, entry);
       }
       entry.refs += 1;
       let released = false;
       const retained = entry;
+      /** @type {Set<() => void>} */
+      const ownedListeners = new Set();
       return Object.freeze({
         ref,
-        rows: () => retained.handle.rows(),
-        freshness: () => retained.handle.freshness(),
-        more: () => (retained.handle.more ? retained.handle.more() : Promise.resolve()),
-        refresh: () => (retained.handle.refresh ? retained.handle.refresh() : Promise.resolve()),
-        subscribe: (/** @type {() => void} */ listener) => retained.handle.subscribe(listener),
+        rows: () => (released || retained.invalidated ? [] : retained.handle.rows()),
+        freshness: () =>
+          released || retained.invalidated ? "absent" : retained.handle.freshness(),
+        more: () =>
+          released || retained.invalidated
+            ? Promise.resolve()
+            : retained.handle.more
+              ? retained.handle.more()
+              : Promise.resolve(),
+        refresh: () =>
+          released || retained.invalidated
+            ? Promise.resolve()
+            : retained.handle.refresh
+              ? retained.handle.refresh()
+              : Promise.resolve(),
+        /** @param {() => void} listener */
+        subscribe(listener) {
+          if (released || retained.invalidated) {
+            return () => {};
+          }
+          retained.listeners.add(listener);
+          ownedListeners.add(listener);
+          return () => {
+            retained.listeners.delete(listener);
+            ownedListeners.delete(listener);
+          };
+        },
         release() {
           if (released) {
             return;
           }
           released = true;
+          for (const listener of ownedListeners) {
+            retained.listeners.delete(listener);
+          }
+          ownedListeners.clear();
           retained.refs = Math.max(0, retained.refs - 1);
           if (retained.refs === 0 && activeCollections.get(key) === retained) {
+            retained.unsubscribeSource?.();
+            retained.unsubscribeSource = null;
             retained.handle.release?.();
             activeCollections.delete(key);
           }
@@ -4804,6 +5154,7 @@
       proj.value = snapshot;
       proj.freshness = "current";
       proj.error = null;
+      proj.invalidatedWhileHeld = false;
       if (typeof proj.source.seedObjects === "function") {
         proj.source.seedObjects(snapshot, api);
       }
@@ -4812,32 +5163,42 @@
 
     /** @param {ActiveProjection} proj @param {boolean} forceRefresh */
     function runProjection(proj, forceRefresh) {
+      const hasDistinctRefresh = typeof proj.source.refresh === "function";
       if (proj.inFlight) {
-        return proj.inFlight;
+        if (forceRefresh && !proj.inFlightIsRefresh && hasDistinctRefresh) {
+          // Supersede an offline `read()` when an explicit `refresh()` arrives mid-flight.
+          proj.epoch += 1;
+        } else {
+          return proj.inFlight;
+        }
       }
+      const runEpoch = proj.epoch;
+      const isRefresh = forceRefresh && hasDistinctRefresh;
       const hadValue = proj.value !== undefined;
       proj.freshness = hadValue ? "refreshing" : "pending";
       proj.error = null;
       notifyProjection(proj);
 
-      const runner =
-        forceRefresh && typeof proj.source.refresh === "function"
-          ? proj.source.refresh
-          : proj.source.read;
+      const runner = isRefresh
+        ? /** @type {() => unknown} */ (proj.source.refresh)
+        : proj.source.read;
 
       const task = Promise.resolve()
         .then(() => runner())
         .then(
           (result) => {
-            if (activeProjections.get(proj.key) !== proj && proj.freshness === "absent") {
-              return result;
+            if (proj.epoch !== runEpoch || activeProjections.get(proj.key) !== proj) {
+              return undefined;
             }
             applyProjectionSnapshot(proj, result);
             return result;
           },
           (error) => {
+            if (proj.epoch !== runEpoch || activeProjections.get(proj.key) !== proj) {
+              throw error;
+            }
             proj.error = error;
-            proj.freshness = hadValue ? "stale" : "error";
+            proj.freshness = proj.value !== undefined ? "stale" : "error";
             notifyProjection(proj);
             throw error;
           },
@@ -4845,9 +5206,11 @@
         .finally(() => {
           if (proj.inFlight === task) {
             proj.inFlight = null;
+            proj.inFlightIsRefresh = false;
           }
         });
       proj.inFlight = task;
+      proj.inFlightIsRefresh = isRefresh;
       return task;
     }
 
@@ -4880,10 +5243,14 @@
           refs: 0,
           listeners: new Set(),
           inFlight: null,
+          inFlightIsRefresh: false,
+          epoch: 0,
+          invalidatedWhileHeld: false,
           source,
         };
         activeProjections.set(key, proj);
       }
+      idleProjectionKeys.delete(key);
       proj.refs += 1;
       const retained = proj;
       if (retained.freshness === "absent") {
@@ -4900,9 +5267,12 @@
         freshness: () =>
           OBJECT_VALID_FRESHNESS.has(retained.freshness) ? retained.freshness : "absent",
         error: () => retained.error,
-        refresh: () => runProjection(retained, true),
+        refresh: () => (released ? Promise.resolve(undefined) : runProjection(retained, true)),
         /** @param {() => void} listener */
         subscribe(listener) {
+          if (released) {
+            return () => {};
+          }
           retained.listeners.add(listener);
           ownedListeners.add(listener);
           return () => {
@@ -4922,6 +5292,13 @@
           retained.refs = Math.max(0, retained.refs - 1);
           if (retained.refs === 0) {
             retained.source.onIdle?.();
+            if (retained.invalidatedWhileHeld || activeProjections.get(key) !== retained) {
+              disposeProjection(retained);
+            } else {
+              idleProjectionKeys.delete(key);
+              idleProjectionKeys.add(key);
+              evictIdleProjections();
+            }
           }
         },
       });
@@ -5017,26 +5394,50 @@
     createObjectStore,
     canonicalObjectKey,
     canonicalParameterizedKey,
+    isSafeObjectHref,
     validateObjectHeader,
   });
 
+  function readShellScope() {
+    const guard = global.MetabrowserSourcePinGuard;
+    const pin = guard
+      ? guard.shownPin(global.METABROWSER_SOURCE_PIN, global.METABROWSER_SOURCE_CHECKOUT)
+      : undefined;
+    const repo = global.METABROWSER_REPOSITORY_CONTEXT;
+    const repoKey =
+      repo && typeof repo.owner === "string" && typeof repo.name === "string"
+        ? `${repo.host ?? "github.com"}/${repo.owner}/${repo.name}`
+        : null;
+    return {
+      revision: pin === undefined ? null : (pin ?? "working-tree"),
+      repository: repoKey,
+    };
+  }
+
   const objects = createObjectStore({
-    getScope: () => {
-      const guard = global.MetabrowserSourcePinGuard;
-      const pin = guard
-        ? guard.shownPin(global.METABROWSER_SOURCE_PIN, global.METABROWSER_SOURCE_CHECKOUT)
-        : undefined;
-      const repo = global.METABROWSER_REPOSITORY_CONTEXT;
-      const repoKey =
-        repo && typeof repo.owner === "string" && typeof repo.name === "string"
-          ? `${repo.host ?? "github.com"}/${repo.owner}/${repo.name}`
-          : null;
-      return {
-        revision: pin === undefined ? null : (pin ?? "working-tree"),
-        repository: repoKey,
-      };
-    },
+    getScope: readShellScope,
   });
+
+  if (typeof global.addEventListener === "function") {
+    global.addEventListener("metabrowser:pin-changed", (event) => {
+      const detail =
+        event && typeof event === "object" && "detail" in event
+          ? /** @type {{pin?: unknown} | null | undefined} */ (event.detail)
+          : null;
+      const rawPin = detail && "pin" in detail ? detail.pin : undefined;
+      const nextRevision =
+        typeof rawPin === "string" && rawPin.length > 0
+          ? rawPin
+          : rawPin === null
+            ? "working-tree"
+            : readShellScope().revision;
+      if (nextRevision !== objects.scope().revision) {
+        objects.setScope({ revision: nextRevision });
+      } else {
+        objects.invalidateScope("revision");
+      }
+    });
+  }
 
   /**
    * Mount the shared SDK view-header frame (`mb-7t5s`) into *container*, fetching the
