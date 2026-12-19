@@ -1,0 +1,16 @@
+---
+type: is
+id: is-01ma7hwksbapj6yhfjepzwwn84
+title: "Object Model Phase 1.3: Pull-request object projection, shared controller, and /pulls wide-row page"
+kind: task
+status: open
+priority: 1
+version: 1
+spec_path: docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md
+labels: []
+dependencies: []
+parent_id: is-01ma7gv250zyv2vsrrfy1982cf
+created_at: 2026-12-19T16:24:17.962Z
+updated_at: 2026-12-19T16:24:17.962Z
+---
+Layer 3 of mb-ihv9 formal stack: pull-request object summary projection on /api/plugin/github/pulls + pulls-refresh with readiness/changes facet lanes and scoped ETags, shared object-backed createPullsController gated by Pulls-tab timing pair, /pulls wide-row page on mountList, headless Chrome verification, arch-object-model.md, and changelog fragment.
