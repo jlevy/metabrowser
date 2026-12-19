@@ -1,8 +1,9 @@
 """The `/pulls` wide-row page (`builtin_plugins/github/pulls-page.js`), held to its invariants.
 
 tests/dom/github-pulls-page-session.js drives the production ES module over the real
-`mb.objects` store, SDK view-header frame, and `mountList` host without a browser, and
-`tests/golden/cli-ui-github-pulls-page.tryscript.md` pins its transcript.
+`mb.objects` store, real `navigation.js`, SDK view-header frame, and `mountList` host
+without a browser, and `tests/golden/cli-ui-github-pulls-page.tryscript.md` pins its
+transcript.
 """
 
 from __future__ import annotations
@@ -53,12 +54,13 @@ def test_describe_pull_wide_row_projects_branches_labels_and_facets(
     assert same_repo["state"] == "open"
     assert same_repo["headLabel"] == "feat/item-42"
     assert same_repo["baseLabel"] == "main"
+    assert same_repo["avatarAccepted"] is True
     assert same_repo["labelColor"] == "d73a4a"
     assert same_repo["labelTip"] == "Something broken"
     assert same_repo["changes"] == {"files": 3, "additions": 24, "deletions": 5, "exact": True}
     assert same_repo["readiness"] == {
         "verdict": "ready",
-        "tone": "ok",
+        "tone": "success",
         "label": "Ready to merge",
     }
     assert same_repo["contributorId"] == "gh:ada"
@@ -71,19 +73,99 @@ def test_describe_pull_wide_row_projects_branches_labels_and_facets(
     assert fork_draft["baseLabel"] == "main"
     assert fork_draft["density"] == "compact"
 
+    assert step["staleGating"] == {
+        "mergedReadiness": None,
+        "headMismatchChanges": None,
+        "headMismatchReadiness": None,
+    }
+    assert step["avatarAllowlist"] == {
+        "arbitraryHttpsRejected": True,
+        "dataUrlRejected": True,
+    }
+    assert step["labelTipUpdated"] is True
 
-def test_pulls_page_mounts_wide_rows_preserves_avatars_and_switches_filters(
+
+def test_pulls_page_mounts_counts_activation_facets_and_filter_sync(
     steps: dict[str, dict[str, Any]],
 ) -> None:
     step = steps[
-        "/pulls wide-row page mount, live facets preserving avatar <img>, filter tabs, and disposal"
+        "/pulls wide-row page mount, counts, activation, live facets, filter URL sync, and disposal"
     ]
     assert step["headerTitle"] == "Pull Requests"
+    assert step["headerLineText"] == "3 pull requests · 2 open"
+    assert step["headerSummaryNumbers"] == ["3", "2"]
     assert step["counterpartPage"] == "/pulls"
     assert step["initialRowNumbers"] == ["#42", "#41"]
+    assert step["openedRoutes"] == ["/pull/42", "/pull/42"]
+    assert step["assignedHrefs"] == []
     assert step["avatarPreserved"] is True
     assert step["imgCreationsDeltaAfterFacets"] == 0
     assert "+31" in step["changesText"]
     assert step["readinessVerdict"] == "ready"
+    assert step["readinessTone"] == "success"
     assert step["closedRowNumbers"] == ["#9"]
+    assert step["pushedHrefs"] == ["/pulls?state=closed"]
+    assert step["retelledAges"] is True
+    assert step["labelRetriedAfter500"] is True
+    assert step["pendingLabelAborted"] is True
     assert step["emptyAfterDispose"] is True
+
+
+def test_attach_surface_keeps_polling_and_probes_live_when_hidden(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps["attachSurface keeps polling and probes live across hidden Pulls tab"]
+    assert step["refreshesBeforeAttach"] == 0
+    assert step["refreshesAfterAttach"] >= 1
+    assert step["refreshesAfterProbe"] > step["refreshesAfterAttach"]
+    assert "poll" in step["timersKeptAfterHide"]
+    assert "probe" in step["timersKeptAfterHide"]
+    assert step["timersAfterDetach"] == 0
+
+
+def test_publish_pull_facets_clears_stale_readiness_and_changes(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "publishPullFacets clears stale readiness/changes on merge, label update, and head push"
+    ]
+    assert step["initialReadinessLabel"] == "Ready to merge"
+    assert step["initialChangesHeadPresent"] is True
+    assert step["updatedReadinessLabel"] == "Approved to merge"
+    assert step["mergedReadiness"] is None
+    assert step["headPushClearedChanges"] is True
+    assert step["headPushClearedReadiness"] is True
+
+
+def test_load_more_paginates_past_display_rows_and_requests_scrolled_facets(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "Load More paginates past DISPLAY_ROWS with stable button node and scrolled facets"
+    ]
+    assert step["visibleAt500"] is True
+    assert step["requestedPastIndex100"] is True
+    assert step["stableButtonNode"] is True
+    assert step["hiddenAt550"] is True
+    assert step["reachedRow550"] is True
+
+
+def test_cold_state_handoff_deferred_collection_and_generation_isolation(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "cold ?state=closed, panel handoff, deferred pulls collection, and generation/feed isolation"
+    ]
+    assert step["coldFirstState"] == "closed"
+    assert step["closedTabActiveOnColdLoad"] is True
+    assert step["deferredInitialCount"] == 0
+    assert step["deferredInitialFreshness"] == "pending"
+    assert step["deferredWokeUp"] is True
+    assert step["panelFilterNotClobbered"] is True
+    assert step["sidebarWantNotClobbered"] is True
+    assert step["activatedViaShownPanel"] is True
+    assert step["activatedViaOpenRouteWhenPanelHidden"] is True
+    assert step["fallbackPreservedClosed"] is True
+    assert step["titleUpdatedAtSameTimestamp"] is True
+    assert step["titleProtectedAcrossFilterSwitch"] is True
+    assert step["droppedPrunedFromFallbackMap"] is True

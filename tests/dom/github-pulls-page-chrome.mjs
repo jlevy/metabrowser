@@ -6,12 +6,16 @@
 //     CHROME_PROFILES=/dir/the/caller/removes node tests/dom/github-pulls-page-chrome.mjs
 //
 // Verifies in both themes:
-// - SDK view-header frame mounts with "Pull Requests", `.tab-bar.view-header-tabs`, three
-//   `.tab-btn` filter tabs, and counterpart corner slot;
+// - SDK view-header frame mounts with "Pull Requests", exact `.view-header-line` counts with bold
+//   `.summary-number` spans, `.tab-bar.view-header-tabs`, three `.tab-btn` filter tabs, and
+//   counterpart corner slot;
 // - Wide rows render with zero horizontal overflow, branch merge notation (`head → base`),
-//   and actor identities;
-// - Arriving `changes` and `readiness` facets paint into their reserved trailing slots with
-//   zero layout shift on row height, title top, or meta top, and keep avatar `<img>` identity;
+//   and real `<img class="actor-avatar-image">` avatars passing the strict `avatarUrl` allowlist;
+// - Arriving `changes` and `readiness` facets from the real `rowLines`/`rowReadiness` ->
+//   `publishPullFacets` lanes paint into their reserved trailing slots with valid readiness tone,
+//   zero layout shift on row height/title/meta, and preserved avatar `<img>` DOM identity;
+// - Clicking and pressing Enter on a PR row navigate cleanly through real `navigation.js` ->
+//   `MetabrowserMainTabs.openRoute("/pull/...")` with zero unhandled rejections;
 // - Clicking the `Closed` filter tab switches the list in place.
 
 import fs from "node:fs";
@@ -40,18 +44,20 @@ const fixture = (name) =>
 const recorded = fixture("github-pulls-readiness-responses.json");
 const rowsOf = (answer) => answer.body.rows.map((row) => JSON.parse(row));
 const summed = fixture("github-pull-files-summary-responses.json").summed.body;
-const AVATAR_SVG = `data:image/svg+xml,${encodeURIComponent(
+const AVATAR_URL = "https://avatars.githubusercontent.com/u/1?s=40";
+const AVATAR_SVG_B64 = Buffer.from(
   '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"><circle cx="9" cy="9" r="9" fill="#4f46e5"/></svg>',
-)}`;
+  "utf8",
+).toString("base64");
 const listRows = rowsOf(recorded.list).map((row) => ({
   ...row,
-  actor: row.actor ? { ...row.actor, avatar_url: AVATAR_SVG } : null,
+  actor: row.actor ? { ...row.actor, avatar_url: AVATAR_URL } : null,
 }));
 const closedRows = rowsOf(recorded.more)
   .filter((row) => row.state === "closed" || row.state === "merged")
   .map((row) => ({
     ...row,
-    actor: row.actor ? { ...row.actor, avatar_url: AVATAR_SVG } : null,
+    actor: row.actor ? { ...row.actor, avatar_url: AVATAR_URL } : null,
   }));
 
 const openSlice = listRows.slice(0, 8);
@@ -96,7 +102,7 @@ const SDK = [
 ];
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>pulls-page</title>
-<meta http-equiv="Content-Security-Policy" content="img-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="img-src 'self' data: https://avatars.githubusercontent.com">
 <link rel="stylesheet" href="/kpress/css/style-tokens.css">
 <link rel="stylesheet" href="/static/styles.css">
 <link rel="stylesheet" href="/github/styles.css">
@@ -200,10 +206,22 @@ const RUN_THEME = `async (theme) => {
   };
 
   const consoleErrors = [];
+  const unhandledRejections = [];
+  const onRejection = (event) => {
+    unhandledRejections.push(String(event.reason));
+  };
+  window.addEventListener("unhandledrejection", onRejection);
   const origErr = console.error;
   console.error = (...args) => {
     consoleErrors.push(args.map((a) => (a instanceof Error ? a.stack || a.message : String(a))).join(" "));
     origErr(...args);
+  };
+  const openedRoutes = [];
+  window.MetabrowserMainTabs = {
+    openRoute(href) {
+      openedRoutes.push(href);
+      return true;
+    },
   };
   const pane = document.getElementById("preview-pane");
   pane.replaceChildren();
@@ -235,14 +253,27 @@ const RUN_THEME = `async (theme) => {
   await waitFor(
     () =>
       pane.querySelectorAll(".mb-object-item").length >= 4 &&
-      pane.querySelector(".view-header-title") !== null,
-    "/pulls initial render",
+      pane.querySelector(".view-header-title") !== null &&
+      pane.querySelector('.mb-object-item[data-object-id="106"] img.actor-avatar-image') !== null &&
+      heldFacets.length >= 2,
+    "/pulls initial render, avatar img, and real facet lane requests",
   );
+  // Wait for the CDP-intercepted avatar <img> to finish decoding before snapshotting layout.
+  await waitFor(() => {
+    const img = pane.querySelector('.mb-object-item[data-object-id="106"] img.actor-avatar-image');
+    return img !== null && img.complete && img.naturalWidth > 0;
+  }, "avatar img decode");
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
   const firstItem = pane.querySelector('.mb-object-item[data-object-id="106"]') ?? pane.querySelector(".mb-object-item");
   const firstId = firstItem.dataset.objectId;
   const actorBefore = firstItem.querySelector(".actor-identity");
+  const avatarImgBefore = firstItem.querySelector("img.actor-avatar-image");
+  const headerLineEl = pane.querySelector(".view-header-line");
+  const summaryNumbers = [...(headerLineEl?.querySelectorAll(".summary-number") ?? [])].map((el) => ({
+    text: el.textContent,
+    weight: Number.parseInt(getComputedStyle(el).fontWeight, 10),
+  }));
   const box = (el) => {
     const r = el.getBoundingClientRect();
     return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height };
@@ -255,43 +286,52 @@ const RUN_THEME = `async (theme) => {
     readiness: box(firstItem.querySelector(".github-pull-wide-readiness")),
     overflowX: pane.scrollWidth - pane.clientWidth,
     headerTitle: pane.querySelector(".view-header-title")?.textContent ?? "",
+    headerLineText: headerLineEl?.innerText?.trim() ?? "",
+    summaryNumbers,
     tabLabels: [...pane.querySelectorAll(".view-header-tabs .tab-btn")].map((b) => b.dataset.pullsFilter),
     hasMergeRefs: firstItem.querySelector(".merge-refs") !== null,
+    hasAvatarImg: avatarImgBefore instanceof HTMLImageElement && avatarImgBefore.naturalWidth > 0,
     bg: getComputedStyle(pane.querySelector(".github-pulls-page")).backgroundColor,
     ink: getComputedStyle(firstItem.querySelector(".mb-object-row")).color,
   };
 
-  // Release async facets and also push an explicit facet update into mb.objects.
+  // Release ONLY the real pageRowLines and pageRowReadiness fetches — no manual objects.put (A12).
   window.__releaseFacets();
-  const obj = window.metabrowser.objects.get({ type: "pull-request", id: firstId });
-  window.metabrowser.objects.put(obj, {
-    facetsOnly: true,
-    facets: {
-      changes: { files: 12, additions: 1093, deletions: 493, exact: true },
-      readiness: { verdict: "ready", tone: "ok", label: "Ready to merge" },
-    },
-    facetRevisions: { changes: "chrome-1", readiness: "chrome-1" },
-  });
   await waitFor(
     () =>
       (firstItem.querySelector(".github-pull-wide-changes")?.textContent ?? "").includes("+") &&
       firstItem.querySelector(".github-pull-readiness-icon") !== null,
-    "facets arrival",
+    "real facet lane arrival",
   );
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
   const actorAfter = firstItem.querySelector(".actor-identity");
+  const avatarImgAfter = firstItem.querySelector("img.actor-avatar-image");
+  const readinessEl = firstItem.querySelector(".github-pull-readiness-icon");
   const after = {
     row: box(firstItem),
     title: box(firstItem.querySelector(".mb-object-slot-title")),
     meta: box(firstItem.querySelector(".mb-object-slot-meta")),
     changes: box(firstItem.querySelector(".github-pull-wide-changes")),
-    readiness: box(firstItem.querySelector(".github-pull-readiness-icon")),
+    readiness: box(readinessEl),
     changesText: firstItem.querySelector(".github-pull-wide-changes")?.textContent ?? "",
-    readinessVerdict: firstItem.querySelector(".github-pull-readiness-icon")?.dataset?.verdict ?? null,
+    readinessVerdict: readinessEl?.dataset?.verdict ?? null,
+    readinessTone: readinessEl?.dataset?.tone ?? null,
     actorNodePreserved: actorBefore !== null && actorBefore === actorAfter,
+    avatarImgPreserved:
+      avatarImgBefore instanceof HTMLImageElement &&
+      avatarImgBefore === avatarImgAfter &&
+      avatarImgAfter.complete &&
+      avatarImgAfter.naturalWidth > 0,
     overflowX: pane.scrollWidth - pane.clientWidth,
   };
+
+  // Activate row via click and Enter through real navigation.js -> openRoute (A1).
+  const firstLink = firstItem.querySelector("a.mb-object-row");
+  firstLink.click();
+  firstLink.focus();
+  firstLink.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 20));
 
   // Click the Closed filter tab and confirm rows switch in place.
   const closedBtn = pane.querySelector('.view-header-tabs .tab-btn[data-pulls-filter="closed"]');
@@ -303,7 +343,18 @@ const RUN_THEME = `async (theme) => {
   const closedIds = [...pane.querySelectorAll(".mb-object-item")].map((el) => el.dataset.objectId);
   const closedActive = closedBtn.classList.contains("active");
 
-  return { before, after, closedIds, closedActive };
+  window.removeEventListener("unhandledrejection", onRejection);
+  console.error = origErr;
+  return {
+    before,
+    after,
+    openedRoutes,
+    firstId,
+    closedIds,
+    closedActive,
+    consoleErrors,
+    unhandledRejections,
+  };
 }`;
 
 const bin = process.env.CHROME_BIN;
@@ -317,6 +368,21 @@ const browser = await launchChrome(bin, { profiles });
 try {
   await browser.send("Runtime.enable");
   await browser.send("Page.enable");
+  // Fulfill strict `avatars.githubusercontent.com` `<img>` requests locally without network access (A12).
+  await browser.send("Fetch.enable", {
+    patterns: [{ urlPattern: "https://avatars.githubusercontent.com/*" }],
+  });
+  browser.on("Fetch.requestPaused", (params) => {
+    void browser.send("Fetch.fulfillRequest", {
+      requestId: params.requestId,
+      responseCode: 200,
+      responseHeaders: [
+        { name: "content-type", value: "image/svg+xml" },
+        { name: "access-control-allow-origin", value: "*" },
+      ],
+      body: AVATAR_SVG_B64,
+    });
+  });
   await browser.send("Page.navigate", { url: `http://127.0.0.1:${port}/` });
   await browser.waitFor(
     `document.readyState === "complete" && Boolean(window.metabrowser?.objects) && Boolean(window.MetabrowserViewHeader?.mountFrame)`,
@@ -331,11 +397,20 @@ try {
     themes[theme] = result;
     check(`${theme}: header title is Pull Requests`, result.before.headerTitle === "Pull Requests");
     check(
+      `${theme}: header line renders exact counts with bold .summary-number spans`,
+      result.before.headerLineText.includes("102 pull requests") &&
+        result.before.headerLineText.includes("100 open") &&
+        result.before.summaryNumbers.length === 2 &&
+        result.before.summaryNumbers.every((n) => n.weight >= 600),
+      `${result.before.headerLineText} | ${JSON.stringify(result.before.summaryNumbers)}`,
+    );
+    check(
       `${theme}: header filter tabs are open, closed, all`,
       JSON.stringify(result.before.tabLabels) === JSON.stringify(["open", "closed", "all"]),
       JSON.stringify(result.before.tabLabels),
     );
     check(`${theme}: wide row draws mergeRefs branches`, result.before.hasMergeRefs);
+    check(`${theme}: wide row loads real avatar <img> element`, result.before.hasAvatarImg);
     check(
       `${theme}: zero horizontal overflow before facets`,
       result.before.overflowX <= 1,
@@ -368,14 +443,26 @@ try {
       result.after.actorNodePreserved,
     );
     check(
-      `${theme}: changes facet text rendered`,
+      `${theme}: real avatar <img> DOM node preserved across live facet arrival`,
+      result.after.avatarImgPreserved,
+    );
+    check(
+      `${theme}: changes facet text rendered from real rowLines lane`,
       result.after.changesText.includes("+1,093"),
       result.after.changesText,
     );
     check(
-      `${theme}: readiness facet icon rendered`,
-      result.after.readinessVerdict === "ready",
-      String(result.after.readinessVerdict),
+      `${theme}: readiness facet icon rendered with valid tone from real rowReadiness lane`,
+      result.after.readinessVerdict === "ready" && result.after.readinessTone === "success",
+      `verdict=${result.after.readinessVerdict} tone=${result.after.readinessTone}`,
+    );
+    check(
+      `${theme}: row click and Enter route through real navigation.js openRoute with zero errors`,
+      JSON.stringify(result.openedRoutes) ===
+        JSON.stringify([`/pull/${result.firstId}`, `/pull/${result.firstId}`]) &&
+        result.consoleErrors.length === 0 &&
+        result.unhandledRejections.length === 0,
+      `opened=${JSON.stringify(result.openedRoutes)} errs=${JSON.stringify(result.consoleErrors)} rej=${JSON.stringify(result.unhandledRejections)}`,
     );
     check(
       `${theme}: Closed tab switches displayed rows`,

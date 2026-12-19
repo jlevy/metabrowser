@@ -2558,7 +2558,8 @@
   justify-content: center;
   padding: 12px var(--content-padding-x);
 }
-.github-pulls-page-foot:empty {
+.github-pulls-page-foot:empty,
+.github-pulls-page-foot[hidden] {
   display: none;
 }
 .github-pull-wide-state {

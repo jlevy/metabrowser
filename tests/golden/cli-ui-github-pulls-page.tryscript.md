@@ -45,6 +45,7 @@ $ node tests/dom/github-pulls-page-session.js
         "state": "open",
         "headLabel": "feat/item-42",
         "baseLabel": "main",
+        "avatarAccepted": true,
         "labelColor": "d73a4a",
         "labelTip": "Something broken",
         "changes": {
@@ -55,7 +56,7 @@ $ node tests/dom/github-pulls-page-session.js
         },
         "readiness": {
           "verdict": "ready",
-          "tone": "ok",
+          "tone": "success",
           "label": "Ready to merge"
         },
         "contributorId": "gh:ada"
@@ -67,25 +68,98 @@ $ node tests/dom/github-pulls-page-session.js
         "headLabel": "forker/demo:patch-1",
         "baseLabel": "main",
         "density": "compact"
-      }
+      },
+      "staleGating": {
+        "mergedReadiness": null,
+        "headMismatchChanges": null,
+        "headMismatchReadiness": null
+      },
+      "avatarAllowlist": {
+        "arbitraryHttpsRejected": true,
+        "dataUrlRejected": true
+      },
+      "labelTipUpdated": true
     },
     {
-      "step": "/pulls wide-row page mount, live facets preserving avatar <img>, filter tabs, and disposal",
+      "step": "/pulls wide-row page mount, counts, activation, live facets, filter URL sync, and disposal",
       "headerTitle": "Pull Requests",
+      "headerLineText": "3 pull requests · 2 open",
+      "headerSummaryNumbers": [
+        "3",
+        "2"
+      ],
       "counterpartPage": "/pulls",
       "initialRowNumbers": [
         "#42",
         "#41"
       ],
+      "openedRoutes": [
+        "/pull/42",
+        "/pull/42"
+      ],
+      "assignedHrefs": [],
       "avatarPreserved": true,
       "imgCreationsDeltaAfterFacets": 0,
       "changesText": "+31−7",
       "readinessVerdict": "ready",
+      "readinessTone": "success",
       "closedRowNumbers": [
         "#9"
       ],
+      "pushedHrefs": [
+        "/pulls?state=closed"
+      ],
+      "retelledAges": true,
+      "labelRetriedAfter500": true,
+      "pendingLabelAborted": true,
       "emptyAfterDispose": true
+    },
+    {
+      "step": "attachSurface keeps polling and probes live across hidden Pulls tab",
+      "refreshesBeforeAttach": 0,
+      "refreshesAfterAttach": 1,
+      "refreshesAfterProbe": 2,
+      "timersKeptAfterHide": [
+        "poll",
+        "probe"
+      ],
+      "timersAfterDetach": 0
+    },
+    {
+      "step": "publishPullFacets clears stale readiness/changes on merge, label update, and head push",
+      "initialReadinessLabel": "Ready to merge",
+      "initialChangesHeadPresent": true,
+      "updatedReadinessLabel": "Approved to merge",
+      "mergedReadiness": null,
+      "headPushClearedChanges": true,
+      "headPushClearedReadiness": true
+    },
+    {
+      "step": "Load More paginates past DISPLAY_ROWS with stable button node and scrolled facets",
+      "visibleAt500": true,
+      "requestedPastIndex100": true,
+      "stableButtonNode": true,
+      "hiddenAt550": true,
+      "reachedRow550": true,
+      "expectedCount": 550
+    },
+    {
+      "step": "cold ?state=closed, panel handoff, deferred pulls collection, and generation/feed isolation",
+      "coldFirstState": "closed",
+      "closedTabActiveOnColdLoad": true,
+      "deferredInitialCount": 0,
+      "deferredInitialFreshness": "pending",
+      "deferredWokeUp": true,
+      "panelFilterNotClobbered": true,
+      "sidebarWantNotClobbered": true,
+      "activatedViaShownPanel": true,
+      "activatedViaOpenRouteWhenPanelHidden": true,
+      "fallbackPreservedClosed": true,
+      "titleUpdatedAtSameTimestamp": true,
+      "titleProtectedAcrossFilterSwitch": true,
+      "droppedPrunedFromFallbackMap": true
     }
   ]
 }
+? 0
 ```

@@ -21,11 +21,11 @@ never drift into parallel ad-hoc schemas.
 closed Pydantic v2 wire models (`extra="forbid"`) with zero `softschema` or `jsonschema`
 import cost. `tests/test_objects_common.py` pins every contract and boundary check.
 
-- **Vocabulary:** `CORE_OBJECT_TYPES` (`file`, `folder`, `commit`, `ref`,
-  `working-tree-changes`, `repository`, `contributor`, `activity-item`),
-  `GITHUB_OBJECT_TYPES` (`pull-request`, `pull-stack`, `issue`), `OBJECT_TYPES`, and
-  `VIEW_SHAPES` (`compact-row`, `wide-row`, `page`, `summary`, `card`, `chip`,
-  `table-row`).
+- **Vocabulary:** `CORE_OBJECT_TYPES`, `GITHUB_OBJECT_TYPES`, `OBJECT_TYPES`, and
+  `VIEW_SHAPES` in `src/metabrowser/objects/common.py` define the canonical lowercase
+  hyphenated object-type tokens and closed host-owned rendering shapes;
+  `tests/test_objects_common.py` pins each tuple to the `ObjectType` and `ViewShape`
+  `Literal` aliases.
 - **Base header (`ObjectHeader`):** `type`, `id`, `href`, `title`, optional
   `updated_at`, and optional `actor`.
 - **Shared value sub-objects:** `Reference`, `CollectionRef`, `Actor`, `ContributorId`,
@@ -33,11 +33,12 @@ import cost. `tests/test_objects_common.py` pins every contract and boundary che
   `UtcTimestamp` (`format_utc_timestamp` / `parse_utc_timestamp`, fixed-width UTC
   seconds `YYYY-MM-DDTHH:MM:SSZ` so ISO string order matches chronological order).
 - **Pull-request state (`PullRequestState`):**
-  `derive_pull_request_state(raw_state, *, draft=False, merged_at=None)` maps raw GitHub
-  fields to one four-valued token (`open`, `draft`, `merged`, `closed`).
-- **Collection envelopes:** `collection_envelope(items, ...)` standardizes collection
-  paging metadata (`items`, `total`, `next_after`, `complete`, `generation`,
-  `freshness`).
+  `derive_pull_request_state(*, state, draft=False, merged=False, merged_at=None)` maps
+  raw GitHub fields to one four-valued token (`open`, `draft`, `merged`, `closed`).
+- **Collection envelopes:**
+  `collection_envelope(*, rows, next_after, complete, truncated, generation, extra=None)`
+  builds the shared five-key paging envelope (`rows`, `next_after`, `complete`,
+  `truncated`, `generation`) plus any non-colliding `extra` keys.
 - **CLI and app alignment:** `cli/show_cli.py` prints `object: <type> <id>` on every
   `metab --show` response, and `cli/present.py` aligns `--present` target kinds and the
   macOS app’s `SelectionKind` (`apps/macos/metab-contract.toml`) to canonical
@@ -51,20 +52,25 @@ to the eager startup path).
 `tests/dom/object-store-session.js` (`cli-ui-object-store.tryscript.md`,
 `tests/test_object_store_session.py`) pins every invariant:
 
-- **Typed storage and atomic facets:** `get(ref)`, `put(object, opts?)`,
-  `subscribe(ref, listener)`, and `ensure(ref, opts?)` store canonical objects keyed by
-  `(scope, type, id)`. Each object merges base summaries and named facet lanes (such as
-  `changes` and `readiness`) independently with monotonic `facetRevisions`, preventing a
-  stale background response from overwriting fresher state.
+- **Typed storage and atomic facets:** `get(ref)`, `put(object, options?)`,
+  `subscribe(ref, listener)`, and `ensure(ref, options?)` store canonical objects in
+  per-type tables keyed by `canonicalObjectKey(ref)` (`(type, id)` with optional acyclic
+  `parent` chain), validating headers and safe `href` values (`isSafeObjectHref`). Base
+  summaries obey timestamp and same-feed monotonic generation precedence (`feed`,
+  `generation`, `force`), while named facet lanes (such as `changes` and `readiness`)
+  merge independently with monotonic `facetRevisions` (`facetsOnly`, `facets`,
+  `facetRevisions`).
 - **Collections and projections:** `registerCollection(name, factory)` /
   `collection(ref)` expose normalized live collection handles (`rows`, `freshness`,
   `more`, `refresh`, `subscribe`, `release`) shared across surfaces;
-  `registerProjection(name, factory)` / `projection(ref)` expose singleton aggregate
-  documents (such as repository pulse and overview projections) with
-  stale-while-revalidate caching, scope isolation, and explicit invalidation.
-- **Scope isolation:** `setScope(scopeKey)` and `invalidateScope(scopeKey)` partition
-  store entries by served source, revision pin, and authenticated reader so switching
-  pins or accounts cannot leak stale objects.
+  `registerProjection(name, factory)` / `projection(ref)` expose ref-counted singleton
+  aggregate projections with stale-while-revalidate caching, scope invalidation, and
+  bounded idle LRU eviction.
+- **Scope isolation:** `setScope({ revision?, repository? })`, `scope()`, and
+  `invalidateScope(targetScope)` drop `"revision"`, `"repository"`, or `"root"` entries,
+  in-flight ensures, collections, and projections when the served revision pin or
+  repository changes; `static/plugin-sdk-views.js` listens for `metabrowser:pin-changed`
+  events to invalidate revision-scoped state automatically.
 - **View registry and refresh integration:** `registerType`,
   `registerView(type, shape, renderer)`, `getView`, `registerRefreshPart`,
   `prefetchList`, and `mountList` connect registered renderers to the shared list host
@@ -104,9 +110,9 @@ SQLite catalog schema (`CATALOG_SCHEMA = 6` in `pull_catalog.py`):
   `row-lines.js`) and `readiness` (from `row-readiness.js`) into keyed facet lanes while
   keeping its own compact `PullRow` comparison structure small.
 - **Wide-row `/pulls` page:** `builtin_plugins/github/pulls-page.js` registers the
-  `pull-request` type, `wide-row` renderer, and `github.pulls` collection source,
-  mounting `/pulls` with `mb.mountViewHeaderFrame`, live Open / Closed / All filter
-  tabs, `mb.mountCounterpart`, and `mb.objects.mountList`
+  `pull-request` type, `wide-row` renderer, and `pulls` collection source, mounting
+  `/pulls` with `mb.mountViewHeaderFrame`, live Open / Closed / All filter tabs,
+  `mb.mountCounterpart`, and `mb.objects.mountList`
   (`tests/dom/github-pulls-page-session.js`, `cli-ui-github-pulls-page.tryscript.md`,
   `tests/test_github_pulls_page_chrome.py`).
 

@@ -381,3 +381,26 @@ def test_project_pull_list_row_conforms_to_pull_request_summary() -> None:
     assert ghost_validated.state == "merged"
     assert ghost_validated.actor is None
     assert ghost_validated.model_dump(mode="json") == ghost_projected
+
+    # A13: empty-string label names in cached PullListRow are filtered so PullRequestSummary validates.
+    empty_labels_row = PullListRow(
+        number=8,
+        title="Row with blank label",
+        state="open",
+        draft=False,
+        merged_at=None,
+        author="ada",
+        author_avatar_url=None,
+        created_at="2026-12-17T08:00:00Z",
+        updated_at="2026-12-18T09:00:00Z",
+        closed_at=None,
+        base_ref="main",
+        head_ref="feat/labels",
+        head_repository=None,
+        labels=("", "bug", ""),
+        head_oid=None,
+    )
+    empty_labels_projected = project_pull_list_row(empty_labels_row)
+    empty_labels_validated = PullRequestSummary.model_validate(empty_labels_projected)
+    assert [label.name for label in empty_labels_validated.labels] == ["bug"]
+    assert empty_labels_validated.model_dump(mode="json") == empty_labels_projected

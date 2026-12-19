@@ -8,8 +8,8 @@
 // paints immediately from memory with zero duplicate polling.
 
 import { browserRequests } from "./operational-requests.js";
-import { labelChip, labelColorProperties } from "./pull-page.js";
-import { readinessIcon } from "./pull-readiness.js";
+import { avatarUrl, labelChip, labelColorProperties } from "./pull-page.js";
+import { readinessForState, readinessIcon } from "./pull-readiness.js";
 import { displayState, PULL_STATES, pullStateIcon } from "./pull-state.js";
 import {
   createPullsController,
@@ -24,6 +24,8 @@ import { createRowReadiness, PULL_STATUSES_ROUTE } from "./row-readiness.js";
 
 const LABELS_ROUTE = "/api/plugin/github/labels";
 const VALID_STATES = new Set(["open", "draft", "merged", "closed"]);
+const VALID_FILTERS = new Set(["open", "closed", "all"]);
+const AGE_RETELL_MS = 60_000;
 const FILTER_TABS = Object.freeze([
   { id: "open", label: "Open" },
   { id: "closed", label: "Closed" },
@@ -64,9 +66,44 @@ function nonEmptyString(value) {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-/** @param {unknown} raw @returns {string | null} */
-function safeAvatar(raw) {
-  return typeof raw === "string" && raw.startsWith("https://") ? raw : null;
+/** Read the `?state=` filter from `window.location.search`, defaulting to `"open"`. */
+function filterFromLocation() {
+  try {
+    const loc = typeof window !== "undefined" ? window.location : null;
+    if (!loc || typeof loc.search !== "string") {
+      return "open";
+    }
+    const state = new URLSearchParams(loc.search).get("state");
+    return state !== null && VALID_FILTERS.has(state) ? state : "open";
+  } catch {
+    return "open";
+  }
+}
+
+/**
+ * Push `/pulls` or `/pulls?state=<filter>` when standalone `/pulls` changes filter.
+ *
+ * @param {string} state
+ */
+function syncLocationFilter(state) {
+  if (!VALID_FILTERS.has(state)) {
+    return;
+  }
+  try {
+    const loc = typeof window !== "undefined" ? window.location : null;
+    const hist = typeof window !== "undefined" ? window.history : null;
+    if (!loc || !hist || typeof hist.pushState !== "function" || loc.pathname !== "/pulls") {
+      return;
+    }
+    const nextHref = state === "open" ? "/pulls" : `/pulls?state=${state}`;
+    const currentHref = `${loc.pathname}${loc.search ?? ""}`;
+    if (currentHref !== nextHref) {
+      hist.pushState(null, "", nextHref);
+      window.MetabrowserShell?.rememberMainTabAddress?.();
+    }
+  } catch {
+    // Ignore history updates in non-browser harnesses.
+  }
 }
 
 /**
@@ -165,9 +202,13 @@ export function describePullWideRow(object, ctx = {}) {
     ];
   });
 
+  const headSha = nonEmptyString(object.head?.sha);
   const rawChanges = object.changes && typeof object.changes === "object" ? object.changes : null;
+  const changesHead = nonEmptyString(rawChanges?.head);
+  const changesMatchesHead = changesHead === null || headSha === null || changesHead === headSha;
   const changes =
     rawChanges !== null &&
+    changesMatchesHead &&
     (typeof rawChanges.additions === "number" ||
       typeof rawChanges.deletions === "number" ||
       typeof rawChanges.files === "number")
@@ -181,8 +222,18 @@ export function describePullWideRow(object, ctx = {}) {
 
   const rawReadiness =
     object.readiness && typeof object.readiness === "object" ? object.readiness : null;
-  const readiness =
+  const readinessHead = nonEmptyString(rawReadiness?.head);
+  const readinessMatchesHead =
+    readinessHead === null || headSha === null || readinessHead === headSha;
+  const judgedLifecycle =
     rawReadiness !== null &&
+    typeof rawReadiness.lifecycle === "string" &&
+    VALID_STATES.has(rawReadiness.lifecycle)
+      ? /** @type {import("./pull-state.js").PullState} */ (rawReadiness.lifecycle)
+      : state;
+  const candidateReadiness =
+    rawReadiness !== null &&
+    readinessMatchesHead &&
     typeof rawReadiness.verdict === "string" &&
     typeof rawReadiness.tone === "string" &&
     typeof rawReadiness.label === "string"
@@ -192,6 +243,7 @@ export function describePullWideRow(object, ctx = {}) {
           label: rawReadiness.label,
         })
       : null;
+  const readiness = readinessForState(candidateReadiness, judgedLifecycle, state);
 
   return {
     number: object.number,
@@ -202,7 +254,7 @@ export function describePullWideRow(object, ctx = {}) {
     author: {
       name,
       login,
-      avatarUrl: safeAvatar(actor?.avatar_url),
+      avatarUrl: avatarUrl(actor?.avatar_url),
       contributorId: nonEmptyString(actor?.contributor_id),
     },
     headLabel,
@@ -290,7 +342,9 @@ export function paintPullWideRow(frame, initial, mb) {
       }
     }
 
-    const labelsKey = desc.labels.map((l) => `${l.name}:${l.color ?? ""}`).join("\0");
+    const labelsKey = desc.labels
+      .map((l) => `${l.name}\x1f${l.color ?? ""}\x1f${l.tip ?? ""}`)
+      .join("\0");
     if (labelsKey !== lastLabelsKey) {
       lastLabelsKey = labelsKey;
       labelsEl.hidden = desc.labels.length === 0;
@@ -347,7 +401,9 @@ export function paintPullWideRow(frame, initial, mb) {
       lastUpdatedAt = desc.updatedAt;
       const epoch = desc.updatedAt ? Date.parse(desc.updatedAt) / 1000 : Number.NaN;
       if (Number.isFinite(epoch) && mb && typeof mb.ageLabel === "function") {
-        ageHost.replaceChildren(mb.ageLabel(epoch));
+        const ageEl = mb.ageLabel(epoch);
+        ageEl.setAttribute("data-age-at", String(epoch));
+        ageHost.replaceChildren(ageEl);
       } else {
         ageHost.textContent = desc.updatedAt ?? "";
       }
@@ -410,8 +466,10 @@ export function paintPullWideRow(frame, initial, mb) {
  * has mounted (for example on a direct cold load of `/pulls`).
  *
  * @param {MetabrowserPublicSdk} mb
+ * @param {string} [initialFilter]
+ * @param {{statusScan?: (scan: unknown, endedAt: unknown) => void, retellAges?: () => void}} [hooks]
  */
-function createStandalonePullsSession(mb) {
+function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), hooks = {}) {
   const requests = browserRequests;
   const listening = new AbortController();
   const { signal } = listening;
@@ -440,64 +498,14 @@ function createStandalonePullsSession(mb) {
       markAnchor() {},
       reveal() {},
       open() {},
-      filterChanged() {},
+      filterChanged(state) {
+        syncLocationFilter(state);
+      },
+      retellAges: () => hooks.retellAges?.(),
+      statusScan: (scan, endedAt) => hooks.statusScan?.(scan, endedAt),
     },
-    { filter: "open" },
+    { filter: VALID_FILTERS.has(initialFilter) ? initialFilter : "open" },
   );
-
-  const rowLines =
-    typeof mb.whenIdle !== "function"
-      ? null
-      : createRowLines({
-          read: (numbers, readSignal) =>
-            requests.readMetadata(
-              (s) =>
-                pullsRequest(
-                  mb.perf,
-                  "GET",
-                  `${PULL_FILES_SUMMARY_ROUTE}?numbers=${numbers.join(",")}`,
-                  {
-                    signal: s,
-                  },
-                ),
-              readSignal,
-            ),
-          schedule: (callback) => mb.whenIdle(callback, { timeout: 250 }),
-          cancel: (cancel) => /** @type {() => void} */ (cancel)(),
-          settle() {},
-          isVisible: () => document.visibilityState === "visible",
-          now: () => Date.now(),
-          changed(numbers) {
-            if (objects) {
-              const source = controller.source();
-              const targets = numbers ?? controller.model().rows.map((r) => r.number);
-              publishPullFacets(objects, source, targets, (n) => controller.object(n));
-            }
-          },
-        });
-
-  const rowReadiness =
-    typeof mb.whenIdle !== "function"
-      ? null
-      : createRowReadiness({
-          requests,
-          read: (numbers, readSignal) =>
-            pullsRequest(mb.perf, "GET", `${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
-              signal: readSignal,
-            }),
-          schedule: (callback) => mb.whenIdle(callback, { timeout: 400 }),
-          cancel: (cancel) => /** @type {() => void} */ (cancel)(),
-          settle() {},
-          isVisible: () => document.visibilityState === "visible",
-          now: () => Date.now(),
-          changed(numbers) {
-            if (objects) {
-              const source = controller.source();
-              const targets = numbers ?? controller.model().rows.map((r) => r.number);
-              publishPullFacets(objects, source, targets, (n) => controller.object(n));
-            }
-          },
-        });
 
   const releaseRefresh = objects
     ? objects.registerRefreshPart("pulls", () => controller.refresh())
@@ -507,8 +515,6 @@ function createStandalonePullsSession(mb) {
 
   return {
     controller,
-    rowLines,
-    rowReadiness,
     dispose() {
       if (disposed) {
         return;
@@ -516,8 +522,6 @@ function createStandalonePullsSession(mb) {
       disposed = true;
       releaseRefresh();
       listening.abort();
-      rowLines?.dispose();
-      rowReadiness?.dispose();
       controller.dispose();
     },
   };
@@ -527,10 +531,11 @@ function createStandalonePullsSession(mb) {
  * Wrap a pulls controller as a `MetabrowserCollectionSource` for `mb.objects`.
  *
  * @param {() => ReturnType<typeof createPullsController> | null} getController
- * @param {string | null} fixedFilter
+ * @param {string | null} [fixedFilter]
+ * @param {{subscribeController?: (onChange: () => void) => () => void}} [options]
  * @returns {MetabrowserCollectionSource}
  */
-export function createPullsCollectionSource(getController, fixedFilter = null) {
+export function createPullsCollectionSource(getController, fixedFilter = null, options = {}) {
   /** @type {Set<() => void>} */
   const listeners = new Set();
   /** @type {(() => void) | null} */
@@ -539,6 +544,7 @@ export function createPullsCollectionSource(getController, fixedFilter = null) {
   let detachSurface = null;
   /** @type {ReturnType<typeof createPullsController> | null} */
   let attached = null;
+  let released = false;
 
   const emit = () => {
     for (const listener of [...listeners]) {
@@ -550,7 +556,11 @@ export function createPullsCollectionSource(getController, fixedFilter = null) {
     }
   };
 
-  function bind() {
+  /** @param {boolean} [notifyOnChange] */
+  function bind(notifyOnChange = false) {
+    if (released) {
+      return null;
+    }
     const next = getController();
     if (next === attached) {
       return next;
@@ -564,8 +574,18 @@ export function createPullsCollectionSource(getController, fixedFilter = null) {
       detachSurface = attached.attachSurface();
       unsubController = attached.subscribe(emit);
     }
+    if (notifyOnChange) {
+      emit();
+    }
     return attached;
   }
+
+  const unsubSource =
+    typeof options.subscribeController === "function"
+      ? options.subscribeController(() => {
+          bind(true);
+        })
+      : null;
 
   bind();
 
@@ -623,6 +643,11 @@ export function createPullsCollectionSource(getController, fixedFilter = null) {
       };
     },
     release() {
+      if (released) {
+        return;
+      }
+      released = true;
+      unsubSource?.();
       unsubController?.();
       detachSurface?.();
       unsubController = null;
@@ -660,6 +685,9 @@ export function registerPullRequestObjects(mb) {
     return createPullsCollectionSource(
       () => getActivePullsPanel()?.controller ?? null,
       requestedFilter,
+      {
+        subscribeController: (onChange) => subscribeActivePullsPanel(() => onChange()),
+      },
     );
   });
 
@@ -677,45 +705,60 @@ export function registerPullRequestObjects(mb) {
 }
 
 /**
- * Format a `MetabrowserCountParts` array as plain text for header summaries.
+ * Render `model.countSummary` and refreshing indicator into `view-header-line` via the
+ * public `mb.countPartsNodes` primitive so numbers stay visible and bold (`.summary-number`)
+ * per `docs/design-system.md` ("Count Summaries Bold Their Numbers").
  *
- * @param {MetabrowserCountParts | null | undefined} parts
- * @returns {string}
- */
-function formatCountPartsText(parts) {
-  if (!Array.isArray(parts)) {
-    return "";
-  }
-  return parts
-    .map((part) => (typeof part === "string" ? part : part.text))
-    .join("")
-    .trim();
-}
-
-/**
- * Build the view-header metadata line HTML from the current controller model.
- *
+ * @param {HTMLElement} lineSlot
  * @param {ReturnType<ReturnType<typeof createPullsController>["model"]>} model
  * @param {MetabrowserPublicSdk} mb
- * @returns {string}
+ * @param {Document} doc
  */
-function buildHeaderLineHtml(model, mb) {
-  const items = [];
+function renderHeaderLine(lineSlot, model, mb, doc) {
+  /** @type {Node[]} */
+  const nodes = [];
   if (model.countSummary) {
-    const total = formatCountPartsText(model.countSummary.total);
-    const scope = formatCountPartsText(model.countSummary.scope);
-    const text = scope ? `${total} · ${scope}` : total;
-    if (text) {
-      items.push(`<span class="view-header-item">${mb.escapeHtml(text)}</span>`);
+    const item = doc.createElement("span");
+    item.className = "view-header-item";
+    const parts = model.countSummary.scope
+      ? [...model.countSummary.total, ...model.countSummary.scope]
+      : model.countSummary.total;
+    if (typeof mb.countPartsNodes === "function") {
+      item.append(...mb.countPartsNodes(parts));
+    } else {
+      item.textContent = parts
+        .map((part) =>
+          typeof part === "string"
+            ? part
+            : "number" in part
+              ? part.number
+              : "status" in part
+                ? `${part.count} ${part.letter}`
+                : "separator" in part
+                  ? part.separator
+                  : part.punctuation,
+        )
+        .join("");
+    }
+    if (item.childNodes.length > 0 || (item.textContent ?? "").length > 0) {
+      nodes.push(item);
     }
   }
   const refreshing = model.connection?.refreshing === true || model.connection?.state === "working";
   if (refreshing) {
-    items.push('<span class="view-header-item mb-refreshing-text">Refreshing…</span>');
+    if (nodes.length > 0) {
+      const sep = doc.createElement("span");
+      sep.className = "summary-punctuation view-header-sep";
+      sep.setAttribute("aria-hidden", "true");
+      sep.textContent = "·";
+      nodes.push(sep);
+    }
+    const status = doc.createElement("span");
+    status.className = "view-header-item mb-refreshing-text";
+    status.textContent = "Refreshing…";
+    nodes.push(status);
   }
-  return items.join(
-    '<span class="summary-punctuation view-header-sep" aria-hidden="true">·</span>',
-  );
+  lineSlot.replaceChildren(...nodes);
 }
 
 /**
@@ -802,16 +845,59 @@ export function mountPullsPage(container, _ctx, mb) {
   container.removeAttribute("data-preview-empty");
   container.replaceChildren(root);
 
+  const listening = new AbortController();
+  const { signal } = listening;
   let disposed = false;
-  let labelsRequested = false;
+  let labelsLoaded = false;
+  let labelsInFlight = false;
+  let agedIn = Math.floor(Date.now() / AGE_RETELL_MS);
+  /** @type {string | null} */
+  let lastHeaderLineKey = null;
   /** @type {Map<string, LabelMeta>} */
   const labelMap = new Map();
   /** @type {{repoName: string | null, labels: Map<string, LabelMeta>}} */
   const viewState = { repoName: null, labels: labelMap };
 
-  /** Load cached repository label colors once, only after rows with uncolored labels appear. */
+  /** Retell relative ages in place across mounted wide rows once per wall-clock minute. */
+  function retellAges() {
+    if (disposed || typeof mb.retellAge !== "function") {
+      return;
+    }
+    const minute = Math.floor(Date.now() / AGE_RETELL_MS);
+    if (minute === agedIn) {
+      return;
+    }
+    agedIn = minute;
+    /** @type {Element[]} */
+    const stack = [listHost];
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (!node) {
+        continue;
+      }
+      const rawAt =
+        /** @type {HTMLElement} */ (node).dataset?.ageAt ?? node.getAttribute?.("data-age-at");
+      if (typeof rawAt === "string" && rawAt.length > 0) {
+        const epoch = Number(rawAt);
+        if (Number.isFinite(epoch)) {
+          mb.retellAge(node, epoch);
+        }
+      }
+      for (const child of node.childNodes ?? []) {
+        if (child && typeof child === "object" && "getAttribute" in child) {
+          stack.push(/** @type {Element} */ (child));
+        }
+      }
+    }
+  }
+
+  /**
+   * Load cached repository label colors once uncolored labels appear. Aborts cleanly on
+   * disposal and retries on subsequent controller updates if a transient error or initial
+   * `state: "absent"` occurred.
+   */
   function ensureLabelColors() {
-    if (labelsRequested || disposed || !mb.objects) {
+    if (labelsLoaded || labelsInFlight || disposed || !mb.objects) {
       return;
     }
     const ctrl = currentController();
@@ -831,18 +917,20 @@ export function mountPullsPage(container, _ctx, mb) {
     if (!needsColors) {
       return;
     }
-    labelsRequested = true;
-    void pullsRequest(mb.perf, "GET", LABELS_ROUTE, {})
+    labelsInFlight = true;
+    void pullsRequest(mb.perf, "GET", LABELS_ROUTE, { signal })
       .then((answer) => {
+        labelsInFlight = false;
         if (disposed || answer.status !== 200 || !answer.body || typeof answer.body !== "object") {
           return;
         }
-        const raw = /** @type {{labels?: unknown[]}} */ (answer.body).labels;
-        if (!Array.isArray(raw)) {
+        const body = /** @type {{state?: unknown, labels?: unknown[]}} */ (answer.body);
+        if (body.state === "absent" || !Array.isArray(body.labels)) {
           return;
         }
+        labelsLoaded = true;
         let added = false;
-        for (const item of raw) {
+        for (const item of body.labels) {
           if (item && typeof item === "object") {
             const entry = /** @type {Record<string, unknown>} */ (item);
             if (typeof entry.name === "string") {
@@ -859,16 +947,96 @@ export function mountPullsPage(container, _ctx, mb) {
           listHandle?.sync();
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        labelsInFlight = false;
+      });
   }
 
+  // Page-owned facet lanes share `documentRowLines` and `documentReadiness` across surfaces
+  // while keeping `/pulls`'s viewport `want()` window independent of the Pulls sidebar tab (A10).
+  const objects = mb.objects ?? null;
+  const pageRowLines =
+    typeof mb.whenIdle !== "function"
+      ? null
+      : createRowLines({
+          read: (numbers, readSignal) =>
+            browserRequests.readMetadata(
+              (s) =>
+                pullsRequest(
+                  mb.perf,
+                  "GET",
+                  `${PULL_FILES_SUMMARY_ROUTE}?numbers=${numbers.join(",")}`,
+                  {
+                    signal: s,
+                  },
+                ),
+              readSignal,
+            ),
+          schedule: (callback) => mb.whenIdle(callback, { timeout: 250 }),
+          cancel: (cancel) => /** @type {() => void} */ (cancel)(),
+          settle() {},
+          isVisible: () => document.visibilityState === "visible",
+          now: () => Date.now(),
+          changed(numbers) {
+            const ctrl = currentController();
+            if (objects && ctrl) {
+              const source = ctrl.source();
+              const targets = numbers ?? mountedRowNumbers();
+              publishPullFacets(objects, source, targets, (n) => ctrl.object(n));
+            }
+          },
+        });
+
+  const pageRowReadiness =
+    typeof mb.whenIdle !== "function"
+      ? null
+      : createRowReadiness({
+          requests: browserRequests,
+          read: (numbers, readSignal) =>
+            pullsRequest(mb.perf, "GET", `${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
+              signal: readSignal,
+            }),
+          schedule: (callback) => mb.whenIdle(callback, { timeout: 400 }),
+          cancel: (cancel) => /** @type {() => void} */ (cancel)(),
+          settle() {},
+          isVisible: () => document.visibilityState === "visible",
+          now: () => Date.now(),
+          changed(numbers) {
+            const ctrl = currentController();
+            if (objects && ctrl) {
+              const source = ctrl.source();
+              const targets = numbers ?? mountedRowNumbers();
+              publishPullFacets(objects, source, targets, (n) => ctrl.object(n));
+            }
+          },
+        });
+
+  const initialUrlFilter = filterFromLocation();
+  let userChangedFilterInStandalone = false;
   let standalone = /** @type {ReturnType<typeof createStandalonePullsSession> | null} */ (null);
   let activeSession = getActivePullsPanel();
   if (activeSession === null) {
-    standalone = createStandalonePullsSession(mb);
+    standalone = createStandalonePullsSession(mb, initialUrlFilter, {
+      retellAges,
+      statusScan: (scan, endedAt) => pageRowReadiness?.scanned(scan, endedAt),
+    });
+  } else if (
+    typeof window !== "undefined" &&
+    window.location?.pathname === "/pulls" &&
+    activeSession.controller.model().filter !== initialUrlFilter
+  ) {
+    activeSession.controller.setFilter(initialUrlFilter, { fromAddress: true });
   }
   const currentSession = () => activeSession ?? standalone;
   const currentController = () => currentSession()?.controller ?? null;
+
+  /** @type {Set<() => void>} */
+  const controllerChangeListeners = new Set();
+  const notifyControllerChanged = () => {
+    for (const listener of [...controllerChangeListeners]) {
+      listener();
+    }
+  };
 
   /** @type {MetabrowserViewHeaderFrameHandle | null} */
   let headerFrame = null;
@@ -880,35 +1048,80 @@ export function mountPullsPage(container, _ctx, mb) {
   let detachSurface = null;
   /** @type {(() => void) | null} */
   let unsubController = null;
+  /** @type {(() => void) | null} */
+  let unsubListFacets = null;
   /** @type {MetabrowserCollectionSource | null} */
   let collectionSource = null;
+
+  // One persistent Load More `<button>` node so live `syncChrome()` updates never drop focus (A5).
+  const loadMoreBtn = doc.createElement("button");
+  loadMoreBtn.type = "button";
+  loadMoreBtn.className = "btn github-pulls-load-more";
+  loadMoreBtn.textContent = "Load more pull requests";
+  loadMoreBtn.hidden = true;
+  loadMoreBtn.addEventListener("click", () => {
+    void currentController()?.reachedEnd();
+  });
+  footHost.hidden = true;
+  footHost.replaceChildren(loadMoreBtn);
 
   const repoCtx = window.METABROWSER_REPOSITORY_CONTEXT;
   if (repoCtx && typeof repoCtx.owner === "string" && typeof repoCtx.name === "string") {
     viewState.repoName = `${repoCtx.owner}/${repoCtx.name}`;
   }
 
-  /** Ask `rowLines` and `rowReadiness` for the currently listed rows so facets flow into `mb.objects`. */
+  /** Read the PR numbers currently mounted in `object-list.js`'s viewport window. */
+  function mountedRowNumbers() {
+    if (!listHandle) {
+      return [];
+    }
+    /** @type {number[]} */
+    const out = [];
+    for (const child of listHandle.element.childNodes ?? []) {
+      const el = /** @type {HTMLElement} */ (child);
+      if (el?.classList?.contains("mb-object-item") && typeof el.dataset?.objectId === "string") {
+        const num = Number(el.dataset.objectId);
+        if (Number.isInteger(num) && num > 0) {
+          out.push(num);
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Ask page-owned `rowLines` and `rowReadiness` for the mounted rows so facets flow into `mb.objects`. */
   function requestVisibleFacets() {
-    const session = currentSession();
-    const ctrl = session?.controller;
-    if (!session || !ctrl) {
+    if (disposed || (!pageRowLines && !pageRowReadiness)) {
       return;
     }
-    const model = ctrl.model();
+    const ctrl = currentController();
+    if (!ctrl) {
+      return;
+    }
     const source = ctrl.source();
-    const slice = model.rows.slice(0, 100);
-    if (slice.length === 0) {
+    const mounted = mountedRowNumbers();
+    if (mounted.length === 0) {
       return;
     }
-    session.rowLines?.want(
-      slice.map((row) => ({ number: row.number, head: row.head })),
-      source,
-    );
-    session.rowReadiness?.want(
-      slice.map((row) => ({ number: row.number, head: row.head, state: row.state })),
-      source,
-    );
+    /** @type {{number: number, head: string | null}[]} */
+    const lineRows = [];
+    /** @type {{number: number, head: string | null, state: import("./pull-state.js").PullState | null}[]} */
+    const readyRows = [];
+    for (const number of mounted) {
+      const obj = ctrl.object(number);
+      const head =
+        obj && typeof obj.head === "object" && obj.head !== null && typeof obj.head.sha === "string"
+          ? obj.head.sha
+          : null;
+      const state =
+        obj && typeof obj.state === "string" && VALID_STATES.has(obj.state)
+          ? /** @type {import("./pull-state.js").PullState} */ (obj.state)
+          : null;
+      lineRows.push({ number, head });
+      readyRows.push({ number, head, state });
+    }
+    pageRowLines?.want(lineRows, source);
+    pageRowReadiness?.want(readyRows, source);
   }
 
   /** Sync header counts, filter tabs, and footer Load more button from the shared controller. */
@@ -929,24 +1142,32 @@ export function mountPullsPage(container, _ctx, mb) {
       const eyebrowHtml = viewState.repoName
         ? `<span class="file-header-path">${mb.escapeHtml(viewState.repoName)}</span>`
         : "";
-      headerFrame.update({
-        eyebrowHtml,
-        lineHtml: buildHeaderLineHtml(model, mb),
-      });
+      headerFrame.update({ eyebrowHtml });
+      const refreshing =
+        model.connection?.refreshing === true || model.connection?.state === "working";
+      const lineKey = JSON.stringify([model.countSummary, refreshing]);
+      if (lineKey !== lastHeaderLineKey) {
+        lastHeaderLineKey = lineKey;
+        renderHeaderLine(headerFrame.slots.line, model, mb, doc);
+      }
       filterTabs?.sync(model.filter, model.filterTotals);
     }
-    if (model.progress !== null) {
-      const btn = doc.createElement("button");
-      btn.type = "button";
-      btn.className = "btn github-pulls-load-more";
-      btn.textContent = "Load more pull requests";
-      btn.addEventListener("click", () => {
-        ctrl.reachedEnd();
-      });
-      footHost.replaceChildren(btn);
+    if (model.canLoadMore) {
+      footHost.hidden = false;
+      loadMoreBtn.hidden = false;
+      loadMoreBtn.disabled = false;
+      loadMoreBtn.textContent = "Load more pull requests";
+    } else if (model.loadingMore) {
+      footHost.hidden = false;
+      loadMoreBtn.hidden = false;
+      loadMoreBtn.disabled = true;
+      loadMoreBtn.textContent = "Loading more pull requests…";
     } else {
-      footHost.replaceChildren();
+      footHost.hidden = true;
+      loadMoreBtn.hidden = true;
+      loadMoreBtn.disabled = false;
     }
+    retellAges();
     requestVisibleFacets();
     ensureLabelColors();
   }
@@ -971,29 +1192,58 @@ export function mountPullsPage(container, _ctx, mb) {
       return;
     }
     if (next !== null && standalone !== null) {
-      const currentFilter = standalone.controller.model().filter;
+      const chosenFilter = userChangedFilterInStandalone
+        ? standalone.controller.model().filter
+        : null;
       standalone.dispose();
       standalone = null;
+      userChangedFilterInStandalone = false;
       activeSession = next;
-      if (next.controller.model().filter !== currentFilter) {
-        next.controller.setFilter(currentFilter);
+      if (chosenFilter !== null && next.controller.model().filter !== chosenFilter) {
+        next.controller.setFilter(chosenFilter);
       }
       bindController();
+      notifyControllerChanged();
       listHandle?.sync();
     } else if (next === null && activeSession !== null) {
+      const preservedFilter = activeSession.controller.model().filter;
       activeSession = null;
-      standalone = createStandalonePullsSession(mb);
+      standalone = createStandalonePullsSession(mb, preservedFilter, {
+        retellAges,
+        statusScan: (scan, endedAt) => pageRowReadiness?.scanned(scan, endedAt),
+      });
       bindController();
+      notifyControllerChanged();
       listHandle?.sync();
     }
   });
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener(
+      "popstate",
+      () => {
+        if (disposed || standalone === null) {
+          return;
+        }
+        const nextFilter = filterFromLocation();
+        if (standalone.controller.model().filter !== nextFilter) {
+          standalone.controller.setFilter(nextFilter, { fromAddress: true });
+        }
+      },
+      { signal },
+    );
+  }
+
+  const ageTimer =
+    typeof window !== "undefined" && typeof window.setInterval === "function"
+      ? window.setInterval(retellAges, AGE_RETELL_MS)
+      : null;
 
   bindController();
 
   // Mount SDK view-header frame and shared object list asynchronously.
   const iconEl = pullStateIcon("open", { named: false });
   const iconHtml = iconEl.outerHTML ?? "";
-  const initialModel = currentController()?.model();
 
   const headerReady =
     typeof mb.mountViewHeaderFrame === "function"
@@ -1004,7 +1254,7 @@ export function mountPullsPage(container, _ctx, mb) {
               : "",
             iconHtml,
             title: "Pull Requests",
-            lineHtml: initialModel ? buildHeaderLineHtml(initialModel, mb) : "",
+            lineHtml: "",
             tabsHtml: " ",
             counterpart: true,
           })
@@ -1014,10 +1264,14 @@ export function mountPullsPage(container, _ctx, mb) {
               return;
             }
             headerFrame = frame;
+            lastHeaderLineKey = null;
             if (frame.slots.tabs !== null) {
               filterTabs = createFilterTabs(
                 doc,
                 (nextFilter) => {
+                  if (standalone !== null) {
+                    userChangedFilterInStandalone = true;
+                  }
                   currentController()?.setFilter(nextFilter);
                 },
                 mb,
@@ -1034,7 +1288,14 @@ export function mountPullsPage(container, _ctx, mb) {
           })
       : Promise.resolve();
 
-  collectionSource = createPullsCollectionSource(currentController, null);
+  collectionSource = createPullsCollectionSource(currentController, null, {
+    subscribeController: (onChange) => {
+      controllerChangeListeners.add(onChange);
+      return () => {
+        controllerChangeListeners.delete(onChange);
+      };
+    },
+  });
   const collectionHandle = /** @type {MetabrowserCollectionHandle} */ (
     Object.freeze({
       ref: { name: "pulls" },
@@ -1066,9 +1327,14 @@ export function mountPullsPage(container, _ctx, mb) {
             emptyText: "No pull requests match this filter.",
             state: viewState,
             onActivate(object) {
-              if (typeof object.href === "string" && mb.navigation?.open) {
-                void mb.navigation.open({ path: object.href });
-              } else if (typeof object.href === "string") {
+              if (activeSession?.controller.snapshot().shown && typeof object.number === "number") {
+                activeSession.controller.activate(object.number);
+                return;
+              }
+              if (typeof object.href === "string") {
+                if (mb.navigation?.openRoute?.(object.href) === true) {
+                  return;
+                }
                 window.location.assign(object.href);
               }
             },
@@ -1079,6 +1345,18 @@ export function mountPullsPage(container, _ctx, mb) {
               return;
             }
             listHandle = handle;
+            // Register after `mountList`'s own listeners so mounted `.mb-object-item` nodes
+            // reflect the latest collection snapshot and scroll window before requesting facets.
+            unsubListFacets = collectionHandle.subscribe(() => {
+              requestVisibleFacets();
+            });
+            scrollRoot?.addEventListener(
+              "scroll",
+              () => {
+                requestVisibleFacets();
+              },
+              { passive: true, signal },
+            );
             requestVisibleFacets();
           })
           .catch((error) => {
@@ -1094,13 +1372,21 @@ export function mountPullsPage(container, _ctx, mb) {
         return;
       }
       disposed = true;
+      listening.abort();
+      if (ageTimer !== null && typeof window !== "undefined") {
+        window.clearInterval(ageTimer);
+      }
       unsubActivePanel();
+      unsubListFacets?.();
       unsubController?.();
       detachSurface?.();
+      pageRowLines?.dispose();
+      pageRowReadiness?.dispose();
       listHandle?.dispose();
       collectionSource?.release?.();
       headerFrame?.dispose();
       standalone?.dispose();
+      controllerChangeListeners.clear();
       root.remove();
     },
   });

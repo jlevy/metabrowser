@@ -337,6 +337,8 @@ const CHECKOUT_NOT_LISTED =
  *   refreshingRows?: number[],
  *   empty: string | null,
  *   progress: { count: string | null } | null,
+ *   canLoadMore: boolean,
+ *   loadingMore: boolean,
  *   github: string | null,
  *   live: string,
  *   stacks: StackGrouping,
@@ -527,6 +529,7 @@ export function describeOperationalStatus(connection, holding) {
  *   formatTime: (iso: string) => string,
  *   formatCount: (count: number) => string,
  *   more: boolean,
+ *   displayLimit?: number,
  *   error: string | null,
  *   checkout?: boolean,
  *   online?: boolean,
@@ -556,6 +559,8 @@ export function describePulls(envelope, page) {
     advisory: envelope?.truncated ? "Some pull requests are not listed." : null,
     empty: null,
     progress: null,
+    canLoadMore: false,
+    loadingMore: Boolean(page.more),
     github: null,
     live: "",
     stacks: page.stacks ?? NO_GROUPING,
@@ -674,6 +679,22 @@ export function describePulls(envelope, page) {
           : null,
     };
   }
+  // Mirror `extendDisplay`'s exact admission bound so "Load more" is shown iff clicking it
+  // extends past `displayLimit` (A5).
+  const displayLimit = page.displayLimit ?? DISPLAY_ROWS;
+  const loadFailure = envelope.refreshing ? null : failure;
+  const cacheOnly =
+    envelope.complete || !online || watchPaused(envelope) || heldByRate || loadFailure !== null;
+  const nextLimit = Math.min(
+    displayLimit + WINDOW_ROWS,
+    envelope.total ?? Number.POSITIVE_INFINITY,
+    cacheOnly ? envelope.fetched : Number.POSITIVE_INFINITY,
+  );
+  model.canLoadMore =
+    page.error === null &&
+    !page.more &&
+    page.rows.length >= displayLimit &&
+    nextLimit > page.rows.length;
   return model;
 }
 
@@ -895,13 +916,15 @@ export function createPullsController(deps, options = {}) {
 
   /**
    * Store canonical `pull-request` object summaries in memory and in `mb.objects`, seeding
-   * any already-cached `changes` or `readiness` facets for the same repository source.
+   * any already-cached `changes` or `readiness` facets for the same repository source and
+   * scoping feed names per filter so independent per-filter generations never collide.
    *
    * @param {readonly Record<string, any>[]} rawRows
+   * @param {string} feedName
    * @param {string | null} generation
    * @param {string | null} source
    */
-  function ingestObjects(rawRows, generation, source) {
+  function ingestObjects(rawRows, feedName, generation, source) {
     /** @type {number[]} */
     const numbers = [];
     for (const raw of rawRows) {
@@ -911,7 +934,7 @@ export function createPullsController(deps, options = {}) {
         if (objects && raw.type === "pull-request" && typeof raw.id === "string") {
           try {
             objects.put(/** @type {MetabrowserObjectRecord} */ (raw), {
-              feed: "pulls-list",
+              feed: feedName,
               ...(generation !== null ? { generation } : {}),
             });
           } catch {
@@ -922,6 +945,25 @@ export function createPullsController(deps, options = {}) {
     }
     if (objects && numbers.length > 0) {
       publishPullFacets(objects, source, numbers, (number) => objectsByNumber.get(number) ?? null);
+    }
+  }
+
+  /** Evict stale PR numbers from `objectsByNumber` once no held list or stack extra cites them. */
+  function pruneObjectsByNumber() {
+    if (objectsByNumber.size === 0) {
+      return;
+    }
+    for (const number of objectsByNumber.keys()) {
+      let referenced = false;
+      for (const entry of lists.values()) {
+        if (entry.keys.has(number)) {
+          referenced = true;
+          break;
+        }
+      }
+      if (!referenced && !grouped?.extra.has(number)) {
+        objectsByNumber.delete(number);
+      }
     }
   }
   /** @type {Map<string, HeldList>} */
@@ -1186,7 +1228,7 @@ export function createPullsController(deps, options = {}) {
     if (partial && through) {
       for (const row of stackLeaders(stackIndex, identity, filter, through, listUpdatedAt)) {
         if (!list.keys.has(row.number)) {
-          ingestObjects([row], envelope?.generation ?? null, identity?.source ?? null);
+          ingestObjects([row], "pulls-stacks", null, identity?.source ?? null);
           extra.set(row.number, describeRow(row));
         }
       }
@@ -1246,18 +1288,19 @@ export function createPullsController(deps, options = {}) {
 
   const visible = () => !parked && deps.isVisible();
   const online = () => deps.isOnline?.() !== false;
+  const active = () => shown || extraHolders > 0;
 
   function live() {
-    return (shown || extraHolders > 0) && !disposed && visible();
+    return active() && !disposed && visible();
   }
 
   function wake() {
     if (live() || ((warming || warmIdentity !== null) && visible() && !disposed)) {
-      readAhead = readAhead || (!shown && warming);
+      readAhead = readAhead || (!active() && warming);
       warmPaused = false;
       probeOnWake = true;
       render();
-      void poll(!shown);
+      void poll(!active());
     }
   }
 
@@ -1846,6 +1889,7 @@ export function createPullsController(deps, options = {}) {
       formatTime: deps.formatTime,
       formatCount: deps.formatCount,
       more: list.more,
+      displayLimit: list.displayLimit,
       error: list.error,
       checkout,
       online: online(),
@@ -2012,12 +2056,14 @@ export function createPullsController(deps, options = {}) {
    * @param {HeldList} list
    * @param {Record<string, any>[]} rows
    * @param {string | null} source
+   * @param {string} name
+   * @param {string | null} generation
    */
-  function holdRows(list, rows, source) {
-    ingestObjects(rows, list.envelope?.generation ?? null, source);
+  function holdRows(list, rows, source, name, generation) {
+    ingestObjects(rows, `pulls-list:${name}`, generation, source);
     const next = rows.map((row) => describeRow(row));
     if (source !== null) {
-      noteListed(source, filter, next);
+      noteListed(source, name, next);
     }
     const same =
       next.length === list.rows.length &&
@@ -2025,9 +2071,13 @@ export function createPullsController(deps, options = {}) {
     if (same) {
       return;
     }
+    const hadRows = list.rows.length > 0;
     list.rows = next;
     list.keys = new Map(next.map((row, index) => [row.number, index]));
     list.version += 1;
+    if (hadRows) {
+      pruneObjectsByNumber();
+    }
   }
 
   /**
@@ -2527,7 +2577,7 @@ export function createPullsController(deps, options = {}) {
       return false;
     }
     const previousIdentity = list.envelope === null ? null : coreCatalogIdentity(list.envelope);
-    holdRows(list, rows, top.source);
+    holdRows(list, rows, top.source, name, top.generation ?? null);
     list.nextAfter = after;
     list.content = content;
     peeked.clear();
@@ -2765,7 +2815,8 @@ export function createPullsController(deps, options = {}) {
   function askWhenDue(probing) {
     const list = held();
     const envelope = list.envelope;
-    const wanted = shown || readAhead;
+    const isActive = active();
+    const wanted = isActive || readAhead;
     readAhead = false;
     if (
       !wanted ||
@@ -2779,7 +2830,7 @@ export function createPullsController(deps, options = {}) {
     ) {
       return false;
     }
-    const priority = shown && prioritizeFilter;
+    const priority = isActive && prioritizeFilter;
     prioritizeFilter = false;
     if (rateHoldMs(envelope, deps.now()) > 0) {
       return false;
@@ -2809,7 +2860,7 @@ export function createPullsController(deps, options = {}) {
     // running. Its asks keep the probe's interval, not the window.
     const probeIntervalMs =
       probing &&
-      shown &&
+      isActive &&
       typeof envelope.probe_every_s === "number" &&
       envelope.probe_every_s > 0 &&
       !envelope.refreshing &&
@@ -3599,7 +3650,12 @@ export function createPullsController(deps, options = {}) {
           }
           return;
         }
-        ingestObjects(response.body.rows, list.envelope?.generation ?? null, response.body.source);
+        ingestObjects(
+          response.body.rows,
+          `pulls-list:${name}`,
+          response.body.generation ?? list.envelope?.generation ?? null,
+          response.body.source,
+        );
         const fresh = response.body.rows
           .map((row) => describeRow(row))
           .filter((row) => !list.keys.has(row.number))
@@ -3950,7 +4006,7 @@ export function createPullsController(deps, options = {}) {
     cancelReads();
     filter = name;
     landed = true;
-    prioritizeFilter = shown;
+    prioritizeFilter = active();
     settleAnchor(true);
     painted = null;
     render();
@@ -4148,7 +4204,7 @@ export function createPullsController(deps, options = {}) {
      */
     start(how = {}) {
       shown = how.shown === true;
-      prioritizeFilter = shown;
+      prioritizeFilter = active();
       readAhead = how.refreshAhead === true;
       warming = readAhead;
       primeHeldCores = warming;
@@ -4162,11 +4218,13 @@ export function createPullsController(deps, options = {}) {
         return;
       }
       shown = visible;
-      prioritizeFilter = visible;
+      prioritizeFilter = active();
       if (!visible) {
-        clearTimer();
-        clearProbeTimer();
-        cancelReads();
+        if (!live()) {
+          clearTimer();
+          clearProbeTimer();
+          cancelReads();
+        }
         queueCores();
         stopWarming();
         return;
@@ -4561,6 +4619,7 @@ export function createPullsController(deps, options = {}) {
         if (!live()) {
           clearTimer();
           clearProbeTimer();
+          cancelReads();
         }
       };
     },
@@ -7414,6 +7473,8 @@ export function publishPullFacets(objects, source, numbers, fallbackObject) {
       existing.head && typeof existing.head === "object" && typeof existing.head.sha === "string"
         ? existing.head.sha
         : null;
+    const state = typeof existing.state === "string" ? existing.state : null;
+    const isJudgedState = state === "open" || state === "draft";
 
     const lineOutcome = documentRowLines.get(rowLineKey(source, number));
     if (
@@ -7429,25 +7490,64 @@ export function publishPullFacets(objects, source, numbers, fallbackObject) {
         deletions: s.deletions,
         exact: s.exact,
         statuses: s.statuses,
+        head: lineOutcome.head ?? head,
       };
-      facetRevisions.changes = `${s.head ?? ""}:${s.generation ?? ""}`;
+      facetRevisions.changes = `${lineOutcome.head ?? s.head ?? ""}:${s.generation ?? ""}`;
+    } else if (existing.changes !== null && existing.changes !== undefined) {
+      const prevChangesHead =
+        typeof existing.changes === "object" && typeof existing.changes.head === "string"
+          ? existing.changes.head
+          : null;
+      const changesStale =
+        (head !== null && prevChangesHead !== null && prevChangesHead !== head) ||
+        (lineOutcome !== undefined &&
+          (lineOutcome.summary === null ||
+            lineOutcome.summary.state !== "listed" ||
+            (head !== null && lineOutcome.head !== head)));
+      if (changesStale) {
+        facets.changes = null;
+        facetRevisions.changes = `cleared:${head ?? ""}:${lineOutcome?.head ?? ""}`;
+      }
     }
 
     const readyOutcome = documentReadiness.get(readinessKey(source, number));
     if (
+      isJudgedState &&
       readyOutcome !== undefined &&
       readyOutcome.readiness !== null &&
       (head === null || readyOutcome.head === head) &&
-      (readyOutcome.lifecycle === null || readyOutcome.lifecycle === existing.state)
+      (readyOutcome.lifecycle === null || readyOutcome.lifecycle === state)
     ) {
+      const lifecycle = readyOutcome.lifecycle ?? state;
       facets.readiness = {
         verdict: readyOutcome.readiness.verdict,
         tone: readyOutcome.readiness.tone,
         label: readyOutcome.readiness.label,
-        head: readyOutcome.head,
-        lifecycle: readyOutcome.lifecycle,
+        head: readyOutcome.head ?? head,
+        lifecycle,
       };
-      facetRevisions.readiness = `${readyOutcome.head ?? ""}:${readyOutcome.lifecycle ?? ""}:${readyOutcome.readiness.verdict}`;
+      facetRevisions.readiness = `${readyOutcome.head ?? head ?? ""}:${lifecycle ?? ""}:${readyOutcome.readiness.verdict}:${readyOutcome.readiness.tone}:${readyOutcome.readiness.label}`;
+    } else if (existing.readiness !== null && existing.readiness !== undefined) {
+      const prevReadyHead =
+        typeof existing.readiness === "object" && typeof existing.readiness.head === "string"
+          ? existing.readiness.head
+          : null;
+      const prevLifecycle =
+        typeof existing.readiness === "object" && typeof existing.readiness.lifecycle === "string"
+          ? existing.readiness.lifecycle
+          : null;
+      const readinessStale =
+        !isJudgedState ||
+        (head !== null && prevReadyHead !== null && prevReadyHead !== head) ||
+        (state !== null && prevLifecycle !== null && prevLifecycle !== state) ||
+        (readyOutcome !== undefined &&
+          (readyOutcome.readiness === null ||
+            (head !== null && readyOutcome.head !== head) ||
+            (readyOutcome.lifecycle !== null && readyOutcome.lifecycle !== state)));
+      if (readinessStale) {
+        facets.readiness = null;
+        facetRevisions.readiness = `cleared:${head ?? ""}:${state ?? ""}`;
+      }
     }
 
     if (Object.keys(facets).length > 0) {

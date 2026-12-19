@@ -208,7 +208,9 @@ def project_pull_list_row(row: PullListRow) -> dict[str, Any]:
             "sha": row.head_oid,
             "repository": row.head_repository,
         },
-        "labels": [{"name": name, "color": None, "description": None} for name in row.labels],
+        "labels": [
+            {"name": name, "color": None, "description": None} for name in row.labels if name
+        ],
     }
 
 

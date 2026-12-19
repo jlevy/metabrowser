@@ -1341,7 +1341,7 @@ async function paintStory(panel, selection = false, visibility = false) {
     first.body.rows[0].title = '<img src=x onerror="alert(1)"> & <b>bold</b>';
     first.body.rows[0].base.ref = "release/←base";
     first.body.rows[0].head.ref = "feature/←<literal>";
-    first.body.rows[0].head_repository = "fork/demo";
+    first.body.rows[0].head.repository = "fork/demo";
     const container = new FakeElement("div");
     if (selection) {
       document.body = container;
