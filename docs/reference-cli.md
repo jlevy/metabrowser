@@ -470,14 +470,17 @@ To script several such routes over a large tree, one `--walk` is cheaper than re
 $ metab ./notes --show README.md
 show: README.md
 route: /view/README.md
+object: file README.md
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=13386 content_bytes=13386 content_truncated=False
 ```
 
-The four lines are the layers a selection passes through: its address, its kind, the
-view tabs a reader sees with their keys, and a summary of the data behind them.
-`--format json` prints them as an object.
+The five lines after `show:` are the layers a selection passes through: its browser
+route, its object identity (`<type> <id>`, or `none` for list addresses such as
+`/pulls`), its kind, the view tabs a reader sees with their keys, and a summary of the
+data behind them. `--format json` prints them as an object
+(`"object": {"type": ..., "id": ...}` or `null`).
 
 `--show` accepts browser addresses as well as paths, which checks that a URL resolves as
 you expect:

@@ -896,6 +896,7 @@ the same address with nothing to list.
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pulls
 show: /pulls
 route: /pulls
+object: none
 kind: pull-request-list
 views: pull-request-list (default)
 model: pull-request list envelope; state=stale list=open total=100 repository_total=102 catalog_fetched=102 fetched=100 complete=True truncated=False refreshing=False reader=gh:someone-else fetched_at=2026-09-17T12:00:00Z
@@ -906,6 +907,7 @@ model: pull-request list envelope; state=stale list=open total=100 repository_to
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show '/pulls?state=open'
 show: /pulls?state=open
 route: /pulls?state=open
+object: none
 kind: pull-request-list
 views: pull-request-list (default)
 model: pull-request list envelope; state=stale list=open total=100 repository_total=102 catalog_fetched=102 fetched=100 complete=True truncated=False refreshing=False reader=gh:someone-else fetched_at=2026-09-17T12:00:00Z
@@ -922,6 +924,7 @@ Error: /pulls?state=merged is not a selection the browser can open (HTTP 400)
 $ metab folder --show /pulls
 show: /pulls
 route: /pulls
+object: none
 kind: pull-request-list
 views: pull-request-list (default)
 model: pull-request list envelope; state=absent list=open reason=not_github total=None repository_total=None catalog_fetched=0 fetched=0 complete=False truncated=False refreshing=False

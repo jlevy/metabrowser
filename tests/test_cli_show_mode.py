@@ -259,8 +259,26 @@ def test_show_reports_a_slash_bearing_git_ref_as_one_revision_segment(
 
     out = capsys.readouterr().out
     assert "route: /commit/refs%2Fheads%2Fmain" in out
+    assert f"object: commit {GIT_FIXTURE_HEAD}" in out
     assert "kind: comparison" in out
     assert "files=2" in out
+
+
+@pytest.mark.parametrize("rev", ["HEAD", GIT_FIXTURE_HEAD[:7], "refs%2Fheads%2Fmain"])
+def test_show_resolves_symbolic_and_abbreviated_commit_refs_to_canonical_oid(
+    git_root: Path,
+    capsys: Any,
+    rev: str,
+) -> None:
+    import json
+
+    run_show(git_root, path=f"/commit/{rev}")
+    out = capsys.readouterr().out
+    assert f"object: commit {GIT_FIXTURE_HEAD}" in out
+
+    run_show(git_root, path=f"/commit/{rev}", fmt="json")
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["object"] == {"type": "commit", "id": GIT_FIXTURE_HEAD}
 
 
 @pytest.mark.parametrize(

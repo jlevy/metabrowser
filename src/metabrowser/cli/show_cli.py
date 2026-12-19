@@ -490,6 +490,21 @@ def git_wire_candidates(selection: str, *, from_route: bool) -> list[str]:
     return candidates
 
 
+def _commit_object_id(payload: dict[str, Any], fallback: str) -> str:
+    """Return the canonical full commit OID resolved by a comparison payload."""
+
+    resolved = payload.get("resolved")
+    right = resolved.get("right") if isinstance(resolved, dict) else None
+    if (
+        isinstance(right, dict)
+        and right.get("kind") == "commit"
+        and isinstance(right.get("id"), str)
+        and right["id"]
+    ):
+        return right["id"]
+    return fallback
+
+
 def _emit_show(
     *,
     display_path: str,
@@ -692,7 +707,7 @@ async def _ashow_prepared(
     if commit is not None:
         revision, inner = commit
         shown_route = format_commit_href(revision, inner)
-        obj = Reference(type="commit", id=revision)
+        obj = Reference(type="commit", id=_commit_object_id(payload, revision))
         kind = "comparison"
         # The same registry /api/file reads, so the views reported are the real
         # registered ones rather than a second list that could drift from them.

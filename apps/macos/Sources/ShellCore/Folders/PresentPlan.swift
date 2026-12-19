@@ -270,8 +270,8 @@ public nonisolated enum PresentAnswer: Equatable, Sendable {
 /// command that clones, fetches, and shows nothing.
 ///
 /// Exit 0 prints a plan with a null `refusal`; a refusal exits nonzero and prints
-/// `{"kind": null, "root": null, "page": null, "handoff": null, "refusal": {"code": …,
-/// "message": …}}`. The command's stdout and stderr share one pipe (`CommandRunner`), so
+/// `{"kind": null, "is_root": null, "root": null, "page": null, "handoff": null, "refusal":
+/// {"code": …, "message": …}}`. The command's stdout and stderr share one pipe (`CommandRunner`), so
 /// the answer is the one JSON object among the lines it printed (`JSONAnswer`).
 ///
 /// `RuntimeDiscovery.validate` refuses a `metab` without `--present` at setup, so every

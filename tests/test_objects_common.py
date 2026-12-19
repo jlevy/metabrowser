@@ -6,6 +6,7 @@ import math
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta, timezone
+from typing import get_args
 
 import pytest
 from pydantic import ValidationError
@@ -25,7 +26,9 @@ from metabrowser.objects import (
     FolderTotals,
     Label,
     ObjectHeader,
+    ObjectType,
     Reference,
+    ViewShape,
     collection_envelope,
     derive_pull_request_state,
     format_utc_timestamp,
@@ -36,6 +39,8 @@ from metabrowser.objects import (
 def test_vocabulary_constants_are_canonical_and_unique() -> None:
     assert len(set(OBJECT_TYPES)) == len(OBJECT_TYPES)
     assert list(OBJECT_TYPES) == [*CORE_OBJECT_TYPES, *GITHUB_OBJECT_TYPES]
+    assert get_args(ObjectType.__value__) == OBJECT_TYPES
+    assert get_args(ViewShape.__value__) == VIEW_SHAPES
     assert set(VIEW_SHAPES) == {"nav-row", "wide-row", "card", "page"}
     for token in OBJECT_TYPES:
         assert token == token.lower()
@@ -52,12 +57,30 @@ def test_utc_timestamp_round_trip_and_strict_rejection() -> None:
     assert format_utc_timestamp(0) == "1970-01-01T00:00:00Z"
     assert format_utc_timestamp(1700000000.999) == "2023-11-14T22:13:20Z"
 
+    # Years < 1000 round-trip with fixed four-digit padding on every platform (no strftime %Y).
+    early = datetime(1, 1, 1, 0, 0, 0, tzinfo=UTC)
+    assert format_utc_timestamp(early) == "0001-01-01T00:00:00Z"
+    assert parse_utc_timestamp("0001-01-01T00:00:00Z") == early
+    y999 = datetime(999, 12, 31, 23, 59, 59, tzinfo=UTC)
+    assert format_utc_timestamp(y999) == "0999-12-31T23:59:59Z"
+    assert parse_utc_timestamp("0999-12-31T23:59:59Z") == y999
+
     with pytest.raises(ValueError, match="timezone-aware"):
         format_utc_timestamp(datetime(2026, 12, 19, 16, 0, 0))
     with pytest.raises(ValueError, match="finite"):
         format_utc_timestamp(math.nan)
     with pytest.raises(ValueError, match="finite"):
         format_utc_timestamp(math.inf)
+    with pytest.raises(ValueError, match="out of range"):
+        format_utc_timestamp(1e20)
+    with pytest.raises(ValueError, match="out of range"):
+        format_utc_timestamp(-1e20)
+    with pytest.raises(ValueError, match="out of range"):
+        format_utc_timestamp(10**400)
+    with pytest.raises(ValueError, match="out of range"):
+        format_utc_timestamp(datetime(9999, 12, 31, 23, 0, tzinfo=timezone(timedelta(hours=-5))))
+    with pytest.raises(ValueError, match="out of range"):
+        format_utc_timestamp(datetime(1, 1, 1, 1, 0, tzinfo=timezone(timedelta(hours=5))))
     with pytest.raises(TypeError, match="bool"):
         format_utc_timestamp(True)
 
@@ -67,10 +90,22 @@ def test_utc_timestamp_round_trip_and_strict_rejection() -> None:
         "2026-12-19T16:30:45.123Z",
         "2026-12-19T16:30:45+00:00",
         "2026-12-19 16:30:45Z",
+        "٢٠٢٦-12-19T16:30:45Z",
         "not-a-timestamp",
     ):
         with pytest.raises(ValueError):
             parse_utc_timestamp(bad)
+
+    # Non-ASCII digits must fail at the UtcTimestamp regex boundary, not only in AfterValidator.
+    with pytest.raises(ValidationError) as exc_info:
+        ObjectHeader(
+            type="file",
+            id="a.md",
+            href="/view/a.md",
+            title="a.md",
+            updated_at="٢٠٢٦-12-19T16:30:45Z",
+        )
+    assert exc_info.value.errors()[0]["type"] == "string_pattern_mismatch"
 
 
 @pytest.mark.parametrize(
@@ -83,6 +118,10 @@ def test_utc_timestamp_round_trip_and_strict_rejection() -> None:
         ({"state": "closed"}, "closed"),
         ({"state": "CLOSED"}, "closed"),
         ({"state": "closed", "draft": True}, "closed"),
+        ({"state": "closed", "merged_at": ""}, "closed"),
+        ({"state": "closed", "merged_at": "   "}, "closed"),
+        ({"state": "open", "merged_at": ""}, "open"),
+        ({"state": "open", "draft": True, "merged_at": ""}, "draft"),
         ({"state": "closed", "merged": True}, "merged"),
         ({"state": "closed", "merged_at": "2026-12-19T12:00:00Z"}, "merged"),
         ({"state": "open", "draft": True, "merged": True}, "merged"),
@@ -93,9 +132,18 @@ def test_derive_pull_request_state(kwargs: dict[str, object], expected: str) -> 
     assert derive_pull_request_state(**kwargs) == expected  # type: ignore[arg-type]
 
 
-def test_derive_pull_request_state_rejects_unknown() -> None:
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"state": "archived"},
+        {"state": ""},
+        {"state": "bogus", "merged": True},
+        {"state": "bogus", "merged_at": "2026-12-19T12:00:00Z"},
+    ],
+)
+def test_derive_pull_request_state_rejects_unknown(kwargs: dict[str, object]) -> None:
     with pytest.raises(ValueError, match="unknown pull-request state"):
-        derive_pull_request_state(state="archived")
+        derive_pull_request_state(**kwargs)  # type: ignore[arg-type]
 
 
 def test_reference_and_collection_ref_invariants() -> None:
@@ -165,20 +213,20 @@ def test_actor_branch_folder_label_and_header() -> None:
 
 def test_change_totals_lossless_projections() -> None:
     sums = ChangeSums(
-        files=3,
+        files=6,
         additions=42,
-        deletions=7,
+        deletions=17,
         exact=True,
-        statuses=(("added", 1), ("modified", 2)),
+        statuses=(("added", 1), ("modified", 2), ("removed", 3)),
         short=False,
     )
     projected_sums = ChangeTotals.from_change_sums(sums)
     assert projected_sums == ChangeTotals(
-        files=3,
+        files=6,
         additions=42,
-        deletions=7,
+        deletions=17,
         exact=True,
-        statuses={"added": 1, "modified": 2},
+        statuses={"added": 1, "modified": 2, "deleted": 3},
         short=False,
     )
     assert ChangeTotals.from_change_sums(SHORT) == ChangeTotals(
@@ -218,6 +266,11 @@ def test_change_totals_lossless_projections() -> None:
         files=2, additions=None, deletions=None, exact=False, statuses=None, short=False
     )
 
+    with pytest.raises(ValidationError, match="invalid status count"):
+        ChangeTotals(statuses={"": 1})
+    with pytest.raises(ValidationError, match="invalid status count"):
+        ChangeTotals(statuses={"added": -1})
+
 
 def test_collection_envelope_and_collision_guard() -> None:
     env = collection_envelope(
@@ -244,6 +297,14 @@ def test_collection_envelope_and_collision_guard() -> None:
             truncated=False,
             generation="g",
             extra={"rows": []},
+        )
+    with pytest.raises(TypeError, match="bool"):
+        collection_envelope(
+            rows=[],
+            next_after=None,
+            complete=True,
+            truncated=False,
+            generation=True,
         )
 
 

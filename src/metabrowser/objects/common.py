@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, get_args
 
 from pydantic import (
     AfterValidator,
@@ -73,12 +73,13 @@ type ViewShape = Literal["nav-row", "wide-row", "card", "page"]
 type PullRequestState = Literal["open", "draft", "merged", "closed"]
 
 _TOKEN_PATTERN: Final = r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
-_UTC_TIMESTAMP_PATTERN: Final = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"
+_UTC_TIMESTAMP_PATTERN: Final = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
 _COMMIT_SHA_PATTERN: Final = r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$"
 # Matches GitHub logins (`pull_record.Login`) and verified local Git author hashes.
 _CONTRIBUTOR_ID_PATTERN: Final = r"^(?:gh:[A-Za-z0-9][A-Za-z0-9_\[\]-]{0,99}|git:[0-9a-f]{8,64})$"
 _LABEL_COLOR_PATTERN: Final = r"^[0-9a-f]{6}$"
 _UTC_FORMAT: Final = "%Y-%m-%dT%H:%M:%SZ"
+_KNOWN_PR_STATES: Final[frozenset[str]] = frozenset(get_args(PullRequestState.__value__))
 
 
 def parse_utc_timestamp(value: str) -> datetime:
@@ -90,7 +91,7 @@ def parse_utc_timestamp(value: str) -> datetime:
         parsed = datetime.strptime(value, _UTC_FORMAT).replace(tzinfo=UTC)
     except ValueError as exc:
         raise ValueError(f"invalid UTC timestamp {value!r}") from exc
-    if parsed.strftime(_UTC_FORMAT) != value:
+    if format_utc_timestamp(parsed) != value:
         raise ValueError(f"non-canonical UTC timestamp {value!r}")
     return parsed
 
@@ -98,24 +99,32 @@ def parse_utc_timestamp(value: str) -> datetime:
 def format_utc_timestamp(value: datetime | float | int) -> str:
     """Format an aware ``datetime`` or finite POSIX epoch seconds as ``YYYY-MM-DDTHH:MM:SSZ``.
 
-    Naive datetimes and non-finite floats are refused so timezone or NaN bugs cannot
-    silently emit bogus wire timestamps.
+    Naive datetimes, non-finite floats, and out-of-range timestamps are refused so
+    timezone, NaN, or range bugs cannot silently emit bogus wire timestamps.
     """
 
     if isinstance(value, datetime):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("datetime must be timezone-aware")
-        utc = value.astimezone(UTC)
+        try:
+            utc = value.astimezone(UTC)
+        except (OverflowError, OSError, ValueError) as exc:
+            raise ValueError(f"timestamp out of range: {value!r}") from exc
     elif isinstance(value, bool):
         raise TypeError("bool is not a valid timestamp")
     else:
-        epoch = float(value)
-        if not math.isfinite(epoch):
-            raise ValueError(f"timestamp must be finite, got {value!r}")
-        # Truncate sub-second fractions toward -inf so epoch seconds floor deterministically.
-        utc = datetime.fromtimestamp(math.floor(epoch), tz=UTC)
-    if utc.year < 1 or utc.year > 9999:
-        raise ValueError(f"timestamp year out of range: {utc.year}")
+        if isinstance(value, int):
+            whole_seconds = value
+        else:
+            epoch = float(value)
+            if not math.isfinite(epoch):
+                raise ValueError(f"timestamp must be finite, got {value!r}")
+            # Truncate sub-second fractions toward -inf so epoch seconds floor deterministically.
+            whole_seconds = math.floor(epoch)
+        try:
+            utc = datetime.fromtimestamp(whole_seconds, tz=UTC)
+        except (OverflowError, OSError, ValueError) as exc:
+            raise ValueError(f"timestamp out of range: {value!r}") from exc
     return f"{utc.year:04d}-{utc.month:02d}-{utc.day:02d}T{utc.hour:02d}:{utc.minute:02d}:{utc.second:02d}Z"
 
 
@@ -150,15 +159,16 @@ def derive_pull_request_state(
     """
 
     normalized = state.lower()
-    if merged or merged_at is not None or normalized == "merged":
+    if normalized not in _KNOWN_PR_STATES:
+        raise ValueError(f"unknown pull-request state: {state!r}")
+    has_merged_at = bool(merged_at and merged_at.strip())
+    if merged or has_merged_at or normalized == "merged":
         return "merged"
     if normalized == "draft":
         return "draft"
     if normalized == "open":
         return "draft" if draft else "open"
-    if normalized == "closed":
-        return "closed"
-    raise ValueError(f"unknown pull-request state: {state!r}")
+    return "closed"
 
 
 class _Model(BaseModel):
@@ -201,7 +211,10 @@ class ChangeTotals(_Model):
     """Lossless change-size summary shared across commits, diffs, and pull requests.
 
     Nullable counts preserve unknown values (such as shallow-boundary commits or binary
-    files whose line counts are undefined) instead of fabricating zeros.
+    files whose line counts are undefined) instead of fabricating zeros. When present,
+    ``statuses`` maps canonical file-status tokens (``added``, ``deleted``, ``modified``,
+    ``renamed``, ``copied``, ``type_changed``, ``unmerged``) to non-negative file counts;
+    :meth:`from_change_sums` normalizes GitHub's ``removed`` token to ``deleted``.
     """
 
     files: int | None = Field(default=None, ge=0)
@@ -221,7 +234,12 @@ class ChangeTotals(_Model):
 
     @classmethod
     def from_change_sums(cls, sums: ChangeSums) -> ChangeTotals:
-        """Project a GitHub :class:`~metabrowser.builtin_plugins.github.pull_change_sums.ChangeSums`."""
+        """Project a GitHub :class:`~metabrowser.builtin_plugins.github.pull_change_sums.ChangeSums`.
+
+        GitHub's ``"removed"`` file status is normalized to ``"deleted"`` so
+        :attr:`statuses` shares one vocabulary with :class:`~metabrowser.diff.format.ChangeKind`
+        and :class:`~metabrowser.git.wire.GitFileChange`.
+        """
 
         if sums.short:
             return cls(
@@ -232,12 +250,16 @@ class ChangeTotals(_Model):
                 statuses=None,
                 short=True,
             )
+        statuses: dict[str, int] = {}
+        for status, count in sums.statuses:
+            normalized = "deleted" if status == "removed" else status
+            statuses[normalized] = statuses.get(normalized, 0) + count
         return cls(
             files=sums.files,
             additions=sums.additions,
             deletions=sums.deletions,
             exact=sums.exact,
-            statuses=dict(sums.statuses) if sums.statuses else {},
+            statuses=statuses,
             short=False,
         )
 
@@ -347,6 +369,8 @@ def collection_envelope(
 ) -> dict[str, Any]:
     """Build a collection response following the shared five-key envelope convention."""
 
+    if isinstance(generation, bool):
+        raise TypeError("bool is not a valid collection generation")
     payload: dict[str, Any] = {
         "rows": list(rows),
         "next_after": next_after,
