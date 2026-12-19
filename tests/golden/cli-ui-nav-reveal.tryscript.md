@@ -969,10 +969,7 @@ $ node tests/dom/nav-reveal-session.js
       {
         "step": "open #10 named under Closed, by Back: the list goes to All and reveals it",
         "stack": "Stack #286 open",
-        "told": [
-          "filter all",
-          "revealed #10"
-        ]
+        "told": []
       },
       {
         "step": "the reader picks Open",

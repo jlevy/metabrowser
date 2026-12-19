@@ -287,8 +287,8 @@ def test_golden_pull_lists_fetch_extend_refresh_and_refuse(
     newest = session.get("?limit=2")
     assert _numbers(newest) == [10, 7]
     assert newest.payload()["next_after"] == 7
-    assert _numbers(session.get("?limit=2&after=605")) == [604, 603]
-    assert _numbers(session.get("?limit=2&after=10")) == [7, 606]
+    assert _numbers(session.get("?limit=2&after=605", project=_window_summary)) == [604, 603]
+    assert _numbers(session.get("?limit=2&after=10", project=_window_summary)) == [7, 606]
     generation = newest.payload()["generation"]
     no_network = session.post({"target": 1000})
     assert no_network.exit_code == 0
@@ -297,8 +297,8 @@ def test_golden_pull_lists_fetch_extend_refresh_and_refuse(
 
     # Filters project one shared catalog, including merged PRs in Closed.
     assert [
-        (row["number"], row["merged"]) for row in session.get("?state=closed").payload()["rows"]
-    ] == [(9, False), (8, True)]
+        (row["number"], row["state"]) for row in session.get("?state=closed").payload()["rows"]
+    ] == [(9, "closed"), (8, "merged")]
     assert session.get("?state=all&limit=0").payload()["total"] == 600
 
     # Search reaches the cached PRs beyond the first list window, without calling gh.
@@ -326,7 +326,7 @@ def test_golden_pull_lists_fetch_extend_refresh_and_refuse(
     assert prefix.payload()["complete"] and not prefix.payload()["truncated"]
     assert not session.blocks[-1].rsplit("--- gh ---\n", 1)[1].strip()
 
-    broad = session.get("?q=work+item+5").payload()
+    broad = session.get("?q=work+item+5", project=_search_summary).payload()
     assert len(broad["rows"]) == 12 and broad["truncated"] and not broad["limited"]
     assert broad["complete"] and not session.blocks[-1].rsplit("--- gh ---\n", 1)[1].strip()
 
@@ -349,8 +349,8 @@ def test_golden_pull_lists_fetch_extend_refresh_and_refuse(
     assert (after["total"], after["repository_total"], after["catalog_fetched"]) == (599, 601, 601)
     assert "catalog state=updated" in session.blocks[-1]
     assert "catalog state=all" not in session.blocks[-1]
-    assert _numbers(session.get("?limit=2")) == [607, 10]
-    assert _numbers(session.get("?after=10&limit=2")) == [7, 606]
+    assert _numbers(session.get("?limit=2", project=_window_summary)) == [607, 10]
+    assert _numbers(session.get("?after=10&limit=2", project=_window_summary)) == [7, 606]
     sought = session.get("?state=all&at=10&limit=2").payload()
     assert sought["position"] == 1
     assert sought["rows"][0]["title"] == changed["title"]

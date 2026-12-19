@@ -2538,3 +2538,94 @@
 .github-pulls-advisory {
   margin: var(--nav-metadata-padding-y) var(--pane-header-padding-x);
 }
+
+/* ── `/pulls` wide-row page (`pulls-page.js`, mounted on `mb.objects.mountList`) ──────────── */
+
+.github-pulls-page {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg);
+}
+.github-pulls-page-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.github-pulls-page-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px var(--content-padding-x);
+}
+.github-pulls-page-foot:empty {
+  display: none;
+}
+.github-pull-wide-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+.github-pull-wide-number {
+  flex: none;
+  color: var(--muted);
+  font-weight: var(--pull-number-weight);
+  font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+}
+.github-pull-wide-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.github-pull-wide-labels {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+}
+.github-pull-wide-labels[hidden] {
+  display: none;
+}
+.github-pull-wide-author {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.github-pull-wide-branches {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.github-pull-wide-branches[hidden] {
+  display: none;
+}
+.github-pull-wide-age {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+/* Reserved trailing slots so arriving async `changes` and `readiness` facets paint in place
+   with zero layout shift across wide rows. */
+.github-pull-wide-changes {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 11ch;
+  font-variant-numeric: var(--tabular-numerals);
+}
+.github-pull-wide-readiness {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+.github-pulls-filter-count {
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+}

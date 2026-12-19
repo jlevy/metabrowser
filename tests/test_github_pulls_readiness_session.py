@@ -344,7 +344,7 @@ def test_recording_is_what_a_served_mirror_answers(
     assert draft["head"] == by_number[DRAFTED]["head"]
     assert draft["readiness"]["verdict"] != by_number[DRAFTED]["readiness"]["verdict"]
     moved = {row["number"]: row for row in recorded["pushed_list"]["body"]["rows"]}
-    assert moved[PUSHED]["head_oid"] == PUSHED_HEAD != list_rows[PUSHED]["head_oid"]
+    assert moved[PUSHED]["head"]["sha"] == PUSHED_HEAD != list_rows[PUSHED]["head"]["sha"]
     assert recorded["pushed_list"]["body"]["generation"] != recorded["list"]["body"]["generation"]
     assert recorded["not_github"]["body"] == {
         "source": None,

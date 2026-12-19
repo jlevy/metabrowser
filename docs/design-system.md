@@ -470,13 +470,15 @@ a pull request, and a commit.
 | The corner | [View on GitHub](#view-on-github) | The same | The same | The same |
 
 Files and folders draw these parts today (`viewHeaderHtml` in `static/view-header.js`,
-an on-demand bundle the shell fetches beside the view compositor).
-A pull request’s page and a commit’s draw their title and lines as
-[Page Headers](#page-headers) says, and move onto the same rows, icon, and ground next
-(planned). What another kind shares is the class structure, not that builder, which is
-the shell’s own: a `.view-header` block holding `.view-header-eyebrow`,
-`.view-header-heading`, which holds `.view-header-icon` and `.view-header-title-group`
-(the title, `.view-header-title`, and its metadata line, `.view-header-line`), and
+an on-demand bundle the shell fetches beside the view compositor), and route-backed
+plugin pages such as `/pulls` mount the same shell-independent frame through
+`renderFrameHtml` / `mountFrame` (`mb.mountViewHeaderFrame`). A pull request’s page and
+a commit’s draw their title and lines as [Page Headers](#page-headers) says, and move
+onto the same rows, icon, and ground next (planned).
+What another kind shares is the class structure, not that builder, which is the shell’s
+own: a `.view-header` block holding `.view-header-eyebrow`, `.view-header-heading`,
+which holds `.view-header-icon` and `.view-header-title-group` (the title,
+`.view-header-title`, and its metadata line, `.view-header-line`), and
 `.view-header-end`, the corner, whose rules are the rhythm and the ground below.
 A plugin that draws a header, as the GitHub plugin draws a pull request’s, writes those
 classes.
@@ -2800,6 +2802,11 @@ it passed. The collections differ in the rest:
   Its Stack Overview row is a folder as a pull request’s row is, of the stack’s changed
   files: Right, Left, and Space open and close them, and Enter opens the stack’s page
   ([Stack Groups in the Pulls Tab](project/architecture/arch-plugin-github-interface.md#stack-groups-in-the-pulls-tab)).
+- **Object-collection lists** rendered through the shared on-demand list host
+  (`static/object-list.js`, reached via `mb.objects.mountList`, such as `/pulls`) follow
+  the same one-stop roving `tabindex` contract (`ArrowUp`, `ArrowDown`, `J`, `K`,
+  `Home`, `End`, `Enter`), virtual variable-height windowing, keyed DOM reuse, and
+  scroll-anchor preservation across live refreshes and facet arrivals.
 - **The other keys** in the Pulls tab are `J` and `K`, with or without Shift, for its
   rows, and Control-N and Control-P on macOS and iOS for a pull request’s stack
   ([The Pull Request Page](project/architecture/arch-plugin-github-interface.md#the-pull-request-page)).
@@ -5422,6 +5429,10 @@ Instead, each surface preserves the reader’s place through the shared SDK prim
 - **`anchoredScrollTop(input)`** keeps an anchored row stationary in a virtualized
   fixed-row-height list when rows insert or leave above it (used by the Live Data Table
   in `table-view.js`).
+- **`window.metabrowser.objects`** (`static/plugin-sdk-views.js`) and the shared list
+  host (`static/object-list.js`) update typed objects, atomic facet lanes, collections,
+  and projections in place while preserving keyed row DOM identity and scroll position
+  across refreshes and late-arriving facets.
 
 Manual confirmation is permitted for exactly three named exceptions:
 

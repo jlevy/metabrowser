@@ -1,0 +1,402 @@
+// The `/pulls` wide-row page (`builtin_plugins/github/pulls-page.js`), laid out by headless
+// Chrome in both light and dark themes: the production page module, `static/object-list.js`,
+// `static/view-header.js`, the shell's SDK, and stylesheets, mounted on recorded answers.
+//
+//   CHROME_BIN=/path/to/chrome KPRESS_STATIC=/dir/with/css/and/fonts \
+//     CHROME_PROFILES=/dir/the/caller/removes node tests/dom/github-pulls-page-chrome.mjs
+//
+// Verifies in both themes:
+// - SDK view-header frame mounts with "Pull Requests", `.tab-bar.view-header-tabs`, three
+//   `.tab-btn` filter tabs, and counterpart corner slot;
+// - Wide rows render with zero horizontal overflow, branch merge notation (`head → base`),
+//   and actor identities;
+// - Arriving `changes` and `readiness` facets paint into their reserved trailing slots with
+//   zero layout shift on row height, title top, or meta top, and keep avatar `<img>` identity;
+// - Clicking the `Closed` filter tab switches the list in place.
+
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { launchChrome } from "./chrome-session.mjs";
+
+const root = path.resolve(import.meta.dirname, "../..");
+const STATIC = path.join(root, "src/metabrowser/static");
+const GITHUB = path.join(root, "src/metabrowser/builtin_plugins/github");
+const KPRESS = process.env.KPRESS_STATIC ? path.resolve(process.env.KPRESS_STATIC) : null;
+const failures = [];
+let checks = 0;
+const check = (label, ok, detail = "") => {
+  checks += 1;
+  if (!ok) {
+    failures.push(`${label}${detail ? `: ${detail}` : ""}`);
+  }
+};
+const TOLERANCE_PX = 0.5;
+const near = (a, b, tolerance = TOLERANCE_PX) =>
+  typeof a === "number" && typeof b === "number" && Math.abs(a - b) <= tolerance;
+
+const fixture = (name) =>
+  JSON.parse(fs.readFileSync(path.join(root, "tests/fixtures", name), "utf8"));
+const recorded = fixture("github-pulls-readiness-responses.json");
+const rowsOf = (answer) => answer.body.rows.map((row) => JSON.parse(row));
+const summed = fixture("github-pull-files-summary-responses.json").summed.body;
+const AVATAR_SVG = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"><circle cx="9" cy="9" r="9" fill="#4f46e5"/></svg>',
+)}`;
+const listRows = rowsOf(recorded.list).map((row) => ({
+  ...row,
+  actor: row.actor ? { ...row.actor, avatar_url: AVATAR_SVG } : null,
+}));
+const closedRows = rowsOf(recorded.more)
+  .filter((row) => row.state === "closed" || row.state === "merged")
+  .map((row) => ({
+    ...row,
+    actor: row.actor ? { ...row.actor, avatar_url: AVATAR_SVG } : null,
+  }));
+
+const openSlice = listRows.slice(0, 8);
+const ANSWERS = {
+  open: {
+    ...recorded.list.body,
+    list: "open",
+    total: openSlice.length,
+    fetched: openSlice.length,
+    next_after: null,
+    rows: openSlice,
+  },
+  closed: {
+    ...recorded.list.body,
+    list: "closed",
+    total: closedRows.length,
+    fetched: closedRows.length,
+    next_after: null,
+    rows: closedRows,
+  },
+  statuses: {
+    ...recorded.scanned.body,
+    rows: [...rowsOf(recorded.scanned), ...rowsOf(recorded.scanned_more)],
+  },
+  lines: { source: summed.source, row: summed.rows.find((row) => row.number === 106) },
+};
+
+const SDK = [
+  "icons.js",
+  "request-error.js",
+  "formatters.js",
+  "inventory-scope.js",
+  "resource-context.js",
+  "view-state.js",
+  "navigation.js",
+  "filter-controls.js",
+  "menus.js",
+  "asset-loader.js",
+  "view-header.js",
+  "plugin-sdk.js",
+  "plugin-sdk-views.js",
+];
+
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>pulls-page</title>
+<meta http-equiv="Content-Security-Policy" content="img-src 'self' data:">
+<link rel="stylesheet" href="/kpress/css/style-tokens.css">
+<link rel="stylesheet" href="/static/styles.css">
+<link rel="stylesheet" href="/github/styles.css">
+<script>
+  window.METABROWSER_SETTINGS = { SYNTAX_HIGHLIGHT_MAX_BYTES: 524288, SYNTAX_LANGUAGE_BY_BASENAME: {}, SYNTAX_LANGUAGE_BY_EXTENSION: {} };
+  window.METABROWSER_REPOSITORY_CONTEXT = { host: "github.com", owner: "octo", name: "demo" };
+  window.METABROWSER_ASSET_BUNDLES = {
+    "object-list": [{ module: "/static/object-list.js" }],
+    "view-header": [{ src: "/static/view-header.js", provides: "MetabrowserViewHeader" }],
+  };
+</script>
+${SDK.map((name) => `<script src="/static/${name}"></script>`).join("\n")}
+</head><body style="margin:0"><main id="preview-pane" style="width:920px;height:700px;overflow:auto"></main></body></html>`;
+
+const TYPES = {
+  ".css": "text/css",
+  ".js": "text/javascript",
+  ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
+};
+
+function serve() {
+  const server = http.createServer((request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    let file = null;
+    if (url.pathname === "/") {
+      response.writeHead(200, { "content-type": "text/html" });
+      response.end(PAGE);
+      return;
+    }
+    if (url.pathname === "/answers.json") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(ANSWERS));
+      return;
+    }
+    if (url.pathname.startsWith("/static/")) {
+      file = path.join(STATIC, url.pathname.slice(8));
+    } else if (url.pathname.startsWith("/github/")) {
+      file = path.join(GITHUB, url.pathname.slice(8));
+    } else if (KPRESS && url.pathname.startsWith("/kpress/")) {
+      file = path.join(KPRESS, url.pathname.slice(8));
+    }
+    const within = [root, KPRESS].filter(Boolean).some((dir) => file?.startsWith(dir));
+    if (!file || !within || !fs.existsSync(file)) {
+      response.writeHead(404);
+      response.end();
+      return;
+    }
+    response.writeHead(200, { "content-type": TYPES[path.extname(file)] ?? "text/plain" });
+    fs.createReadStream(file).pipe(response);
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+}
+
+const RUN_THEME = `async (theme) => {
+  window.__page?.dispose();
+  (await import("/github/row-readiness.js")).documentReadiness.clear();
+  (await import("/github/row-lines.js")).documentRowLines.clear();
+  document.documentElement.dataset.theme = theme;
+  const answers = window.__answers ??= await (await fetch("/answers.json")).json();
+  const pageMod = window.__pageMod ??= await import("/github/pulls-page.js");
+  const heldFacets = [];
+  window.__releaseFacets = () => heldFacets.splice(0).forEach((fn) => fn());
+  const respond = (body, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const statuses = new Map(answers.statuses.rows.map((row) => [row.number, row]));
+  window.__fetches = [];
+  window.fetch = async (route) => {
+    const url = new URL(route, location.href);
+    window.__fetches.push(url.pathname + url.search);
+    if (url.pathname === "/api/counterpart") {
+      return respond({ url: "https://github.com/octo/demo/pulls", label: "View on GitHub" });
+    }
+    if (url.pathname === "/api/plugin/github/labels") {
+      return respond({ labels: [] });
+    }
+    if (url.pathname === "/api/plugin/github/pulls") {
+      const state = url.searchParams.get("state") ?? "open";
+      return respond(state === "closed" ? answers.closed : answers.open);
+    }
+    if (url.pathname === "/api/plugin/github/pulls-refresh") {
+      return respond({ refresh: "not_due", pulls: answers.open, status_scan: "not_due", status_scan_at: null });
+    }
+    if (url.pathname === "/api/plugin/github/pull-statuses") {
+      const numbers = (url.searchParams.get("numbers") ?? "").split(",").map(Number);
+      await new Promise((resolve) => heldFacets.push(resolve));
+      return respond({
+        ...answers.statuses,
+        rows: numbers.map((n) => statuses.get(n)).filter(Boolean),
+      });
+    }
+    if (url.pathname === "/api/plugin/github/pull-files-summary") {
+      const numbers = (url.searchParams.get("numbers") ?? "").split(",").map(Number);
+      await new Promise((resolve) => heldFacets.push(resolve));
+      return respond({
+        source: answers.lines.source,
+        rows: numbers.map((n) => ({ ...answers.lines.row, number: n })),
+      });
+    }
+    return respond({ rows: [] });
+  };
+
+  const consoleErrors = [];
+  const origErr = console.error;
+  console.error = (...args) => {
+    consoleErrors.push(args.map((a) => (a instanceof Error ? a.stack || a.message : String(a))).join(" "));
+    origErr(...args);
+  };
+  const pane = document.getElementById("preview-pane");
+  pane.replaceChildren();
+  window.__page = pageMod.mountPullsPage(pane, {}, window.metabrowser);
+
+  const waitFor = async (predicate, label, limitMs = 5000) => {
+    const start = performance.now();
+    while (!predicate()) {
+      if (performance.now() - start > limitMs) {
+        throw new Error(
+          "timed out waiting for " +
+            label +
+            " | items=" +
+            pane.querySelectorAll(".mb-object-item").length +
+            " | listHtml=" +
+            (pane.querySelector(".github-pulls-page-list")?.innerHTML ?? "NONE").slice(0, 260) +
+            " | obj106=" +
+            Boolean(window.metabrowser.objects.get({ type: "pull-request", id: "106" })) +
+            " | fetches=" +
+            JSON.stringify(window.__fetches) +
+            " | errors=" +
+            JSON.stringify(consoleErrors),
+        );
+      }
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+  };
+
+  await waitFor(
+    () =>
+      pane.querySelectorAll(".mb-object-item").length >= 4 &&
+      pane.querySelector(".view-header-title") !== null,
+    "/pulls initial render",
+  );
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+  const firstItem = pane.querySelector('.mb-object-item[data-object-id="106"]') ?? pane.querySelector(".mb-object-item");
+  const firstId = firstItem.dataset.objectId;
+  const actorBefore = firstItem.querySelector(".actor-identity");
+  const box = (el) => {
+    const r = el.getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height };
+  };
+  const before = {
+    row: box(firstItem),
+    title: box(firstItem.querySelector(".mb-object-slot-title")),
+    meta: box(firstItem.querySelector(".mb-object-slot-meta")),
+    changes: box(firstItem.querySelector(".github-pull-wide-changes")),
+    readiness: box(firstItem.querySelector(".github-pull-wide-readiness")),
+    overflowX: pane.scrollWidth - pane.clientWidth,
+    headerTitle: pane.querySelector(".view-header-title")?.textContent ?? "",
+    tabLabels: [...pane.querySelectorAll(".view-header-tabs .tab-btn")].map((b) => b.dataset.pullsFilter),
+    hasMergeRefs: firstItem.querySelector(".merge-refs") !== null,
+    bg: getComputedStyle(pane.querySelector(".github-pulls-page")).backgroundColor,
+    ink: getComputedStyle(firstItem.querySelector(".mb-object-row")).color,
+  };
+
+  // Release async facets and also push an explicit facet update into mb.objects.
+  window.__releaseFacets();
+  const obj = window.metabrowser.objects.get({ type: "pull-request", id: firstId });
+  window.metabrowser.objects.put(obj, {
+    facetsOnly: true,
+    facets: {
+      changes: { files: 12, additions: 1093, deletions: 493, exact: true },
+      readiness: { verdict: "ready", tone: "ok", label: "Ready to merge" },
+    },
+    facetRevisions: { changes: "chrome-1", readiness: "chrome-1" },
+  });
+  await waitFor(
+    () =>
+      (firstItem.querySelector(".github-pull-wide-changes")?.textContent ?? "").includes("+") &&
+      firstItem.querySelector(".github-pull-readiness-icon") !== null,
+    "facets arrival",
+  );
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+  const actorAfter = firstItem.querySelector(".actor-identity");
+  const after = {
+    row: box(firstItem),
+    title: box(firstItem.querySelector(".mb-object-slot-title")),
+    meta: box(firstItem.querySelector(".mb-object-slot-meta")),
+    changes: box(firstItem.querySelector(".github-pull-wide-changes")),
+    readiness: box(firstItem.querySelector(".github-pull-readiness-icon")),
+    changesText: firstItem.querySelector(".github-pull-wide-changes")?.textContent ?? "",
+    readinessVerdict: firstItem.querySelector(".github-pull-readiness-icon")?.dataset?.verdict ?? null,
+    actorNodePreserved: actorBefore !== null && actorBefore === actorAfter,
+    overflowX: pane.scrollWidth - pane.clientWidth,
+  };
+
+  // Click the Closed filter tab and confirm rows switch in place.
+  const closedBtn = pane.querySelector('.view-header-tabs .tab-btn[data-pulls-filter="closed"]');
+  closedBtn.click();
+  await waitFor(() => {
+    const ids = [...pane.querySelectorAll(".mb-object-item")].map((el) => el.dataset.objectId);
+    return ids.length > 0 && !ids.includes("106");
+  }, "Closed filter switch");
+  const closedIds = [...pane.querySelectorAll(".mb-object-item")].map((el) => el.dataset.objectId);
+  const closedActive = closedBtn.classList.contains("active");
+
+  return { before, after, closedIds, closedActive };
+}`;
+
+const bin = process.env.CHROME_BIN;
+const profiles = process.env.CHROME_PROFILES;
+if (!bin || !profiles) {
+  throw new Error("CHROME_BIN and CHROME_PROFILES are required");
+}
+const server = await serve();
+const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
+const browser = await launchChrome(bin, { profiles });
+try {
+  await browser.send("Runtime.enable");
+  await browser.send("Page.enable");
+  await browser.send("Page.navigate", { url: `http://127.0.0.1:${port}/` });
+  await browser.waitFor(
+    `document.readyState === "complete" && Boolean(window.metabrowser?.objects) && Boolean(window.MetabrowserViewHeader?.mountFrame)`,
+  );
+  await browser.evaluate(
+    `Promise.all([...document.fonts].map((face) => face.load().catch(() => null))).then(() => document.fonts.ready).then(() => true)`,
+  );
+
+  const themes = {};
+  for (const theme of ["light", "dark"]) {
+    const result = await browser.evaluate(`(${RUN_THEME})(${JSON.stringify(theme)})`);
+    themes[theme] = result;
+    check(`${theme}: header title is Pull Requests`, result.before.headerTitle === "Pull Requests");
+    check(
+      `${theme}: header filter tabs are open, closed, all`,
+      JSON.stringify(result.before.tabLabels) === JSON.stringify(["open", "closed", "all"]),
+      JSON.stringify(result.before.tabLabels),
+    );
+    check(`${theme}: wide row draws mergeRefs branches`, result.before.hasMergeRefs);
+    check(
+      `${theme}: zero horizontal overflow before facets`,
+      result.before.overflowX <= 1,
+      `overflow=${result.before.overflowX}`,
+    );
+    check(
+      `${theme}: zero horizontal overflow after facets`,
+      result.after.overflowX <= 1,
+      `overflow=${result.after.overflowX}`,
+    );
+    check(
+      `${theme}: row height unchanged when changes + readiness facets arrive`,
+      near(result.before.row.height, result.after.row.height),
+      `${result.before.row.height} -> ${result.after.row.height}`,
+    );
+    check(
+      `${theme}: title position unchanged when facets arrive`,
+      near(result.before.title.top, result.after.title.top) &&
+        near(result.before.title.left, result.after.title.left),
+      `before=${JSON.stringify(result.before.title)} after=${JSON.stringify(result.after.title)}`,
+    );
+    check(
+      `${theme}: meta position unchanged when facets arrive`,
+      near(result.before.meta.top, result.after.meta.top) &&
+        near(result.before.meta.left, result.after.meta.left),
+      `before=${JSON.stringify(result.before.meta)} after=${JSON.stringify(result.after.meta)}`,
+    );
+    check(
+      `${theme}: actor identity DOM node preserved across live facet arrival`,
+      result.after.actorNodePreserved,
+    );
+    check(
+      `${theme}: changes facet text rendered`,
+      result.after.changesText.includes("+1,093"),
+      result.after.changesText,
+    );
+    check(
+      `${theme}: readiness facet icon rendered`,
+      result.after.readinessVerdict === "ready",
+      String(result.after.readinessVerdict),
+    );
+    check(
+      `${theme}: Closed tab switches displayed rows`,
+      result.closedActive && result.closedIds.length > 0 && !result.closedIds.includes("106"),
+      JSON.stringify(result.closedIds),
+    );
+  }
+
+  check(
+    "light and dark themes resolve distinct token backgrounds and inks",
+    themes.light.before.bg !== themes.dark.before.bg &&
+      themes.light.before.ink !== themes.dark.before.ink,
+    `${themes.light.before.bg} vs ${themes.dark.before.bg}`,
+  );
+} finally {
+  await browser.close();
+  server.close();
+}
+
+if (failures.length > 0) {
+  process.stderr.write(`${failures.join("\n")}\n`);
+  process.exit(1);
+}
+process.stdout.write(`pulls page in Chrome: ${checks} checks passed\n`);

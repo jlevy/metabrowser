@@ -107,7 +107,7 @@ async function laneStory(lines, prefetch) {
   });
   // Each stack as the list draws it: its members, and each one's head from the recorded rows.
   const heads = new Map(
-    [...listed.rows, ...more.rows].map((row) => [row.number, row.head_oid ?? null]),
+    [...listed.rows, ...more.rows].map((row) => [row.number, row.head?.sha ?? null]),
   );
   let shared = stacks.shared.body.stacks.map(({ number, pulls }) => ({
     number,

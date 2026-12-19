@@ -2399,7 +2399,7 @@ def test_closed_includes_merged_and_duplicate_pages_do_not_inflate_cached(
     assert publish_page(repository, state, state, (_row(item)[0], _row(item)[0]))
     loaded, rows, _ = catalog_window(repository.home, repository.slug, "closed", limit=100)
     assert loaded is not None and loaded.cached == {"all": 1, "open": 0, "closed": 1}
-    assert rows[0]["merged"] is True
+    assert rows[0]["state"] == "merged"
 
 
 @pytest.mark.parametrize("suffix", ["-journal", "-wal", "-shm"])
@@ -2844,7 +2844,7 @@ def test_old_projection_enriches_once_and_resumes_without_losing_offline_rows(
     view = ListView(repository, None, False)
     envelope = pull_list_envelope(view, ListWindow("all"))
     assert envelope["complete"] and envelope["catalog_fetched"] == 250
-    assert envelope["rows"][0]["author_avatar_url"] is None
+    assert envelope["rows"][0]["actor"]["avatar_url"] is None
     assert not refresh_wanted(view, RefreshRequest("all", 500))
     assert calls == [] and _fingerprint(repository.home) == before
     real = pull_list_refresh._read_page
@@ -2877,7 +2877,7 @@ def test_old_projection_enriches_once_and_resumes_without_losing_offline_rows(
     envelope = pull_list_envelope(view, ListWindow("all"))
     assert not envelope["complete"] and envelope["catalog_fetched"] == 250
     assert (
-        envelope["rows"][0]["author_avatar_url"]
+        envelope["rows"][0]["actor"]["avatar_url"]
         == "https://avatars.githubusercontent.com/u/123?s=40"
     )
     oldest = catalog_row(repository.home, repository.slug, 1)

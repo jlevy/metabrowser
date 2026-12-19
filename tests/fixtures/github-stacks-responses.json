@@ -87,26 +87,64 @@
           "updated_at": "2026-09-17T08:08:00Z",
           "leaders": {
             "open": {
-              "number": 8,
+              "type": "pull-request",
+              "id": "8",
+              "href": "/pull/8",
               "title": "Stack change 8",
-              "state": "open",
-              "draft": false,
-              "author": "contributor",
-              "author_avatar_url": null,
               "updated_at": "2026-09-17T08:08:00Z",
-              "head_oid": "0000000000000000000000000000000000000000",
-              "merged": false
+              "actor": {
+                "name": "contributor",
+                "login": "contributor",
+                "avatar_url": null,
+                "is_bot": false,
+                "contributor_id": "gh:contributor"
+              },
+              "number": 8,
+              "state": "open",
+              "created_at": "2026-09-17T08:08:00Z",
+              "closed_at": null,
+              "merged_at": null,
+              "base": {
+                "ref": "topic",
+                "sha": null,
+                "repository": null
+              },
+              "head": {
+                "ref": "work-8",
+                "sha": "0000000000000000000000000000000000000000",
+                "repository": "octo/demo"
+              },
+              "labels": []
             },
             "all": {
-              "number": 8,
+              "type": "pull-request",
+              "id": "8",
+              "href": "/pull/8",
               "title": "Stack change 8",
-              "state": "open",
-              "draft": false,
-              "author": "contributor",
-              "author_avatar_url": null,
               "updated_at": "2026-09-17T08:08:00Z",
-              "head_oid": "0000000000000000000000000000000000000000",
-              "merged": false
+              "actor": {
+                "name": "contributor",
+                "login": "contributor",
+                "avatar_url": null,
+                "is_bot": false,
+                "contributor_id": "gh:contributor"
+              },
+              "number": 8,
+              "state": "open",
+              "created_at": "2026-09-17T08:08:00Z",
+              "closed_at": null,
+              "merged_at": null,
+              "base": {
+                "ref": "topic",
+                "sha": null,
+                "repository": null
+              },
+              "head": {
+                "ref": "work-8",
+                "sha": "0000000000000000000000000000000000000000",
+                "repository": "octo/demo"
+              },
+              "labels": []
             }
           }
         }
@@ -169,26 +207,64 @@
           "updated_at": "2026-09-17T08:08:00Z",
           "leaders": {
             "open": {
-              "number": 8,
+              "type": "pull-request",
+              "id": "8",
+              "href": "/pull/8",
               "title": "Stack change 8",
-              "state": "open",
-              "draft": false,
-              "author": "contributor",
-              "author_avatar_url": null,
               "updated_at": "2026-09-17T08:08:00Z",
-              "head_oid": "0000000000000000000000000000000000000000",
-              "merged": false
+              "actor": {
+                "name": "contributor",
+                "login": "contributor",
+                "avatar_url": null,
+                "is_bot": false,
+                "contributor_id": "gh:contributor"
+              },
+              "number": 8,
+              "state": "open",
+              "created_at": "2026-09-17T08:08:00Z",
+              "closed_at": null,
+              "merged_at": null,
+              "base": {
+                "ref": "topic",
+                "sha": null,
+                "repository": null
+              },
+              "head": {
+                "ref": "work-8",
+                "sha": "0000000000000000000000000000000000000000",
+                "repository": "octo/demo"
+              },
+              "labels": []
             },
             "all": {
-              "number": 8,
+              "type": "pull-request",
+              "id": "8",
+              "href": "/pull/8",
               "title": "Stack change 8",
-              "state": "open",
-              "draft": false,
-              "author": "contributor",
-              "author_avatar_url": null,
               "updated_at": "2026-09-17T08:08:00Z",
-              "head_oid": "0000000000000000000000000000000000000000",
-              "merged": false
+              "actor": {
+                "name": "contributor",
+                "login": "contributor",
+                "avatar_url": null,
+                "is_bot": false,
+                "contributor_id": "gh:contributor"
+              },
+              "number": 8,
+              "state": "open",
+              "created_at": "2026-09-17T08:08:00Z",
+              "closed_at": null,
+              "merged_at": null,
+              "base": {
+                "ref": "topic",
+                "sha": null,
+                "repository": null
+              },
+              "head": {
+                "ref": "work-8",
+                "sha": "0000000000000000000000000000000000000000",
+                "repository": "octo/demo"
+              },
+              "labels": []
             }
           }
         }
@@ -267,26 +343,64 @@
           "updated_at": "2026-09-17T12:20:04Z",
           "leaders": {
             "open": {
-              "number": 7,
+              "type": "pull-request",
+              "id": "7",
+              "href": "/pull/7",
               "title": "Stack change 7",
-              "state": "open",
-              "draft": false,
-              "author": "contributor",
-              "author_avatar_url": null,
               "updated_at": "2026-09-17T08:07:00Z",
-              "head_oid": "0000000000000000000000000000000000000000",
-              "merged": false
+              "actor": {
+                "name": "contributor",
+                "login": "contributor",
+                "avatar_url": null,
+                "is_bot": false,
+                "contributor_id": "gh:contributor"
+              },
+              "number": 7,
+              "state": "open",
+              "created_at": "2026-09-17T08:07:00Z",
+              "closed_at": null,
+              "merged_at": null,
+              "base": {
+                "ref": "topic",
+                "sha": null,
+                "repository": null
+              },
+              "head": {
+                "ref": "work-7",
+                "sha": "0000000000000000000000000000000000000000",
+                "repository": "octo/demo"
+              },
+              "labels": []
             },
             "all": {
-              "number": 7,
+              "type": "pull-request",
+              "id": "7",
+              "href": "/pull/7",
               "title": "Stack change 7",
-              "state": "open",
-              "draft": false,
-              "author": "contributor",
-              "author_avatar_url": null,
               "updated_at": "2026-09-17T08:07:00Z",
-              "head_oid": "0000000000000000000000000000000000000000",
-              "merged": false
+              "actor": {
+                "name": "contributor",
+                "login": "contributor",
+                "avatar_url": null,
+                "is_bot": false,
+                "contributor_id": "gh:contributor"
+              },
+              "number": 7,
+              "state": "open",
+              "created_at": "2026-09-17T08:07:00Z",
+              "closed_at": null,
+              "merged_at": null,
+              "base": {
+                "ref": "topic",
+                "sha": null,
+                "repository": null
+              },
+              "head": {
+                "ref": "work-7",
+                "sha": "0000000000000000000000000000000000000000",
+                "repository": "octo/demo"
+              },
+              "labels": []
             }
           }
         },
@@ -322,37 +436,94 @@
           "updated_at": "2026-09-17T12:20:05Z",
           "leaders": {
             "open": {
-              "number": 8,
+              "type": "pull-request",
+              "id": "8",
+              "href": "/pull/8",
               "title": "Stack change 8",
-              "state": "open",
-              "draft": false,
-              "author": "contributor",
-              "author_avatar_url": null,
               "updated_at": "2026-09-17T12:20:04Z",
-              "head_oid": "0000000000000000000000000000000000000000",
-              "merged": false
+              "actor": {
+                "name": "contributor",
+                "login": "contributor",
+                "avatar_url": null,
+                "is_bot": false,
+                "contributor_id": "gh:contributor"
+              },
+              "number": 8,
+              "state": "open",
+              "created_at": "2026-09-17T08:08:00Z",
+              "closed_at": null,
+              "merged_at": null,
+              "base": {
+                "ref": "topic",
+                "sha": null,
+                "repository": null
+              },
+              "head": {
+                "ref": "work-8",
+                "sha": "0000000000000000000000000000000000000000",
+                "repository": "octo/demo"
+              },
+              "labels": []
             },
             "closed": {
-              "number": 10,
+              "type": "pull-request",
+              "id": "10",
+              "href": "/pull/10",
               "title": "Stack change 10",
-              "state": "closed",
-              "draft": false,
-              "author": "contributor",
-              "author_avatar_url": null,
               "updated_at": "2026-09-17T12:20:05Z",
-              "head_oid": "0000000000000000000000000000000000000000",
-              "merged": false
+              "actor": {
+                "name": "contributor",
+                "login": "contributor",
+                "avatar_url": null,
+                "is_bot": false,
+                "contributor_id": "gh:contributor"
+              },
+              "number": 10,
+              "state": "closed",
+              "created_at": "2026-09-17T08:10:00Z",
+              "closed_at": null,
+              "merged_at": null,
+              "base": {
+                "ref": "topic",
+                "sha": null,
+                "repository": null
+              },
+              "head": {
+                "ref": "work-10",
+                "sha": "0000000000000000000000000000000000000000",
+                "repository": "octo/demo"
+              },
+              "labels": []
             },
             "all": {
-              "number": 10,
+              "type": "pull-request",
+              "id": "10",
+              "href": "/pull/10",
               "title": "Stack change 10",
-              "state": "closed",
-              "draft": false,
-              "author": "contributor",
-              "author_avatar_url": null,
               "updated_at": "2026-09-17T12:20:05Z",
-              "head_oid": "0000000000000000000000000000000000000000",
-              "merged": false
+              "actor": {
+                "name": "contributor",
+                "login": "contributor",
+                "avatar_url": null,
+                "is_bot": false,
+                "contributor_id": "gh:contributor"
+              },
+              "number": 10,
+              "state": "closed",
+              "created_at": "2026-09-17T08:10:00Z",
+              "closed_at": null,
+              "merged_at": null,
+              "base": {
+                "ref": "topic",
+                "sha": null,
+                "repository": null
+              },
+              "head": {
+                "ref": "work-10",
+                "sha": "0000000000000000000000000000000000000000",
+                "repository": "octo/demo"
+              },
+              "labels": []
             }
           }
         }

@@ -27,6 +27,9 @@ status.
   boundaries, and each threat’s policy, evidence, and accepted risk
 - [Views, models, and routes](architecture/arch-views-models-routes.md): kinds, views,
   formats, and the route index
+- [Object data model, store, and views](architecture/arch-object-model.md): canonical
+  object primitives, `mb.objects` store and projections, view-header frames, and the
+  shared object list host
 - [Parity registry](architecture/arch-parity-registry.md): the route and functional
   tables that `devtools/check_parity.py` reads
 - [Inventory provider contract](architecture/arch-inventory-provider.md): the

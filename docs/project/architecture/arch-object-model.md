@@ -1,0 +1,115 @@
+# Object Data Model, Store, and Views
+
+**Status:** Phase 1 implemented (`mb-ihv9`): shared Python primitives
+(`metabrowser.objects`), `metab --show` canonical `object:` identity, aligned
+`--present` / `SelectionKind` tokens, shell-independent view-header frames
+(`static/view-header.js`), browser `mb.objects` store, collection, and projection
+handles (`static/plugin-sdk-views.js`), the on-demand `static/object-list.js` host, and
+the GitHub `pull-request` object summary, facet lanes, and `/pulls` wide-row page.
+Phases 2–4 (core object types, manifest declarations, and agent `ViewState` / `present`
+intents) remain planned in the
+[Object Data Model plan](../specs/active/plan-2026-11-14-object-data-model-and-views.md).
+
+Metabrowser models every browsed entity—files, folders, commits, pull requests, and
+future repository views—through one canonical type vocabulary, one shared browser object
+store, and shared view-shape hosts so summary rows, full pages, and cross-surface badges
+never drift into parallel ad-hoc schemas.
+
+## Python Primitives (`metabrowser.objects`)
+
+`src/metabrowser/objects/common.py` (re-exported by `metabrowser.objects`) defines
+closed Pydantic v2 wire models (`extra="forbid"`) with zero `softschema` or `jsonschema`
+import cost. `tests/test_objects_common.py` pins every contract and boundary check.
+
+- **Vocabulary:** `CORE_OBJECT_TYPES` (`file`, `folder`, `commit`, `ref`,
+  `working-tree-changes`, `repository`, `contributor`, `activity-item`),
+  `GITHUB_OBJECT_TYPES` (`pull-request`, `pull-stack`, `issue`), `OBJECT_TYPES`, and
+  `VIEW_SHAPES` (`compact-row`, `wide-row`, `page`, `summary`, `card`, `chip`,
+  `table-row`).
+- **Base header (`ObjectHeader`):** `type`, `id`, `href`, `title`, optional
+  `updated_at`, and optional `actor`.
+- **Shared value sub-objects:** `Reference`, `CollectionRef`, `Actor`, `ContributorId`,
+  `BranchSide`, `ChangeTotals`, `FolderTotals`, `Label`, `LabelColor`, `CommitSha`, and
+  `UtcTimestamp` (`format_utc_timestamp` / `parse_utc_timestamp`, fixed-width UTC
+  seconds `YYYY-MM-DDTHH:MM:SSZ` so ISO string order matches chronological order).
+- **Pull-request state (`PullRequestState`):**
+  `derive_pull_request_state(raw_state, *, draft=False, merged_at=None)` maps raw GitHub
+  fields to one four-valued token (`open`, `draft`, `merged`, `closed`).
+- **Collection envelopes:** `collection_envelope(items, ...)` standardizes collection
+  paging metadata (`items`, `total`, `next_after`, `complete`, `generation`,
+  `freshness`).
+- **CLI and app alignment:** `cli/show_cli.py` prints `object: <type> <id>` on every
+  `metab --show` response, and `cli/present.py` aligns `--present` target kinds and the
+  macOS app’s `SelectionKind` (`apps/macos/metab-contract.toml`) to canonical
+  object-type tokens with an explicit `is_root` boolean.
+
+## Browser Object Store (`mb.objects`)
+
+`static/plugin-sdk-views.js` instantiates one `MetabrowserObjectStore` singleton at
+`window.metabrowser.objects` (on demand inside the `sdk-views` bundle, adding zero bytes
+to the eager startup path).
+`tests/dom/object-store-session.js` (`cli-ui-object-store.tryscript.md`,
+`tests/test_object_store_session.py`) pins every invariant:
+
+- **Typed storage and atomic facets:** `get(ref)`, `put(object, opts?)`,
+  `subscribe(ref, listener)`, and `ensure(ref, opts?)` store canonical objects keyed by
+  `(scope, type, id)`. Each object merges base summaries and named facet lanes (such as
+  `changes` and `readiness`) independently with monotonic `facetRevisions`, preventing a
+  stale background response from overwriting fresher state.
+- **Collections and projections:** `registerCollection(name, factory)` /
+  `collection(ref)` expose normalized live collection handles (`rows`, `freshness`,
+  `more`, `refresh`, `subscribe`, `release`) shared across surfaces;
+  `registerProjection(name, factory)` / `projection(ref)` expose singleton aggregate
+  documents (such as repository pulse and overview projections) with
+  stale-while-revalidate caching, scope isolation, and explicit invalidation.
+- **Scope isolation:** `setScope(scopeKey)` and `invalidateScope(scopeKey)` partition
+  store entries by served source, revision pin, and authenticated reader so switching
+  pins or accounts cannot leak stale objects.
+- **View registry and refresh integration:** `registerType`,
+  `registerView(type, shape, renderer)`, `getView`, `registerRefreshPart`,
+  `prefetchList`, and `mountList` connect registered renderers to the shared list host
+  and navigation Refresh button.
+
+## Shared View-Header Frame and Object List Host
+
+- **View-header frame (`static/view-header.js`):** `renderFrameHtml` and `mountFrame`
+  (exposed to plugins as `mb.mountViewHeaderFrame`) provide the shell-independent
+  `.view-header` frame (optional eyebrow, heading row with icon, title, and metadata
+  line, `.view-header-end` corner slot, and `.tab-bar.view-header-tabs`) so route-backed
+  plugin pages share the exact header anatomy and tokens of files and folders
+  (`shell.view-header-frame` in the [Parity Registry](arch-parity-registry.md)).
+- **Object list host (`static/object-list.js`):** an on-demand ES module (`object-list`
+  bundle in `server.py`) exporting `createVariableWindow`, `createListModel`,
+  `describeHeaderFallback`, `paintHeaderFallback`, and `mountList`. It provides
+  variable-height virtual windowing, keyed DOM row reuse across refreshes and facet
+  arrivals, single roving `tabindex` keyboard navigation
+  (`ArrowUp`/`ArrowDown`/`J`/`K`/`Home`/`End`/`Enter`), optional collapsible group rows,
+  anchor-preserving scroll updates, and clean disposal
+  (`tests/dom/object-list-session.js`, `cli-ui-object-list.tryscript.md`,
+  `tests/test_object_list_session.py`).
+
+## First End-to-End Consumer: GitHub Pull Requests
+
+Phase 1 validates the whole architecture on GitHub pull requests without changing the
+SQLite catalog schema (`CATALOG_SCHEMA = 6` in `pull_catalog.py`):
+
+- **Server projection:** `PullRequestSummary(ObjectHeader)` and `project_pull_list_row`
+  in `builtin_plugins/github/pull_list.py` project every catalog row on
+  `GET /api/plugin/github/pulls`, `POST /api/plugin/github/pulls-refresh`, and
+  `GET /api/plugin/github/stacks` leaders to one canonical `pull-request` object summary
+  (`type`, `id`, `href`, `title`, `updated_at`, `actor`, `number`, `state`,
+  `created_at`, `closed_at`, `merged_at`, `base`, `head`, `labels`).
+- **Shared controller and facets:** `createPullsController` in `pulls-panel.js` seeds
+  `mb.objects` with canonical `pull-request` objects and publishes `changes` (from
+  `row-lines.js`) and `readiness` (from `row-readiness.js`) into keyed facet lanes while
+  keeping its own compact `PullRow` comparison structure small.
+- **Wide-row `/pulls` page:** `builtin_plugins/github/pulls-page.js` registers the
+  `pull-request` type, `wide-row` renderer, and `github.pulls` collection source,
+  mounting `/pulls` with `mb.mountViewHeaderFrame`, live Open / Closed / All filter
+  tabs, `mb.mountCounterpart`, and `mb.objects.mountList`
+  (`tests/dom/github-pulls-page-session.js`, `cli-ui-github-pulls-page.tryscript.md`,
+  `tests/test_github_pulls_page_chrome.py`).
+
+<!-- This document follows common-doc-guidelines.md.
+See github.com/jlevy/practical-prose and review guidelines before editing.
+-->

@@ -244,26 +244,64 @@ status: 200
       "updated_at": "2026-09-17T08:08:00Z",
       "leaders": {
         "open": {
-          "number": 8,
+          "type": "pull-request",
+          "id": "8",
+          "href": "/pull/8",
           "title": "Work item 8",
-          "state": "open",
-          "draft": false,
-          "author": "contributor",
-          "author_avatar_url": null,
           "updated_at": "2026-09-17T08:08:00Z",
-          "head_oid": "0000000000000000000000000000000000000000",
-          "merged": false
+          "actor": {
+            "name": "contributor",
+            "login": "contributor",
+            "avatar_url": null,
+            "is_bot": false,
+            "contributor_id": "gh:contributor"
+          },
+          "number": 8,
+          "state": "open",
+          "created_at": "2026-09-17T08:08:00Z",
+          "closed_at": null,
+          "merged_at": null,
+          "base": {
+            "ref": "topic",
+            "sha": null,
+            "repository": null
+          },
+          "head": {
+            "ref": "work-8",
+            "sha": "0000000000000000000000000000000000000000",
+            "repository": "octo/demo"
+          },
+          "labels": []
         },
         "all": {
-          "number": 8,
+          "type": "pull-request",
+          "id": "8",
+          "href": "/pull/8",
           "title": "Work item 8",
-          "state": "open",
-          "draft": false,
-          "author": "contributor",
-          "author_avatar_url": null,
           "updated_at": "2026-09-17T08:08:00Z",
-          "head_oid": "0000000000000000000000000000000000000000",
-          "merged": false
+          "actor": {
+            "name": "contributor",
+            "login": "contributor",
+            "avatar_url": null,
+            "is_bot": false,
+            "contributor_id": "gh:contributor"
+          },
+          "number": 8,
+          "state": "open",
+          "created_at": "2026-09-17T08:08:00Z",
+          "closed_at": null,
+          "merged_at": null,
+          "base": {
+            "ref": "topic",
+            "sha": null,
+            "repository": null
+          },
+          "head": {
+            "ref": "work-8",
+            "sha": "0000000000000000000000000000000000000000",
+            "repository": "octo/demo"
+          },
+          "labels": []
         }
       }
     },
@@ -343,26 +381,64 @@ status: 200
         "updated_at": "2026-09-17T08:08:00Z",
         "leaders": {
           "open": {
-            "number": 8,
+            "type": "pull-request",
+            "id": "8",
+            "href": "/pull/8",
             "title": "Work item 8",
-            "state": "open",
-            "draft": false,
-            "author": "contributor",
-            "author_avatar_url": null,
             "updated_at": "2026-09-17T08:08:00Z",
-            "head_oid": "0000000000000000000000000000000000000000",
-            "merged": false
+            "actor": {
+              "name": "contributor",
+              "login": "contributor",
+              "avatar_url": null,
+              "is_bot": false,
+              "contributor_id": "gh:contributor"
+            },
+            "number": 8,
+            "state": "open",
+            "created_at": "2026-09-17T08:08:00Z",
+            "closed_at": null,
+            "merged_at": null,
+            "base": {
+              "ref": "topic",
+              "sha": null,
+              "repository": null
+            },
+            "head": {
+              "ref": "work-8",
+              "sha": "0000000000000000000000000000000000000000",
+              "repository": "octo/demo"
+            },
+            "labels": []
           },
           "all": {
-            "number": 8,
+            "type": "pull-request",
+            "id": "8",
+            "href": "/pull/8",
             "title": "Work item 8",
-            "state": "open",
-            "draft": false,
-            "author": "contributor",
-            "author_avatar_url": null,
             "updated_at": "2026-09-17T08:08:00Z",
-            "head_oid": "0000000000000000000000000000000000000000",
-            "merged": false
+            "actor": {
+              "name": "contributor",
+              "login": "contributor",
+              "avatar_url": null,
+              "is_bot": false,
+              "contributor_id": "gh:contributor"
+            },
+            "number": 8,
+            "state": "open",
+            "created_at": "2026-09-17T08:08:00Z",
+            "closed_at": null,
+            "merged_at": null,
+            "base": {
+              "ref": "topic",
+              "sha": null,
+              "repository": null
+            },
+            "head": {
+              "ref": "work-8",
+              "sha": "0000000000000000000000000000000000000000",
+              "repository": "octo/demo"
+            },
+            "labels": []
           }
         }
       },
@@ -447,26 +523,64 @@ status: 202
         "updated_at": "2026-09-17T08:08:00Z",
         "leaders": {
           "open": {
-            "number": 8,
+            "type": "pull-request",
+            "id": "8",
+            "href": "/pull/8",
             "title": "Work item 8",
-            "state": "open",
-            "draft": false,
-            "author": "contributor",
-            "author_avatar_url": null,
             "updated_at": "2026-09-17T08:08:00Z",
-            "head_oid": "0000000000000000000000000000000000000000",
-            "merged": false
+            "actor": {
+              "name": "contributor",
+              "login": "contributor",
+              "avatar_url": null,
+              "is_bot": false,
+              "contributor_id": "gh:contributor"
+            },
+            "number": 8,
+            "state": "open",
+            "created_at": "2026-09-17T08:08:00Z",
+            "closed_at": null,
+            "merged_at": null,
+            "base": {
+              "ref": "topic",
+              "sha": null,
+              "repository": null
+            },
+            "head": {
+              "ref": "work-8",
+              "sha": "0000000000000000000000000000000000000000",
+              "repository": "octo/demo"
+            },
+            "labels": []
           },
           "all": {
-            "number": 8,
+            "type": "pull-request",
+            "id": "8",
+            "href": "/pull/8",
             "title": "Work item 8",
-            "state": "open",
-            "draft": false,
-            "author": "contributor",
-            "author_avatar_url": null,
             "updated_at": "2026-09-17T08:08:00Z",
-            "head_oid": "0000000000000000000000000000000000000000",
-            "merged": false
+            "actor": {
+              "name": "contributor",
+              "login": "contributor",
+              "avatar_url": null,
+              "is_bot": false,
+              "contributor_id": "gh:contributor"
+            },
+            "number": 8,
+            "state": "open",
+            "created_at": "2026-09-17T08:08:00Z",
+            "closed_at": null,
+            "merged_at": null,
+            "base": {
+              "ref": "topic",
+              "sha": null,
+              "repository": null
+            },
+            "head": {
+              "ref": "work-8",
+              "sha": "0000000000000000000000000000000000000000",
+              "repository": "octo/demo"
+            },
+            "labels": []
           }
         }
       },
@@ -541,26 +655,64 @@ status: 200
       "updated_at": "2026-09-17T08:08:00Z",
       "leaders": {
         "open": {
-          "number": 8,
+          "type": "pull-request",
+          "id": "8",
+          "href": "/pull/8",
           "title": "Work item 8",
-          "state": "open",
-          "draft": false,
-          "author": "contributor",
-          "author_avatar_url": null,
           "updated_at": "2026-09-17T08:08:00Z",
-          "head_oid": "0000000000000000000000000000000000000000",
-          "merged": false
+          "actor": {
+            "name": "contributor",
+            "login": "contributor",
+            "avatar_url": null,
+            "is_bot": false,
+            "contributor_id": "gh:contributor"
+          },
+          "number": 8,
+          "state": "open",
+          "created_at": "2026-09-17T08:08:00Z",
+          "closed_at": null,
+          "merged_at": null,
+          "base": {
+            "ref": "topic",
+            "sha": null,
+            "repository": null
+          },
+          "head": {
+            "ref": "work-8",
+            "sha": "0000000000000000000000000000000000000000",
+            "repository": "octo/demo"
+          },
+          "labels": []
         },
         "all": {
-          "number": 8,
+          "type": "pull-request",
+          "id": "8",
+          "href": "/pull/8",
           "title": "Work item 8",
-          "state": "open",
-          "draft": false,
-          "author": "contributor",
-          "author_avatar_url": null,
           "updated_at": "2026-09-17T08:08:00Z",
-          "head_oid": "0000000000000000000000000000000000000000",
-          "merged": false
+          "actor": {
+            "name": "contributor",
+            "login": "contributor",
+            "avatar_url": null,
+            "is_bot": false,
+            "contributor_id": "gh:contributor"
+          },
+          "number": 8,
+          "state": "open",
+          "created_at": "2026-09-17T08:08:00Z",
+          "closed_at": null,
+          "merged_at": null,
+          "base": {
+            "ref": "topic",
+            "sha": null,
+            "repository": null
+          },
+          "head": {
+            "ref": "work-8",
+            "sha": "0000000000000000000000000000000000000000",
+            "repository": "octo/demo"
+          },
+          "labels": []
         }
       }
     },
@@ -648,26 +800,64 @@ status: 202
         "updated_at": "2026-09-17T08:08:00Z",
         "leaders": {
           "open": {
-            "number": 8,
+            "type": "pull-request",
+            "id": "8",
+            "href": "/pull/8",
             "title": "Work item 8",
-            "state": "open",
-            "draft": false,
-            "author": "contributor",
-            "author_avatar_url": null,
             "updated_at": "2026-09-17T08:08:00Z",
-            "head_oid": "0000000000000000000000000000000000000000",
-            "merged": false
+            "actor": {
+              "name": "contributor",
+              "login": "contributor",
+              "avatar_url": null,
+              "is_bot": false,
+              "contributor_id": "gh:contributor"
+            },
+            "number": 8,
+            "state": "open",
+            "created_at": "2026-09-17T08:08:00Z",
+            "closed_at": null,
+            "merged_at": null,
+            "base": {
+              "ref": "topic",
+              "sha": null,
+              "repository": null
+            },
+            "head": {
+              "ref": "work-8",
+              "sha": "0000000000000000000000000000000000000000",
+              "repository": "octo/demo"
+            },
+            "labels": []
           },
           "all": {
-            "number": 8,
+            "type": "pull-request",
+            "id": "8",
+            "href": "/pull/8",
             "title": "Work item 8",
-            "state": "open",
-            "draft": false,
-            "author": "contributor",
-            "author_avatar_url": null,
             "updated_at": "2026-09-17T08:08:00Z",
-            "head_oid": "0000000000000000000000000000000000000000",
-            "merged": false
+            "actor": {
+              "name": "contributor",
+              "login": "contributor",
+              "avatar_url": null,
+              "is_bot": false,
+              "contributor_id": "gh:contributor"
+            },
+            "number": 8,
+            "state": "open",
+            "created_at": "2026-09-17T08:08:00Z",
+            "closed_at": null,
+            "merged_at": null,
+            "base": {
+              "ref": "topic",
+              "sha": null,
+              "repository": null
+            },
+            "head": {
+              "ref": "work-8",
+              "sha": "0000000000000000000000000000000000000000",
+              "repository": "octo/demo"
+            },
+            "labels": []
           }
         }
       },
@@ -742,26 +932,64 @@ status: 200
       "updated_at": "2026-09-17T08:08:00Z",
       "leaders": {
         "open": {
-          "number": 8,
+          "type": "pull-request",
+          "id": "8",
+          "href": "/pull/8",
           "title": "Work item 8",
-          "state": "open",
-          "draft": false,
-          "author": "contributor",
-          "author_avatar_url": null,
           "updated_at": "2026-09-17T08:08:00Z",
-          "head_oid": "0000000000000000000000000000000000000000",
-          "merged": false
+          "actor": {
+            "name": "contributor",
+            "login": "contributor",
+            "avatar_url": null,
+            "is_bot": false,
+            "contributor_id": "gh:contributor"
+          },
+          "number": 8,
+          "state": "open",
+          "created_at": "2026-09-17T08:08:00Z",
+          "closed_at": null,
+          "merged_at": null,
+          "base": {
+            "ref": "topic",
+            "sha": null,
+            "repository": null
+          },
+          "head": {
+            "ref": "work-8",
+            "sha": "0000000000000000000000000000000000000000",
+            "repository": "octo/demo"
+          },
+          "labels": []
         },
         "all": {
-          "number": 8,
+          "type": "pull-request",
+          "id": "8",
+          "href": "/pull/8",
           "title": "Work item 8",
-          "state": "open",
-          "draft": false,
-          "author": "contributor",
-          "author_avatar_url": null,
           "updated_at": "2026-09-17T08:08:00Z",
-          "head_oid": "0000000000000000000000000000000000000000",
-          "merged": false
+          "actor": {
+            "name": "contributor",
+            "login": "contributor",
+            "avatar_url": null,
+            "is_bot": false,
+            "contributor_id": "gh:contributor"
+          },
+          "number": 8,
+          "state": "open",
+          "created_at": "2026-09-17T08:08:00Z",
+          "closed_at": null,
+          "merged_at": null,
+          "base": {
+            "ref": "topic",
+            "sha": null,
+            "repository": null
+          },
+          "head": {
+            "ref": "work-8",
+            "sha": "0000000000000000000000000000000000000000",
+            "repository": "octo/demo"
+          },
+          "labels": []
         }
       }
     },
@@ -845,26 +1073,64 @@ status: 200
         "updated_at": "2026-09-17T08:08:00Z",
         "leaders": {
           "open": {
-            "number": 8,
+            "type": "pull-request",
+            "id": "8",
+            "href": "/pull/8",
             "title": "Work item 8",
-            "state": "open",
-            "draft": false,
-            "author": "contributor",
-            "author_avatar_url": null,
             "updated_at": "2026-09-17T08:08:00Z",
-            "head_oid": "0000000000000000000000000000000000000000",
-            "merged": false
+            "actor": {
+              "name": "contributor",
+              "login": "contributor",
+              "avatar_url": null,
+              "is_bot": false,
+              "contributor_id": "gh:contributor"
+            },
+            "number": 8,
+            "state": "open",
+            "created_at": "2026-09-17T08:08:00Z",
+            "closed_at": null,
+            "merged_at": null,
+            "base": {
+              "ref": "topic",
+              "sha": null,
+              "repository": null
+            },
+            "head": {
+              "ref": "work-8",
+              "sha": "0000000000000000000000000000000000000000",
+              "repository": "octo/demo"
+            },
+            "labels": []
           },
           "all": {
-            "number": 8,
+            "type": "pull-request",
+            "id": "8",
+            "href": "/pull/8",
             "title": "Work item 8",
-            "state": "open",
-            "draft": false,
-            "author": "contributor",
-            "author_avatar_url": null,
             "updated_at": "2026-09-17T08:08:00Z",
-            "head_oid": "0000000000000000000000000000000000000000",
-            "merged": false
+            "actor": {
+              "name": "contributor",
+              "login": "contributor",
+              "avatar_url": null,
+              "is_bot": false,
+              "contributor_id": "gh:contributor"
+            },
+            "number": 8,
+            "state": "open",
+            "created_at": "2026-09-17T08:08:00Z",
+            "closed_at": null,
+            "merged_at": null,
+            "base": {
+              "ref": "topic",
+              "sha": null,
+              "repository": null
+            },
+            "head": {
+              "ref": "work-8",
+              "sha": "0000000000000000000000000000000000000000",
+              "repository": "octo/demo"
+            },
+            "labels": []
           }
         }
       },
@@ -946,26 +1212,64 @@ status: 200
       "updated_at": "2026-09-17T08:08:00Z",
       "leaders": {
         "open": {
-          "number": 8,
+          "type": "pull-request",
+          "id": "8",
+          "href": "/pull/8",
           "title": "Work item 8",
-          "state": "open",
-          "draft": false,
-          "author": "contributor",
-          "author_avatar_url": null,
           "updated_at": "2026-09-17T08:08:00Z",
-          "head_oid": "0000000000000000000000000000000000000000",
-          "merged": false
+          "actor": {
+            "name": "contributor",
+            "login": "contributor",
+            "avatar_url": null,
+            "is_bot": false,
+            "contributor_id": "gh:contributor"
+          },
+          "number": 8,
+          "state": "open",
+          "created_at": "2026-09-17T08:08:00Z",
+          "closed_at": null,
+          "merged_at": null,
+          "base": {
+            "ref": "topic",
+            "sha": null,
+            "repository": null
+          },
+          "head": {
+            "ref": "work-8",
+            "sha": "0000000000000000000000000000000000000000",
+            "repository": "octo/demo"
+          },
+          "labels": []
         },
         "all": {
-          "number": 8,
+          "type": "pull-request",
+          "id": "8",
+          "href": "/pull/8",
           "title": "Work item 8",
-          "state": "open",
-          "draft": false,
-          "author": "contributor",
-          "author_avatar_url": null,
           "updated_at": "2026-09-17T08:08:00Z",
-          "head_oid": "0000000000000000000000000000000000000000",
-          "merged": false
+          "actor": {
+            "name": "contributor",
+            "login": "contributor",
+            "avatar_url": null,
+            "is_bot": false,
+            "contributor_id": "gh:contributor"
+          },
+          "number": 8,
+          "state": "open",
+          "created_at": "2026-09-17T08:08:00Z",
+          "closed_at": null,
+          "merged_at": null,
+          "base": {
+            "ref": "topic",
+            "sha": null,
+            "repository": null
+          },
+          "head": {
+            "ref": "work-8",
+            "sha": "0000000000000000000000000000000000000000",
+            "repository": "octo/demo"
+          },
+          "labels": []
         }
       }
     },

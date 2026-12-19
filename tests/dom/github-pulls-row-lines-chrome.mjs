@@ -131,7 +131,9 @@ const ANSWERS = {
     rows: rowsOf(lists.current.body.rows).map((row) => ({
       ...row,
       ...(row.number in TITLES ? { title: TITLES[row.number] } : {}),
-      ...(AVATARS.has(row.number) ? { author_avatar_url: AVATAR } : {}),
+      ...(AVATARS.has(row.number) && row.actor
+        ? { actor: { ...row.actor, avatar_url: AVATAR } }
+        : {}),
     })),
   },
   stacks: fixture("github-stacks-responses.json").empty.body,

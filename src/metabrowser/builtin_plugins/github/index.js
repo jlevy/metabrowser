@@ -13,7 +13,8 @@
 
 import { mountPullPage } from "./pull-page.js";
 import { pullStateIcon } from "./pull-state.js";
-import { mountPullsLanding, mountPullsPanel } from "./pulls-panel.js";
+import { mountPullsPage, registerPullRequestObjects } from "./pulls-page.js";
+import { mountPullsPanel } from "./pulls-panel.js";
 import { mountStackPage } from "./stack-page.js";
 
 export { pullStateIcon };
@@ -22,6 +23,8 @@ const mb = window.metabrowser;
 if (!mb) {
   throw new Error("metabrowser github plugin: SDK is unavailable");
 }
+
+registerPullRequestObjects(mb);
 
 mb.registerView("pull-request", "pull-request", {
   render: (container, ctx) => mountPullPage(container, ctx, mb),
@@ -33,5 +36,7 @@ mb.registerView("pull-stack", "pull-stack", {
 
 mb.registerView("pull-request-list", "pull-request-list", {
   render: (container, ctx) =>
-    ctx.pullsNav === undefined ? mountPullsLanding(container) : mountPullsPanel(container, ctx, mb),
+    ctx.pullsNav === undefined
+      ? mountPullsPage(container, ctx, mb)
+      : mountPullsPanel(container, ctx, mb),
 });

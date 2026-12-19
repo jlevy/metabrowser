@@ -86,40 +86,64 @@ status: 200
   "next_after": 105,
   "rows": [
     {
-      "number": 106,
+      "type": "pull-request",
+      "id": "106",
+      "href": "/pull/106",
       "title": "Work item 106",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T09:46:00Z",
       "updated_at": "2026-09-17T09:46:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 106,
+      "state": "open",
+      "created_at": "2026-09-17T09:46:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-106",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-106",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
+      "labels": []
     },
     {
-      "number": 105,
+      "type": "pull-request",
+      "id": "105",
+      "href": "/pull/105",
       "title": "Work item 105",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T09:45:00Z",
       "updated_at": "2026-09-17T09:45:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 105,
+      "state": "open",
+      "created_at": "2026-09-17T09:45:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-105",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-105",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
+      "labels": []
     }
   ]
 }
@@ -166,40 +190,64 @@ status: 200
   "next_after": 103,
   "rows": [
     {
-      "number": 104,
+      "type": "pull-request",
+      "id": "104",
+      "href": "/pull/104",
       "title": "Work item 104",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T09:44:00Z",
       "updated_at": "2026-09-17T09:44:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 104,
+      "state": "open",
+      "created_at": "2026-09-17T09:44:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-104",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-104",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
+      "labels": []
     },
     {
-      "number": 103,
+      "type": "pull-request",
+      "id": "103",
+      "href": "/pull/103",
       "title": "Work item 103",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T09:43:00Z",
       "updated_at": "2026-09-17T09:43:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 103,
+      "state": "open",
+      "created_at": "2026-09-17T09:43:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-103",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-103",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
+      "labels": []
     }
   ]
 }
@@ -251,78 +299,130 @@ status: 200
   "next_after": null,
   "rows": [
     {
-      "number": 6,
+      "type": "pull-request",
+      "id": "6",
+      "href": "/pull/6",
       "title": "Work item 6",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T08:06:00Z",
       "updated_at": "2026-09-17T08:06:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 6,
+      "state": "open",
+      "created_at": "2026-09-17T08:06:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-6",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-6",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
+      "labels": []
     },
     {
-      "number": 5,
+      "type": "pull-request",
+      "id": "5",
+      "href": "/pull/5",
       "title": "Work item 5",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T08:05:00Z",
       "updated_at": "2026-09-17T08:05:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 5,
+      "state": "open",
+      "created_at": "2026-09-17T08:05:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-5",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-5",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
+      "labels": []
     },
     {
-      "number": 10,
+      "type": "pull-request",
+      "id": "10",
+      "href": "/pull/10",
       "title": "WIP: draft the next page",
-      "state": "open",
-      "draft": true,
-      "merged_at": null,
-      "author": "maintainer",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "number": 10,
+      "state": "draft",
+      "created_at": "2026-09-16T10:57:23Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "wip",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "7a7d6596e515735d244dc1d942463c95851e139c",
-      "merged": false
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "wip",
+        "sha": "7a7d6596e515735d244dc1d942463c95851e139c",
+        "repository": "octo/demo"
+      },
+      "labels": []
     },
     {
-      "number": 7,
+      "type": "pull-request",
+      "id": "7",
+      "href": "/pull/7",
       "title": "Count to two in the app",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "forker",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
+      "actor": {
+        "name": "forker",
+        "login": "forker",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:forker"
+      },
+      "number": 7,
+      "state": "open",
+      "created_at": "2026-09-16T10:57:23Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "count-to-two",
-      "head_repository": "forker/demo",
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "count-to-two",
+        "sha": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a",
+        "repository": "forker/demo"
+      },
       "labels": [
-        "enhancement"
-      ],
-      "head_oid": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a",
-      "merged": false
+        {
+          "name": "enhancement",
+          "color": null,
+          "description": null
+        }
+      ]
     }
   ]
 }
@@ -412,40 +512,64 @@ status: 200
   "next_after": 5,
   "rows": [
     {
-      "number": 6,
+      "type": "pull-request",
+      "id": "6",
+      "href": "/pull/6",
       "title": "Work item 6",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T08:06:00Z",
       "updated_at": "2026-09-17T08:06:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 6,
+      "state": "open",
+      "created_at": "2026-09-17T08:06:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-6",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-6",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
+      "labels": []
     },
     {
-      "number": 5,
+      "type": "pull-request",
+      "id": "5",
+      "href": "/pull/5",
       "title": "Work item 5",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T08:05:00Z",
       "updated_at": "2026-09-17T08:05:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 5,
+      "state": "open",
+      "created_at": "2026-09-17T08:05:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-5",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-5",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
+      "labels": []
     }
   ]
 }
@@ -492,42 +616,64 @@ status: 200
   "next_after": null,
   "rows": [
     {
-      "number": 9,
+      "type": "pull-request",
+      "id": "9",
+      "href": "/pull/9",
       "title": "spam",
-      "state": "closed",
-      "draft": false,
-      "merged_at": null,
-      "author": null,
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
+      "actor": null,
+      "number": 9,
+      "state": "closed",
+      "created_at": "2026-09-16T10:57:23Z",
       "closed_at": "2026-09-16T19:00:00Z",
-      "base_ref": "topic",
-      "head_ref": "spam",
-      "head_repository": null,
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "spam",
+        "sha": "0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd",
+        "repository": null
+      },
       "labels": [
-        "invalid"
-      ],
-      "head_oid": "0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd",
-      "merged": false
+        {
+          "name": "invalid",
+          "color": null,
+          "description": null
+        }
+      ]
     },
     {
-      "number": 8,
+      "type": "pull-request",
+      "id": "8",
+      "href": "/pull/8",
       "title": "Say more in the guide",
-      "state": "closed",
-      "draft": false,
-      "merged_at": "2026-09-16T18:00:00Z",
-      "author": "maintainer",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "number": 8,
+      "state": "merged",
+      "created_at": "2026-09-16T10:57:23Z",
       "closed_at": "2026-09-16T18:00:00Z",
-      "base_ref": "topic",
-      "head_ref": "guide-more",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "8ae27617c9c475851b67ee69433d008836d112ba",
-      "merged": true
+      "merged_at": "2026-09-16T18:00:00Z",
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "guide-more",
+        "sha": "8ae27617c9c475851b67ee69433d008836d112ba",
+        "repository": "octo/demo"
+      },
+      "labels": []
     }
   ]
 }

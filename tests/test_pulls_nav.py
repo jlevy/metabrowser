@@ -258,7 +258,8 @@ def test_a_mirror_of_github_draws_the_tab_and_puts_it_in_front_at_its_addresses(
                 assert sidebar.count("Fetching pull requests…") == 1
                 if route.startswith("/pulls"):
                     preview = html.split('id="preview-pane"', 1)[1].split("</main>", 1)[0]
-                    assert "Select a pull request." in preview
+                    assert "pull-request-list-placeholder" in preview
+                    assert "data-preview-empty" in preview
                     assert 'class="spinner"' not in preview
             # The list's address adds no startup script a page elsewhere does not have.
             assert _startup_scripts(client.get("/pulls").text) == _startup_scripts(elsewhere)

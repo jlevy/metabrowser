@@ -484,8 +484,10 @@ const stories = {
       next_after: after,
       rows: Array.from({ length: count }, (_, i) => ({
         ...rows[0],
+        id: String(from - i),
+        href: `/pull/${from - i}`,
         number: from - i,
-        head_oid: String(from - i).padStart(40, "a"),
+        head: { ...rows[0].head, sha: String(from - i).padStart(40, "a") },
       })),
     });
     const gets = [];

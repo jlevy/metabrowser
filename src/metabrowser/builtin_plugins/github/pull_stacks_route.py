@@ -9,7 +9,11 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
 
 from metabrowser.builtin_plugins.github.pull_catalog import MAX_WINDOW, catalog_rows
-from metabrowser.builtin_plugins.github.pull_list import ListedRepository, PullListRow
+from metabrowser.builtin_plugins.github.pull_list import (
+    ListedRepository,
+    PullListRow,
+    project_pull_list_row,
+)
 from metabrowser.builtin_plugins.github.pull_list_route import served_repository
 from metabrowser.builtin_plugins.github.pull_stacks import (
     last_refresh,
@@ -216,19 +220,7 @@ def _assign_leaders(stacks: list[dict[str, Any]], rows: dict[int, PullListRow]) 
             if available:
                 claimed.update(row.number for row in available)
                 lead = max(available, key=lambda row: (row.updated_at, row.number))
-                stack["leaders"][name] = lead.model_dump(
-                    mode="json",
-                    include={
-                        "number",
-                        "title",
-                        "state",
-                        "draft",
-                        "author",
-                        "author_avatar_url",
-                        "updated_at",
-                        "head_oid",
-                    },
-                ) | {"merged": lead.merged}
+                stack["leaders"][name] = project_pull_list_row(lead)
 
 
 def envelope_etag(envelope: StackEnvelope) -> str:

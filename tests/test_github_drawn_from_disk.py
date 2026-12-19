@@ -480,7 +480,13 @@ def _rows(_built: Built, result: Invocation) -> None:
     numbers = [row["number"] for row in listed["rows"]]
     assert numbers[0] == 106 and 7 in numbers and CORE_PULL not in numbers
     seven = next(row for row in listed["rows"] if row["number"] == 7)
-    assert seven["title"] and seven["author"] and seven["updated_at"] and seven["head_oid"]
+    assert (
+        seven["title"]
+        and seven["actor"]
+        and seven["actor"]["login"]
+        and seven["updated_at"]
+        and seven["head"]["sha"]
+    )
 
 
 def _search(_built: Built, result: Invocation) -> None:
@@ -865,7 +871,14 @@ def _avatar_gap(built: Built, patch: pytest.MonkeyPatch, _tmp: Path) -> None:
     ran = run_offline(spawns, ["--api", f"{ROUTES}/pull?number=7"])
     url = answer(ran.result)["record"]["pull"]["author_avatar_url"]
     rows = answer(run_offline(spawns, ["--api", f"{ROUTES}/pulls?state=open"]).result)["rows"]
-    urls = [url, *(row["author_avatar_url"] for row in rows if row["author_avatar_url"])]
+    urls = [
+        url,
+        *(
+            row["actor"]["avatar_url"]
+            for row in rows
+            if row["actor"] and row["actor"]["avatar_url"]
+        ),
+    ]
     assert KEPT_AVATAR in urls
     if not all(each.startswith("/") for each in urls):
         raise StillAGap("the image is GitHub's, held only by the browser's HTTP cache")
