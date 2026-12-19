@@ -296,7 +296,7 @@
       }
       // Status badge for JSONL kinds. It changes its label in place, Running to Live and Live
       // to Run ended, so it sits in a slot as wide as the widest label from first paint.
-      if (data.type === "jsonl" && data.summary) {
+      if (data.type === "jsonl" && data.summary && !data.projection_limited) {
         const statusSummary = data.summary;
         const statusBadge = statusSummary.is_done
           ? statusSummary.is_error

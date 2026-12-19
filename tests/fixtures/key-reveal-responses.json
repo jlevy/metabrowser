@@ -186,6 +186,16 @@
               "printable": false,
               "print_profile": "plain",
               "render_runtime": null
+            },
+            {
+              "id": "tail",
+              "label": "Tail",
+              "key": "l",
+              "default": false,
+              "container_class": "content-body",
+              "printable": false,
+              "print_profile": "plain",
+              "render_runtime": "client"
             }
           ]
         }

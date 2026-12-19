@@ -1,0 +1,23 @@
+.log-tail-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--menu-row-inset);
+  margin-block-end: var(--pane-header-padding-y);
+}
+
+.log-tail-status {
+  margin: 0;
+  color: var(--muted);
+}
+
+.log-tail-scroll {
+  max-block-size: 65dvh;
+  overflow: auto;
+}
+
+.log-tail-output {
+  margin: 0;
+  font: var(--mono-block-font-size) / 1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

@@ -59,12 +59,11 @@ def test_every_kind_keeps_its_view_keys_clear_of_each_other_and_the_shell() -> N
         assert [key for key, count in taken.items() if count > 1] == [], kind
         assert check_view_keys(kind, _declared_views(kind)).problems == [], kind
 
-        # A view a plugin offers is served only where its predicate accepts the folder or
-        # the file, so a request with neither in hand does not list it.
+        # A request without a target omits conditional offers and live-file views.
         offered = [
             str(view["key"])
             for view in _declared_views(kind)
-            if "key" in view and _is_offered(kind, view)
+            if "key" in view and (_is_offered(kind, view) or view.get("local_file"))
         ]
         served = [view.get("key") for view in server._views_for_kind(kind)]
         assert [key for key in served if key is not None] == [

@@ -165,7 +165,7 @@ def test_recording_is_what_the_application_answers(
         "docs": ["o", "m"],
         "README.md": ["v", "s"],
         "data.json": ["a", "v", "s"],
-        "session.jsonl": ["e", "v", "c", "s"],
+        "session.jsonl": ["e", "v", "c", "s", "l"],
         "page.html": ["v", "s"],
     }
     assert [view["id"] for view in recorded["folder"]["inactive_html"]["body"]["views"]] == [

@@ -445,7 +445,9 @@ def test_a_compound_name_opens_as_the_same_kind_on_both(tmp_path: Path) -> None:
     for name, (_body, expected_type, expected_kind) in COMPOUND_NAMES.items():
         assert (folder[name]["type"], folder[name]["kind"]) == (expected_type, expected_kind), name
         assert (pinned[name]["type"], pinned[name]["kind"]) == (expected_type, expected_kind), name
-        assert _view_ids(folder[name]) == _view_ids(pinned[name]), name
+        expected_live_views = ["tail"] if expected_kind == "agent-log" else []
+        assert _view_ids(folder[name]) == _view_ids(pinned[name]) + expected_live_views, name
+        assert "tail" not in _view_ids(pinned[name]), name
         assert folder[name].get("summary") == pinned[name].get("summary"), name
         assert folder[name].get("frontmatter") == pinned[name].get("frontmatter"), name
         # A folder's JSONL and image envelopes carry no ``ext``; a pin's always does.
