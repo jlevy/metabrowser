@@ -132,10 +132,11 @@ Implementation, review, and measurement work currently tracked.
   outcome, and what started it; the causes of GitHub failures in the page; browser
   reports of waits that never ended; then views of the log in Metabrowser
 - [Object data model, views, and view state](specs/active/plan-2026-11-14-object-data-model-and-views.md):
-  redesigned single-spec plan unifying objects, collections, shared aggregate
-  projections, server-composed activity feeds, plugin declarations, and CLI-complete
-  agent view state (aligned with Repository Pulse, Issues, and local SQLite WAL and
-  hybrid blob caching; Host Mode decoupled under `mb-ycjx`)
+  approved single-spec plan unifying objects, collections, shared aggregate projections,
+  server-composed activity feeds, plugin declarations, and CLI-complete agent view state
+  (Track Order A ahead of Repository Pulse and Issues, over the shipped
+  `CATALOG_SCHEMA = 6` SQLite WAL and hybrid blob cache; Host Mode decoupled under
+  `mb-ycjx`)
 - [Operational views of Claude Code and Codex](specs/active/plan-2026-11-19-agent-operations-views.md):
   agent homes, sessions, logs, and charts shipped; later usage and latency views remain
   planned.
