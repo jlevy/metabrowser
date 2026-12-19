@@ -1,0 +1,28 @@
+created_at: 2026-12-19T16:24:27.739Z
+ops:
+  - bead_id: is-01m7f2vek3t6sca32adhd4gq33
+    external_id: 57820908-dc29-41e5-bba7-21e54f4df749
+    kind: update_issue
+    patch:
+      description: "Approved 4-phase plan
+        (docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md,
+        merged in PR #1125, superseding PR #570). All decisions OD-1 through OD-8
+        settled as Option A (including Track Order A and OD-8 keymap: Issues=I,
+        sqlite/fsqlite Info=D, folder Files=L). Prerequisite SQLite WAL +
+        ProviderBlobStore cache (CATALOG_SCHEMA = 6, mb-vzw0) is live on main."
+      title: Object data model, views, and view state
+  - bead_id: is-01m7f2vek3t6sca32adhd4gq33
+    block: |-
+      ⟦tbd⟧
+      `mb-g5d8` · epic · in_progress · P0
+      Spec: [plan-2026-11-14-object-data-model-and-views.md](https://github.com/jlevy/metabrowser/blob/main/docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md)
+      Children: 21 (0 ready)
+      Bead: `tbd show mb-g5d8`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: 57820908-dc29-41e5-bba7-21e54f4df749
+    kind: splice_description
+provider: linear
+run_id: 01ma7hwxatc15pkc87b15mc7cn
+type: in
