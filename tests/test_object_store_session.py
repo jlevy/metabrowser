@@ -1,0 +1,121 @@
+"""The shared browser object store (`mb.objects`) and SDK view-header frame, held to invariants.
+
+tests/dom/object-store-session.js runs the production `static/plugin-sdk-views.js` and
+`static/view-header.js` without a browser, and `cli-ui-object-store.tryscript.md` pins its
+record. These tests assert the invariants that must hold regardless of internal changes.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.required_tools import require_node
+
+ROOT = Path(__file__).resolve().parents[1]
+SESSION = ROOT / "tests" / "dom" / "object-store-session.js"
+SESSION_TIMEOUT_S = 30
+
+
+@pytest.fixture(scope="module")
+def steps() -> dict[str, dict[str, Any]]:
+    require_node()
+    result = subprocess.run(
+        ["node", str(SESSION)],
+        capture_output=True,
+        text=True,
+        timeout=SESSION_TIMEOUT_S,
+        check=False,
+        cwd=ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    return {step["step"]: step for step in json.loads(result.stdout)["steps"]}
+
+
+def test_normalizer_merge_precedence_and_atomic_facets(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps["strict normalizer, merge precedence, and atomic keyed facets"]
+    assert [entry["error"] for entry in step["rejected"]] == [
+        "TypeError",
+        "TypeError",
+        "TypeError",
+    ]
+    assert step["titleAfterStale"] == "Initial title"
+    assert step["idempotentDelta"] == 0
+    assert step["finalSummaryAndFacets"] == {
+        "title": "Updated title",
+        "readiness": {"verdict": "ready"},
+        "changes": {"files": 3, "additions": 20, "deletions": 4},
+    }
+
+
+def test_coalesced_ensure_isolates_caller_cancellation(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps["coalesced ensure with independent caller cancellation"]
+    assert step["loadCalls"] == 1
+    assert step["p1Aborted"] is True
+    assert step["abortedWhileWaiterRemains"] is False
+    assert step["company"] == "Analytical Engine"
+    assert step["cachedSame"] is True
+
+
+def test_shared_projection_handle_and_embedded_object_seeding(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps["ref-counted shared projection handle and embedded object seeding"]
+    assert step["reads"] == 1
+    assert step["refreshes"] == 2
+    assert step["initialStates"] == ["pending", "current"]
+    assert step["seededContributor"] == "Ada"
+    assert step["refreshErrored"] is True
+    assert step["afterFailure"] == {"freshness": "stale", "commits": 42}
+    assert step["afterSuccess"] == {"freshness": "current", "commits": 45}
+
+
+def test_scope_isolation_refresh_plan_and_closed_registries(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps["pin scoping, repository persistence, refresh-plan bridge, and closed shapes"]
+    assert step["afterPinSwitch"] == {"commitPresent": False, "pullPresent": True}
+    assert step["afterRepoSwitch"] == {"pullPresent": False}
+    assert step["providedParts"] == ["pulls", "released:pulls"]
+    assert step["badShapeRejected"] is True
+    assert step["afterCursorRejected"] is True
+
+
+def test_shared_collection_handle_paging_refresh_facets_and_release(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "ref-counted shared collection handle: paging, refresh, live facet propagation, and release"
+    ]
+    assert step["afterFirstPage"] == {"opened": 1, "ids": ["1"], "freshness": "current"}
+    assert step["afterLoadMore"] == {"ids": ["1", "2"], "pageCalls": 2}
+    assert step["facetNotifiedCollection"] is True
+    assert step["afterRefresh"] == {
+        "ids": ["3", "1"],
+        "refreshCalls": 1,
+        "readinessKept": "ready",
+    }
+    assert step["releasedAfterFirst"] == 0
+    assert step["releasedAfterLast"] == 1
+
+
+def test_sdk_view_header_frame_updates_in_place_and_disposes(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps["SDK view-header frame renders, updates in place, and disposes cleanly"]
+    assert step["htmlEscapedTitle"] is True
+    assert step["htmlHasRuled"] is True
+    assert step["initialHadRuled"] is True
+    assert step["initialCounterpart"] is True
+    assert step["sameElementAfterUpdate"] is True
+    assert step["tabbedAfterUpdate"] is True
+    assert step["ruledAfterClearingTabs"] is True
+    assert step["hostEmptyAfterDispose"] is True

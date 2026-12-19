@@ -682,6 +682,7 @@ def test_nav_like_row_sets_share_the_vertical_keyboard_contract() -> None:
         (REPO_ROOT / BUILTIN_PLUGINS / f"table/{name}").read_text(encoding="utf-8")
         for name in ("table-model.js", "table-view.js")
     )
+    object_list = (STATIC / "object-list.js").read_text(encoding="utf-8")
 
     assert "### Navigational Row Collections" in design
     assert "test_nav_like_row_sets_share_the_vertical_keyboard_contract" in design
@@ -691,6 +692,7 @@ def test_nav_like_row_sets_share_the_vertical_keyboard_contract() -> None:
         (pulls, "nav.move("),
         (pull_files, "nav.moveFile("),
         (table, "moveFocus("),
+        (object_list, "moveFocus("),
     ):
         assert movement_helper in source
         assert '"ArrowUp"' in source
@@ -2170,6 +2172,10 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "event_log/event-log-views.js": ('"disclosure-toggle event-log-row-head"',),
     "structured-tree.js": ('" srow-container disclosure-toggle"',),
     "structured-node-table.js": ('"structured-branch-toggle disclosure-toggle"',),
+    "object-list.js": (
+        '"mb-object-disclosure disclosure-toggle"',
+        '"mb-object-section-toggle disclosure-toggle"',
+    ),
     "markdown/inert-toc.js": ('"kpress-toc-toggle disclosure-toggle"',),
     "markdown/frontmatter-view.js": (
         'summary.className = "section-disclosure-trigger disclosure-toggle"',
@@ -2353,6 +2359,8 @@ _TOGGLE_CLASSES: frozenset[str] = frozenset(
         "github-pull-stack-trigger",
         "github-pull-stack-members-toggle",
         "summary-toggle",
+        "mb-object-disclosure",
+        "mb-object-section-toggle",
     }
 )
 # One compound selector that names a toggle: its marker class, a component class, or a
@@ -3371,11 +3379,18 @@ def test_live_updates_follow_automatically_by_construction() -> None:
         encoding="utf-8"
     )
     table_view = (REPO_ROOT / BUILTIN_PLUGINS / "table/table-view.js").read_text(encoding="utf-8")
+    object_list_view = (STATIC / "object-list.js").read_text(encoding="utf-8")
     assert "preserveScrollAnchor(" in pull_files_view, (
         "pull-files-view.js must anchor scrolled live updates via preserveScrollAnchor"
     )
     assert "anchoredScrollTop(" in table_view, (
         "table-view.js must anchor virtualized live updates via anchoredScrollTop"
+    )
+    assert "preserveScrollAnchor(" in object_list_view, (
+        "object-list.js must anchor unwindowed live updates via preserveScrollAnchor"
+    )
+    assert "anchoredScrollTop(" in object_list_view, (
+        "object-list.js must anchor virtualized live updates via anchoredScrollTop"
     )
 
     forbidden = re.compile(

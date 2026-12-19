@@ -4140,7 +4140,924 @@
     return mount(host, mb, options);
   };
 
+  // ── Object store, collections, projections, and views (mb.objects) ────────────
+  //
+  // Lives in the single `sdk-views` on-demand bundle so every view and plugin sees
+  // `window.metabrowser.objects` synchronously with zero eager startup bytes and zero extra
+  // waterfall round trips. `window.MetabrowserObjectStore.createObjectStore` is a pure
+  // factory tested directly in Node (`tests/dom/object-store-session.js`).
+
+  const OBJECT_TYPE_TOKEN_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+  const OBJECT_UTC_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+  const OBJECT_VALID_SHAPES = new Set(["nav-row", "wide-row", "card", "page"]);
+  const OBJECT_VALID_SCOPES = new Set(["revision", "repository", "root"]);
+  const OBJECT_VALID_FRESHNESS = new Set([
+    "absent",
+    "pending",
+    "current",
+    "stale",
+    "refreshing",
+    "error",
+  ]);
+  const DEFAULT_MAX_TYPE_ENTRIES = 2000;
+
+  /**
+   * Deterministic canonical key for an object reference `{type, id}`.
+   *
+   * @param {{type: string, id: string}} ref
+   * @returns {string}
+   */
+  function canonicalObjectKey(ref) {
+    if (
+      !ref ||
+      typeof ref !== "object" ||
+      typeof ref.type !== "string" ||
+      !OBJECT_TYPE_TOKEN_RE.test(ref.type) ||
+      typeof ref.id !== "string"
+    ) {
+      throw new TypeError("object reference requires canonical type and string id");
+    }
+    return `${ref.type}\0${ref.id}`;
+  }
+
+  /**
+   * Deterministic canonical key for `{name, params?, parent?}`. Refuses pagination cursor
+   * `after` in `params`.
+   *
+   * @param {{name: string, params?: Record<string, string> | null, parent?: {type: string, id: string} | null}} ref
+   * @returns {string}
+   */
+  function canonicalParameterizedKey(ref) {
+    if (
+      !ref ||
+      typeof ref !== "object" ||
+      typeof ref.name !== "string" ||
+      !OBJECT_TYPE_TOKEN_RE.test(ref.name)
+    ) {
+      throw new TypeError("collection/projection reference requires canonical lowercase name");
+    }
+    const params = ref.params && typeof ref.params === "object" ? ref.params : {};
+    const paramKeys = Object.keys(params).sort();
+    const parts = [];
+    for (const key of paramKeys) {
+      if (key === "after") {
+        throw new TypeError(
+          "collection/projection params must not include pagination cursor 'after'",
+        );
+      }
+      const value = params[key];
+      if (value !== undefined) {
+        parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
+      }
+    }
+    const parentPart = ref.parent ? canonicalObjectKey(ref.parent) : "";
+    return `${ref.name}\0${parentPart}\0${parts.join("&")}`;
+  }
+
+  /**
+   * Strict header validation run on every object entering the store.
+   *
+   * @param {unknown} raw
+   * @returns {MetabrowserObjectRecord}
+   */
+  function validateObjectHeader(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new TypeError("object record must be a plain object");
+    }
+    const obj = /** @type {Record<string, unknown>} */ (raw);
+    if (typeof obj.type !== "string" || !OBJECT_TYPE_TOKEN_RE.test(obj.type)) {
+      throw new TypeError(`invalid object type: ${String(obj.type)}`);
+    }
+    if (typeof obj.id !== "string") {
+      throw new TypeError(`object ${obj.type} requires string id`);
+    }
+    if (typeof obj.href !== "string" || obj.href.length === 0) {
+      throw new TypeError(`object ${obj.type}/${obj.id} requires non-empty href`);
+    }
+    if (typeof obj.title !== "string") {
+      throw new TypeError(`object ${obj.type}/${obj.id} requires string title`);
+    }
+    if (
+      obj.updated_at !== null &&
+      obj.updated_at !== undefined &&
+      (typeof obj.updated_at !== "string" || !OBJECT_UTC_TIMESTAMP_RE.test(obj.updated_at))
+    ) {
+      throw new TypeError(`object ${obj.type}/${obj.id} has invalid updated_at timestamp`);
+    }
+    if (obj.actor !== null && obj.actor !== undefined) {
+      if (typeof obj.actor !== "object" || Array.isArray(obj.actor)) {
+        throw new TypeError(`object ${obj.type}/${obj.id} actor must be an object or null`);
+      }
+      const actor = /** @type {Record<string, unknown>} */ (obj.actor);
+      if (typeof actor.name !== "string") {
+        throw new TypeError(`object ${obj.type}/${obj.id} actor requires string name`);
+      }
+    }
+    return /** @type {MetabrowserObjectRecord} */ ({
+      ...obj,
+      updated_at: obj.updated_at === undefined ? null : obj.updated_at,
+      actor: obj.actor === undefined ? null : obj.actor,
+    });
+  }
+
+  /**
+   * Compare two fixed-width UTC-second timestamps (`null` sorts older than any timestamp).
+   *
+   * @param {string | null} candidate
+   * @param {string | null} current
+   * @returns {boolean}
+   */
+  function isStrictlyNewerTimestamp(candidate, current) {
+    if (candidate === null) {
+      return false;
+    }
+    if (current === null) {
+      return true;
+    }
+    return candidate > current;
+  }
+
+  /**
+   * Create an isolated `mb.objects` store instance (objects, atomic facets, collections,
+   * ref-counted projections, view registry, pin/repository scoping, and refresh-plan bridge).
+   *
+   * @param {{
+   *   loadListModule?: () => Promise<MetabrowserObjectListModule>,
+   *   prefetchListModule?: () => void,
+   *   getScope?: () => {revision?: string | null, repository?: string | null},
+   *   provideRefreshPart?: (id: MetabrowserRefreshPart, fn: () => unknown) => () => void,
+   * }} [deps]
+   * @returns {MetabrowserObjectsApi}
+   */
+  function createObjectStore(deps = {}) {
+    /**
+     * @typedef {{
+     *   summary: MetabrowserObjectRecord,
+     *   feedGenerations: Map<string, string | number>,
+     *   facets: Map<string, {value: unknown, revision: string | number | null}>,
+     *   snapshot: MetabrowserObjectRecord,
+     * }} StoredEntry
+     */
+
+    /** @type {Map<string, {normalize?: (raw: unknown) => unknown, load?: MetabrowserObjectLoader, scope: "revision" | "repository" | "root", maxEntries: number}>} */
+    const types = new Map();
+    /** @type {Map<string, Map<string, StoredEntry>>} */
+    const tables = new Map();
+    /** @type {Map<string, Set<(obj: MetabrowserObjectRecord | undefined) => void>>} */
+    const objectListeners = new Map();
+    /** @type {Map<string, {promise: Promise<MetabrowserObjectRecord | undefined>, controller: AbortController, waiters: number}>} */
+    const inFlightEnsures = new Map();
+    /** @type {Map<string, MetabrowserObjectViewSpec>} */
+    const views = new Map();
+    /** @type {Map<string, MetabrowserCollectionFactory>} */
+    const collectionFactories = new Map();
+    /** @type {Map<string, {scope: "revision" | "repository" | "root", handle: MetabrowserCollectionSource, refs: number}>} */
+    const activeCollections = new Map();
+    /** @type {Map<string, MetabrowserProjectionFactory>} */
+    const projectionFactories = new Map();
+    /**
+     * @typedef {{
+     *   key: string,
+     *   ref: MetabrowserProjectionRef,
+     *   scope: "revision" | "repository" | "root",
+     *   value: unknown,
+     *   freshness: MetabrowserFreshness,
+     *   error: unknown,
+     *   refs: number,
+     *   listeners: Set<() => void>,
+     *   inFlight: Promise<unknown> | null,
+     *   source: MetabrowserProjectionSource,
+     * }} ActiveProjection
+     */
+    /** @type {Map<string, ActiveProjection>} */
+    const activeProjections = new Map();
+
+    const initialScope = deps.getScope?.() ?? {};
+    let revisionScope = /** @type {string | null} */ (initialScope.revision ?? null);
+    let repositoryScope = /** @type {string | null} */ (initialScope.repository ?? null);
+    let listPrefetched = false;
+
+    /** @param {string} type */
+    function scopeForType(type) {
+      const reg = types.get(type);
+      if (reg) {
+        return reg.scope;
+      }
+      if (
+        type === "pull-request" ||
+        type === "pull-stack" ||
+        type === "issue" ||
+        type === "release"
+      ) {
+        return "repository";
+      }
+      return "revision";
+    }
+
+    /** @param {string} type */
+    function tableFor(type) {
+      let table = tables.get(type);
+      if (!table) {
+        table = new Map();
+        tables.set(type, table);
+      }
+      return table;
+    }
+
+    /** @param {StoredEntry} entry */
+    function rebuildSnapshot(entry) {
+      /** @type {Record<string, unknown>} */
+      const merged = { ...entry.summary };
+      for (const [facetName, facet] of entry.facets.entries()) {
+        merged[facetName] = facet.value;
+      }
+      entry.snapshot = Object.freeze(/** @type {MetabrowserObjectRecord} */ (merged));
+      return entry.snapshot;
+    }
+
+    /** @param {string} key @param {MetabrowserObjectRecord | undefined} snapshot */
+    function notifyObject(key, snapshot) {
+      const listeners = objectListeners.get(key);
+      if (!listeners || listeners.size === 0) {
+        return;
+      }
+      for (const listener of [...listeners]) {
+        try {
+          listener(snapshot);
+        } catch (error) {
+          console.error("metabrowser objects subscriber error", error);
+        }
+      }
+    }
+
+    /** @param {string} type @param {Map<string, StoredEntry>} table */
+    function enforceCap(type, table) {
+      const maxEntries = types.get(type)?.maxEntries ?? DEFAULT_MAX_TYPE_ENTRIES;
+      if (table.size <= maxEntries) {
+        return;
+      }
+      for (const key of table.keys()) {
+        if (table.size <= maxEntries) {
+          break;
+        }
+        const subs = objectListeners.get(key);
+        if (subs && subs.size > 0) {
+          continue;
+        }
+        table.delete(key);
+      }
+    }
+
+    /**
+     * Drop every object table, collection, and projection matching *targetScope*.
+     *
+     * @param {"revision" | "repository" | "root"} targetScope
+     */
+    function invalidateScope(targetScope) {
+      for (const [type, table] of tables.entries()) {
+        if (scopeForType(type) !== targetScope) {
+          continue;
+        }
+        const keys = [...table.keys()];
+        table.clear();
+        for (const key of keys) {
+          notifyObject(key, undefined);
+        }
+      }
+      for (const [key, entry] of activeCollections.entries()) {
+        if (entry.scope === targetScope) {
+          entry.handle.release?.();
+          activeCollections.delete(key);
+        }
+      }
+      for (const [key, proj] of activeProjections.entries()) {
+        if (proj.scope === targetScope) {
+          proj.value = undefined;
+          proj.freshness = "absent";
+          proj.error = null;
+          proj.inFlight = null;
+          for (const listener of [...proj.listeners]) {
+            try {
+              listener();
+            } catch (error) {
+              console.error("metabrowser projection listener error", error);
+            }
+          }
+          if (proj.refs <= 0) {
+            proj.source.dispose?.();
+            activeProjections.delete(key);
+          }
+        }
+      }
+    }
+
+    /** @param {{revision?: string | null, repository?: string | null}} next */
+    function setScope(next) {
+      if (next.revision !== undefined && next.revision !== revisionScope) {
+        revisionScope = next.revision;
+        invalidateScope("revision");
+      }
+      if (next.repository !== undefined && next.repository !== repositoryScope) {
+        repositoryScope = next.repository;
+        invalidateScope("repository");
+      }
+    }
+
+    /** @param {string} type @param {MetabrowserObjectTypeRegistration} spec */
+    function registerType(type, spec) {
+      if (typeof type !== "string" || !OBJECT_TYPE_TOKEN_RE.test(type)) {
+        throw new TypeError(`registerType: invalid canonical type token ${String(type)}`);
+      }
+      const scope = spec.scope ?? scopeForType(type);
+      if (!OBJECT_VALID_SCOPES.has(scope)) {
+        throw new TypeError(`registerType: invalid scope ${String(scope)}`);
+      }
+      const maxEntries =
+        typeof spec.maxEntries === "number" &&
+        Number.isFinite(spec.maxEntries) &&
+        spec.maxEntries > 0
+          ? Math.floor(spec.maxEntries)
+          : DEFAULT_MAX_TYPE_ENTRIES;
+      types.set(type, {
+        normalize: typeof spec.normalize === "function" ? spec.normalize : undefined,
+        load: typeof spec.load === "function" ? spec.load : undefined,
+        scope,
+        maxEntries,
+      });
+    }
+
+    /** @param {string} type @param {MetabrowserObjectShape} shape @param {MetabrowserObjectViewSpec} view */
+    function registerView(type, shape, view) {
+      if (typeof type !== "string" || !OBJECT_TYPE_TOKEN_RE.test(type)) {
+        throw new TypeError(`registerView: invalid canonical type token ${String(type)}`);
+      }
+      if (!OBJECT_VALID_SHAPES.has(shape)) {
+        throw new TypeError(`registerView: unsupported shape ${String(shape)}`);
+      }
+      if (!view || typeof view.describe !== "function" || typeof view.paint !== "function") {
+        throw new TypeError("registerView: requires { describe, paint } functions");
+      }
+      views.set(`${type}\0${shape}`, Object.freeze({ describe: view.describe, paint: view.paint }));
+    }
+
+    /** @param {string} type @param {MetabrowserObjectShape} shape */
+    function getView(type, shape) {
+      return views.get(`${type}\0${shape}`) ?? null;
+    }
+
+    /** @param {unknown} raw @param {MetabrowserObjectPutOptions} [options] */
+    function put(raw, options = {}) {
+      const prelimType =
+        raw &&
+        typeof raw === "object" &&
+        typeof (/** @type {Record<string, unknown>} */ (raw).type) === "string"
+          ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (raw).type)
+          : null;
+      const typeSpec = prelimType ? types.get(prelimType) : undefined;
+      const normalizedInput = typeSpec?.normalize ? typeSpec.normalize(raw) : raw;
+      const validated = validateObjectHeader(normalizedInput);
+      const key = canonicalObjectKey(validated);
+      const table = tableFor(validated.type);
+      const existing = table.get(key);
+      const feed = typeof options.feed === "string" && options.feed ? options.feed : "default";
+      const generation =
+        options.generation !== undefined && options.generation !== null ? options.generation : null;
+
+      let changed = false;
+      /** @type {StoredEntry} */
+      let entry;
+
+      if (!existing) {
+        entry = {
+          summary: Object.freeze({ ...validated }),
+          feedGenerations: new Map(),
+          facets: new Map(),
+          snapshot: Object.freeze({ ...validated }),
+        };
+        if (generation !== null) {
+          entry.feedGenerations.set(feed, generation);
+        }
+        changed = true;
+      } else {
+        entry = existing;
+        // Refresh LRU order on touch.
+        table.delete(key);
+        const shouldUpdateSummary =
+          options.facetsOnly !== true &&
+          (options.force === true ||
+            (generation !== null &&
+              entry.feedGenerations.has(feed) &&
+              entry.feedGenerations.get(feed) !== generation) ||
+            (generation !== null && !entry.feedGenerations.has(feed) && feed === "default") ||
+            isStrictlyNewerTimestamp(validated.updated_at, entry.summary.updated_at));
+
+        if (shouldUpdateSummary) {
+          entry.summary = Object.freeze({ ...validated });
+          if (generation !== null) {
+            entry.feedGenerations.set(feed, generation);
+          }
+          changed = true;
+        } else if (generation !== null && !entry.feedGenerations.has(feed)) {
+          entry.feedGenerations.set(feed, generation);
+        }
+      }
+
+      if (options.facets && typeof options.facets === "object") {
+        for (const [facetName, facetValue] of Object.entries(options.facets)) {
+          if (facetValue === undefined) {
+            continue;
+          }
+          const revision =
+            options.facetRevisions && options.facetRevisions[facetName] !== undefined
+              ? options.facetRevisions[facetName]
+              : generation;
+          const prev = entry.facets.get(facetName);
+          if (prev && revision !== null && prev.revision === revision) {
+            // Identical revision token on an atomic facet lane: idempotent no-op, zero repaint.
+            continue;
+          }
+          entry.facets.set(facetName, { value: facetValue, revision });
+          changed = true;
+        }
+      }
+
+      table.set(key, entry);
+      enforceCap(validated.type, table);
+
+      if (changed) {
+        const snapshot = rebuildSnapshot(entry);
+        notifyObject(key, snapshot);
+        return snapshot;
+      }
+      return entry.snapshot;
+    }
+
+    /** @param {MetabrowserObjectRef} ref */
+    function get(ref) {
+      const key = canonicalObjectKey(ref);
+      const table = tables.get(ref.type);
+      const entry = table?.get(key);
+      return entry ? entry.snapshot : undefined;
+    }
+
+    /**
+     * Subscribe to updates for one object reference.
+     *
+     * @param {MetabrowserObjectRef} ref
+     * @param {(object: MetabrowserObjectRecord | undefined) => void} listener
+     * @returns {() => void}
+     */
+    function subscribe(ref, listener) {
+      const key = canonicalObjectKey(ref);
+      let listeners = objectListeners.get(key);
+      if (!listeners) {
+        listeners = new Set();
+        objectListeners.set(key, listeners);
+      }
+      listeners.add(listener);
+      return () => {
+        listeners?.delete(listener);
+        if (listeners && listeners.size === 0) {
+          objectListeners.delete(key);
+        }
+      };
+    }
+
+    /**
+     * Ensure an object and its requested facets are cached, coalescing concurrent reads and
+     * honoring per-caller `AbortSignal` without aborting sibling waiters.
+     *
+     * @param {MetabrowserObjectRef} ref
+     * @param {{facets?: readonly string[], signal?: AbortSignal}} [options]
+     * @returns {Promise<MetabrowserObjectRecord | undefined>}
+     */
+    function ensure(ref, options = {}) {
+      const key = canonicalObjectKey(ref);
+      const wantedFacets = Array.isArray(options.facets) ? [...new Set(options.facets)].sort() : [];
+      const table = tables.get(ref.type);
+      const existing = table?.get(key);
+      const missingFacets = wantedFacets.filter((facet) => !existing?.facets.has(facet));
+
+      if (existing && missingFacets.length === 0) {
+        return Promise.resolve(existing.snapshot);
+      }
+      if (options.signal?.aborted) {
+        return Promise.reject(
+          options.signal.reason ?? new DOMException("The operation was aborted.", "AbortError"),
+        );
+      }
+      const typeSpec = types.get(ref.type);
+      if (!typeSpec?.load) {
+        return Promise.resolve(existing?.snapshot);
+      }
+
+      const flightKey = `${key}\0${missingFacets.join(",")}`;
+      let flight = inFlightEnsures.get(flightKey);
+      if (!flight) {
+        const controller = new AbortController();
+        const promise = Promise.resolve()
+          .then(() => typeSpec.load?.(ref, { facets: missingFacets, signal: controller.signal }))
+          .then((loaded) => {
+            if (loaded && typeof loaded === "object") {
+              return put(loaded);
+            }
+            return get(ref);
+          })
+          .finally(() => {
+            if (inFlightEnsures.get(flightKey)?.controller === controller) {
+              inFlightEnsures.delete(flightKey);
+            }
+          });
+        flight = { promise, controller, waiters: 0 };
+        inFlightEnsures.set(flightKey, flight);
+      }
+
+      flight.waiters += 1;
+      const callerSignal = options.signal;
+      if (!callerSignal) {
+        return flight.promise.finally(() => {
+          if (flight) {
+            flight.waiters = Math.max(0, flight.waiters - 1);
+          }
+        });
+      }
+
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const onAbort = () => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          callerSignal.removeEventListener("abort", onAbort);
+          if (flight) {
+            flight.waiters = Math.max(0, flight.waiters - 1);
+            if (flight.waiters === 0) {
+              flight.controller.abort();
+            }
+          }
+          reject(
+            callerSignal.reason ?? new DOMException("The operation was aborted.", "AbortError"),
+          );
+        };
+        callerSignal.addEventListener("abort", onAbort, { once: true });
+        flight?.promise.then(
+          (value) => {
+            if (settled) {
+              return;
+            }
+            settled = true;
+            callerSignal.removeEventListener("abort", onAbort);
+            if (flight) {
+              flight.waiters = Math.max(0, flight.waiters - 1);
+            }
+            resolve(value);
+          },
+          (error) => {
+            if (settled) {
+              return;
+            }
+            settled = true;
+            callerSignal.removeEventListener("abort", onAbort);
+            if (flight) {
+              flight.waiters = Math.max(0, flight.waiters - 1);
+            }
+            reject(error);
+          },
+        );
+      });
+    }
+
+    /** @param {string} name @param {MetabrowserCollectionFactory} openHandle */
+    function registerCollection(name, openHandle) {
+      if (typeof name !== "string" || !OBJECT_TYPE_TOKEN_RE.test(name)) {
+        throw new TypeError(`registerCollection: invalid name ${String(name)}`);
+      }
+      if (typeof openHandle !== "function") {
+        throw new TypeError("registerCollection: factory must be a function");
+      }
+      collectionFactories.set(name, openHandle);
+    }
+
+    /** @param {MetabrowserCollectionRef} ref @returns {MetabrowserCollectionHandle} */
+    function collection(ref) {
+      const key = canonicalParameterizedKey(ref);
+      let entry = activeCollections.get(key);
+      if (!entry) {
+        const factory = collectionFactories.get(ref.name);
+        if (!factory) {
+          throw new Error(`No collection registered for ${ref.name}`);
+        }
+        const source = factory(ref, api);
+        const scope = source.scope ?? "revision";
+        entry = { scope, handle: source, refs: 0 };
+        activeCollections.set(key, entry);
+      }
+      entry.refs += 1;
+      let released = false;
+      const retained = entry;
+      return Object.freeze({
+        ref,
+        rows: () => retained.handle.rows(),
+        freshness: () => retained.handle.freshness(),
+        more: () => (retained.handle.more ? retained.handle.more() : Promise.resolve()),
+        refresh: () => (retained.handle.refresh ? retained.handle.refresh() : Promise.resolve()),
+        subscribe: (/** @type {() => void} */ listener) => retained.handle.subscribe(listener),
+        release() {
+          if (released) {
+            return;
+          }
+          released = true;
+          retained.refs = Math.max(0, retained.refs - 1);
+          if (retained.refs === 0 && activeCollections.get(key) === retained) {
+            retained.handle.release?.();
+            activeCollections.delete(key);
+          }
+        },
+      });
+    }
+
+    /** @param {string} name @param {MetabrowserProjectionFactory} openHandle */
+    function registerProjection(name, openHandle) {
+      if (typeof name !== "string" || !OBJECT_TYPE_TOKEN_RE.test(name)) {
+        throw new TypeError(`registerProjection: invalid name ${String(name)}`);
+      }
+      if (typeof openHandle !== "function") {
+        throw new TypeError("registerProjection: factory must be a function");
+      }
+      projectionFactories.set(name, openHandle);
+    }
+
+    /** @param {ActiveProjection} proj */
+    function notifyProjection(proj) {
+      for (const listener of [...proj.listeners]) {
+        try {
+          listener();
+        } catch (error) {
+          console.error("metabrowser projection subscriber error", error);
+        }
+      }
+    }
+
+    /** @param {ActiveProjection} proj @param {unknown} snapshot */
+    function applyProjectionSnapshot(proj, snapshot) {
+      proj.value = snapshot;
+      proj.freshness = "current";
+      proj.error = null;
+      if (typeof proj.source.seedObjects === "function") {
+        proj.source.seedObjects(snapshot, api);
+      }
+      notifyProjection(proj);
+    }
+
+    /** @param {ActiveProjection} proj @param {boolean} forceRefresh */
+    function runProjection(proj, forceRefresh) {
+      if (proj.inFlight) {
+        return proj.inFlight;
+      }
+      const hadValue = proj.value !== undefined;
+      proj.freshness = hadValue ? "refreshing" : "pending";
+      proj.error = null;
+      notifyProjection(proj);
+
+      const runner =
+        forceRefresh && typeof proj.source.refresh === "function"
+          ? proj.source.refresh
+          : proj.source.read;
+
+      const task = Promise.resolve()
+        .then(() => runner())
+        .then(
+          (result) => {
+            if (activeProjections.get(proj.key) !== proj && proj.freshness === "absent") {
+              return result;
+            }
+            applyProjectionSnapshot(proj, result);
+            return result;
+          },
+          (error) => {
+            proj.error = error;
+            proj.freshness = hadValue ? "stale" : "error";
+            notifyProjection(proj);
+            throw error;
+          },
+        )
+        .finally(() => {
+          if (proj.inFlight === task) {
+            proj.inFlight = null;
+          }
+        });
+      proj.inFlight = task;
+      return task;
+    }
+
+    /**
+     * Acquire a ref-counted shared projection handle (`OD-5`). Multiple surfaces share one
+     * cached snapshot, one in-flight request, and one freshness vocabulary, seeding embedded
+     * top-N objects into `mb.objects` automatically.
+     *
+     * @param {MetabrowserProjectionRef} ref
+     * @returns {MetabrowserProjectionHandle}
+     */
+    function projection(ref) {
+      const key = canonicalParameterizedKey(ref);
+      let proj = activeProjections.get(key);
+      if (!proj) {
+        const factory = projectionFactories.get(ref.name);
+        if (!factory) {
+          throw new Error(`No projection registered for ${ref.name}`);
+        }
+        const source = factory(ref, api);
+        const scope = source.scope ?? "revision";
+        const initial = typeof source.initial === "function" ? source.initial() : undefined;
+        proj = {
+          key,
+          ref,
+          scope,
+          value: initial,
+          freshness: initial !== undefined ? "current" : "absent",
+          error: null,
+          refs: 0,
+          listeners: new Set(),
+          inFlight: null,
+          source,
+        };
+        activeProjections.set(key, proj);
+      }
+      proj.refs += 1;
+      const retained = proj;
+      if (retained.freshness === "absent") {
+        void runProjection(retained, false).catch(() => {});
+      }
+
+      let released = false;
+      /** @type {Set<() => void>} */
+      const ownedListeners = new Set();
+
+      return Object.freeze({
+        ref,
+        get: () => retained.value,
+        freshness: () =>
+          OBJECT_VALID_FRESHNESS.has(retained.freshness) ? retained.freshness : "absent",
+        error: () => retained.error,
+        refresh: () => runProjection(retained, true),
+        /** @param {() => void} listener */
+        subscribe(listener) {
+          retained.listeners.add(listener);
+          ownedListeners.add(listener);
+          return () => {
+            retained.listeners.delete(listener);
+            ownedListeners.delete(listener);
+          };
+        },
+        release() {
+          if (released) {
+            return;
+          }
+          released = true;
+          for (const listener of ownedListeners) {
+            retained.listeners.delete(listener);
+          }
+          ownedListeners.clear();
+          retained.refs = Math.max(0, retained.refs - 1);
+          if (retained.refs === 0) {
+            retained.source.onIdle?.();
+          }
+        },
+      });
+    }
+
+    /**
+     * Register a refreshable projection or collection with the shell's single navigation
+     * Refresh (`static/refresh-plan.js`), avoiding duplicate per-page Refresh controls.
+     *
+     * @param {MetabrowserRefreshPart} partId
+     * @param {() => unknown} refreshFn
+     * @returns {() => void}
+     */
+    function registerRefreshPart(partId, refreshFn) {
+      if (typeof deps.provideRefreshPart === "function") {
+        return deps.provideRefreshPart(partId, refreshFn);
+      }
+      const plan = global.MetabrowserRefreshPlan?.plan();
+      if (plan && typeof plan.provide === "function") {
+        return plan.provide(partId, refreshFn);
+      }
+      return () => {};
+    }
+
+    function loadListModule() {
+      if (typeof deps.loadListModule === "function") {
+        return deps.loadListModule();
+      }
+      if (typeof mb.ensureModule === "function") {
+        return /** @type {Promise<MetabrowserObjectListModule>} */ (mb.ensureModule("object-list"));
+      }
+      return /** @type {Promise<MetabrowserObjectListModule>} */ (import("./object-list.js"));
+    }
+
+    function prefetchList() {
+      if (listPrefetched) {
+        return;
+      }
+      listPrefetched = true;
+      if (typeof deps.prefetchListModule === "function") {
+        deps.prefetchListModule();
+        return;
+      }
+      const run = () => {
+        void loadListModule().catch(() => {
+          listPrefetched = false;
+        });
+      };
+      if (typeof mb.whenIdle === "function") {
+        mb.whenIdle(run, { timeout: 2000 });
+      } else {
+        run();
+      }
+    }
+
+    /**
+     * Mount the shared object list host (`static/object-list.js`, loaded on demand).
+     *
+     * @param {HTMLElement} container
+     * @param {MetabrowserObjectListOptions} options
+     * @returns {Promise<MetabrowserObjectListHandle>}
+     */
+    async function mountList(container, options) {
+      const mod = await loadListModule();
+      return mod.mountList(container, { store: api, ...options });
+    }
+
+    /** @type {MetabrowserObjectsApi} */
+    const api = Object.freeze({
+      get,
+      put,
+      subscribe,
+      ensure,
+      collection,
+      projection,
+      registerType,
+      registerCollection,
+      registerProjection,
+      registerView,
+      getView,
+      setScope,
+      invalidateScope,
+      scope: () => Object.freeze({ revision: revisionScope, repository: repositoryScope }),
+      registerRefreshPart,
+      mountList,
+      prefetchList,
+    });
+
+    return api;
+  }
+
+  global.MetabrowserObjectStore = Object.freeze({
+    createObjectStore,
+    canonicalObjectKey,
+    canonicalParameterizedKey,
+    validateObjectHeader,
+  });
+
+  const objects = createObjectStore({
+    getScope: () => {
+      const guard = global.MetabrowserSourcePinGuard;
+      const pin = guard
+        ? guard.shownPin(global.METABROWSER_SOURCE_PIN, global.METABROWSER_SOURCE_CHECKOUT)
+        : undefined;
+      const repo = global.METABROWSER_REPOSITORY_CONTEXT;
+      const repoKey =
+        repo && typeof repo.owner === "string" && typeof repo.name === "string"
+          ? `${repo.host ?? "github.com"}/${repo.owner}/${repo.name}`
+          : null;
+      return {
+        revision: pin === undefined ? null : (pin ?? "working-tree"),
+        repository: repoKey,
+      };
+    },
+  });
+
+  /**
+   * Mount the shared SDK view-header frame (`mb-7t5s`) into *container*, fetching the
+   * on-demand `view-header` bundle if not yet loaded.
+   *
+   * @type {Window["metabrowser"]["mountViewHeaderFrame"]}
+   */
+  const mountViewHeaderFrame = async (container, parts) => {
+    if (!global.MetabrowserViewHeader?.mountFrame && typeof mb.ensureAsset === "function") {
+      await mb.ensureAsset("view-header");
+    }
+    const header = global.MetabrowserViewHeader;
+    if (!header || typeof header.mountFrame !== "function") {
+      throw new Error("view-header bundle did not provide mountFrame");
+    }
+    return header.mountFrame(container, parts);
+  };
+
   Object.assign(mb, {
+    objects,
+    mountViewHeaderFrame,
     anchoredScrollTop,
     createLoadingProgress,
     createMountClaim,

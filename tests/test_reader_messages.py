@@ -276,6 +276,10 @@ BROWSER_ALLOWLIST: dict[tuple[str, str, str], str] = {
         "classifyRequestError reads the message of a RequestError only, which the code "
         "that made it wrote as reader copy"
     ),
+    ("static/plugin-sdk-views.js", "exception-text", "runProjection"): (
+        "runProjection retains the rejected error object on the handle for callers and "
+        "tests; views show their own fixed copy and never interpolate raw exception text"
+    ),
 }
 
 

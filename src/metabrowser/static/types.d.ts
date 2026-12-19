@@ -2275,6 +2275,13 @@ type MetabrowserSdk = {
   moduleUrl(name: string): string | null;
   ensureKindAssets(kind: string): Promise<void>;
   /** Run *callback* when the page is idle, no later than *timeout* ms; returns its cancel. */
+  /** Shared object store, collections, projections, views, and list host (`mb.objects`). */
+  objects: MetabrowserObjectsApi;
+  /** Mount the shared SDK view-header frame (`mb-7t5s`, on-demand `view-header` bundle). */
+  mountViewHeaderFrame(
+    container: HTMLElement,
+    parts: MetabrowserViewHeaderFrameParts,
+  ): Promise<MetabrowserViewHeaderFrameHandle>;
   whenIdle(callback: () => void, options?: { timeout?: number }): () => void;
   /** Wire KPress's table of contents in *container*; *config* is KPress's per-binding
    * configuration, such as the narrow toggle's `visible` policy. */
@@ -4059,6 +4066,237 @@ declare global {
     /** The metadata line's markup. */
     line: string;
   };
+  /** Parts for the standalone SDK view-header frame (`mb-7t5s`). */
+  type MetabrowserViewHeaderFrameParts = {
+    className?: string;
+    path?: string;
+    eyebrowHtml?: string;
+    iconHtml?: string;
+    iconClass?: string;
+    iconStyle?: string;
+    title: string;
+    lineHtml?: string;
+    endHtml?: string;
+    tabsHtml?: string;
+    counterpart?: boolean;
+  };
+  interface MetabrowserViewHeaderFrameHandle {
+    readonly element: HTMLElement;
+    readonly slots: {
+      readonly eyebrow: HTMLElement;
+      readonly icon: HTMLElement;
+      readonly title: HTMLElement;
+      readonly line: HTMLElement;
+      readonly end: HTMLElement;
+      readonly tabs: HTMLElement | null;
+    };
+    update(next: Partial<MetabrowserViewHeaderFrameParts>): void;
+    dispose(): void;
+  }
+  type MetabrowserObjectShape = "nav-row" | "wide-row" | "card" | "page";
+  type MetabrowserFreshness = "absent" | "pending" | "current" | "stale" | "refreshing" | "error";
+  type MetabrowserObjectScope = "revision" | "repository" | "root";
+  interface MetabrowserObjectRef {
+    readonly type: string;
+    readonly id: string;
+    readonly parent?: MetabrowserObjectRef | null;
+  }
+  interface MetabrowserObjectActor {
+    readonly name: string;
+    readonly login?: string | null;
+    readonly avatar_url?: string | null;
+    readonly is_bot?: boolean;
+    readonly contributor_id?: string | null;
+  }
+  interface MetabrowserObjectRecord extends MetabrowserObjectRef {
+    readonly href: string;
+    readonly title: string;
+    readonly updated_at: string | null;
+    readonly actor: MetabrowserObjectActor | null;
+    readonly [field: string]: unknown;
+  }
+  type MetabrowserObjectLoader = (
+    ref: MetabrowserObjectRef,
+    options: { facets: readonly string[]; signal: AbortSignal },
+  ) => Promise<unknown> | unknown;
+  interface MetabrowserObjectTypeRegistration {
+    normalize?: (raw: unknown) => unknown;
+    load?: MetabrowserObjectLoader;
+    scope?: MetabrowserObjectScope;
+    maxEntries?: number;
+  }
+  interface MetabrowserObjectPutOptions {
+    feed?: string;
+    generation?: string | number | null;
+    facets?: Record<string, unknown> | null;
+    facetRevisions?: Record<string, string | number | null> | null;
+    facetsOnly?: boolean;
+    force?: boolean;
+  }
+  interface MetabrowserCollectionRef {
+    readonly name: string;
+    readonly params?: Record<string, string> | null;
+    readonly parent?: MetabrowserObjectRef | null;
+  }
+  interface MetabrowserCollectionSource {
+    scope?: MetabrowserObjectScope;
+    rows(): readonly MetabrowserObjectRecord[];
+    freshness(): MetabrowserFreshness;
+    more?(): Promise<unknown>;
+    refresh?(): Promise<unknown>;
+    subscribe(listener: () => void): () => void;
+    release?(): void;
+  }
+  interface MetabrowserCollectionHandle {
+    readonly ref: MetabrowserCollectionRef;
+    rows(): readonly MetabrowserObjectRecord[];
+    freshness(): MetabrowserFreshness;
+    more(): Promise<unknown>;
+    refresh(): Promise<unknown>;
+    subscribe(listener: () => void): () => void;
+    release(): void;
+  }
+  type MetabrowserCollectionFactory = (
+    ref: MetabrowserCollectionRef,
+    store: MetabrowserObjectsApi,
+  ) => MetabrowserCollectionSource;
+  interface MetabrowserProjectionRef {
+    readonly name: string;
+    readonly params?: Record<string, string> | null;
+  }
+  interface MetabrowserProjectionSource {
+    scope?: MetabrowserObjectScope;
+    initial?(): unknown;
+    read(): Promise<unknown> | unknown;
+    refresh?(): Promise<unknown> | unknown;
+    seedObjects?(snapshot: unknown, store: MetabrowserObjectsApi): void;
+    onIdle?(): void;
+    dispose?(): void;
+  }
+  interface MetabrowserProjectionHandle {
+    readonly ref: MetabrowserProjectionRef;
+    get(): unknown;
+    freshness(): MetabrowserFreshness;
+    error(): unknown;
+    refresh(): Promise<unknown>;
+    subscribe(listener: () => void): () => void;
+    release(): void;
+  }
+  type MetabrowserProjectionFactory = (
+    ref: MetabrowserProjectionRef,
+    store: MetabrowserObjectsApi,
+  ) => MetabrowserProjectionSource;
+  interface MetabrowserObjectViewContext {
+    readonly shape: MetabrowserObjectShape;
+    readonly density: "default" | "compact";
+    readonly position: number;
+    readonly current: boolean;
+    readonly expanded: boolean;
+    readonly state: unknown;
+  }
+  interface MetabrowserObjectRowFrame {
+    readonly element: HTMLAnchorElement;
+    readonly item: HTMLElement;
+    readonly shape: MetabrowserObjectShape;
+    readonly density: "default" | "compact";
+    readonly slots: Readonly<{
+      lead: HTMLElement;
+      title: HTMLElement;
+      meta: HTMLElement;
+      trail: HTMLElement;
+    }>;
+  }
+  interface MetabrowserObjectViewSpec {
+    describe(object: MetabrowserObjectRecord, context: MetabrowserObjectViewContext): unknown;
+    paint(
+      frame: MetabrowserObjectRowFrame,
+      description: unknown,
+    ): { update(next: unknown): void; dispose?(): void } | undefined;
+  }
+  interface MetabrowserObjectListOptions {
+    collection: Pick<MetabrowserCollectionHandle, "rows" | "freshness" | "subscribe">;
+    store?: MetabrowserObjectsApi;
+    shape?: "nav-row" | "wide-row" | "card";
+    density?: "default" | "compact";
+    limit?: number | null;
+    windowed?: boolean;
+    rowEstimate?: number;
+    overscan?: number;
+    scrollRoot?: HTMLElement | null;
+    activation?: "enter" | "move";
+    ariaLabel?: string;
+    current?: MetabrowserObjectRef | null;
+    sectionOf?:
+      | ((
+          object: MetabrowserObjectRecord,
+          index: number,
+        ) => string | { id: string; label: string; collapsible?: boolean } | null | undefined)
+      | null;
+    canExpand?: ((object: MetabrowserObjectRecord) => boolean) | null;
+    renderChildren?:
+      | ((container: HTMLElement, object: MetabrowserObjectRecord) => (() => void) | undefined)
+      | null;
+    renderEmpty?: ((container: HTMLElement, freshness: MetabrowserFreshness) => void) | null;
+    emptyText?: string;
+    state?: unknown;
+    onActivate?: (
+      object: MetabrowserObjectRecord,
+      detail: { replace: boolean; event: Event },
+    ) => unknown;
+    onFocusChange?: (object: MetabrowserObjectRecord) => void;
+  }
+  interface MetabrowserObjectListHandle {
+    readonly element: HTMLElement;
+    focusRow(): boolean;
+    setCurrent(ref: MetabrowserObjectRef | null): void;
+    sync(): void;
+    state(): Readonly<{
+      focused: string | null;
+      current: string | null;
+      expanded: string[];
+      closedSections: string[];
+      count: number;
+    }>;
+    dispose(): void;
+  }
+  interface MetabrowserObjectListModule {
+    mountList(
+      container: HTMLElement,
+      options: MetabrowserObjectListOptions,
+    ): MetabrowserObjectListHandle;
+  }
+  interface MetabrowserObjectsApi {
+    get(ref: MetabrowserObjectRef): MetabrowserObjectRecord | undefined;
+    put(raw: unknown, options?: MetabrowserObjectPutOptions): MetabrowserObjectRecord;
+    subscribe(
+      ref: MetabrowserObjectRef,
+      listener: (object: MetabrowserObjectRecord | undefined) => void,
+    ): () => void;
+    ensure(
+      ref: MetabrowserObjectRef,
+      options?: { facets?: readonly string[]; signal?: AbortSignal },
+    ): Promise<MetabrowserObjectRecord | undefined>;
+    collection(ref: MetabrowserCollectionRef): MetabrowserCollectionHandle;
+    projection(ref: MetabrowserProjectionRef): MetabrowserProjectionHandle;
+    registerType(type: string, spec: MetabrowserObjectTypeRegistration): void;
+    registerCollection(name: string, openHandle: MetabrowserCollectionFactory): void;
+    registerProjection(name: string, openHandle: MetabrowserProjectionFactory): void;
+    registerView(
+      type: string,
+      shape: MetabrowserObjectShape,
+      view: MetabrowserObjectViewSpec,
+    ): void;
+    getView(type: string, shape: MetabrowserObjectShape): MetabrowserObjectViewSpec | null;
+    setScope(next: { revision?: string | null; repository?: string | null }): void;
+    invalidateScope(scope: MetabrowserObjectScope): void;
+    scope(): Readonly<{ revision: string | null; repository: string | null }>;
+    registerRefreshPart(partId: MetabrowserRefreshPart, refreshFn: () => unknown): () => void;
+    mountList(
+      container: HTMLElement,
+      options: MetabrowserObjectListOptions,
+    ): Promise<MetabrowserObjectListHandle>;
+    prefetchList(): void;
+  }
   /** One exact source-text run and its validated Highlight.js classes. */
   interface MetabrowserSyntaxTokenRun {
     classes: string[];
@@ -5909,6 +6147,27 @@ declare global {
     /** static/view-header.js, an on-demand bundle loadViewComposition fetches. */
     MetabrowserViewHeader?: Readonly<{
       create(shell: MetabrowserViewHeaderShell): Readonly<MetabrowserViewHeaderBuilders>;
+      renderFrameHtml(parts: MetabrowserViewHeaderFrameParts): string;
+      mountFrame(
+        container: HTMLElement,
+        parts: MetabrowserViewHeaderFrameParts,
+      ): MetabrowserViewHeaderFrameHandle;
+    }>;
+    /** Object store factory exposed by static/plugin-sdk-views.js. */
+    MetabrowserObjectStore?: Readonly<{
+      createObjectStore(deps?: {
+        loadListModule?: () => Promise<MetabrowserObjectListModule>;
+        prefetchListModule?: () => void;
+        getScope?: () => { revision?: string | null; repository?: string | null };
+        provideRefreshPart?: (id: MetabrowserRefreshPart, fn: () => unknown) => () => void;
+      }): MetabrowserObjectsApi;
+      canonicalObjectKey(ref: MetabrowserObjectRef): string;
+      canonicalParameterizedKey(ref: {
+        name: string;
+        params?: Record<string, string> | null;
+        parent?: MetabrowserObjectRef | null;
+      }): string;
+      validateObjectHeader(raw: unknown): MetabrowserObjectRecord;
     }>;
     MetabrowserTreemapLayout: MetabrowserTreemapLayoutApi;
     MetabrowserTooltip?: {

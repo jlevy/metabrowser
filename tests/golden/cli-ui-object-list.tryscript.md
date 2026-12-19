@@ -1,0 +1,79 @@
+---
+cwd: ../..
+sandbox: false
+---
+# Golden Test: Shared Object List Host
+
+The shared object list host (`static/object-list.js`, reached via
+`mb.objects.mountList`) provides variable-height viewport windowing that keeps focused
+and current rows mounted, compact unwindowed Overview slices with `limit` and
+`density: "compact"`, both vertical keyboard contracts (`enter` for pane lists and
+`move` for navigation-pane lists), row disclosures, section grouping, automatic in-place
+updates preserving focus, open disclosures, unchanged avatar `<img>` nodes, and scrolled
+anchor positions, delayed loading skeletons, single-logged header fallback when a
+registered view throws, and full disposal.
+
+```console
+$ node tests/dom/object-list-session.js
+{
+  "steps": [
+    {
+      "step": "variable-height windowing protects focused and current rows",
+      "totalHeight": 5070,
+      "firstKept": true,
+      "lastKept": true,
+      "mountedCount": 9,
+      "gapCount": 3
+    },
+    {
+      "step": "compact unwindowed Overview slice honors limit and density",
+      "renderedCount": 2,
+      "hasCompactClass": true,
+      "hasUnwindowedClass": true,
+      "seenDensities": [
+        "compact",
+        "compact"
+      ]
+    },
+    {
+      "step": "pane keyboard contract, disclosure, sections, and in-place live update",
+      "expandedAfterRight": [
+        "pull-request\u00001"
+      ],
+      "activationsAfterJ": 0,
+      "activationsAfterEnter": [
+        {
+          "id": "2",
+          "replace": false
+        }
+      ],
+      "focusPreserved": true,
+      "disclosurePreserved": true,
+      "avatarNodePreserved": true,
+      "imgCreations": 4,
+      "sectionHeadings": [
+        "Today",
+        "Earlier"
+      ]
+    },
+    {
+      "step": "nav move activation, single-logged throwing-view fallback, and disposal",
+      "moveActivations": [
+        {
+          "id": "11",
+          "replace": true
+        }
+      ],
+      "loggedErrorCount": 1,
+      "fallbackHasTitle": true,
+      "disposedContainerEmpty": true
+    },
+    {
+      "step": "loading skeleton delay and scrolled live-prepend anchor preservation",
+      "skeletonsImmediate": 0,
+      "skeletonsAfterDelay": 5,
+      "scrollTopAfterPrepend": 400
+    }
+  ]
+}
+```
