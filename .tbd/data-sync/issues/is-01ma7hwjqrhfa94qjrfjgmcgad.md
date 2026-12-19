@@ -5,7 +5,7 @@ title: "Object Model Phase 1.1: Shared Python primitives (objects/), --show obje
 kind: task
 status: in_progress
 priority: 1
-version: 2
+version: 3
 spec_path: docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md
 delegate: antigravity-f9c9953b@192.168.2.128
 labels: []
@@ -14,7 +14,11 @@ parent_id: is-01ma7gv250zyv2vsrrfy1982cf
 hold: null
 hold_until: null
 created_at: 2026-12-19T16:24:16.887Z
-updated_at: 2026-12-19T16:25:05.232Z
+updated_at: 2026-12-19T21:59:08.161Z
 started_at: 2026-12-19T16:25:05.230Z
 ---
 Layer 1 of mb-ihv9 formal stack: Pydantic v2 shared primitives in src/metabrowser/objects/common.py (ObjectHeader, Reference, CollectionRef, Actor, ChangeTotals, BranchSide, FolderTotals, Label, UTC timestamps, four-valued PR state), --show object: line, and OD-6 PresentKind/SelectionKind + macOS app contract alignment.
+
+## Notes
+
+Layer 1 PR #1130 (branch stack/om-p1-1-primitives, stack #1133)

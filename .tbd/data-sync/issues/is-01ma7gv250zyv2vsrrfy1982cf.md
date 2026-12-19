@@ -5,7 +5,7 @@ title: "Object Model Phase 1: Shared primitives, mb.objects store/projection, mo
 kind: feature
 status: in_progress
 priority: 1
-version: 7
+version: 8
 spec_path: docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md
 delegate: antigravity-f9c9953b@192.168.2.128
 labels: []
@@ -22,7 +22,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-19T16:05:58.558Z
-updated_at: 2026-12-19T16:24:17.962Z
+updated_at: 2026-12-19T21:59:09.240Z
 started_at: 2026-12-19T16:24:16.771Z
 ---
 Implement Phase 1 of plan-2026-11-14-object-data-model-and-views.md (Track Order A entry point): shared Python Pydantic/JSON-Schema primitives (objects/, OD-1), PresentKind/SelectionKind + macOS app alignment (OD-6), SDK view-header frame, browser object store & projection handle (static/object-store.js, OD-5), mountList with compact Overview slices (OD-4), and /pulls wide rows over live CATALOG_SCHEMA = 6.
+
+## Notes
+
+Submitted formal 3-layer GitHub stack #1133: PR #1130 (mb-a642), PR #1131 (mb-11ga), PR #1132 (mb-tbuc)
