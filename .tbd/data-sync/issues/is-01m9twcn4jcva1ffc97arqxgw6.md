@@ -5,7 +5,7 @@ title: Repository pulse, contributors, activity feed, and comprehensive overview
 kind: epic
 status: in_progress
 priority: 2
-version: 4
+version: 10
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
@@ -14,10 +14,16 @@ refs:
 delegate: antigravity-f9c9953b@macbookpro
 labels: []
 dependencies: []
+child_order_hints:
+  - is-01ma7gv679da694p7ks1j1987b
+  - is-01ma7gv78ny3xv6xck40tzbcge
+  - is-01ma7gv885c2v2v405dvxhxf8a
+  - is-01ma7gv981qj12njsytmqckv4s
+  - is-01ma7gvaaaagkbeedp2acjebhh
 hold: null
 hold_until: null
 created_at: 2026-12-14T18:17:41.766Z
-updated_at: 2026-12-15T15:51:25.631Z
+updated_at: 2026-12-19T16:06:06.900Z
 started_at: 2026-12-15T15:50:54.666Z
 ---
-Plan and deliver GitHub-parity repository standing (stars, forks, watchers, license, releases), a concise Repository Pulse overview above README, Activity and Contributors root tabs with in-app contributor profiles, and phased GitHub Issues (Phases 4-5, superseding mb-9rrc), building on prerequisite SQLite WAL and hybrid blob cache (mb-vzw0) and aligned with the redesigned Object Data Model (mb-g5d8).
+Approved 5-phase plan (docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md, PR #1124): GitHub-parity repository standing in root .view-header (RP-3), expanded Repository Pulse above File Overview and README (RP-1=B), Activity (Y) and Contributors (C) root tabs with cached/refreshed GitHub profiles (RP-2, RP-4, RP-5), and phased read-only GitHub Issues (I, OD-8, superseding mb-9rrc). Builds natively on Object Model Phase 1 (Track Order A, OD-7) and live CATALOG_SCHEMA = 6 WAL + ProviderBlobStore (extending at CATALOG_SCHEMA = 7+).

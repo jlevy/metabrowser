@@ -3,9 +3,9 @@ type: is
 id: is-01m7r76k6f8m2een1fvgt1a1ea
 title: Revise the object data model plan against main as of 2026-11-18 and the PRs landing soon
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 13
+version: 14
 spec_path: docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md
 refs:
   - kind: pr
@@ -17,9 +17,14 @@ dependencies: []
 parent_id: is-01m7f2vek3t6sca32adhd4gq33
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-18T20:57:30.574Z
-updated_at: 2026-12-15T15:51:07.747Z
+updated_at: 2026-12-19T16:05:57.701Z
 started_at: 2026-11-18T20:57:35.381Z
+closed_at: 2026-12-19T16:05:57.701Z
+close_reason: "Redesigned Object Data Model, Views, and View State specification finalized and merged to main in PR #1125 (c02c532b8), superseding PR #570 (closed)."
+resolution: null
+duplicate_of: null
 ---
 Since #453 merged, #487, #491, #484, #536, #522, #529, #506, #528, #558, #546, #540, #559, #511, #493 landed and #550/#552, #380, #534, the fdu stack are open. Fold reuse points (pull-files-summary, ChangeSums, actorIdentity, page/view header, drawn-from-disk fixture), fix Background, terms (view, recent, kind), Pulls row structure, readers list, decision options, and 33 drifted anchors. Decisions stay open for the owner.
 

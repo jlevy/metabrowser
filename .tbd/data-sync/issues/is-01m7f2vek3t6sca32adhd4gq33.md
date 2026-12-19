@@ -1,11 +1,11 @@
 ---
 type: is
 id: is-01m7f2vek3t6sca32adhd4gq33
-title: "Object data model and views: plan and decisions"
+title: Object data model, views, and view state
 kind: epic
 status: in_progress
 priority: 0
-version: 27
+version: 32
 spec_path: docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md
 refs:
   - kind: pr
@@ -39,15 +39,19 @@ child_order_hints:
   - is-01m7kcj1zhedcbge81ch06x6pk
   - is-01m7r76k6f8m2een1fvgt1a1ea
   - is-01m7wy7nzthzeq8efj0p7qckbd
+  - is-01ma7gv250zyv2vsrrfy1982cf
+  - is-01ma7gv30rbv5rdatr45g4h8x8
+  - is-01ma7gv3shgj858cd7w08f4cxr
+  - is-01ma7gv4kwjc70rk6pc91jkqsf
 created_at: 2026-11-15T07:48:21.218Z
-updated_at: 2026-12-15T15:51:07.367Z
+updated_at: 2026-12-19T16:06:01.082Z
 duplicate_of: null
 extensions:
   linear:
     id: 57820908-dc29-41e5-bba7-21e54f4df749
     linked_at: 2026-11-20T19:16:41.922Z
 ---
-Design (not yet implementation) of one object data model with multiple views, a view state agents can read and change, and the Recent tab. Six plan specs, all decisions taken 2026-11-18 (PR #570): the object data model and views (docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md, Decisions 1 to 23), the view model and view state (VM-1 to VM-10), the Recent tab (RT-1 to RT-7), the agent interface (AI-1 to AI-6; the CLI is the complete agent surface), plugin authoring (PS-1 to PS-7), and the implementation map (Ordering 2: groundwork, then working-tree changes, with the view slice and the /pulls stack in parallel). Implementation lands on separate stacks after #570 merges.
+Approved 4-phase plan (docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md, merged in PR #1125, superseding PR #570). All decisions OD-1 through OD-8 settled as Option A (including Track Order A and OD-8 keymap: Issues=I, sqlite/fsqlite Info=D, folder Files=L). Prerequisite SQLite WAL + ProviderBlobStore cache (CATALOG_SCHEMA = 6, mb-vzw0) is live on main.
 
 ## Notes
 
