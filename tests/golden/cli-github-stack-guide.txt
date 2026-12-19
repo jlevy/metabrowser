@@ -834,6 +834,7 @@ exit: 0
 --- stdout ---
 show: /stack/70
 route: /stack/70
+object: pull-stack 70
 kind: pull-stack
 views: pull-stack (default)
 model: stack envelope; state=current merge=wip->topic members=8:merged,10:draft files=1 additions=1 deletions=0 in_two_or_more_layers=0 guide=#10 tab=guided comparison_route=/api/plugin/github/stack-comparison?number=70&left=<base>&right=<draft_head>&base_policy=direct&key=ebfe45cd812c6d00f8d4a921576b31d7&build=<BUILD>&store=<STORE>
@@ -844,6 +845,7 @@ exit: 0
 --- stdout ---
 show: /stack/70/changes
 route: /stack/70/changes
+object: pull-stack 70
 kind: pull-stack
 views: pull-stack (default)
 model: stack envelope; state=current merge=wip->topic members=8:merged,10:draft files=1 additions=1 deletions=0 in_two_or_more_layers=0 guide=#10 tab=changes comparison_route=/api/plugin/github/stack-comparison?number=70&left=<base>&right=<draft_head>&base_policy=direct&key=ebfe45cd812c6d00f8d4a921576b31d7&build=<BUILD>&store=<STORE>
@@ -860,6 +862,7 @@ exit: 0
 --- stdout ---
 show: /stack/70/guided
 route: /stack/70/guided
+object: pull-stack 70
 kind: pull-stack
 views: pull-stack (default)
 model: stack envelope; state=current merge=wip->topic members=8:merged,10:draft files=1 additions=1 deletions=0 in_two_or_more_layers=0 guide=#10 tab=guided comparison_route=/api/plugin/github/stack-comparison?number=70&left=<base>&right=<draft_head>&base_policy=direct&key=ebfe45cd812c6d00f8d4a921576b31d7&build=<BUILD>&store=<STORE>
@@ -871,6 +874,7 @@ exit: 0
 --- stdout ---
 show: /stack/70/changes/docs/draft.md
 route: /stack/70/changes/docs/draft.md
+object: pull-stack 70
 kind: pull-stack
 views: pull-stack (default)
 model: stack envelope; state=current merge=wip->topic members=8:merged,10:draft files=1 additions=1 deletions=0 in_two_or_more_layers=0 file=docs/draft.md layers=2/2:#10 guide=#10 tab=changes comparison_route=/api/plugin/github/stack-comparison?number=70&left=<base>&right=<draft_head>&base_policy=direct&key=ebfe45cd812c6d00f8d4a921576b31d7&build=<BUILD>&store=<STORE>

@@ -192,7 +192,7 @@ def _serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin, url:
         transport="https" if url.startswith("https") else "file",
         form="url",
         normalized=url,
-        selection=RepositorySelection(kind="repository"),
+        selection=RepositorySelection(kind="folder"),
     )
     published = asyncio.run(acquire_source(source, home=home))
 

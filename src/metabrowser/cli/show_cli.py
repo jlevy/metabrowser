@@ -37,6 +37,7 @@ from metabrowser.inventory_engine.contract import (
 )
 from metabrowser.invisible_chars import display_segment
 from metabrowser.normalize import NormalizeContext, normalize_payload
+from metabrowser.objects.common import Reference, derive_pull_request_state
 from metabrowser.view_routes import (
     COMMIT_ROUTE_PREFIX,
     PULL_ROUTE_PREFIX,
@@ -371,11 +372,13 @@ def _describe_pull_list(payload: dict[str, Any]) -> str:
 def _pull_display_state(pull: dict[str, Any]) -> str:
     """The state badge GitHub shows: merged and draft before open and closed."""
 
-    if pull.get("merged"):
-        return "merged"
-    if pull.get("state") == "open" and pull.get("draft"):
-        return "draft"
-    return str(pull.get("state"))
+    merged_at = pull.get("merged_at")
+    return derive_pull_request_state(
+        state=str(pull.get("state", "")),
+        draft=bool(pull.get("draft")),
+        merged=bool(pull.get("merged")),
+        merged_at=merged_at if isinstance(merged_at, str) else None,
+    )
 
 
 def _refusal(display_path: str, response: ApiResponse) -> str:
@@ -491,6 +494,7 @@ def _emit_show(
     *,
     display_path: str,
     shown_route: str,
+    obj: Reference | None,
     kind: str,
     views: Any,
     model: str,
@@ -502,6 +506,7 @@ def _emit_show(
                 {
                     "show": display_path,
                     "route": shown_route,
+                    "object": {"type": obj.type, "id": obj.id} if obj is not None else None,
                     "kind": kind,
                     "views": views,
                     "model": model,
@@ -511,8 +516,10 @@ def _emit_show(
             )
         )
         return
+    object_line = "none" if obj is None else (f"{obj.type} {obj.id}" if obj.id else obj.type)
     typer.echo(f"show: {display_path}")
     typer.echo(f"route: {shown_route}")
+    typer.echo(f"object: {object_line}")
     typer.echo(f"kind: {kind}")
     typer.echo(f"views: {_describe_views(views)}")
     typer.echo(f"model: {model}")
@@ -681,9 +688,11 @@ async def _ashow_prepared(
     ctx = NormalizeContext(root=normalize_root)
     payload = normalize_payload(payload, ctx)
 
+    obj: Reference | None
     if commit is not None:
         revision, inner = commit
         shown_route = format_commit_href(revision, inner)
+        obj = Reference(type="commit", id=revision)
         kind = "comparison"
         # The same registry /api/file reads, so the views reported are the real
         # registered ones rather than a second list that could drift from them.
@@ -692,6 +701,7 @@ async def _ashow_prepared(
     elif pull is not None:
         number, tab, file = pull
         shown_route = format_pull_href(number, tab, file)
+        obj = Reference(type="pull-request", id=str(number))
         kind = "pull-request"
         views = server._views_for_kind(kind)
         model = _describe_pull(payload, tab)
@@ -702,11 +712,13 @@ async def _ashow_prepared(
     elif stack is not None:
         number, tab, file = stack
         shown_route = format_stack_href(number, tab, file)
+        obj = Reference(type="pull-stack", id=str(number))
         kind = "pull-stack"
         views = server._views_for_kind(kind)
         model = _describe_stack(payload, tab, file)
     elif pull_list is not False:
         shown_route = format_pulls_href(pull_list)
+        obj = None
         kind = "pull-request-list"
         views = server._views_for_kind(kind)
         model = _describe_pull_list(payload)
@@ -715,6 +727,10 @@ async def _ashow_prepared(
         if not isinstance(identity, str):
             raise CLIError(f"{display_path} returned an unexpected path identity")
         shown_route = f"{VIEW_ROUTE_PREFIX}{identity}" if identity else "/view/"
+        obj = Reference(
+            type="folder" if payload.get("type") == "folder" else "file",
+            id="" if identity in ("", ".") else identity,
+        )
         kind = str(payload.get("kind", "unknown"))
         views = payload.get("views")
         model = _describe_model(payload)
@@ -728,6 +744,10 @@ async def _ashow_prepared(
             )
         except (UnicodeEncodeError, ValueError) as exc:
             raise CLIError(f"{display_path} returned a non-canonical path identity") from exc
+        obj = Reference(
+            type="folder" if payload.get("type") == "folder" else "file",
+            id="" if identity in ("", ".") else identity,
+        )
         kind = str(payload.get("kind", "unknown"))
         views = payload.get("views")
         model = _describe_model(payload)
@@ -735,6 +755,7 @@ async def _ashow_prepared(
     _emit_show(
         display_path=display_path,
         shown_route=shown_route,
+        obj=obj,
         kind=kind,
         views=views,
         model=model,

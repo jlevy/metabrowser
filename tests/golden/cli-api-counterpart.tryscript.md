@@ -1046,7 +1046,7 @@ status: 200
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/tree/wip --api '/api/counterpart?page=/view/'
-selection: tree
+selection: folder
 pin: 7a7d6596e515735d244dc1d942463c95851e139c (branch wip)
 api: /api/counterpart?page=/view/
 status: 200
@@ -1069,7 +1069,7 @@ The Files root has no named branch on origin.
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api '/api/counterpart?page=/view/'
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/counterpart?page=/view/

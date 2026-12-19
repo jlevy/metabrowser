@@ -295,7 +295,7 @@ status: 200
 --- stderr ---
 cloning https://github.com/octo/demo into <HOME>
 cloned https://github.com/octo/demo in 0.0 s
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
@@ -315,7 +315,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
@@ -426,7 +426,7 @@ status: 200
   }
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
@@ -442,6 +442,7 @@ exit: 0
 --- stdout ---
 show: src/app.txt
 route: /view/g1-c3Jj/g1-YXBwLnR4dA
+object: file g1-c3Jj/g1-YXBwLnR4dA
 kind: text
 views: source (default)
 model: text envelope; size=10 content_bytes=10 content_truncated=False
@@ -458,7 +459,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
@@ -476,11 +477,12 @@ exit: 0
 --- stdout ---
 show: /pull/7/checks
 route: /pull/7/checks
+object: pull-request 7
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=current pull_state=open fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=1 reviews=2 review_comments=2 checks=pass:2,pending:1 readiness=checks_pending requirements=conflicts:met,checks:waiting,reviews:waiting status_unavailable=network_error tab=checks
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
@@ -533,7 +535,7 @@ status: 200
   }
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
@@ -544,7 +546,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader; the refresh failed: GitHub could not be reached because api.github.com did not resolve (DNS) (network_error))
 --- stderr ---
@@ -998,7 +1000,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 8ae27617c9c475851b67ee69433d008836d112ba (pull request 8 head)
 pull_request: 8 (merged; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
@@ -1018,7 +1020,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd (pull request 9 head)
 pull_request: 9 (closed; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
@@ -1206,7 +1208,7 @@ status: 200
   }
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 8ae27617c9c475851b67ee69433d008836d112ba (pull request 8 head)
 pull_request: 8 (merged; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
@@ -1217,7 +1219,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 11 (not opened: pull request 11 of https://github.com/octo/demo: GitHub has no such pull request, or it is private and the gh account cannot read it (not_found_or_private); the pin is the default branch)
 --- stderr ---
@@ -1259,7 +1261,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 11 (not opened: pull request 11 of https://github.com/octo/demo: GitHub's API rate limit is exhausted until 2026-09-23T16:46:00Z (rate_limited); the pin is the default branch)
 --- stderr ---
@@ -1274,7 +1276,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 11 (not opened: pull request 11 of https://github.com/octo/demo: GitHub's API rate limit is exhausted until 2026-09-17T12:02:00Z (rate_limited); the pin is the default branch)
 --- stderr ---
@@ -1289,7 +1291,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 11 (not opened: pull request 11 of https://github.com/octo/demo: GitHub's API rate limit is exhausted; try again in a few minutes (rate_limited); the pin is the default branch)
 --- stderr ---
@@ -1304,7 +1306,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 11 (not opened: pull request 11 of https://github.com/octo/demo: GitHub could not be reached because the connection to api.github.com timed out (network_error); the pin is the default branch)
 --- stderr ---
@@ -1355,7 +1357,7 @@ status: 200
   "status_unavailable": null
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 11 (not opened: pull request 11 of https://github.com/octo/demo: GitHub's API rate limit is exhausted; try again in a few minutes (rate_limited); the pin is the default branch)
 --- gh ---
@@ -1369,7 +1371,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader; the refresh failed: the origin has no such pull request, or the repository is private and could not be read (not_found_or_private))
 --- stderr ---
@@ -1388,7 +1390,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader; the refresh failed: the active gh account changed during the read, so what was read is discarded; open it again (account_changed))
 --- stderr ---
@@ -1407,7 +1409,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader; the refresh failed: its head kept moving while it was read; open it again (head_mismatch))
 --- stderr ---
@@ -1480,7 +1482,7 @@ status: 200
   }
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---

@@ -6,7 +6,7 @@ status: 200
 {
   "href": "/pull/7",
   "code": null,
-  "kind": "pull_request",
+  "kind": "pull-request",
   "changed": false,
   "refresh": null,
   "status": {
@@ -48,7 +48,7 @@ status: 200
 {
   "href": "/pull/7/files",
   "code": null,
-  "kind": "pull_request",
+  "kind": "pull-request",
   "changed": false,
   "refresh": null,
   "status": {
@@ -132,7 +132,7 @@ status: 200
 {
   "href": "/view/g1-ZG9jcw/",
   "code": null,
-  "kind": "tree",
+  "kind": "folder",
   "changed": true,
   "refresh": null,
   "status": {
@@ -174,7 +174,7 @@ status: 200
 {
   "href": "/view/g1-UkVBRE1FLm1k#L3-L4",
   "code": null,
-  "kind": "blob",
+  "kind": "file",
   "changed": false,
   "refresh": null,
   "status": {
@@ -216,7 +216,7 @@ status: 200
 {
   "href": "/view/",
   "code": null,
-  "kind": "repository",
+  "kind": "folder",
   "changed": false,
   "refresh": null,
   "status": {
@@ -271,7 +271,7 @@ status: 202
   "error": "the mirror is fetching from its origin; ask again when it finishes",
   "href": null,
   "code": "selection_pending",
-  "kind": "tree",
+  "kind": "folder",
   "refresh": "started",
   "status": {
     "subject": "git_revision",
@@ -312,7 +312,7 @@ status: 200
 {
   "href": "/view/g1-ZG9jcw/",
   "code": null,
-  "kind": "tree",
+  "kind": "folder",
   "changed": true,
   "refresh": null,
   "status": {

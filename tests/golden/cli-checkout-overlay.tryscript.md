@@ -34,7 +34,7 @@ checkout’s does.
 
 ```console
 $ metab --cache-dir home --config-dir config https://github.com/octo/demo/pull/1 --api /api/source/status
-selection: pull_request
+selection: pull-request
 pin: 806ef37f15fef9c34a47873090c6169008db8cd2 (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/source/status
@@ -124,11 +124,12 @@ status: 200
 
 ```console
 $ metab --cache-dir home --config-dir config https://github.com/octo/demo/pull/1 --show p
-selection: pull_request
+selection: pull-request
 pin: 806ef37f15fef9c34a47873090c6169008db8cd2 (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 show: p
 route: /view/g1-cA
+object: file g1-cA
 kind: text
 views: source (default)
 model: text envelope; size=2 content_bytes=2 content_truncated=False
@@ -251,7 +252,7 @@ Naming where it is now repairs it, with no network and no floor, and it is remem
 ```console
 $ metab --cache-dir home-moved --config-dir config https://github.com/octo/demo/pull/1 --checkout moved --api /api/source/status
 borrowing objects from [CWD]/moved
-selection: pull_request
+selection: pull-request
 pin: 806ef37f15fef9c34a47873090c6169008db8cd2 (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/source/status
@@ -290,7 +291,7 @@ status: 200
 
 ```console
 $ metab --cache-dir home-moved --config-dir config https://github.com/octo/demo/pull/1 --api /api/source/status
-selection: pull_request
+selection: pull-request
 pin: 806ef37f15fef9c34a47873090c6169008db8cd2 (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/source/status
@@ -337,7 +338,7 @@ deepening does is in `tests/golden/cli-checkout-overlay.txt`.
 
 ```console
 $ metab --cache-dir home-shallow --config-dir config https://github.com/octo/demo/pull/1 --api '/api/plugin/github/pull?number=1'
-selection: pull_request
+selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/pull?number=1
@@ -634,7 +635,7 @@ status: 200
 
 ```console
 $ metab --cache-dir home-shallow --config-dir config https://github.com/octo/demo/pull/1 --api /api/source/status
-selection: pull_request
+selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/source/status

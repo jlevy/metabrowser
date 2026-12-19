@@ -18,7 +18,7 @@ The macOS app is an alpha preview: disk images are published on
 and you can also build the app from source on your Mac.
 The initial `0.1.0` alpha image is ad hoc signed and not yet notarized by Apple;
 Developer ID signing, notarization, and a Homebrew cask are planned for the next minor
-release. For the `0.1.0` release, the app needs `metab` 0.17.0 or later.
+release. On `main`, the app needs `metab` 0.19.0 or later.
 See the [app release notes](../apps/macos/README.md#release-notes) for the changes and
 [The macOS App](#the-macos-app) for how to install, verify, and select a runtime.
 

@@ -30,6 +30,7 @@ checkout to the next and the transcripts elide it.
 $ metab tableroot --show people.csv
 show: people.csv
 route: /view/people.csv
+object: file people.csv
 kind: delimited
 views: table (default, key V), source (key S)
 model: text envelope; size=228 content_bytes=228 content_truncated=False

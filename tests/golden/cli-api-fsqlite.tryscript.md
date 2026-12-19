@@ -63,6 +63,7 @@ The SQLite library’s version is the machine’s, so the transcripts elide it.
 $ metab storeroot --show notes/fsqlite.json
 show: notes/fsqlite.json
 route: /view/notes/fsqlite.json
+object: file notes/fsqlite.json
 kind: sqlite-store
 views: table (default, key V), schema (key S), info (key I)
 model: text envelope; size=125 content_bytes=125 content_truncated=False
@@ -270,6 +271,7 @@ status: 200
 $ metab storeroot --show notes/fsqlite.json/notes
 show: notes/fsqlite.json/notes
 route: /view/notes/fsqlite.json/notes
+object: file notes/fsqlite.json/notes
 kind: sqlite-store
 views: table (default, key V), schema (key S), info (key I)
 model: text envelope; size=0 content_bytes=0 content_truncated=False container=notes/fsqlite.json inner=notes

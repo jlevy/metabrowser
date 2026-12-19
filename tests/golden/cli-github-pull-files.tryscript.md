@@ -557,6 +557,7 @@ A name the display rule changes is printed as it is painted.
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pull/7/files/docs/new.md
 show: /pull/7/files/docs/new.md
 route: /pull/7/files/docs/new.md
+object: pull-request 7
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=stale pull_state=open fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=1 reviews=2 review_comments=2 checks=pass:2,pending:1 tab=files comparison_route=/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&build=[BUILD]&store=[STORE]; file=docs/new.md file_list=current listed=added complete=True
@@ -567,6 +568,7 @@ model: pull envelope; state=stale pull_state=open fetched_at=2026-09-17T12:00:00
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pull/106/files/weird/bell%07name.txt
 show: /pull/106/files/weird/bell%07name.txt
 route: /pull/106/files/weird/bell%07name.txt
+object: pull-request 106
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=absent reason=not_cached tab=files comparison_route=None; file=weird/bell�name.txt file_list=current listed=added complete=True
@@ -577,6 +579,7 @@ model: pull envelope; state=absent reason=not_cached tab=files comparison_route=
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pull/7/files/no/such/file.py
 show: /pull/7/files/no/such/file.py
 route: /pull/7/files/no/such/file.py
+object: pull-request 7
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=stale pull_state=open fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=1 reviews=2 review_comments=2 checks=pass:2,pending:1 tab=files comparison_route=/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&build=[BUILD]&store=[STORE]; file=no/such/file.py file_list=current listed=no complete=True
@@ -589,6 +592,7 @@ A pull request with no list of files says so, and a read does not fetch one.
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pull/9/files/docs/new.md
 show: /pull/9/files/docs/new.md
 route: /pull/9/files/docs/new.md
+object: pull-request 9
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=stale pull_state=closed fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=0 reviews=0 review_comments=0 checks=pass:2,pending:1 tab=files comparison_route=/api/plugin/github/pull-comparison?number=9&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd&base_policy=merge_base&build=[BUILD]&store=[STORE]; file=docs/new.md file_list=absent file_list_reason=not_cached

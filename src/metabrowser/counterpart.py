@@ -420,13 +420,13 @@ async def _selection(
         case "pull":
             # GitHub has no Docs tab: its documents are among the files it changes.
             return RepositorySelection(
-                kind="pull_request",
+                kind="pull-request",
                 pull_request=page.number,
                 pull_tab="files" if page.tab == "docs" else page.tab,
             )
         case "pull_file":
             return RepositorySelection(
-                kind="pull_request",
+                kind="pull-request",
                 pull_request=page.number,
                 pull_tab="files",
                 pull_file=host.file_anchor(page.path[0]),
@@ -460,11 +460,11 @@ async def _item_selection(
         named = await _origin_ref(repository, root=True)
         if named is None or named.default:
             return RepositorySelection()
-        return RepositorySelection(kind="tree", ref_and_path=named.url_path)
+        return RepositorySelection(kind="folder", ref_and_path=named.url_path)
 
     if pin is not None:
         kind = await _pinned_kind(page, pin)
-        if kind not in ("blob", "tree"):
+        if kind not in ("file", "folder"):
             return kind
         if repository.mirror is None and not await _on_origin(repository, pin.commit_oid):
             return "not_on_origin"
@@ -584,7 +584,7 @@ async def _ref_value(location: GitLocation, args: list[str]) -> str | None:
 
 async def _pinned_kind(
     page: _Page, pin: GitRevisionSubject
-) -> Literal["blob", "tree"] | CounterpartReason:
+) -> Literal["file", "folder"] | CounterpartReason:
     """What a pin's commit holds at *page*'s path, read through the pin's own tree reader."""
 
     from metabrowser.git.tree_source import GitPath
@@ -595,12 +595,12 @@ async def _pinned_kind(
     if entry is None:
         return "missing"
     # A submodule's entry maps as a folder does, as the working tree's does.
-    return "blob" if entry.is_blob else "tree"
+    return "file" if entry.is_blob else "folder"
 
 
 async def _working_tree_item(
     repository: _Repository, path: tuple[bytes, ...], logical: str
-) -> tuple[str, Literal["blob", "tree"]] | CounterpartReason:
+) -> tuple[str, Literal["file", "folder"]] | CounterpartReason:
     """The commit origin has that a working tree's item maps at, and what it is there.
 
     *path* is the repository path, *logical* the same item's path below the served root,
@@ -666,14 +666,14 @@ async def _absent_reason(location: GitLocation, logical: str) -> CounterpartReas
 
 async def _tree_kind(
     location: GitLocation, commit: str, path: tuple[bytes, ...]
-) -> Literal["blob", "tree"] | None:
+) -> Literal["file", "folder"] | None:
     """What *commit* holds at the repository path *path*: one ``ls-tree`` of that entry.
 
     A submodule's entry, a ``commit``, is a folder on disk and maps as one.
     """
 
     if not path:
-        return "tree"
+        return "folder"
     wanted = b"/".join(path)
     out = await run_git_at(
         ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--", os.fsdecode(wanted)],
@@ -682,7 +682,7 @@ async def _tree_kind(
     for record in out.split(b"\0"):
         meta, tab, name = record.partition(b"\t")
         if tab and name == wanted:
-            return "blob" if meta.split(b" ")[1:2] == [b"blob"] else "tree"
+            return "file" if meta.split(b" ")[1:2] == [b"blob"] else "folder"
     return None
 
 

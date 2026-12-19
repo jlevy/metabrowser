@@ -8,7 +8,7 @@ slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 0b51e0167804d26271bf05e7c4304bfd87d67e01
 borrows: <ROOT>/checkout
-selection: pull_request
+selection: pull-request
 pin: 806ef37f15fef9c34a47873090c6169008db8cd2 (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
@@ -57,7 +57,7 @@ status: 200
   "selection_href": null
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 806ef37f15fef9c34a47873090c6169008db8cd2 (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
@@ -360,7 +360,7 @@ cloning https://github.com/octo/demo into <HOME>
 borrowing objects from <ROOT>/shallow
 history is shallow, as the checkout's is
 cloned https://github.com/octo/demo in 0.0 s
-selection: pull_request
+selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
@@ -399,7 +399,7 @@ status: 200
   "selection_href": null
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
@@ -413,7 +413,7 @@ slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 3fe5d55744d3e20e0fdcb2a6c7e774b6d48ea19f
 borrows: <ROOT>/shallow
-selection: pull_request
+selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
@@ -434,7 +434,7 @@ exit: 0
   "unavailable": {}
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
@@ -460,7 +460,7 @@ cloning https://github.com/octo/demo into <HOME>
 borrowing objects from <ROOT>/shallowest
 history is shallow, as the checkout's is
 cloned https://github.com/octo/demo in 0.0 s
-selection: pull_request
+selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
@@ -479,7 +479,7 @@ exit: 0
   "unavailable": {}
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
@@ -503,7 +503,7 @@ cloning https://github.com/octo/demo into <HOME>
 borrowing objects from <ROOT>/offline
 history is shallow, as the checkout's is
 cloned https://github.com/octo/demo in 0.0 s
-selection: pull_request
+selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
@@ -520,7 +520,7 @@ status: 404
   "code": "base_uncertain"
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/diff/comparison?left=3fe5d55744d3e20e0fdcb2a6c7e774b6d48ea19f&right=59f44dac07a12a7c3907fbbcda78e35721c9013b&base_policy=merge_base returned HTTP 404
@@ -540,7 +540,7 @@ status: 404
   "code": "parent_unavailable"
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/diff/comparison?revision=7793d124d206a7532c17b11dbdce90bd0820a2f6 returned HTTP 404
@@ -577,7 +577,7 @@ status: 200
   "files_truncated": false
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
@@ -782,7 +782,7 @@ exit: 0
 cloning https://github.com/octo/demo into <HOME>
 borrowing objects from <ROOT>/collected
 cloned https://github.com/octo/demo in 0.0 s
-selection: pull_request
+selection: pull-request
 pin: 806ef37f15fef9c34a47873090c6169008db8cd2 (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
@@ -798,6 +798,6 @@ exit: 0
   }
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 806ef37f15fef9c34a47873090c6169008db8cd2 (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)

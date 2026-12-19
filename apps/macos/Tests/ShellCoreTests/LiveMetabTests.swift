@@ -269,22 +269,22 @@ struct LiveMetabTests {
     /// fixtures in `PresentPlanTests` cannot drift from what `metab` prints. The dry run
     /// reads no network, so this runs in CI.
     @Test(arguments: [
-        ("https://github.com/jlevy/metabrowser", PresentPlan.Kind.repository, "https://github.com/jlevy/metabrowser"),
-        ("https://github.com/JLevy/Metabrowser.git", .repository, "https://github.com/jlevy/metabrowser"),
-        ("https://github.com/jlevy/metabrowser/pull/540/files", .pullRequest, "https://github.com/jlevy/metabrowser/pull/540/files"),
-        ("https://github.com/jlevy/metabrowser/tree/main/docs", .tree, "https://github.com/jlevy/metabrowser/tree/main/docs"),
+        ("https://github.com/jlevy/metabrowser", PresentPlan.Kind.folder, true, "https://github.com/jlevy/metabrowser"),
+        ("https://github.com/JLevy/Metabrowser.git", .folder, true, "https://github.com/jlevy/metabrowser"),
+        ("https://github.com/jlevy/metabrowser/pull/540/files", .pullRequest, false, "https://github.com/jlevy/metabrowser/pull/540/files"),
+        ("https://github.com/jlevy/metabrowser/tree/main/docs", .folder, false, "https://github.com/jlevy/metabrowser/tree/main/docs"),
         // A ref with a `/`: the page is null, which the app does not need.
-        ("https://github.com/jlevy/metabrowser/blob/claude/app-open-urls/docs/macos-app.md", .file,
+        ("https://github.com/jlevy/metabrowser/blob/claude/app-open-urls/docs/macos-app.md", .file, false,
          "https://github.com/jlevy/metabrowser/blob/claude/app-open-urls/docs/macos-app.md"),
-        ("https://github.com/jlevy/metabrowser/commit/dcf2bcfa8", .commit, "https://github.com/jlevy/metabrowser/commit/dcf2bcfa8"),
+        ("https://github.com/jlevy/metabrowser/commit/dcf2bcfa8", .commit, false, "https://github.com/jlevy/metabrowser/commit/dcf2bcfa8"),
         // The token is dropped: the server is started with the handoff.
-        ("https://raw.githubusercontent.com/jlevy/metabrowser/main/README.md?token=SECRET", .file,
+        ("https://raw.githubusercontent.com/jlevy/metabrowser/main/README.md?token=SECRET", .file, false,
          "https://github.com/jlevy/metabrowser/blob/main/README.md"),
     ])
-    func metabResolvesEveryKindOfLinkAsTheAppReadsIt(_ link: String, _ kind: PresentPlan.Kind, _ handoff: String) async throws {
+    func metabResolvesEveryKindOfLinkAsTheAppReadsIt(_ link: String, _ kind: PresentPlan.Kind, _ isRoot: Bool, _ handoff: String) async throws {
         let answer = try await dryRun(link)
         #expect(answer == .plan(PresentPlan(
-            kind: kind, repository: URL(string: "https://github.com/jlevy/metabrowser")!, link: URL(string: handoff)!)))
+            kind: kind, repository: URL(string: "https://github.com/jlevy/metabrowser")!, link: URL(string: handoff)!, isRoot: isRoot)))
     }
 
     @Test(arguments: [
@@ -386,7 +386,7 @@ struct LiveMetabTests {
         #expect(panel.text == expected.absoluteString)
         let answer = try await dryRun(request.link.absoluteString)
         let plan = panel.answered(answer, for: request, metab: "metab")
-        #expect(plan == PresentPlan(kind: .repository, repository: expected, link: expected))
+        #expect(plan == PresentPlan(kind: .folder, repository: expected, link: expected, isRoot: true))
         #expect(panel.phase == .opening(request))
     }
 

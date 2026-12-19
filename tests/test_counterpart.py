@@ -232,7 +232,7 @@ def test_the_route_reaches_github_through_its_provider() -> None:
     assert host.pulls_url(clone_url) == f"{CANONICAL}/pulls"
     assert host.stack_url(clone_url, 70) == f"{CANONICAL}/stack/70"
     assert host.file_anchor(b"README.md") == FileAnchor(README_DIGEST)
-    selection = RepositorySelection(kind="tree", ref_and_path=(COMMIT.encode(), b"docs"))
+    selection = RepositorySelection(kind="folder", ref_and_path=(COMMIT.encode(), b"docs"))
     assert host.web_url(clone_url, selection) == f"{CANONICAL}/tree/{COMMIT}/docs"
     assert counterpart_host_for(_context("gitlab.com")) is None
 

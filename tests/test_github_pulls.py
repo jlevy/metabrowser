@@ -874,7 +874,7 @@ def pinned_pull_on_one_worker(
 @contextlib.contextmanager
 def _serving_pinned(stand: _Stand) -> Generator[TestClient]:
     stand.refresh(7)
-    selected = replace(SOURCE, selection=RepositorySelection(kind="pull_request", pull_request=7))
+    selected = replace(SOURCE, selection=RepositorySelection(kind="pull-request", pull_request=7))
     published = replace(stand.published, source=selected)
 
     async def _pin() -> GitRevisionSubject:
@@ -2234,7 +2234,7 @@ def test_a_changes_url_anchoring_one_file_is_served_at_that_file(
         assert result.exit_code == 0, result.output
         served = next(line for line in result.stdout.splitlines() if line.startswith("Serving "))
         assert served.split()[3] == "http://127.0.0.1:8411/pull/7/files/src/app.txt"
-        assert "Selection: pull_request files\nFile: src/app.txt\n" in result.stdout
+        assert "Selection: pull-request files\nFile: src/app.txt\n" in result.stdout
         assert "Diff line: R2 (the Changes tab opens at the file, not the line)\n" in (
             result.stdout
         )

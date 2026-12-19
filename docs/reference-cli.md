@@ -682,7 +682,8 @@ starting no server; it looks the app up unless the preference is `browser`. With
 ```console
 $ metab https://github.com/owner/repo/pull/123/files --present --dry-run --format json
 {
-  "kind": "pull_request",
+  "kind": "pull-request",
+  "is_root": false,
   "root": "https://github.com/owner/repo",
   "page": "/pull/123/files",
   "handoff": [
@@ -702,9 +703,11 @@ $ metab https://github.com/owner/repo/pull/123/files --present --dry-run --forma
 }
 ```
 
-- **`kind`:** `folder`, `file`, `repository`, `tree`, `commit`, or `pull_request`. A
-  file is a `file` locally and on GitHub, while a folder is a `folder` locally and a
-  `tree` on GitHub; `root` tells the two apart.
+- **`kind`:** `folder`, `file`, `commit`, or `pull-request`. A file is a `file` locally
+  and on GitHub, and a folder is a `folder` locally and on GitHub (both the repository
+  root and a named `tree` URL); `root` tells local folders from GitHub URLs.
+- **`is_root`:** true when the target is the served folder root or a bare GitHub
+  repository URL, and false for a subfolder, a named `tree` URL, or any other kind.
 - **`root`:** the absolute folder `metab` would serve, or the repository’s canonical
   URL, which never names a branch or commit, since the app keys a session by its
   repository.

@@ -375,7 +375,7 @@ def test_golden_a_link_opens_in_the_mirror_that_serves_its_repository(
         return GitPath.from_display(path).to_wire()
 
     pull = answers["link-pull.json"]
-    assert (pull["href"], pull["kind"], pull["changed"]) == ("/pull/7", "pull_request", False)
+    assert (pull["href"], pull["kind"], pull["changed"]) == ("/pull/7", "pull-request", False)
     assert pull["refresh"] is None and pull["status"]["pin"] == FIRST_COMMIT
     assert answers["link-pull-files.json"]["href"] == "/pull/7/files"
     commit = answers["link-commit.json"]

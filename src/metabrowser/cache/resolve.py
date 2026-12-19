@@ -838,7 +838,7 @@ async def resolve_selection(
     """
 
     name = default_ref.removeprefix(BRANCH_MIRROR_PREFIX)
-    if selection.kind in {"tree", "blob"}:
+    if selection.kind in {"folder", "file"} and not selection.is_root:
         if selection.ref_and_path[:1] == (b"HEAD",):
             return ResolvedSelection(
                 via="default",

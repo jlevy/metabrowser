@@ -74,7 +74,7 @@ class LineSelection:
         return f"{first}-L{self.end}" + (f"C{self.end_column}" if self.end_column else "")
 
 
-type SelectionKind = Literal["repository", "tree", "blob", "commit", "pull_request"]
+type SelectionKind = Literal["folder", "file", "commit", "pull-request"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,7 +104,7 @@ class RepositorySelection:
     invents a selection.
     """
 
-    kind: SelectionKind = "repository"
+    kind: SelectionKind = "folder"
     ref_and_path: tuple[bytes, ...] = ()
     commit: str | None = None
     pull_request: int | None = None
@@ -112,6 +112,12 @@ class RepositorySelection:
     pull_file: FileAnchor | None = None
     lines: LineSelection | None = None
     plain: bool = False
+
+    @property
+    def is_root(self) -> bool:
+        """True when this selection names the repository root rather than a named tree."""
+
+        return self.kind == "folder" and not self.ref_and_path
 
 
 @dataclass(frozen=True, slots=True)

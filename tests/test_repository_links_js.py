@@ -137,7 +137,7 @@ def test_a_texts_path_off_its_head_is_that_file_at_the_head() -> None:
         assert context in TEXT_HEADS, row
         selection = _reduced(row["result"]["url"]).selection
         relative = unquote(urlsplit(row["url"]).path.split("/pull/", 1)[1])
-        assert selection.kind == ("tree" if relative == "" or relative.endswith("/") else "blob")
+        assert selection.kind == ("folder" if relative == "" or relative.endswith("/") else "file")
         assert selection.ref_and_path[0] == TEXT_HEADS[context].encode(), row
         assert b"/".join(selection.ref_and_path[1:]) == relative.rstrip("/").encode(), row
 
@@ -185,7 +185,7 @@ def test_a_rendered_diffs_head_link_on_github_is_the_file_its_wire_names() -> No
         href, url = cases[label]["href"], cases[label]["url"]
         wire = urlsplit(href).path.removeprefix("/view/")
         selection = _reduced(url).selection
-        assert selection.kind == "blob", label
+        assert selection.kind == "file", label
         head = TEXT_HEADS["text away from its head"].encode()
         assert selection.ref_and_path == (head, *GitPath.from_wire(wire).segments), label
 

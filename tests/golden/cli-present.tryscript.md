@@ -42,6 +42,7 @@ Decisions under each preference, and delivery to the app with a recording `open`
 $ metab notes --present --dry-run --format json
 {
   "kind": "folder",
+  "is_root": true,
   "root": "[CWD]/notes",
   "page": "/view/",
   "handoff": [
@@ -65,6 +66,7 @@ $ metab notes --present --dry-run --format json
 ```console
 $ metab notes --present --dry-run
 kind: folder
+is_root: true
 root: [CWD]/notes
 page: /view/
 handoff: [CWD]/notes
@@ -83,6 +85,7 @@ open that holds it, and otherwise opens in that folder.
 $ metab notes/README.md --present --dry-run --format json
 {
   "kind": "file",
+  "is_root": false,
   "root": "[CWD]/notes",
   "page": "/view/README.md",
   "handoff": [
@@ -107,6 +110,7 @@ $ metab notes/README.md --present --dry-run --format json
 $ metab notes/link.md --present --dry-run --format json
 {
   "kind": "file",
+  "is_root": false,
   "root": "[CWD]/notes/docs",
   "page": "/view/guide.md",
   "handoff": [
@@ -135,6 +139,7 @@ ROOT has no handoff, because the app opens every folder in a window of its own.
 $ metab notes --path docs/guide.md --present --dry-run --format json
 {
   "kind": "file",
+  "is_root": false,
   "root": "[CWD]/notes",
   "page": "/view/docs/guide.md",
   "handoff": [
@@ -160,6 +165,7 @@ $ metab notes --path docs/guide.md --present --dry-run --format json
 $ metab notes --path docs --present --dry-run --format json
 {
   "kind": "folder",
+  "is_root": false,
   "root": "[CWD]/notes",
   "page": "/view/docs/",
   "handoff": null,
@@ -186,7 +192,8 @@ keys a session by its repository.
 ```console
 $ metab https://github.com/Octo/Demo.git --present --dry-run --format json
 {
-  "kind": "repository",
+  "kind": "folder",
+  "is_root": true,
   "root": "https://github.com/octo/demo",
   "page": "/view/",
   "handoff": [
@@ -209,7 +216,8 @@ $ metab https://github.com/Octo/Demo.git --present --dry-run --format json
 
 ```console
 $ metab git@github.com:octo/demo.git --present --dry-run
-kind: repository
+kind: folder
+is_root: true
 root: https://github.com/octo/demo
 page: /view/
 handoff: https://github.com/octo/demo
@@ -224,7 +232,8 @@ A GitHub URL typed without `https://`, which names nothing on disk, is the full 
 
 ```console
 $ metab github.com/octo/demo/pull/7 --present --dry-run
-kind: pull_request
+kind: pull-request
+is_root: false
 root: https://github.com/octo/demo
 page: /pull/7
 handoff: https://github.com/octo/demo/pull/7
@@ -241,7 +250,8 @@ path after `HEAD` has one reading, so their pages are known.
 ```console
 $ metab https://github.com/octo/demo/tree/main --present --dry-run --format json
 {
-  "kind": "tree",
+  "kind": "folder",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/view/",
   "handoff": [
@@ -265,7 +275,8 @@ $ metab https://github.com/octo/demo/tree/main --present --dry-run --format json
 ```console
 $ metab https://github.com/octo/demo/tree/refs/tags/v1.0 --present --dry-run --format json
 {
-  "kind": "tree",
+  "kind": "folder",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/view/",
   "handoff": [
@@ -289,7 +300,8 @@ $ metab https://github.com/octo/demo/tree/refs/tags/v1.0 --present --dry-run --f
 ```console
 $ metab https://github.com/octo/demo/tree/HEAD/docs --present --dry-run --format json
 {
-  "kind": "tree",
+  "kind": "folder",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/view/g1-ZG9jcw/",
   "handoff": [
@@ -316,6 +328,7 @@ A file keeps its `plain=1` and its line anchor.
 $ metab 'https://github.com/octo/demo/blob/HEAD/docs/guide.md?plain=1#L3-L5' --present --dry-run --format json
 {
   "kind": "file",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/view/g1-ZG9jcw/g1-Z3VpZGUubWQ?plain=1#L3-L5",
   "handoff": [
@@ -346,7 +359,8 @@ has a page here.
 ```console
 $ metab https://github.com/octo/demo/tree/claude/x/docs --present --dry-run --format json
 {
-  "kind": "tree",
+  "kind": "folder",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": null,
   "handoff": [
@@ -371,6 +385,7 @@ $ metab https://github.com/octo/demo/tree/claude/x/docs --present --dry-run --fo
 $ metab https://raw.githubusercontent.com/octo/demo/refs/heads/main/README.md --present --dry-run --format json
 {
   "kind": "file",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": null,
   "handoff": [
@@ -395,6 +410,7 @@ $ metab https://raw.githubusercontent.com/octo/demo/refs/heads/main/README.md --
 $ metab https://github.com/octo/demo/blob/release/v1 --present --dry-run --format json
 {
   "kind": "file",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": null,
   "handoff": [
@@ -418,6 +434,7 @@ $ metab https://github.com/octo/demo/blob/release/v1 --present --dry-run --forma
 ```console
 $ metab https://github.com/octo/demo/blob/main/docs/guide.md --present --dry-run
 kind: file
+is_root: false
 root: https://github.com/octo/demo
 page: (the server's entry page)
 handoff: https://github.com/octo/demo/blob/main/docs/guide.md
@@ -434,7 +451,8 @@ commit route answers for a full ID only, so an abbreviated one has a null `page`
 ```console
 $ metab https://github.com/octo/demo/pull/7 --present --dry-run --format json
 {
-  "kind": "pull_request",
+  "kind": "pull-request",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/pull/7",
   "handoff": [
@@ -458,7 +476,8 @@ $ metab https://github.com/octo/demo/pull/7 --present --dry-run --format json
 ```console
 $ metab https://github.com/octo/demo/pull/7/checks --present --dry-run --format json
 {
-  "kind": "pull_request",
+  "kind": "pull-request",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/pull/7/checks",
   "handoff": [
@@ -490,7 +509,8 @@ dropped, as it is on a blob.
 ```console
 $ metab 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2R2' --present --dry-run --format json
 {
-  "kind": "pull_request",
+  "kind": "pull-request",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": null,
   "handoff": [
@@ -514,7 +534,8 @@ $ metab 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac301e8dfa
 ```console
 $ metab 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac' --present --dry-run --format json
 {
-  "kind": "pull_request",
+  "kind": "pull-request",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/pull/7/files",
   "handoff": [
@@ -543,7 +564,8 @@ URL `/files`, which GitHub answers either way.
 ```console
 $ metab 'https://github.com/octo/demo/pull/7/changes#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2R2' --present --dry-run --format json
 {
-  "kind": "pull_request",
+  "kind": "pull-request",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": null,
   "handoff": [
@@ -567,7 +589,8 @@ $ metab 'https://github.com/octo/demo/pull/7/changes#diff-be97662273fac8ac301e8d
 ```console
 $ metab https://github.com/octo/demo/pull/7/changes --present --dry-run --format json
 {
-  "kind": "pull_request",
+  "kind": "pull-request",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/pull/7/files",
   "handoff": [
@@ -592,6 +615,7 @@ $ metab https://github.com/octo/demo/pull/7/changes --present --dry-run --format
 $ metab https://github.com/octo/demo/commit/1A2B3C4D --present --dry-run --format json
 {
   "kind": "commit",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": null,
   "handoff": [
@@ -616,6 +640,7 @@ $ metab https://github.com/octo/demo/commit/1A2B3C4D --present --dry-run --forma
 $ metab https://github.com/octo/demo/commit/0123456789ABCDEF0123456789abcdef01234567 --present --dry-run --format json
 {
   "kind": "commit",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/commit/0123456789abcdef0123456789abcdef01234567",
   "handoff": [
@@ -640,6 +665,7 @@ $ metab https://github.com/octo/demo/commit/0123456789ABCDEF0123456789abcdef0123
 $ metab https://github.com/octo/demo/pull/7/commits/0123456789abcdef0123456789abcdef01234567 --present --dry-run --format json
 {
   "kind": "commit",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "page": "/commit/0123456789abcdef0123456789abcdef01234567",
   "handoff": [
@@ -666,6 +692,7 @@ $ metab https://github.com/octo/demo/pull/7/commits/0123456789abcdef0123456789ab
 $ metab missing --present --dry-run --format json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -688,6 +715,7 @@ Error: nothing is at [CWD]/missing; check the path (not_found)
 $ metab notes/pipe --present --dry-run --format json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -704,6 +732,7 @@ $ metab notes/pipe --present --dry-run --format json
 $ metab notes/README.md --path docs --present --dry-run --format json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -720,6 +749,7 @@ $ metab notes/README.md --path docs --present --dry-run --format json
 $ metab notes --path nope.md --present --dry-run --format json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -736,6 +766,7 @@ $ metab notes --path nope.md --present --dry-run --format json
 $ metab notes/docs --path ../README.md --present --dry-run --format json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -752,6 +783,7 @@ $ metab notes/docs --path ../README.md --present --dry-run --format json
 $ metab '' --present --dry-run --format json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -773,6 +805,7 @@ message, which never repeats the URL.
 $ metab https://github.com/octo/demo/issues/5 --present --dry-run --format json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -789,6 +822,7 @@ $ metab https://github.com/octo/demo/issues/5 --present --dry-run --format json
 $ metab https://github.com/octo/demo/pull/0 --present --dry-run --format json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -805,6 +839,7 @@ $ metab https://github.com/octo/demo/pull/0 --present --dry-run --format json
 $ metab http://github.com/octo/demo --present --dry-run --format json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -821,6 +856,7 @@ $ metab http://github.com/octo/demo --present --dry-run --format json
 $ metab https://ghp_example@github.com/octo/demo --present --dry-run --format json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -839,6 +875,7 @@ A Git source that is not on GitHub is served with `metab URL`, not presented.
 $ metab https://example.com/octo/demo.git --present --dry-run --format json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -855,6 +892,7 @@ $ metab https://example.com/octo/demo.git --present --dry-run --format json
 $ metab file:///srv/git/demo.git --present --dry-run --format json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -871,6 +909,7 @@ $ metab file:///srv/git/demo.git --present --dry-run --format json
 $ metab ftp://example.com/demo --present --dry-run --format json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,
@@ -889,6 +928,7 @@ $ metab ftp://example.com/demo --present --dry-run --format json
 $ metab https://github.com/octo/demo --path README.md --present --dry-run --format json
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "page": null,
   "handoff": null,

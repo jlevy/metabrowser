@@ -168,7 +168,7 @@ def test_a_copy_of_what_the_check_reads_passes(tmp_path: Path) -> None:
             "the contract declares `--recent-clear`, which no Swift source names any more",
         ),
         (
-            _replace(DECLARATION, '"commit", "tree", "file"]', '"commit", "tree", "file", "blob"]'),
+            _replace(DECLARATION, '"commit", "file"]', '"commit", "file", "blob"]'),
             "no golden shows `kind` as `blob`",
         ),
         (
@@ -183,7 +183,7 @@ def test_a_copy_of_what_the_check_reads_passes(tmp_path: Path) -> None:
         (_drop_block("recent-clear"), f"command recent-clear: {GOLDEN} has no block for it"),
         (
             _replace(
-                GOLDEN, '  "kind": "pull_request",\n', '  "kind": "pull_request",\n  "page": 1,\n'
+                GOLDEN, '  "kind": "pull-request",\n', '  "kind": "pull-request",\n  "page": 1,\n'
             ),
             "`present-dry-run/pull-request`: records keys the contract does not declare",
         ),

@@ -5,7 +5,7 @@ acquired: <PATH>
 slug: <SLUG>
 store: <STORE>
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
@@ -31,7 +31,7 @@ status: 415
   "message": "This image cannot be displayed."
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YXBwLnR4dA returned HTTP 415
@@ -46,7 +46,7 @@ status: 410
   "message": "This PR revision is no longer available. Open Changes again for the current comparison."
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-image?number=7&left=0000000000000000000000000000000000000000&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YXBwLnR4dA returned HTTP 410
@@ -61,7 +61,7 @@ status: 400
   "message": "This image address is invalid."
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path= returned HTTP 400
@@ -76,7 +76,7 @@ status: 400
   "message": "This image address is invalid."
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=head&path=g1-c3Jj/g1-YXBwLnR4dA returned HTTP 400
@@ -91,7 +91,7 @@ status: 400
   "message": "This image address is invalid."
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&path=g1-c3Jj/g1-YXBwLnR4dA returned HTTP 400
@@ -106,7 +106,7 @@ status: 404
   "message": "This file is absent at this revision."
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YWJzZW50LnBuZw returned HTTP 404
@@ -121,7 +121,7 @@ status: 404
   "message": "This path is a folder at this revision."
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj returned HTTP 404
@@ -621,7 +621,7 @@ status: 200
   }
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
@@ -643,7 +643,7 @@ status: 200
 logo bytes
 
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: de22d10b6b8d1dd5f87861fb532b0ab66af5f408 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
@@ -657,7 +657,7 @@ status: 404
   "message": "This file is absent at this revision."
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: de22d10b6b8d1dd5f87861fb532b0ab66af5f408 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=de22d10b6b8d1dd5f87861fb532b0ab66af5f408&store=<STORE>&side=old&path=g1-bG9nby5wbmc returned HTTP 404
@@ -672,7 +672,7 @@ status: 415
   "message": "This image cannot be displayed."
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: de22d10b6b8d1dd5f87861fb532b0ab66af5f408 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-c3Jj/g1-YXBwLnR4dA returned HTTP 415
@@ -687,7 +687,7 @@ status: 404
   "message": "This file is absent at this revision."
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: de22d10b6b8d1dd5f87861fb532b0ab66af5f408 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-image?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>&side=new&path=g1-bG9nby5wbmc returned HTTP 404

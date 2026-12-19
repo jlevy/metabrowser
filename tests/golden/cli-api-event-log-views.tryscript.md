@@ -42,6 +42,7 @@ The torn last line, and a line of a later schema version, are counted and skippe
 $ metab root --show events-20261119T220000Z-p7007-000.jsonl
 show: events-20261119T220000Z-p7007-000.jsonl
 route: /view/events-20261119T220000Z-p7007-000.jsonl
+object: file events-20261119T220000Z-p7007-000.jsonl
 kind: event-log
 views: timeline (default, key V), latency (key L), kinds (key B), errors (key E), raw (key S)
 model: jsonl envelope; size=14917
@@ -52,6 +53,7 @@ model: jsonl envelope; size=14917
 $ metab root --show events.jsonl
 show: events.jsonl
 route: /view/events.jsonl
+object: file events.jsonl
 kind: unknown-jsonl
 views: log (default, key V), raw (key S)
 model: jsonl envelope; size=43
@@ -62,6 +64,7 @@ model: jsonl envelope; size=43
 $ metab root --show session.jsonl
 show: session.jsonl
 route: /view/session.jsonl
+object: file session.jsonl
 kind: agent-log
 views: session (default, key E), log (key V), charts (key C), raw (key S)
 model: jsonl envelope; size=66

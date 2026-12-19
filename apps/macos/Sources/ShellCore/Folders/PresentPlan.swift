@@ -60,7 +60,7 @@ public nonisolated enum GitHubLink {
 /// What `metab LINK --present --dry-run --format json` resolved a link to: the repository
 /// to serve, and the canonical link to serve it with. Resolving clones and fetches nothing.
 ///
-///     {"kind": "pull_request", "root": "https://github.com/jlevy/tbd", "page": "/pull/12",
+///     {"kind": "pull-request", "is_root": false, "root": "https://github.com/jlevy/tbd", "page": "/pull/12",
 ///      "handoff": ["https://github.com/jlevy/tbd/pull/12"], "refusal": null}
 ///
 /// `root` is the repository's canonical URL, which keys its session (`SessionRoot`).
@@ -73,23 +73,28 @@ public nonisolated enum GitHubLink {
 /// link against its mirror and announces the page itself, which a dry run cannot always
 /// know (it is null where a ref may hold a `/`), so a window shows the server's entry page.
 public nonisolated struct PresentPlan: Equatable, Sendable {
-    /// The kinds a GitHub link resolves to. `folder` is a local kind, which no link gives.
+    /// The canonical object kinds a GitHub link resolves to. `folder` covers both the
+    /// repository root (`isRoot == true`) and a named tree (`isRoot == false`); `root`
+    /// being a canonical GitHub repository URL keeps local folders out.
     public enum Kind: String, CaseIterable, Equatable, Sendable {
-        case repository
-        case pullRequest = "pull_request"
+        case folder
+        case pullRequest = "pull-request"
         case commit
-        case tree
         case file
     }
 
     public var kind: Kind
+    /// True when the link names the repository root itself rather than a named tree or
+    /// item inside it.
+    public var isRoot: Bool
     /// The repository's canonical URL, `https://github.com/<owner>/<repo>`.
     public var repository: URL
     /// What the repository's server is started with (`handoff`).
     public var link: URL
 
-    public init(kind: Kind, repository: URL, link: URL) {
+    public init(kind: Kind, repository: URL, link: URL, isRoot: Bool = false) {
         self.kind = kind
+        self.isRoot = isRoot
         self.repository = repository
         self.link = link
     }
@@ -331,15 +336,30 @@ public nonisolated enum PresentDryRun {
     /// read (`PresentPlan`).
     private struct Wire: Decodable {
         var kind: String?
+        var isRoot: Bool?
         var root: String?
         var handoff: [String]?
         var refusal: PresentRefusal?
+
+        private enum CodingKeys: String, CodingKey {
+            case kind
+            case isRoot = "is_root"
+            case root
+            case handoff
+            case refusal
+        }
     }
 
     private static func plan(_ wire: Wire) -> Result<PresentPlan, JSONAnswer.Problem> {
         guard let kindText = wire.kind, let kind = PresentPlan.Kind(rawValue: kindText) else {
             let quoted = wire.kind.map { "\"\(GitHubLink.shortened($0, to: quotedKindLength))\"" } ?? "null"
             return .failure(JSONAnswer.Problem("the kind \(quoted) for a link"))
+        }
+        guard let isRoot = wire.isRoot else {
+            return .failure(JSONAnswer.Problem("a missing is_root flag for a link"))
+        }
+        if isRoot && kind != .folder {
+            return .failure(JSONAnswer.Problem("is_root true for non-folder kind \"\(kind.rawValue)\""))
         }
         guard let text = wire.root, let repository = PresentPlan.repositoryURL(text) else {
             return .failure(JSONAnswer.Problem("a root that is not a GitHub repository"))
@@ -349,7 +369,7 @@ public nonisolated enum PresentDryRun {
         else {
             return .failure(JSONAnswer.Problem("a handoff that is not one link into its repository"))
         }
-        return .success(PresentPlan(kind: kind, repository: repository, link: link))
+        return .success(PresentPlan(kind: kind, repository: repository, link: link, isRoot: isRoot))
     }
 }
 

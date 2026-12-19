@@ -400,7 +400,7 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin) -> 
         transport="https",
         form="url",
         normalized=CANONICAL,
-        selection=RepositorySelection(kind="pull_request", pull_request=7),
+        selection=RepositorySelection(kind="pull-request", pull_request=7),
     )
     published = asyncio.run(acquire_source(source, home=home))
     # The pull request could not be opened when serving began, as when gh is missing,

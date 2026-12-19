@@ -22,6 +22,7 @@ exit: 0
 --- stdout ---
 show: notes/old.txt
 route: /view/g1-bm90ZXM/g1-b2xkLnR4dA
+object: file g1-bm90ZXM/g1-b2xkLnR4dA
 kind: text
 views: source (default)
 model: text envelope; size=13 content_bytes=13 content_truncated=False

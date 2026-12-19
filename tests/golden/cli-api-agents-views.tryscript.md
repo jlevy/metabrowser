@@ -677,6 +677,7 @@ A folder inside a home that is not itself one has neither.
 $ METABROWSER_CACHE_DIR=$PWD/cache metab root --show .
 show: .
 route: /view/
+object: folder
 kind: folder
 views: agents (default, key A), agent-sessions (key S), overview (key O), treemap (key M)
 model: folder envelope; readme_path=
@@ -687,6 +688,7 @@ model: folder envelope; readme_path=
 $ METABROWSER_CACHE_DIR=$PWD/cache metab root --show .claude/projects
 show: .claude/projects
 route: /view/.claude/projects
+object: folder .claude/projects
 kind: folder
 views: overview (default, key O), treemap (key M)
 model: folder envelope; readme_path=
@@ -702,6 +704,7 @@ its Session view.
 $ METABROWSER_CACHE_DIR=$PWD/cache metab root --show .codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst
 show: .codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst
 route: /view/.codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst
+object: file .codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst
 kind: agent-thread
 views: session (default, key E), log (key V)
 model: binary envelope; size=40

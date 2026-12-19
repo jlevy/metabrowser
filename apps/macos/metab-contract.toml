@@ -74,8 +74,8 @@ stdout = ["serving"]
 id = "present-dry-run"
 argv = ["{link}", "--present", "--dry-run", "--format", "json"]
 source = "Sources/ShellCore/Folders/PresentPlan.swift"
-json = ["kind", "root", "handoff", "refusal.code", "refusal.message"]
-values = { kind = ["repository", "pull_request", "commit", "tree", "file"] }
+json = ["kind", "is_root", "root", "handoff", "refusal.code", "refusal.message"]
+values = { kind = ["folder", "pull-request", "commit", "file"] }
 shown = ["refusal.message"]
 note = "What a GitHub link opens, for a link sent to the app and for File > Open URL…. Exit 0 with a plan; a refusal exits nonzero and still prints the object."
 

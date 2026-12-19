@@ -511,7 +511,7 @@ def _repository_selection(
         if not args:
             raise _Refuse("unsupported_github_url", f"a tree URL names a ref; open {repo_url}")
         return RepositorySelection(
-            kind="tree", ref_and_path=tuple(_decode_segment(part) for part in args)
+            kind="folder", ref_and_path=tuple(_decode_segment(part) for part in args)
         )
     if page == "blob":
         if len(args) < 2:
@@ -519,7 +519,7 @@ def _repository_selection(
                 "unsupported_github_url", f"a blob URL names a ref and a file; open {repo_url}"
             )
         return RepositorySelection(
-            kind="blob",
+            kind="file",
             ref_and_path=tuple(_decode_segment(part) for part in args),
             lines=_lines(fragment),
             plain=_plain(query),
@@ -564,16 +564,16 @@ def _pull_selection(args: list[str], fragment: str, repo_url: str) -> Repository
     tail = args[1:]
     if tail in (["files"], ["changes"]):
         return RepositorySelection(
-            kind="pull_request",
+            kind="pull-request",
             pull_request=number,
             pull_tab="files",
             pull_file=_file_anchor(fragment),
         )
     if tail == ["checks"]:
-        return RepositorySelection(kind="pull_request", pull_request=number, pull_tab="checks")
+        return RepositorySelection(kind="pull-request", pull_request=number, pull_tab="checks")
     # The page has no tab for GitHub's Commits, so that URL opens the page itself.
     if tail in ([], ["commits"]):
-        return RepositorySelection(kind="pull_request", pull_request=number)
+        return RepositorySelection(kind="pull-request", pull_request=number)
     if len(tail) == 2 and tail[0] == "commits":
         return RepositorySelection(
             kind="commit", commit=_commit_id(tail[1], repo_url), pull_request=number
@@ -636,7 +636,7 @@ def _reduce_claimed(value: str, claimed: _Claimed) -> ReducerOutcome:
                 "unsupported_github_url", f"a raw URL names a ref and a file; open {repo_url}"
             )
         selection = RepositorySelection(
-            kind="blob", ref_and_path=tuple(_decode_segment(part) for part in rest)
+            kind="file", ref_and_path=tuple(_decode_segment(part) for part in rest)
         )
         return ReducerOutcome(clone_url=repo_url, selection=selection)
     selection = _repository_selection(rest, claimed.query, claimed.fragment, repo_url)
@@ -667,11 +667,11 @@ class GithubUrlReducer:
         if parse_repository_url(clone_url) is None:
             return None
         match selection.kind:
-            case "repository":
-                return clone_url
-            case "tree":
+            case "folder":
+                if selection.is_root:
+                    return clone_url
                 return f"{clone_url}/tree/{_encoded_path(selection.ref_and_path)}"
-            case "blob":
+            case "file":
                 url = f"{clone_url}/blob/{_encoded_path(selection.ref_and_path)}"
                 if selection.plain:
                     url += "?plain=1"
@@ -682,7 +682,7 @@ class GithubUrlReducer:
                 if selection.pull_request is not None:
                     return f"{clone_url}/pull/{selection.pull_request}/commits/{selection.commit}"
                 return f"{clone_url}/commit/{selection.commit}" + _anchored(selection.pull_file)
-            case "pull_request":
+            case "pull-request":
                 # Guided Review's source on GitHub is the description on Conversation.
                 tab = f"/{selection.pull_tab}" if selection.pull_tab in ("files", "checks") else ""
                 url = f"{clone_url}/pull/{selection.pull_request}{tab}"

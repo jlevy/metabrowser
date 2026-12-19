@@ -596,6 +596,7 @@ exit: 0
 --- stdout ---
 show: FEATURE.md
 route: /view/g1-RkVBVFVSRS5tZA
+object: file g1-RkVBVFVSRS5tZA
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=17 content_bytes=17 content_truncated=False
@@ -741,6 +742,7 @@ exit: 0
 --- stdout ---
 show: README.md
 route: /view/g1-UkVBRE1FLm1k
+object: file g1-UkVBRE1FLm1k
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=9 content_bytes=9 content_truncated=False

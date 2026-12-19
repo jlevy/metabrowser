@@ -42,9 +42,10 @@ one stays binary.
 $ metab dbroot --show app.db
 show: app.db
 route: /view/app.db
+object: file app.db
 kind: sqlite
 views: table (default, key V), schema (key S), info (key I)
-model: binary envelope; size=[..]
+model: binary envelope; size=1298432
 ? 0
 ```
 
@@ -52,6 +53,7 @@ model: binary envelope; size=[..]
 $ metab dbroot --show app.db/~6f72646572206974656d73
 show: app.db/~6f72646572206974656d73
 route: /view/app.db/~6f72646572206974656d73
+object: file app.db/~6f72646572206974656d73
 kind: sqlite
 views: table (default, key V), schema (key S), info (key I)
 model: text envelope; size=0 content_bytes=0 content_truncated=False container=app.db inner=~6f72646572206974656d73
@@ -62,6 +64,7 @@ model: text envelope; size=0 content_bytes=0 content_truncated=False container=a
 $ metab dbroot --show History/items
 show: History/items
 route: /view/History/items
+object: file History/items
 kind: sqlite
 views: table (default, key V), schema (key S), info (key I)
 model: text envelope; size=0 content_bytes=0 content_truncated=False container=History inner=items
@@ -72,6 +75,7 @@ model: text envelope; size=0 content_bytes=0 content_truncated=False container=H
 $ metab dbroot --show fake.db
 show: fake.db
 route: /view/fake.db
+object: file fake.db
 kind: binary
 views: bytes (default)
 model: binary envelope; size=17
