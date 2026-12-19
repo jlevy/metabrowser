@@ -30,6 +30,10 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     private var policy = NavigationPolicy()
     private let container: WebContainerView
     private let status = WindowStatus()
+    private let revealInFinder: (URL) -> Void
+    /// The failure view's exact explicit action; none before failure or on ordinary pages.
+    var finderRecovery: DiagnosticRecovery? { status.finderRecovery }
+    private var linkProgress: NSView?
     /// Find on the page: WebKit's own find, run from the window's find bar (`PageFind`).
     private let find = PageFind()
     private lazy var findBar = makeFindBar()
@@ -38,13 +42,13 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     /// The navigation `load` submitted, whose commit reveals the page in place of the
     /// status view, until server state supersedes it (`PageReveal`).
     private var reveal = PageReveal<WKNavigation>()
-    /// The page to load next: one asked for (a file opened here, a restored tab's page),
+    /// The page to load next: one asked for (a file opened here, a restored window's page),
     /// else the one shown before the server restarted or the page gave up its web view;
     /// and the loads waiting to load it, of which only the newest may (`PageLoads`).
     private var loads: PageLoads
     /// The folder's server while it is ready.
     private var endpoint: ServerEndpoint?
-    /// Whether the page gave up its web view (`TabDiscardPolicy`). It loads again when it
+    /// Whether the page gave up its web view (`PageDiscardPolicy`). It loads again when it
     /// is shown.
     private(set) var isDiscarded = false
     /// Reloads after the web content process dies, then the status view.
@@ -62,18 +66,20 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     /// load once the server is ready, and a `discarded` page loads it only when shown.
     init(
         session: FolderSession, configuration: WKWebViewConfiguration? = nil, page address: PageAddress? = nil,
-        discarded: Bool = false
+        discarded: Bool = false, finderRecovery: URL? = nil, revealInFinder: @escaping (URL) -> Void
     ) {
         self.session = session
         webView = Self.makeWebView(configuration ?? Self.pageConfiguration())
         loads = PageLoads(requested: address)
         isDiscarded = discarded
+        self.revealInFinder = revealInFinder
+        status.diagnosticRecovery = finderRecovery.map { DiagnosticRecovery(location: $0, revealInFinder: revealInFinder) }
 
         let statusView = NSHostingView(rootView: StatusView(
             folderName: session.folderName, folderPath: session.location, status: status,
             retry: { [weak session] in session?.retry() },
-            revealLogs: { [weak session] in session?.revealLog() },
-            showSettings: { (NSApp.delegate as? AppDelegate)?.showSettings(nil) }))
+            openServerLog: { [weak session] in session?.openLog() },
+            showSettings: { (NSApp.delegate as? AppDelegate)?.showRuntimeSettings() }))
         container = WebContainerView(webView: webView, statusView: statusView)
         super.init(nibName: nil, bundle: nil)
 
@@ -109,10 +115,11 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         return webView
     }
 
-    /// A page's configuration: the folder's own, with the page's Print button and its links
-    /// marked to open in a web pane answered by the page that asked.
+    /// A page's configuration: the folder's own, with the page's Print button, its links
+    /// marked to open in a web pane, and its links marked to open a file in its default app
+    /// answered by the page that asked.
     private static func pageConfiguration() -> WKWebViewConfiguration {
-        WebConfiguration.make(pagePrints: pagePrints, webViews: webViews)
+        WebConfiguration.make(pagePrints: pagePrints, webViews: webViews, openFiles: openFiles)
     }
 
     private func wire(_ webView: DropAwareWebView) {
@@ -120,7 +127,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         webView.uiDelegate = self
         webView.onFileDrop = { urls in
             guard let app = NSApp.delegate as? AppDelegate else { return false }
-            urls.forEach { app.request($0) }
+            urls.forEach { app.request($0, as: .opened) }
             return true
         }
     }
@@ -143,6 +150,12 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         endpoint = nil
         status.phase = .failed(failure)
         container.showsStatus = true
+    }
+
+    /// An app-owned diagnostic opened in this page. If its in-app attempt fails, the
+    /// failure view can reveal the original diagnostic rather than another server log.
+    func offerFinderRecovery(for location: URL) {
+        status.diagnosticRecovery = DiagnosticRecovery(location: location, revealInFinder: revealInFinder)
     }
 
     /// A restored folder in a protected location, whose server starts when this page is
@@ -208,6 +221,27 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     /// What a repository's start says it is doing, such as how far its clone has got.
     func showStartProgress(_ progress: StartProgress?) {
         status.progress = progress
+    }
+
+    /// An explicit link into a ready server leaves its current page visible while the
+    /// server resolves the new link.
+    func showOpeningLink(_ showing: Bool) {
+        linkProgress?.removeFromSuperview()
+        linkProgress = nil
+        guard showing else { return }
+        let badge = NSHostingView(rootView: HStack(spacing: 8) {
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+            Text("Opening GitHub link…").font(.callout).foregroundStyle(.secondary)
+        }
+        .padding(8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8)))
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(badge)
+        NSLayoutConstraint.activate([
+            badge.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            badge.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
+        ])
+        linkProgress = badge
     }
 
     /// The page to save for the next launch.
@@ -291,9 +325,9 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
 
     // MARK: - Shown and closed
 
-    /// The window showing the page became key, which is how a tab is selected, or the window
-    /// began to show it (`FolderWindows.switchWindow`): a discarded page loads again, and
-    /// the folder counts it as shown.
+    /// The window showing the page became key, as when the user brings it forward, or the
+    /// window began to show it (`FolderWindows.switchWindow`): a discarded page loads again,
+    /// and the folder counts it as shown.
     func shown() {
         revivePage()
         session?.pageShown(self)
@@ -424,20 +458,22 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         printPage(nil)
     }
 
-    /// Every page's links marked to open in a web pane (`WebViewRequests`), as View on
-    /// GitHub's is: each opens the popover of the page that asked, while a window shows it.
-    static let webViews = WebViewRequests { webView, frame, request in
+    /// Delivers web link clicks (`WebViewRequests`) to the folder page that received them.
+    static let webViews = WebViewRequests(includesExternalLinks: true) { webView, frame, request in
         guard let page = (webView.window?.windowController as? BrowserWindowController)?.page,
               page.webView === webView
         else { return }
         page.pageAskedToShowWeb(request, from: frame)
     }
 
-    /// Opens the web pane's popover below the page's marked link, on the link's page, for a
-    /// click in the main frame of the server's own page.
+    /// Handles a web link click in the main frame of the server's own page.
     private func pageAskedToShowWeb(_ request: WebViewRequests.Request, from frame: WKFrameInfo) {
         guard WebViewRequests.allows(frame, under: policy) else {
             AppLog.app.info("a web pane link's click was not answered: not from this server's own page")
+            return
+        }
+        if request.page.site.previewOrigin != nil, !WindowPreferences().previewsExternalLinks {
+            NSWorkspace.shared.open(request.page.url)
             return
         }
         let popover = webPopover ?? WebPopover(isInspectable: Self.isInspectable)
@@ -445,6 +481,126 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         let anchor = WebPopoverLayout.anchor(
             request.link, viewportWidth: request.viewportWidth, in: webView.bounds, flipped: webView.isFlipped)
         popover.show(request.page, at: anchor, of: webView)
+    }
+
+    /// Every page's Open links (`OpenFileRequests`), as the `pdf` plugin draws: each opens
+    /// its file in its default app for the page that asked, while a window shows it.
+    static let openFiles = OpenFileRequests { webView, frame, request in
+        guard let page = (webView.window?.windowController as? BrowserWindowController)?.page,
+              page.webView === webView
+        else { return }
+        page.pageAskedToOpen(request, from: frame)
+    }
+
+    /// Every page's downloaded copies, for an Open link to a file with no folder on disk
+    /// (`OpenFileDownloads`), in `Caches/<bundle identifier>/Opened/`.
+    static let openedCopies = OpenFileDownloads(
+        directory: OpenFileDownloads.directory(bundleIdentifier: appIdentity.bundleIdentifier))
+
+    /// Removes the copies an Open link downloaded more than `OpenFileDownloads.kept` ago,
+    /// off the main thread. The app calls it once, as it launches.
+    static func sweepOpenedCopies() {
+        let directory = OpenFileDownloads.directory(bundleIdentifier: appIdentity.bundleIdentifier)
+        Task.detached(priority: .utility) { OpenFileDownloads.sweep(directory) }
+    }
+
+    /// Opens the file an Open link names, for a click in the main frame of the server's own
+    /// page, as `OpenFilePlan` decides from what the folder serves.
+    private func pageAskedToOpen(_ request: OpenFileRequests.Request, from frame: WKFrameInfo) {
+        guard OpenFileRequests.allows(frame, request, under: policy) else {
+            AppLog.app.info("an Open link's click was not answered: not from this server's own page, or not to it")
+            return
+        }
+        guard let root = session?.served else { return }
+        switch OpenFilePlan.resolve(request, in: root) {
+        case .openFile(let file):
+            Self.open(file, named: request.name, reportingIn: window)
+        case .downloadThenOpen(let href, let name):
+            Self.openedCopies.start(href, named: name, in: webView) { [weak webView] result in
+                let window = webView?.window
+                switch result {
+                case .success(let copy): Self.open(copy, named: name, reportingIn: window)
+                case .failure(let failure): Self.report(failure, in: window)
+                }
+            }
+        case .refuse(let failure):
+            Self.report(failure, in: window)
+        }
+    }
+
+    /// Hands `file` to Launch Services, which opens it in the app macOS assigns to its type,
+    /// or, when no app is assigned to it, saves a copy in Downloads (`OpenFileHandoff`).
+    private static func open(_ file: URL, named name: String, reportingIn window: NSWindow?) {
+        switch OpenFileHandoff.decide(file, defaultApp: { NSWorkspace.shared.urlForApplication(toOpen: $0) }) {
+        case .open(let file):
+            Task { [weak window] in
+                do {
+                    _ = try await NSWorkspace.shared.open(file, configuration: NSWorkspace.OpenConfiguration())
+                } catch {
+                    report(OpenFileFailure(name: name, reason: "no app opened it (\(error.localizedDescription))"), in: window)
+                }
+            }
+        case .saveToDownloads(let file):
+            saveToDownloads(file, reportingIn: window)
+        }
+    }
+
+    /// Saves a copy of `file` in Downloads (`OpenFileSaves`) and says where it went. The
+    /// copy is made off the main thread: a file on another volume is copied byte by byte,
+    /// and the first write to Downloads waits for the user to answer macOS's privacy prompt.
+    private static func saveToDownloads(_ file: URL, reportingIn window: NSWindow?) {
+        let downloads = OpenFileSaves.downloads
+        Task { [weak window] in
+            let saved = await Task.detached(priority: .userInitiated) {
+                Result { () throws(OpenFileFailure) -> URL in try OpenFileSaves.save(file, into: downloads) }
+            }.value
+            switch saved {
+            case .success(let copy): tell(OpenFileSaved(copy: copy), in: window)
+            case .failure(let failure): report(failure, in: window)
+            }
+        }
+    }
+
+    /// An alert that names the copy saved in Downloads and why the file did not open, as a
+    /// sheet on `window`, or an alert of its own once the page has no window, with Show in
+    /// Finder.
+    private static func tell(_ saved: OpenFileSaved, in window: NSWindow?) {
+        AppLog.app.info("open saved to Downloads: \(saved.copy.lastPathComponent, privacy: .public)")
+        let alert = NSAlert()
+        alert.messageText = saved.title
+        alert.informativeText = saved.message
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Show in Finder")
+        let answer: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .alertSecondButtonReturn else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([saved.copy])
+        }
+        if let window {
+            alert.beginSheetModal(for: window, completionHandler: answer)
+        } else {
+            answer(alert.runModal())
+        }
+    }
+
+    /// An alert that names the file and why it did not open, as a sheet on `window`, or an
+    /// alert of its own once the page has no window, as a failed download's is. A file on
+    /// disk of a type the app does not open is offered to Finder.
+    private static func report(_ failure: OpenFileFailure, in window: NSWindow?) {
+        AppLog.app.error("open failed: \(failure.message, privacy: .public)")
+        let alert = NSAlert()
+        alert.messageText = "Open failed"
+        alert.informativeText = failure.message
+        alert.addButton(withTitle: "OK")
+        if failure.reveal != nil { alert.addButton(withTitle: "Reveal in Finder") }
+        let answer: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .alertSecondButtonReturn, let file = failure.reveal else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+        }
+        if let window {
+            alert.beginSheetModal(for: window, completionHandler: answer)
+        } else {
+            answer(alert.runModal())
+        }
     }
 
     /// After Metabrowser > Clear Website Data…: the popover's page loads again, signed out,
@@ -536,7 +692,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     }
 
     @objc func restartServer(_ sender: Any?) { session?.retry(from: self) }
-    @objc func revealServerLog(_ sender: Any?) { session?.revealLog() }
+    @objc func openServerLog(_ sender: Any?) { session?.openLog() }
 
     @objc func openInDefaultBrowser(_ sender: Any?) {
         if let url = currentServerURL { NSWorkspace.shared.open(url) }
@@ -581,7 +737,7 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
             NSWorkspace.shared.open(url)
             decisionHandler(.cancel)
         case .openInNewWindow(let url):
-            session?.openWindow(at: url, besides: self)
+            session?.openWindow(at: url)
             decisionHandler(.cancel)
         case .cancel: decisionHandler(.cancel)
         }
@@ -601,6 +757,7 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         session?.pageChanged()
         guard reveal.reveals(onCommit: navigation) else { return }
+        status.diagnosticRecovery = nil
         container.showsStatus = false
         window?.makeFirstResponder(webView)
     }
@@ -636,7 +793,7 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
         switch policy.decideNewWindow(action.request.url) {
         case .openInNewWindow:
             WebConfiguration.restrict(configuration)
-            return session?.openChildWindow(configuration: configuration, besides: self)
+            return session?.openChildWindow(configuration: configuration)
         case .openExternally(let url):
             NSWorkspace.shared.open(url)
             return nil

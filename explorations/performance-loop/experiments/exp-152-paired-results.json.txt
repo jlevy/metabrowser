@@ -1,0 +1,684 @@
+{
+  "tolerance": 1.3,
+  "browser": {
+    "ttfb_ms": {
+      "control": {
+        "minimum": 8,
+        "median": 11,
+        "maximum": 23
+      },
+      "candidate": {
+        "minimum": 10,
+        "median": 15,
+        "maximum": 25
+      },
+      "pair_values": {
+        "2": [
+          11,
+          15
+        ],
+        "3": [
+          9,
+          18
+        ],
+        "4": [
+          23,
+          25
+        ],
+        "5": [
+          12,
+          10
+        ],
+        "6": [
+          8,
+          15
+        ]
+      },
+      "candidate_over_control": {
+        "2": 1.3636363636363635,
+        "3": 2.0,
+        "4": 1.0869565217391304,
+        "5": 0.8333333333333334,
+        "6": 1.875
+      },
+      "slower_pairs": [
+        2,
+        3,
+        6
+      ],
+      "faster_pairs": []
+    },
+    "fcp_ms": {
+      "control": {
+        "minimum": 72,
+        "median": 80,
+        "maximum": 88
+      },
+      "candidate": {
+        "minimum": 72,
+        "median": 84,
+        "maximum": 92
+      },
+      "pair_values": {
+        "2": [
+          84,
+          88
+        ],
+        "3": [
+          80,
+          84
+        ],
+        "4": [
+          88,
+          92
+        ],
+        "5": [
+          72,
+          72
+        ],
+        "6": [
+          72,
+          84
+        ]
+      },
+      "candidate_over_control": {
+        "2": 1.0476190476190477,
+        "3": 1.05,
+        "4": 1.0454545454545454,
+        "5": 1.0,
+        "6": 1.1666666666666667
+      },
+      "slower_pairs": [],
+      "faster_pairs": []
+    },
+    "first_row_ms": {
+      "control": {
+        "minimum": 137,
+        "median": 147,
+        "maximum": 176
+      },
+      "candidate": {
+        "minimum": 144,
+        "median": 148,
+        "maximum": 181
+      },
+      "pair_values": {
+        "2": [
+          137,
+          148
+        ],
+        "3": [
+          147,
+          151
+        ],
+        "4": [
+          176,
+          181
+        ],
+        "5": [
+          143,
+          146
+        ],
+        "6": [
+          163,
+          144
+        ]
+      },
+      "candidate_over_control": {
+        "2": 1.0802919708029197,
+        "3": 1.0272108843537415,
+        "4": 1.0284090909090908,
+        "5": 1.020979020979021,
+        "6": 0.8834355828220859
+      },
+      "slower_pairs": [],
+      "faster_pairs": []
+    },
+    "interaction_p95_ms": {
+      "control": {
+        "minimum": 16,
+        "median": 32,
+        "maximum": 32
+      },
+      "candidate": {
+        "minimum": 16,
+        "median": 24,
+        "maximum": 32
+      },
+      "pair_values": {
+        "2": [
+          32,
+          16
+        ],
+        "3": [
+          32,
+          16
+        ],
+        "4": [
+          16,
+          32
+        ],
+        "5": [
+          16,
+          32
+        ],
+        "6": [
+          32,
+          24
+        ]
+      },
+      "candidate_over_control": {
+        "2": 0.5,
+        "3": 0.5,
+        "4": 2.0,
+        "5": 2.0,
+        "6": 0.75
+      },
+      "slower_pairs": [
+        4,
+        5
+      ],
+      "faster_pairs": [
+        2,
+        3,
+        6
+      ]
+    },
+    "walk_elapsed_ms": {
+      "control": {
+        "minimum": 16815,
+        "median": 17110,
+        "maximum": 17473
+      },
+      "candidate": {
+        "minimum": 16924,
+        "median": 16970,
+        "maximum": 17416
+      },
+      "pair_values": {
+        "2": [
+          17473,
+          17416
+        ],
+        "3": [
+          16815,
+          16963
+        ],
+        "4": [
+          17110,
+          16970
+        ],
+        "5": [
+          16873,
+          17331
+        ],
+        "6": [
+          17188,
+          16924
+        ]
+      },
+      "candidate_over_control": {
+        "2": 0.9967378240714245,
+        "3": 1.008801665179899,
+        "4": 0.9918176504967855,
+        "5": 1.0271439578024062,
+        "6": 0.9846404468233652
+      },
+      "slower_pairs": [],
+      "faster_pairs": []
+    }
+  },
+  "backend": {
+    "spawn_to_serving": {
+      "control": {
+        "minimum": 1.82,
+        "median": 1.82,
+        "maximum": 1.838
+      },
+      "candidate": {
+        "minimum": 1.82,
+        "median": 1.83,
+        "maximum": 1.84
+      },
+      "pair_values": {
+        "1": [
+          1.82,
+          1.821
+        ],
+        "2": [
+          1.82,
+          1.84
+        ],
+        "3": [
+          1.838,
+          1.82
+        ],
+        "4": [
+          1.82,
+          1.831
+        ],
+        "5": [
+          1.831,
+          1.83
+        ]
+      },
+      "candidate_over_control": {
+        "1": 1.0005494505494505,
+        "2": 1.010989010989011,
+        "3": 0.9902067464635473,
+        "4": 1.006043956043956,
+        "5": 0.9994538503549973
+      },
+      "slower_pairs": [],
+      "faster_pairs": []
+    },
+    "first_row": {
+      "control": {
+        "minimum": 0.011,
+        "median": 0.012,
+        "maximum": 0.013
+      },
+      "candidate": {
+        "minimum": 0.011,
+        "median": 0.011,
+        "maximum": 0.012
+      },
+      "pair_values": {
+        "1": [
+          0.013,
+          0.011
+        ],
+        "2": [
+          0.012,
+          0.011
+        ],
+        "3": [
+          0.012,
+          0.012
+        ],
+        "4": [
+          0.011,
+          0.012
+        ],
+        "5": [
+          0.012,
+          0.011
+        ]
+      },
+      "candidate_over_control": {
+        "1": 0.8461538461538461,
+        "2": 0.9166666666666666,
+        "3": 1.0,
+        "4": 1.090909090909091,
+        "5": 0.9166666666666666
+      },
+      "slower_pairs": [],
+      "faster_pairs": []
+    },
+    "index_done": {
+      "control": {
+        "minimum": 9.16,
+        "median": 9.272,
+        "maximum": 9.278
+      },
+      "candidate": {
+        "minimum": 9.148,
+        "median": 9.188,
+        "maximum": 9.225
+      },
+      "pair_values": {
+        "1": [
+          9.16,
+          9.172
+        ],
+        "2": [
+          9.278,
+          9.188
+        ],
+        "3": [
+          9.277,
+          9.21
+        ],
+        "4": [
+          9.215,
+          9.148
+        ],
+        "5": [
+          9.272,
+          9.225
+        ]
+      },
+      "candidate_over_control": {
+        "1": 1.0013100436681224,
+        "2": 0.9902996335417116,
+        "3": 0.9927778376630378,
+        "4": 0.9927292457948996,
+        "5": 0.9949309749784296
+      },
+      "slower_pairs": [],
+      "faster_pairs": []
+    },
+    "tally_overlap_tally_ms": {
+      "control": {
+        "minimum": 767.5,
+        "median": 789.5,
+        "maximum": 793.2
+      },
+      "candidate": {
+        "minimum": 784.1,
+        "median": 792.2,
+        "maximum": 801.0
+      },
+      "pair_values": {
+        "1": [
+          774.2,
+          787.3
+        ],
+        "2": [
+          767.5,
+          784.1
+        ],
+        "3": [
+          789.9,
+          801.0
+        ],
+        "4": [
+          789.5,
+          798.9
+        ],
+        "5": [
+          793.2,
+          792.2
+        ]
+      },
+      "candidate_over_control": {
+        "1": 1.0169206923275638,
+        "2": 1.021628664495114,
+        "3": 1.0140524116976832,
+        "4": 1.0119062697910068,
+        "5": 0.9987392839132627
+      },
+      "slower_pairs": [],
+      "faster_pairs": []
+    }
+  },
+  "backend_diagnostics": {
+    "peak_rss_mb": {
+      "control": {
+        "minimum": 334.8,
+        "median": 334.8,
+        "maximum": 334.9
+      },
+      "candidate": {
+        "minimum": 335.0,
+        "median": 335.1,
+        "maximum": 335.2
+      },
+      "pair_values": {
+        "1": [
+          334.9,
+          335.1
+        ],
+        "2": [
+          334.8,
+          335.0
+        ],
+        "3": [
+          334.9,
+          335.2
+        ],
+        "4": [
+          334.8,
+          335.1
+        ],
+        "5": [
+          334.8,
+          335.1
+        ]
+      },
+      "candidate_over_control": {
+        "1": 1.0005971931919977,
+        "2": 1.0005973715651135,
+        "3": 1.0008957897879964,
+        "4": 1.0008960573476702,
+        "5": 1.0008960573476702
+      },
+      "slower_pairs": [],
+      "faster_pairs": []
+    },
+    "tally_overlap_progress_max_ms": {
+      "control": {
+        "minimum": 38.3,
+        "median": 41.4,
+        "maximum": 42.5
+      },
+      "candidate": {
+        "minimum": 31.9,
+        "median": 35.4,
+        "maximum": 42.4
+      },
+      "pair_values": {
+        "1": [
+          38.3,
+          41.8
+        ],
+        "2": [
+          41.0,
+          31.9
+        ],
+        "3": [
+          41.4,
+          35.4
+        ],
+        "4": [
+          42.5,
+          32.3
+        ],
+        "5": [
+          41.9,
+          42.4
+        ]
+      },
+      "candidate_over_control": {
+        "1": 1.0913838120104438,
+        "2": 0.7780487804878048,
+        "3": 0.855072463768116,
+        "4": 0.7599999999999999,
+        "5": 1.0119331742243436
+      },
+      "slower_pairs": [],
+      "faster_pairs": [
+        4
+      ]
+    },
+    "tally_overlap_competing_tally_max_ms": {
+      "control": {
+        "minimum": 757.5,
+        "median": 779.8,
+        "maximum": 782.9
+      },
+      "candidate": {
+        "minimum": 774.5,
+        "median": 782.7,
+        "maximum": 791.1
+      },
+      "pair_values": {
+        "1": [
+          764.1,
+          777.4
+        ],
+        "2": [
+          757.5,
+          774.5
+        ],
+        "3": [
+          779.8,
+          791.1
+        ],
+        "4": [
+          779.9,
+          788.6
+        ],
+        "5": [
+          782.9,
+          782.7
+        ]
+      },
+      "candidate_over_control": {
+        "1": 1.0174060986781834,
+        "2": 1.0224422442244225,
+        "3": 1.014490895101308,
+        "4": 1.0111552763174767,
+        "5": 0.9997445395325074
+      },
+      "slower_pairs": [],
+      "faster_pairs": []
+    }
+  },
+  "backend_equivalence": [
+    {
+      "pair": 1,
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "raw": "backend-pair-1-stock.raw",
+      "stock_exit": 1,
+      "candidate_validation_errors": [
+        "tallies responses differ (3 found)"
+      ],
+      "equivalence": {
+        "rows": {
+          "difference_count": 0,
+          "differences": [],
+          "missing_fields": {}
+        },
+        "tallies": {
+          "difference_count": 3,
+          "differences": [
+            "tallies.file_type_registry.fingerprint: '526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c1 vs '543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3",
+            "tallies.file_type_registry.revision: 5 vs 6",
+            "tallies.tally_cache_max_files: 500000 vs 1000000"
+          ],
+          "missing_fields": {}
+        }
+      }
+    },
+    {
+      "pair": 2,
+      "order": [
+        "candidate",
+        "baseline"
+      ],
+      "raw": "backend-pair-2-stock.raw",
+      "stock_exit": 1,
+      "candidate_validation_errors": [
+        "tallies responses differ (3 found)"
+      ],
+      "equivalence": {
+        "rows": {
+          "difference_count": 0,
+          "differences": [],
+          "missing_fields": {}
+        },
+        "tallies": {
+          "difference_count": 3,
+          "differences": [
+            "tallies.file_type_registry.fingerprint: '543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3 vs '526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c1",
+            "tallies.file_type_registry.revision: 6 vs 5",
+            "tallies.tally_cache_max_files: 1000000 vs 500000"
+          ],
+          "missing_fields": {}
+        }
+      }
+    },
+    {
+      "pair": 3,
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "raw": "backend-pair-3-stock.raw",
+      "stock_exit": 1,
+      "candidate_validation_errors": [
+        "tallies responses differ (3 found)"
+      ],
+      "equivalence": {
+        "rows": {
+          "difference_count": 0,
+          "differences": [],
+          "missing_fields": {}
+        },
+        "tallies": {
+          "difference_count": 3,
+          "differences": [
+            "tallies.file_type_registry.fingerprint: '526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c1 vs '543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3",
+            "tallies.file_type_registry.revision: 5 vs 6",
+            "tallies.tally_cache_max_files: 500000 vs 1000000"
+          ],
+          "missing_fields": {}
+        }
+      }
+    },
+    {
+      "pair": 4,
+      "order": [
+        "candidate",
+        "baseline"
+      ],
+      "raw": "backend-pair-4-stock.raw",
+      "stock_exit": 1,
+      "candidate_validation_errors": [
+        "tallies responses differ (3 found)"
+      ],
+      "equivalence": {
+        "rows": {
+          "difference_count": 0,
+          "differences": [],
+          "missing_fields": {}
+        },
+        "tallies": {
+          "difference_count": 3,
+          "differences": [
+            "tallies.file_type_registry.fingerprint: '543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3 vs '526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c1",
+            "tallies.file_type_registry.revision: 6 vs 5",
+            "tallies.tally_cache_max_files: 1000000 vs 500000"
+          ],
+          "missing_fields": {}
+        }
+      }
+    },
+    {
+      "pair": 5,
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "raw": "backend-pair-5-stock.raw",
+      "stock_exit": 1,
+      "candidate_validation_errors": [
+        "tallies responses differ (3 found)"
+      ],
+      "equivalence": {
+        "rows": {
+          "difference_count": 0,
+          "differences": [],
+          "missing_fields": {}
+        },
+        "tallies": {
+          "difference_count": 3,
+          "differences": [
+            "tallies.file_type_registry.fingerprint: '526dd932ae6bbed9e2e5e4a2d134b3f4aeacf9abcb6a156a9f3b94724c1 vs '543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3",
+            "tallies.file_type_registry.revision: 5 vs 6",
+            "tallies.tally_cache_max_files: 500000 vs 1000000"
+          ],
+          "missing_fields": {}
+        }
+      }
+    }
+  ],
+  "repeatable_wrong_way_metrics": [
+    "ttfb_ms",
+    "interaction_p95_ms"
+  ]
+}

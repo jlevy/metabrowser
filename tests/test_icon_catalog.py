@@ -14,6 +14,10 @@ the keyboard table to the keys the app binds:
   the status tables give are rows, and each row's file says so;
 - two rows naming one upstream glyph draw it the same, and a row's upstream id is the one
   its definition's comment names;
+- a fold expander draws KPress's expand/contract pair, the drawings of KPress's own sprite,
+  and never the registry's chevron;
+- every rule that inks a masked glyph is drawn again in CanvasText in forced colors, which
+  force the mask's background to Canvas;
 - the type registry's shapes are cataloged and named for the categories and formats that
   take them, and its schema permits exactly those shapes;
 - each token a row's ink or size names is declared by a shipped stylesheet;
@@ -38,6 +42,8 @@ from pathlib import Path
 from typing import NamedTuple, get_args
 from urllib.parse import unquote
 
+from metabrowser import kpress_adapter, shell_glyphs
+from metabrowser.builtin_plugins.github.pull_status import BUCKETS
 from metabrowser.root_identity import KIND_LABELS, IdentityKind
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -47,6 +53,7 @@ BUILTIN_PLUGINS = PACKAGE / "builtin_plugins"
 CATALOG = REPO_ROOT / "docs" / "design-system-icons.md"
 REGISTRY = STATIC / "icons.js"
 SOURCE_KIND_GLYPHS = STATIC / "source-kind-glyphs.json"
+SHELL_GLYPHS = PACKAGE / "shell_glyphs.py"
 TYPE_REGISTRY = PACKAGE / "data" / "file-rollup-format" / "recommended-file-types.toml"
 TYPE_SCHEMA = PACKAGE / "data" / "file-rollup-format" / "file-type-registry.schema.json"
 MACOS_SOURCES = REPO_ROOT / "apps" / "macos" / "Sources"
@@ -73,6 +80,10 @@ _NOT_GLYPHS = frozenset({"withClass"})
 # string that opens an SVG.
 _SVG_DEFINITION = re.compile(r"\b(\w+)\s*[:=]\s*(?://[^\n]*\n\s*)?[\"'`]<svg\b")
 _UPSTREAM_COMMENT = re.compile(r"//\s*Lucide `([a-z0-9-]+)`")
+# A glyph shell_glyphs.py defines: a comment ending in its Lucide id, then its `_SVG` constant.
+_SHELL_GLYPH_DEFINITION = re.compile(
+    r"^# [^\n]*Lucide `([a-z0-9-]+)`\.?\n(\w+_SVG): Final = ", re.M
+)
 # Characters that are marks rather than words: arrows, technical symbols, geometric shapes,
 # miscellaneous symbols, dingbats, more arrows and math marks such as ⧉, the
 # multiplication sign a close button might use, the guillemets a pager or a breadcrumb
@@ -96,6 +107,21 @@ _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _CODE_SPAN = re.compile(r"`([^`]+)`")
 _TOKEN = re.compile(r"`(--[\w-]+)`")
 _TOKEN_DECLARATION = re.compile(r"(--[\w-]+)\s*:")
+# A symbol of KPress's icon sprite: its Lucide id and its drawing.
+_KPRESS_SYMBOL = re.compile(r'<symbol id="kpress-icon-([a-z0-9-]+)"[^>]*>(.*?)</symbol>', re.DOTALL)
+# A fold expander's two glyphs, closed and open, by the selector that draws each
+# (docs/design-system.md, "Fold Expanders").
+_FOLD_GLYPHS = {
+    ".fold-expander::before": "chevrons-up-down",
+    '.fold-expander[aria-expanded="true"]::before': "chevrons-down-up",
+}
+# A stylesheet's forced-colors block; a rule whose block holds no other block; the state a
+# selector is in (a pseudo-class, with its arguments, or an attribute), for the element it
+# names; and a declaration of a background's color, a mask's ink.
+_FORCED_COLORS = re.compile(r"@media\s*\(\s*forced-colors\s*:\s*active\s*\)\s*\{")
+_RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
+_SELECTOR_STATE = re.compile(r"(?<!:):[a-z-]+(?:\([^()]*\))?|\[[^\]]*\]")
+_BACKGROUND_COLOR = re.compile(r"(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)")
 
 
 class Row(NamedTuple):
@@ -280,6 +306,64 @@ def _mask_glyphs() -> dict[tuple[str, str], str]:
     return found
 
 
+def _block_end(css: str, start: int) -> int:
+    """Where the block whose body starts at *start* closes."""
+    depth = 1
+    at = start
+    while depth:
+        if css[at] == "{":
+            depth += 1
+        elif css[at] == "}":
+            depth -= 1
+        at += 1
+    return at
+
+
+def _selector_list(text: str) -> tuple[str, ...]:
+    """A rule's selectors, split at the commas outside a pseudo-class's arguments."""
+    parts = [""]
+    depth = 0
+    for char in text:
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if char == "," and depth == 0:
+            parts.append("")
+        else:
+            parts[-1] += char
+    return tuple(" ".join(part.split()) for part in parts)
+
+
+def _forced_colors_inks(css: str) -> tuple[set[str], set[str]]:
+    """A stylesheet's selectors that ink a masked glyph, and those forced colors ink CanvasText.
+
+    A selector inks a masked glyph when it sets a background's color on the element and
+    pseudo-element a mask is drawn on, in any state: forced colors replace that color with
+    Canvas, the ground the glyph sits on.
+    """
+
+    def plain(selector: str) -> str:
+        return _SELECTOR_STATE.sub("", selector)
+
+    forced_blocks = [
+        (match.end(), _block_end(css, match.end())) for match in _FORCED_COLORS.finditer(css)
+    ]
+    masked: set[str] = set()
+    inking: list[tuple[str, ...]] = []
+    forced: set[str] = set()
+    for rule in _RULE.finditer(css):
+        selectors = _selector_list(rule[1])
+        ink = _BACKGROUND_COLOR.search(rule[2])
+        if any(start <= rule.start(2) < end for start, end in forced_blocks):
+            if ink is not None and ink[1].strip() == "CanvasText":
+                forced.update(selectors)
+            continue
+        if _SVG_DATA_URI.search(rule[2]):
+            masked.update(plain(selector) for selector in selectors)
+        if ink is not None:
+            inking.append(selectors)
+    inks = {selector for group in inking for selector in group if plain(selector) in masked}
+    return inks, forced
+
+
 def _typed_glyphs() -> dict[str, set[str]]:
     """Each glyph character a browser source types, as itself or as an escape, with its files.
 
@@ -383,8 +467,9 @@ def test_every_named_svg_outside_the_registry_is_a_row() -> None:
     """A plugin's or a view's own glyph is cataloged where it is defined.
 
     Every SVG a script draws is one of its named definitions, so a second, unnamed drawing
-    in a file that has a named one fails as the first would. The server's page draws none:
-    the shell's glyphs are the registry's, which it loads before its first paint.
+    in a file that has a named one fails as the first would. The server's page template draws
+    none: a glyph the server writes into a page is a root's mark (`source_kind_marks.py`) or
+    one of `shell_glyphs.py`'s, and the rest are the registry's.
     """
     defined: set[tuple[str, str]] = set()
     for path in _browser_scripts():
@@ -397,16 +482,93 @@ def test_every_named_svg_outside_the_registry_is_a_row() -> None:
         )
         defined |= {(_relative(path), name) for name in names}
     assert "<svg" not in _shell_template(), (
-        "server.py's page draws an SVG; draw a registry glyph instead"
+        "server.py's page draws an SVG; write one from shell_glyphs.py or use a registry glyph"
     )
     cataloged = {(row.defined_in[0], row.icon) for row in _catalog() if row.source in DRAWN[1:]}
     assert sorted(defined) == sorted(cataloged)
+
+
+def test_every_glyph_the_servers_code_writes_is_a_shell_row() -> None:
+    """A glyph `shell_glyphs.py` holds is a Shell row defined there, under its Lucide id, and
+    no browser script or stylesheet holds a second copy of its drawing."""
+    source = SHELL_GLYPHS.read_text(encoding="utf-8")
+    defined = {name: lucide for lucide, name in _SHELL_GLYPH_DEFINITION.findall(source)}
+    assert sorted(defined) == sorted(
+        name for name in vars(shell_glyphs) if name.endswith("_SVG")
+    ), "every glyph in shell_glyphs.py names its Lucide id in the comment above it"
+    rows = [row for row in _rows("Shell") if row.defined_in == ("shell_glyphs.py",)]
+    assert {row.icon: row.upstream for row in rows} == defined
+    for name in defined:
+        drawing: str = getattr(shell_glyphs, name)
+        assert drawing.startswith(shell_glyphs.LUCIDE_SVG_OPEN) and drawing.endswith("</svg>")
+        elements = drawing.removeprefix(shell_glyphs.LUCIDE_SVG_OPEN).removesuffix("</svg>")
+        for path in (*_browser_scripts(), *_stylesheets()):
+            assert elements not in path.read_text(encoding="utf-8"), (
+                f"{_relative(path)} holds a copy of {name}"
+            )
 
 
 def test_a_plugins_pull_states_draw_the_plugins_glyphs() -> None:
     state = (BUILTIN_PLUGINS / "github" / "pull-state.js").read_text(encoding="utf-8")
     states = dict(re.findall(r"(\w+): Object\.freeze\(\{ icon: \"(\w+)\"", state))
     assert sorted(states.values()) == sorted(_svg_definitions(state))
+
+
+def _literal_glyphs(source: str, table: str) -> dict[str, str]:
+    """The entries of a frozen object literal in *source* whose glyph is a name, not a call."""
+
+    start = source.index(f"export const {table} = Object.freeze({{")
+    body = source[start : source.index("});", start)]
+    return dict(re.findall(r"^\s+(\w+): \"(\w+)\",$", body, flags=re.M))
+
+
+def _vocabulary_rows(design: str) -> list[tuple[str, str]]:
+    """The design system's status vocabulary: each row's meaning cell and its Lucide id."""
+
+    section = design[design.index("### Pull Request Status Vocabulary") :]
+    section = section[: section.index("\n### ")]
+    return re.findall(
+        r"^\| [^|]+ \| ([^|]+) \| [^|]+ \| Lucide `([a-z0-9-]+)` \|", section, flags=re.M
+    )
+
+
+def test_a_plugins_readiness_verdicts_draw_the_plugins_glyphs() -> None:
+    """Every glyph pull-readiness.js defines is some meaning's, and every meaning's is defined.
+
+    A glyph two verdicts share is one row, so its meaning covers both
+    (docs/design-system-icons.md, "Git and GitHub Objects"). The design system's table of
+    each meaning's glyph is the Pull Request Status Vocabulary in the interface reference, by
+    Lucide id: each verdict, each met requirement, and each check bucket the module
+    names a glyph for, in the row that names it.
+    """
+    readiness = (BUILTIN_PLUGINS / "github" / "pull-readiness.js").read_text(encoding="utf-8")
+    verdicts = _literal_glyphs(readiness, "VERDICT_GLYPHS")
+    met = _literal_glyphs(readiness, "MET_GLYPHS")
+    buckets = _literal_glyphs(readiness, "CHECK_GLYPHS")
+    assert verdicts and met and buckets, "the vocabulary is frozen object literals of glyphs"
+    definitions = _svg_definitions(readiness)
+    drawn = {*verdicts.values(), *met.values(), *buckets.values()}
+    assert sorted(drawn) == sorted(definitions), "every glyph defined is some meaning's"
+    design = (REPO_ROOT / "docs/project/architecture/arch-plugin-github-interface.md").read_text(
+        encoding="utf-8"
+    )
+    documented: dict[str, dict[str, str]] = {"verdict": {}, "met": {}, "bucket": {}}
+    for cell, lucide in _vocabulary_rows(design):
+        for part in cell.strip().split("; "):
+            if part.startswith("`"):
+                for verdict in re.findall(r"`(\w+)`", part):
+                    documented["verdict"][verdict] = lucide
+            elif found := re.fullmatch(r"(\w+) met", part):
+                documented["met"][found[1]] = lucide
+            elif found := re.fullmatch(r"bucket `(\w+)`", part):
+                documented["bucket"][found[1]] = lucide
+    lucide_of = {name: definition[1] for name, definition in definitions.items()}
+    assert documented["verdict"] == {v: lucide_of[name] for v, name in verdicts.items()}
+    assert documented["met"] == {kind: lucide_of[name] for kind, name in met.items()}
+    assert {
+        bucket: lucide for bucket, lucide in documented["bucket"].items() if bucket in buckets
+    } == {bucket: lucide_of[name] for bucket, name in buckets.items()}
+    assert sorted(documented["bucket"]) == sorted(BUCKETS), "every bucket has its row"
 
 
 def test_an_upstream_glyph_is_one_drawing_under_its_own_id() -> None:
@@ -434,6 +596,49 @@ def test_an_upstream_glyph_is_one_drawing_under_its_own_id() -> None:
 def test_every_masked_glyph_is_a_row() -> None:
     cataloged = {(row.defined_in[0], row.icon) for row in _rows("CSS mask")}
     assert sorted(_mask_glyphs()) == sorted(cataloged)
+
+
+def test_a_fold_expander_draws_kpress_expand_contract_pair() -> None:
+    """A fold's glyphs are KPress's table-of-contents pair, not the chevron a row turns.
+
+    The shell draws them, so a fold outside a rendered document has them too, and they
+    are KPress's paths under KPress's ids, so the two products' pair is one mark. The
+    weight is the row chevron's, not the sprite's, and this compares paths alone
+    (docs/design-system-icons.md, "Where Icons Come From").
+    """
+
+    sprite = kpress_adapter.get_kpress_static_asset("icons/icons.svg").content.decode("utf-8")
+    kpress = {name: _drawing(inner) for name, inner in _KPRESS_SYMBOL.findall(sprite)}
+    masks = _mask_glyphs()
+    folds = {row.icon: row for row in _rows("CSS mask") if row.icon.startswith(".fold-expander")}
+    assert {icon: row.upstream for icon, row in folds.items()} == _FOLD_GLYPHS
+    for icon, upstream in _FOLD_GLYPHS.items():
+        assert folds[icon].defined_in == ("static/styles.css",), icon
+        assert masks[("static/styles.css", icon)] == kpress[upstream], f"{icon} is not KPress's"
+    # The chevron is a row's disclosure, and its row says a fold never takes it.
+    toggle = next(row for row in _rows("Registry") if row.icon == "toggle")
+    assert "Never a fold expander’s" in toggle.meaning
+    assert "fold expanders" not in toggle.meaning
+
+
+def test_every_masked_glyph_keeps_its_ink_in_forced_colors() -> None:
+    """A masked glyph is drawn in its background's color, which forced colors make Canvas.
+
+    That is the ground the glyph sits on, so it would vanish; each selector that inks one
+    is drawn again in CanvasText, a system color the mode does not replace
+    (docs/design-system-icons.md, "Where Icons Come From").
+    """
+
+    shell = (STATIC / "styles.css").read_text(encoding="utf-8")
+    shell_inks, _ = _forced_colors_inks(_BLOCK_COMMENT.sub("", shell))
+    # The check reaches a glyph's states, not only the rule that masks it.
+    assert ".fold-expander:is(:hover, :focus-visible)::before" in shell_inks
+    missing: list[str] = []
+    for path in _stylesheets():
+        css = _BLOCK_COMMENT.sub("", path.read_text(encoding="utf-8"))
+        inks, forced = _forced_colors_inks(css)
+        missing += [f"{_relative(path)}: {selector}" for selector in sorted(inks - forced)]
+    assert missing == [], "a masked glyph is Canvas on Canvas in forced colors"
 
 
 def test_every_typed_glyph_is_a_text_row_with_the_files_that_type_it() -> None:

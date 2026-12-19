@@ -2,7 +2,7 @@
 //
 // A plugin view gives one of its controls a letter key and a badge, or, for a
 // situational control such as a link or a one-off action, a number from its place on
-// screen (docs/design-system.md, "Keyboard Shortcuts"; docs/plugins.md, "Keyboard
+// screen (docs/design-system.md, "Keyboard Shortcuts"; docs/plugin-sdk-reference.md, "Keyboard
 // Shortcuts"). A numbered control goes to the registry's `attachNumbered()`, the one
 // mechanism the shell's numbers use too, so no plugin picks a digit. Plugin code can
 // run before the shortcut registry exists: the

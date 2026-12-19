@@ -67,7 +67,7 @@ private let repository = URL(string: "https://github.com/octo/absent")!
 
     @Test func otherFailuresAreNotGitHubs() {
         for line in [
-            "Error: https://github.com/octo/demo is over the size limit for a first clone (too_large); GitHub reports 2,000,000 KB; nothing was published",
+            "Error: https://github.com/octo/demo does not fit on the cache's volume for a first clone (too_large); GitHub reports 2,000,000 KB; nothing was published",
             "Error: the source could not be read as a Git repository; nothing was published",
             "Error: ROOT does not exist",
             "Traceback (most recent call last):",
@@ -140,7 +140,7 @@ private let repository = URL(string: "https://github.com/octo/absent")!
     /// Only a failure a sign-in in Terminal can fix starts again when the app becomes
     /// active: a network failure can be minutes into a clone, which a retry fetches from
     /// zero; a rate limit asks for fewer requests; and without `gh` nothing changes until
-    /// Find Again.
+    /// a Refresh in Settings > Setup.
     @Test func onlyWhatASignInFixesRechecksOnActivation() {
         #expect(GitHubFailure.Kind.allCases.filter(\.rechecksOnActivation) == [.notSignedIn, .notFound])
         let rechecks = { (line: String) in self.diagnosed(line)?.rechecksOnActivation }

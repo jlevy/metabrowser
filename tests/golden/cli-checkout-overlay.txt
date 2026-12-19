@@ -39,7 +39,7 @@ status: 200
   "borrows": "<ROOT>/checkout",
   "shallow": false,
   "refreshable": true,
-  "follows": false,
+  "follows": true,
   "latest": "806ef37f15fef9c34a47873090c6169008db8cd2",
   "ref_on_origin": true,
   "last_fetch_at": "2026-09-17T12:00:00Z",
@@ -49,7 +49,9 @@ status: 200
     "at": "2026-09-17T12:00:00Z"
   },
   "refreshing": false,
+  "refresh_quiet": false,
   "stale": false,
+  "probe_every_s": null,
   "pull_request": 1,
   "selection_state": null,
   "selection_href": null
@@ -74,6 +76,19 @@ status: 200
     "tag"
   ],
   "working_tree": null,
+  "origin": {
+    "state": "ready",
+    "reason": null,
+    "detail": null,
+    "address": null,
+    "last_fetch_at": "2026-09-17T12:00:00Z",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "2026-09-17T12:00:00Z"
+    },
+    "refreshing": false
+  },
   "pull_requests": {
     "state": "absent",
     "complete": false,
@@ -100,7 +115,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "github-com-octo-demo-e7qjzskw2rq",
@@ -188,7 +203,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "github-com-octo-demo-e7qjzskw2rq",
@@ -366,7 +381,7 @@ status: 200
   "borrows": "<ROOT>/shallow",
   "shallow": true,
   "refreshable": true,
-  "follows": false,
+  "follows": true,
   "latest": "59f44dac07a12a7c3907fbbcda78e35721c9013b",
   "ref_on_origin": true,
   "last_fetch_at": "2026-09-17T12:00:00Z",
@@ -376,7 +391,9 @@ status: 200
     "at": "2026-09-17T12:00:00Z"
   },
   "refreshing": false,
+  "refresh_quiet": false,
   "stale": false,
+  "probe_every_s": null,
   "pull_request": 1,
   "selection_state": null,
   "selection_href": null
@@ -497,8 +514,10 @@ api: /api/plugin/diff/comparison?left=3fe5d55744d3e20e0fdcb2a6c7e774b6d48ea19f&r
 status: 404
 {
   "error": "diff_comparison",
-  "message": "this store's history is too shallow to know what these two commits share (base_uncertain)",
-  "path": ""
+  "message": "This copy of the repository has too little history to compare these commits.",
+  "path": "",
+  "detail": "this store's history is too shallow to know what these two commits share (base_uncertain)",
+  "code": "base_uncertain"
 }
 --- stderr ---
 selection: pull_request
@@ -515,8 +534,10 @@ api: /api/plugin/diff/comparison?revision=7793d124d206a7532c17b11dbdce90bd0820a2
 status: 404
 {
   "error": "diff_comparison",
-  "message": "this commit's parent is beyond the shallow history here, so what it changed cannot be shown (parent_unavailable); more history would settle it",
-  "path": "7793d124d206a7532c17b11dbdce90bd0820a2f6"
+  "message": "This commit's parent is not in this copy of the repository, so its changes cannot be shown.",
+  "path": "7793d124d206a7532c17b11dbdce90bd0820a2f6",
+  "detail": "this commit's parent is beyond the shallow history here, so what it changed cannot be shown (parent_unavailable); more history would settle it",
+  "code": "parent_unavailable"
 }
 --- stderr ---
 selection: pull_request
@@ -607,7 +628,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "github-com-octo-demo-e7qjzskw2rq",
@@ -694,7 +715,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "github-com-octo-demo-e7qjzskw2rq",

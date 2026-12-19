@@ -100,7 +100,7 @@ Checks tabs and the diff layout toggle as its first consumers.
 - Plugin-defined key groups, or plugin keys outside a mounted plugin view
 - Keeping an alias for a removed binding: ⌘1 through ⌘3, ⇧J and ⇧K, and the tree’s ⇧↑
   and ⇧↓ are removed, not shadowed, per the repository’s
-  [compatibility rules](../../../development.md#compatibility-and-legacy-code)
+  [compatibility rules](../../../dev-workflow.md#compatibility-and-legacy-code)
 
 ## Background
 
@@ -435,7 +435,7 @@ Pressing `1` on Commits is the case that needs it: Files shows the filter bar on
 through `style.display`, so without that re-read `X` and `A` would stay unbadged.
 
 Two constants bound the gesture, each set by measurement and recorded beside it,
-following [measure before bounding](../../../large-content-rendering.md):
+following [measure before bounding](../../../arch-large-content-rendering.md):
 
 - `REVEAL_HOLD_MS`, the hold threshold, from the Shift-to-next-key gap of typed `?`,
   capitals, and Shift+Arrow in Chrome and Safari: the smallest value above those
@@ -1055,11 +1055,11 @@ still holds.
   existing `navigation.main-tab-destinations` and `github.pulls-tab-host` rows, whose
   goldens change; the `/api/file` route row, whose served views gain `key`; and the
   kinds table, whose pull request row still says “Files changed”
-- `docs/development.md`: the `shell-tools` tier row
-- `docs/plugins.md`: `[[view]] key`
+- `docs/dev-workflow.md`: the `shell-tools` tier row
+- `docs/plugin-sdk-reference.md`: `[[view]] key`
 - `README.md`: the keyboard paragraph
-- `docs/reviewing-pull-requests.md` and `docs/e2e-testing.md`: the stack keys
-- `docs/e2e-testing.md` and `docs/qa-v012-repository-library.md`: the manual reveal
+- `docs/reference-plugin-github.md` and `docs/dev-e2e-testing.md`: the stack keys
+- `docs/dev-e2e-testing.md` and `docs/qa-v012-repository-library.md`: the manual reveal
   check, in section 3.4 and its Safari and Firefox repeat, and `W` in section 5.10
 - `CHANGELOG.md`, under Unreleased: `⌘1` through `⌘3` are gone and the bare digits
   remain; `N` and `P` replace `⇧J` and `⇧K`; the tree’s `⇧↑` and `⇧↓` go, leaving Home
@@ -1261,8 +1261,8 @@ As implemented, recorded after #383’s reviews:
 - A test ties the built-in plugin letters `c`, `g`, `h`, and `l` to the reserved table,
   so a later reservation of one of them fails the build (#383 review A, finding A2).
 
-**SDK version.** `PLUGIN_SDK_VERSION` stays `0.7`. `docs/plugins.md` bumps it “only when
-the contract actually breaks”.
+**SDK version.** `PLUGIN_SDK_VERSION` stays `0.7`. `docs/plugin-sdk-reference.md` bumps
+it “only when the contract actually breaks”.
 The architecture map’s planned-surfaces section treats a capability as additive when
 existing 0.7 manifests and calls keep their signatures and behavior, though docs and a
 changelog entry are still required.
@@ -1277,10 +1277,10 @@ opens a new window there, as it does anywhere else.
 External plugins feature-detect with `mb.shortcuts?.attach`, just as `types.d.ts` types
 `filterControls` as optional.
 
-**Docs.** In `docs/plugins.md`, add a Keyboard Shortcuts subsection under Browser SDK
-after Data and Navigation, put `shortcuts` in the SDK list under Rendering and
-Formatting, and add a Testing Checklist item: every attachment detaches in `dispose`,
-and the view’s session prints no shortcut warning.
+**Docs.** In `docs/plugin-sdk-reference.md`, add a Keyboard Shortcuts subsection under
+Browser SDK after Data and Navigation, put `shortcuts` in the SDK list under Rendering
+and Formatting, and add a Testing Checklist item: every attachment detaches in
+`dispose`, and the view’s session prints no shortcut warning.
 Also update the `plugin-sdk.js` header comment, `MetabrowserSdk` in `types.d.ts`, and
 `CHANGELOG.md` under Unreleased (Plugin SDK, version unchanged), and add a row to the
 planned plugin registration surfaces table.
@@ -1405,9 +1405,9 @@ Badge geometry stays under phase 1’s paint-exempt row.
   pin `github.pulls-tab-host`
 - [x] Docs: every item under “Docs updated in the same change” above, each in the layer
   the Rollout Plan names: the design system keyboard, main tab, pull stack, and Pulls
-  keys sections, the architecture map’s rows and kinds table, `development.md`,
-  `plugins.md`, `README.md`, `e2e-testing.md`, `reviewing-pull-requests.md`, the QA
-  runbook, and `CHANGELOG.md` under Unreleased
+  keys sections, the architecture map’s rows and kinds table, `dev-workflow.md`,
+  `plugin-sdk-reference.md`, `README.md`, `dev-e2e-testing.md`,
+  `reference-plugin-github.md`, the QA runbook, and `CHANGELOG.md` under Unreleased
 
 ### Phase 2: Plugin Shortcut Surface
 
@@ -1428,9 +1428,10 @@ Badge geometry stays under phase 1’s paint-exempt row.
   exported `attachTabKeys()` that calls the page handle’s `setTab()`
 - [x] Diff view: layout toggle `L` through an exported `toggleLayout()`, badged on the
   option it would switch to, in diff files, the Git commit view, and the Changes tab
-- [x] Docs: the `docs/plugins.md` Keyboard Shortcuts subsection, SDK list, and Testing
-  Checklist item; the `plugin-sdk.js` header comment; `MetabrowserSdk` in `types.d.ts`;
-  the planned plugin registration surfaces row; and `CHANGELOG.md` under Unreleased
+- [x] Docs: the `docs/plugin-sdk-reference.md` Keyboard Shortcuts subsection, SDK list,
+  and Testing Checklist item; the `plugin-sdk.js` header comment; `MetabrowserSdk` in
+  `types.d.ts`; the planned plugin registration surfaces row; and `CHANGELOG.md` under
+  Unreleased
 - [x] The permanent `plugin` scope and the reserved keys in `METABROWSER_SETTINGS`;
   `plugin-shortcuts.js` in `devtools/check_distribution.py` `KEYBOARD_STATIC_ASSETS` and
   in the `shell-tools` asset-order tests
@@ -1639,14 +1640,14 @@ land together. Phase 1’s layers, bottom to top:
    changes, the formatter’s single-key entry point, the `⌘` removal, `N` and `P`, the
    Shift-insensitive row keys, and the tree’s Home and End.
    Docs: the design system’s key, grammar, main tab, stack, Pulls, row-collection, and
-   editable-target sections, `README.md`, `docs/reviewing-pull-requests.md`, the stack
-   keys in `docs/e2e-testing.md`, and the entries for the changes to released v0.12.0
-   keys.
+   editable-target sections, `README.md`, `docs/reference-plugin-github.md`, the stack
+   keys in `docs/dev-e2e-testing.md`, and the entries for the changes to released
+   v0.12.0 keys.
 2. **View keys as route data.** The manifest `key`, the envelope field, `--show` and
    `--doctor`, `keymap.py`, the keymap check of manifests against its reserved table,
    and the regenerated goldens.
-   Docs: `docs/plugins.md`, the architecture map’s `/api/file` row and kinds table, and
-   an entry.
+   Docs: `docs/plugin-sdk-reference.md`, the architecture map’s `/api/file` row and
+   kinds table, and an entry.
 3. **Reveal and shell keymap.** `key-reveal.js`, `shell-keymap.js`, `attachTarget()` and
    its events, `observeKeys()`, the targets, the new Help groups, and the closing note.
    The named activation paths and focus hooks fold in here, with their first keyboard
@@ -1654,7 +1655,7 @@ land together. Phase 1’s layers, bottom to top:
    The constants this layer’s code uses are measured here and recorded beside them,
    `REVEAL_HOLD_MS`, `REVEAL_POINTER_SLOP_PX`, and the strip’s item cap, and the keymap
    check gains its comparison with this layer’s session golden.
-   Docs: the design system’s Keyboard Commands and Help, `docs/development.md`’s tier
+   Docs: the design system’s Keyboard Commands and Help, `docs/dev-workflow.md`’s tier
    row, the `shell.key-reveal` row, and an entry.
 4. **Presentation.** Tokens, badges, placement, the strip’s reveal layer, and the
    measured contrast ratios.
@@ -1748,8 +1749,8 @@ What changed, against the plan above:
 - [Design system: keyboard keys](../../../design-system.md#keyboard-keys) and
   [keyboard commands and Help](../../../design-system.md#keyboard-commands-and-help)
 - [Views, models, and routes](../../architecture/arch-views-models-routes.md)
-- [Plugins](../../../plugins.md)
-- [Reviewing pull requests](../../../reviewing-pull-requests.md)
+- [Plugins](../../../plugin-sdk-reference.md)
+- [Reviewing pull requests](../../../reference-plugin-github.md)
 - [WAI-ARIA `aria-keyshortcuts`](https://www.w3.org/TR/wai-aria-1.2/#aria-keyshortcuts)
 - [WCAG 2.1 success criterion 2.1.4, character key shortcuts](https://www.w3.org/WAI/WCAG21/Understanding/character-key-shortcuts.html)
 

@@ -29,12 +29,12 @@ are closed.
 
 The [thin-mirror plan](plan-2026-09-23-v012-thin-mirror.md) records the initial v0.12
 design. The [Pulls tab](plan-2026-10-01-github-pulls-tab.md) and
-[checkout review](../active/plan-2026-11-02-pr-review-mirror-and-checkout.md) plans
-extend its scope with discovery, local checkout comparisons, explicit recovery, and
-optional native-stack metadata.
+[checkout review](plan-2026-11-02-pr-review-mirror-and-checkout.md) plans extend its
+scope with discovery, local checkout comparisons, explicit recovery, and optional
+native-stack metadata.
 The [repository plan](../active/plan-2026-08-11-open-repo-from-git-url.md) and
-[GitHub plan](plan-2026-08-27-github-provider-and-pull-requests.md) are background for
-the foundation it kept.
+[GitHub plan](../archive/plan-2026-08-27-github-provider-and-pull-requests.md) are
+background for the foundation it kept.
 This plan owns the testing milestones, the evidence requirements, and the landing
 checklist. Reviews and run results belong on PRs, beads, and QA records, not in this
 procedure. Tooling maintenance, including tbd releases or shortcut cleanup, is not a
@@ -363,7 +363,7 @@ installed scenarios above must extend that evidence.
 
 Before tagging 0.12.0, resolve or explicitly disposition every finding, reconcile
 beads/specs, and confirm green CI on the exact commit to be tagged.
-The [release checklist](../../../publishing.md#release-checklist) is the procedure.
+The [release checklist](../../../dev-publishing.md#release-checklist) is the procedure.
 Tag only after the agreed milestone has passed and the user authorizes the release; this
 testing plan performs neither.
 
@@ -573,7 +573,7 @@ Its #267 row holds that pull request’s independent review, which reported on 2
 - Approval to tag and release 0.12.0 (`mb-4bd2`), given on 2026-11-09.
 
 **Release method.** Steps 6 to 10 of the
-[release checklist](../../../publishing.md#release-checklist), from `main`, on the
+[release checklist](../../../dev-publishing.md#release-checklist), from `main`, on the
 user’s explicit approval; they ran on 2026-11-09, as `mb-4bd2` records.
 
 <!-- This document follows common-doc-guidelines.md.

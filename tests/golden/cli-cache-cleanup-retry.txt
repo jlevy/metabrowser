@@ -1,0 +1,98 @@
+## Inspecting and previewing a missing cache leaves both directories absent.
+# metab --cache-list --format json
+exit: 0
+--- stdout ---
+listed, empty, layout None, incomplete=False
+--- stderr ---
+# metab --cache-clean --all --format json
+exit: 0
+--- stdout ---
+preview, empty, layout None, incomplete=False
+selected: (empty)
+removed: (empty)
+remaining: (empty)
+--- stderr ---
+# metab --cache-clean --source github-com-pallets-click-gpnozfvu34k --format json
+exit: 1
+--- stdout ---
+--- stderr ---
+Error: Unknown cache source 'github-com-pallets-click-gpnozfvu34k'.
+## Two aliases share one store. A separate store has no alias.
+# metab --cache-list --format json
+exit: 0
+--- stdout ---
+listed, current, layout f04, incomplete=False
+source github-com-pallets-click-gpnozfvu34k [ok, unattached]
+source github-com-pallets-flask-gga4r9z0oe0 [ok, attached]
+source github-com-pallets-flask-wl2qiw4376x [ok, attached]
+store github-com-pallets-click-rj1vthi8bez [ok, unreferenced]
+store github-com-pallets-flask-apnenfl1h0x [ok, referenced]
+--- stderr ---
+# metab --cache-clean --store github-com-pallets-flask-apnenfl1h0x
+exit: 0
+--- stdout ---
+Cache: <ROOT>/home
+Status: preview
+Layout: f04 (current)
+Total: <SIZE> bytes allocated
+Matching: <SIZE> bytes allocated
+Staging: <SIZE> bytes allocated
+Plugins: <SIZE> bytes allocated
+Pending cleanup: <SIZE> bytes allocated
+Selected: store github-com-pallets-flask-apnenfl1h0x  <SIZE> bytes allocated
+  Sources: github-com-pallets-flask-gga4r9z0oe0, github-com-pallets-flask-wl2qiw4376x
+Removing a store leaves its aliases dangling and can permanently lose offline revisions, diffs, and fetched pull-request objects that the origin no longer provides.
+Preview only. Use --apply to permanently remove the selection.
+--- stderr ---
+## An unknown selector refuses the entire apply, including the known source.
+# metab --cache-clean --source github-com-pallets-flask-wl2qiw4376x --source github-com-pallets-jinja-3v76fb6qr7r --apply --format json
+exit: 1
+--- stdout ---
+--- stderr ---
+Error: Unknown cache source 'github-com-pallets-jinja-3v76fb6qr7r'.
+## Cache inventory stays available while a reader prevents apply.
+# metab --cache-list --format json
+exit: 0
+--- stdout ---
+listed, current, layout f04, incomplete=False
+source github-com-pallets-click-gpnozfvu34k [ok, unattached]
+source github-com-pallets-flask-gga4r9z0oe0 [ok, attached]
+source github-com-pallets-flask-wl2qiw4376x [ok, attached]
+store github-com-pallets-click-rj1vthi8bez [ok, unreferenced]
+store github-com-pallets-flask-apnenfl1h0x [ok, referenced]
+--- stderr ---
+# metab --cache-clean --source github-com-pallets-flask-wl2qiw4376x --apply --format json
+exit: 1
+--- stdout ---
+--- stderr ---
+Error: An entry in the Metabrowser storage directory cannot be verified as private to the current user: the cache is in use. Close Metabrowser sessions and retry.
+## A failed unlink leaves the detached source and reports it for retry.
+# metab --cache-clean --source github-com-pallets-flask-wl2qiw4376x --apply --format json
+exit: 1
+--- stdout ---
+incomplete, current, layout f04, incomplete=True
+selected: source github-com-pallets-flask-wl2qiw4376x
+removed: (empty)
+remaining: source github-com-pallets-flask-wl2qiw4376x
+pending: source github-com-pallets-flask-wl2qiw4376x
+error: fixture unlink failed
+--- stderr ---
+# metab --cache-list --format json
+exit: 0
+--- stdout ---
+listed, current, layout f04, incomplete=False
+source github-com-pallets-click-gpnozfvu34k [ok, unattached]
+source github-com-pallets-flask-gga4r9z0oe0 [ok, attached]
+store github-com-pallets-click-rj1vthi8bez [ok, unreferenced]
+store github-com-pallets-flask-apnenfl1h0x [ok, referenced]
+pending: source github-com-pallets-flask-wl2qiw4376x
+--- stderr ---
+## Retry clears the detached entry and keeps the republished source and store.
+# metab --cache-clean --source github-com-pallets-flask-wl2qiw4376x --apply --format json
+exit: 0
+--- stdout ---
+applied, current, layout f04, incomplete=False
+selected: source github-com-pallets-flask-wl2qiw4376x
+removed: source github-com-pallets-flask-wl2qiw4376x
+remaining: source github-com-pallets-flask-wl2qiw4376x
+--- stderr ---

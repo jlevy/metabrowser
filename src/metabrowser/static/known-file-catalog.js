@@ -345,10 +345,8 @@
      * Advance the revision and tell derived views the catalog moved.
      *
      * Every mutation routes through here, so a consumer subscribes once
-     * instead of hooking each ingestion seam. The palette needs this because a
-     * query typed while the bulk feed is still arriving would otherwise keep
-     * its original results forever — the search controller only republishes on
-     * a keystroke.
+     * instead of hooking each ingestion seam. The palette uses the notification
+     * to refresh the file results of the current query as the bulk feed arrives.
      *
      * The notification is invalidation only: no snapshot, not even the
      * revision. The maintained projection makes `snapshot()` O(1) in catalog

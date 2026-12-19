@@ -18,10 +18,14 @@ These tests assert:
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
+
+from devtools.vendor_assets import _externalize_mermaid_sanitizer
 from devtools.vendor_assets import check as vendor_check
 from metabrowser import server
 
@@ -86,18 +90,24 @@ def test_vendored_assets_match_manifest() -> None:
     assert problems == [], "\n".join(problems)
 
 
+def test_mermaid_sanitizer_transform_refuses_an_unreviewed_input() -> None:
+    with pytest.raises(SystemExit, match="Mermaid sanitizer input changed"):
+        _externalize_mermaid_sanitizer(b"an upstream build that has not been reviewed")
+
+
 def test_optional_libraries_are_served_from_local_vendor() -> None:
     html = _index_html()
     for name in (
         "vendor/mustache.min.js",
         "vendor/highlight.min.js",
         "vendor/highlight-toml.min.js",
+        "syntax/lean.js",
         "vendor/chart.umd.min.js",
         "vendor/chartjs-plugin-annotation.min.js",
         "vendor/chartjs-adapter-date-fns.bundle.min.js",
     ):
         assert name in html, f"vendored asset missing from index template: {name}"
-        assert (VENDOR_DIR / Path(name).name).is_file(), f"vendored file missing: {name}"
+        assert (VENDOR_DIR.parent / name).is_file(), f"vendored file missing: {name}"
 
 
 def test_highlight_theme_stylesheet_is_not_shipped() -> None:
@@ -117,6 +127,21 @@ def test_vendored_toml_is_the_official_hljs_ini_grammar() -> None:
     assert "Highlight.js 11.9.0" in text or "`ini` grammar compiled for Highlight.js 11.9.0" in text
     assert 'aliases:["toml"]' in text
     assert 'hljs.registerLanguage("ini"' in text
+
+
+def test_vendored_grammars_target_the_vendored_highlight_js() -> None:
+    """Every grammar vendored beside Highlight.js was compiled for that same release.
+
+    A grammar compiled for another release can register and still break on the vendored
+    runtime's mode API, so a new language's grammar is held to the runtime's version.
+    """
+    manifest = json.loads((VENDOR_DIR / "manifest.json").read_text(encoding="utf-8"))
+    runtime = manifest["highlight.min.js"]["version"]
+    grammars = sorted(VENDOR_DIR.glob("highlight-*.min.js"))
+    assert grammars, "no vendored Highlight.js grammars found"
+    for grammar in grammars:
+        banner = grammar.read_text(encoding="utf-8").splitlines()[0]
+        assert f"compiled for Highlight.js {runtime}" in banner, (grammar.name, banner)
 
 
 def test_chart_js_is_published_on_demand_rather_than_loaded_eagerly() -> None:
@@ -220,10 +245,10 @@ def test_performance_recorder_uses_the_sdk_namespace_before_application_work() -
     assert sdk_position < perf_position < app_position
 
 
-def test_duplicate_markdown_assets_are_absent() -> None:
+def test_duplicate_markdown_libraries_are_not_eager_scripts() -> None:
     html = _index_html()
-    assert "dompurify" not in html.lower()
-    assert "marked.min.js" not in html
+    sources = re.findall(r'<script\b[^>]*\bsrc="([^"]+)"', html, re.IGNORECASE)
+    assert not any("purify" in source.lower() or "marked.min.js" in source for source in sources)
 
 
 def test_index_starts_at_root_overview_even_when_readme_exists(tmp_path: Path) -> None:

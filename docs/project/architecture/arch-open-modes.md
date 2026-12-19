@@ -30,7 +30,7 @@ safe. The mechanisms are in the documents it links: how a view is held and switc
 ## Vocabulary
 
 - **Target:** what the reader names to open: a folder, a file, or a URL.
-- **Root:** what one server serves, and what one app window or tab group belongs to: a
+- **Root:** what one server serves, and what the app windows that show it belong to: a
   folder, or a repository’s address.
   It is called the **open root** where it must be told apart from the path the reader
   named.
@@ -77,7 +77,7 @@ directory”.
 
 A URL opens a mirror, and its root is the repository’s address, whatever branch, pull
 request, or file the URL selects inside it.
-[The command-line guide](../../command-line.md#what-root-names) says how an argument is
+[The command-line guide](../../reference-cli.md#what-root-names) says how an argument is
 told apart as a URL or a path.
 
 A path opens a folder, by these steps:
@@ -168,7 +168,7 @@ for that check, and not a second account.
 | Views | The working tree | The working tree, and revisions | Revisions |
 | Commits, diffs, and the ref chooser | No | Yes | Yes |
 | Pulls and View on GitHub | No, with one case [not decided](#not-decided) | When `origin` is on github.com | When the origin is on github.com |
-| Refresh from the origin | None | Never into the checkout | A background fetch into the store, which a served branch follows |
+| Refresh from the origin | None | Never into the checkout; a background fetch into [Metabrowser’s store beside it](#origin-branches-in-a-repository-folder), which lists the origin’s branches and tags and which a served origin branch follows | A background fetch into the store, which a served branch follows |
 | `kind` in `GET /api/identity` | `folder` | `folder` | `mirror` |
 
 - **Repository folder mode needs only Git.** Any repository gets its root opened,
@@ -177,13 +177,11 @@ for that check, and not a second account.
 - **A folder and a mirror of one repository are two roots.** A reader picks one by what
   they open: the path shows their checkout, and the URL shows the mirror, even while the
   checkout’s window is open.
-- **A mirror has no working tree.** Its store is bare, so there is nothing checked out
-  that could hold a change, and every view of it is a revision.
-- **A mirror is browsed as github.com is,** as of the data last fetched: a branch or tag
-  shown follows its ref when a fetch moves it
-  ([Following a Branch](arch-mirror-acquisition-and-refresh.md#following-a-branch)), and
-  a repository folder is the same layer of revisions with the live working tree beside
-  it.
+- **A cloud mirror serves revisions from a bare store.** A branch or tag view follows
+  the remote ref as fetches move it.
+  A view opened by commit ID stays pinned to that revision.
+  [Following a Branch](arch-mirror-acquisition-and-refresh.md#following-a-branch)
+  describes which views follow and how the page updates.
 - **A repository folder is a mirror and more.** It views every branch and tag the way a
   mirror does, as a revision, the checked-out branch included, and it also has the true
   working tree, where the folder-only features live.
@@ -229,19 +227,27 @@ are deferred.
   are read from its Git directory in place, or from Metabrowser’s cache for that
   directory, and
   [never write the checkout](#showing-a-revision-never-writes-the-checkout).
+  Its origin’s branches and tags are read from
+  [the store Metabrowser keeps beside the checkout](#origin-branches-in-a-repository-folder).
   A pull request’s head is read from the store that
   [borrows from the checkout](arch-mirror-acquisition-and-refresh.md#the-lending-checkout),
   as its Changes are, because the head is usually not among the checkout’s objects and
   nothing is fetched into the checkout.
 - **The checked-out branch, chosen as a ref, is a revision.** It shows the branch’s last
   commit. The working tree is a separate choice, and it is what a folder opens on.
-- **The page says which view it shows.** The chooser reads “Working tree” or names the
-  ref, and a revision’s name carries `@<ref>`, as a mirror’s does.
-- **The view is the Files tab’s.** The chooser leads the Files tab’s toolbar, and the
-  other tabs do not follow it: Pulls never depended on it, and Commits is the checkout’s
-  history whichever view Files shows, read from the folder
-  ([Revisions of a Checkout](arch-source-sessions-and-pins.md#revisions-of-a-checkout)).
-  A commit’s page and its diffs are read as the view’s are.
+- **The Files row names its source.** “Working tree” names the checkout’s live files and
+  the branch its `HEAD` is on.
+  A detached `HEAD` shows the short commit ID. When Git changes `HEAD` outside the app,
+  the page’s file watch prompts a fresh read of the checkout and updates the label in
+  place. A revision row names the chosen ref.
+  The [ref selector’s source tooltip](../../design-system.md#the-ref-selector) reports
+  the resolved working-tree directory and the age of the last `HEAD` observation.
+  A cloud-backed view reports the remote repository and the last successful sync.
+- **Files and Commits share the served view.** The chooser heads both tabs.
+  Files shows the served files, and Commits reads their Git history.
+  Pulls keeps its repository scope.
+  [Revisions of a Checkout](arch-source-sessions-and-pins.md#revisions-of-a-checkout)
+  describes which history each view reads.
 - **A tab names its view.** A page left on one view is refused, not answered from the
   other, once the server shows another
   ([the pin guard](arch-source-sessions-and-pins.md#switching-the-pin-and-the-pin-guard)).
@@ -250,7 +256,7 @@ are deferred.
 
 **Not built.** Today a checkout’s pull-request pages are pages of the folder, which
 keeps showing its working tree
-([Beside a Checkout](arch-github-pull-requests.md#beside-a-checkout)).
+([Beside a Checkout](arch-plugin-github.md#beside-a-checkout)).
 
 Pulls and View on GitHub stay when a repository folder shows a revision: the repository
 comes from the root, and the commit from the view.
@@ -260,6 +266,159 @@ as they do on a mirror.
 Opening the reader’s own working-tree copy of the file is a separate action with its own
 label, since the working tree can differ from the head and renders under the folder’s
 profile.
+
+### Origin Branches in a Repository Folder
+
+**Built** (bead `mb-ay84`), in `checkout_store.py`. The owner set the rule on
+2026-11-22: a repository folder shows its origin’s branches and tags as Metabrowser last
+fetched them into a store of its own beside the checkout, kept current as a mirror’s
+store is, while the checkout is never fetched into.
+It carries out “in local mode, … the cache layers are still the same as mirror mode”
+(the owner, 2026-11-19): a folder’s revisions are a mirror’s, and the working tree and
+local branches are what it adds.
+Fetching into Metabrowser’s own store is safe to repeat, so how often is a matter of
+cost alone
+([Metabrowser’s Own Stores](../specs/done/plan-2026-11-22-pull-request-update-cadence.md#metabrowsers-own-stores)).
+
+- **The store** is the cache’s store for the address the checkout’s `origin` remote
+  names, the one `metab <URL> --checkout <folder>` would make: an overlay with the
+  served checkout as its lender
+  ([The Lending Checkout](arch-mirror-acquisition-and-refresh.md#the-lending-checkout)),
+  so it holds only the objects the checkout lacks, or the full store of that address
+  when the cache already has one.
+  `checkout_origin` in `cache/lender.py` reads the address from the checkout’s
+  configuration file, in the command line’s grammar, and `acquire_checkout_store`
+  acquires with `allow_clone_fallback=False`, so a checkout that cannot lend is refused
+  and never cloned in full unasked.
+- **Which checkouts keep one:** a checkout whose `origin` is an `https` address the
+  grammar accepts, on github.com or not.
+  A checkout with no `origin`, or one whose origin is a path or a `file://` address,
+  keeps no store and is served exactly as before: its remote-tracking branches are
+  already that repository’s, a file read away, and the listing’s `origin` is null.
+  An origin reached another way, SSH on a host no provider reduces to HTTPS, or an
+  `http://` or `git://` address, is one Metabrowser cannot fetch, and the chooser says
+  so (`transport_unsupported`); a server never tries it.
+  With `METABROWSER_ORIGIN_STORE=0` (`ORIGIN_STORE_ENV` in `checkout_store.py`) no
+  application keeps a store for any checkout, a server’s or a one-shot command’s alike:
+  `lifespan_checkout_store` reads it, so a transcript answers what a served page does,
+  and the GitHub plugin’s prefetch attaches none for its lists
+  (`attach_store_for_lists`). The one exception is a reader’s comparison of a pull
+  request, which still makes the store and fetches it from the origin
+  (`_acquire_comparison` in the GitHub plugin’s `checkout.py`). The test suite sets it,
+  and a test of the store unsets it.
+- **When it is fetched:** from the moment the folder is served, by the rules of every
+  store Metabrowser keeps
+  ([Refresh Cadence](arch-mirror-acquisition-and-refresh.md#refresh-cadence)). A server
+  reads the origin and the store the cache has in the background as it starts, acquires
+  a store it lacks, and then runs the idle timer, so with no page visible the store is
+  at most `STORE_IDLE_REFRESH_S` old.
+  A visible page asks as a mirror’s does: an open chooser sends its own ask once, with
+  the first list that reads the store, Remotes or Tags, and not for the checkout’s own
+  branches, `POST /api/source/refresh` with `{"for": "page"}`, which fetches a store
+  older than `FRESHNESS_WINDOW_S`, and a page on one of the origin’s branches has that
+  branch probed every `STORE_PROBE_S`. A one-shot `--show` or `--api` reads the store
+  the cache has, at the request that needs it, and reaches the network only through an
+  explicit `POST /api/source/refresh`, which makes the store when there is none.
+- **The session** is a `MirrorSession` over that store, made once the store exists.
+  `mirror_refresh.py` splits what belongs to the store, its fetch, its turn, its probe
+  and hold rules, its idle timer, and its last outcome (`StoreSession`), from what
+  belongs to the pin (`MirrorSession`), and a session is told which served revisions are
+  its store’s (`owns`). So while the working tree or one of the checkout’s own revisions
+  is served, a folder’s session fetches and reports and follows nothing.
+- **One store, one turn:** the GitHub plugin fetches pull requests’ heads into the same
+  store. Core owns the acquisition and the store’s turn (`store_turn`), and the plugin
+  takes both from core (`_acquire_comparison` and `_CheckoutPulls.turn` in
+  `builtin_plugins/github/checkout.py`), so the folder’s fetch and a pull request’s
+  queue at one `StoreTurn` and neither reports the other as a refresh running elsewhere.
+- **The chooser:** `GET /api/source/refs` answers `origin`, the store’s state
+  (`OriginStore`): `ready` with the last fetch’s time and outcome, `acquiring` while the
+  first fetch runs, or `absent` with a reason code and a sentence.
+  Once it is ready, the list of remote-tracking branches has the origin’s branches from
+  the store, each named `origin/<branch>` as the checkout names it, and the list of tags
+  the origin’s tags from it; any ref only the checkout has, another remote’s branch or a
+  local tag, is still read from the checkout.
+  The checkout’s own `refs/remotes/origin/*` is not a second list.
+  The checkout’s own branches are read from the checkout, as before.
+- **Where the reader’s own `origin/<branch>` differs:** a row of the origin’s branches
+  carries `checkout` when the checkout’s own remote-tracking branch is not at the row’s
+  commit: that ref’s commit and its date, or nulls when the checkout has no such ref
+  (`_own_difference` in `checkout_revisions.py`, bead `mb-h7mv`). So a branch the reader
+  has not fetched since it moved, or has pushed since Metabrowser’s last fetch, is
+  visible, and the chooser marks the row “yours differs” or “not in checkout”.
+  The row says that the two differ and not which is ahead or by how many commits: that
+  takes a walk of the history between the two for every branch that differs, a Git
+  process apiece whose cost the number of refs does not bound, where the checkout’s ref
+  was already read by the listing’s one `for-each-ref`. Both commits’ dates are in the
+  row, and the tooltip says which is the later.
+- **Showing an origin branch** serves a revision read from the store
+  (`StoreMirror.open_selection`), inert as every revision is, and it follows the branch
+  when a fetch moves it, as a mirror’s does
+  ([Following a Branch](arch-mirror-acquisition-and-refresh.md#following-a-branch)). The
+  pin route reads a selection from the store when it names a full ref of one of the
+  origin’s branches, or a tag the store holds, and a commit ID while a revision of the
+  store is served (`CheckoutRevisions._of_origin`). A short name, as `--ref` gives one,
+  is read in a checkout’s order with the origin’s taken from the store: the checkout’s
+  own branch of that name, then a tag the store holds, then a tag only the checkout has,
+  then `origin/<branch>` as the store has it.
+  The pin route’s answer says which was read in `read_from`, `origin` or `checkout`, and
+  `--ref` says so on standard error.
+  A switch opens the store first, which adopts a cached one with no network, so
+  `metab PATH --ref origin/topic` reads the store once the cache has it and the checkout
+  until then. The status of such a pin has the store’s freshness, `refreshable` and
+  `follows`, and is still a folder’s, named and placed as the folder is.
+- **The origin’s default branch** appears among the primary branches in Remotes and is
+  marked `default`, as a mirror’s is, from the store’s record of it.
+- **The freshness row** on a revision’s page shows progress, source issues, and actions,
+  with the reload offer handled by the ref selector (`describe` with `checkout` in
+  `static/source-freshness.js`). The Refresh tooltip reads the store’s last fetch time
+  from the status. A checkout’s own branch follows the local ref
+  ([Revisions of a Checkout](arch-source-sessions-and-pins.md#revisions-of-a-checkout)).
+  A page that shows nothing of the store, the working tree’s or one of the checkout’s
+  own revisions, has a store grown old fetched by its own ask, `{"for": "page"}`: once
+  each time it is shown, and on one of the checkout’s own branches each time that page
+  asks while it is visible.
+  That fetch is quiet: nothing on the page can change when it ends.
+  The row says “Refreshing…” for the reader’s own Refresh, and on a page of one of the
+  origin’s branches, which a fetch can move.
+- **Refresh:** `POST /api/source/refresh` on a folder that keeps a store fetches the
+  store, whatever the folder shows, and the listing reads the checkout’s refs again each
+  time it is asked for.
+- **Without a store,** because the origin is refused, the reader is offline, or the
+  first fetch has not ended, the chooser lists the checkout’s refs as before and says
+  why. An origin that needs credentials the provider’s helper lacks is
+  `not_found_or_private`: the origin is shown as not fetched, with that reason.
+  Nothing prompts, since the acquisition policy gives Git no terminal and no askpass
+  program. Where the provider says what to do about it, as GitHub’s does for `gh`, the
+  reason’s sentence ends with that.
+  A server tries a failed acquisition again unasked `STORE_IDLE_REFRESH_S` after it
+  ended, and then twice as long after each failure in a row, up to
+  `ACQUISITION_RETRY_CAP_S`, also when it was the checkout that could not lend, since a
+  partial clone can be made whole; the chooser keeps the reason while it tries.
+  An acquisition that ran out its deadline (`timed_out`) downloaded for all of it and
+  kept nothing, so it is not tried again unasked at all (`_NOT_RETRIED_UNASKED` in
+  `checkout_store.py`, with the measurement).
+  A page’s own ask is held to the same waits, and a reader’s Refresh to none.
+- **Never written:** `tests/test_checkout_store.py` compares every entry under the
+  checkout’s `.git`, and its working tree, before and after the store is made, an origin
+  branch served and read, a probe, a reader’s fetch, and the idle fetch.
+  An entry’s modification time is compared too: every fetch into a store that borrows
+  keeps the pack it receives (`OVERLAY_FETCH_CONFIG` in `cache/lender.py`), because Git
+  would otherwise mark an object the checkout already holds as written again, in the
+  checkout.
+
+The first acquisition was measured on 2026-11-22; the numbers are in
+`checkout_store.py`, beside the acquisition.
+
+The defaults this was built on, recorded 2026-11-22 with the implementation:
+
+- The folder’s store is fetched from the moment the folder is served, not only once the
+  reader opens the chooser or Pulls.
+  It keeps the owner’s “whenever possible, not out of date”; a server opened on a folder
+  therefore reaches its origin’s host without being asked.
+- An origin that needs credentials the store cannot use is shown as not fetched, with
+  the reason, and nothing prompts.
+- A checkout whose origin is not a network remote, or that has no origin, keeps its
+  earlier behavior.
 
 ## What Is Never Written
 
@@ -274,6 +433,10 @@ today.
   One that borrows a checkout’s objects reads that checkout’s object files through
   `objects/info/alternates` and runs no Git in it
   ([The Lending Checkout](arch-mirror-acquisition-and-refresh.md#the-lending-checkout)).
+- A repository folder’s store of its origin is such a store.
+  Its origin is read from the checkout’s configuration file, and every fetch and probe
+  runs with the store as its Git directory
+  ([Origin Branches in a Repository Folder](#origin-branches-in-a-repository-folder)).
 - An edit, when editing is built, writes the one file the reader edits, in the
   working-tree view and under `--allow-edits`.
 
@@ -301,7 +464,7 @@ a folder below a repository’s root.
 - **Git decides, through the process boundary, and its answer is checked.** Discovery is
   `git rev-parse` run by `git/process.py`, never a walk for a `.git` marker.
   A planted `.git` is the attack that
-  [Finding the Checkout](../specs/active/plan-2026-11-02-pr-review-mirror-and-checkout.md#finding-the-checkout)
+  [Finding the Checkout](../specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md#finding-the-checkout)
   records: one under any directory can name any repository as its `origin`.
 - **The root holds its own `.git`.** Asking Git does not close that attack alone,
   because a planted repository’s `core.worktree` makes Git report a root above it, which
@@ -432,7 +595,7 @@ named.
 | --- | --- | --- |
 | A recent target, in the list `metab` keeps | Its recorded mode and its root | When it was last opened. A folder’s root is its open root, and a mirror’s is its credential-free address |
 | `SessionRoot`, the app’s key for one server and its windows | A folder’s path, or a repository’s URL | Nothing else: a page can switch its view while the server runs, so a key that held the view would stop naming the session |
-| A saved tab, in the app’s `session.json` | Its root | The page the tab showed |
+| A saved window, in the app’s `session.json` | Its root | The page the window showed |
 
 - **No record holds a view.** A recent folder reopens on its working tree, and a mirror
   on its default branch until recent targets record what a mirror was opened at.
@@ -475,9 +638,9 @@ opened by URL, a GitHub link sent to the app or a URL entered in Open URL… amo
   or a commit opens at its page, and a branch, folder, or file switches the window to
   the revision the URL selects, so it never shows another revision silently
   (`POST /api/source/link`). A link sent to the app does the same.
-  If it has none but a window shows a checkout of the same repository, the mirror’s
-  window opens as a tab of that one, by the owner’s word on 2026-11-18: the mirror still
-  serves the URL, and the checkout keeps its own tab
+  If it has none, the mirror opens in a window of its own, as every folder does, also
+  while a window shows a checkout of the same repository, by the owner’s word on
+  2026-11-24, which replaced a tab of the checkout’s window
   ([GitHub Links](arch-macos-app.md#github-links)).
 - **Open Recent** lists the recent targets `metab` keeps, repositories opened by URL
   among them, and reopens each in the mode it records.
@@ -536,10 +699,12 @@ the design that carries it out.
 | Repository folder mode is for any Git repository; Pulls and View on GitHub are for github.com only | 2026-11-18 | [The Three Modes](#the-three-modes) |
 | One view for each server for now; links that select a branch are deferred under `mb-itzy` | 2026-11-18 | [Views](#views) |
 | A revision renders inert | 2026-11-09, confirmed 2026-11-18 | [Views](#views) |
+| A repository folder shows its origin’s branches and tags from Metabrowser’s own store beside the checkout, fetched as often as is useful; the checkout is never fetched into | 2026-11-22 | [Origin Branches in a Repository Folder](#origin-branches-in-a-repository-folder) |
+| That store is fetched from the moment the folder is served; an origin whose credentials it lacks is shown as not fetched, with the reason, and nothing prompts; a checkout with no origin, or a local one, keeps no store | 2026-11-22, as defaults with `mb-ay84` | [Origin Branches in a Repository Folder](#origin-branches-in-a-repository-folder) |
 | Pulls and View on GitHub stay on a revision view, and it links to the commit viewed | 2026-11-18 | [Pull Requests in a Repository Folder](#pull-requests-in-a-repository-folder) |
 | View on branch and Browse code go to the pull request’s head as a revision view; the working-tree copy is a separate, labelled action | 2026-11-18 | [Pull Requests in a Repository Folder](#pull-requests-in-a-repository-folder) |
 | Open URL… opens the mirror, always, offers a known checkout, and never silently shows another revision | 2026-11-18 | [The File Menu](#the-file-menu) |
-| A URL’s new mirror window joins an open checkout’s window of the same repository as a tab | 2026-11-18 | [The File Menu](#the-file-menu) |
+| Every folder and mirror opens in a window of its own, and no app window takes tabs, replacing 2026-11-18’s mirror window as a tab of an open checkout’s | 2026-11-24 | [The File Menu](#the-file-menu) |
 | The indicator sits with the root’s name; the cloud alone is the fallback; folder mode uses a folder icon | 2026-11-18 | [The Indicator and View on GitHub](#the-indicator-and-view-on-github) |
 | Each kind of root has an icon of its own, a cloud mirror, a local Git checkout, and a local folder, drawn the same in the page and the macOS app, and none reads as an ordinary folder’s icon | 2026-11-20 | [The Indicator and View on GitHub](#the-indicator-and-view-on-github), [Source Kinds](../../design-system-icons.md#source-kinds) |
 | The GitHub control is separate from the indicator, for github.com repositories only | 2026-11-18 | [The Indicator and View on GitHub](#the-indicator-and-view-on-github) |
@@ -588,6 +753,7 @@ A pull request that builds a part updates its row.
 | GitHub links opened in the app, and `SessionRoot` | Built: one mirror per repository, which opens every link into it in its running server | [#539](https://github.com/jlevy/metabrowser/pull/539), `mb-87j0`; `mb-30xb` |
 | A repository folder’s revision views, its chooser, and their command line, with the two revision requirements above | Built | [Revisions of a Checkout](arch-source-sessions-and-pins.md#revisions-of-a-checkout); [#559](https://github.com/jlevy/metabrowser/pull/559), `mb-8ob8` |
 | Pulls on a folder’s revision; View on branch and Browse code to the head as a revision | Not built | Follows `mb-8ob8` |
+| A repository folder’s origin branches and tags from Metabrowser’s store beside it, each marked where the reader’s own `origin/<branch>` differs | Built | [Origin Branches in a Repository Folder](#origin-branches-in-a-repository-folder), `mb-ay84`, `mb-h7mv` |
 | Recent targets kept by `metab`, behind File > Open Recent | Built; a mirror’s `target` waits for `ProviderUrlReducer.web_url` (`mb-8bds`), and the resolved root for the resolver | [Recent Targets](arch-recent-targets.md), `mb-40k4` |
 | File > Open URL… | Built, without the offer of a known checkout, which waits for a way to tell that an open folder is a checkout of the URL’s repository | [#560](https://github.com/jlevy/metabrowser/pull/560), `mb-m4mg`; the offer is `mb-bkk2` |
 | View on GitHub on files, folders, pull requests, and commits | Built; the app’s native popover is its own | `mb-4wqh` |
@@ -603,10 +769,10 @@ A pull request that builds a part updates its row.
 - [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md)
 - [Repository Cache](arch-repository-cache.md)
 - [Server and Content](arch-server-and-content.md)
-- [GitHub Pull Requests](arch-github-pull-requests.md)
+- [GitHub Pull Requests](arch-plugin-github.md)
 - [macOS App](arch-macos-app.md)
-- [The pull-request review plan](../specs/active/plan-2026-11-02-pr-review-mirror-and-checkout.md)
-- [The View on branch plan](../specs/active/plan-2026-11-17-view-on-branch.md)
+- [The pull-request review plan](../specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md)
+- [The View on branch plan](../specs/done/plan-2026-11-17-view-on-branch.md)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

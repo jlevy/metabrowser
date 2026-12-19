@@ -9,6 +9,10 @@ class FakeNode {
   get firstChild() {
     return this.childNodes[0] ?? null;
   }
+
+  get lastChild() {
+    return this.childNodes.at(-1) ?? null;
+  }
   get nextSibling() {
     return this.parentNode?.childNodes[this.parentNode.childNodes.indexOf(this) + 1] ?? null;
   }
@@ -158,6 +162,17 @@ class FakeElement extends FakeNode {
   }
   addEventListener(type, listener) {
     this.listeners.set(type, listener);
+  }
+  getAnimations() {
+    if (!this.classList.contains("tree-item-flash-in")) {
+      return [];
+    }
+    this.flashAnimation ??= {
+      animationName: "tree-row-flash-in",
+      currentTime: 0,
+      finished: new Promise(() => {}),
+    };
+    return [this.flashAnimation];
   }
   closest(selector) {
     const [tag, name] = selector.split(".");

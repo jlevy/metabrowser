@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from metabrowser.builtin_plugins.github import pull_labels, pull_list, repository_snapshot
+from metabrowser.builtin_plugins.github import pull_labels, pull_list
 from metabrowser.builtin_plugins.github.gh import GhResponse
 from metabrowser.builtin_plugins.github.gh_lists import utc_stamp
 from metabrowser.builtin_plugins.github.pull_labels import (
@@ -330,11 +330,21 @@ def test_a_name_of_any_script_matches_its_record_whole(
 def test_a_name_past_its_bound_is_refused_and_the_set_reads_as_none(
     repository: ListedRepository,
 ) -> None:
+    from tests.github_pull_fixture import blob_path, put_raw_blob
+
     _seed(repository, "bug")
-    path = repository.home / f"sources/{repository.slug}/pulls/labels.json"
+    path = blob_path(repository.home, repository.slug, "repo_labels", "labels")
+    assert path is not None
     cache = json.loads(path.read_bytes())
     cache["snapshot"]["pages"][0]["labels"][0]["name"] = "x" * (MAX_LABEL_NAME_BYTES + 1)
-    path.write_text(json.dumps(cache))
+    put_raw_blob(
+        repository.home,
+        repository.slug,
+        "repo_labels",
+        "labels",
+        json.dumps(cache).encode("utf-8"),
+        revision="tampered-label-bound",
+    )
     assert read_labels(repository.home, repository.slug, repository.source) is None
     assert label_index(repository.home, repository.slug, repository.source) is None
 
@@ -412,12 +422,14 @@ def test_a_refresh_stops_at_its_byte_bound_and_keeps_the_pages_before_it(
 def test_a_refused_cache_write_still_backs_off(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from metabrowser.cache import provider_blobs
+
     _GitHub(monkeypatch, ["a"])
 
     def refused(*_args: object, **_kwargs: object) -> None:
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(repository_snapshot, "write_private_file_atomic", refused)
+    monkeypatch.setattr(provider_blobs, "stage_blob", refused)
     asyncio.run(refresh_labels(repository))
     assert read_labels(repository.home, repository.slug, repository.source) is None
     stamp = last_refresh(repository.home, repository.source, None)
@@ -515,3 +527,38 @@ def test_the_page_loop_follows_githubs_continuation(
     assert snapshot is not None and snapshot.complete
     assert snapshot.reader == f"gh:{reader}"
     assert (_names(repository), len(snapshot.pages), github.calls) == (after, pages, calls)
+
+
+def test_an_automatic_read_waits_for_the_budget_and_a_readers_retry_does_not(
+    repository: ListedRepository,
+) -> None:
+    from metabrowser.builtin_plugins.github import gh_budget
+
+    now = pull_list.utc_now()
+    low = {
+        "x-ratelimit-limit": "5000",
+        "x-ratelimit-remaining": "1000",
+        "x-ratelimit-reset": str(int((now + timedelta(minutes=30)).timestamp())),
+    }
+    try:
+        assert refresh_wanted(repository)
+        gh_budget.observe(low, resource="core")
+        assert not refresh_wanted(repository)
+        assert refresh_wanted(repository, retry=True)
+        gh_budget.forget()
+        # Past the process's own ceiling too: only chip colors wait on the set.
+        gh_budget.spent(gh_budget.AUTOMATIC_CORE_PER_HOUR, now=now)
+        assert not refresh_wanted(repository)
+        assert refresh_wanted(repository, retry=True)
+        gh_budget.forget()
+        # And past speculative work's share of it (A1 of review A on #737), which what
+        # is on screen spends none of.
+        gh_budget.spent(gh_budget.SPECULATIVE_CORE_PER_HOUR, now=now)
+        assert refresh_wanted(repository)
+        with gh_budget.speculative():
+            gh_budget.spent(gh_budget.SPECULATIVE_CORE_PER_HOUR, now=now)
+        assert not gh_budget.over_ceiling(now)
+        assert not refresh_wanted(repository)
+        assert refresh_wanted(repository, retry=True)
+    finally:
+        gh_budget.forget()

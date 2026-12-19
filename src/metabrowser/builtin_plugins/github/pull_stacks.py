@@ -15,7 +15,7 @@ from typing import Annotated, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
 
-from metabrowser.builtin_plugins.github import pull_list
+from metabrowser.builtin_plugins.github import gh_budget, pull_list
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import GhResponse, gh_api, gh_stack_available
 from metabrowser.builtin_plugins.github.gh_lists import (
@@ -24,6 +24,7 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     utc_stamp,
 )
 from metabrowser.builtin_plugins.github.gh_lists import active_account as active_account
+from metabrowser.builtin_plugins.github.pull_catalog import catalog_blob_store
 from metabrowser.builtin_plugins.github.pull_list import ETAG_PATTERN, ListedRepository
 from metabrowser.builtin_plugins.github.pull_record import (
     PullRefreshStamp,
@@ -42,13 +43,18 @@ from metabrowser.builtin_plugins.github.repository_snapshot import (
 from metabrowser.builtin_plugins.github.repository_snapshot import (
     remaining_freshness as snapshot_freshness,
 )
-from metabrowser.cache.atomic import RecordError, read_bytes_bounded
+from metabrowser.builtin_plugins.github.served_pull import FULL_REFRESH_S
 from metabrowser.cache.locks import run_lock_section
-from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, source_stacks
-from metabrowser.home import PrivateStorageError
+from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
+from metabrowser.cache.provider_blobs import BlobStamp
 
-# How long a snapshot, or a failed attempt, holds off the next automatic refresh; an
-# explicit retry still waits for a known rate-limit reset.
+# How long a failed attempt holds off the next automatic refresh; an explicit retry still
+# waits for a known rate-limit reset. A snapshot that was read holds it off for
+# ``FULL_REFRESH_S`` (:func:`remaining_freshness`): nothing reports a stack's change, so
+# while a view shows stacks they are read in full that often. An unchanged read is one
+# conditional page, answered ``304`` in 0.88 to 1.02 s for jlevy/metabrowser (50 KB of
+# stacks) and cli/cli with gh 2.98.0 (six reads, 2026-11-22, load average near 200), and
+# its two account checks.
 STACK_FRESHNESS_S: Final = 300.0
 # Stacks per REST page, and pages per refresh: at most 1,000 stacks.
 STACK_PAGE_SIZE: Final = 100
@@ -135,21 +141,37 @@ class StackCache(_Model):
         return self
 
 
+STACKS_BLOB_KIND: Final = "repo_stacks"
+STACKS_ENTITY_KEY: Final = "stacks"
+
 # A refused cache write must still back off in this process (:class:`.Unwritten`).
 _UNWRITTEN: Final = Unwritten()
 
 
+def _clear_unwritten_for_source(home: str, _slug: str) -> None:
+    _UNWRITTEN.clear_home(home)
+
+
+def read_stacks_stamp(repository: ListedRepository) -> BlobStamp | None:
+    """Return ``(revision, blob_sha256, byte_size)`` of the cached stack snapshot, or ``None``."""
+    return catalog_blob_store(repository.home, repository.slug).read_stamp(
+        STACKS_BLOB_KIND, STACKS_ENTITY_KEY
+    )
+
+
 def read_stacks(repository: ListedRepository) -> StackCache | None:
     """Read a source-matching snapshot without repairs, directory creation or processes."""
+    found = catalog_blob_store(repository.home, repository.slug).read_bytes(
+        STACKS_BLOB_KIND,
+        STACKS_ENTITY_KEY,
+        max_bytes=MAX_STACK_BYTES,
+        shared="refuse",
+    )
+    if found.status != "ok" or found.data is None:
+        return None
     try:
-        data = read_bytes_bounded(
-            repository.home,
-            source_stacks(repository.slug),
-            max_bytes=MAX_STACK_BYTES,
-            shared="refuse",
-        )
-        cache = StackCache.model_validate_json(data)
-    except (RecordError, PrivateStorageError, OSError, ValueError):
+        cache = StackCache.model_validate_json(found.data)
+    except ValueError:
         return None
     return cache if cache.source == repository.source else None
 
@@ -160,7 +182,12 @@ def last_refresh(repository: ListedRepository, cache: StackCache | None) -> Pull
 
 
 def remaining_freshness(stamp: PullRefreshStamp | None) -> float:
-    return snapshot_freshness(stamp, STACK_FRESHNESS_S)
+    """How long the last refresh still holds off the next automatic one, in seconds."""
+
+    read = stamp is not None and stamp.outcome == "succeeded"
+    # Over the process's own ceiling a full read waits five minutes, as a failure does.
+    usual = gh_budget.full_read_interval(FULL_REFRESH_S, now=pull_list.utc_now())
+    return snapshot_freshness(stamp, usual if read else STACK_FRESHNESS_S)
 
 
 def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
@@ -168,8 +195,21 @@ def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
 
 
 def refresh_wanted(repository: ListedRepository, *, retry: bool = False) -> bool:
-    return _rate_hold(repository) is None and (
-        retry or remaining_freshness(last_refresh(repository, read_stacks(repository))) == 0
+    """Whether an ask reads the stacks now. Blocking and bounded; never contacts GitHub.
+
+    A reader's *retry* does unless GitHub's limit holds. An automatic ask does once the
+    last refresh has aged out (:func:`remaining_freshness`), and only while the budget
+    admits it (:func:`.gh_budget.admission`), as other automatic work is admitted; the
+    process's own ceiling slows it rather than stopping it.
+    """
+
+    if _rate_hold(repository) is not None:
+        return False
+    if retry:
+        return True
+    return (
+        remaining_freshness(last_refresh(repository, read_stacks(repository))) == 0
+        and gh_budget.admission(("core",), now=pull_list.utc_now(), ceiling=False).admitted
     )
 
 
@@ -195,7 +235,8 @@ def publish_stacks(
         stamp,
         read=partial(read_stacks, repository),
         compose=compose,
-        relative=source_stacks(repository.slug),
+        blob_kind=STACKS_BLOB_KIND,
+        entity_key=STACKS_ENTITY_KEY,
         max_bytes=MAX_STACK_BYTES,
         unwritten=_UNWRITTEN,
         too_large="stack snapshot exceeds its cache bound",
@@ -238,7 +279,10 @@ async def _check_hold(repository: ListedRepository) -> None:
 
 
 async def refresh_stacks(
-    repository: ListedRepository, *, slot: asyncio.Semaphore | None = None, retry: bool = False
+    repository: ListedRepository,
+    *,
+    slot: contextlib.AbstractAsyncContextManager[None] | None = None,
+    retry: bool = False,
 ) -> None:
     """Refresh independently, yielding the network slot after each bounded page."""
     if not await asyncio.to_thread(refresh_wanted, repository, retry=retry):
@@ -312,7 +356,10 @@ __all__ = [
     "StackSnapshot",
     "StackCache",
     "STACK_FRESHNESS_S",
+    "STACKS_BLOB_KIND",
+    "STACKS_ENTITY_KEY",
     "read_stacks",
+    "read_stacks_stamp",
     "last_refresh",
     "remaining_freshness",
     "refresh_wanted",

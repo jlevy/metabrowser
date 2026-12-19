@@ -275,7 +275,7 @@ only read models would not cover the thing it was needed for.
   `gap` rows so the table is honest on the first day
 - [ ] Add `devtools/check_parity.py`; wire it into `make lint` and `make lint-check`;
   allow `gap` rows for now and report their count
-- [ ] Add the rule to `AGENTS.md` and the reasoning to `docs/development.md`
+- [ ] Add the rule to `AGENTS.md` and the reasoning to `docs/dev-workflow.md`
 - [ ] Regenerate `cli-surface.tryscript.md` for the two new modes
 
 ### Phase 2: Close the gaps
@@ -352,7 +352,7 @@ Still open:
 - [CLI-first delivery](plan-2026-08-28-cli-first-delivery-map.md) — the state clause,
   the route-over-mode rule, and the file-level map of what this principle is used to
   build
-- [Development](../../../development.md) — where the reasoning behind the rule lives
+- [Development](../../../dev-workflow.md) — where the reasoning behind the rule lives
 - [tryscript](https://github.com/jlevy/tryscript) — the transcript runner
 
 <!-- This document follows common-doc-guidelines.md.

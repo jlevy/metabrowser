@@ -223,7 +223,7 @@ experiment:
 # exp-038: a release rehearsal under load finds the v0.12 candidate equivalent to v0.11.0 and does not clear it
 
 This is the previous-release comparison of the
-[release checklist](../../../docs/publishing.md#release-checklist), run early as a
+[release checklist](../../../docs/dev-publishing.md#release-checklist), run early as a
 rehearsal on `c16912f8`, the head of the v0.12 stack on October 1, against the exact
 v0.11.0 wheel.
 It is a **rough cut**: other sessions’ jobs kept the host busy throughout,

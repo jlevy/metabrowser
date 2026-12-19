@@ -94,7 +94,7 @@ def test_repair_retires_every_actor_holding_a_corrupt_unlinked_pack(
     target = repository_store_target(git_dir=store)
 
     async def run() -> None:
-        source = tree.GitTreeSource(target=target, root_tree_oid="0" * 40)
+        source = tree.GitTreeSource(target=target, root_tree_oid="0" * 40, max_files=1)
         try:
             async with AsyncExitStack() as leases:
                 retained = await leases.enter_async_context(source._pool.checkout())
@@ -136,7 +136,7 @@ def test_recycling_a_fully_leased_pool_releases_waiters_without_interrupting_rea
     target = repository_store_target(git_dir=store)
 
     async def run() -> None:
-        source = tree.GitTreeSource(target=target, root_tree_oid="0" * 40)
+        source = tree.GitTreeSource(target=target, root_tree_oid="0" * 40, max_files=1)
         try:
             async with source._pool.checkout() as leased:
                 assert await leased.read_blob(oid, max_blob_bytes=1024) == b"readable\n"
@@ -167,7 +167,7 @@ def test_cancelled_recycling_keeps_the_pool_slot_stale_and_available(
     target = repository_store_target(git_dir=store)
 
     async def run() -> None:
-        source = tree.GitTreeSource(target=target, root_tree_oid="0" * 40)
+        source = tree.GitTreeSource(target=target, root_tree_oid="0" * 40, max_files=1)
         try:
             async with AsyncExitStack() as held:
                 for _ in range(readers):

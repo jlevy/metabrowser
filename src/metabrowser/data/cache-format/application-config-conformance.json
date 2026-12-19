@@ -124,6 +124,12 @@
       "record": "config",
       "changes": [{ "path": ["present_browser"], "value": "no" }],
       "expect": "invalid"
-    }
+    },
+    {"name": "config-inventory-limit-positive", "record": "config", "changes": [{"path": ["inventory_max_files"], "value": 750000}], "expect": "valid"},
+    {"name": "config-inventory-limit-unset", "record": "config", "changes": [{"path": ["inventory_max_files"], "value": null}], "expect": "valid"},
+    {"name": "config-inventory-limit-zero", "record": "config", "changes": [{"path": ["inventory_max_files"], "value": 0}], "expect": "invalid"},
+    {"name": "config-inventory-limit-boolean", "record": "config", "changes": [{"path": ["inventory_max_files"], "value": true}], "expect": "invalid"},
+    {"name": "config-inventory-limit-string", "record": "config", "changes": [{"path": ["inventory_max_files"], "value": "10"}], "expect": "invalid"},
+    {"name": "config-inventory-limit-outside-wire-integer-domain", "record": "config", "changes": [{"path": ["inventory_max_files"], "value": 9007199254740992}], "expect": "invalid"}
   ]
 }

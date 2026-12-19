@@ -15,7 +15,7 @@ registerHooks({
         format: "module",
         shortCircuit: true,
         source:
-          "export const setChangeLoader = (load) => { globalThis.deferredLoader = load; }; export const mountDiffView = (_host, document, _api, options) => ({ document, options, dispose() {} }); export const mountDiffSummary = (_slot, document, _api, options) => ({ document, options, dispose() {} });",
+          "export const setChangeLoader = (load) => { globalThis.deferredLoader = load; }; export const setGapLoader = (load) => { globalThis.gapLoader = load; }; export const mountDiffView = (_host, document, _api, options) => ({ document, options, dispose() {} }); export const mountDiffSummary = (_slot, document, _api, options) => ({ document, options, dispose() {} }); export const fileDisclosure = () => {}; export const presentationControlHtml = () => ''; export const mountFilePatch = () => ({ dispose() {} });",
       };
     }
     return nextLoad(url, context);
@@ -62,6 +62,38 @@ async function main() {
   assert.deepEqual(requests[2].params, { ...requests[0].params, file: " lead\nfile " });
   assert.equal(requests[0].signal, signal);
   assert.equal(requests[2].signal, signal);
+  // A gap's lines are asked for from the same route, the file and the run beside its own
+  // parameters (`view=lines`, tests/golden/cli-api-diff-lines.tryscript.md).
+  await globalThis.gapLoader(
+    rendered.document.__revision,
+    "src/app.py",
+    { start: 9, count: 25 },
+    { signal },
+  );
+  const gap = requests.pop();
+  assert.equal(`${gap.plugin}/${gap.hook}`, "github/pull-comparison");
+  assert.deepEqual(gap.params, {
+    ...requests[0].params,
+    file: "src/app.py",
+    view: "lines",
+    start: "9",
+    count: "25",
+  });
+  assert.equal(gap.signal, signal);
+  // A gap opened upward to a hunk asks for the run up to it by its end.
+  await globalThis.gapLoader(
+    rendered.document.__revision,
+    "src/app.py",
+    { end: 40, count: 25 },
+    { signal },
+  );
+  assert.deepEqual(requests.pop().params, {
+    ...requests[0].params,
+    file: "src/app.py",
+    view: "lines",
+    end: "40",
+    count: "25",
+  });
   for (const route of [
     "https://example.org/api/plugin/github/pull-comparison",
     "//example.org/api/plugin/github/pull-comparison",
@@ -82,8 +114,8 @@ async function main() {
   // The rendered Markdown route is the server's too: the plugin appends only `file`, and
   // `prefetch` on the requests it sends ahead of Changes for the first screen's files.
   // `prefetch` reads the comparison alone, since a page that keeps it shares its request;
-  // the first screen's projections are asked for apart, under the asking page's signal,
-  // so a page that goes stops the rest (`prefetchMarkdown`, mb-neg9).
+  // the first screen's projections are asked for apart, each kept for the tab, and the
+  // asking page's signal stops the rest when the page goes (`prefetchMarkdown`, mb-neg9).
   requests.length = 0;
   const rendered_route =
     "/api/plugin/github/pull-rendered-diff?number=7&left=base&right=head&store=route-store";
@@ -124,7 +156,9 @@ async function main() {
     ],
   );
   assert.equal(requests.at(-1).params.store, "route-store");
-  assert.equal(requests.at(-1).signal, page.signal, "the projections are under the page's signal");
+  // A projection asked for runs to its end and is kept for the tab (rendered-keep.js); the
+  // page's signal stops the rest of the walk, below.
+  assert.equal(requests.at(-1).signal, undefined, "a kept projection was asked under a signal");
   requests.length = 0;
   page.abort();
   await registered.prefetchMarkdown(pull, read, page.signal);
@@ -143,7 +177,7 @@ async function main() {
   assert.equal(requests[0].params.file, "tree-file", "and for its projection first");
   requests.length = 0;
   // The route codec a page has loaded; View on branch's own behavior is its session's.
-  window.MetabrowserGitPath = { wire: () => "g1-UkVBRE1FLm1k" };
+  window.MetabrowserGitPath = { wire: () => "g1-UkVBRE1FLm1k", display: () => "README.md" };
   const mounted = await registered.render({}, { comparison: pull });
   assert.equal(typeof mounted.options.renderMarkdown, "function");
   await mounted.options.renderMarkdown(markdown[0], signal);
@@ -154,14 +188,21 @@ async function main() {
     store: "route-store",
     file: markdown[0],
   });
-  assert.equal(requests.at(-1).signal, signal);
+  // Through the document's keep: the mount's signal ends its own wait, not the request.
+  assert.equal(requests.at(-1).signal, undefined);
   // An image of the head opens on the comparison's image route; a link to a file of the
-  // head opens only while the page shows that head, which a page with no pin never does.
-  const target = `${image_route}&path=g1-UkVBRE1FLm1k`;
-  assert.equal(mounted.options.markdownTargets(target, true), true);
-  assert.equal(mounted.options.markdownTargets(target, false), false);
-  assert.equal(mounted.options.markdownTargets("/view/g1-UkVBRE1FLm1k", false), false);
-  assert.equal(mounted.options.markdownTargets("/api/tree", false), false);
+  // head opens only while the page shows that head, which a page with no pin never does, and
+  // a page with no GitHub repository has no github.com address for it either.
+  const target = `${image_route}&side=new&path=g1-UkVBRE1FLm1k`;
+  assert.equal(mounted.options.markdownTargets(target, true), target);
+  assert.equal(mounted.options.markdownTargets(target, false), null);
+  assert.equal(mounted.options.markdownTargets("/view/g1-UkVBRE1FLm1k", false), null);
+  assert.equal(mounted.options.markdownTargets("/api/tree", false), null);
+  assert.equal(
+    mounted.options.headLinksOpen(),
+    false,
+    "nor does a github.com link to the served branch open in place",
+  );
   const plain = await registered.render({}, { comparison });
   assert.equal(plain.options.renderMarkdown, undefined, "no rendered route, no Rendered view");
   const errors = [];
@@ -203,6 +244,12 @@ async function main() {
   const counted = await registered.render({}, { comparison, summaryTotals: totals });
   assert.equal(counted.options.summaryTotals, totals, "a page's totals reach the view");
   assert.equal(again.options.summaryTotals, undefined, "and only where it gives them");
+
+  // A pull request's Docs tab fixes the layout at Unified (mb-0ze2), which the view is
+  // handed; a page that fixes none leaves the reader's choice and its control.
+  const fixed = await registered.render({}, { comparison, layout: "unified" });
+  assert.equal(fixed.options.layout, "unified", "a page's fixed layout reaches the view");
+  assert.equal(again.options.layout, undefined, "and only where it fixes one");
 
   // A page's Diff summary on its own reads the comparison's manifest alone, so its patches
   // are neither read nor validated, and one whose manifest is not valid draws nothing (A5 of

@@ -144,14 +144,18 @@ const SUMMARY_INDENT = `async (place) => {
     })),
   };
 }`;
-/** The rows of a measured tree that do not start one step per level in from its header. */
+/**
+ * The rows of a measured tree that do not start one step per level in from its header: a
+ * row's leading glyph, a folder's chevron or a file's letter, is a level's step past the
+ * header's words, which start the header, its chevron after them (mb-hi4l, mb-f0pz).
+ */
 const offStep = (indent) =>
   indent === null
     ? ["not measured"]
     : indent.rows.filter(
         (row) =>
-          Math.abs(row.lead - indent.chevron - indent.step * row.level) > 0.5 ||
-          Math.abs(row.name - indent.words - indent.step * row.level) > 0.5,
+          Math.abs(row.lead - indent.words - indent.step * row.level) > 0.5 ||
+          indent.chevron <= indent.words,
       );
 
 // The pane widths the page is read at: a wide pane, the default, and a narrow one.
@@ -249,7 +253,6 @@ const MEASURE = `async (widths) => {
       place: box(place),
       toggle: toggle ? box(toggle) : null,
       body: box(body),
-      rowHeight: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-row-height")) || null,
       text: toggle?.textContent ?? null,
       dots: toggle ? dots(toggle) : null,
       lines: toggle ? lines(toggle) : null,
@@ -318,7 +321,6 @@ const MEASURE = `async (widths) => {
       display: getComputedStyle(place).display,
       text: line?.textContent ?? null,
       line: line ? box(line) : null,
-      rowHeight: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-row-height")) || null,
       place: box(place),
       meta: box(stage.querySelector(".git-commit-ages")),
       lines: line ? lines(line) : null,
@@ -507,9 +509,7 @@ async function main() {
         const at = measured.widths[width];
         check(
           `at ${width} px: the summary's header is one row`,
-          at?.toggle !== null &&
-            at.rowHeight !== null &&
-            Math.abs(at.toggle.height - at.rowHeight) <= 0.5,
+          at?.toggle !== null && Math.abs(at.toggle.height - at.meta.height) <= 0.5,
           JSON.stringify(at?.toggle),
         );
       }
@@ -557,8 +557,8 @@ async function main() {
           totals?.text === "+1,234\u22123,423" &&
           totals.lines === 1 &&
           totals.line !== null &&
-          totals.rowHeight !== null &&
-          totals.line.height <= totals.rowHeight + 0.5 &&
+          totals.line.height <= totals.meta.height + 0.5 &&
+          Math.abs(totals.place.height - totals.meta.height) <= 0.5 &&
           totals.place.top >= totals.meta.bottom - 0.5,
         JSON.stringify(totals),
       );
@@ -567,8 +567,7 @@ async function main() {
       check(
         "the size line above the Diff summary's place says the file count in one row",
         totals?.size?.text === "35 files changed" &&
-          totals.rowHeight !== null &&
-          totals.size.box.height <= totals.rowHeight + 0.5 &&
+          Math.abs(totals.size.box.height - totals.meta.height) <= 0.5 &&
           totals.size.box.bottom <= totals.place.top + 0.5 &&
           totals.size.box.top >= totals.meta.bottom - 0.5,
         JSON.stringify(totals?.size),

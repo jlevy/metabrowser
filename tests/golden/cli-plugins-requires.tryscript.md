@@ -27,9 +27,9 @@ before: >-
 A manifest’s `requires` names the plugins whose exports its browser code loads with
 `mb.plugins.load(name)`. Discovery refuses a plugin whose requirements cannot be met,
 and `--plugins`, `--plugin`, and `--doctor` report the graph of those it kept.
-[Plugin Authoring](../../docs/plugins.md#declared-dependencies) states the rule, and
-`tests/test_plugin_requirements.py` covers a manifest that requires itself, which its
-own validation refuses.
+[Plugin Authoring](../../docs/plugin-sdk-reference.md#declared-dependencies) states the
+rule, and `tests/test_plugin_requirements.py` covers a manifest that requires itself,
+which its own validation refuses.
 
 The `before:` block writes operator plugins, loaded with `--plugins-dir`:
 
@@ -44,13 +44,14 @@ The `before:` block writes operator plugins, loaded with `--plugins-dir`:
 
 ```console
 $ metab --plugins-dir ok --plugin uses-md
-name:         uses-md
-display_name: (none)
-version:      0.0.0
-sdk_version:  0.8
-source:       local:[SANDBOX]/ok/uses-md
-static_root:  [SANDBOX]/ok/uses-md
-requires:     markdown
+name:            uses-md
+display_name:    (none)
+version:         0.0.0
+sdk_version:     0.8
+source:          local:[SANDBOX]/ok/uses-md
+static_root:     [SANDBOX]/ok/uses-md
+requires:        markdown
+python_requires: (none)
 
 kinds:
 
@@ -70,15 +71,17 @@ assets in static_root:
 ```console
 $ metab --plugins-dir ok --doctor 2>/dev/null
 metab --doctor: open_in browser (environment); --present looks for no app
-metab --doctor: 17 plugin(s) OK
+metab --doctor: 19 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
-  diff: requires structured
+  diff: requires structured, pdf, markdown
   event-log: requires agents
   folder: requires markdown
   fsqlite: requires sqlite, table
-  github: requires markdown
+  github: requires markdown, diff
+  markdown: requires pdf
+  softschema: requires structured, table
   sqlite: requires table
   structured: requires table
   unknown-jsonl: requires agents
@@ -120,11 +123,13 @@ metab --doctor: 4 problem(s):
 plugin requirements:
   agents: requires structured
   delimited: requires table
-  diff: requires structured
+  diff: requires structured, pdf, markdown
   event-log: requires agents
   folder: requires markdown
   fsqlite: requires sqlite, table
-  github: requires markdown
+  github: requires markdown, diff
+  markdown: requires pdf
+  softschema: requires structured, table
   sqlite: requires table
   structured: requires table
   unknown-jsonl: requires agents
@@ -146,11 +151,13 @@ metab --doctor: 1 problem(s):
 plugin requirements:
   agents: requires structured
   delimited: requires table
-  diff: requires structured
+  diff: requires structured, pdf, markdown
   event-log: requires agents
   folder: requires markdown
   fsqlite: requires sqlite, table
-  github: requires markdown
+  github: requires markdown, diff
+  markdown: requires pdf
+  softschema: requires structured, table
   sqlite: requires table
   structured: requires table
   unknown-jsonl: requires agents

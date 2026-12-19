@@ -13,7 +13,7 @@ The original design prose remains background where a revision supersedes it.
 This plan builds on the [thin-mirror plan](../done/plan-2026-09-23-v012-thin-mirror.md),
 which stays the authority for the mirror, `gh`, and pull-request records.
 It replaces the list, panel, and checkout-attachment designs in
-[GitHub Provider and Pull Requests](plan-2026-08-27-github-provider-and-pull-requests.md),
+[GitHub Provider and Pull Requests](../archive/plan-2026-08-27-github-provider-and-pull-requests.md),
 which predate the thin mirror (beads `mb-lnkl`, `mb-iw1v`, `mb-cbak`; this plan’s spec
 bead is `mb-qftx` and its epic is `mb-8rpp`).
 
@@ -962,7 +962,7 @@ The state icons get a line in that document.
 
 **Large lists.** The tab appends plain rows a page at a time, as the ref selector does.
 Step 3 measures in a real browser what the row cap costs to render and to keep, by the
-method in [rendering large content](../../../large-content-rendering.md).
+method in [rendering large content](../../../arch-large-content-rendering.md).
 If the cap’s worth of rows is past the budget, the panel uses the Commits tab’s
 windowing module.
 
@@ -1067,7 +1067,7 @@ diff:
   It answers at once with a typed kind: `jumped`, `not_in_comparison` (nothing moves),
   `no_diff`, or `disposed`. From Conversation, the panel switches to Files changed and
   waits for `whenFilesReady()` first.
-  That work’s `docs/large-content-rendering.md` and its file-jump session are the
+  That work’s `docs/arch-large-content-rendering.md` and its file-jump session are the
   contract’s authority, so this plan does not restate it.
 - The panel calls it on every key repeat, with no debounce of its own, and never drives
   a jump by scrolling to markup it then hydrates: in the study, neighbours hydrating
@@ -1106,7 +1106,7 @@ Before each prefix publication and the final list, the worker checks that the ac
 account still matches the list’s reader.
 An observed account change stops publication and marks previously checked prefixes
 stale; the
-[changed-file contract](../../architecture/arch-github-pull-requests.md#changed-files)
+[changed-file contract](../../architecture/arch-plugin-github.md#changed-files)
 describes the ownership and cache behavior.
 While it fills, the panel says how much it has: N files with the page count from the
 `Link` header, since that gives pages and not files.
@@ -1214,7 +1214,7 @@ Jobs run on the server’s `RefreshCoordinator`, keyed by the slug.
   root.
 
 **Files changed.** Decided by
-[Pull-Request Review from a Mirror or an Existing Checkout](../active/plan-2026-11-02-pr-review-mirror-and-checkout.md#fit-with-the-pulls-tab-plan)
+[Pull-Request Review from a Mirror or an Existing Checkout](plan-2026-11-02-pr-review-mirror-and-checkout.md#fit-with-the-pulls-tab-plan)
 (2026-11-02), and built in step 6: Files changed on a folder server reads an overlay
 store that borrows the served checkout’s objects, never the checkout directly.
 
@@ -1226,7 +1226,7 @@ store that borrows the served checkout’s objects, never the checkout directly.
   folder server. When the commits are already in the checkout the fetch brings nothing;
   when they are missing it brings kilobytes.
 - The checkout the reader is serving is the one named, as the Served row of that plan’s
-  [Finding the Checkout](../active/plan-2026-11-02-pr-review-mirror-and-checkout.md#finding-the-checkout)
+  [Finding the Checkout](plan-2026-11-02-pr-review-mirror-and-checkout.md#finding-the-checkout)
   says, and the store remembers it from then on.
 - Nothing is written to the checkout, and no Git process runs with the checkout as its
   repository: the overlay’s fetch runs in the cache’s store.
@@ -1238,7 +1238,7 @@ store that borrows the served checkout’s objects, never the checkout directly.
 **The alternates option** is that overlay store, decided on 2026-11-02. The rule that no
 object Metabrowser showed is ever lost is relaxed for an overlay, with typed states and
 a healing fetch, in that plan’s
-[Failure and Recovery](../active/plan-2026-11-02-pr-review-mirror-and-checkout.md#failure-and-recovery).
+[Failure and Recovery](plan-2026-11-02-pr-review-mirror-and-checkout.md#failure-and-recovery).
 
 **Network only when the user opens the tab.** Opening a folder makes no request today,
 and that stays true.
@@ -1394,7 +1394,7 @@ The following step breakdown records the original dependent delivery order.
 The catalog and checkout revisions above supersede its old page caps, filter default and
 implicit acquisition trigger.
 The stack originally depended on the large-pull-request work and the first step of
-[PR Review on a Mirror and a Checkout](../active/plan-2026-11-02-pr-review-mirror-and-checkout.md).
+[PR Review on a Mirror and a Checkout](plan-2026-11-02-pr-review-mirror-and-checkout.md).
 Step 4’s jump to a file calls the large-pull-request work’s `scrollToFile`. Steps 5 and
 6 follow the owner’s decision on the overlay store in that plan, which revises this
 plan’s alternates rejection and in-page fetch, and step 6 builds on its overlay
@@ -1554,7 +1554,7 @@ They are kept because each is cheap to change later.
    - *Alternative:* the in-page fetch into Metabrowser’s mirror, as a sixth step.
    - *Affects:* whether a folder’s server ever clones, and one more step.
    - *Decided 2026-11-02:* the in-page fetch no longer means a clone.
-     [Pull-Request Review from a Mirror or an Existing Checkout](../active/plan-2026-11-02-pr-review-mirror-and-checkout.md#fit-with-the-pulls-tab-plan)
+     [Pull-Request Review from a Mirror or an Existing Checkout](plan-2026-11-02-pr-review-mirror-and-checkout.md#fit-with-the-pulls-tab-plan)
      makes it an overlay store that borrows the served checkout’s objects, measured at
      seconds and kilobytes, created when the reader opens Files changed; the owner
      decided that plan’s open decisions as recommended.

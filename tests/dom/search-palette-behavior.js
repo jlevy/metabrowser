@@ -71,6 +71,8 @@ class FakeElement {
     this._textContent = "";
     this.focusCalls = 0;
     this.selectCalls = 0;
+    this.selectionStart = 0;
+    this.selectionEnd = 0;
     this.scrollCalls = 0;
     this.scrollTop = 0;
   }
@@ -190,6 +192,12 @@ class FakeElement {
 
   select() {
     this.selectCalls += 1;
+    this.setSelectionRange(0, this.value.length);
+  }
+
+  setSelectionRange(start, end) {
+    this.selectionStart = start;
+    this.selectionEnd = end;
   }
 
   scrollIntoView() {
@@ -318,6 +326,7 @@ const sandbox = {
   AbortSignal,
   clearTimeout,
   document,
+  queueMicrotask,
   setTimeout,
   URLSearchParams,
 };
@@ -329,6 +338,7 @@ for (const filename of [
   "navigation.js",
   "file-fuzzy-match.js",
   "known-file-catalog.js",
+  "catalog-feed.js",
   "search-controller.js",
   "keyboard-shortcuts.js",
   "overlay-layer.js",
@@ -375,8 +385,10 @@ async function main() {
   ];
   const subscribers = new Set();
   const requests = [];
+  const fileRefreshes = [];
   let cancelCalls = 0;
   let requestId = 0;
+  let latestState = null;
   // When set, the completed state is withheld until the test releases it, so
   // assertions can inspect the palette while a search is still in flight.
   let holdCompletion = false;
@@ -384,6 +396,15 @@ async function main() {
   const controller = {
     cancel() {
       cancelCalls += 1;
+    },
+    refreshFiles(id, revision) {
+      if (latestState?.requestId === id) {
+        fileRefreshes.push({ request: latestState.request, revision });
+        latestState = Object.freeze({ ...latestState, results: availableResults });
+        for (const subscriber of subscribers) {
+          subscriber(latestState);
+        }
+      }
     },
     search(request) {
       requests.push(request);
@@ -400,6 +421,7 @@ async function main() {
           availableResults.length > 0 ? "5 matches in 5 indexed files. Scanning continues." : "",
         truncated: availableResults.length > 3,
       });
+      latestState = state;
       // The real controller publishes one empty "searching" composition before
       // any provider has returned. Reproduce it, or the palette's handling of
       // that state goes untested.
@@ -435,8 +457,10 @@ async function main() {
   /** @type {Array<() => void>} */
   const catalogListeners = [];
   let catalogObservedCount = 5;
+  let catalogRevision = 0;
   let catalogTruncated = false;
   const emitCatalogChange = () => {
+    catalogRevision += 1;
     for (const listener of catalogListeners.slice()) {
       listener();
     }
@@ -475,6 +499,7 @@ async function main() {
     getCatalogSnapshot: () => ({
       complete: false,
       observedCount: catalogObservedCount,
+      revision: catalogRevision,
       truncated: catalogTruncated,
     }),
     subscribeCatalog: (listener) => {
@@ -633,6 +658,15 @@ async function main() {
   const question = fakeEvent("keydown", { key: "?", shiftKey: true, target: initialFocus });
   document.dispatchEvent(question);
   check("? leaves the palette closed", overlay.hidden === true && !question.defaultPrevented);
+
+  const hash = fakeEvent("keydown", {
+    code: "Digit3",
+    key: "#",
+    shiftKey: true,
+    target: initialFocus,
+  });
+  document.dispatchEvent(hash);
+  check("# is unclaimed in a plain folder", overlay.hidden === true && !hash.defaultPrevented);
 
   // Shift never changes a key: Shift+T is T, and a slash typed with Shift, as
   // on a German layout, is a slash.
@@ -1073,11 +1107,11 @@ async function main() {
   emitCatalogChange();
   await waitMs(220);
   check(
-    "a catalog change re-runs the standing query",
-    requests.length === requestsBeforeGrowth + 1,
-    `${requests.length - requestsBeforeGrowth} re-runs`,
+    "a catalog change updates the standing query without restarting it",
+    requests.length === requestsBeforeGrowth && fileRefreshes.length === 1,
+    `${requests.length - requestsBeforeGrowth} new queries and ${fileRefreshes.length} refreshes`,
   );
-  equal("the re-run reuses the query in the box", requests[requests.length - 1].query, "ear");
+  equal("the refresh reuses the query in the box", fileRefreshes[0]?.request.query, "ear");
   check(
     "results converge on the grown catalog",
     listbox.children.length === 2,
@@ -1090,16 +1124,16 @@ async function main() {
     ),
   );
 
-  // A burst of deltas coalesces: many notifications, one re-run.
-  const requestsBeforeBurst = requests.length;
+  const refreshesBeforeBurst = fileRefreshes.length;
   for (let index = 0; index < 10; index += 1) {
     emitCatalogChange();
   }
   await waitMs(220);
   check(
-    "a burst of catalog changes coalesces into one re-run",
-    requests.length === requestsBeforeBurst + 1,
-    `${requests.length - requestsBeforeBurst} re-runs`,
+    "a burst of catalog changes coalesces into one update of the latest revision",
+    fileRefreshes.length === refreshesBeforeBurst + 1 &&
+      fileRefreshes.at(-1).revision === catalogRevision,
+    `${fileRefreshes.length - refreshesBeforeBurst} refreshes`,
   );
 
   // With an empty query there is no search to re-run, but the idle line quotes
@@ -1129,7 +1163,7 @@ async function main() {
   equal(
     "an idle palette says indexing stopped at the file limit",
     status.textContent,
-    "Search includes 4,242 indexed files. Indexing stopped at the file limit.",
+    "Search includes 4,242 indexed files. Some files are not indexed.",
   );
   catalogTruncated = false;
   catalogObservedCount = 5;
@@ -1137,27 +1171,27 @@ async function main() {
   // A closed palette has nothing to converge. Schedule a refresh first and
   // close inside the window, so this exercises timer cleanup rather than the
   // early-return guard a later event would hit anyway (senior review R4).
-  const requestsBeforeCloseRace = requests.length;
+  const refreshesBeforeCloseRace = fileRefreshes.length;
   emitCatalogChange();
   palette.close(false);
   await waitMs(220);
   check(
     "closing cancels a refresh already scheduled",
-    requests.length === requestsBeforeCloseRace,
-    `${requests.length - requestsBeforeCloseRace} re-runs after close`,
+    fileRefreshes.length === refreshesBeforeCloseRace,
+    `${fileRefreshes.length - refreshesBeforeCloseRace} refreshes after close`,
   );
 
-  const requestsAfterClose = requests.length;
+  const refreshesAfterClose = fileRefreshes.length;
   emitCatalogChange();
   await waitMs(220);
-  check("a closed palette does not re-run", requests.length === requestsAfterClose);
+  check("a closed palette does not refresh", fileRefreshes.length === refreshesAfterClose);
 
   // Same race across dispose: a pending timer must not fire afterwards.
   palette.open();
   input.value = "ear";
   input.dispatchEvent(fakeEvent("input", { target: input }));
   await settle();
-  const requestsBeforeDisposeRace = requests.length;
+  const refreshesBeforeDisposeRace = fileRefreshes.length;
   emitCatalogChange();
   palette.dispose();
   check("dispose removes palette DOM", !document.body.children.includes(overlay));
@@ -1171,8 +1205,8 @@ async function main() {
   await waitMs(220);
   check(
     "disposing cancels a refresh already scheduled",
-    requests.length === requestsBeforeDisposeRace,
-    `${requests.length - requestsBeforeDisposeRace} re-runs after dispose`,
+    fileRefreshes.length === refreshesBeforeDisposeRace,
+    `${fileRefreshes.length - refreshesBeforeDisposeRace} refreshes after dispose`,
   );
   const requestCountAtDispose = requests.length;
   input.value = "after-dispose";
@@ -1184,11 +1218,208 @@ async function main() {
   check("dispose removes the global shortcut", input.focusCalls === focusCallsBefore);
   shortcuts.dispose();
 
+  await searchingQuietPeriod();
+  await coldFilenameBeforeTimers();
+
   if (failures.length > 0) {
     process.stderr.write(`${failures.join("\n")}\n`);
     process.exit(1);
   }
   process.stdout.write("OK accessible search palette\n");
+}
+
+/**
+ * "Searching…" and its spinner wait out the pull request lookup's pause for typing
+ * (PULL_QUERY_DELAY_MS) before their own quiet period, which a query typed again starts
+ * over. A lookup answered soon after it is sent shows no spinner, a number typed a key at
+ * a time shows none while it is typed, and a slow lookup still says it is searching.
+ * The status is sampled every few milliseconds against real timers.
+ */
+async function searchingQuietPeriod() {
+  const catalog = sandbox.MetabrowserKnownFileCatalog.create();
+  catalog.observeRecent([{ path: "render.js", type: "file" }]);
+  const runtime = sandbox.MetabrowserSearch;
+  const pause = runtime.PULL_QUERY_DELAY_MS;
+  const controller = runtime.createController();
+  controller.registerProvider(
+    runtime.createLocalFileProvider({ catalog, matcher: sandbox.MetabrowserFileFuzzyMatch }),
+  );
+  /** How long the server takes to answer a lookup once it is sent. */
+  let answerMs = 0;
+  const sent = [];
+  controller.registerProvider(
+    runtime.createPullProvider({
+      fetch: (url, init) => {
+        if (init.method === "POST") {
+          return Promise.resolve({ status: 200 });
+        }
+        sent.push(url);
+        const body = {
+          complete: true,
+          limited: false,
+          refreshing: false,
+          rows: [{ number: 974, title: "Speed up Quick Search", state: "merged" }],
+          truncated: false,
+        };
+        return new Promise((resolve) =>
+          setTimeout(() => resolve({ ok: true, json: async () => body }), answerMs),
+        );
+      },
+    }),
+  );
+  const shortcuts = sandbox.MetabrowserKeyboardShortcuts.create({ document });
+  const palette = sandbox.MetabrowserSearchPalette.create({
+    controller,
+    document,
+    describeOpenFailure: sandbox.MetabrowserNavigationRoute.openFailureOutcome,
+    getCatalogSnapshot: () => catalog.snapshot(),
+    subscribeCatalog: (listener) => catalog.subscribe(listener),
+    openFile: () => ({ status: "opened" }),
+    openPull: () => ({ status: "opened" }),
+    overlay: sandbox.MetabrowserOverlay,
+    shortcuts,
+  });
+  const dialog = palette.element.querySelector('[role="dialog"]');
+  const input = dialog.querySelector('[role="combobox"]');
+  const status = dialog.querySelector('[role="status"]');
+  const type = (query) => {
+    input.value = query;
+    input.dispatchEvent(fakeEvent("input", { target: input }));
+  };
+  /** Sample the status for *ms*, and say whether its spinner was ever shown. */
+  const spinnerShownWithin = async (ms) => {
+    let shown = false;
+    for (const end = Date.now() + ms; Date.now() < end; ) {
+      shown ||= status.querySelector(".spinner") !== null;
+      await waitMs(5);
+    }
+    return shown || status.querySelector(".spinner") !== null;
+  };
+
+  // `#` alone, answered 30 ms after the lookup is sent: past the shell's 120 ms quiet
+  // period from the keystroke, which once put the spinner up for one frame.
+  palette.open();
+  answerMs = 30;
+  type("#");
+  check(
+    "a lookup answered soon after its pause shows no spinner",
+    !(await spinnerShownWithin(pause + answerMs + 150)),
+  );
+  check("the quick lookup was sent", sent.length === 1);
+
+  // A number typed a key every 100 ms: each key starts the lookup's pause over, so nothing
+  // is searched until the typing stops, and nothing says so.
+  sent.length = 0;
+  let typedSpinner = false;
+  for (const query of ["#9", "#97", "#974"]) {
+    type(query);
+    typedSpinner ||= await spinnerShownWithin(100);
+  }
+  typedSpinner ||= await spinnerShownWithin(pause + answerMs + 150);
+  check("typing a number shows no spinner", !typedSpinner);
+  check(
+    "only the typed number is looked up",
+    sent.length === 1 && sent[0].endsWith("%23974"),
+    JSON.stringify(sent),
+  );
+
+  // A slow lookup still says it is searching, once the pause and the quiet period pass.
+  answerMs = 400;
+  type("#97");
+  check("a slow lookup says it is searching", await spinnerShownWithin(pause + 300));
+  await waitMs(answerMs);
+  check(
+    "the spinner clears when the slow lookup answers",
+    status.querySelector(".spinner") === null,
+  );
+
+  palette.dispose();
+  controller.dispose();
+  shortcuts.dispose();
+}
+
+async function coldFilenameBeforeTimers() {
+  const catalog = sandbox.MetabrowserKnownFileCatalog.create();
+  const runtime = sandbox.MetabrowserSearch;
+  const controller = runtime.createController();
+  controller.registerProvider(
+    runtime.createLocalFileProvider({ catalog, matcher: sandbox.MetabrowserFileFuzzyMatch }),
+  );
+  const waitingPull = Promise.withResolvers();
+  const lookupSignals = [];
+  controller.registerProvider({
+    id: "cached-pull-requests",
+    search(_request, _context, signal) {
+      lookupSignals.push(signal);
+      return waitingPull.promise;
+    },
+  });
+  const opened = [];
+  const shortcuts = sandbox.MetabrowserKeyboardShortcuts.create({ document });
+  const palette = sandbox.MetabrowserSearchPalette.create({
+    controller,
+    document,
+    describeOpenFailure: sandbox.MetabrowserNavigationRoute.openFailureOutcome,
+    getCatalogSnapshot: () => catalog.snapshot(),
+    subscribeCatalog: (listener) => catalog.subscribe(listener),
+    openFile: (path) => {
+      opened.push(path);
+      return { status: "opened" };
+    },
+    openPull: () => ({ status: "opened" }),
+    overlay: sandbox.MetabrowserOverlay,
+    shortcuts,
+  });
+  const savedSetTimeout = sandbox.setTimeout;
+  const savedClearTimeout = sandbox.clearTimeout;
+  const timers = new Map();
+  let clockSerial = 0;
+  sandbox.setTimeout = (callback) => {
+    timers.set(++clockSerial, callback);
+    return clockSerial;
+  };
+  sandbox.clearTimeout = (id) => timers.delete(id);
+  try {
+    palette.open();
+    const input = palette.element.querySelector('[role="combobox"]');
+    const listbox = palette.element.querySelector('[role="listbox"]');
+    input.value = "research-target";
+    input.dispatchEvent(fakeEvent("input", { target: input }));
+    await settle();
+    const requestId = controller.state().requestId;
+    catalog.observeRecent([{ path: "incidental.md", type: "file" }]);
+    await settle();
+    check("an incidental catalog delta yields no match", listbox.children.length === 0);
+    const snapshot = catalog.beginBulkSnapshot(
+      [{ p: "research-target.md", e: ".md" }],
+      "complete",
+      true,
+    );
+    while (!snapshot.step(64).done) {
+      // Apply the tiny fixture through the same bulk ingestion as the shell.
+    }
+    await settle();
+    const fileRow = listbox.querySelector('[role="option"]');
+    check(
+      "a cold filename is actionable before any timer or PR reply",
+      fileRow?.getAttribute("aria-label") === "research-target.md" &&
+        fileRow.getAttribute("aria-disabled") === "false" &&
+        catalog.snapshot().complete &&
+        controller.state().requestId === requestId &&
+        lookupSignals.length === 1 &&
+        !lookupSignals[0].aborted,
+    );
+    input.dispatchEvent(fakeEvent("keydown", { key: "Enter", target: input }));
+    await settle();
+    equal("the cold result opens before the PR lookup settles", opened, ["research-target.md"]);
+  } finally {
+    palette.dispose();
+    controller.dispose();
+    shortcuts.dispose();
+    waitingPull.resolve({ complete: true, results: [], truncated: false });
+    sandbox.setTimeout = savedSetTimeout;
+    sandbox.clearTimeout = savedClearTimeout;
+  }
 }
 
 async function pullSearchSession() {
@@ -1363,6 +1594,23 @@ async function pullSearchSession() {
     });
   }
 
+  const hash = { code: "Digit3", key: "#", shiftKey: true };
+  const editor = document.createElement("input");
+  document.body.append(editor);
+  editor.focus();
+  const editableHash = fakeEvent("keydown", { ...hash, target: editor });
+  document.dispatchEvent(editableHash);
+  check(
+    "typing # in an editor leaves the palette closed",
+    !palette.isOpen() && !editableHash.defaultPrevented,
+  );
+  editor.remove();
+  const closeModal = shortcuts.activateScope("test-modal", { exclusive: true });
+  const modalHash = fakeEvent("keydown", { ...hash, target: landing });
+  document.dispatchEvent(modalHash);
+  check("# leaves an exclusive modal alone", !palette.isOpen() && !modalHash.defaultPrevented);
+  closeModal();
+
   palette.open();
   const heading = dialog.querySelector(".modal-title").textContent;
   const placeholder = input.getAttribute("placeholder");
@@ -1371,9 +1619,11 @@ async function pullSearchSession() {
   await started.promise;
   const firstPaint = choices();
   const progress = dialog.querySelector('[role="status"]');
+  // The files' results are shown, so the PR lookup still on its way spins nothing over
+  // them: the status line says what is shown, and the PR rows join when they come.
   check(
-    "the shared spinner marks a pending PR lookup",
-    progress.querySelector(".spinner") !== null,
+    "no spinner over results shown while the PR lookup settles",
+    progress.querySelector(".spinner") === null && progress.textContent !== "",
   );
   equal("file results paint before the PR lookup settles", firstPaint, [
     "render.js",
@@ -1407,7 +1657,7 @@ async function pullSearchSession() {
   equal("a late PR is appended after the file rows", mixed, [
     "render.js",
     "src/renderer.js",
-    "Pull request #123, Fix <em>renderer</em>, Merged",
+    "Fix <em>renderer</em>, pull request #123, Merged",
   ]);
   equal("a late PR leaves every painted file row in place", mixed.slice(0, 2), firstPaint);
   const mixedPull = mixed[2];
@@ -1426,11 +1676,46 @@ async function pullSearchSession() {
 
   key("ArrowDown");
   equal("the first cached PR can be selected during backfill", currentChoice(), mixedPull);
+  const mixedRequestId = controller.state().requestId;
   catalog.observeRecent([{ path: "z/render-guide.md", type: "file" }]);
   catalog.observeRecent([{ path: "z/render-notes.md", type: "file" }]);
   await waitMs(220);
-  const mixedKeptReading = !growthSignal.aborted && renderReads === 2;
+  const mixedKeptReading =
+    !growthSignal.aborted &&
+    renderReads === 2 &&
+    controller.state().requestId === mixedRequestId &&
+    controller.state().phase === "searching";
   check("file growth leaves an active title recheck running", mixedKeptReading);
+  const afterFileGrowth = choices();
+  const selectedAfterFileGrowth = currentChoice();
+  equal("new file results join the still-pending PR search", afterFileGrowth, [
+    "render.js",
+    "src/renderer.js",
+    "z/render-guide.md",
+    "z/render-notes.md",
+    mixedPull,
+  ]);
+  equal("file growth preserves the selected PR", selectedAfterFileGrowth, mixedPull);
+  const guideRow = listbox.children.find(
+    (row) => row.getAttribute("aria-label") === "z/render-guide.md",
+  );
+  check(
+    "a new file row is actionable before the PR settles",
+    guideRow?.getAttribute("aria-disabled") === "false",
+  );
+  guideRow.dispatchEvent(fakeEvent("pointermove", { target: guideRow }));
+  catalog.removePath("z/render-guide.md");
+  await waitMs(220);
+  check(
+    "removing a selected file clears its selection before the PR settles",
+    !choices().includes("z/render-guide.md") &&
+      currentChoice() === undefined &&
+      !growthSignal.aborted,
+  );
+  const retainedPull = listbox.querySelector(".search-palette-option-pull");
+  retainedPull.dispatchEvent(fakeEvent("pointermove", { target: retainedPull }));
+  catalog.observeRecent([{ path: "z/render-guide.md", type: "file" }]);
+  await waitMs(220);
   growth.resolve(reply([newerPull, readyPull], { truncated: true }));
   await titleComplete;
   check(
@@ -1443,26 +1728,19 @@ async function pullSearchSession() {
   equal("newly cached PRs update the standing title query", grown, [
     "render.js",
     "src/renderer.js",
-    "Pull request #124, Render the latest state, Closed",
+    "z/render-guide.md",
+    "z/render-notes.md",
+    "Render the latest state, pull request #124, Closed",
     mixedPull,
   ]);
-  const grownPull = grown[2];
+  const grownPull = grown[4];
   equal("refresh preserves the chosen PR as its rank changes", selectedAfterGrowth, mixedPull);
   check(
     "the API result cap reaches the palette independently of its scan scope",
     truncatedStatus.includes("Showing the top matches.") && !truncatedStatus.includes("older"),
   );
 
-  const catalogRefreshComplete = searchCompletes();
-  await Promise.race([catalogRefreshComplete, waitMs(600)]);
-  const afterFileGrowth = choices();
-  const selectedAfterFileGrowth = currentChoice();
-  equal("the two file events coalesce into one search", renderReads, 3);
-  check(
-    "the deferred refresh finds newly indexed files",
-    afterFileGrowth.includes("z/render-guide.md") && afterFileGrowth.includes("z/render-notes.md"),
-  );
-  equal("file growth preserves the selected PR", selectedAfterFileGrowth, mixedPull);
+  equal("file revisions require no extra PR reads", renderReads, 2);
 
   const limitedComplete = searchCompletes();
   type("older");
@@ -1475,7 +1753,23 @@ async function pullSearchSession() {
   );
 
   catalog.observeRecent([{ path: "notes/#render.md", type: "file" }]);
-  type("#");
+  palette.close(false);
+  landing.focus();
+  const openPullSearch = fakeEvent("keydown", { ...hash, target: landing });
+  document.dispatchEvent(openPullSearch);
+  if (controller.state()?.request.query !== "#") {
+    throw new Error("# must start a pull request search with the hash already entered");
+  }
+  check("# opens the same palette", palette.isOpen() && openPullSearch.defaultPrevented);
+  equal("the shortcut starts the input with #", input.value, "#");
+  check(
+    "the query is focused with the caret after #",
+    document.activeElement === input && input.selectionStart === 1 && input.selectionEnd === 1,
+  );
+  const hashInsidePalette = fakeEvent("keydown", { ...hash, target: input });
+  input.dispatchEvent(hashInsidePalette);
+  check("# remains typeable in the search field", !hashInsidePalette.defaultPrevented);
+
   const recentsSignal = await recentsRecheckStarted.promise;
   const recents = choices();
   equal("a lone hash immediately shows the recent cached PRs", recents, [grownPull, mixedPull]);
@@ -1499,7 +1793,7 @@ async function pullSearchSession() {
   const prefix = choices();
   const selectedAfterPrefixGrowth = currentChoice();
   equal("the exact PR precedes the other numeric prefix matches", prefix, [
-    "Pull request #12, Exact number, Draft",
+    "Exact number, pull request #12, Draft",
     grownPull,
     mixedPull,
   ]);
@@ -1543,7 +1837,7 @@ async function pullSearchSession() {
     "span.search-palette-label"
   ];
   equal("a prefixed title is one pull request", prefixedChoices, [
-    "Pull request #125, feat(chart): chart the strategies, Open",
+    "feat(chart): chart the strategies, pull request #125, Open",
   ]);
   equal("each part of a prefixed title marks its own match", prefixedTitle, [
     { "span.title-prefix": ["feat(", { mark: "chart" }, "):"] },
@@ -1589,7 +1883,7 @@ async function pullSearchSession() {
   await warmComplete;
   const cold = choices();
   equal("an empty cold catalog can populate within one query", cold, [
-    "Pull request #77, Cold catalog match, Open",
+    "Cold catalog match, pull request #77, Open",
   ]);
   key("Enter");
   await settle();

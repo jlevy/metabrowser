@@ -1,6 +1,6 @@
 """Structural discipline for durable documents.
 
-Prose drifts silently; these are the parts of `docs/development.md`'s documentation
+Prose drifts silently; these are the parts of `docs/dev-workflow.md`'s documentation
 conventions a machine can hold. Content review stays human: these checks keep a document
 findable, the links and paths that name it true, and its status honest.
 
@@ -24,7 +24,7 @@ findable, the links and paths that name it true, and its status honest.
    changing. The architecture documents in `docs/` may cite one in their status line, as
    every architecture document may.
 4. **Architecture discipline everywhere.** The status, footer, and named-check rules that
-   cover `docs/project/architecture/` also cover `docs/architecture.md` and the standards
+   cover `docs/project/architecture/` also cover `docs/metabrowser-architecture.md` and the standards
    in `docs/` (:data:`ARCHITECTURE_IN_DOCS`).
 
 "In the repository" means a file git tracks, or an untracked one it does not ignore: an
@@ -51,7 +51,7 @@ import yaml
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
-from devtools.changelog import CHANGELOG, is_fragment
+from devtools.changelog import CHANGELOG, NATIVE_FRAGMENTS, is_fragment
 from metabrowser.inert_html import ANCHOR_PREFIX, harden_document, heading_slug
 from tests.required_tools import require_git
 
@@ -63,11 +63,11 @@ FOOTER = "This document follows common-doc-guidelines.md."
 # Architecture documents that live in docs/ rather than docs/project/architecture/: the
 # entry point and the contributor standards. Check 4 holds them to the same rules.
 ARCHITECTURE_IN_DOCS = (
-    "docs/architecture.md",
-    "docs/large-content-rendering.md",
-    "docs/web-performance-framework.md",
-    "docs/realtime-debugging.md",
-    "docs/engine-performance-model.md",
+    "docs/metabrowser-architecture.md",
+    "docs/arch-large-content-rendering.md",
+    "docs/arch-web-performance.md",
+    "docs/dev-realtime-debugging.md",
+    "docs/arch-engine-performance-model.md",
 )
 
 # Markdown this repository does not write by hand, so its links are not checked. Links
@@ -303,7 +303,10 @@ def _link_findings(tree: _Tree, sources: Iterable[str]) -> list[_Finding]:
     for source in sources:
         # A changelog fragment's bullets land in CHANGELOG.md unchanged, so its links are
         # written from there (devtools/changelog.py).
-        written_in = CHANGELOG if is_fragment(source) else source
+        if is_fragment(source, NATIVE_FRAGMENTS):
+            written_in = "README.md"
+        else:
+            written_in = CHANGELOG if is_fragment(source) else source
         for line, href in tree.links(source):
             resolved = _resolve(written_in, href)
             if resolved is None:
@@ -374,7 +377,7 @@ def _document_path_findings(
     sources: Iterable[str],
     examples: dict[tuple[str, str], str] = EXAMPLE_PATHS,
 ) -> list[_Finding]:
-    """Document paths named in source, such as a comment's `See docs/plugins.md`.
+    """Document paths named in source, such as a comment's `See docs/plugin-sdk-reference.md`.
 
     A token ending in `.md` that is not inside a URL or an absolute path counts when it
     names a document of this repository:
@@ -383,14 +386,14 @@ def _document_path_findings(
     - with a leading `blob/main/`, from the repository root (a URL built in two parts, as
       `ProjectLinks.swift` builds the installation guide's);
     - with a directory, when its first directory is in the source file's directory or an
-      ancestor up to the root, or in `docs/`: `docs/plugins.md` from anywhere,
+      ancestor up to the root, or in `docs/`: `docs/plugin-sdk-reference.md` from anywhere,
       `AppIcon/README.md` from `apps/macos/scripts/`;
     - as a bare name, when exactly one Markdown file has it, or none does and it has a
       record's shape (`arch-`, `plan-`, `research-`, `qa-`, `review-`), so that a retired
       architecture document's name is caught.
 
     Anything else, such as `folder/a.md`, `/view/a.md`, or `README.md`, is an example, a
-    URL, or a name too common to place. A fragment (`docs/command-line.md#pull-requests`)
+    URL, or a name too common to place. A fragment (`docs/reference-cli.md#pull-requests`)
     must name a heading, and so must a quoted section title right after the path
     (`docs/design-system.md, "Keyboard Shortcuts"`), compared by its slug, or else open a
     paragraph in bold, as a run-in heading does (`**What starts a fetch.**`).
@@ -440,6 +443,14 @@ def _stale_example_paths(tree: _Tree) -> list[str]:
     return stale
 
 
+# The first check to ask the module's tree parses every authored document, about 8 MB in
+# 271 files on 2026-11-23, and renders the 101 that links name a heading of: 5.3 s of CPU
+# on a 10-core M1 Pro, linear in the bytes (0.25 to 0.78 us a byte, the largest file no
+# dearer than the smallest), of which re-parsing those 101 is about 1 s. CI's call takes
+# about 9 s. Here the call took 42 to 46 s at a load average near 400, and with its setup
+# and teardown came within 4 s of the suite's 60 s default, which ends the whole run; a
+# run near 450 was stopped by it while parsing.
+@pytest.mark.timeout(180)
 def test_relative_links_resolve(repo: _Tree) -> None:
     findings = _link_findings(repo, _authored_markdown(repo))
     assert not findings, _report("Relative links that name nothing:", findings)
@@ -716,6 +727,19 @@ def test_a_changelog_fragment_links_from_the_changelog() -> None:
     )
     assert [(f.where, f.subject) for f in _link_findings(tree, ["changelog.d/a.md"])] == [
         ("changelog.d/a.md:1", "../docs/guide.md"),
+    ]
+
+
+def test_native_changelog_fragment_links_from_the_repository_root() -> None:
+    fragment = "apps/macos/changelog.d/window.md"
+    tree = _sample(
+        {
+            fragment: "- [Guide](docs/guide.md#usage) [Missing](docs/gone.md)\n",
+            "docs/guide.md": GUIDE,
+        }
+    )
+    assert [(f.where, f.subject) for f in _link_findings(tree, [fragment])] == [
+        (f"{fragment}:1", "docs/gone.md"),
     ]
 
 

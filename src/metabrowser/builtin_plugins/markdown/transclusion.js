@@ -308,8 +308,7 @@ export function mountWikiTransclusion(container, sourceElement, resolved, mb, op
     throw new Error("Wiki transclusion requires a document");
   }
   const aside = document.createElement("aside");
-  // A placeholder that was pending shows a status suffix in its text; the
-  // authored label it recorded is the name of the note.
+  // The authored label supplies the accessible name while the note is absent.
   const label = boundedTransclusionLabel(
     sourceElement.getAttribute("data-mb-wiki-label") || sourceElement.textContent || resolved.path,
   );
@@ -318,7 +317,7 @@ export function mountWikiTransclusion(container, sourceElement, resolved, mb, op
   aside.setAttribute("aria-label", `Embedded note: ${label}`);
   aside.setAttribute("aria-busy", "true");
   aside.setAttribute("data-metabrowser-transclusion-status", "loading");
-  aside.textContent = `Loading embedded note: ${label}…`;
+  aside.append(mb.createLoadingProgress("missing", `Loading embedded note: ${label}`));
   sourceElement.replaceWith(aside);
 
   const budget = options.budget || createTransclusionBudget();
@@ -610,14 +609,14 @@ function transclusionErrorLabel(code) {
   /** @type {Record<string, string>} */
   const labels = {
     cycle: "This embed would create a cycle.",
-    "depth-limit": "The nested embed depth limit was reached.",
-    "document-limit": "The embedded document limit was reached.",
+    "depth-limit": "Embeds are nested too deeply to show.",
+    "document-limit": "This document embeds too many notes to show them all.",
     "missing-location": "The requested heading or block was not found.",
     "render-failed": "The embedded note could not be rendered.",
-    "source-byte-limit": "The embedded source limit was reached.",
+    "source-byte-limit": "The embedded notes are too large to show them all.",
     "source-too-large": "The embedded note is too large.",
     "timed-out": "The embedded note timed out.",
-    "transformed-source-byte-limit": "The embedded note expands past the render limit.",
+    "transformed-source-byte-limit": "The embedded note is too large to render.",
     "unsupported-location": "The requested embedded location is unsupported.",
     "wiki-target-limit": "The embedded note has too many wiki targets.",
   };

@@ -47,8 +47,8 @@ sides of the wire; startup loading; layout shift; WebKit and `WKWebView` platfor
 behavior.
 
 **Out of scope:** server indexing throughput (covered by the
-[engine performance model](../../engine-performance-model.md)), the native shell’s own
-window and process management except where it affects web view warmth, and visual
+[engine performance model](../../arch-engine-performance-model.md)), the native shell’s
+own window and process management except where it affects web view warmth, and visual
 restyling: color, type, and the look of a component.
 
 Layout rules that fix a section’s box at first paint are in scope.
@@ -606,7 +606,7 @@ Each Evidence cell names the finding it comes from.
 | 14 | **Detached LRU of file surfaces** with a suspend and resume view contract, budgeted by DOM nodes | L | High | Revisits, Back, and backtracking from 39–159 ms painted ready to one or two frames plus 6–37 ms of layout, 0 requests ([Retaining layout](#retaining-layout-is-what-makes-a-switch-instant)) | 6, view contract |
 | 15 | **Keep hidden view tabs laid out** (`content-visibility: hidden`, bounded) and chunk long source with `content-visibility: auto` | M | High for heavy files, if it holds at their size | Heavy view revisit painted within 241–877 ms (n=1); a laid-out 13,000-element view showed again in 29 ms, and the heavy view was not measured laid out; the chunking half is inferred ([Transitions](#transitions-rebuild-instead-of-retaining)) | None |
 | 16 | **One layout per Markdown mount:** defer the table of contents’ scroll read until after the swap, or commit without re-parenting | S–M | Medium | 23–33 ms of the 131–150 ms quiet-trace ready on a 156 KB document ([Main-thread cost](#layout-is-the-main-thread-cost)) | Composes with 9 and 14 |
-| 17 | **Highlight in a worker** | M | Medium | Moves the lexing share of a 103 ms task off the main thread for app.js; the token markup, its parse, and the 72 ms layout after it stay ([Main-thread cost](#layout-is-the-main-thread-cost), and [Rendering large content](../../large-content-rendering.md#syntax-highlighting-spends-elements-and-main-thread-time)) | None |
+| 17 | **Highlight in a worker** | M | Medium | Moves the lexing share of a 103 ms task off the main thread for app.js; the token markup, its parse, and the 72 ms layout after it stay ([Main-thread cost](#layout-is-the-main-thread-cost), and [Rendering large content](../../arch-large-content-rendering.md#syntax-highlighting-spends-elements-and-main-thread-time)) | None |
 | 18 | **Persistent render cache:** disk cache keyed by source digest, KPress version, and options; retained encoded bodies | M | Medium | Cold 50 ms median and 1,108 ms worst, to 4–10 ms after a restart ([Server costs](#server-costs-on-the-click-path)) | None |
 | 19 | **No compression for the app’s own loopback client** | S | Low–medium | About 93 ms of event-loop time per cold landing, computed ([Server costs](#server-costs-on-the-click-path)) | None |
 | 20 | **Pulls walk in bulk** when its steps are cache reads | S | Low–medium | 90 requests over 47 s after every load ([Background work](#background-work-competes-with-transitions)) | None |
@@ -744,8 +744,8 @@ figure below it is an observation, and a recommendation resting on one says so.
 ## References
 
 - [Design system](../../design-system.md), principle 6 and Motion
-- [Web performance framework](../../web-performance-framework.md), stateful navigation
-- [Rendering large content](../../large-content-rendering.md)
+- [Web performance framework](../../arch-web-performance.md), stateful navigation
+- [Rendering large content](../../arch-large-content-rendering.md)
 - [Asset loading tiers](../architecture/arch-browser-shell.md#asset-loading-tiers)
 - [State and delivery](../architecture/arch-live-delivery.md)
 - [Native app server topology](research-2026-11-10-native-app-server-topology.md)

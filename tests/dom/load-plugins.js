@@ -81,7 +81,10 @@ vm.createContext(sandbox);
 function load(filepath, label) {
   try {
     const src = fs.readFileSync(filepath, "utf-8");
-    vm.runInContext(src, sandbox, { filename: label });
+    vm.runInContext(src, sandbox, {
+      filename: label,
+      importModuleDynamically: (specifier) => dynamicImport(specifier, filepath),
+    });
   } catch (err) {
     errors.push({ file: label, error: String(err?.message ? err.message : err) });
   }
@@ -115,6 +118,7 @@ load(
   path.join(repoRoot, "src", "metabrowser", "static", "filter-controls.js"),
   "filter-controls.js",
 );
+load(path.join(repoRoot, "src", "metabrowser", "static", "menus.js"), "menus.js");
 load(path.join(repoRoot, "src", "metabrowser", "static", "icons.js"), "icons.js");
 
 if (typeof sandbox.metabrowser?.registerView !== "function") {
@@ -123,6 +127,18 @@ if (typeof sandbox.metabrowser?.registerView !== "function") {
 if (sandbox.metabrowser.foreignHostValue) {
   fail("plugin-sdk.js retained a foreign namespace collision");
 }
+
+// The SDK requests this named classic-script bundle while the structured adapter loads.
+sandbox.MetabrowserAssets = {
+  async ensureAsset(name) {
+    if (name !== "structured-tree") {
+      throw new Error(`Unexpected registration-time bundle: ${name}`);
+    }
+    for (const file of ["structured-preview.js", "structured-tree.js"]) {
+      load(path.join(repoRoot, "src", "metabrowser", "static", file), file);
+    }
+  },
+};
 
 const _moduleCache = new Map();
 
@@ -146,6 +162,15 @@ function moduleFor(filepath) {
     },
   });
   _moduleCache.set(resolved, module);
+  return module;
+}
+
+async function dynamicImport(specifier, parent) {
+  const module = moduleFor(path.resolve(path.dirname(parent), specifier));
+  if (module.status === "unlinked") {
+    await module.link(linkImport);
+  }
+  await module.evaluate();
   return module;
 }
 

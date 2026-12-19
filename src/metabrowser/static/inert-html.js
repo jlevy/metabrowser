@@ -8,11 +8,13 @@
 // attributes, new text, images kept only inside the served tree and otherwise turned
 // into a fallback, other tags unwrapped, and the dropped ones gone with their content. No
 // class, name, data, style, or event attribute survives, nor any SVG, MathML, media,
-// stylesheet, frame, or form, and no id the document wrote: in a document inside the
-// served tree each heading gets the anchor github.com would give it, `user-content-`
-// and the slug of its text, and a `#name` link becomes `#user-content-name`. The server
-// makes the anchors; a heading keeps the one it arrives with, which can only name that
-// namespace, so the page and the server agree whatever Unicode version each slugs by.
+// stylesheet, frame, form, or input but a disabled checkbox in the shape of a task
+// list's box, wherever the document writes one, and no id the document wrote: in a
+// document inside the served tree each heading gets the anchor github.com would give it,
+// `user-content-` and the slug of its text, and a `#name` link becomes
+// `#user-content-name`. The server makes the anchors; a heading keeps the one it
+// arrives with, which can only name that namespace, so the page and the server agree
+// whatever Unicode version each slugs by.
 //
 // `kpressProse` then sets those nodes in KPress's prose element, with the classes KPress's
 // stylesheets hang a table and a code block on. The classes are this module's, chosen by
@@ -123,10 +125,13 @@
   // The attributes each tag may keep; every value is checked by allowedAttributes,
   // except a heading's id, which is always sanitizeNodes' own anchor, an image's loading,
   // which is always lazy, its referrerpolicy, which is always no-referrer, and a span's,
-  // which only the image fallback's own shape keeps.
+  // which only the image fallback's own shape keeps. An input is kept only in the shape
+  // of a task list's box, which CHECKBOX_ATTRIBUTES writes, wherever the document writes
+  // a checkbox.
   const ALLOWED_ATTRIBUTES = Object.freeze({
     a: Object.freeze(["href", "target", "rel"]),
     img: Object.freeze(["loading", "referrerpolicy", "src", "alt", "align", "width", "height"]),
+    input: Object.freeze(["type", "disabled", "checked"]),
     span: Object.freeze(["class", "data-tip-text"]),
     ol: Object.freeze(["start"]),
     p: Object.freeze(["align"]),
@@ -142,6 +147,13 @@
     pre: Object.freeze(["lang"]),
     ...Object.fromEntries(HEADINGS.map((tag) => [tag, Object.freeze(["id", "align"])])),
   });
+  // The one shape an input keeps, a task list's box, ahead of `checked` when the
+  // document's was ticked, as inert_html.py writes it.
+  /** @type {ReadonlyArray<readonly [string, string]>} */
+  const CHECKBOX_ATTRIBUTES = Object.freeze([
+    Object.freeze(/** @type {const} */ (["type", "checkbox"])),
+    Object.freeze(/** @type {const} */ (["disabled", ""])),
+  ]);
   // The one language a block keeps, a Mermaid diagram's, as inert_html.py keeps it.
   const DIAGRAM_LANGUAGE = "mermaid";
 
@@ -345,6 +357,19 @@
   }
 
   /**
+   * Whether an input's `type` makes it a checkbox, as a browser reads one: ASCII letters
+   * in any case, and nothing around them. `toLowerCase` also folds U+212A KELVIN SIGN to
+   * `k`, which no browser's match does, as inert_html.py's `_checkbox_type` has it.
+   *
+   * @param {string | null} kind
+   * @returns {boolean}
+   */
+  function isCheckboxType(kind) {
+    const written = kind ?? "";
+    return /^[A-Za-z]+$/.test(written) && written.toLowerCase() === "checkbox";
+  }
+
+  /**
    * The attributes an allowed tag keeps, in a fixed order, each value checked.
    *
    * @param {string} tag
@@ -404,6 +429,13 @@
       }
     } else if (tag === "details" && read("open") !== null) {
       kept.push(["open", ""]);
+    } else if (tag === "input" && isCheckboxType(read("type"))) {
+      for (const [name, value] of CHECKBOX_ATTRIBUTES) {
+        kept.push([name, value]);
+      }
+      if (read("checked") !== null) {
+        kept.push(["checked", ""]);
+      }
     } else if (
       tag === "pre" &&
       ((read("lang") ?? "").toLowerCase() === DIAGRAM_LANGUAGE ||
@@ -544,12 +576,13 @@
    * @param {Pick<Document, "createElement" | "createTextNode">} doc
    * @param {string | null} base A pull request's github.com page, or null for a
    *   document inside the served tree.
+   * @param {boolean} [keepPathRelative] Copy the server-issued PR file-link marker.
    * @returns {Node[]}
    */
-  function sanitizeNodes(nodes, doc, base) {
+  function sanitizeNodes(nodes, doc, base, keepPathRelative = false) {
     /** @type {Heading[]} */
     const headings = [];
-    const out = rebuild(nodes, doc, base, headings, [], false);
+    const out = rebuild(nodes, doc, base, headings, [], false, keepPathRelative);
     const anchor = createAnchors();
     for (const heading of headings) {
       heading.element.setAttribute("id", anchor(heading.text.join(""), heading.arrived));
@@ -566,9 +599,10 @@
    * @param {Heading[]} headings Every heading so far, in document order.
    * @param {Heading[]} open The headings the text written now belongs to.
    * @param {boolean} inLink Whether the nodes are the content of a link.
+   * @param {boolean} keepPathRelative
    * @returns {Node[]}
    */
-  function rebuild(nodes, doc, base, headings, open, inLink) {
+  function rebuild(nodes, doc, base, headings, open, inLink, keepPathRelative) {
     /** @type {Node[]} */
     const out = [];
     /** @param {string} text */
@@ -605,11 +639,30 @@
         out.push(fallback.node);
         continue;
       }
+      if (tag === "input") {
+        // Kept only in the shape of a task list's box, wherever a checkbox is written;
+        // any other input is void, so nothing of it is left.
+        const kept = allowedAttributes("input", read, base);
+        if (kept.length > 0) {
+          out.push(element(doc, "input", kept));
+        }
+        continue;
+      }
       if (!ALLOWED_TAGS.includes(tag)) {
-        out.push(...rebuild(source.childNodes, doc, base, headings, open, inLink));
+        out.push(
+          ...rebuild(source.childNodes, doc, base, headings, open, inLink, keepPathRelative),
+        );
         continue;
       }
       const clean = element(doc, tag, allowedAttributes(tag, read, base));
+      if (
+        keepPathRelative &&
+        tag === "a" &&
+        read("data-metabrowser-path-relative") === "" &&
+        clean.hasAttribute("href")
+      ) {
+        clean.setAttribute("data-metabrowser-path-relative", "");
+      }
       let inside = open;
       if (base === null && HEADINGS.includes(tag)) {
         /** @type {Heading} */
@@ -618,7 +671,15 @@
         inside = [...open, heading];
       }
       clean.append(
-        ...rebuild(source.childNodes, doc, base, headings, inside, inLink || tag === "a"),
+        ...rebuild(
+          source.childNodes,
+          doc,
+          base,
+          headings,
+          inside,
+          inLink || tag === "a",
+          keepPathRelative,
+        ),
       );
       out.push(clean);
     }
@@ -631,15 +692,16 @@
    *
    * @param {string} html
    * @param {string | null} base
+   * @param {boolean} [keepPathRelative]
    * @returns {Node[]}
    */
-  function sanitizeHtml(html, base) {
+  function sanitizeHtml(html, base, keepPathRelative = false) {
     const template = document.createElement("template");
     template.innerHTML = html;
     // Built in a document of their own: an image there loads nothing until the page
     // adopts it, after its caller has resolved or dropped its address.
     const scratch = document.implementation.createHTMLDocument("");
-    return sanitizeNodes(template.content.childNodes, scratch, base);
+    return sanitizeNodes(template.content.childNodes, scratch, base, keepPathRelative);
   }
 
   /**
@@ -699,6 +761,7 @@
     ALLOWED_ATTRIBUTES,
     ANCHOR_PREFIX,
     ALLOWED_TAGS,
+    CHECKBOX_ATTRIBUTES,
     DIMENSIONS,
     DROPPED_WITH_CONTENT,
     IMAGE_FALLBACK_CLASS,

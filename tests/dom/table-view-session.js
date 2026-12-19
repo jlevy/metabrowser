@@ -94,20 +94,28 @@ class Element extends FakeElement {
   }
 }
 
+// The document's listeners by type, bubbling, and those it captures, which hear an event
+// before its target does (a menu's outside press, docs/design-system.md, "Every Menu Closes
+// Alike").
 const documentListeners = new Map();
+const documentCaptures = new Map();
+/** @param {boolean | {capture?: boolean} | undefined} options */
+const capturing = (options) => (typeof options === "boolean" ? options : Boolean(options?.capture));
 const documentStandIn = {
   createElement: (tag) => new Element(tag),
   body: new Element("body"),
   activeElement: null,
   // A step hides and shows the page as a browser's visibilitychange does.
   visibilityState: "visible",
-  addEventListener(type, listener) {
-    documentListeners.set(type, [...(documentListeners.get(type) ?? []), listener]);
+  addEventListener(type, listener, options) {
+    const listeners = capturing(options) ? documentCaptures : documentListeners;
+    listeners.set(type, [...(listeners.get(type) ?? []), listener]);
   },
-  removeEventListener(type, listener) {
-    documentListeners.set(
+  removeEventListener(type, listener, options) {
+    const listeners = capturing(options) ? documentCaptures : documentListeners;
+    listeners.set(
       type,
-      (documentListeners.get(type) ?? []).filter((item) => item !== listener),
+      (listeners.get(type) ?? []).filter((item) => item !== listener),
     );
   },
 };
@@ -145,9 +153,13 @@ function findAll(node, test) {
 
 const hasClass = (name) => (element) => element.classes.has(name);
 
-/** Dispatch *type* at *target*, bubbling to every ancestor's listeners. */
+/**
+ * Dispatch *type* at *target*: the document's capturing listeners, then the target's and
+ * every ancestor's, then the document's own, unless one stops it.
+ */
 function dispatch(target, type, init = {}) {
   let prevented = false;
+  let stopped = false;
   const event = {
     type,
     target,
@@ -157,14 +169,26 @@ function dispatch(target, type, init = {}) {
     metaKey: false,
     altKey: false,
     ...init,
+    get defaultPrevented() {
+      return prevented;
+    },
     preventDefault() {
       prevented = true;
     },
+    stopPropagation() {
+      stopped = true;
+    },
   };
-  for (let node = target; node; node = node.parentNode) {
+  for (const listener of [...(documentCaptures.get(type) ?? [])]) {
+    listener(event);
+  }
+  for (let node = target; node && !stopped; node = node.parentNode) {
     for (const listener of node.handlers?.get(type) ?? []) {
       listener(event);
     }
+  }
+  for (const listener of stopped ? [] : [...(documentListeners.get(type) ?? [])]) {
+    listener(event);
   }
   return { prevented, event };
 }
@@ -283,7 +307,14 @@ function keyOf(route, params) {
   return `${route}?${query}`;
 }
 
+const shellSdk = require("./sdk-sandbox.js").createSdkSandbox().metabrowser;
 const sdk = {
+  menus: shellSdk.menus,
+  anchoredScrollTop: shellSdk.anchoredScrollTop,
+  fileTypeIcon: (path) => ({
+    ...shellSdk.fileTypeIcon(path),
+    style: `--fixture-file-color:${path}`,
+  }),
   escapeHtml: (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`),
   tooltip: {
     show: (html, anchor) => tooltips.push({ show: html, anchor: anchor.className }),
@@ -624,13 +655,13 @@ async function wholeTable() {
   key(documentStandIn.activeElement, "ArrowLeft");
   key(documentStandIn.activeElement, "ArrowLeft");
 
-  // A header's menu is a dialog: the focus leaving it closes it, and Escape returns the
-  // focus to its button.
+  // A header's menu is a dialog: the focus arriving outside it closes it, and Escape
+  // returns the focus to its button.
   click(headerButton(view, "name", "table-head-menu"));
   const dialog = find(view.container, hasClass("table-menu"));
-  dispatch(find(dialog, hasClass("menu-item")), "focusout", {
-    relatedTarget: find(view.container, hasClass("table-search")),
-  });
+  const searchBox = find(view.container, hasClass("table-search"));
+  searchBox.focus();
+  dispatch(searchBox, "focusin");
   const closedOnLeave = find(view.container, hasClass("table-menu")) === null;
   click(headerButton(view, "name", "table-head-menu"));
   key(documentStandIn.activeElement, "Escape");
@@ -921,11 +952,9 @@ function flashing(view) {
 
 function liveShown(view, extra = {}) {
   const page = shown(view, { rows: 10 });
-  const offer = find(view.container, hasClass("table-offer"));
   return {
     requests: takeRequests(),
     pill: pill(view),
-    offer: offer.hidden ? null : text(offer),
     flashing: flashing(view),
     announced: text(find(view.container, (node) => node.attributes.get("aria-live") === "polite")),
     status: page.status,
@@ -944,9 +973,11 @@ async function liveTable() {
   await ready(view);
   step("live: a table read, its file watched with the generation it read", liveShown(view));
 
-  // A filter half typed in the qty header's menu, not sent.
+  // A filter half typed in the qty header's menu, not sent, the focus in its field.
   click(headerButton(view, "qty", "table-head-menu"));
-  find(find(view.container, hasClass("table-menu")), hasClass("table-filter-value")).value = "4";
+  const typed = find(find(view.container, hasClass("table-menu")), hasClass("table-filter-value"));
+  typed.focus();
+  typed.value = "4";
   fileChanges("G2", 3);
   tick(100);
   await settle();
@@ -1011,15 +1042,9 @@ async function liveTable() {
   tick(LIVE_COALESCE);
   await settle();
   step(
-    "live: resumed: the row that sorts above the reader's place offered, the one below drawn, the focus kept",
+    "live: resumed: rows above and below drawn automatically, scrollTop compensated, focus kept",
     { scrollTop: view.scroller.scrollTop, ...liveShown(view) },
   );
-  click(find(view.container, hasClass("table-offer")));
-  await settle();
-  step("live: the offer taken: the new row drawn, the view at it, and the keyboard on it", {
-    scrollTop: view.scroller.scrollTop,
-    ...liveShown(view),
-  });
 
   // Every write to the live region, so a step can say what was announced and how often.
   const announcements = [];
@@ -1037,7 +1062,9 @@ async function liveTable() {
     },
   });
 
-  // Two rows selected, and a row element marked, so a step can tell it was not drawn again.
+  // Two rows selected from the top, and a row element marked, so a step can tell it was not drawn again.
+  rowsOf(view)[0].focus();
+  key(rowsOf(view)[0], "Home");
   key(documentStandIn.activeElement, "ArrowDown", { shiftKey: true });
   rowsOf(view)[0].kept = true;
   fileChanges("G5");
@@ -1221,7 +1248,8 @@ async function liveWindowTable() {
 function liveInvariants() {
   const row = (key, value) => ({ key, cells: { v: value } });
   const before = [row("a", 1), row("b", 2), row("c", 3), row("d", 4)];
-  // A row before the reader's place arrives offered; one after it, drawn; a changed one flashes.
+  // Rows before and after the reader's place are both merged directly; changed and arrived flash;
+  // anchorKey names the surviving anchor row for scrollTop compensation.
   const merged = model.liveMerge({
     before,
     after: [row("n", 0), row("a", 1), row("b", 2), row("c", 30), row("m", 9), row("d", 4)],
@@ -1229,32 +1257,32 @@ function liveInvariants() {
   });
   assert.deepEqual(
     merged.rows.map((item) => item.key),
-    ["a", "b", "c", "m", "d"],
+    ["n", "a", "b", "c", "m", "d"],
   );
-  assert.deepEqual([merged.changed, merged.arrived, merged.offered], [["c"], ["m"], 1]);
-  // At the top nothing is above the reader: every new row is drawn.
+  assert.deepEqual([merged.changed, merged.arrived, merged.anchorKey], [["c"], ["n", "m"], "c"]);
+  // At the top nothing is anchored: anchorKey is null so scrollTop stays at 0.
   assert.equal(
-    model.liveMerge({ before, after: [row("n", 0), ...before], anchor: null }).offered,
-    0,
+    model.liveMerge({ before, after: [row("n", 0), ...before], anchor: null }).anchorKey,
+    null,
   );
-  // The anchor row gone: the next row still there places "above".
+  // The anchor row gone: anchorKey falls back to the next surviving row after it.
   const gone = model.liveMerge({
     before,
     after: [row("n", 0), row("a", 1), row("d", 4)],
     anchor: 1,
   });
-  assert.deepEqual([gone.offered, gone.removed], [1, 2]);
-  // Accepted, the offered rows are drawn.
-  assert.equal(
-    model.liveMerge({ before, after: [row("n", 0), ...before], anchor: 2, accept: true })
-      .arrived[0],
-    "n",
-  );
+  assert.deepEqual([gone.anchorKey, gone.removed], ["d", 2]);
   assert.equal(model.livePillText(false, 4), "Live");
   assert.equal(model.livePillText(true, 0), "Paused");
   assert.equal(model.livePillText(true, 1), "Paused · 1 change");
+  // B5: liveMerge ignores negative anchor instead of throwing TypeError.
+  assert.equal(
+    model.liveMerge({ before, after: before, anchor: -1 }).anchorKey,
+    null,
+    "liveMerge guards negative anchor",
+  );
   // A busy source's refusal keeps the rows and says why, as every other refusal does.
-  assert.match(model.liveFailure("busy"), /writer is busy/);
+  assert.match(model.liveFailure("busy"), /file is busy/);
   assert.match(model.liveFailure(null), /rows last read/);
 }
 
@@ -1568,7 +1596,8 @@ async function bounds() {
 // The structured kind's Table view: a JSON list of mappings, whose record draws each nested
 // value with the renderer its view hands the table (structured/index.js passes the
 // structured plugin's inline tree; this stand-in writes the value it was given), and a
-// JSON mapping, which is not a list of records.
+// JSON list one of whose items is not a mapping: the server offers the Table tab on a
+// file that starts as a list of records, and this one is not.
 async function recordLists() {
   const drawnTrees = [];
   let released = 0;
@@ -1616,18 +1645,809 @@ async function recordLists() {
   view.handle.dispose();
   view.container.remove();
 
-  const mapping = mount("config.json", "", { renderJson });
-  await ready(mapping);
-  const said = shown(mapping);
-  step("a JSON mapping: not a list of records, said in place of the table", {
+  const mixed = mount("mixed.json", "", { renderJson });
+  await ready(mixed);
+  const said = shown(mixed);
+  step("a JSON list with an item that is not a mapping: said in place of the table", {
     requests: takeRequests(),
-    toolbar: find(mapping.container, hasClass("table-toolbar")).hidden ? "hidden" : "shown",
+    toolbar: find(mixed.container, hasClass("table-toolbar")).hidden ? "hidden" : "shown",
     notes: said.notes,
     table: said.table,
-    links: findAll(mapping.container, hasClass("table-reset")).length,
+    links: findAll(mixed.container, hasClass("table-reset")).length,
   });
-  mapping.handle.dispose();
-  mapping.container.remove();
+  mixed.handle.dispose();
+  mixed.container.remove();
+}
+
+async function recordActionInvariant() {
+  const activated = [];
+  const view = mount("records.json", "", {
+    rowAction: {
+      label: "Copy record",
+      render(key, originalPosition) {
+        const button = new Element("button");
+        button.addEventListener("click", () => activated.push([key, originalPosition]));
+        return button;
+      },
+    },
+  });
+  await ready(view);
+  click(headerButton(view, "age"));
+  await settle();
+  takeRequests();
+  const address = sdk.navigation.current();
+  const [first, second] = rowsOf(view);
+  first.focus();
+  key(first, "ArrowDown");
+  assert.equal(documentStandIn.activeElement, second);
+  const dataCells = second.childNodes.filter((cell) => cell.localName === "td");
+  for (const _cell of dataCells) {
+    key(documentStandIn.activeElement, "ArrowRight");
+  }
+  const action = second.lastChild.firstElementChild;
+  assert.equal(documentStandIn.activeElement, action);
+  // Native buttons dispatch a click after an unconsumed Enter. The DOM stand-in
+  // delivers the key and its native activation separately.
+  assert.equal(key(action, "Enter").prevented, false);
+  click(action);
+  await settle();
+  assert.deepEqual(activated, [["@3", 3]], "the second sorted row copies the third source record");
+  assert.deepEqual(sdk.navigation.current(), address, "the action leaves the reader in the grid");
+  assert.deepEqual(takeRequests(), [], "activation requests no record detail");
+  key(action, "ArrowLeft");
+  assert.notEqual(documentStandIn.activeElement, action);
+  view.handle.dispose();
+  view.container.remove();
+}
+
+async function relationshipFilter() {
+  const file = "market.db/orders";
+  const ref = "people:k.WzFd";
+  const via = JSON.stringify([["buyer"], ["id"]]);
+  const scoped = new URLSearchParams({ ref, via }).toString();
+  for (const malformed of [{ ref, via: "" }, { via }]) {
+    const state = model.parseState(new URLSearchParams(malformed).toString());
+    assert.equal(model.rowsParams(state, { limit: 200 }).via, malformed.via);
+    assert.equal(new URLSearchParams(model.stateQuery(state)).get("via"), malformed.via);
+  }
+  const respond = (route, params, body) => {
+    answers[keyOf(route, params)] = { status: 200, body };
+  };
+  respond(
+    "schema",
+    { path: file },
+    {
+      table: "orders",
+      fields: [
+        { name: "buyer", title: "Buyer", type: "text", description: "The person who bought it." },
+      ],
+    },
+  );
+  respond(
+    "card",
+    { path: "market.db/people", key: "k.WzFd" },
+    {
+      label: "Ada Lovelace",
+      cells: {},
+    },
+  );
+  const page = { columns: ["buyer"], rows: [], count: 0, count_complete: true, complete: true };
+  respond("rows", { path: file, ref, via, limit: 200 }, page);
+  respond("rows", { path: file, limit: 200 }, page);
+
+  const schema = [];
+  hold = schema;
+  const view = mount(file, scoped);
+  await settle();
+  assert.equal(find(view.container, hasClass("table-open-ref")), null);
+  const first = takeRequests();
+  assert.deepEqual(first, ["schema?path=market.db%2Forders"]);
+  step("during schema loading", { requests: first, hasRelatedLink: false });
+  hold = null;
+  for (const release of schema) {
+    release();
+  }
+  await ready(view);
+  const link = find(view.container, hasClass("table-open-ref"));
+  const remove = find(view.container, hasClass("table-chip-remove"));
+  assert.equal(text(link), "Ada Lovelace");
+  assert.equal(link.dataset.path, "market.db/people");
+  const columns = find(view.container, hasClass("table-columns-button"));
+  click(columns);
+  const menu = find(view.container, hasClass("table-menu"));
+  const choice = find(menu, (element) => element.localName === "input");
+  const description = choice.attributes.get("aria-description");
+  assert.equal(description, "The person who bought it.");
+  click(columns);
+  step("after the schema resolves", {
+    requests: takeRequests(),
+    label: text(link.parentNode),
+    target: link.dataset.path,
+    description,
+  });
+  click(remove);
+  await settle();
+  assert.equal(sdk.navigation.current().query, "");
+  step("removing the chip clears the scope", { requests: takeRequests(), query: "" });
+  view.handle.dispose();
+  view.container.remove();
+  assert.deepEqual(unrecorded, []);
+}
+
+async function recordLinks() {
+  const scope = { path: "archive/people", table: "people" };
+  const row = { key: "r.ada", cells: { active: true, name: "Ada Lovelace" } };
+  const sourcePath = "archive/people/ada.json";
+  const respond = (route, params, body) => {
+    answers[keyOf(route, { ...scope, ...params })] = { status: 200, body };
+  };
+  respond(
+    "schema",
+    {},
+    {
+      table: scope.table,
+      fields: [
+        { name: "active", type: "boolean", filterable: true },
+        { name: "name", type: "text" },
+      ],
+    },
+  );
+  respond(
+    "rows",
+    { limit: 200 },
+    {
+      columns: ["active", "name"],
+      rows: [row],
+      count: 1,
+      count_complete: true,
+      complete: true,
+    },
+  );
+  respond(
+    "record",
+    { key: row.key },
+    {
+      ...row,
+      positional: false,
+      label: row.cells.name,
+      source_path: sourcePath,
+      referenced_by: [],
+    },
+  );
+  let openedCatalog = null;
+  const catalogAddress = { path: scope.path, query: "table=" };
+  // A foreign query value is preserved even when it matches the renderer's template slot.
+  const query = "table=people&context=__record__";
+  const view = mount(scope.path, query, {
+    table: scope.table,
+    catalogAddress,
+    openCollectionAddress: (target) => {
+      openedCatalog = target;
+    },
+  });
+  await ready(view);
+  const catalogLink = find(view.container, hasClass("table-catalog-link"));
+  assert.equal(catalogLink.getAttribute("href"), sdk.navigation.href(catalogAddress));
+  assert.equal(click(catalogLink, { shiftKey: true }).prevented, false);
+  assert.equal(openedCatalog, null);
+  click(catalogLink);
+  assert.deepEqual(openedCatalog, catalogAddress);
+  step("return to the folder's table catalog", { href: catalogLink.getAttribute("href") });
+  const rowNode = rowsOf(view)[0];
+  const rowLink = find(rowNode, hasClass("table-row-link"));
+  const filterLink = find(rowNode, hasClass("table-value-filter"));
+  assert.ok(filterLink);
+  assert.equal(click(rowLink, { metaKey: true }).prevented, false);
+  assert.equal(sdk.navigation.current().query, query);
+  rowNode.focus();
+  key(rowNode, "ArrowRight");
+  assert.equal(documentStandIn.activeElement, filterLink);
+  key(filterLink, "ArrowRight");
+  assert.equal(documentStandIn.activeElement, rowLink);
+  key(rowLink, "Enter");
+  await settle();
+  click(find(view.container, hasClass("table-back")));
+  await settle();
+  assert.equal(sdk.navigation.current().query, query);
+  assert.equal(click(rowLink).prevented, true);
+  await settle();
+  assert.ok(catalogLink.parentNode.hidden);
+  const source = find(view.container, hasClass("table-source-link"));
+  assert.equal(
+    find(source, hasClass("file-identity-icon")).getAttribute("style"),
+    sdk.fileTypeIcon(sourcePath).style,
+  );
+  const href = rowLink.getAttribute("href");
+  assert.equal(href, sdk.navigation.href(sdk.navigation.current()));
+  assert.equal(new URLSearchParams(sdk.navigation.current().query).get("record"), row.key);
+  step("open the linked name of a keyed row", {
+    name: text(rowLink),
+    href,
+    title: text(find(view.container, hasClass("table-record-title"))),
+  });
+  assert.equal(click(source, { ctrlKey: true }).prevented, false);
+  assert.equal(sdk.navigation.current().path, scope.path);
+  assert.equal(click(source).prevented, true);
+  assert.equal(sdk.navigation.current().path, sourcePath);
+  step("open the record's source file", {
+    path: text(source),
+    href: source.getAttribute("href"),
+    opened: sdk.navigation.current().path,
+  });
+  view.handle.dispose();
+  view.container.remove();
+  assert.deepEqual(unrecorded, []);
+}
+
+async function collectionRefreshInvariant() {
+  const originalFetch = sdk.fetchPluginData;
+  let generation = 1;
+  let disposedValues = 0;
+  let mountedValues = 0;
+  const reads = [];
+  let releaseSchema;
+  sdk.fetchPluginData = async (_plugin, route, params) => {
+    reads.push(route);
+    if (route === "schema" && generation === 4) {
+      await new Promise((resolve) => {
+        releaseSchema = resolve;
+      });
+    }
+    assert.equal(params.table, route === "card" ? "teams" : "people");
+    assert.equal(params.path, route === "card" ? "" : "people");
+    const name = generation === 1 ? "Before" : "After";
+    const cells = {
+      name,
+      friend: { ref: { table: "teams", key: "r.team", label: "Team" } },
+      nested: { json: { child: true }, preview: '{"child":true}' },
+    };
+    if (route === "schema") {
+      return {
+        generation: `G${generation}`,
+        table: "people",
+        fields: [
+          { name: "name", type: "text", sortable: true, description: `Description ${generation}` },
+          { name: "friend", type: "text" },
+          { name: "nested", type: "json" },
+        ],
+      };
+    }
+    if (route === "rows") {
+      return {
+        generation: `G${generation}`,
+        columns: ["name", "friend", "nested"],
+        rows: [{ key: "r.ada", cells }],
+        count: 1,
+        count_complete: true,
+        complete: true,
+        next_after: null,
+      };
+    }
+    if (route === "record") {
+      return {
+        generation: `G${generation}`,
+        key: "r.ada",
+        cells,
+        positional: false,
+        label: name,
+        referenced_by:
+          generation >= 3
+            ? [{ table: "orders", fields: ["buyer"], to: ["id"], count: 3, count_complete: true }]
+            : [],
+      };
+    }
+    if (route === "card") {
+      return { label: `Team ${generation}`, cells: {} };
+    }
+    throw Error(route);
+  };
+  const query = "table=people&sort=name&order=asc&record=r.ada";
+  const view = mount("people", query, {
+    table: "people",
+    collectionRoot: "",
+    renderJson() {
+      mountedValues += 1;
+      return {
+        dispose() {
+          disposedValues += 1;
+        },
+      };
+    },
+  });
+  async function hoverCard() {
+    const anchor = find(find(view.container, hasClass("table-record")), hasClass("table-ref"));
+    dispatch(anchor, "pointerover");
+    tick(1000);
+    await settle();
+    return tooltips.filter((item) => item.show).at(-1)?.show;
+  }
+  try {
+    await ready(view);
+    assert.equal(text(find(view.container, hasClass("table-record-title"))), "Before");
+    assert.match(await hoverCard(), /Team 1/);
+    reads.length = 0;
+    generation = 2;
+    await view.handle.refresh({ generation: "G2" });
+    await settle();
+    assert.equal(text(find(view.container, hasClass("table-record-title"))), "After");
+    assert.match(text(find(view.container, hasClass("table-record"))), /Description 2/);
+    assert.equal(disposedValues, 1);
+    assert.equal(sdk.navigation.current().query, query);
+    assert.deepEqual(reads, ["schema", "record", "rows"]);
+    assert.match(await hoverCard(), /Team 2/);
+    reads.length = 0;
+    await view.handle.refresh({ generation: "G2" });
+    assert.deepEqual(reads, ["rows"]);
+    generation = 3;
+    await view.handle.refresh({ generation: "G3" });
+    assert.match(text(find(view.container, hasClass("table-record"))), /Description 3/);
+    assert.equal(findAll(view.container, hasClass("table-open-ref")).length, 1);
+    assert.equal(disposedValues, 2);
+    generation = 4;
+    const pending = view.handle.refresh({ generation: "G4" });
+    await settle();
+    view.handle.dispose();
+    const mountsAtDisposal = mountedValues;
+    releaseSchema();
+    await pending;
+    assert.equal(mountedValues, mountsAtDisposal);
+    assert.equal(disposedValues, mountedValues);
+  } finally {
+    view.handle.dispose();
+    view.container.remove();
+    sdk.fetchPluginData = originalFetch;
+    tooltips.length = 0;
+  }
+}
+
+async function liveEdgeRegressions() {
+  // Regression checks for A7 (deleted anchor resets sub-row offset to 0) and B6 (liveNotice
+  // cleared across N->0 and 0->N live refreshes).
+  const originalFetch = sdk.fetchPluginData;
+  const originalWatch = sdk.watchFile;
+  let currentRows = Array.from({ length: 20 }, (_, i) => ({
+    key: `r${i}`,
+    cells: { k: `r${i}`, v: i },
+  }));
+  let failNext = false;
+  let onChange = null;
+  let gen = "E0";
+  sdk.watchFile = (_file, opts) => {
+    onChange = opts.onChange;
+    void Promise.resolve().then(() => opts.onState?.("live", null));
+    return () => {
+      onChange = null;
+    };
+  };
+  sdk.fetchPluginData = async (_pluginId, route) => {
+    if (route === "schema") {
+      return {
+        generation: gen,
+        fields: [
+          { name: "k", type: "text", sortable: true, filterable: true },
+          { name: "v", type: "number", sortable: true, filterable: true },
+        ],
+      };
+    }
+    if (failNext) {
+      throw Object.assign(new Error("fetchPluginData table/rows: 500"), {
+        status: 500,
+        payload: { error: "boom" },
+      });
+    }
+    return {
+      generation: gen,
+      columns: ["k", "v"],
+      rows: currentRows,
+      count: currentRows.length,
+      count_complete: true,
+      complete: true,
+      next_after: null,
+    };
+  };
+  const view = mount("edge.csv");
+  try {
+    view.scroller.clientHeight = 200;
+    await ready(view);
+    const firstRow = rowsOf(view)[0];
+    const rowH = firstRow?.getBoundingClientRect().height || 32;
+    // A7: scroll partially into row r5 (offset = 18px), then delete r5 while inserting a new row
+    // above it. Surviving row r6 moves to index 6; scrollTop must align cleanly to 6 * rowH (offset 0).
+    view.scroller.scrollTop = 5 * rowH + 18;
+    emit("scroll", view.scroller);
+    currentRows = [
+      { key: "new0", cells: { k: "new0", v: -1 } },
+      ...currentRows.filter((row) => row.key !== "r5"),
+    ];
+    gen = "E1";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE);
+    await settle();
+    assert.equal(
+      view.scroller.scrollTop,
+      6 * rowH,
+      "A7: fallback to surviving anchorKey resets deleted row's sub-row pixel offset to 0",
+    );
+
+    // B6: live refresh fails (sets liveNotice warning), then succeeds with 0 rows (N -> 0):
+    // stale liveNotice failure banner must clear and live aria region must not re-announce count.
+    failNext = true;
+    gen = "E2";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE);
+    await settle();
+    assert.ok(
+      shown(view).notes.some((n) => n.includes("rows last read")),
+      "B6 setup: failed live refresh displays failure banner",
+    );
+    const liveNode = find(view.container, (node) => node.attributes.get("aria-live") === "polite");
+    const announcedOnFail = text(liveNode);
+    failNext = false;
+    currentRows = [];
+    gen = "E3";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE);
+    await settle();
+    assert.equal(
+      shown(view).notes.some((n) => n.includes("rows last read")),
+      false,
+      "B6: successful N->0 live refresh clears stale liveNotice failure banner",
+    );
+    assert.equal(
+      text(liveNode),
+      announcedOnFail,
+      "B6: successful N->0 live refresh keeps kept.live=true (no spurious count announcement)",
+    );
+
+    // D7: Pause invalidates both queued coalescing timers and in-flight live reads,
+    // retaining dirty state for one coalesced read on Resume, while explicit manual
+    // refresh remains independent.
+    currentRows = Array.from({ length: 5 }, (_, index) => ({
+      key: `d7-${index}`,
+      original_position: index,
+      cells: { name: `row-${index}` },
+    }));
+    gen = "D7-0";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE);
+    await settle();
+    view.scroller.scrollTop = 170;
+    const pill = find(view.container, hasClass("table-live-pill"));
+    assert.ok(pill, "D7 setup: live pill is mounted");
+
+    // 1. Pause BEFORE the coalescing timer fires: prepend a row, fire onChange, click Pause
+    //    before LIVE_COALESCE elapses, then advance timers. Row count and scrollTop must NOT move!
+    currentRows = [
+      { key: "d7-pre1", original_position: 5, cells: { name: "prepended-1" } },
+      ...currentRows,
+    ];
+    gen = "D7-1";
+    onChange?.({ path: "edge.csv", generation: gen });
+    click(pill);
+    tick(LIVE_COALESCE * 2);
+    await settle();
+    assert.equal(rowsOf(view).length, 5, "D7: queued live timer must not update rows while paused");
+    assert.equal(
+      view.scroller.scrollTop,
+      170,
+      "D7: queued live timer must not shift scrollTop while paused",
+    );
+    assert.match(text(pill), /^Paused/, "D7: pill remains Paused");
+
+    // 2. Further notifications while paused accumulate dirty state, then Resume coalesces
+    //    into one live read.
+    currentRows = [
+      { key: "d7-pre2", original_position: 6, cells: { name: "prepended-2" } },
+      ...currentRows,
+    ];
+    gen = "D7-2";
+    onChange?.({ path: "edge.csv", generation: gen });
+    onChange?.({ path: "edge.csv", generation: "D7-2b" });
+    click(pill); // Resume
+    tick(LIVE_COALESCE * 2);
+    await settle();
+    assert.equal(
+      rowsOf(view).length,
+      7,
+      "D7: Resume coalesces retained dirty changes into one read",
+    );
+
+    // 3. Pause DURING an in-flight live read: hold the rows fetch, click Pause, then resolve
+    //    the fetch with another prepended row. It must NOT commit rows or shift scrollTop.
+    const topBeforeInflight = view.scroller.scrollTop;
+    let releaseInflight = null;
+    const prevFetch = sdk.fetchPluginData;
+    sdk.fetchPluginData = (pluginName, route, params, options) => {
+      if (route === "rows" && releaseInflight === null) {
+        return new Promise((resolve) => {
+          releaseInflight = () => resolve(prevFetch(pluginName, route, params, options));
+        });
+      }
+      return prevFetch(pluginName, route, params, options);
+    };
+    currentRows = [
+      { key: "d7-pre3", original_position: 7, cells: { name: "prepended-3" } },
+      ...currentRows,
+    ];
+    gen = "D7-3";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE * 2);
+    assert.equal(typeof releaseInflight, "function", "D7: in-flight live read started");
+    click(pill); // Pause while request is in flight
+    releaseInflight();
+    sdk.fetchPluginData = prevFetch;
+    await settle();
+    assert.equal(
+      rowsOf(view).length,
+      7,
+      "D7: in-flight live read must not commit rows after Pause",
+    );
+    assert.equal(
+      view.scroller.scrollTop,
+      topBeforeInflight,
+      "D7: in-flight live read must not move scrollTop after Pause",
+    );
+
+    // 4. Explicit manual refresh while paused still updates independently and keeps pill Paused.
+    await view.handle.refresh();
+    await settle();
+    assert.equal(
+      rowsOf(view).length,
+      8,
+      "D7: explicit manual refresh succeeds independently while paused",
+    );
+    assert.match(text(pill), /^Paused/, "D7: explicit manual refresh keeps live scheduler paused");
+
+    // A1: Pause -> Resume while an earlier live read is still settling must NOT drop refreshAgain.
+    click(pill); // Resume (no dirty changes yet)
+    await settle();
+    let releaseA1 = null;
+    let a1RowsReads = 0;
+    const baseFetch = sdk.fetchPluginData;
+    sdk.fetchPluginData = (pluginName, route, params, options) => {
+      if (route === "rows") {
+        a1RowsReads += 1;
+        if (a1RowsReads === 1) {
+          return new Promise((resolve) => {
+            releaseA1 = () => resolve(baseFetch(pluginName, route, params, options));
+          });
+        }
+      }
+      return baseFetch(pluginName, route, params, options);
+    };
+    currentRows = [{ key: "a1-new", cells: { k: "a1-new", v: 99 } }, ...currentRows];
+    gen = "A1-1";
+    onChange?.({ path: "edge.csv", generation: gen });
+    tick(LIVE_COALESCE * 2);
+    assert.equal(a1RowsReads, 1, "A1: initial live read in flight");
+    click(pill); // Pause (bumps liveEpoch, marks liveDirty)
+    click(pill); // Resume while first read is still settling
+    tick(LIVE_COALESCE * 2); // Fires liveRefresh() -> sets refreshAgain = true
+    releaseA1(); // First read settles with superseded epoch
+    await settle();
+    tick(LIVE_COALESCE * 4); // Rescheduled follow-up live read must run
+    await settle();
+    sdk.fetchPluginData = baseFetch;
+    assert.equal(a1RowsReads, 2, "A1: resumed live read runs after superseded read settles");
+    assert.equal(rowsOf(view).length, 9, "A1: resumed live read commits updated rows");
+
+    // A2: Pause during questionMoved() aborts schema fetch and commits neither schema nor rows.
+    let a2OnChange = null;
+    let a2SchemaAborted = false;
+    let releaseA2Schema = null;
+    let a2SchemaCount = 0;
+    let a2RowsCount = 0;
+    const prevWatchA2 = sdk.watchFile;
+    sdk.watchFile = (_file, opts) => {
+      a2OnChange = opts.onChange;
+      void Promise.resolve().then(() => opts.onState?.("live", null));
+      return () => {
+        a2OnChange = null;
+      };
+    };
+    sdk.fetchPluginData = (_pluginId, route, _params, options) => {
+      if (route === "schema") {
+        a2SchemaCount += 1;
+        if (a2SchemaCount === 1) {
+          return Promise.resolve({
+            generation: "A2-0",
+            fields: [
+              { name: "k", type: "text", sortable: true },
+              { name: "v", type: "number", sortable: true },
+            ],
+          });
+        }
+        return new Promise((resolve) => {
+          options?.signal?.addEventListener("abort", () => {
+            a2SchemaAborted = true;
+          });
+          releaseA2Schema = () =>
+            resolve({
+              generation: "A2-1",
+              fields: [{ name: "k", type: "text", sortable: true }],
+            });
+        });
+      }
+      a2RowsCount += 1;
+      if (a2RowsCount === 1) {
+        return Promise.resolve({
+          generation: "A2-0",
+          columns: ["k", "v"],
+          rows: [
+            { key: "r1", cells: { k: "a", v: 1 } },
+            { key: "r2", cells: { k: "b", v: 2 } },
+          ],
+          count: 2,
+          count_complete: true,
+          complete: true,
+          next_after: null,
+        });
+      }
+      return Promise.resolve({
+        generation: "A2-1",
+        columns: ["k"],
+        rows: [
+          { key: "r1", cells: { k: "a" } },
+          { key: "r2", cells: { k: "b" } },
+          { key: "r3", cells: { k: "c" } },
+        ],
+        count: 3,
+        count_complete: true,
+        complete: true,
+        next_after: null,
+      });
+    };
+    const viewA2 = mount("edge-a2.csv", "sort=v&order=asc");
+    try {
+      await ready(viewA2);
+      const pillA2 = find(viewA2.container, hasClass("table-live-pill"));
+      a2OnChange?.({ path: "edge-a2.csv", generation: "A2-1" });
+      tick(LIVE_COALESCE * 2);
+      await settle();
+      assert.equal(typeof releaseA2Schema, "function", "A2: questionMoved schema fetch in flight");
+      click(pillA2); // Pause while schema fetch is in flight
+      assert.equal(a2SchemaAborted, true, "A2: Pause aborts in-flight live schema fetch");
+      releaseA2Schema();
+      await settle();
+      assert.equal(
+        viewA2.handle.state().sort,
+        "v",
+        "A2: paused schema response must not mutate state",
+      );
+      assert.equal(rowsOf(viewA2).length, 2, "A2: paused questionMoved must not commit rows");
+    } finally {
+      viewA2.handle.dispose();
+      viewA2.container.remove();
+      sdk.watchFile = prevWatchA2;
+      sdk.fetchPluginData = baseFetch;
+    }
+
+    // B1: Live refresh must neither abort an in-flight user filter load nor supersede an initial showRecord.
+    let b1OnChange = null;
+    let userFilterAborted = false;
+    let releaseUserFilter = null;
+    let releaseRecord = null;
+    let recordReads = 0;
+    const prevWatchB1 = sdk.watchFile;
+    sdk.watchFile = (_file, opts) => {
+      b1OnChange = opts.onChange;
+      void Promise.resolve().then(() => opts.onState?.("live", null));
+      return () => {
+        b1OnChange = null;
+      };
+    };
+    sdk.fetchPluginData = (_pluginId, route, params, options) => {
+      if (route === "schema") {
+        return Promise.resolve({
+          generation: "B1-0",
+          fields: [{ name: "k", type: "text", sortable: true, filterable: true }],
+        });
+      }
+      if (route === "record") {
+        recordReads += 1;
+        return new Promise((resolve) => {
+          releaseRecord = () =>
+            resolve({
+              key: params.key,
+              positional: false,
+              cells: { k: "cherry" },
+              referenced_by: [],
+            });
+        });
+      }
+      if (params.q === "cherry" && releaseUserFilter === null) {
+        return new Promise((resolve) => {
+          options?.signal?.addEventListener("abort", () => {
+            userFilterAborted = true;
+          });
+          releaseUserFilter = () =>
+            resolve({
+              generation: "B1-0",
+              columns: ["k"],
+              rows: [{ key: "r-cherry", cells: { k: "cherry" } }],
+              count: 1,
+              count_complete: true,
+              complete: true,
+              next_after: null,
+            });
+        });
+      }
+      return Promise.resolve({
+        generation: "B1-0",
+        columns: ["k"],
+        rows: [
+          { key: "r-apple", cells: { k: "apple" } },
+          { key: "r-banana", cells: { k: "banana" } },
+          { key: "r-cherry", cells: { k: "cherry" } },
+        ],
+        count: 3,
+        count_complete: true,
+        complete: true,
+        next_after: null,
+      });
+    };
+    const viewB1 = mount("edge-b1.csv");
+    try {
+      await ready(viewB1);
+      const pillB1 = find(viewB1.container, hasClass("table-live-pill"));
+      const searchB1 = find(viewB1.container, hasClass("table-search"));
+      // Queue a live change, then start a user filter before the coalescing timer fires.
+      b1OnChange?.({ path: "edge-b1.csv", generation: "B1-1" });
+      searchB1.value = "cherry";
+      dispatch(searchB1, "input");
+      tick(260); // Debounced search fires user loadRows()
+      assert.equal(typeof releaseUserFilter, "function", "B1a: user filter request in flight");
+      tick(LIVE_COALESCE); // Live timer fires while user filter is in flight
+      assert.equal(userFilterAborted, false, "B1a: live refresh must not abort user filter load");
+      click(pillB1); // Pause while user filter is still in flight
+      releaseUserFilter();
+      await settle();
+      assert.equal(
+        rowsOf(viewB1).length,
+        1,
+        "B1a: user filter commits its own rows even after Pause",
+      );
+      assert.equal(text(rowsOf(viewB1)[0]), "cherry");
+
+      // B1b: Resume, open a record, let live refresh fire before record resolves, then Pause.
+      click(pillB1); // Resume
+      await settle();
+      rowsOf(viewB1)[0].focus();
+      key(rowsOf(viewB1)[0], "Enter");
+      assert.equal(recordReads, 1, "B1b: initial showRecord in flight");
+      b1OnChange?.({ path: "edge-b1.csv", generation: "B1-2" });
+      tick(LIVE_COALESCE * 2);
+      assert.equal(
+        recordReads,
+        1,
+        "B1b: live refresh must not supersede in-flight initial showRecord",
+      );
+      click(pillB1); // Pause while initial showRecord is still in flight
+      releaseRecord();
+      await settle();
+      const recordPaneB1 = find(viewB1.container, hasClass("table-record"));
+      assert.equal(recordPaneB1.hidden, false, "B1b: record pane stays visible");
+      assert.match(
+        text(recordPaneB1),
+        /cherry/,
+        "B1b: initial showRecord renders cleanly after Pause",
+      );
+    } finally {
+      viewB1.handle.dispose();
+      viewB1.container.remove();
+      sdk.watchFile = prevWatchB1;
+      sdk.fetchPluginData = baseFetch;
+    }
+  } finally {
+    view.handle.dispose();
+    view.container.remove();
+    sdk.fetchPluginData = originalFetch;
+    if (originalWatch) {
+      sdk.watchFile = originalWatch;
+    } else {
+      delete sdk.watchFile;
+    }
+  }
 }
 
 async function main() {
@@ -1635,6 +2455,17 @@ async function main() {
   const view = await import(pathToFileURL(path.join(plugin, "table-view.js")).href);
   ({ mountTable, LIVE_COALESCE_MS: LIVE_COALESCE } = view);
   placeSaveMs = view.PLACE_SAVE_MS;
+  if (process.argv[2] === "record-links") {
+    await recordLinks();
+    process.stdout.write(`${JSON.stringify(transcript, null, 2)}\n`);
+    return;
+  }
+  if (process.argv[2] === "relationships") {
+    await relationshipFilter();
+    process.stdout.write(`${JSON.stringify(transcript, null, 2)}\n`);
+    return;
+  }
+  await collectionRefreshInvariant();
   modelInvariants();
   liveInvariants();
   await wholeTable();
@@ -1643,8 +2474,10 @@ async function main() {
   await placeAndHistory();
   await bounds();
   await recordLists();
+  await recordActionInvariant();
   await liveTable();
   await liveWindowTable();
+  await liveEdgeRegressions();
   step("requests asked of the server", { unrecorded });
   assert.deepEqual(unrecorded, [], "every request the page made is recorded");
   // Every scenario runs either way; the transcript prints the live table's steps as a

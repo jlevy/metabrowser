@@ -15,6 +15,7 @@ from devtools.check_distribution import (
     _smoke_install,
     _smoke_installed_contracts,
 )
+from metabrowser.cli.help_topics import TOPICS
 
 
 def test_wheel_metadata_declares_project_license_and_notice() -> None:
@@ -42,6 +43,12 @@ def test_wheel_smoke_commands_isolate_python_and_validate_versions() -> None:
             output = "0.1.0\n"
         elif command[-1] == "--version":
             output = f"{command[-2]} 0.1.0\n"
+        elif command[-2:] == ["--help-topic", "index"]:
+            output = "Manuals (metab --help-topic TOPIC)\n" + "\n".join(
+                f"{topic.name} ~1k words" for topic in TOPICS
+            )
+        elif command[-2:] == ["--help-topic", "concepts"]:
+            output = "# Metabrowser Concepts\n"
         return subprocess.CompletedProcess(command, 0, stdout=output, stderr="")
 
     poisoned = {
@@ -57,7 +64,7 @@ def test_wheel_smoke_commands_isolate_python_and_validate_versions() -> None:
 
     commands = [call.args[0] for call in run.call_args_list]
     expected_prefix = ["uv", "--config-file", str(ROOT / "uv.toml"), "run"]
-    assert len(commands) == 7
+    assert len(commands) == 9
     assert all(command[:4] == expected_prefix for command in commands)
     python_command = commands[0]
     python_script = python_command[python_command.index("-c") + 1]
@@ -77,7 +84,14 @@ def test_wheel_smoke_commands_isolate_python_and_validate_versions() -> None:
         ["metabrowser", "--version"],
     ]
     assert commands[-1][-2:] == [str(ROOT / "tests" / "manual-fixtures"), "--check-api"]
-    assert all(call.kwargs["cwd"] == ROOT for call in run.call_args_list)
+    help_calls = [call for call in run.call_args_list if "--help-topic" in call.args[0]]
+    assert [call.args[0][-1] for call in help_calls] == ["index", "concepts"]
+    for call in run.call_args_list:
+        if call in help_calls:
+            assert not Path(call.kwargs["cwd"]).is_relative_to(ROOT)
+            assert call.kwargs["env"]["UV_OFFLINE"] == "1"
+        else:
+            assert call.kwargs["cwd"] == ROOT
 
 
 def test_wheel_and_sdist_run_the_same_installed_contract_evidence_smoke() -> None:

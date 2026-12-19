@@ -4,6 +4,13 @@ Metabrowser’s interface is an information-dense developer tool.
 Its design system prioritizes readable file contents, stable spatial relationships,
 keyboard-sized controls, and consistent status cues over decorative chrome.
 
+Use the [token layers](#token-layers) for colors and spacing and the
+[control families](#control-families) for actions.
+The [Icon Catalog](design-system-icons.md) identifies the glyph for each action or
+object.
+[Reader Messages](design-system-messages.md) covers errors, notices, and recovery
+instructions.
+
 ## Principles
 
 1. **The selected item is primary.** Navigation and controls stay compact so a file’s
@@ -15,7 +22,7 @@ keyboard-sized controls, and consistent status cues over decorative chrome.
 4. **Large content degrades gracefully.** Truncation, lazy mounting, virtualization, and
    background indexing must remain visible to the user.
    Size limits are claims about cost and must be measured, not assumed; see
-   [rendering large content](large-content-rendering.md) for the cost model, the
+   [rendering large content](arch-large-content-rendering.md) for the cost model, the
    strategy ladder, and the current limits.
 5. **Light and dark themes share semantics.** Theme overrides may change contrast and
    lightness, not the meaning of a token.
@@ -77,10 +84,11 @@ Consequences worth knowing:
   stylesheet beside them: they are one *set*, chosen so the five stay distinguishable
   from one another, and that property belongs to the set rather than to any member, so
   they are identical in both themes and are never returned individually.
-- A GitHub label’s colors are the other exception ([Label Colors](#label-colors)): the
-  color is GitHub’s data, not a token, and the formula that paints it is github.com’s,
-  written in `rgb()` and `hsl()` of the label’s own custom properties, so it paints what
-  github.com paints.
+- A GitHub label’s colors are the other exception
+  ([Label Colors](project/architecture/arch-plugin-github-interface.md#label-colors)):
+  the color is GitHub’s data, not a token, and the formula that paints it is
+  github.com’s, written in `rgb()` and `hsl()` of the label’s own custom properties, so
+  it paints what github.com paints.
 
 `tests/test_design_vocabulary.py` enforces both halves: every color is `oklch`, and
 every chromatic token defined in both themes carries the same hue in each.
@@ -98,23 +106,30 @@ in a theme to `MIN_FILL_DISTANCE`, since kinds and families are drawn together.
 
 File age is one shared primitive across navigation rows, file headers, recent-filter
 menus, Live badges, Group by’s age sections
-([Grouping the Files Tree](#grouping-the-files-tree)), and plugin-rendered age labels.
+([Grouping the Files Tree](project/architecture/arch-interface-files.md#grouping-the-files-tree)),
+and plugin-rendered age labels.
 Each state owns two parallel OKLCH tokens in `static/styles.css`:
 
 - `--file-age-<state>` is an accessible text foreground
 - `--file-age-fill-<state>` is a translucent surface or area fill
 
-Live is an activity state, not an elapsed-age bucket, but it shares the freshest
-reddish-orange token and bold weight with the freshest tier.
-That warm family stays distinct from the deeper destructive red and from success green.
-The elapsed-age tiers are `AGE_TIERS` in `static/formatters.js`. They move from gold
-through yellow-green while chroma and prominence fall monotonically toward a warm
-neutral.
+Live is an activity state, not an elapsed-age bucket, but it shares the freshest amber
+token and bold weight with the freshest tier.
+That warm family stays distinct from the deeper destructive red and from success green,
+and from the orange of the shell’s warning ink, which a merge conflict takes
+([Pull Request Status Vocabulary](project/architecture/arch-plugin-github-interface.md#pull-request-status-vocabulary)):
+an age is never read as a warning.
+The freshest tier is a step before the minute tier’s yellow, near enough to read as the
+same ramp and far enough to be told from it at a glance; the comment beside
+`--file-age-live` in `static/styles.css` records the step and the distance from the
+warning ink. The elapsed-age tiers are `AGE_TIERS` in `static/formatters.js`. They move
+from amber through yellow-green while chroma and prominence fall monotonically toward a
+warm neutral.
 
 Text color is the sole age hue signal; dates and Live labels never gain a dot, swatch,
 or adjacent color cue.
-Light-theme text takes the hues of the approved reference ramp, reddish orange for Live
-and the freshest tier, then a high-saturation yellow followed by progressively quieter
+Light-theme text takes the hues of the approved reference ramp, amber for Live and the
+freshest tier, then a high-saturation yellow followed by progressively quieter
 yellow-green and neutral endpoints, at a lightness dark enough to read as UI text and a
 chroma high enough to carry the color in the text alone.
 The `.age-live` and `.age-*` classes select tokens only, so new consumers reuse the
@@ -131,23 +146,64 @@ OKLCH structure, semantic ordering, and dark-theme surface contrast.
 One primitive produces every age: `MetabrowserFormatters.age()` returns a label and
 freshness class (`.age-live` … `.age-old`), and the shared class rule owns its hue,
 weight, and tabular numerals.
-It sets no size: an age reads at the size of the text it sits in, a navigation row’s or
-a header line’s ([Type Scale](#type-scale)). Dense navigation uses the compact style
-(`<1m`, `5m`, `2h`, `3d`, `2w`). Full metadata and conversation cards use the relative
-style: `2h ago`, `just now`, or `in 2h` for a future timestamp.
+One builder draws every age shown: `ageLabel` and `ageLabelHtml` in
+`static/formatters.js` draw a span of the label in its freshness class, after the call
+site’s own class. `retellAge` in `static/plugin-sdk-views.js` tells a drawn age again as
+time passes, swapping its freshness class, the one in the `age-` namespace, and keeping
+every other. It is not a startup script’s, as only a view that keeps its ages tells them
+again. Plugins reach them as `metabrowser.ageLabel`, `metabrowser.ageLabelHtml`, and
+`metabrowser.retellAge`. So no surface puts an age on the page without its ink, and a
+call site’s class only places the age.
+No stylesheet sets an age’s color, weight, size, or numerals but the freshness rule, and
+`tests/test_age_single_source.py` holds both halves: no rule whose subject is an age
+sets them, and no module paints an age from `formatAge`’s class.
+It also holds the `age-` namespace to freshness classes, so a call site names its own
+class `<surface>-age`. A Pulls row’s age drew gray when its column’s rule set `--muted`
+on it, a selector more specific than the freshness rule’s. It sets no size: an age reads
+at the size of the text it sits in, a navigation row’s or a header line’s
+([Type Scale](#type-scale)). Dense navigation uses the compact style (`<1m`, `5m`, `2h`,
+`3d`, `2w`). Full metadata and conversation cards use the relative style: `2h ago`,
+`just now`, or `in 2h` for a future timestamp.
 Unknown times have no age label.
 The Pulls sidebar, file tree, compact Git history, and the ref selector’s list remain
 condensed navigation; PR headers, comments, reviews, full commit summaries and file and
 folder view headers use relative ages.
 Call sites choose the presentation style and positioning, never their own suffix,
 abbreviation, color, weight, or size.
-A plugin reaches the same primitive as `metabrowser.formatAge` and puts the exact time
-in `data-tip-text`, on a surface that has tooltips
-([Tooltips Add Information](#tooltips-add-information)). Freshness sentences such as
-“Fetched 2 min ago via GitHub CLI” retain their sentence formatter.
-When a summary shows created or opened and updated ages, omit the updated age when its
-displayed label matches the closed or merged age beside it, or else the created or
-opened age, and add the exact updated time to the tooltip of the age it repeats.
+A plugin draws an age with `metabrowser.ageLabel` and puts the exact time in its `tip`,
+its `data-tip-text`, on a surface that has tooltips
+([Tooltips Add Information](#tooltips-add-information)). `metabrowser.formatAge` gives
+the label alone, for words: an accessible name, or a sentence.
+Offline notices such as “Offline · fetched 2 min ago via GitHub CLI” retain their
+sentence formatter. When a summary shows created or opened and updated ages, omit the
+updated age when its displayed label matches the closed or merged age beside it, or else
+the created or opened age, and add the exact updated time to the tooltip of the age it
+repeats.
+
+### Ages End the Row
+
+In a list row with an age and no size, a timestamp or an age ends the row, right-aligned
+at its end, so the ages of a list read as one column a reader scans down for what
+changed last. A Commits row’s age ends its line after the author (`.git-graph-age`), a
+ref selector row’s after its commit (`.source-ref-selector-age`), an agents session
+row’s after its title (`.agents-row-age`), and a guide’s commit row’s after its subject.
+A table, such as the agents Sessions table or an event log’s rows, gives its times a
+column of their own, so they read as one wherever its columns put it.
+An age that is not in a list row stays where its words put it:
+
+- inline prose, such as a card’s head, “jlevy commented 3d ago”;
+- a page header’s metadata line, “Opened 3d ago · updated 2h ago”, which reads as a
+  sentence;
+- a single-line item with no column under it, such as a tally, “3,310 commits begun 4mo
+  ago”.
+
+A size outranks an age for the row’s end.
+When a row shows both, its size or count ends the row, right-aligned, and its age sits
+before it, because sizes compared down one column are worth more than ages are.
+A Files tree row places the age just after the name and its size or count at the right
+edge. The Pulls sidebar uses the same age spacing after the diff toggle on pull requests
+and after the pull count on stack headings.
+The readiness icon and PR number anchor the right edge of a pull request’s summary line.
 
 ## Typography
 
@@ -181,6 +237,14 @@ each live in the `── Typography roles ──` block of `static/styles.css`, 
 tokens they govern. `tests/test_chrome_typography.py` enforces that list across the host
 and plugin stylesheets, so a new monospace use site fails the build until it is
 classified.
+
+The shell’s font preload follows the saved interface font set.
+Clean preloads Source Sans 3, and System uses the platform faces and omits that hint.
+A preload fetches a face even when the selected CSS stack never uses it, so the shell
+reads the same `metabrowser.interfaceFont` cookie as the pre-paint font selection.
+The optional sidebar faces stay registered for a later in-page change to Clean.
+`test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it` checks the generated
+head for default, Clean, System, and unrecognized preferences.
 
 ### Serif Is for Documents
 
@@ -237,9 +301,17 @@ own sans style, not the serif’s accent.
 An h6 follows the reading face like an h2, and keeps its italic because the request this
 rule answers named only h2s. The `md-body` fallback sets no italic in either face.
 
+A document’s face rule is in KPress’s `document.css`, so a page that shows one must load
+it. A rendered diff loads the stylesheets its projection names, each same-origin one
+under `/kpress-static/` whatever KPress’s version (`kpressStylesheets` in
+`builtin_plugins/diff/diff-markdown.js`), and warns in the console of one it leaves out
+or one that does not load.
+Without them, its document reads in sans.
+
 `test_serif_is_only_for_documents` holds which rules may set a face and which builders
 mark chrome prose. `tests/test_prose_faces_chrome.py` reads the faces they draw in, and
-each Markdown text’s h2 style, in Chrome, under both reading fonts and both font sets.
+each Markdown text’s h2 style, in Chrome, under both reading fonts and both font sets,
+and a pull request’s rendered Markdown under a development KPress’s addresses.
 
 ### Type Scale
 
@@ -251,9 +323,9 @@ Never inline a font-size literal at a use site.
 accompanies.** An age, an update or fetch time, a count, a size, a row’s second line, a
 note, or a caption is never set a step smaller than the text beside it: it steps back by
 its ink, muted, not by its size.
-So “Fetched just now via GitHub CLI” at the end of a pull request’s author’s row reads
-at the body size of the sentence before it, and “Updated just now” in the Pulls tab at
-the list size of the rows under it, by one rule.
+So “Refreshing…” at the end of a pull request’s author’s row reads at the body size of
+the sentence before it, and the repository count in the Pulls tab reads at the list size
+of the rows under it.
 
 The chrome has two text sizes, and the one region set apart is the navigation column,
 which takes the smaller one throughout, its metadata and its header path included: it is
@@ -275,13 +347,14 @@ it.
 | Tooltip | `--tooltip-font-size` | The body size; its detail lines set none and read at it ([One Tooltip, and It Is Ours](#one-tooltip-and-it-is-ours)) |
 | List text | `--nav-font-size` | The navigation column throughout: its header path, the Files, Pulls, and Commits rows, the [navigation metadata line](#navigation-metadata-line), and the freshness line at its foot; a view header’s eyebrow, its address and mirror note, the twin of the navigation’s path row across the divider ([View Headers](#view-headers)); a tree’s rows wherever one is drawn, the Diff summary’s file list among them; and Quick Search’s results and Help’s commands, the lists in those dialogs |
 | Secondary metadata | The token of the text it accompanies | Ages, update and fetch times, counts, sizes, a row’s second line, notes, and captions |
-| A short commit ID in a line | The token of the text it sits in | Its line’s size, its monospace face scaled to the sans’s x-height, `--font-sans-ex-height` ([Short Commit IDs](#short-commit-ids)) |
+| A short commit ID in a line | The token of the text it sits in | Its line’s size, its monospace face scaled to the sans’s x-height, `--font-sans-ex-height` ([Short Commit IDs](project/architecture/arch-interface-git-history.md#short-commit-ids)) |
 | Controls | `--ui-small-font-size` | Chips and the counts in their menus, badges, buttons, filters, menus, fold expanders, and a tree row’s leading change letter, its slot’s glyph |
 | Keycaps and their hint strips | `--kbd-font-size` | A [key](#keyboard-keys), and a strip of hints that labels keys, at the navigation column’s foot and in Quick Search, so a key and its word read as one mark |
 | Labels | `--label-font-size` | All-caps tabs, table headers, stat labels, group headings, and dialog titles, at the controls’ size: labels differ by caps treatment, not by another size |
-| Monospace blocks | `--mono-block-font-size` | Source, diffs and their hunk headers, review hunks, logs and their event headers, raw JSON, and a verbatim error, at the controls’ size |
-| Ref chip | `--git-ref-font-size` | `--git-ref-font-scale` of the size it inherits, so slightly smaller than the text it sits in: the ramp’s one relative size, because a chip sits in text of several sizes and reads as part of it ([Branch Chips](#branch-chips)) |
-| Micro marks | `--micro-font-size` | Marks set deliberately under the controls, never running text: a chip’s count badge, a filled mark inside the chip, and the dot between a stack’s badges |
+| Inline code | `--inline-code-font-size` | Code within a rendered heading, link, paragraph, or table cell, in the shared monospace face |
+| Monospace blocks | `--mono-block-font-size` | Source, diffs and their hunk headers, review hunks, logs and their event headers, and raw JSON, at the controls’ size |
+| Ref chip | `--git-ref-font-size` | One size in every context, the size a chip has in the navigation column: `--git-ref-font-scale` of `--nav-font-size`, and never of the text the chip sits in ([Branch Chips](project/architecture/arch-interface-git-history.md#branch-chips)) |
+| Micro marks | `--micro-font-size` | Marks set deliberately under the controls, never running text: a chip’s count badge, a filled mark inside the chip, and the dot between a stack’s badges, after a stack member’s place in a stack menu, in a Pulls row, and in a guide’s pull request row |
 
 A path reads at its region’s size, and its metadata with it.
 The navigation column’s header path is list text, the size of the rows it heads, in a
@@ -298,26 +371,31 @@ Document (rendered prose) sizes are a single token:
   Anything a reader reads as prose takes it, a pull request’s description and comments
   as much as a README, so the same text is the same size wherever it appears.
 
-Everything else inside a rendered document, such as secondary text, table cells,
-captions, footnotes, and code at every tier, belongs to KPress’s ramp, which it derives
-from this one value through `--kpress-host-font-size-base` on `:root`. Chrome-context
-monospace is a separate concern and uses `--mono-block-font-size`. Diff row reservation
-uses the same token and line-height as the rendered rows, so deferred mounting reserves
-the height the code occupies.
-Browser zoom scales the whole interface; changing the browser’s root font preference
-does not selectively enlarge diff code.
+KPress derives the sizes of secondary text, table cells, captions, footnotes, and code
+blocks from `--kpress-host-font-size-base` on `:root`. Its graded families preserve the
+size differences among these contexts.
+The Contents label uses `--label-font-size` to match app labels.
 
-Do not add a host token that restates a ratio KPress already owns.
-KPress ships *graded families*, secondary text at `small`, `smaller`, and `tiny` and
-code at `mono`, `mono-small`, and `mono-tiny`, and steps each by context, because the
-smaller tiers land where the surrounding text is already reduced.
-A host token collapses the whole family onto one size: a flat mono ratio sets inline
-code in a table cell larger than the cell’s prose, and a flat secondary ratio shrinks
-table text well under the size KPress intends.
+Inline code uses the shared monospace face and follows the surrounding text’s x-height,
+the height of a lowercase x. The shared `--inline-code-scale` in `static/styles.css`
+keeps fixed-width glyphs slightly smaller than the text around them.
+Code follows the size of its heading, paragraph, or table cell, including inside a link.
+The same rule applies to rendered Markdown in pull request descriptions, comparisons,
+commit bodies, and plugin prose.
 
-The bridge keeps one size override, because it is a real design difference: the CONTENTS
-label uses `--label-font-size` so it matches app labels.
-When adding a size, extend the ramp and its comment; do not create a one-off.
+Chrome-context monospace uses `--mono-block-font-size`. Diff row reservation uses the
+same token and line-height as the rendered rows, so deferred mounting reserves the
+height the code occupies.
+Browser zoom scales the whole interface.
+Diff code uses the app’s type scale even when the browser’s root font preference
+changes.
+
+Use the ramp for new size roles.
+Keep KPress’s graded sizes on its existing base-size hook.
+
+`test_documents_read_in_the_reading_font_and_chrome_prose_in_sans` in
+`tests/test_prose_faces_chrome.py` checks the inline size and face against the
+surrounding text and checks that code blocks keep their size roles.
 
 `test_font_sizes_come_from_the_type_scale` in `tests/test_design_vocabulary.py` holds
 every stylesheet the app ships to this, plugins included.
@@ -332,9 +410,8 @@ It holds the navigation column’s one size on `.tree-pane`, the hint strips to 
 keycaps’ token, and the metadata named in its `_INHERITED_METADATA`, whose containers
 set its size, the notice and a tooltip’s detail lines among it, to setting none; a rule
 left off that list is not checked.
-`test_age_is_one_primitive_everywhere` holds the age primitive and every age call site
-to setting none.
-`tests/test_type_scale_chrome.py` reads the computed size of one of each
+`tests/test_age_single_source.py` holds the age primitive and every age call site to
+setting none. `tests/test_type_scale_chrome.py` reads the computed size of one of each
 role on the Files, Pulls, and Commits panels and the navigation column’s foot, a file’s
 and a folder’s header, a commit’s page and its Diff summary’s files, a pull request’s
 Conversation and Checks, a tooltip, a menu, Help, and Quick Search in headless Chrome,
@@ -351,10 +428,12 @@ Keep these roles distinct:
   Apply the same person-name primitive to commit authors, PR authors, mergers, comments,
   and reviews, and draw a person with an avatar’s box through the one
   [actor identity](#actor-identity);
-- branch names use the shared [ref chip](#branch-chips), including its color and
-  hover-to-copy control, in navigation, headers, and histories;
-- a commit is named by its [short ID](#short-commit-ids), `.git-commit-sha`, one length,
-  monospace, and gray wherever it appears;
+- branch names use the shared
+  [ref chip](project/architecture/arch-interface-git-history.md#branch-chips), including
+  its color and hover-to-copy control, in navigation, headers, and histories;
+- a commit is named by its
+  [short ID](project/architecture/arch-interface-git-history.md#short-commit-ids),
+  `.git-commit-sha`, one length, monospace, and gray wherever it appears;
 - filenames are the identity of a row and carry bold weight at full contrast, while the
   parent path beside them is context and stays regular weight and muted;
 - byte counts, durations, timestamps, and numeric table columns use tabular numerals;
@@ -374,7 +453,7 @@ a pull request, and a commit.
 
 ```text
 +------------------------------------------------------------------------------+
-| [Up] ~/wrk/project / docs / specs  [copy]                                    |  1 eyebrow, optional; its rule
+| [Up] ~/wrk/project / docs / specs /  [copy]                                  |  1 eyebrow, optional; its rule
 +------------------------------------------------------------------------------+    the top bar's
 | [icon] Title, at the page title's size  33.9 KB · 2h ago  [View on GitHub v] |  2 heading row, 3 metadata; the corner
 | DOCUMENT   SOURCE                                                            |  4 tab bar
@@ -387,7 +466,7 @@ a pull request, and a commit.
 | 1. Eyebrow | Up, the address of the folder that holds it, and Copy path | Up, and the address of its parent; at the served root, the directory that holds the root | Only where it says something the rows under it do not (planned) | The same (planned) |
 | 2. Heading row | The navigation row’s icon for its type, and its name and the metadata after it | The folder icon, or at the root its [kind mark](#source-kind-marks), and its name and the metadata after it | Its state icon, its title, and its number | The commit icon, its subject (planned) |
 | 3. Metadata | Its badges, size, and age, after its name | Its size, file count, and age, after its name | Its author line, branches, and ages, lines under the title ([Page Headers](#page-headers)) | Its author, revision, and age, lines under the title ([Page Headers](#page-headers)) |
-| 4. Tab bar | Its views: Document, Source, and so on | Overview and Treemap | Conversation, Changes, and Checks | None |
+| 4. Tab bar | Its views: Document, Source, and so on | Overview and Treemap | Guided Review when present, then Conversation, Docs, Changes, and Checks | None |
 | The corner | [View on GitHub](#view-on-github) | The same | The same | The same |
 
 Files and folders draw these parts today (`viewHeaderHtml` in `static/view-header.js`,
@@ -402,9 +481,10 @@ the shell’s own: a `.view-header` block holding `.view-header-eyebrow`,
 A plugin that draws a header, as the GitHub plugin draws a pull request’s, writes those
 classes.
 
-**The eyebrow** is a quiet line above the title: context, its served root dimmed and its
-crumbs links. It is the top bar’s half over the main view, the twin of the navigation’s
-path row across the divider: that row’s height, `--pane-header-row-height`, its rule,
+**The eyebrow** is a quiet line above the title: context, the address of the folder that
+holds the item, whose crumbs are links.
+It is the top bar’s half over the main view, the twin of the navigation’s path row
+across the divider: that row’s height, `--pane-header-row-height`, its rule,
 `1px solid var(--border)`, at the same height, and its text at that row’s size,
 `--nav-font-size`, centered as that row centers its path, so the two rules are one line
 across the window and the two rows’ text sits on one baseline.
@@ -415,6 +495,15 @@ It is a target of `--view-header-up-size`, WCAG 2.2’s minimum target size
 A file’s and a folder’s always have one, because where a file is matters: Up, which
 keeps its place disabled at the served root, and the folders above the item, but not the
 item, which is the title under it.
+The served root’s whole address, such as `~/wrk/project`, is one crumb that opens the
+root: the directories above the served root are not open, so none is a crumb of its own.
+Each folder under the root, down to the item’s own folder, is a crumb that opens it, and
+each crumb is followed by a slash that is text, never a link, so the address ends in a
+slash, as `~/wrk/project / docs / specs /` does, and its last crumb is the folder Up
+opens. A long root is cut from its start, so the end of its address survives; a served
+mirror’s root is the repository’s name and is cut at its end (`.folder-crumb-root` in
+`static/styles.css`). At the served root itself the eyebrow is the directory that holds
+the root, dimmed and not a link, since nothing above the root is open.
 A pull request’s or a commit’s has one only when it carries something the rows under it
 do not, such as the repository and branch it belongs to.
 Where a kind has no eyebrow, it writes it empty, and an empty eyebrow is left out: the
@@ -513,8 +602,8 @@ when it was read, and a reload refreshes it (planned: following the file’s own
 
 **The tab bar** is the one tab style, `.tab-bar` and `.tab-btn`, its labels on the
 content’s inset, where a folder’s Overview labels start
-([Folder Overview Is a Panel Stack](#folder-overview-is-a-panel-stack)), one tab’s
-padding in from the header’s rows.
+([Folder Overview Is a Panel Stack](project/architecture/arch-interface-files.md#folder-overview-is-a-panel-stack)),
+one tab’s padding in from the header’s rows.
 Every tab bar in the main view sits on `--bg`, a pull request’s among them; a pull
 request’s spans its reading column rather than the pane, and moves onto the pane’s width
 with the rest of its header (planned).
@@ -548,10 +637,11 @@ box but the line’s own still while the line’s values change and it stays aft
 
 ### Page Headers
 
-A commit’s page and a pull request’s page open with one kind of header, a
-`.page-header`: the title, then its lines, the first `--page-title-gap` under the title,
-the space a view header leaves between its title and the metadata line after it, and the
-rest one gap apart. The title is as tall as its own lines, one or two.
+A commit’s page, a pull request’s page, and a native stack’s page open with one kind of
+header, a `.page-header`: the title, then its lines, the first `--page-title-gap` under
+the title, the space a view header leaves between its title and the metadata line after
+it, and the rest one gap apart.
+The title is as tall as its own lines, one or two.
 A title that held two lines from first paint, so a one-line title left the tab bar where
 a two-line one put it, stood its empty second line between the title and its author:
 36.5 px of space to the author’s text on a pull request’s page and 34 px on a commit’s,
@@ -559,43 +649,63 @@ where a two-line title had 6 and 4 (Chrome 152, 2026-11-18). So moving between p
 requests, or stepping through commits, whose titles take different lines moves the tab
 bar and the content under it by a line, as their content differs.
 A pull request’s title while its record is on its way lands moving nothing
-([The Pull Request Page](#the-pull-request-page)). Every line under the title is a
-`.page-header-line` at `--body-font-size`, the Diff summary’s row, the last line, among
-them, whose header the diff plugin sets at the same token; the one row that is not is a
-pull request’s labels, a row of chips at a chip’s size.
+([The Pull Request Page](project/architecture/arch-plugin-github-interface.md#the-pull-request-page)).
+Every line under the title is a `.page-header-line` at `--body-font-size`, the Diff
+summary’s row, the last line, among them, whose header the diff plugin sets at the same
+token; the rows that are not are a pull request’s labels, a row of chips at a chip’s
+size, and a stack’s members’ card, the stack menu’s member rows at the menu’s size under
+a toggle at the line’s
+([The Stack Page](project/architecture/arch-plugin-github-interface.md#the-stack-page)).
 An age in a line takes the line’s size, as an age does everywhere
-([Type Scale](#type-scale)). A chip in a line keeps its own size, a ref chip by the
-[chip ratio](#one-ratio), and a state badge and a label at theirs
-([Label Colors](#label-colors)), and a revision takes the line’s size
-([Short Commit IDs](#short-commit-ids)).
+([Type Scale](#type-scale)). A chip in a line keeps its own size, a ref chip its
+[one size](project/architecture/arch-interface-git-history.md#one-size), and a state
+badge and a label at theirs
+([Label Colors](project/architecture/arch-plugin-github-interface.md#label-colors)), and
+a revision takes the line’s size
+([Short Commit IDs](project/architecture/arch-interface-git-history.md#short-commit-ids)).
 
-The two headers share their parts in one order, and each keeps the lines only it has:
+A pull request leads with its state and ages, then shows its author and branches.
+A commit shows its author, revision, and age in that order.
+A stack says the same of all its members, in the same order, and adds the members
+themselves, under a toggle above its Diff summary.
 
-| Line | A commit’s page | A pull request’s page |
-| --- | --- | --- |
-| Title | The subject, `.page-heading`, its own lines | The state icon, the title, and the number, `.page-heading`, cut short at two lines |
-| Author | The [actor identity](#actor-identity) | The actor identity, its sentence, “wants to merge 2 commits”, and the stack chip’s slot at the end |
-| Where it lives | The revision, its copy button, and its refs | The branches, head → base |
-| Age | “Committed 3d ago”, muted, the age in its freshness ink | The state badge, then “Opened 3d ago · updated …”, View on GitHub, and Browse code, then Refresh’s slot at the end |
-| Its own | None | The labels, a row of chips; the freshness note ending the author’s row; the status line, while it has something to say |
-| Size line | “4 files changed · 56.9 KB compressed (193.9 KB raw diff)”, the [change size line](#change-size-line) | “2 commits · 36 files changed · 1.8 MB compressed (6.2 MB raw diff)” |
-| Diff summary | The last line, drawn by the commit’s diff | The last line, drawn from the comparison |
-| Under the header | The description, a card | The tab bar |
+| Line | A commit’s page | A pull request’s page | A stack’s page |
+| --- | --- | --- | --- |
+| Title | The subject, `.page-heading`, its own lines | The state icon, the title, and the number, `.page-heading`, cut short at two lines | The Layers glyph in the state icon’s slot, “Stack Overview”, and the number |
+| Author | The [actor identity](#actor-identity) | The actor identity and its sentence, “wants to merge 2 commits” | Every member’s author, each once, and the sentence, “want to merge 12 commits”, or every merger’s once all are merged |
+| Where it lives | The revision, its copy button, and its refs | The branches, head → base | The top member’s head → the stack’s base |
+| Age | “Committed 3d ago”, muted, the age in its freshness ink | The state badge, then “Opened 3d ago · updated …” and Browse code, and at the end the stack chip’s slot | A state badge for each state a member is in, “2 Pulls Open”, then “Last opened 3d ago · Last update 1h ago” |
+| Its own | None | The labels, a row of chips; progress or connectivity at the end of the author’s row; the status line, while it has something to say | Every member’s labels, each once; an offline note when a member needs refreshing; boxed status notices, while there is something to say; the members, top first, the stack menu’s rows in a card under a “**2** Pulls” toggle |
+| Size line | “4 files changed · 56.9 KB compressed (193.9 KB raw diff)”, the [change size line](project/architecture/arch-plugin-diff-interface.md#change-size-line) | “2 commits · 36 files changed · 1.8 MB compressed (6.2 MB raw diff)” | “12 commits · 4 files changed · 2.1 MB compressed (7.0 MB raw diff)”, the commits and sizes of the members the top contains, and the files of the stack’s combined comparison |
+| Diff summary | The last line, drawn by the commit’s diff | The last line, drawn from the comparison | The last line, drawn from the stack’s comparison |
+| Under the header | The description, a card | The tab bar | The tab bar |
 
-They diverge where a commit is not a pull request.
-A commit has one author and one time, and no state, branches, labels, stack, or
-freshness of its own, so its age line is the time alone, and its refs stand where a pull
-request’s branches do, both saying where the change lives.
-A pull request has a state, which leads its row of ages, and the lines only a cached
-record has. `test_page_headers_set_every_line_under_the_title_at_the_body_size` in
+The commit’s age line gives its commit time.
+Its refs and the pull request’s branches say where the change lives.
+`test_page_headers_set_every_line_under_the_title_at_the_body_size` in
 `tests/test_design_vocabulary.py` holds that each page writes the classes on every line
 but the labels, and that no rule sets another size on a line.
-The order the lines come in is held by `tests/dom/git-panel-behavior.js` for the
-commit’s page and by `tests/test_page_header_chrome.py` for both, which draws both
-headers in headless Chrome, each with its Diff summary drawn, and reads every line but
-the labels as a page header’s line, every line and every run of text in it at the body
-size, both titles alike, the first line `--page-title-gap` under its title, and every
-line after it one gap under the one before.
+Every metadata row centers its contents in `--page-header-row-height`, derived from the
+body line, summary control, and labelled button boxes in `static/styles.css`. It is a
+registered inherited length, computed once in the common header’s button font context,
+so a browser’s minimum font preference gives every row and wrapped ref the same resolved
+envelope. A label or ref chip keeps its own size inside that envelope.
+The small measurement context stops at the header: its content children default to body
+type through a zero-specificity rule, so explicit title, label, and control roles still
+win. Agent Session facts and family links and an open Pull error’s Details retain their
+reading size. Header summary controls fill the envelope so opening their children keeps
+the toggle on its metadata baseline.
+The same `--page-header-line-gap` separates every pair of metadata rows, including the
+size line, and each header keeps the content inset below its summary.
+Wrapped commit refs keep that row envelope and gap on every continuation; a failure
+message can grow to show its remedy.
+The title keeps the larger `--page-title-gap`, so it remains distinct from metadata.
+`tests/dom/git-panel-behavior.js` checks the commit’s header order.
+`tests/test_page_header_chrome.py` draws both headers with their Diff summaries and
+checks the row order, type sizes, title gap, equal compact row heights and gaps, and
+wrapped commit refs under the default and raised browser minimum font preferences.
+`tests/test_github_stack_page_chrome.py` measures the stack against the pull request in
+both themes at desktop and phone widths, including the members toggle.
 Its measurements are in
 [Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#page-headers).
 
@@ -618,8 +728,8 @@ plugin’s `authorLabel` builds every author on a pull request’s page through 
 form, with GitHub’s avatar, so the box is one size on both pages and core reaches no
 plugin for it. A pull request’s author with no usable avatar shows the glyph too, in the
 header and on a Conversation card head, so the two pages read alike whether GitHub gave
-an avatar or not. A Pulls row, a dense list whose avatar comes with its row, passes
-`placeholder: false` and draws no box for an author without one.
+an avatar or not. A Pulls sidebar row shows the person glyph when the author has no
+usable image. A stack menu member with a missing avatar shows the login alone.
 A commit’s page has no source of avatars of its own, so its author shows the glyph.
 `tests/dom/actor-identity-session.js` holds what each form draws
 (`cli-ui-actor-identity.tryscript.md`), `test_a_person_is_one_identity_on_every_page` in
@@ -642,8 +752,10 @@ search or the process has got, not what a list holds.
 In every count summary, each number is bold and the words around it keep the line’s
 weight, so the counts read at a glance and two of them read against each other.
 One token sets the weight, `--count-numeral-weight` in the shell’s stylesheet, which is
-`--weight-bold`, the weight of the [inline change stats](#inline-change-stats) and of a
-[pull request’s number](#pull-request-numbers).
+`--weight-bold`, the weight of the
+[inline change stats](project/architecture/arch-plugin-diff-interface.md#inline-change-stats)
+and of a
+[pull request’s number](project/architecture/arch-plugin-github-interface.md#pull-request-numbers).
 Every count’s numeral takes it, a count summary’s `.summary-number` and a
 [heading’s tally](#heading-tallies), `.heading-tally-figure`, and none borrows
 `--pull-number-weight`, which a pull request’s number, and a stack’s position read with
@@ -663,8 +775,8 @@ ochre. A status count, “10 A”, is a file change status’s count and its let
 its rows carry, as one unit, `.summary-status-count`: both are bold, at
 `--count-numeral-weight`, and both are in the status’s color, which the shell’s status
 primitive on the same span, `.file-change-status`, sets
-([File Change Status](#file-change-status)), so each count reads as its status and the
-counts of a list read apart from one another.
+([File Change Status](project/architecture/arch-interface-git-history.md#file-change-status)),
+so each count reads as its status and the counts of a list read apart from one another.
 Each status’s color keeps a text’s 4.5:1 contrast, at the line’s size and bold weight,
 on every ground a count summary is drawn on, the page, the sidebar, a hovered header,
 and a tooltip, in both themes.
@@ -690,11 +802,12 @@ its place, and a status count as `{status, letter, count}`; “12,797 files” i
 `[{status: "added", letter: "A", count: "10"}]`. They have one painter, in
 `static/formatters.js`, which paints each kind in its one class: the shell paints
 through `countPartsHtml` and `countPartsNodes` on `window.MetabrowserFormatters`, and a
-plugin through the SDK’s `metabrowser.countPartsNodes` ([plugins](plugins.md)), as the
-Diff summary and the Checks summary do.
+plugin through the SDK’s `metabrowser.countPartsNodes`
+([plugins](plugin-sdk-reference.md)), as the Diff summary and the Checks summary do.
 What a change set holds is said once, by `changeSummary` beside them, as its file count
-and its [brief change line](#brief-change-line): the Diff summary’s header and a
-commit’s hover card say it in its words.
+and its
+[brief change line](project/architecture/arch-plugin-diff-interface.md#brief-change-line):
+the Diff summary’s header and a commit’s hover card say it in its words.
 The words and numbers of one phrase sit in one inline element: in a flex line, as a
 navigation metadata line is, each would be an item of its own, parted by the line’s gap
 and read as a run of its own.
@@ -704,15 +817,16 @@ keeps it.
 
 | Count summary | Where its numbers are painted |
 | --- | --- |
-| The [Diff summary](#diff-summary)’s header and its fallback totals line, on a commit’s page, in a pull request’s header, and in a patch’s toolbar | `renderDiffSummary` and `summaryOrTotals` in the diff plugin’s `diff-view.js`, through `metabrowser.countPartsNodes` for its file count and `metabrowser.changeLine` and `metabrowser.changeLineNodes` for the [brief change line](#brief-change-line) after it, from `describeChanges` (`filesParts`, `line`) and `plainTotals` (`filesParts`, `change`), with its status counts and its muted dots and commas, and through `listedNote` for a list cut short, “(2,000 listed)”; its line totals are the inline change stats, bold already |
-| A commit’s totals line, in its Diff summary’s place until the commit’s diff draws the summary there, and where it is not drawn | `renderCommitTotals` in `static/git-panel.js`, through `changeSummary`, `countPartsHtml`, and `changeLineHtml`, in the Diff summary’s words and paint ([Git Commit Summary](#git-commit-summary)) |
+| The [Diff summary](project/architecture/arch-plugin-diff-interface.md#diff-summary)’s header and its fallback totals line, on a commit’s page, in a pull request’s header, and in a patch’s toolbar | `renderDiffSummary` and `summaryOrTotals` in the diff plugin’s `diff-view.js`, through `metabrowser.countPartsNodes` for its file count and `metabrowser.changeLine` and `metabrowser.changeLineNodes` for the [brief change line](project/architecture/arch-plugin-diff-interface.md#brief-change-line) after it, from `describeChanges` (`filesParts`, `line`) and `plainTotals` (`filesParts`, `change`), with its status counts and its muted dots and commas, and through `listedNote` for a list cut short, “(2,000 listed)”; its line totals are the inline change stats, bold already |
+| A commit’s totals line, in its Diff summary’s place until the commit’s diff draws the summary there, and where it is not drawn | `renderCommitTotals` in `static/git-panel.js`, through `changeSummary`, `countPartsHtml`, and `changeLineHtml`, in the Diff summary’s words and paint ([Git Commit Summary](project/architecture/arch-interface-git-history.md#git-commit-summary)) |
 | The Files totals, tracked and ignored, and the live figures | `treeSummaryHtml`, `treeSummaryCountHtml`, and `treeSummarySizeHtml` in `static/navigation.js` |
 | The Files filter’s remark, “Filtered to 1,234 files.” | `filteredTallyParts` in `static/tree-filter-model.js`, painted by `_renderFilteredTally` in `static/app.js` in one span of its line |
 | The Commits tally | `renderHistorySummary` in `static/git-panel.js` |
-| The Pulls count, “448 PRs on owner/repo” | `.github-pulls-total` in the GitHub plugin’s `pulls-panel.js` |
-| A pull request’s Checks summary, “3 success · 1 failure” | `paintChecks` in the GitHub plugin’s `pull-page.js`, through `metabrowser.countPartsNodes`, its dots `.summary-punctuation` in a line muted already, each saying a comma in its place |
+| The Pulls count, “448 pull requests · 12 open” | `.github-pulls-total-line` in the GitHub plugin’s `pulls-panel.js` |
+| A Pulls stack row’s size, “Stack #286 · 4 pulls” | `paintStackRow` in the GitHub plugin’s `pulls-panel.js`, through `metabrowser.countPartsNodes`, after the stack’s label ([Stack Groups in the Pulls Tab](project/architecture/arch-plugin-github-interface.md#stack-groups-in-the-pulls-tab)) |
+| A pull request’s Checks summary, “Some checks were not successful: 1 failing · 3 successful” | `paintChecks` in the GitHub plugin’s `pull-page.js`, through `metabrowser.countPartsNodes`, after `gh`’s headline, its dots `.summary-punctuation` in a line muted already, each saying a comma in its place |
 | A commit’s files outside the served folder, “2 files outside this folder” | `renderCommitDetail` in `static/git-panel.js`, in one span of its line |
-| A commit’s hover card, “32 files changed · 56.9 KB compressed (193.9 KB raw diff)” over “4 A, 28 M · +1,921 −160” | `renderCommitChangeStats` in `static/git-panel.js`, through `changeSizeLineHtml`, `changeSummary`, and `changeLineHtml`, in the size line’s and the Diff summary’s words and paint ([Git Commit Summary](#git-commit-summary)) |
+| A commit’s hover card, “32 files changed · 56.9 KB compressed (193.9 KB raw diff)” over “4 A, 28 M · +1,921 −160” | `renderCommitChangeStats` in `static/git-panel.js`, through `changeSizeLineHtml`, `changeSummary`, and `changeLineHtml`, in the size line’s and the Diff summary’s words and paint ([Git Commit Summary](project/architecture/arch-interface-git-history.md#git-commit-summary)) |
 
 The rule does not reach a number that is not a count summary’s:
 
@@ -779,6 +893,25 @@ root-size change near a responsive breakpoint can select a different heading tie
 Verify the type boundary at a pane width that stays in the same band and confirm
 computed sizes are identical at two browser root sizes.
 
+### Main View Gutter
+
+The main view’s gutter, `--content-padding-x`, and its block pad, `--content-padding-y`,
+step up with the window, so a wide window’s page has room against the navigation pane
+and the window’s edge, and a narrow window keeps its tight gutter.
+The narrow values are the `:root` rule’s in `static/styles.css`, and the window steps
+are the `@media (min-width: …)` rules right after that block, with the measurement that
+set them.
+
+The window decides rather than the main view, which is the one place the shell sizes
+against the viewport: hiding the navigation pane changes the main view’s width, and a
+gutter keyed to it would jump at every toggle.
+Everything made from the two tokens follows, the view header’s top pad and corner inset,
+the chevron centered in the gutter, and every plugin that pads by them.
+A view header’s narrow container condition is computed from the narrow gutter; see the
+comment beside the steps for the one case, a navigation pane dragged very wide in a wide
+window, where that is not exact.
+`tests/test_reading_column_chrome.py` measures the steps in headless Chrome.
+
 ### Reading Width
 
 Prose reads at a width the reader sets, in **characters**, through “Max text width” in
@@ -842,15 +975,23 @@ outer gutter. KPress’s card and `--doc-measure` cap the reading column.
 In KPress’s wide document band, a document with a table of contents puts the sticky
 KPress rail to the right of the prose.
 A thumbnail sits above the prose.
-A wide table scrolls inside the column beside a rail.
-In a single column it can use available space to the right of the text.
+In KPress’s wide document band, a standalone table can grow past the prose column to its
+natural width, up to the room in the reading pane.
+The prose keeps its reading measure.
+A sticky table of contents sits at the pane’s trailing edge on a page with a top-level
+table, leaving the area before the rail available for the table.
+A table that needs more room scrolls in its own container.
+`tests/test_reading_column_chrome.py` measures the layout using the pipeline
+architecture document’s three-column table.
 
-Below that band, KPress’s icon opens the overlay from the trailing gutter to keep the
-beginning of each line clear.
-The Folder Overview README shares the same prose edge and maximum measure.
+In medium and narrow panes, tables follow KPress’s own layout, and the table of contents
+opens from the trailing gutter to keep the beginning of each line clear.
+The Folder Overview README shares the same prose edge and maximum measure, and its
+tables stay within its panel.
 Its panel headings and bodies follow the document card’s outer edge.
 Their text starts on the active tab’s label rather than at the README’s responsive inner
-inset; see [Folder Overview Is a Panel Stack](#folder-overview-is-a-panel-stack).
+inset; see
+[Folder Overview Is a Panel Stack](project/architecture/arch-interface-files.md#folder-overview-is-a-panel-stack).
 It keeps the table of contents the same file has opened on its own: in the wide band the
 rail sits to the right of the card’s edge, and below it the overlay’s toggle keeps its
 trailing gutter; see [Embedded Document Navigation](#embedded-document-navigation).
@@ -870,7 +1011,7 @@ description sat a few pixels inside the border and read as touching it (owner,
 | Box | How it takes the token |
 | --- | --- |
 | A pull request’s description, a comment, a review, and a review comment | `.github-pull-text`’s padding is `--github-pull-text-inset`, which the page sets to the token |
-| The head of those cards, a commit’s row in the Conversation, and a review comment’s hunk lines | The same `--github-pull-text-inset`, so a head’s avatar and the text under it start at one x, and the timeline’s line down the avatars’ centers moves with them ([Conversation Timeline](#conversation-timeline)) |
+| The head of those cards, a commit’s row in the Conversation, and a review comment’s hunk lines | The same `--github-pull-text-inset`, so a head’s avatar and the text under it start at one x, and the timeline’s line down the avatars’ centers moves with them ([Conversation Timeline](project/architecture/arch-plugin-github-interface.md#conversation-timeline)) |
 | A commit’s message on its page | `.git-commit-body`’s inline padding, a message set as a pull request’s description is |
 
 Four kinds of box keep their own padding, each for a reason:
@@ -894,6 +1035,93 @@ kind of box is added to the table.
 `test_boxed_prose_takes_one_inline_padding` holds the declaration and each box’s use of
 it, and `tests/test_github_pull_text_chrome.py` measures the padding the boxes lay out,
 in a wide and a narrow pane, with nothing padded twice and no overflow.
+
+### Rendered Diff Spacing
+
+Rendered diff table headers and alternating rows use the diff plugin’s
+`--diff-table-surface-bg`, a translucent version of KPress’s themed document surface.
+The neutral surface composes with the added or removed band beneath it, preserving both
+the table’s rhythm and the change tint.
+Text and borders stay opaque.
+Only `.diff-markdown` tables take this treatment; standalone Document and source tables
+keep their existing appearance.
+`tests/test_diff_markdown_spacing_chrome.py` compares actual table paint in both themes
+and checks the standalone table with the diff stylesheet enabled and disabled.
+
+A rendered Markdown diff, in a pull request’s Changes and Docs, is the document it
+compares, so it spaces its blocks as the Document view of the same text does: the
+distance from one block’s text to the next block’s is the Document view’s, between two
+unchanged blocks, beside a changed one, and with its removed blocks hidden, which leaves
+the new version. A reader who opens a file’s Document view and then its diff reads one
+rhythm.
+
+Each block of the diff is a row of its own, `.diff-markdown-block` in the diff plugin’s
+`styles.css`, and a row sets no block padding or border.
+So a block’s KPress margins pass through its row and collapse with the next row’s, as
+two blocks of the document collapse.
+A row used to pad its block and keep the block’s margins inside it, so two blocks’
+margins added up, and an h2 sat well below where the document puts it
+([Rendered Diff Block Spacing](../explorations/performance-loop/design-rule-measurements.md#rendered-diff-block-spacing)
+has the before and after).
+
+- **A change’s band** (its fill and its change gutter) is one box for each run of
+  changed blocks of one kind, so consecutive added blocks read as one band and
+  consecutive removed blocks as another, with nothing between them.
+  `changeRuns` in the diff plugin’s `diff-markdown.js` places each run of changed rows
+  in a `.diff-markdown-change`, and each run of one kind in it in a
+  `.diff-markdown-run`, whose `::before` draws the band; a row draws none.
+  Neither wrapper sets block padding or a border or starts a formatting context, so the
+  rows’ margins collapse through them as they do through a row, and the band, which is
+  drawn rather than laid out, moves no text: a block sits where it sits with no band at
+  all. The band spans the run’s rows and the space between them, and reaches
+  `--diff-markdown-band-extent` past the first row’s text and the last row’s, behind the
+  text of every block, since the article isolates its paint.
+  Current hides a change’s removed runs, and the change then draws one added band across
+  the runs left, which draw none, so the edits it shows read as one band too.
+  A removed run meets an added run only across the space between two blocks, and the
+  extent is half the least of those, so their bands meet there at most and never overlap
+  into a darker seam. An article drawn a chunk at a time joins a chunk to the change on
+  either side of it (`joinChanges`), so a run that crosses chunks is still one box.
+  When each row drew its own band, two changed blocks in a row left the document’s space
+  between them unpainted, less the two extents: a 24 px gap from a paragraph to an added
+  h2.
+- **A list or a quote split into rows**, as a changed list is, one row per item, reads
+  as one: between two rows of one list or quote, its own margins give way, so its items
+  are spaced as KPress spaces them inside it, and its first and last rows keep the
+  margins that set it apart in the document.
+- **KPress’s rules that key on a previous sibling** see none, since the previous block
+  is in another row. A paragraph straight after an h4, h5, or h6, which KPress sets close
+  under it, is joined across rows, and past the removed run that Current hides, which
+  leaves the heading the block before the paragraph.
+  `h2 + h3` is not: joining it would restate KPress’s margin, so an h3 straight after an
+  h2 keeps the space it has after a paragraph, a little more than the document’s.
+  `markJoins` in `diff-markdown.js` marks each row from the rows shown before and after
+  it, so no selector has to name the changes, runs, hidden removed runs, or chunk edges
+  that may lie between two rows; a list or quote continued past a hidden removed item
+  joins the same way.
+- **The fold of unchanged blocks** is the diff’s [fold bar](#fold-expanders) and the
+  group it opens, whose rows are its content.
+  The group clips its content with `overflow: clip` where a code file’s fold uses
+  `hidden`, which would start a formatting context and keep the last block’s margin
+  inside the open fold.
+- **A table** is the one block the rule does not reach yet.
+  `withoutRenderWrappers` in `static/inert-html.js` unwraps the `<div>` KPress keeps
+  around a table when it is the block’s only element, so the diff’s table has no
+  `.kpress-table-wrap` and none of the wrapper’s margins.
+  So an edited table’s removed and added versions have no space between them, and their
+  bands overlap by two extents.
+
+`tests/test_diff_markdown_spacing_chrome.py` measures the diff, the diff with its
+removed blocks hidden, and both versions’ Document views in Chrome, in the serif and the
+sans reading font, and holds every gap to the document’s and the h2-to-h3 case to the
+h3’s own space. No test restates the band’s geometry or colors: the band is one box per
+run by construction, and `tests/dom/diff-markdown-session.js` fails on any rendered row
+placed otherwise, a changed row outside a run of its kind, two runs of one kind side by
+side, or two changes side by side, through every step it plays, a long document’s chunks
+drawn out of order among them.
+It and `tests/dom/diff-current-session.js` also fail on a row shown without its joins,
+or with joins the rows shown around it no longer make.
+`tests/test_diff_markdown_fold_chrome.py` measures the fold closed and open.
 
 ### Embedded Document Themes
 
@@ -921,8 +1149,10 @@ Metabrowser requests KPress’s normalized TOC collapse depth `1`, which keeps t
 top-level section spine visible and lets scroll-follow open the active deeper branch.
 At KPress’s wide document band, the docked TOC is a borderless rail with a hidden but
 scrollable scrollbar.
+The docked rail fades in with the shared reveal motion.
 The narrow overlay drawer keeps its border and visible scrollbar so it remains distinct
 from the document it covers.
+The drawer and its backdrop open and close with the shared disclosure timing.
 
 The overlay’s toggle belongs to its document.
 It fades in once the pane has scrolled past KPress’s threshold and the reader has
@@ -1017,27 +1247,35 @@ header says what KPress lacks.
 
 ## Repository Details
 
-The root name in the navigation column opens Home.
-The chevron beside it opens the root’s details.
+The root icon and name in the navigation column link to Home.
 The folder glyph identifies a local folder, a Git checkout, or a cloud mirror.
-The menu shows the local path, file count, and size when available.
+The adjacent Info button opens the root’s details.
+Its accessible name and tooltip identify the kind, for example “Local folder details”.
+The tooltip clears while the menu is open.
+The circled i has a distinct dot and foot at sidebar size.
+It uses the shared icon-only button with muted ink at rest and the same highlight on
+hover, focus, or while the menu is open.
+Its button owns the open state and closes as
+[every menu closes](#every-menu-closes-alike).
+
+The menu shows information about the folder, including its local path, file count, size,
+and commit when available.
 Mirrors and pinned checkouts include a short note about where the files come from.
-A menu chevron points down at rest and while its menu is open.
-The trigger keeps its hover highlight while the menu is open.
-The macOS title-bar folder chooser follows the same convention with the platform’s
-chevron and fill.
+The branch or tag and its actions are in the [Files revision row](#the-ref-selector).
 
 If the root has a recognized GitHub repository, its URL appears above **Copy Link** and
-**Open in Browser**. A page’s **View on GitHub** menu uses the same action rows and
-icons with the current page’s URL.
+**Open in Browser**. The copy glyph and external arrow are the same as those in the
+[ref action menu](project/architecture/arch-interface-git-history.md#action-menu) and
+the [View on GitHub menu](#view-on-github), which operate on their own destinations.
 
 ## View on GitHub
 
 Every page that github.com has a page for has one **View on GitHub** button, in the same
 place: its header’s [corner](#view-headers), at the end of the title’s first line, its
-label on the title’s baseline, on a file’s, a folder’s, a pull request’s, and a commit’s
-page alike. It is the one way to a page’s github.com counterpart, so no page also links
-to it from its metadata.
+label on the title’s baseline, on a file’s, a folder’s, a pull request’s, a native
+stack’s, and a commit’s page alike.
+It is the one way to a page’s github.com counterpart, so no page also links to it from
+its metadata.
 
 ```text
  ( [GitHub] View on GitHub | v )
@@ -1107,9 +1345,12 @@ page builds a github.com URL itself.
 `PAGES` in that module is this table, and `tests/test_counterpart.py` holds the two
 together.
 
-Each counterpart is `https://github.com/<owner>/<repository>/` followed by the shape
-below. `<sha>` is the commit the page shows its content from: a pin’s, or, for the
-working tree, the newest commit origin has in `HEAD`’s history.
+Each counterpart starts with `https://github.com/<owner>/<repository>`. At the
+repository root, the default branch opens that URL and a named nondefault branch opens
+its branch tree.
+For a file or folder, `<ref>` is the branch or tag when the last fetched
+version has the path, and otherwise the commit.
+For a working tree, that commit is the newest one origin has in `HEAD`’s history.
 That is `HEAD`’s own commit once it is pushed, and before then its merge base with the
 upstream branch, or else with origin’s default branch.
 So neither unpushed commits nor a file’s local edits take a page’s button away: it links
@@ -1121,22 +1362,27 @@ Every page also has none when the served folder has no repository on github.com
 
 | Page | Counterpart | Other reasons it has none |
 | --- | --- | --- |
-| `/view/<path>` | `blob/<sha>/<repo path>` | `uncommitted`, `untracked`, `ignored`, `missing`, `not_on_origin` |
-| `/view/<path>/` | `tree/<sha>/<repo path>` | `uncommitted`, `untracked`, `ignored`, `missing`, `not_on_origin` |
-| `/view/` | `tree/<sha>/<served prefix>`, or `tree/<sha>` at the repository root | `uncommitted`, `untracked`, `ignored`, `missing`, `not_on_origin` |
-| `/pull/<n>`, `/pull/<n>/files`, `/pull/<n>/checks` | `pull/<n>`, `pull/<n>/files`, `pull/<n>/checks` | None |
+| `/view/<path>` | `blob/<ref>/<repo path>` | `uncommitted`, `untracked`, `ignored`, `missing`, `not_on_origin` |
+| `/view/<path>/` | `tree/<ref>/<repo path>` | `uncommitted`, `untracked`, `ignored`, `missing`, `not_on_origin` |
+| `/view/` | `tree/<ref>/<served prefix>`, or repository URL or `tree/<name>` at the repository root | `uncommitted`, `untracked`, `ignored`, `missing`, `not_on_origin` |
+| `/pull/<n>`, `/pull/<n>/conversation`, `/pull/<n>/files`, `/pull/<n>/guided`, `/pull/<n>/checks` | `pull/<n>`, `pull/<n>`, `pull/<n>/files`, `pull/<n>`, `pull/<n>/checks` | None |
 | `/pull/<n>/files/<path>` | `pull/<n>/files#diff-<hash>` | None |
 | `/commit/<sha>` | `commit/<sha>` | `not_on_origin` |
 | `/commit/<sha>/<path>` | `commit/<sha>#diff-<hash>` | `not_on_origin` |
 | `/pulls` | `pulls` | None |
+| `/stack/<n>`, `/stack/<n>/guided`, `/stack/<n>/docs`, `/stack/<n>/changes`, `/stack/<n>/changes/<path>` | `stack/<n>` | None |
 
 `CounterpartReason`, beside `PAGES`, says what each reason means.
 A file and a folder are told apart by the commit’s tree, not by the trailing slash.
 There is no page of a branch’s commits to map: the Commits tab is a pane, not an
 address. The pull requests’ list, `/pulls`, has a counterpart but no header to hold the
 button yet. Every other page in the table draws it: a file’s, a folder’s, and the served
-root’s view header, each of a pull request’s tabs and the changed file Changes is at,
-and a commit’s page.
+root’s view header, each of a pull request’s tabs and the changed file Changes is at, a
+commit’s page, and each of a native stack’s tabs.
+A stack’s page, each of its tabs, and each file its Changes is at open GitHub’s page of
+the whole stack, `stack/<n>`: the stack is the page’s subject, and its top member’s pull
+request is one member of it
+([The Stack Page](project/architecture/arch-plugin-github-interface.md#the-stack-page)).
 
 ## Control Families
 
@@ -1146,11 +1392,12 @@ Every button belongs to one role-specific primitive:
 | --- | --- |
 | Labelled action | `.btn` |
 | Icon-only action | `.icon-btn` |
-| Filter value or filter menu | `.chip` and its variants |
+| Filter value or filter menu | `.chip` and its variants, with `.chip-clear` the quiet reset ([Filter Controls](#filter-controls)) |
 | Exclusive choice among labelled values | `.chip-group[data-select="one"]` |
 | Menu row or segmented menu choice | `.menu-item` or `.menu-seg` |
 | Tab | `.tab-btn` |
 | Collapsible section title | `.section-disclosure-trigger` |
+| Lines or content folded in place, which a press shows | [`.fold-expander`](#fold-expanders) |
 | Action among links: a text action, below | The context’s text-action class, on `<a>` and `<button>` alike |
 
 These primitives share the type scale, radii, semantic colors, focus treatment, and
@@ -1160,19 +1407,28 @@ primitive class in the markup and must not recreate the primitive’s border, fi
 typography, or focus rules.
 Every non-submit button declares `type="button"`, and every icon-only button has an
 accessible action name.
+`test_every_plugin_button_carries_a_control_family_class` and
+`test_every_shell_button_carries_a_control_family_class` in
+`tests/test_plugin_design_consistency.py` hold every button the built-in plugins, the
+shell’s modules, and the server’s markup build to one of these, or to an allowlisted
+class with its reason.
+A control that asks for something again takes its word and its widget from
+[Refresh, Retry, and Reload Page](#refresh-retry-and-reload-page).
 
 A **text action** is an action that sits among links in a line of chrome, with no border
 or fill, because a bordered button would read as a different thing from the link beside
 it. It is a link when the page already has the address, and a real `<button>` when
 following it first switches the served pin, so that a new tab or a copied address never
 opens something a click would not.
-An action that opens nothing, such as a pull request’s Refresh, is always a `<button>`.
+An action that opens nothing, such as a pull request’s Retry, is always a `<button>`.
 Both forms look the same in their context, a tooltip and accessible name say which
 commit opens and whether the pin switches, and keyboard and screen-reader users still
 get the element they expect.
-The diff file bar’s [View file and View on branch](#diff-file-bar), and
-[Browse code, a review comment’s file, Refresh, and Switch to the head](#chrome) on a
-pull request’s page, are text actions.
+The diff file bar’s
+[View file and View on branch](project/architecture/arch-plugin-diff-interface.md#diff-file-bar),
+and
+[Browse code, a review comment’s file, and Retry or Fetch](project/architecture/arch-plugin-github-interface.md#chrome)
+on a pull request’s page, are text actions.
 A sortable column header’s label, `.agents-sort` in the session table, is a text action
 in this sense: a bordered button inside a header would read as a different thing from
 the label it sits in.
@@ -1183,29 +1439,135 @@ Each context sets one look for the `<a>` and the `<button>`, box included: a `<b
 is always an atomic inline box, so where a label can wrap, the `<a>` is one too, and
 what follows a wrapped label starts on the next line in both forms.
 
-### External GitHub Links
+### Refresh, Retry, and Reload Page
 
-External GitHub destinations share a small inline icon beside the link label.
+**A control that asks for something again says which of four things it does, in one
+word, and a word means the same thing wherever it appears.** The words come from what
+the control does, not from where the answer comes from:
+
+| Word | What it does | Where |
+| --- | --- | --- |
+| Refresh | Asks for the current state of what the view shows, in place: the page stays, and what is on screen stays until the answer replaces it ([Refreshing Content](#refreshing-content)). The answer may come from the disk, the repository, GitHub, or a mirror’s origin; the reader asks for the same thing, so the word is the same | The top of the navigation pane on every page and under every tab, for everything the page shows; the Commits tab after “No commits yet.” |
+| Fetch | The first ask for something not held at all, where there is nothing yet to refresh | A pull request’s status line before its record, and the Changes body’s “Changes have not been fetched.” |
+| Retry | Asks again for what failed, beside the sentence that says what failed | A pull request’s status line after a failed fetch or refresh, the Changes body, a page of history, a commit a mirror lacks, a folder Overview panel |
+| Reload page | Reloads the whole page, as the browser’s Reload does, where the page itself is out of date | The ref selector’s and the freshness row’s “The server now serves another revision” |
+
+- **A label is the verb alone.** The sentence beside the control says what it acts on,
+  so a failed page of history reads “Could not load these commits.”
+  and then Retry, never “Retry loading history”.
+  Reload page names the page because the page is what sets it apart.
+- **Prose uses the same words.** A sentence that sends the reader to the browser says
+  “Reload the page to try again.”, and one that points at a Refresh on screen names it
+  by its label, Refresh.
+  Nothing says “Refresh the page”: Refresh never reloads the page, so the phrase would
+  name the one thing it does not do.
+  A lowercase “refresh to try again” names no control, so it says “Reload the page”
+  instead. Such a sentence is a reader message’s one remedy, and
+  [Reader Messages](design-system-messages.md#what-a-message-contains) holds the rest of
+  it: one statement, at most one remedy, no internals.
+- **The same widget for the same word.** A `.btn` in a toolbar or after a notice’s
+  sentence; a [text action](#control-families) in a line of chrome among links, as a
+  pull request’s Retry or Fetch ends its status line; and an
+  [icon button](#every-icon-only-control-is-the-same-control) in the navigation’s
+  header, where the navigation’s Refresh stands just before the Metabrowser menu’s gear
+  on every page, as a circular arrow named Refresh.
+  The server writes it into the page, glyph and all, so nothing in the header appears or
+  moves after the first paint.
+  While a refresh is running, the button stays in place with `aria-disabled` and a
+  spinner in the glyph’s slot.
+  A quick press shows the spinner briefly, including when the data was already fresh.
+- **One Refresh for the page.** The Refresh at the top of the navigation refreshes
+  everything the page holds that can be read again, each part through the path it
+  already had: the mirror’s or origin’s fetch, the pull request or Stack Overview in the
+  main pane, the Files tree with the file or folder the pane shows, the Pulls list, the
+  Commits history, which follows the revision the server serves, and the branch and tag
+  chooser’s list while it is open.
+  A checkout’s working tree has no fetch its page waits for, so there the origin is
+  fetched last, in the background, after the disk and the history are read again
+  ([The Ref Selector](#the-ref-selector)). It refreshes what is on screen first, the tab
+  in front and what holds the main pane, then what is behind the other tabs, so a tab
+  turned to next is already fresh.
+  Within each half the fetch comes first, since every other part reads what it brings.
+  The button waits while the parts on screen refresh.
+  Each part keeps its own busy state while it runs.
+  The Refresh tooltip reports the most specific available completed read.
+  A pull request shown in the main pane takes precedence.
+  Stack Overview gives the oldest known member fetch time.
+  The next fallbacks are the Pulls catalog when in front and the source’s last fetch or
+  checkout observation.
+  When a GitHub CLI receipt includes measurements, a second line gives the number of
+  answered requests, response body size, elapsed time, and provider.
+  The measurements describe that read, while Git, inventory, and other work keep their
+  own event log spans.
+  Older cached data can give its time without a measured receipt.
+  `static/refresh-plan.js` holds the one order, and `cli-ui-refresh-plan.tryscript.md`
+  shows it for each screen.
+  A pull request’s page has no Refresh of its own.
+  The freshness row below the navigation appears for fetch progress, source issues, and
+  actions tied to a revision.
+  The page offers Fetch or Retry only beside a sentence that says what it lacks or what
+  failed, so the reader still has a remedy with the navigation pane hidden; the Commits
+  tab’s Refresh after its two notices is the same kind of remedy.
+- **Keys.** The navigation’s Refresh, and Retry or Fetch on a pull request’s status
+  line, are situational and numbered; the status line’s is the page’s one way to ask
+  again while the navigation pane, and its numbers, are hidden.
+  The navigation’s Refresh comes first in reading order, so it is `1` under every tab,
+  and the numbers after it follow from there.
+  Other Retries and Reload page are rare and take no key ([The Rules](#the-rules)).
+
+The owner found the Pulls tab’s Reload and a pull request’s Refresh doing the same thing
+under two names (2026-11-24); before that a Reload meant three different things.
+The owner then asked for one Refresh that refreshes the page and the list together
+(2026-11-25), so the page’s own Refresh went, and the same day for it to be an icon at
+the top of the navigation, beside the gear, then for it to refresh everything the page
+shows under every tab, the parts on screen first; the freshness row’s pressable age went
+with that. `test_asking_again_has_one_word_for_each_meaning` in
+`tests/test_browser_copy.py` holds the shipped browser code to these words: no “Refresh
+the page”, no lowercase “refresh to”, no Reload that does not name the page, and none of
+the labels this replaced.
+It reads what a reader could see through the reader-message check’s extractor, so a
+console line or an error’s own text is not held to it.
+
+### Link Destination Icons
+
+An icon that identifies a link’s destination goes before its label in reading order.
+The icon stays on the same line as the adjacent label text.
+The rest of the link wraps with the surrounding prose.
+Inline icons use their glyph’s natural width and a thin space beside the label.
+Link cards use the navigation row’s icon gap.
+A resolved file link, its tooltip, and the file’s navigation row use the same file-type
+glyph and theme-aware color.
+The icon is hidden from assistive technology, and the link keeps its authored label and
+navigation.
+
+The shared link decorator owns both kinds of inline icons.
+It groups the icon with the adjacent character and leaves the remaining label in the
+normal inline flow. The Chrome link-card test narrows a paragraph until the icon and
+first word move together and later words wrap.
+
+#### External GitHub Links
+
 General GitHub, CLI, documentation, gist and API links use the GitHub mark.
 Canonical issue and pull-request addresses use a neutral entity icon when their state is
 unknown. Matching PR metadata supplies the existing open, closed, draft or merged icon;
 the address alone never establishes a state.
-The explicit **View on GitHub** action uses the GitHub brand mark before its text,
-including when its destination is a PR. Other PR references retain their entity/state
-icon. Icons preserve text, wrapping, focus and safe external-navigation attributes.
+The explicit **View on GitHub** action uses the GitHub brand mark even when its
+destination is a PR. Other PR references use their entity or state icon.
+The link keeps its focus behavior and safe external navigation attributes.
 
 Use the shared `decorateExternalLink` view helper after source-link localization and
-sanitization. A link localized to a served file stays internal.
-The decorator adds no metadata request, remote image or SVG fetch, observer, or
-document-wide scan. It uses the existing on-demand SDK view bundle and app-owned icon
-markup; document sanitization keeps its allowlist.
+sanitization. The link card uses the same destination icon
+([Tooltips on Links](#tooltips-on-links)). The decorator adds no metadata request,
+remote image or SVG fetch, observer, or document-wide scan.
+It uses the existing on-demand SDK view bundle and app-owned icon markup; document
+sanitization keeps its allowlist.
 Rendered Markdown retains its existing enhancement budget; links beyond the admitted
 prefix keep their authored form.
 
 A link whose whole content is images, a badge, or the chip an image the page does not
 load becomes ([Images the Page Does Not Load](#images-the-page-does-not-load)), takes no
 mark: github.com draws none on one, and the mark wrapped onto a line of its own under a
-row of badges. A link with words of its own is marked as before.
+row of badges. A link with words of its own takes the icon before its content.
 `decorateExternalLink` decides this from the link’s content (`holdsImagesOnly`), so
 every caller, a trusted render and an untrusted one alike, gets it.
 
@@ -1220,8 +1582,13 @@ every image from the web with that box ticked, is its alt text in a small chip:
 `--radius-tag` corners, an image mark before the text
 ([Icon Catalog](design-system-icons.md#ui-chrome-and-actions)), and the address the
 image would have loaded in its tooltip (`data-tip-text`, as every tooltip is).
-The chip is the content of the link the image was in, so a badge keeps its destination,
-and an image that was in no link is in a link to the image, in the same chip.
+Inside a link with a card, as every link in rendered text has, that address is in the
+link’s card, “Image from” it, and the chip has no tooltip of its own, so the reader sees
+one ([Tooltips on Links](#tooltips-on-links)). The chip is the content of the link the
+image was in, so a badge keeps its destination, and an image that was in no link is in a
+link to the image, in the same chip.
+So it is always a [clickable chip](#clickable-and-static-chips), in the link’s ink,
+which a document’s lighter hover ink does not reach.
 It is a badge’s height, so a row of chips lies on one line as a row of badges does, and
 it never wraps its text: one wider than its line is cut with an ellipsis, and the
 tooltip has the rest.
@@ -1237,10 +1604,10 @@ state looks like.
 
 | Offers | Primitive | ARIA and keyboard | Used by |
 | --- | --- | --- | --- |
-| One of a few labelled values | `.chip-group[data-select="one"][data-layout="joined"]` | `radiogroup` of `radio` with `aria-checked`; one tab stop, arrow keys select | Split / Unified, Files / Bytes, Branches / Tags, and for a checkout Branches / Tags / Remotes |
+| One of a few labelled values | `.chip-group[data-select="one"][data-layout="joined"]` | `radiogroup` of `radio` with `aria-checked`; one tab stop, arrow keys select | Split / Unified, Diff / Excerpt / Full, Rendered / Source, Files / Bytes, Branches / Tags, and for a checkout Branches / Remotes / Tags |
 | Any of a set of labelled values | `.chip-group[data-select="many"]` | `group` of buttons with `aria-pressed`; each a tab stop | An agent log’s event types |
 | One of a few values in a menu, where the glyph is the label | `.menu-chooser` of `.menu-seg` | `group` of `menuitemradio` with `aria-checked`; each a tab stop | Theme and reading font |
-| One of a long list, named by its trigger | `.chip-menu-trigger` over a `.menu` | `aria-haspopup`, `aria-expanded`; the panel’s pattern within | Filter dropdowns, the source ref selector of a mirror and of a checkout |
+| One of a long list | A named trigger over a `.menu` | `aria-haspopup`, `aria-expanded`; the panel’s pattern within | Filter dropdowns and the Files revision chooser for mirrors and checkouts |
 | A boolean whose polarity has to be legible | `.filter-check` | A real checkbox | Show ignored |
 | A boolean with no room for a word | `.icon-btn[aria-pressed]` | A button with an accessible action name | The filter drawer |
 | A boolean in the Metabrowser menu | `.menu-row` holding a real checkbox, `.menu-check` | A real checkbox, its label the row’s | Block remote images |
@@ -1262,8 +1629,11 @@ Build a chip group with `metabrowser.filterControls.groupHtml` and `bind`, inclu
 outside a filter bar: an exclusive choice is the same control whatever it chooses.
 A consumer may repaint the group from its state on every change, and `bind` puts focus
 back on the chosen chip, so the arrow keys keep working.
-Show a Rendered | Source chooser only for a file with both formats available.
-A file that falls back permanently to Source has no format chooser.
+The [diff toolbar](project/architecture/arch-plugin-diff-interface.md#diff-toolbar) uses
+joined choices for the whole comparison.
+An eligible file uses **Rendered** | **Source** in its own header.
+Where only Source can be shown, Rendered stays dimmed and `aria-disabled`. Its tooltip
+and accessible name say why.
 
 `test_a_toggle_cannot_fork_the_family` fails when a stylesheet or a source states a
 toggle’s ARIA outside this family, and
@@ -1282,10 +1652,12 @@ underline at rest (rendered Markdown, Help, an event’s details) is unchanged, 
 ring is drawn that a context did not choose.
 
 A context that wants the link’s full treatment says so itself, as the
-[Link row](#chrome) of a pull request’s page does: `--link` and no underline at rest, an
-underline on hover, and the [focus ring](#focus-ring) with its outset offset, since a
-bare inline link’s box is its text.
-A link that sets its own ink, a Pulls row’s title, sets it on the link itself.
+[Link row](project/architecture/arch-plugin-github-interface.md#chrome) of a pull
+request’s page does: `--link` and no underline at rest, an underline on hover, and the
+[focus ring](#focus-ring) with its outset offset, since a bare inline link’s box is its
+text. A link whose content is a chip is never underlined, whatever its context says
+([Clickable and Static Chips](#clickable-and-static-chips)). A link that sets its own
+ink, a Pulls row’s title, sets it on the link itself.
 A new context does not add a rule of its own that only colors its anchors `--link`: the
 base already does. `test_a_link_no_rule_colors_is_the_link_color` holds the base and
 holds the three patches it replaced gone (older GitHub plugin rules that also set other
@@ -1306,6 +1678,22 @@ the controls that take it.
 `test_every_focus_ring_is_the_one_ring` fails a stylesheet, a plugin’s included, that
 writes a literal ring.
 
+A button or `summary` that no rule rings draws the same ring:
+`:where(button:focus-visible, summary:focus-visible)` in `static/styles.css` states it
+at zero specificity, as [the link base](#links-have-a-base-color) states a link’s color,
+so a family’s own rule wins and a control that sets no ring draws this one, not the user
+agent’s outline in the platform’s accent color outside its box.
+A diff file bar’s label drew the user agent’s until 2026-11-24. Links are not included:
+a link’s ring is its context’s. `test_a_control_no_rule_rings_takes_the_one_ring` holds
+the base.
+
+Any rule that rings a control wins over the base, and that includes KPress’s document
+sheet, which rings a `summary` inside `article.kpress` with a wider ring outside the
+box. A `summary` the app draws inside a KPress article therefore states the one ring
+itself. A rendered diff’s run of unchanged blocks draws the diff’s fold bar there, a
+`button`, which KPress does not ring, so it keeps the base’s;
+`tests/test_diff_markdown_fold_chrome.py` reads that ring with KPress’s sheets loaded.
+
 ### Text Fields
 
 A typed or chosen value that is not a button carries `.field`: its border, recessed
@@ -1316,15 +1704,99 @@ The source ref selector’s filter, the font-set picker, and the line-length num
 it in markup. `test_text_fields_carry_the_field_primitive` fails a field that restates
 what `.field` owns.
 
+### Chip Sizes
+
+| Use | Height | Components |
+| --- | --- | --- |
+| Compact labels and references | `--compact-chip-height`, including any border | Branches, tags, GitHub labels, ref chooser tags such as “checked out”, and links to referenced table rows |
+| Filters and other chip controls | `--chip-height` | Navigation filters, segmented chips, and removable table filters |
+| Status and file-type badges | The badge’s line plus its padding or border | Pull request states such as Merged, checks, and file headers |
+
+Compact chips share `--compact-chip-padding-inline` and `--radius-tag`. A bordered chip
+fits its line inside the shared height.
+For GitHub labels, set the outer box with `block-size: var(--compact-chip-height)`.
+Center the capital-height band with `text-box: trim-both cap alphabetic` and
+`align-content: center`, the same approach as file-header badges.
+Keep the line height equal to the space inside the border for engines without text-box
+support.
+
+The tag notch has extra leading room.
+A ref chip shows its full name in a tooltip when its label is cut off horizontally.
+
+A status chip beside running text shares the text’s alphabetic baseline
+([Row Text Shares a Baseline](#row-text-shares-a-baseline)). Its own size and the
+centering of its label inside its box stay the same.
+
 ### Badges
 
 A status or file-type badge takes its fill and ink from a `--badge-<tone>-bg` and
 `--badge-<tone>-text` pair, themed for both themes and held to 4.5:1 by
 `test_status_and_badge_inks_read_in_both_themes`; a failure and a front-matter error are
-one tone, `--badge-failed-*`. `.source-ref-selector-badge` is not a status badge but an
-outlined tag in the row’s muted ink: it shares `.file-header-badge`’s radius and no-wrap
-rule and not its filled, bold, taller box, since every ref row is placed at one row’s
-height.
+one tone, `--badge-failed-*`. Ref chooser tags use the outlined form in the row’s muted
+ink, at the shared [compact chip size](#chip-sizes).
+A badge is static, except where it is a link’s content, as a pull request’s readiness is
+([Clickable and Static Chips](#clickable-and-static-chips)).
+
+### Clickable and Static Chips
+
+**A chip says whether it is clickable, and the pointer’s answer is a ground, never an
+underline.** GitHub’s Primer draws it the same way: an interactive token changes its
+ground under the pointer, and a label or a state label shows nothing.
+
+- **A clickable chip** is a control itself, a link or button whose whole visible content
+  is the chip, or a chip a control is laid over.
+  It shows the pointer, paints a ground of its own under the pointer, draws the
+  [one focus ring](#focus-ring), and is never underlined, at rest, under the pointer, or
+  focused.
+- **A static chip** shows nothing under the pointer: the same ground, no pointer, and no
+  underline. A tooltip that explains it is fine, and the cursor stays the page’s.
+- **A selected chip** keeps its selected look under the pointer, and **a disabled chip**
+  (`aria-disabled`) is static.
+- **A chip that is a part of a larger control**, a badge in a log’s row or a ref chip in
+  the revision chooser’s row, is the row’s: the row answers the pointer, and nothing
+  underlines the chip.
+
+The rule is one block of `static/styles.css`, “Clickable and static chips”, which names
+the shell’s chip atoms once, in the list its rules share, and applies them by markup: a
+chip that is a link or a button, or the child of one, is clickable, and every other chip
+is static by having no rule.
+
+- **The hover ground is one layer over the whole chip**, `--chip-hover-overlay`, which
+  darkens a chip’s fill and its ink together in the light theme and lightens both in the
+  dark. So it works over any fill, a status tint, a label’s color, a trunk ref’s solid
+  ground, or none, with no token for each, and the ink keeps its contrast: laid under
+  the ink, the lowest clickable ink fell under 4.5:1 in the light theme.
+  Its alpha takes `--hover-bg`’s step over `--bg`, and the figures are beside the token.
+- **No context’s link rule reaches a chip.** A link or button that holds a chip is never
+  underlined, by an important rule for that one property: the readiness badge’s link
+  took the pull request header’s underline on hover, and an image’s chip a document’s.
+- **The ring is the chip’s** where a control’s content is a chip, since an inline link’s
+  own box is its line’s, not the chip’s.
+
+| Family | Class | Clickable | Static |
+| --- | --- | --- | --- |
+| Filter chip | `.chip`, in `.chip-group`, `.chip-toggle`, and `.chip-menu-trigger` ([Filter Controls](#filter-controls)) | Always: its family answers the pointer with `--hover-bg` ([Choosing Among Values](#choosing-among-values)) | Its count, `.chip-badge`, is a part of it |
+| Ref chip | `.git-ref`, from `mb.refChip` ([Branch Chips](project/architecture/arch-interface-git-history.md#branch-chips)) | As the button that opens its menu (`.git-ref-action`), or under the menu button a history row lays over it (`.git-ref-menu-hit`), which lays the ground | In a commit’s tooltip; in the revision chooser’s row, a part of the row |
+| Badge | `.file-header-badge` and its tones ([Badges](#badges)) | As a link’s content: a pull request’s readiness in its header, a link to the Checks tab | A state, a review, a check, a requirement, the Merge status verdict, a stack’s tally, a file header’s, and a session’s |
+| Image chip | `.mb-image-fallback` ([Images the Page Does Not Load](#images-the-page-does-not-load)) | Always: it is a link’s content, in a link’s ink that the document’s hover does not change | Never |
+| Label | `.github-pull-label` ([Label Colors](project/architecture/arch-plugin-github-interface.md#label-colors)) | Never | Its description is its tooltip |
+| Compact tag | `.source-ref-selector-badge`, `.github-pull-required` | Never | “checked out”, “default”, “Required” |
+| Table reference | `.table-ref`, a link to the referenced row | Always: the table plugin’s rule lays the same token, under its text ink | Never |
+| Table filter | `.table-chip` | Its remove control, `.table-chip-remove`, is a control of its own | The chip |
+| Key hint | `.kbd-badge` ([Badge Targets and the Shift Reveal](#badge-targets-and-the-shift-reveal)) | Never | It takes no pointer |
+
+`tests/test_chip_affordance_chrome.py` holds the rule in Chrome, in both themes, on the
+surfaces that draw chips: a pull request’s header, Checks, and Changes, the Pulls tab, a
+stack’s page, the Files tab, the revision chooser, the Commits tab, a commit’s page, a
+table, a filtered table, a document’s image chips, and a compressed file’s header.
+It finds every chip by its shape, not its class, and what control it is by what the
+pointer reaches at its middle, so a new chip is held without being named; it reads each
+ground from the page’s pixels, and each ink’s contrast on the ground under the pointer.
+`test_a_clickable_chips_hover_keeps_its_inks_contrast` in
+`tests/test_design_vocabulary.py` holds the inks of every chip that can be clickable to
+4.5:1 under the token in both themes, and
+`test_the_clickable_chip_rules_name_one_list_of_atoms` that every rule of the block
+names the same atoms.
 
 ### Status Text Inks
 
@@ -1349,7 +1821,9 @@ An empty list, `.recent-empty` or `.git-panel-empty`, is one look in every tab: 
 column’s inset, left-aligned, muted.
 A load that failed is not empty: it adds `.nav-error`, in the error text ink, as the
 lazy-folder, history, and ref-selector failures are.
-Amber (`--status-warning-text`) is for a degraded or partial result only.
+The warning ink (`--status-warning-text`) is for a degraded or partial result, and for a
+merge conflict, Primer’s severe warning
+([Pull Request Status Vocabulary](project/architecture/arch-plugin-github-interface.md#pull-request-status-vocabulary)).
 A failure says what could not be done in a sentence with a period; the HTTP status is
 for the console or a tooltip, never the visible text.
 
@@ -1405,13 +1879,15 @@ differently under one design.
 - **A folder’s row is one line, and the chevron is on it**, so a click anywhere on the
   row toggles its children ([Navigation Tree Folders](#navigation-tree-folders)), as a
   container file’s row does ([Container Rows](#container-rows)).
-- **A pull request in the Pulls tab is one item of three lines**, and only the third,
-  its change line, carries the chevron.
-  A click anywhere on the change line, the chevron or the values beside it, opens or
-  closes the changed files and opens no page.
-  A click on the title or the number’s line selects and opens the pull request and
-  expands nothing, because those lines belong to the item, not to the toggle
-  ([The Pulls Tab](#the-pulls-tab)).
+- **A pull request in the Pulls tab is one item, its link**, and its toggle is on its
+  last line: the lines the pull request changes and the chevron after them, the summary
+  the chevron expands
+  ([Diff Summary](project/architecture/arch-plugin-diff-interface.md#diff-summary)). A
+  click on the lines or the chevron opens or closes the changed files and opens no page.
+  A click anywhere else on the item, the title, the place, the number, the author, the
+  age, or the last line past the chevron, selects and opens the pull request and expands
+  nothing, because those parts belong to the item, not to the toggle
+  ([The Pulls Tab](project/architecture/arch-plugin-github-interface.md#the-pulls-tab)).
 
 The keyboard sees the item, not its lines: an item is one stop and one selection, and
 its keys are a folder’s ([Navigational Row Collections](#navigational-row-collections)).
@@ -1420,10 +1896,10 @@ item takes focus of its own.
 
 The item shows that it holds a narrower target.
 The whole item takes one `--hover-bg` ground under the pointer, as a Files row does, and
-while the pointer is on the toggle’s line the chevron also stands on a `--border` plate
-in `--text` ink, as an icon button’s glyph does on a plain ground.
-The plate covers the chevron’s slot alone, so the line’s status inks keep the grounds
-their contrast is held on.
+while the pointer is on the toggle the chevron also stands on a `--border` plate in
+`--text` ink, as an icon button’s glyph does on a plain ground.
+The plate covers the chevron’s slot alone, so the toggle’s inks keep the grounds their
+contrast is held on.
 For assistive technology the toggle is the item’s, as it is for the keyboard.
 Where the line is the item, as a folder’s row is, the line carries `aria-expanded`.
 Where the item is a tree’s item holding the line, as a Pulls item is, its stop carries
@@ -1432,9 +1908,10 @@ a tree’s item may own only items and groups, so a button inside it would make 
 invalid. The line’s words, hidden too, describe the item’s stop (`aria-describedby`).
 
 `tests/dom/github-pulls-row-lines-session.js` pins the rule for the Pulls item: a press
-on the chevron or the change line flips exactly that item and opens no page, a press on
-any other part changes no expansion, and only Space, Right, and Left change it from the
-keyboard, each on the item with focus.
+on the chevron or the lines flips exactly that item and opens no page, though they are
+in the item’s link, a modified or middle press on them flips nothing and opens no tab, a
+press on any other part opens the pull request and changes no expansion, and only Space,
+Right, and Left change it from the keyboard, each on the item with focus.
 `tests/dom/github-pulls-row-lines-chrome.mjs` measures the two hovers and the real
 presses in Chrome, and reads the line’s place in Chrome’s accessibility tree.
 
@@ -1457,9 +1934,20 @@ A button trigger declares `type="button"`, `aria-expanded`, and `aria-controls`;
 section uses `aria-labelledby` to preserve the visible heading as the accessible name.
 Collapsing an already mounted section hides its body without remounting or disposing its
 renderer. Overview panels start expanded on each mount.
-Markdown Frontmatter and Diagnostics disclosures start collapsed through the absence of
-the native `open` attribute.
-These defaults are not saved as user preferences.
+Markdown Frontmatter starts open in Values.
+Its tab bar sits close to the heading and leaves the same space before the content in
+Values, Tree, and Source.
+The bar uses the same divider as the Values table rows.
+Tree and Source fit short front matter to its content.
+Their panes scroll vertically when the content exceeds
+`--structured-excerpt-visible-lines` in `src/metabrowser/static/styles.css`. Tree opens
+the document root and budgets initial nested expansion so fields can be scanned at a
+glance. Tree rows fit the pane width.
+Source preserves the original line breaks and scrolls long lines within its pane.
+The scroll pane takes keyboard focus and uses the shared inset focus ring.
+
+Diagnostics starts collapsed and uses the same field and value table styling as
+Frontmatter. These defaults are not saved as user preferences.
 
 This pattern does not replace the navigation-tree disclosure.
 The tree keeps its leading chevron because that mark communicates hierarchy and shares
@@ -1468,12 +1956,23 @@ one activation target with folder navigation.
 ### One Chevron, One Row Contract
 
 Every disclosure chevron in the product is the same Lucide mark: the registry’s leading
-glyph on row-like targets (tree folders, tally tree, diff file bars) and the
-section-disclosure mask after heading-like titles, both in `--muted`, pointing right
-when closed and rotating to point down when open.
-Row-like activation targets share `--ui-row-height` and `--hover-bg`. These agreements
-are enforced by `tests/test_design_vocabulary.py`, which fails when a surface forks the
-glyph, the row height, or the hover token.
+glyph on row-like targets (tree folders, a Pulls stack’s row, tally tree, diff file
+bars) and the section-disclosure mask after heading-like titles, both in `--muted`,
+pointing right when closed and rotating to point down when open.
+A toggle that expands a diff summary is the one row-like target whose chevron comes
+after its words: the Diff summary’s header, and a Pulls row’s lines
+([Diff Summary](project/architecture/arch-plugin-diff-interface.md#diff-summary)); the
+stack page’s members toggle, “**2** Pulls”, is the shell’s summary toggle,
+`.summary-toggle`, as the Diff summary’s header it sits above is, one rule for both
+([The Stack Page](project/architecture/arch-plugin-github-interface.md#the-stack-page)).
+A [fold expander](#fold-expanders) takes no chevron: it sets withheld content back in
+place rather than opening a row’s children, so it draws its own pair of glyphs.
+Row-like activation targets share `--ui-row-height` and `--hover-bg`. A page header
+gives its summary toggles `--page-header-row-height` through `--summary-toggle-height`,
+so their controls fill the metadata row as their children open below.
+These agreements are enforced by `tests/test_design_vocabulary.py`, which fails when a
+surface forks the glyph, the row height, or the hover token, or puts the chevron on a
+fold.
 
 ### Row Text Shares a Baseline
 
@@ -1488,8 +1987,7 @@ unsettled rather than consistently offset.
 | --- | --- | --- |
 | File tree row, in Files and Recent | Name, age, size, and a container child’s change letter | Icon, chevron, activity spinner, loading skeletons |
 | Git history row | Subject, author, and age | Graph gutter, ref chips |
-| Pull request row, in [the Pulls tab](#the-pulls-tab) | The title, alone on the first line; the number’s line and the age, on the second | State icon, on the first line; chevron, on the change line |
-| Diff file bar | Change letter, path, change stats, and notes | Chevron, a Markdown, YAML, or JSON file’s **Rendered** \| **Source** chooser, View file or View on branch control, copy button |
+| Diff file bar | Change letter and path; change stats and notes, inside their box | Chevron, copy button, the box of change stats and notes, a Markdown, YAML, or JSON file’s **Rendered** \| **Source** chooser and its spinner, View file or View on branch control |
 
 The row keeps `align-items: center`, and each text child opts in with
 `align-self: baseline`. A box aligned to the baseline would sit its bottom edge on the
@@ -1503,6 +2001,24 @@ group reads as centered only while that box is no taller than the group.
 A tree row’s `--ui-row-height` is the name’s line box plus the row’s 2px pads, so change
 the row height and the name’s line height together.
 
+A chip has a text baseline too.
+A centered flex or grid row that puts chip labels beside text uses `.inline-text-row` in
+`static/styles.css`: its children share that baseline, while `.inline-text-box` leaves a
+sizing strut or an independent menu control centered.
+In a `.page-header-line`, `.inline-text-anchor` centers the text group’s body line with
+equal block margins in the shared envelope.
+Only the anchor takes these margins, so a badge enlarged by a minimum-font preference
+still fits the envelope.
+The pull request and stack ages and a guided review’s chip beside its step label use
+this rule. Inline prose already shares a baseline, and Checks and requirement rows use
+baseline flex or grid alignment.
+Standalone chips keep their own capital centering.
+`tests/dom/github-pull-header-chrome.mjs` and
+`tests/dom/github-stack-page-layout-chrome.mjs` put zero-height inline markers beside
+the actual label and adjacent text to measure their baselines, including the Merged
+state, stack tallies, guide steps, and Checks rows in both themes at wide and narrow
+widths. The existing page-header checks hold the row envelope and gaps.
+
 A header badge whose label changes in place sits in a slot as wide as its widest label
 from first paint, so the change moves nothing after it: a one-column grid of the badge,
 then a sizer of each label at no height, outside the badge so its trim still centers the
@@ -1510,9 +2026,13 @@ capitals. A run’s status badge is one, for Running, Live, Done, Failed, and Ru
 and a pull request’s state badge is another; `tests/dom/github-pull-header-chrome.mjs`
 checks both in Chrome.
 
-The diff file bar’s View file or View on branch control is a box beside the toggle, not
-text inside it, so it is set at the path’s own size and line height: text of one size
-and one line height centers onto one baseline.
+The diff file bar’s change stats and notes, and its View file or View on branch control,
+are boxes after the copy control, not text inside the toggle, so each is set at the
+path’s own size and line height: text of one size and one line height centers onto one
+baseline. The bar’s two groups
+([Diff File Bar](project/architecture/arch-plugin-diff-interface.md#diff-file-bar)) are
+centered rows of boxes too, and each, and the control between them, is centered in the
+bar, so the toggle, the control, and the chooser share the bar’s center.
 
 Two rows are deliberately not in the table.
 A [view header](#view-headers)’s eyebrow sets its text at one size and centers it.
@@ -1529,6 +2049,14 @@ aligning the two faces on one baseline would grow the line, so it stays centered
 was measured before a revision took its line’s size, and has not been measured again.
 [Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#row-baselines)
 has the offsets behind these three decisions.
+A [Pulls](project/architecture/arch-plugin-github-interface.md#the-pulls-tab) row left
+the table when its title took two lines: its run, title to author, is one flow of inline
+text, and its last line sets the lines, the chevron, and the age at one size on one line
+height and centers them.
+Aligned to a baseline, the number and the age had taken it from the line that held the
+number, a wrap whose first line can hold no text, and moved 6px when the author left
+that line (Chrome 152, at 200 and 180px); `tests/dom/github-pulls-row-lines-chrome.mjs`
+holds the last line still as the lines arrive.
 
 `test_row_text_shares_one_baseline` in `tests/test_design_vocabulary.py` checks this
 table against the stylesheets: every text slot opts in, and no rule that aligns to the
@@ -1537,37 +2065,118 @@ baseline matches a box, including a text slot in its box state.
 ### Fold Expanders
 
 A run of content withheld until asked for, such as a long stretch of changed lines in a
-diff, sits behind a full-width control at `--ui-row-height` carrying the same registry
-chevron, in `--highlight-bg`, hovering with `--hover-bg`. The label states the count it
-holds (`86 more changed lines`) and becomes the inverse when open (`Hide 86 lines`),
-because a control that hides its size is a control the reader cannot judge.
+diff, sits behind a full-width control at `--ui-row-height`, in `--highlight-bg`,
+hovering with `--hover-bg`. The label states the count it holds
+(`86 more changed lines`) and becomes the inverse when open (`Hide 86 lines`), because a
+control that hides its size is a control the reader cannot judge.
 A fold inside another disclosure stops its click, so expanding a fold never collapses
 its container. It is one primitive, `.fold-expander` in `static/styles.css`, on a button
 or a native `summary`. `test_section_headings_and_fold_expanders_are_primitives` holds
 it.
 
-One fold is not a row: a rendered Markdown diff’s fold of unchanged blocks (“6 unchanged
-blocks”) is a line in the document, with no borders, that expands in place in the
-rendered document. It has no box, fill, or rules, closed or open; its chevron starts on
-the blocks’ text edge; its label brightens from muted to `--text` under the pointer, as
-a document’s own disclosures in the shell do; and opening it sets the blocks it holds
-exactly as the unchanged blocks around them.
-`tests/test_diff_markdown_fold_chrome.py` measures it in Chrome.
+The control leads with the **expand/contract pair** that KPress’s table of contents
+draws for its expand-all button, not the registry’s chevron:
+
+| State | Glyph | Says |
+| --- | --- | --- |
+| Closed | Lucide `chevrons-up-down` | Expand: the withheld content opens here |
+| Open | Lucide `chevrons-down-up` | Contract: the content folds back into this bar |
+
+A chevron says a row holds children, and it turns as they open.
+A fold holds no children: what it withholds is the run’s own content, cut from its
+middle and set back in place, so opening it opens no level of a tree.
+The pair is the mark for expanding and contracting in place, the one a rendered
+document’s table of contents already draws for its expand-all control.
+
+The primitive draws the glyph, as a mask on `.fold-expander::before`, from the control’s
+own state: a button’s `aria-expanded` or a native summary’s `details[open]`. A fold’s
+markup holds only its words, so every fold, current or new, draws the pair without
+asking for it, and none can carry a chevron.
+The glyph is the chevron’s size, `--toggle-chevron-size`, and weight, in the place a
+chevron would take, muted at rest and in `--text` under the pointer or the focus ring,
+in both themes, and in `CanvasText` in forced colors, which would otherwise mask it out
+on the bar’s `Canvas`. It swaps at once when the fold opens; only the group the fold
+opens travels ([Disclosure Motion](#disclosure-motion)).
+`test_a_fold_expander_draws_the_pair_not_the_chevron` in
+`tests/test_design_vocabulary.py` holds the primitive, its two states, and that no fold
+builds or turns a chevron;
+[the icon catalog](design-system-icons.md#ui-chrome-and-actions) holds the drawings to
+KPress’s.
+
+Every fold of a diff is one **fold bar**, made by one factory, `foldExpander` in the
+diff plugin’s `diff-fold.js`: a code file’s long run of changed lines
+(`86 more changed lines`), the unchanged lines between a code file’s hunks
+(`63 unchanged lines`), and a rendered Markdown file’s run of unchanged blocks
+(`6 unchanged blocks`) draw the same bar, open and close alike, and differ only in what
+the group they open holds.
+Opening a Markdown fold sets the blocks it holds exactly as the unchanged blocks around
+them. A new kind of fold in a diff calls the factory rather than drawing a bar of its
+own. `tests/test_diff_markdown_fold_chrome.py` holds in Chrome that the two bars compute
+alike at rest and under the pointer, and that a fold bar and a native summary’s fold
+draw the pair in each state and theme, muted at rest and in the text’s ink under the
+pointer and the focus ring, and in `CanvasText` with forced colors emulated;
+`tests/test_diff_hunk_gap_chrome.py` holds that a gap’s bar draws the pair and computes
+as a changed run’s does under the keyboard’s ring too, that its separator ends in an
+ellipsis at a narrow width while its label stays whole, and that a gap opening above the
+pane leaves the reader’s row where it is at every frame.
+
+A hunk’s `@@` separator is such a bar where the diff can read the file’s lines, which a
+comparison can and a patch file cannot.
+The bar stands where the separator stood and keeps it after its label, muted as before
+(`63 unchanged lines @@ -76,7 +77,7 @@ def main():`), so the hunk’s ranges and heading
+still say where it is.
+Below the last hunk a bar with no separator reads `Rest of the file` until the diff
+knows where the file ends.
+One open shows at most `DIFF_GAP_LINES` (settings.py) of a gap, or of very long lines
+what one answer holds (`DIFF_LINE_ANSWER_MAX_BYTES`, settings.py), the ones nearest its
+hunk, and a bar of the same kind stands for the rest at the far end of the group; the
+open bar counts every line it shows, its steps’ among them (`Hide 50 lines`).
+`Rest of the file` below a hunk that turns out to end the file goes when pressed, and
+the keyboard goes on from the file’s bar.
+While its lines load the bar is `aria-busy` beside the app’s delayed spinner; a load
+that fails closes it with `Could not load 38 unchanged lines. Retry`, and a press asks
+again. A file whose lines the comparison declines draws its plain separators under one
+warning, `The unchanged lines of this file cannot be shown.`
+`tests/golden/cli-ui-diff-hunk-gap.tryscript.md` pins each state.
 
 ### Disclosure Motion
 
-Every toggle travels the same way: the body animates `height` between `auto` and `0` on
-`var(--transition-fast)` (the same duration its chevron rotates with), with
-`overflow: hidden` during travel and `visibility: hidden` at rest so collapsed content
-leaves the tab order and the accessibility tree.
-`interpolate-size: allow-keywords` is scoped to each animated body; engines without it
-swap instantly. Collapse is always class-driven (`.tree-children-collapsed`,
-`.diff-file-body-collapsed`, `.diff-fold-collapsed`,
-`.folder-overview-panel-body-collapsed`), never inline `display`, so the stylesheet owns
-the motion, and reduced-motion drops every travel to 1ms while keeping the state change.
-A native `details` keeps its state in `open` and takes the same recipe on
-`::details-content`, as a pull request hunk’s earlier lines do.
-`tests/test_design_vocabulary.py` pins the recipe on every site.
+The body and its own chevron use `--transition-disclosure` from `static/styles.css`. It
+follows `--transition-fast` and shortens when the reader prefers reduced motion.
+Fold glyphs swap with the control’s state.
+A nested disclosure owns its own glyph.
+
+- For retained content, use `.disclosure-slide` with one `.disclosure-slide-content`
+  child. Its grid track grows to the content’s height.
+  Keep spacing inside the clipped child so it can shrink to zero.
+  The closing region becomes `inert` immediately and gives focus back to its trigger
+  when necessary.
+- Managed native `details` with one content child use `.disclosure-native`. The browser
+  owns the open state, keyboard activation, and summary.
+  A retained body can travel on `::details-content` where that pseudo-element is
+  available. A lazy excerpt animates its managed child, so the renderer can observe
+  completion and release the mounted view.
+- Existing tree groups, diff folds, and other height-based bodies scope
+  `interpolate-size: allow-keywords` to the body and travel between `auto` and `0`. An
+  engine without intrinsic height interpolation swaps those bodies in place.
+- Structured Values keeps real table rows and clips the contents of their cells during
+  travel. Larger branches update in place at once and their chevron keeps the same
+  motion. The limit and measurement are beside the Values renderer.
+  Flat and windowed trees place their rows immediately and animate the toggled chevron.
+- File-type families inside Overview Details also clip the cells of a native table.
+  Their measured limit is `FAMILY_MOTION_MAX_ROWS` in the folder distribution renderer.
+
+Structured keys use the regular text color and weight in Tree and Values.
+A Values branch has an abbreviated preview while collapsed.
+Its expanded row shows the count and chevron.
+The row text is available directly without a duplicate tooltip.
+
+The control updates `aria-expanded` when it changes state.
+A closing row or body can stay mounted as inert paint until its transition finishes.
+Cleanup runs immediately if the transition does not start, and reversal or disposal
+clears obsolete paint.
+Use `tests/test_design_vocabulary.py` for the shared timing checks and the Chrome
+sessions for the position of content during travel.
 
 Only a toggle the reader asked for travels.
 When navigation reveals a path, as a link, Back, or Quick Search does, the tree opens
@@ -1595,8 +2204,9 @@ not the pane, and once the folder was open it lay below the pane.
 A **disclosure toggle** is any control that shows or hides content: a tree row that owns
 a child group (a folder, a container file, a tally node, a pull request in the Pulls
 list, a folder of its changed files, a folder of a Diff summary), a section-disclosure
-trigger, a fold expander, a diff file bar, a Diff summary’s header, an expandable log
-event or data row, a `summary`, and a menu trigger that carries the registry chevron.
+trigger, a fold expander, a diff file bar, a Diff summary’s header, the stack page’s
+members toggle, an expandable log event or data row, a `summary`, and a menu trigger
+that carries the registry chevron.
 A control with the chevron or a `summary`’s marker is a toggle, and so is one that sets
 `aria-expanded` for content it shows in place.
 
@@ -1663,10 +2273,12 @@ A use site carries `.notice` in the markup alongside its own class, and owns onl
 **layout and position**: how it arranges its contents and where it sits.
 It never restates the fill, border, or type, the same rule the
 [control families](#control-families) follow, for the same reason.
-Layout is deliberately not shared: a one-line notice with a button and a stacked render
-error with a detail block have nothing useful in common there.
+Structured and partial-content notices place the bordered message first in a
+`.notice-row` and their buttons directly to its right.
+The row wraps when space is tight.
+Keep the status or alert role on the message so it announces the explanation once.
 
-`tests/test_notice_style.py` enforces all of it.
+`tests/test_notice_style.py` enforces the notice’s visual identity.
 It fails the build if the primitive is redefined outside core, if its fill stops being
 the surface, if a severity does anything but set a border color, if a use site declares
 its own background, border, color, or font, or if any stylesheet uses a status tint as a
@@ -1674,6 +2286,25 @@ box fill.
 
 Build a partial-content notice through `mb.partialNoticeHtml` rather than by hand, so a
 new view gets the markup, the severity, and the placement together.
+
+What a notice, an empty state, or an error may say, and where the detail it leaves out
+goes, is the subject of [Reader Messages](design-system-messages.md): one statement in
+the reader’s terms and at most one remedy, never a commit list, an internal path, or an
+exception’s text.
+
+### Operational Status
+
+Navigation operations report their state in the shared status area below the scrollable
+list.
+The area uses the navigation’s text size and spacing and keeps pull request counts,
+freshness, and the rows in place.
+It appears while an operation needs attention and clears when that operation recovers or
+the reader changes scope.
+
+Use the shared delayed progress indicator when work takes time.
+Pair a failure with one available action in the same status area.
+The renderer owns the live announcement and keeps focus reachable when the action goes
+away. Content advisories keep the bordered notice beside the affected text or object.
 
 ### Continuing Partial Content
 
@@ -1703,7 +2334,7 @@ Three supporting rules follow from the same reasoning:
 - **A notice that content is missing carries its own control.** Telling a reader that
   more exists and pointing them elsewhere to ask for it puts the explanation and the
   remedy in different places.
-  The partial-content banner holds a Load more button rather than naming one.
+  The partial-content notice places **Load more** beside its message.
 - **Retire the control when nothing remains.** A control that cannot do anything reads
   as a broken control, and any trailing rule or spacing it owns goes with it.
 - **A bound on loading is not a refusal to show anything.** When a view caps how much it
@@ -1717,1754 +2348,16 @@ Core provides both halves through `mb.renderTextTruncationWarning` and
 `mb.renderTextLoadMoreFooter` for views whose progress comes from `/api/file`, and
 `mb.partialNoticeHtml` for a view that tracks its own offsets.
 A plugin gets the placement and the style by using them rather than by reproducing them.
-See [Rendering Large Content](large-content-rendering.md) for the loading policy behind
-the chunk sizes these controls request.
-
-## Git History
-
-The history panel has its own vocabulary because it shows a structure nothing else in
-the product shows, a graph of commits, but it borrows every general element it can: ages
-come from [Age](#age), change counts from [Inline Change Stats](#inline-change-stats),
-and rows follow the shared [row height and hover](#one-chevron-one-row-contract).
-[Branch Chips](#branch-chips), defined here, is the reference for a ref chip on every
-surface: a pull request’s header and the ref selector as much as a history row.
-
-### Lane Colors
-
-Five lane colors, `--git-lane-1` through `--git-lane-5`, assigned round-robin as lanes
-open. They are **one set, not five independent choices**: the property that matters is
-that the five stay distinguishable from one another, which belongs to the set, so a lane
-color is never adjusted on its own and the set is identical in both themes: thin strokes
-carry on either background.
-This is the documented exception to the hue rule in
-[Color and Theming](#color-and-theming).
-
-The lane a commit sits on colors its node, so a commit and the history below it read as
-one line. `HEAD`’s lane takes the branch blue, `--git-ref-remote`, the color most branch
-chips show. It does not take the local chip’s blue-green, though `HEAD` is usually on a
-local branch: that hue sits beside lane 4’s teal, and a lane has to stay apart from the
-five.
-
-### Commit Nodes
-
-**Every vertex is the same solid dot.** Shape carries no state.
-At this radius a ring or a ring-and-dot reads as noise rather than meaning, and a hollow
-center has to be painted with a copy of the row’s background, so every row state, hover
-and selection included, would have to restate that color or the node would change shape
-under the highlight.
-What matters stays legible where it already is: `HEAD` by its lane color and its chip, a
-merge by the arcs converging on it.
-
-### History Rows
-
-A row is the graph, then the commit, then who and when:
-
-| Part | Sizing |
-| --- | --- |
-| Graph gutter | Shrink-wraps **this row’s** lanes, so the subject starts where that row’s graph ends. A shared column would spend the widest row’s width on every row. |
-| Ref chips | Fixed, slightly smaller than the subject by the [chip ratio](#one-ratio); shrink last (see below) |
-| Subject | Bold, with a conventional-commit prefix regular ([Titles](#titles)); takes the remaining space and absorbs the row’s shrinkage, ellipsizing |
-| Author | Right-aligned in a column bounded by `.git-graph-meta`’s `max-width`, sliding outward as the panel widens; it ellipsizes in that column first |
-| Age | Fixed, at the column’s end; never cut |
-
-When a row cannot fit everything, the order it gives way in is **subject, then chips,
-then the author, never the age**: an age pushed off the row is information lost, an
-ellipsized message or name still reads, and a halved branch name does not.
-Rows are independent, with no shared column, which is also what lets a new page of
-history be appended to the list instead of rebuilding every row above it.
-The subject, the author, and the age share the row’s size and a baseline; see
-[Row Text Shares a Baseline](#row-text-shares-a-baseline) and [Type Scale](#type-scale).
-
-### Git Commit Summary
-
-The selected commit begins with one `.git-commit-summary` component rendered by
-`renderCommitSummary` in `static/git-panel.js`. On the commit’s page it is a
-[page header](#page-headers), in a pull request’s header’s order, every line under the
-subject at the body size; its anatomy has one order:
-
-1. subject, bold, with a conventional-commit prefix regular ([Titles](#titles));
-2. the author, `.git-commit-byline`, as the shell’s [actor identity](#actor-identity):
-   the avatar’s box, holding the person glyph, then the bold name, where a pull request
-   has its author;
-3. the identity group, `.git-commit-revision-line`: the short revision, its copy button,
-   and the refs, which wrap under it when there are many, where a pull request has its
-   branches;
-4. the age, `.git-commit-ages`: “Committed 3d ago”, muted, the age in its freshness ink
-   with the exact time in its tooltip, where a pull request has its row of ages;
-5. the commit’s changes: its [size line](#change-size-line), `.git-commit-size` in the
-   full summary and `.git-commit-size-line` in the compact one, then in the full summary
-   its [Diff summary](#diff-summary), in `.git-commit-diff-summary`, where the commit’s
-   diff draws it, and in the compact one `.git-commit-change-stats`; and
-6. the commit description, when present.
-
-The compact summary keeps one line of metadata, `.git-commit-meta`: the identity group,
-then the author’s name and the age, with no avatar’s box, since a hover card is bounded.
-
-The identity group shows the commit’s refs as the Git history row does, with the same
-kinds, trunk, and HEAD marks ([Branch Chips](#branch-chips)). The full summary makes the
-revision copyable; the compact summary keeps the familiar copy glyph noninteractive.
-
-The Diff summary is the commit page’s one statement of its changes, as on a pull
-request’s page, with the same header and words, collapsed until it is opened; only a
-commit past the comparison’s bound on files says its count again, in the note that the
-diff is bounded.
-The diff draws it in the summary’s place before the page is shown, so it
-is there at first paint, and it is there for a commit of one file too.
-Until the diff draws it, and where the diff is not drawn, as when the diff plugin is
-absent or the comparison fails, the place says the commit’s line totals in one line,
-painted as a diff’s line is where its tree did not load, “+1,234 −3,423”, its file count
-on the [size line](#change-size-line) above; a failed comparison says so in the diff’s
-place. The size line says the file count at first paint and the commit’s size once
-`GET /api/git/commit-size/<rev>` answers it, which the page asks beside its body.
-A detail with no count of files leaves the place empty, and it takes no room.
-The commit hands the diff its own totals, which the server counts over the whole commit
-before it caps the list of files, and for a list cut short at the comparison’s bound
-(`MAX_MANIFEST_FILES` in `diff/adapters/git.py`) the summary’s header says those
-([Diff Summary](#diff-summary)). The summary’s place is on the subject’s edge with its
-toggle hung into the gutter, as every Diff summary’s is; its header, at the body size,
-wraps in a narrow pane, breaking after a dot, before the page is shown; opened, its tree
-is under it and above the description; and with no diff the totals line is one row under
-the age line. `tests/test_git_commit_summary_chrome.py` holds it, and its measurements
-are in
-[Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#git-commit-summary).
-The compact summary, in a tooltip, has no diff: below the identity metadata, its
-`.git-commit-size-line` says the [size line](#change-size-line), “**32** files changed ·
-**56.9 KB** compressed (**193.9 KB** raw diff)”, and its `.git-commit-change-stats`
-child says the commit’s changes in the Diff summary’s words and paint, through the same
-parts and painters (`changeSummary` and the [brief change line](#brief-change-line)):
-“**4 A**, **28 M** · +1,921 −160”, in the summary’s order, painted by the
-[count summary](#count-summaries-bold-their-numbers)’s rule.
-The hover asks for the size beside the detail and shows the card once, with the size if
-it is in by then; a later hover has it kept.
-Its families are Git’s, exact file-status families with Git’s letters: `A` contains
-added and copied files, `D` deleted files, and `M` modified, renamed, and type-changed
-files, so a rename that the commit page’s Diff summary counts as `R` is an `M` here.
-These families cover every supported file status exactly once.
-A zero family is omitted.
-The server computes all counts before bounding the returned file list, so a large commit
-remains exact. Line totals are the [inline change stats](#inline-change-stats), in the
-shell’s number format with a true minus sign.
-A count the commit does not know is “?”. A screen reader is told the line in words, “32
-files changed: 4 added, 28 modified; 1,921 lines added, 160 deleted”, and not its
-letters and marks.
-
-The full subject uses `.page-heading` at `--page-title-font-size`, the PR title’s scale.
-Its summary starts at the pane’s content edge and uses `.page-reading-column` for the
-maximum reading width.
-The full summary’s lines and the compact subject, author, age, and change line use
-`--body-font-size`. The ref badges are chips, slightly smaller than that text, by the
-[chip ratio](#one-ratio).
-Among the row’s text the revision is the one deliberate exception: it is monospace, at
-the row’s size, with its face scaled to the sans’s x-height so it reads at the size of
-the text beside it ([Short Commit IDs](#short-commit-ids)). The compact tooltip is
-bounded by width and subject line count, not made denser with smaller type.
-The optional full-summary description is chrome prose, as a PR description is
-(`.chrome-prose`), at `--document-body-font-size` and `--kpress-line-height-normal`. It
-is Markdown, set as a PR description is: the body after the subject line, rendered by
-`GET /api/git/commit-markdown/<rev>` through KPress and the inert allowlist, in a KPress
-article (`placeCommitBody`), so a body hard-wrapped at 72 columns reflows into
-paragraphs, `-` and `*` lines are lists, and indented and fenced code stays code.
-Git’s trailers, such as `Signed-off-by:`, follow the prose as written, one per line, in
-the muted ink (`.git-commit-trailers`). `src/metabrowser/git/message.py` says how a body
-differs from a description: which lines are trailers, why only an absolute link keeps
-its address, and the size past which a body is not rendered.
-Until its Markdown comes the message as written is held out of sight, as a PR text’s
-source is, and where the Markdown will not come it shows as written, wrapping long text,
-with a notice when the reason is the reader’s to know.
-Commit descriptions and PR discussion cards share `.page-card`: the normal page
-background, text ink, border, and chrome radius.
-Each content type owns its inner padding; code blocks and diffs keep their source
-typography and spacing.
-
-Pointer hover on a Git history row uses `.git-commit-summary-compact` as the tooltip
-projection of this component.
-It retains the subject, author, short revision, age, and two-row change stats, while
-omitting the commit description.
-Refs remain beside the revision just as they do in the full summary and Git history.
-The subject is clamped to two lines so one message cannot take over the viewport.
-The familiar mark beside the revision is a noninteractive copy glyph, not a control:
-tooltips remain supplementary and never own actions.
-Selecting the commit exposes the real copy button in the full summary.
-Keyboard focus does not open or retain the compact tooltip.
-Arrow, K, J, Enter, and Space selection dismisses any pending or visible pointer-owned
-tooltip before navigation.
-
-The component owns commit identity and message only.
-The comparison, files outside the served root, and truncation notice are siblings under
-`.git-commit-view`, because they describe the rendered change rather than the commit
-summary. A revision-hosted comparison draws its [Diff summary](#diff-summary) in the
-summary’s place, at the page’s top, not in its toolbar, so the page has one set of
-totals; a patch file opens with its own in its toolbar.
-
-Do not assemble commit-summary fragments in `renderCommitDetail` or add a second root.
-`tests/test_design_vocabulary.py::test_git_commit_summary_is_one_component` maintains
-the renderer, root, child, styling, and documentation contract.
-
-### Short Commit IDs
-
-**A short commit ID looks the same wherever it appears, as GitHub’s do: always the same
-length, always monospace, always the same gray, and always the size of the text around
-it.**
-
-- **One length.** Every line that names a commit shows the first `SHORT_COMMIT_CHARS`
-  characters of its full ID, from one formatter on each side:
-  `MetabrowserFormatters.shortCommit` in `static/formatters.js` on the page, which
-  plugins reach as `metabrowser.shortCommit`, and `short_commit` in `commit_ids.py` on
-  the server and in the CLI. The ID is cut from the full one, never asked of Git, whose
-  abbreviation grows in a large repository; the full ID stays a copy or a link away
-  ([Copyable Identifiers Use One Delegate](#copyable-identifiers-use-one-delegate)).
-- **One look.** A shown ID is an element of class `.git-commit-sha`, the commit-ID face:
-  `--font-mono` and `--muted`, whatever ink the line around it has.
-  A tooltip or a CLI message is plain text, so there it is the same length in the text’s
-  face.
-- **The size of the text around it, by a measured ratio.** The ID sets no size and
-  inherits its line’s, and its monospace face is scaled so its x-height is the sans’s:
-  `font-size-adjust` with `--font-sans-ex-height`, the x-height each font set’s sans has
-  per em, which `static/styles.css` states beside the sans with its measurement.
-  The ratio is the sans’s and not one of sizes because the monospace face is the
-  engine’s: Chrome draws Menlo and WebKit SF Mono, whose x-heights differ, so one ratio
-  of sizes would match one engine only.
-  At one nominal size the mono face read larger than the sans, and a size one step down
-  the ramp matched only the line it was chosen for: the navigation heading’s ID read
-  larger than the name beside it.
-  No context sets an ID’s size, and its line box is its glyphs’ (`line-height: normal`),
-  so in the lines measured, a ref selector row, a commit’s page, and a pull request’s
-  commit row, it does not make its line taller.
-
-It holds in the branch and tag chooser’s button and rows, the navigation heading of a
-pin with no mirror, a commit’s page and hover card, a mirror’s freshness row, and a pull
-request’s timeline and offers, a linked ID among them, which hovers with an underline
-and stays gray. It holds outside the page too: a development version’s label
-(`commit-length` in `pyproject.toml`), the version line after it, and the macOS app’s
-About box (`AppIdentity.shortCommitChars`), which cuts the full ID the build records.
-`tests/test_short_commit.py` holds the lengths equal, the app’s through
-`tests/test_macos_app_pins.py`, and fails a display that abbreviates a commit any other
-way.
-
-### Branch Chips
-
-Git ref chips (`.git-ref`) are their own vocabulary, not filter chips.
-Every one is drawn by `mb.refChip` or `mb.refChipHtml` in `static/plugin-sdk-views.js`,
-and a merge’s two by `mb.mergeRefs` ([Merge Direction](#merge-direction)); no surface
-builds its own. A chip answers three questions, each with its own signal: what kind of
-ref it is, whether it is trunk, and whether `HEAD` is on it.
-
-#### One Ratio
-
-A chip is slightly smaller than the text around it, wherever it appears: one ratio, not
-one size. Its size is `--git-ref-font-size`, `--git-ref-font-scale` of the size it
-inherits, so a chip in a header line is larger than one in the ref selector, and both
-read as part of their line.
-One rule on `.git-ref` in `static/styles.css` sets its type and box, and its comment
-holds the figures.
-No context overrides them, and the box a chip sits in, a merge’s grid,
-a history row’s ref group, a summary’s identity group, or the ref selector’s label, sets
-no size of its own, so the chip scales from the text beside it.
-
-| Property | Rule | Why |
-| --- | --- | --- |
-| Size | `--git-ref-font-size` | Slightly smaller than its text, so a branch name reads as a tag on that text rather than the text itself. The smallest context stays above `--micro-font-size`, so the ratio needs no floor |
-| Weight | `--weight-bold` | The name carries the meaning |
-| Line height | A ratio of the chip’s size | The box scales with its text and keeps a `HEAD` ring inside a history row |
-| Corner | `--radius-tag` | Square-ish, so a ref and a filter never read as the same control |
-| Padding | In px | Room around the name, not text. A tag adds room on the left for its notch. The menu chevron overlays the chip ([Action Menu](#action-menu)) |
-| Width | A maximum in em, ellipsized, with the full name in its tooltip | In em so the bound keeps its meaning at any chip size; the measurement is beside it |
-
-`test_branch_chips_scale_with_their_text` in `tests/test_design_vocabulary.py` holds the
-ratio: it fails on a rule in any shipped stylesheet that sets a chip’s type or box from
-a context, or that gives a box a chip sits in a size of its own.
-The size each context’s chip gets is in
-[Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#branch-chip-sizes).
-
-#### Kinds and Forms
-
-| Kind or mark | Token | Form | Cue besides hue |
-| --- | --- | --- | --- |
-| Remote branch | `--git-ref-remote`, blue | Plain | In a history, and in a checkout’s ref selector, the name carries its remote, `origin/topic`; a merge and a mirror’s ref selector show only remote branches |
-| Local branch | `--git-ref-local`, blue-green | Plain | A name with no remote |
-| Tag | `--git-ref-tag`, amber | Notched left edge, `<v1.0)` | The notch |
-| Trunk | Its kind’s color becomes the ground | Solid | The solid form |
-| `HEAD` | Its kind’s color, `--git-ref-ink`, so a ring on solid trunk shows too | A ring, kept inside a history row’s clip | The ring |
-
-Hue is never the only cue: shape carries the kind, because a reader who does not
-separate the branch and tag hues would otherwise see one vocabulary with two colors.
-Trunk and `HEAD` are marks on top of a kind.
-`HEAD` can sit on trunk, an ordinary branch, or nothing, so it is a ring and leaves the
-chip’s form alone.
-
-#### Which Kind Each Context Gets
-
-A chip’s kind says where the ref lives, and trunk and `HEAD` come only from the server,
-so a definition cannot differ between two places.
-
-| Context | Drawn from | Kind | Trunk | `HEAD` | Menu |
-| --- | --- | --- | --- | --- | --- |
-| A checkout’s history row | The history page’s refs (`renderRefBadges` in `static/git-panel.js`) | The wire’s `kind`: `refs/heads/` local, `refs/remotes/` remote, `refs/tags/` tag | The ref’s `is_trunk` | The ref’s `is_head` | Beside the row |
-| A mirror’s history row | The same | Its branches are `refs/remotes/origin/…`, so remote; its tags, tag | The ref’s `is_trunk` | None: a pin is detached | Beside the row |
-| A commit’s summary | Its detail’s refs, the same parser as the row | As its row | As its row | As its row | In the chip |
-| A commit’s tooltip | The same | As its row | As its row | As its row | None: a tooltip owns no action |
-| A pull request’s header | `mb.mergeRefs`, head → base | Remote: GitHub’s branches, a fork’s as `owner:branch` | Never | Never | In the chip |
-| The ref selector’s button and list | `mb.refChip` in `static/source-ref-selector.js` | Tag for a tag. A mirror’s branch is remote. A checkout’s own branch is local and its remote-tracking branch remote | Never; the list says “default” beside a mirror’s default branch | Never; the list says “checked out” beside the branch a checkout’s `HEAD` is on | Selected chip; chooser rows select their ref |
-
-The reasons:
-
-- **A pull request’s branches are remote** even when a checkout has a local branch of
-  the same name. They are the hosted repository’s refs, and the local branch is another
-  ref that can point elsewhere; in the checkout’s history it is a local chip.
-- **Trunk is a fact about a Git ref**, `main` or `master`, local or on a remote, decided
-  server-side by `is_trunk_ref` in `git/log.py` from the same names that scope the
-  history walk. The history page, a commit’s detail, and `/api/git/refs` all carry it.
-- **A merge never draws trunk.** The arrow already names the target, and a solid base on
-  nearly every pull request would stop trunk standing out where it is worth finding: in
-  a history of many refs.
-- **The ref selector never draws trunk.** Its default branch is the mirror’s default,
-  which need not be the branch the history draws solid, so it says “default” in words.
-- **The ref selector never draws `HEAD`.** A checkout’s list says “checked out” beside
-  the branch `HEAD` is on.
-  The mark would say the page is there, and it is not: that branch, chosen, shows its
-  last commit, and the working tree is the row above the list.
-- **`HEAD` belongs to a checkout.** Only refs from Git carry `is_head`, and a pin, a
-  mirror’s page, is detached.
-
-`test_each_context_assigns_its_chip_kind` in `tests/test_design_vocabulary.py` holds
-this table against the code that draws each context, and `tests/test_git_api.py` holds
-that a commit’s detail and `/api/git/refs` carry the refs and trunk its history row
-does.
-
-#### Color
-
-The chips’ ground is `--git-ref-bg`, a near-neutral of its own rather than the shared
-chip surface, sitting at the value of the surfaces beside it with just enough chroma to
-separate from them. The three ref colors are one lightness and three hues, and the dark
-theme raises their lightness so they stay the same three colors.
-The branch most chips show is remote, so remote is the blue.
-The local blue-green is clear of that blue, of a merged pull request’s purple, and of
-the tag’s amber. Each color reads at 4.5:1 or better on `--git-ref-bg` in both themes,
-and the figures are beside the tokens in `styles.css`.
-`test_branch_chips_are_blue_and_never_a_merged_pull_requests_purple` in
-`tests/test_design_vocabulary.py` holds the contrast, the blue, and the distance from
-the merged purple.
-
-#### Action Menu
-
-Click a branch or tag chip to open its menu.
-A fixed down chevron overlays the trailing edge on hover, keyboard focus, and while the
-menu is open, so long names use the entire chip at rest.
-The chevron uses neutral ink like the folder details and **View on GitHub** chevrons.
-In a clickable history row or ref chooser, the chip’s menu trigger is a separate control
-above its visible chip.
-
-The menu names the ref and its kind.
-**Copy Branch Name** and **Copy Tag Name** copy the underlying name.
-**View This Branch** or **View This Tag** selects the full ref, including its Git
-namespace, through the same source-switch route as the chooser.
-A fork’s PR head can open the PR snapshot when it is available in the mirror.
-**Open on GitHub** shows the destination and uses the same external arrow as the
-repository menu. The remote action appears when the app can identify the matching GitHub
-repository and ref.
-
-### Merge Direction
-
-A merge between two branches always reads **source → target**, left to right: the branch
-whose commits merge, an arrow, and the branch they merge into.
-For a pull request that is its head, then its base: `claude/x → main`.
-
-Reading order is the direction of change, so the eye follows the commits.
-Never write “into … from …”, which names the target first and makes the reader reverse
-the sentence, and never `target ← source`. A sentence keeps its verbs and the branches
-follow it in the notation: the pull request page’s header reads “octo wants to merge 1
-commit” or “octo merged 1 commit”, and under it `wip → topic`. A rename in a diff reads
-the same way, `old → new`.
-
-| Part | Rule |
-| --- | --- |
-| Markup | `mb.mergeRefs(source, target, options)` in `static/plugin-sdk-views.js` writes every merge; no surface places its own arrow. Each side is `{name, label}` and becomes a [branch chip](#branch-chips), and `options` (`kind`, `menu`) applies to both |
-| Arrow | `.merge-refs-arrow`: `→` (U+2192) in `--muted`, at the size of the text around the merge, which the group inherits; each chip is slightly smaller. The spaces around it are text, so a copied selection reads `wip → topic` |
-| Accessible name | The arrow is `role="img"` with `aria-label="merges into"`, so a screen reader reads “wip merges into topic” in document order. It has no tooltip: the names beside it say the merge, and a chip cut short carries its own full name ([Tooltips Add Information](#tooltips-add-information)) |
-| Right to left | The group is `dir="ltr"`, an isolated left-to-right run as a path or a branch name is. The arrow points from source to target whatever the surrounding direction, the glyph is never mirrored, and the document order, source first, is the order a screen reader reads |
-| Narrow places | The group is a three-column grid in which the names shrink and the arrow never does. The two names share the room equally: a name that fits in its half keeps all of it, the longer one gives way first, and each ellipsizes inside its chip with the full name in the chip’s tooltip. The group is never narrower than both chips’ padding, an ellipsis in each, and the arrow. The pull request header gives the merge a line of its own, under the author’s sentence, so only the names give way there |
-
-A Pulls row names no branches: the pull request’s page names them, and the row’s room
-goes to its title.
-
-The rendered group, for a pull request from `wip` into `topic`:
-
-```html
-<span class="merge-refs" dir="ltr">
-  <button class="git-ref git-ref-remote git-ref-action merge-refs-source">…wip…</button>
-  <span class="merge-refs-arrow" role="img" aria-label="merges into"> → </span>
-  <button class="git-ref git-ref-remote git-ref-action merge-refs-target">…topic…</button>
-</span>
-```
-
-It appears in the header of [the pull request page](#the-pull-request-page); a new
-surface that shows a merge calls `mergeRefs`.
-`test_merges_read_source_to_target_in_one_notation` in `tests/test_design_vocabulary.py`
-holds that the page calls it head first, draws no ref chip of its own, and never writes
-`←`, that a Pulls row does not call it, the arrow’s name, direction, floor, and tokens,
-and the rules by which a Pulls row’s number’s line gives way.
-The page’s session holds the order, the arrow’s name, and the literal refs it draws.
-
-### File Change Status
-
-File-summary letters share one muted semantic palette across Git history, commit
-summaries, diff headers, PR changed-file trees, and the [Diff summary](#diff-summary)’s
-header and a commit’s hover card, whose status counts read “10 A, 5 D, 4 M”, each count
-bold in its status’s color with its letter
-([Count Summaries Bold Their Numbers](#count-summaries-bold-their-numbers)). The letter
-and accessible status name carry the meaning even without color.
-
-| Change | Letter | Color |
-| --- | --- | --- |
-| Added or copied | A, C | Green |
-| Deleted | D | Red |
-| Modified or type changed | M, T | Dark yellow / ochre |
-| Renamed | R | Blue |
-| Unmerged | U | Red |
-| Unchanged, untracked or unknown | Status label or ? | Neutral |
-
-These are application conventions, consistent with the
-[Primer semantic color roles](https://primer.style/product/getting-started/foundations/color-usage/),
-not a universal Git color standard.
-Theme tokens keep letters legible on normal, hovered and selected surfaces.
-They do not change addition/deletion counts or patch-line backgrounds.
-
-## Diffs
-
-Diff surfaces serve a commit, a comparison, and a pull request’s Changes tab, and they
-share these rules wherever they appear.
-
-### Inline Change Stats
-
-The `+N` / `−N` pair that rides beside a filename wherever a surface reports change
-size: `.diff-stat-add` in `--status-success-text`, `.diff-stat-del` in
-`--status-error-text`, always in that order, using the true minus sign, at the local
-small-text size, and always `--weight-bold`: the pair is data, and it must read at a
-glance. The git commit view’s `.git-stat-add`/`.git-stat-del` follow the same color and
-weight rule but use the commit summary’s standard body size.
-The same pair is the [Diff summary](#diff-summary)’s vocabulary, so a change set, its
-folders, and its files read identically.
-Kind letters reuse the same mapping (added is `--status-success-text`, deleted is
-`--status-error-text`), and no diff surface introduces a local green or red.
-
-### Brief Change Line
-
-**A change set said in brief, its statuses and its line totals, “**10 A**, **5 D**, **4
-M** · +1,234 −567”, is one component, the brief change line.** It has one builder and
-one painter: `changeLine` builds it from the model `describeChanges` reads, the statuses
-in the header’s order, each with its letter, word, and count, and the line totals, and
-`changeLineNodes` and `changeLineHtml` paint it (`static/formatters.js`). A plugin
-reaches both through the SDK, `metabrowser.changeLine` and `metabrowser.changeLineNodes`
-([plugins](plugins.md)). It is the
-[count summary](#count-summaries-bold-their-numbers)’s rule in one element,
-`.change-line` in the shell’s stylesheet: each status a status count, the commas and the
-dot muted, and the totals the [inline change stats](#inline-change-stats).
-The statuses and the dot after them are one item (`.change-line-group`), so a line that
-wraps breaks after the dot and no line starts with one, and its gap is the Diff
-summary’s. A change set of no statuses is its totals alone, “+0 −0”, and a count it does
-not know is “?”. Its `label` says it in words for a screen reader, “10 added, 5 deleted,
-4 modified; 1,234 lines added, 567 deleted”, and on a line whose name does not, its
-hidden dot says a comma in its place (`spoken`). The [Diff summary](#diff-summary)’s
-header is this component, after its file count, “35 files changed · ”, only where no
-[size line](#change-size-line) above it says the count; a commit’s
-[hover card](#git-commit-summary), a commit page’s totals line, a pull request’s row in
-the Pulls tab ([The Pulls Tab](#the-pulls-tab)), and a stack’s heading there
-([Stack Groups](#stack-groups-in-the-pulls-tab)) draw it too.
-It sets no size or ink of its own, so it takes its line’s.
-`tests/dom/count-parts-session.js` pins its markup (`cli-ui-count-parts.tryscript.md`),
-and `test_count_summaries_mute_their_punctuation_and_ink_their_status_counts` its rule
-and that no plugin writes its classes itself.
-
-### Change Size Line
-
-**A change set’s size, “77 commits · 83 files changed · 2.3 MB compressed (14.0 MB raw
-diff)”, is one component, the change size line, on its own line above the
-[Diff summary](#diff-summary).** The Diff summary under it then says only what kinds of
-change and how many lines, its [brief change line](#brief-change-line), so every change
-set says its statuses one way and its scale on the line above.
-It has one builder and one painter, `changeSizeLine` and `changeSizeLineNodes` or
-`changeSizeLineHtml`, view helpers of the SDK (`static/plugin-sdk-views.js`) rather than
-a startup script, since only these pages and the hover card draw it; each paints through
-the shell’s one painter of a count summary.
-A plugin reaches them as `metabrowser.changeSizeLine` and
-`metabrowser.changeSizeLineNodes`.
-
-- **What it says.** How many commits, where the change set has more than one to speak
-  of: a pull request always, and a merge commit the commits it brings in; how many files
-  changed; and, once known, the size Git pushes for it, “compressed”, then its patch’s
-  size, “raw diff”, in parentheses
-  ([Change Sizes](project/architecture/arch-git.md#change-sizes)). A count not known is
-  “?”; a size not known, or not yet answered, is left out, and the line says its counts
-  until it comes.
-- **How it is painted.** The commit and file counts use the
-  [count summary](#count-summaries-bold-their-numbers) style.
-  The compressed and raw values use the Files navigation’s blue size style, including
-  its weight threshold.
-  The words and parentheses keep the line’s ink and weight.
-  Each muted dot stays with the group before it by a no-break space, and a screen reader
-  says a comma.
-- **Its tooltip.** The size says what each size is, “2.3 MB compressed: what Git pushes
-  for this change…”, which its words cannot
-  ([Tooltips Add Information](#tooltips-add-information)).
-- **Where it is.** A page header’s line above its Diff summary, on a commit’s page
-  (`.git-commit-size`) and a pull request’s (`.github-pull-size`), and a commit’s hover
-  card’s line above its change line ([Git Commit Summary](#git-commit-summary)). On a
-  pull request’s page its row is as tall as the summary’s and holds the shell’s pending
-  placeholder while the summary waits, so neither row moves the tabs, and it is one
-  line, cut short at the row’s end in a narrow pane.
-  A Pulls row, which has room for no second line, ends its change line with the size
-  alone, “· 1.8 MB”, the patch’s size in its tooltip ([The Pulls Tab](#the-pulls-tab)).
-
-`tests/dom/git-panel-behavior.js` pins its words on a commit’s page and hover card,
-`tests/test_git_commit_summary_chrome.py` its ink and weight in both themes, and
-`tests/test_github_pull_header_chrome.py` its row on a pull request’s page.
-
-### Diff Summary
-
-A change set has one Diff summary, and it starts collapsed.
-A page with a header of its own holds it at its top, on every tab, so the counts are not
-inside the changes: a commit’s page under the commit’s identity, in its
-[commit summary](#git-commit-summary), where the commit’s diff draws it (`summaryHost`),
-for one file too; and a pull request’s page as its header’s last row
-([Layout](#layout)), which the page draws from the comparison it reads, through the diff
-view’s `summary`, while its Changes diff draws none (`summary: false`). Elsewhere, as in
-a patch file, a diff of more than one file opens with it in the toolbar beside the
-layout control. While a page waits for the comparison its summary is drawn from, the
-summary’s place holds the shell’s pending placeholder: the navigation tally’s gray block
-and slow pulse (`.tally-pending`), shown only after the quiet period
-(`.mb-delayed-loading`, `--loading-state-delay`), in the header’s type, centred on its
-row’s line from the row’s start, and as wide as a summary of one status, so the summary
-takes its place and nothing moves
-([Loading States Are Shapes, Not Sentences](#loading-states-are-shapes-not-sentences)).
-The wait starts when a comparison is on its way, before the page has one: on a pull
-request’s page, from the first paint of a page whose read will bring one, before its
-first answer and while its own fetch is running, still to be sent, or waiting for the
-reader; a core preview whose read prepares the comparison with the record; or a record
-whose comparison the page asked the server to prepare.
-One placeholder carries the wait from the first paint through the core and its record to
-the read, with one quiet period and one pulse, so the row is never empty while the
-comparison is on its way.
-Where the pull request’s changed-files list is cached, the list a Pulls row’s change
-line sums, the place holds that list’s line instead of the placeholder: “2 A, 3 D, 31 M
-· +2,076 −224”, the summary’s header’s words with its chevron’s slot empty, in the same
-place, so the summary that replaces it moves no word, and the size line above says its
-file count, “36 files changed”.
-It is drawn only once the page knows the head, and only for a list of that head and its
-base, the record’s comparison’s base commit or the pull request’s base branch, so a
-pushed or retargeted pull request never shows an earlier list’s counts; the placeholder
-waits instead. It stays when the wait ends with no summary.
-A page opened from a Pulls row draws it from the row’s line with no request, unless the
-Pulls tab marked that line out of date (`builtin_plugins/github/pull-summary-brief.js`).
-The wait is the read in flight: on Changes the mounted diff’s, so a newer comparison the
-record names waits until the reader takes it.
-A pull request that is not GitHub’s, a server with no store to compare in, a core whose
-read prepares no comparison, and a read that failed with nothing running have nothing on
-their way, and only Changes asks for their comparison; before the server’s first answer
-the page cannot tell, so on such a server the placeholder ends with that answer.
-A read that draws no summary, because it failed or its comparison is not a valid
-document, leaves the place empty until a read of the same comparison starts again: at
-the page’s next paint, such as a switch of tab or a poll that repaints it, or a Retry,
-so a placeholder never outlives its wait and every wait has one.
-A summary already drawn stays while a newer comparison is read
-([Refreshing Content](#refreshing-content)), and the newer one’s summary replaces it in
-one step. A pull request’s header shows it on every tab.
-A commit’s page never shows it: the shell stages that page out of sight until its diff
-has drawn the summary, so its place does not wait in view.
-The row keeps its height from the placeholder to the summary, and the tab bar under it
-does not move: `tests/test_github_pull_header_chrome.py`’s `summary-wait` part holds
-that, and `tests/dom/github-pull-page-mount-behavior.js` which of the two the row holds
-in each state; the block’s measured size is in
-[Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#diff-summary).
-Its header is at `--body-font-size`, the size of the lines above it on a page
-([Page Headers](#page-headers)), and in a patch’s toolbar too, and its tree’s rows at
-the navigation rows’ size.
-It is one row-like disclosure toggle that leads with the registry’s chevron in the
-tree’s icon slot, `--tree-icon-slot`: “35 files changed · 2 A, 3 D, 30 M · +1,234
-−3,423”, “1 file changed · 1 R · +5 −2” for one renamed file.
-It is its file count, “35 files changed”, and a muted dot, then the
-[brief change line](#brief-change-line), the one component for the statuses and the line
-totals, “2 A, 3 D, 30 M · +1,234 −3,423”; in a page’s header, on a commit’s page and a
-pull request’s, it is the brief change line alone, “› 2 A, 3 D, 30 M · +1,234 −3,423”,
-and the file count is on the [size line](#change-size-line) above it, whose accessible
-name and tooltip leave the count out too (`countsFiles` in `diff-view.js`); each dot is
-one item with the group before it, so a header that wraps breaks after a dot and no line
-starts with one, and one gap spaces it on both sides, on a toggle and on a line alike.
-The statuses are only those some file has, in one order (added, deleted, modified,
-renamed, then copied, type changed, unmerged, and any other), each a status count, its
-count and the letter its rows carry, with a muted comma between each two; numbers use
-the shell’s number format; the file count and the status counts are painted by the
-[count summary](#count-summaries-bold-their-numbers)’s rule; the totals are the
-[inline change stats](#inline-change-stats); and “(estimated)” follows totals that are
-not exact, muted with its parentheses, a qualifier of the totals.
-Its accessible name says the same in words, each status by its name: “35 files changed:
-2 added, 3 deleted, 30 modified; 1,234 lines added, 3,423 deleted”.
-A list cut short at its bound, on a page that knows the whole change set’s totals, as a
-commit’s page does from the commit’s own stats (`summaryTotals`), has a header of those
-totals with no breakdown, which would count only the files listed, and says how many
-files are listed, muted as “(estimated)” is: “5,000 files changed · +15,000 −3,000
-(2,000 listed)”; the tree holds the files listed.
-A list that is whole says its own totals, whatever the page gives.
-A host that cuts the breakdown short to keep the header on one line, as a pull request’s
-header does, gives the header its whole words as a tooltip while it is cut, and none
-while it is whole ([Tooltips Add Information](#tooltips-add-information)). A change set
-of no files has nothing to open, so its header is a line, “0 files changed · +0 −0”,
-which has no name, so each hidden dot says a comma in its place.
-Where the shared tree did not load, the header is a line without its statuses, which
-only the tree’s model names, “N files changed · +A −D” in the shell’s number format,
-with no toggle, its dot saying a comma as the line of no files does; and a header whose
-tree did not load when pressed is marked `aria-disabled`, with a tooltip saying a press
-tries again, until a press loads it.
-
-Opened, it shows the change set’s files as a tree by folder, the
-[Pulls tab’s tree](#the-pulls-tab) adapted to the page and drawn on the same model
-(`static/changed-files-tree.js`): the nav panel’s row height, indent, chevrons, change
-letters, and inline change stats at the row’s end, a chain of single folders as one row,
-and every folder with the line counts of the files under it rolled up, open or closed,
-as a Files folder keeps its size whichever way it is turned.
-Both trees draw one row, the shell’s `.changed-file-row` class set in
-`static/styles.css` beside the Files tree’s rows: the 12 px content inset past the 2 px
-bar, the square hover, and the focus ring 2 px inside the row; each plugin sets only its
-depth’s indent, `--changed-file-indent`. The header hovers and rings in its rows’ style:
-the same ground, square, and the same ring 2 px inside its own box.
-`tests/test_changed_file_rows_chrome.py` mounts both trees on one list in Chrome and
-holds them to one row.
-A folder says in its accessible name what its sums leave out (“2 files without line
-counts”, or each side’s when they differ), and its tooltip says that alone, since its
-name is on the row ([Tooltips Add Information](#tooltips-add-information)). A path a
-patch lists more than once, as a file that became a symlink, is one row with both
-changes’ counts, and goes to the first of its sections.
-The header is the tree’s root, so the tree’s first level starts one indentation step,
-`--tree-indent`, in from it, its chevron from the header’s chevron and its name from the
-header’s words, and each level one step more, as a folder’s rows start one step in from
-the folder in the Files tree and the Pulls tab’s, wherever the summary is: in a diff’s
-toolbar, under a commit’s identity, and in a pull request’s header.
-The rows give back where the header starts, `--diff-summary-header-inset`, the toolbar’s
-padding in a diff and nothing at a page’s top, less its pull to the left,
-`--diff-summary-toggle-pull`, which lets its hover ground reach past its chevron.
-Opened, the tree sits under its header, below the toolbar in a diff, as tall as its
-rows, in the page’s flow, with no scroll bar of its own: the page scrolls past it.
-It has no bound on its length beyond the comparison’s (`MAX_MANIFEST_FILES`), and the
-document holds only the rows in the window’s view of it and `SUMMARY_ROWS_OVERSCAN` more
-each way, as the Pulls tab’s tree does, so a tree at that bound shows its rows soon
-after a press and scrolls with the page frame by frame; the measurement is beside the
-constant in `diff-summary.js`. Nothing of it is mounted until the header first opens it.
-The keys are a tree’s: the arrows move one tab stop, Right and Left open, close, and
-step into or out of a folder, and Home and End go to the ends.
-Only Enter, Space, or a press on a file jumps the diff to that file, because the tree
-sits above the files and a jump on every step would scroll it away.
-On a pull request’s page the jump goes through the file’s address,
-`/pull/<n>/files/<path>`, the route a press on it in the Pulls tab takes, from any tab,
-so the address names it and Back returns; a path the address cannot spell, such as one
-with a backslash, opens Changes at the page’s own address and the diff goes to it once
-it mounts; a patch file has no address for a place in its diff, so there the diff moves
-in place and the address stays the file’s.
-
-A path is its author’s text: a row shows it by the server’s display rule, with a
-control, format, or invisible character, such as a right-to-left override or a
-zero-width space, as U+FFFD, as the Pulls tab shows the same path, and the file bar the
-row goes to shows it the same way ([Diff File Bar](#diff-file-bar)).
-`tests/dom/diff-summary-session.js` holds the words, the rows, and the keys, and the
-paint’s measurement is in the
-[Parity Registry](project/architecture/arch-parity-registry.md) (`diff.summary-paint`).
-
-A pull request’s page reads its comparison once for the page’s session, until a reload,
-not once a visit: what it reads is kept for the document (`createComparisonKeep` in
-`builtin_plugins/github/comparison-prefetch.js`), keyed by the comparison’s route, which
-names both commits, so a pull request opened again draws its Diff summary in the paint
-that shows its record, with no request, no wait for the browser to be idle, and no
-placeholder, and its Changes mounts from the same answer.
-That holds whichever tab read it first: a page opened on Changes reads through the keep
-too, and draws the summary from what its diff read.
-The summary is drawn once for each comparison and kept across the page’s tabs.
-A page opened out of sight reads a comparison the document does not hold once it is
-shown. A record whose head or base moved names another route, which is read anew.
-The keep is bounded (`KEPT_COMPARISON_CHARS`): a comparison it no longer holds, or one
-too large to keep, is read once the browser is idle, from the browser’s cache.
-The first screen’s rendered Markdown is the page’s own to ask for, apart from the
-comparison, so a page that goes stops it.
-The Pulls tab reads ahead the comparisons of the pull requests a reader is likely to
-open next ([The Pulls Tab](#the-pulls-tab)), so a first visit to one of them draws it at
-once too. A read that waits for the browser to be idle arrives late, because a page is
-not idle while it draws its record, and in the app’s WebKit, which has no
-`requestIdleCallback`, the wait is the quiet after a press
-([Idle Work](project/architecture/arch-browser-shell.md#idle-work)). The timings that
-set this are beside `createComparisonKeep` and in
-[Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#diff-summary).
-`tests/dom/github-pull-prefetch-session.js` holds that a second visit sends no request,
-and the `summary-wait` part of `tests/test_github_pull_header_chrome.py` that a
-revisit’s summary is in the frame that paints its record.
-
-### Diff File Bar
-
-The bar shows its path, and a rename’s two, by the server’s display rule, as the
-[Diff summary](#diff-summary) does, and its stats in the shell’s number format; its copy
-control copies the path as it is.
-
-The diff view’s per-file bar is **a row, not a heading disclosure**: it leads with the
-same registry chevron the tree uses (`.toggle-chevron`, rotated by the shared
-`expanded`/`collapsed` classes), sits at the shared `--ui-row-height`, hovers with
-`--hover-bg`, and reveals its `[data-mb-copy]` copy control on row hover or focus: the
-file-header copy affordance, present wherever a filename is.
-Its content is left-aligned reading order (chevron, kind letter, filename in the shell’s
-file-path typography, then the stat pair beside the name), and the whole bar is one
-activation surface, the folder-row rule applied to a section header: clicking anywhere
-toggles, with only the copy control, the View file or View on branch control, and a
-Markdown file’s **Rendered** | **Source** chooser opting out.
-On a pull request’s Changes, a changed Markdown file’s bar carries that chooser, a
-joined chip pair, after the chevron, and beside it a small spinner that keeps its place
-in the bar and appears only after the loading-state delay while the rendered view is on
-its way. A file that falls back permanently to Source loses the chooser and the spinner,
-and its bar lays out as any other file’s, with a long path truncated on one line.
-Where the main UI can show the file the change makes, the bar ends with one quiet text
-action that opens it there, with the tree, the tabs, and the ref selector around it:
-**View file** on a commit’s diff, at the commit, and **View on branch** on a pull
-request’s Changes, at the pull request’s head, on a mirror or beside a checkout whose
-`HEAD` is the head. Its label is a constant, since a branch name is the author’s, long,
-and on every bar; its tooltip says the commit and whether the pin switches.
-It stays visible rather than revealing on hover, because it is how a reader leaves the
-diff for the file. It is a [text action](#control-families), so it is a link or a button
-by whether it first switches the served pin, and looks the same either way.
-A bar with nowhere to go has none, never a disabled one: a deleted file, a symbolic link
-or submodule, a patch file, a pull request diff of another commit than its head, and a
-checkout elsewhere. The old side has none, since a parent or a merge base is no branch.
-A collapsed section keeps the section’s own border as its single line.
-
-### Diff Change Surfaces
-
-A changed diff line has three visual layers with separate jobs:
-
-1. The whole-line fill establishes the added or deleted region.
-   A wholly added or deleted line uses the stronger semantic fill.
-   When refinement finds meaningful unchanged text, the row uses a pale fill so the
-   unchanged portion recedes.
-2. A stronger intraline fill restores emphasis to the exact text that changed within a
-   refined row.
-3. A solid status-colored inset at the leading edge of the line-number gutter marks
-   every added or deleted line, including whole-line and unrefined changes.
-
-The backgrounds form three perceived depths.
-An unrefined whole-line change uses the medium mix (`--diff-add-row-bg` and
-`--diff-del-row-bg` in the diff plugin’s `styles.css`). A refined pair uses only the
-lightest mix (`--diff-add-refined-row-bg`) for unchanged text and the intraline overlay
-(`--diff-add-inner-bg`) for the changed ranges, which composite to the darkest depth; it
-does not also show the medium depth.
-The changed range uses the standard text foreground because several syntax accents do
-not retain 4.5:1 contrast over the darkest light-theme surface.
-
-Depth selection applies to one contiguous changed run.
-A run with no refined pair keeps the medium treatment for its wholly added or deleted
-rows.
-Once any old/new pair has meaningful unchanged text, every row in that run uses the
-lightest background.
-Exact changed ranges use the darkest fill, and a wholly added, deleted, or unpaired
-neighboring row treats its complete text as the changed range.
-This keeps a mixed rewritten paragraph coherent without making an independent new or
-removed paragraph look intraline-refined.
-
-All three layers derive from `--status-success` or `--status-error`. The diff plugin may
-define compositional custom properties for opacity, but it must not introduce local
-green or red literals.
-The gutter is an inset decoration on the first line-number cell, not a grid column or
-added element, so context and changed rows retain identical line number and text
-alignment. Unified and split layouts consume the same `.diff-line-add`/`.diff-line-del`
-and `.diff-intraline-change` vocabulary.
-
-The line marker and line numbers continue to state change direction without color.
-The gutter is a persistent structural cue, not the only cue.
-Syntax foregrounds retain at least 4.5:1 contrast over line surfaces in both themes, and
-intraline ranges use the standard text foreground to meet the same floor over their
-stronger overlay.
-
-### Diff Layout Control
-
-The joined layout control always orders **Split** on the left and **Unified** on the
-right. A reader without a valid stored `diff.layout` preference starts in Split.
-Either valid stored choice remains authoritative, and switching layouts reprojects the
-shared semantic model without re-fetching or re-running syntax highlighting.
-A diff too narrow for Split draws Unified, and the control shows what is drawn, with a
-tip on **Split** saying why; the stored choice is not touched, so Split returns when
-there is room, and choosing **Split** there draws it with a sideways scroll.
-
-The diff’s toolbar, which holds the control, draws no rule under itself.
-The first file card’s own border, at the cards’ 12 px gap below the toolbar’s padding,
-is the line between the toolbar and the files.
-On a commit’s page and a pull request’s Changes, where the toolbar holds the control
-alone, a rule there would draw a second line 12 px above the card’s. In a patch’s
-toolbar the [Diff summary](#diff-summary)’s header is its tree’s root, and the tree
-opens under it with no line between them, as it does at a page’s top.
-The toolbar is not sticky, so nothing scrolls under it that a rule would separate.
-`tests/dom/diff-summary-chrome.mjs` reads in Chrome that a patch’s toolbar and a
-commit’s draw no rule and that the first card starts 12 px below them.
-
-## The Pull Request Page
-
-The page at `/pull/<n>` shows one cached pull request.
-It has almost no vocabulary of its own: it places the shell’s primitives, and a text of
-the pull request reads as the same Markdown does in a file.
-`test_the_pull_request_page_carries_the_shells_primitives` holds what follows, with the
-tests named beside each primitive.
-
-### Layout
-
-The page is a header, a [tab bar](#the-tab-bar), and a body, in that order; native stack
-navigation is part of the header.
-The header is a [page header](#page-headers), as a commit’s summary is: the title, then
-the author’s row, which ends in the freshness note, the branches, the row of ages, which
-ends in Refresh, the labels, the status line while it has something to say, and the Diff
-summary, every line under the title at the body size and one gap under the one before.
-It shares the title, the author, the age, and the Diff summary with a commit’s page, in
-that order, and keeps the state, the branches, the labels, the stack chip, and the
-status line, which a commit does not have; the table there says where the two diverge
-and why. The author is the shell’s [actor identity](#actor-identity), its avatar’s box
-holding the person glyph where GitHub gave no usable avatar, as a commit’s author’s
-does. The header, tabs, Conversation, and Checks use `.page-reading-column` and start at
-the same pane gutter as the commit summary.
-The first tab aligns with the content in narrow and wide panes.
-The column includes the card’s insets so its text can reach the same measure as the
-rendered README. Both headers use `.page-heading`. The title begins with the Pulls state
-icon at the title’s font size.
-The text wraps under its first line while the icon stays beside the first line, to two
-lines at most, and one cut short there carries the whole of it in its tooltip.
-The title is as tall as its own lines, its author’s line `--page-title-gap` under it
-([Page Headers](#page-headers)), so a pull request with a two-line title puts its tab
-bar a line lower than one with a one-line title.
-The cold page’s title is the Pulls tab’s row for the pull request where the list has
-one, icon, text, and number, so it takes the record’s lines.
-Where the list has none it is “Pull request #7”, held at two lines, the most a record’s
-title takes, and a record that lands after the cold page was seen keeps those two lines
-on that page, so it lands moving nothing; a one-line title then has an empty second line
-there alone. A record that lands within the quiet period was never seen cold, and takes
-its own lines. The icon and the text start at the header’s left edge, and the number,
-outside the clamped text, ends on the header’s right edge, level with the title’s last
-line, over the stack chip that ends the author’s row, whatever the title’s length.
-The colored badge that leads the row of ages gives the state in text and the title icon
-is decorative. The header’s box is decided at first paint, on every tab, but for the
-title’s lines and two rows.
-The labels row is there only while a pull request has labels, so the tab bar under it
-moves when a pull request gains its first label or loses its last.
-The status line is there only while it has something to say, so the tab bar moves as a
-failure, a message, or an offer comes and goes, and for nothing else: never between
-tabs, nor as the age ticks, Refresh comes, or a rate limit’s hold begins or lifts.
-Otherwise it is decided in every state: the author’s row is one line, the author and the
-sentence, then the freshness note, then at its right end the stack chip’s slot (see
-native stack navigation below); where the row has no room left, the note leaves it
-first, whole, and then the sentence is cut short at its end, the action first and then
-the author, never moved or wrapped; the branches have the line under it to themselves,
-one line in every state, their names cut short rather than wrapping it; the row of ages
-begins with the state’s badge, as wide as the widest state, then “Opened”, the ages,
-View on GitHub, and Browse code, one line whose ages are cut short at their end, the
-links after them whole down to 420 px, below which they are clipped at the row’s end,
-and ends in Refresh’s slot; a pull request with labels has a row of them, one line at a
-label’s height, and one with none has no labels row and no gap for it; and a cold page
-keeps every row, empty, at its height.
-The freshness note is muted, after a muted dot, at the sentence’s size, stepping back by
-its ink: one time, the record’s own fetch, “jlevy wants to merge 1 commit · Fetched just
-now via GitHub CLI”, never a second time for a check that found nothing changed, since
-that makes what is shown no newer.
-A rate limit’s hold is said in its place, “GitHub rate limit reached.
-Next attempt after 2:05 PM.”, in the failure’s ink: it begins and lifts by itself and
-asks nothing of the reader, so it adds no line.
-It names a time of day, in the reader’s short form, when the limit lifts today, and a
-short date and time otherwise, “12/31/26, 4:00 PM”. Unlike an age, it never leaves the
-line: where it cannot be whole it is cut short with its whole text as a tooltip, down to
-a floor that keeps “GitHub rate limit” whole, and below that the sentence gives way, so
-the page always says why nothing refreshes.
-Before a record is shown the note is the page’s word on it, “Fetching the pull
-request…”, so the record landing changes no line; a failure to fetch it takes that word
-to the status line beside it.
-The note’s slot is as wide as its widest age, so the age ticking changes its width not
-at all. Beside the sentence the note is whole or not there: where it cannot be whole, it
-leaves the line, dot and all, so the author and the sentence keep their natural widths
-while it shows, and only then is the sentence cut short.
-Alone on the row, before a record, it is cut short with its whole text as a tooltip.
-Refresh or Fetch ends the row of ages, at its right end, its slot held hidden when there
-is nothing to refresh, so its coming moves nothing; the ages are cut short before it,
-and it never is. It follows View on GitHub and Browse code, so it takes the number after
-theirs and renumbers neither
-([Numbered Controls](keyboard-shortcuts.md#numbered-controls)). While a refresh it
-offered runs or is due, or a rate limit holds it, it waits, as the Pulls tab’s Reload
-does: shown and muted, `aria-disabled`, it keeps its slot and its number, so an offer
-numbered after it keeps its own, and a press does nothing.
-Once the refresh ends, Refresh shows only where it is offered: on Conversation and
-Checks, with nothing left to refresh, it goes, and an offer after it takes its number.
-The status row is the next metadata line, as tall as the row of ages, there only while
-it has something to say: a failure and its remedy, a message, and the offers at its end,
-its text and then its offers’ sentences cut short, never their controls.
-A comparison’s refusal is said in the Changes body, beside its Retry changes, not on the
-status row, which would then show it on Changes alone and move the tab bar between tabs.
-A pull request that cannot be shown has no author’s row and no row of ages, so its
-message and Refresh’s slot are on the status row.
-Only a failure, which says what to do, wraps the status row.
-Refresh or Fetch and Switch to the head are [text actions](#control-families), a line
-tall, as Browse code is, so their rows are no taller than their text.
-A cold page holds the labels row while the labels are unknown, since the record may
-bring some: a record with labels lands moving nothing, and one with none takes the row
-and its gap away in the paint that lands it, the one paint that changes the header and
-the body together. A record’s labels come with it or its core, and a label’s color and
-tooltip, which the repository’s label set may bring later, change no chip’s box.
-A refreshed record that gains a pull request’s first label, or loses its last, adds or
-takes away the row and its gap on a loaded page, and the tab bar moves with them; only
-GitHub changing the labels does that, so the header follows it rather than hold an empty
-row for every pull request.
-A page mounted with no record in hand, as a direct load or a reload mounts it, keeps its
-header and tab column out of sight for the shell’s quiet period
-(`--loading-state-delay`), by opacity alone, so its rows keep their layout and the tab
-keys stay live, and shows them with the first header that has a record or core.
-A read that lands within the quiet period never shows the cold header.
-When the conversation’s first paint then waits for its texts’ Markdown
-(`DESCRIPTION_HOLD_MS`), only the body waits: the header paints the record at once, so
-the title shows as soon as the record is in hand, and the body follows below the
-header’s held rows (exp-099). So the one move left on a cold page is a slow read of a
-pull request with no labels: past the quiet period the cold page shows, rows held,
-rather than a blank pane, and the record that lands later takes the labels row and its
-gap away, moving the tab bar up by their height.
-A pull request with labels lands moving nothing.
-A Pulls open whose read answers within its wait hands the page its record, and a
-retained navigation keeps the page out of sight until it has one, so neither shows a
-cold page. The header’s rows are one gap apart (`.page-header`), whatever its state
-([measurements](../explorations/performance-loop/design-rule-measurements.md#the-pull-request-header)).
-A cold landing measured in place, read by read, is recorded beside `.github-pull-cold`
-in `builtin_plugins/github/styles.css`, and `tests/test_github_pull_header_chrome.py`’s
-`cold-landing` part holds it.
-The header’s last row is the pull request’s [Diff summary](#diff-summary), on every tab,
-so its counts are at the page’s top and not inside Changes.
-The row is held at `--ui-row-height` from first paint, holding the
-[pending placeholder](#diff-summary) from first paint while the comparison is on its way
-and while it is read, and the summary’s header is one line, its breakdown cut short at
-its end, so the summary that arrives moves nothing; opened, its tree pushes the tabs
-down, as the reader asked.
-How the page reads the comparison the row is drawn from, what the row holds while it
-waits, and what a read that fails leaves there are the [Diff Summary](#diff-summary)’s
-rules.
-The row starts on the header’s content edge, and its toggle hangs into the gutter,
-as every Diff summary’s does; a breakdown cut short carries the whole header in its
-tooltip. `tests/dom/github-pull-header-chrome.mjs` holds its geometry
-([measurements](../explorations/performance-loop/design-rule-measurements.md#the-pull-request-header)),
-and `tests/dom/github-pull-page-mount-behavior.js` the row’s order, reads, failures, and
-disposal. A tab switch or a poll builds again only the header’s parts whose inputs
-changed: the title, the badge, the author, the branch chips, the row of ages, the
-labels, and each status control are kept while what they show is the same, so a repaint
-that leaves a control as it was does not take its focus, hover, or tooltip from the
-reader. `test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement` counts
-what each repaint builds.
-The Changes body keeps the full pane so a diff has room for Split.
-A cold page uses the same gray pulsing row skeleton as other known text layouts, in the
-reading column even when Changes is selected.
-Its reveal wrapper and skeleton are separate nodes, so the shared loading delay does not
-replace the pulse or reduced-motion rule.
-A cached page stays readable and still during refresh: nothing spins over it, and only
-its age line breathes ([Refreshing Content](#refreshing-content)). Its freshness copy
-names GitHub CLI and the plain fetch age, with no prefix while a refresh runs and no
-suffix while the record is stale, since a stale page is refreshing.
-It names a problem only when no refresh can run: `Offline`,
-`GitHub rate limit reached. Next attempt after` a time, or the last failure with
-Refresh. The wording is `rateLimitText` in `builtin_plugins/github/copy.js`, which every
-GitHub surface uses.
-The Checks tab uses the same heading and status badges for check runs and status
-contexts. A check row is its status badge, its plain name, its action, and its
-description. The action says where it opens: **View action on GitHub** for a GitHub
-Actions run, **View on GitHub** for another page on a GitHub host, and **View details**
-for the check’s own site, and its accessible name adds the check’s name.
-A check whose address is not http(s) has no action.
-A run’s app is its description, except GitHub Actions beside an Actions link, which
-already says so.
-A section a description preview does not have yet, Discussion or Checks,
-shows the cold page’s gray pulsing blocks after the quiet period while its record is
-fetched, never a spinner or a sentence; Changes with nothing cached shows the delayed
-shared spinner, because its shape is unknown.
-Idle and failed sections use static notices.
-
-Native stack navigation uses the repository snapshot’s verified membership and order, in
-the one stack design ([Stacks](#stacks)). A Layers icon and position/total, such as
-5/23, open a menu in the reading column.
-The menu shows titles, ordinals, and PR numbers, ordered from stack top to base, with
-the current member marked.
-Its links are created only when opened.
-Arrow keys, Home, End, Escape, outside click, and focus return follow the menu pattern.
-On a selected PR on macOS and iOS, Control-N opens the next member toward the stack top
-and Control-P the previous one toward its base, with or without Shift; Help lists them
-in its Pull request stack group.
-On Windows and Linux those chords stay the browser’s, and the menu walks the stack
-([Control Chords](#control-chords)). A focused Pulls row keeps `J` and `K` for its own
-rows. Editors, dialogs, unknown membership, a header still held over the loading page,
-and inactive pages keep their normal keyboard behavior.
-Stack endpoints consume the shortcut without moving.
-A member selection preserves the current PR tab and clears the previous file selection.
-Unknown membership and unavailable optional tooling add no placeholder or setup notice;
-known cached membership remains visible during refresh or failure.
-Membership has its slot at the right end of the author’s row, under the end of the
-title, so its chip, which arrives from its own answer after the page, lands in the row’s
-empty end and moves nothing; where the row has no room left for it, the sentence is cut
-short at its end. Its menu hangs from the chip’s end of the row.
-Its `details` is no taller than the strut it replaces there, since the slot sets the
-chip’s own size. `tests/dom/github-pull-header-chrome.mjs` holds, in Chrome, that a late
-chip moves nothing in the header, shows whole, ends on the header’s content edge, and
-does not overlap the sentence.
-
-### Text
-
-A description, comment, or review body is prose, and it reads at the document’s size
-rather than chrome’s, in sans whatever the reading font, because it is a message and not
-a committed document ([Serif Is for Documents](#serif-is-for-documents)). The page sets
-it in `article.kpress.kpress-inert > .kpress-prose` under `.metabrowser-kpress-host`,
-the path a mirrored Markdown file takes, so KPress’s own rules apply: the prose size,
-the heading ramp, the graded code sizes in a paragraph, a list, a table, and a heading,
-and the reader’s “Max text width”.
-Nothing restates a ratio.
-The one rule the page adds removes the first and last block’s outer margin, because the
-card’s padding is the space around a text.
-
-A heading belongs to the section it opens, so it sits nearer what follows it than what
-precedes it. Inside a text that space is KPress’s heading spacing, exactly as in a
-document in either reading font.
-A heading’s top margin collapses with the block before it, so the space after a
-paragraph, list, code block, or blockquote is the heading’s own, or the block’s when
-that is larger. The page adds no heading rule.
-
-The top of a text is where a message departs from a document.
-A document’s card has KPress’s top padding, and only an opening h1 gives up its margin
-to it (`static/styles.css`); any other first block’s top margin adds to that padding.
-A message card is denser, like a comment body on GitHub, which trims the first and last
-margins. The text’s padding is `--content-padding-y` above and below, and at the sides
-the card head’s inset, which is `--boxed-prose-padding-inline`
-([Boxed Prose](#boxed-prose)). Since the trim leaves a heading that opens a text only
-that padding above it, the padding is at least any heading’s space below, so an opening
-heading is never nearer the card head than its own paragraph.
-`test_a_heading_is_nearer_its_section_than_what_precedes_it` holds the rule, and
-`tests/test_github_pull_text_chrome.py` measures it in Chrome against a document’s
-frame.
-
-The fallback `md-body` path is not used, because it is a different ramp: one flat code
-size and its own heading steps, which would make the same text read differently from a
-file.
-
-A text stays inert. The server and `static/inert-html.js` reduce it to the allowlist, no
-KPress script loads, and every class in the article is the page’s, chosen by element.
-The route’s answer names KPress’s stylesheets, and that list is the same for every text,
-so a comment does not choose what the page loads.
-Until its render arrives, a text in or near the view holds the loading blocks’ gray rows
-in the box its plain text would take, shown after the quiet period and pulsing unless
-the reader asks for reduced motion, so it first shows rendered and never as Markdown
-source. A text farther than `MARKDOWN_AHEAD` (`pull-page.js`) from the view stays plain
-until it nears the view, so find in page reaches it.
-A text whose render will not come shows as plain text in the same face and size, with
-the line that says why.
-
-### Conversation Timeline
-
-The Conversation is a timeline of events: the description, then its comments, reviews,
-and commits, in the order the page places them
-(`tests/dom/github-pull-timeline-session.js` holds the order).
-A commit is an event of the same weight as a comment, so it is not set smaller for being
-a commit. It is said the way a card head says a comment:
-
-- **Type:** a commit row is set as a card head is.
-  It is set at `--body-font-size` on the head’s line, and its box is that line, with no
-  room of its own above or below, in a frame as wide as a card’s that draws nothing.
-  Its subject is bold in text ink where a head’s author is, with a conventional-commit
-  prefix regular ([Titles](#titles)), and starts where the author’s name does after the
-  avatar, the shell’s `--actor-avatar-size`, and the identity’s gap,
-  `--actor-identity-gap` ([Actor Identity](#actor-identity)). A card head whose author
-  has no usable avatar keeps the avatar’s box, holding the person glyph and hidden from
-  assistive technology, as the header’s author does, so every head’s name and every
-  commit’s subject start at one x. Pulls rows draw no such box.
-  “committed” and the age read as a head’s “commented” and age do, with no quieter ink
-  or size. The hash is the [GitHub action](#chrome) at the size of the text beside it, as
-  a [short commit ID](#short-commit-ids) is everywhere.
-
-- **Headings:** every event’s heading reads alike: the author, a plain verb in the
-  heading’s own type, and the age, “jlevy opened 4d ago”, “jlevy commented 4d ago”,
-  “jlevy reviewed 4d ago”, and a commit’s “committed 4d ago”.
-  A boxed chip follows the age only where it says a state the verb does not: a review’s
-  Approved, Changes requested, or Dismissed, in its status ink, as GitHub marks them.
-  A plain review is all in its verb, and a pending one in its “(pending)”, so neither
-  has a chip; a chip on every review read “Reviewed” as a status where a comment’s
-  “commented” was plain text.
-
-- **Spacing:** one rhythm.
-  Every two consecutive events are `--github-pull-rhythm` (20 px) apart, card to card,
-  card to commit, commit to card, and commit to commit alike, and so are two review
-  comments under Review comments, whose heading sits over the first at the sections’ own
-  gap, as every section’s does.
-  The space is what the reader sees: a card’s border, and a commit’s text, whose row is
-  its line. 20 px is the space between two commits’ text that the owner called good; the
-  12 px between cards read as crowded.
-  The rhythm is the Conversation’s alone, the space above each of its events, whatever
-  stands before it. The Files and Checks tabs keep `--github-pull-gap` (12 px) between
-  their notices and what they show, and a section or note below an event, such as Review
-  comments, keeps that gap and its own margin.
-
-- **The line:** one 2 px line in `--border` joins every two adjacent events, down the
-  center of the card heads’ avatars and the glyphs in the boxes of authors with none.
-  Each commit has a solid `--muted` dot on the line at its first line, the shape of the
-  history graph’s [commit nodes](#commit-nodes).
-  The line starts at the first event, ends at the last, and breaks wherever something
-  that is not an event, such as Review comments or a note, stands between two events.
-  Commits that answer after the conversation has painted go after everything, so their
-  run has a line of its own.
-
-This is the structure of GitHub’s own pull request page, a line down the timeline with a
-mark at each commit, drawn in the shell’s tokens and none of GitHub’s assets.
-Its tokens are the rhythm and the avatar’s two: the commit row’s start, the line’s x
-down the avatars’ centers, and an absent avatar’s box are derived from the avatar’s size
-and the identity’s gap, and the rest of its geometry is the card head’s.
-
-`tests/test_github_pull_timeline_chrome.py` measures it in headless Chrome, in both
-places the page puts commits, in both themes and a narrow pane, from the boxes laid out
-and the pixels painted, with one head drawn with the person glyph in its box.
-Its measurements in Chrome and the app’s WebKit are in
-[Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#pull-request-stacks-and-the-timeline).
-
-### Chrome
-
-| Element | Primitive | Why |
-| --- | --- | --- |
-| Title | `--page-title-font-size`, `--weight-bold` in normal text ink, sans | A pull request’s title is bold in normal text ink wherever it appears ([The Pulls Tab](#the-pulls-tab)), and a conventional-commit prefix that starts it regular ([Titles](#titles)). The number beside it uses normal text ink at the same size, bold ([Pull Request Numbers](#pull-request-numbers)) |
-| State, review, and check badge | `.file-header-badge`, in the state’s status ink; a review’s only for a state its verb does not say ([Conversation Timeline](#conversation-timeline)) | A pill means a filter, and a badge is not one. Sentence case, like all chrome, so the badge centers its capitals: `text-box` trims its line to them and the baseline, in a box as tall as its line, pads, and borders, which `test_badges_center_their_capitals_in_the_box_they_had` holds |
-| Username | The shell’s [actor identity](#actor-identity): an avatar’s box, then `.actor-name`, bold in normal text ink at the surface’s normal text size | Applies to the author, merger, comments, and reviews; a small circular avatar belongs to that same actor, and the person glyph stands in its box where there is none, as on a commit’s page |
-| Head and base branch | `mb.mergeRefs`, head → base on a line of its own under the author’s sentence: “forker wants to merge 2 commits”, then “forker:count-to-two → octo:topic” | [Merge Direction](#merge-direction): two remote [ref chips](#branch-chips), slightly smaller than the actor and action by the [chip ratio](#one-ratio), and the one arrow the list uses too. [Which Kind Each Context Gets](#which-kind-each-context-gets) says why remote and never trunk |
-| Label | Hairline box with `--radius-tag`, in GitHub’s color for it, its description its tooltip ([Label Colors](#label-colors)) | A name the pull request carries, the corner tag-like chips use, colored as github.com colors it so a label reads as the same label in both places |
-| Opened, updated, commented | `metabrowser.formatAge` with relative style, exact time in the tooltip | [Age](#age); condensed navigation uses compact style |
-| File of a review comment | Sans, bold, at the card head’s size | A path is chrome, and in the main view it reads at the body size, as a diff file bar’s does ([Type Scale](#type-scale)) |
-| Link, including a check’s action off GitHub | `--link`, underline on hover, the focus ring | As the freshness row’s link is, so a check’s action never reads as the muted description after it |
-| View on GitHub | The [View on GitHub](#view-on-github) button in the header’s corner, the page’s own counterpart on github.com | One button in one place on every page that has a counterpart, so it is never a link in the metadata |
-| GitHub action: a check’s action on GitHub | `.github-pull-external-action`: `--muted`, with the leading GitHub mark in the same ink; `--link` on hover and focus | Quiet beside the metadata it follows. A check is GitHub’s by the rule that gives a link the GitHub mark, so its look and its mark agree |
-| Conversation commit hash | `.git-commit-sha` at the row’s size, a link to the commit on GitHub with the leading GitHub mark, in the commit-ID gray at rest, on hover, and on focus; hover underlines it | A [short commit ID](#short-commit-ids) is the same gray and the size of the sans beside it wherever it appears, and a commit row is set at `--body-font-size` ([Conversation Timeline](#conversation-timeline)) |
-| Browse code, and a review comment’s file | [Text action](#control-families): a link, or `.github-pull-text-action` on a button where it first serves the pull request’s head | The look of the Link row in both forms, so moving the pin never looks like something else |
-| Section title | [`.section-heading`](#section-headings) |  |
-| Note about the content | [`.notice`](#notices) | `warning` when a text, list, or hunk was cut or a part could not be read; `error` when Changes cannot be drawn; no severity for the offer of newer changes, which carries its own control |
-| A review comment’s earlier lines | [`.fold-expander`](#fold-expanders) on a native `summary` | States its count, and the inverse when open |
-| A review comment’s hunk | `--font-mono` at `--mono-block-font-size` | The user’s code, with the diff view’s row tints |
-| Empty state | `--muted`, sentence with a period |  |
-| Refresh, Fetch, Switch to the head | [Text action](#control-families): `.github-pull-text-action` on a button | Refresh ends the row of ages, after View on GitHub and Browse code, and Switch to the head is on the status row among links such as Browse the checkout, so they look as links do and are a line tall, where a bordered `.btn` is taller than the row of ages |
-
-Author, action, and relative age share one metadata size and baseline in a header or
-discussion card. The bold username uses the normal text ink wherever it names an actor.
-The avatar centers independently beside that text baseline.
-In the navigation column an age reads at its row’s list size, and a branch chip keeps
-its ratio.
-
-Author avatars are decorative circles beside the visible username, with fixed dimensions
-so image arrival or failure does not move the text.
-Images load at low priority and decode asynchronously, and when they load depends on
-where they are ([A Repaint Keeps Its Images](#a-repaint-keeps-its-images)). The header’s
-avatar is eager: it is at the top of the page, and it is a new image whenever its actor
-changes. A Pulls row’s is eager, because only mounted catalog rows can create images,
-which bounds what the Pulls tab asks for.
-The conversation’s are lazy: its sections are kept across tabs and polls, and an avatar
-far down a long conversation waits until the reader nears it.
-Missing or unsupported image URLs, and an image that fails, leave the username readable
-and the box holding the person glyph, on the page; a Pulls row draws no box for a
-missing one ([Actor Identity](#actor-identity)). Use the avatar of the named actor: a
-merged header naming the merger shows the merger’s image, while the description shows
-its author’s image. Only normalized HTTPS URLs on `avatars.githubusercontent.com` are
-accepted, checked again before assigning the browser image source.
-Anonymous CORS and a no-referrer policy omit credentials and the local page URL. The
-browser’s HTTP cache owns image bytes; PR metadata caches retain only URLs.
-Document image sanitization remains independent; see [Content Trust](../SECURITY.md).
-
-### Label Colors
-
-**A label is colored exactly as github.com colors it, in our chip’s box.** GitHub gives
-each label a color, six hex digits, and a description, and a reader who knows a
-repository’s labels by their colors on github.com should find the same colors here.
-The chip keeps the size every label chip has: `--ui-small-font-size`, the `0 5px`
-padding, the hairline border, `--radius-tag`, and its height, so a colored label is as
-tall as a neutral one and the header’s rows keep their heights.
-
-The colors are github.com’s own formula, read from its stylesheets (its global
-`.hx_IssueLabel` and Primer React’s `.prc-Token-IssueLabel`, which agree, on
-2026-11-15). The page sets the label’s red, green, and blue, 0 to 255, and its hue,
-saturation, and lightness, each rounded to a whole number, as github.com does, on the
-chip as `--github-label-r`, `--github-label-g`, `--github-label-b`, `--github-label-h`,
-`--github-label-s`, and `--github-label-l`; `github/styles.css` states the formula once.
-The formula’s custom properties are github.com’s under the plugin’s `--github-label-`
-prefix, so none shares a name with the shell’s label register (`--label-color`,
-`--label-font-size`); the stylesheet maps each to github.com’s name.
-Its perceived lightness is (0.2126 R + 0.7152 G + 0.0722 B) / 255.
-
-| Part | Light theme | Dark theme |
-| --- | --- | --- |
-| Ground | The color | The color at 0.18 alpha |
-| Text | Black when the perceived lightness is above 0.453, white otherwise | The label’s hue and saturation, its lightness raised by (0.6 − perceived lightness) × 100 points when the perceived lightness is under 0.6 |
-| Border | The label’s hue and saturation 25 points darker, at alpha (perceived lightness − 0.96) × 100, clamped to 0 to 1, so it shows only on a very pale label | The text’s color at 0.3 alpha |
-
-The dark theme’s ground and border are translucent over Metabrowser’s own `--bg`, not
-over github.com’s canvas, so beside github.com a dark chip’s ground looks a little
-different, though every color the chip computes is github.com’s.
-
-A color that is not six hex digits, or none, is kept as none, and its chip is the
-neutral one: `--muted` text on no ground in a `--border` box.
-A label’s description is its chip’s tooltip, since it says what the name does not
-([Tooltips Add Information](#tooltips-add-information)); a label with no description has
-none. The name is the label’s meaning and is always there, so color is never the only
-signal.
-
-These are the one place the stylesheet writes `rgb()` and `hsl()`
-([Color and Theming](#color-and-theming)): the color is GitHub’s sRGB data and the
-formula is github.com’s, so stating it in `oklch` would paint other colors than
-github.com does. `test_colors_are_declared_in_oklch` takes out the formula’s two rules
-alone and holds that every color they write is computed from a `--github-label-`
-property.
-`tests/test_github_label_colors.py` holds the properties to the ones github.com
-set on 112 colors of six public repositories’ labels.
-`tests/dom/github-pull-header-chrome.mjs` (its `labels` part) holds each chip’s computed
-ground, text, and border in both themes to the formula and to what github.com’s own
-stylesheet computed for a pale, a dark, a very pale, a white, an indigo, and a gray
-label, a colorless or malformed one to the neutral chip, and every chip to the neutral
-chip’s box.
-
-**A chip is colored on first paint once its repository’s label set is cached.** A record
-or a core cached before label colors names its labels alone.
-Such a record is fetched again once, but only after its page has painted it, and a core
-in that shape is drawn until its record arrives.
-The repository’s whole label set is cached beside its pull requests; the pull envelope
-carries the set’s entry for each label its record or core names without a color, and the
-chip takes its color and description from it.
-A label with its own color keeps it.
-
-The first view of such a page after an upgrade, before the set is cached, draws the
-chips neutral and asks for the set at once.
-The page polls fast while the set is read, and each chip takes its color when the set is
-cached. A label the set does not hold, one deleted or renamed on GitHub, stays the
-neutral chip, since no read of the set can color it; a later visit asks again, and the
-set is read at most once in its age.
-
-A color’s arrival moves no chip and no row, which the same Chrome check holds; it also
-holds that a record of bare names, with the set cached, paints every chip as the
-record’s own colors do.
-`tests/dom/github-pull-labels-behavior.js` holds the ask, the fast poll, and a repaint
-that changes only the chips’ colors and tooltips.
-
-## The Pulls Tab
-
-The list beside Files and Commits, on a GitHub repository, shows every pull request
-newest first. Like the page it opens, it has almost no vocabulary of its own.
-`test_the_pulls_tab_carries_the_shells_primitives` holds what follows.
-
-A pull request is one item of three lines, with one hover, one selection, and one
-keyboard stop: its link, the first two lines, and its change line, the third, the pull
-request’s [brief change line](#brief-change-line), “21 A, 7 D, 15 M · +1,234 −567”, with
-no file total, after the registry’s chevron.
-The item holds the pull request’s changed-files tree, which hangs under it, is owned by
-the row’s link through `aria-owns`, whose `aria-expanded` alone says whether it is open,
-and starts collapsed.
-The change line is the line with the toggle, so clicking anywhere on it, the chevron or
-the line, toggles the tree and opens no page; clicking the title or the number’s line
-opens the page and expands nothing
-([A Click on the Toggle’s Line Toggles](#a-click-on-the-toggles-line-toggles)). A press
-there, or Space, Right, or Left on the item, keeps the row where it is, under the
-pointer or the focus, even above a row a reveal placed, whose place gives way to it.
-No row expands on its own: not when it opens, not when it is selected, and not on a
-key’s walk, so Up, Down, J, and K walk the pull requests and each row shows the size of
-its change. A walk or a reveal brings the whole item into view, its three lines and the
-focus ring round them, clear of the sticky filters, not only its link’s two lines.
-An address naming a changed file opens its owner’s tree if needed
-([Navigation Reveals the Item](#navigation-reveals-the-item)). Moving to another PR
-closes a tree opened only for that address; trees the reader opened stay open.
-
-The change line is what the pull request’s own cached list of changed files sums to, the
-list its tree shows, summed as a stack’s members are, so a stack of one pull request
-shows on its heading the line its row shows (`pull_change_sums.py`). The tab reads it
-for the rows it draws, in one request when the browser is idle, from the cache alone
-(`GET pull-files-summary`): it asks GitHub for nothing, and the lists are the ones the
-tab already reads behind the reader, the changed files of the rows in view, and those of
-trees the reader opens.
-Where the list was made from the store, its line ends with what the pull request pushes,
-“· **1.8 MB**”, a bold number in the line’s ink, its tooltip saying it and the patch’s
-size ([Change Size Line](#change-size-line)); the refresh that lists the files measures
-it, so it arrives with the counts, and a list GitHub gave has none.
-A row’s line is read again only when something says its list changed: the list of pull
-requests names a new head commit for it, the prefetch lane reports it listed the row’s
-files, or the row’s tree reads a list of another refresh
-(`builtin_plugins/github/row-lines.js`). While a line is read, or for a minute at most
-while the row’s files are being listed, the change line holds the shell’s pending
-placeholder where the line will be, after the quiet period; a row whose files are not
-cached and not being listed shows the chevron alone.
-The line’s box is the row’s third line whatever it holds, so nothing moves when the line
-arrives.
-The line stays one line at every pane width: its statuses and their dot give way
-first, whole, never cut short with an ellipsis, so a narrow row shows its totals alone;
-where even its totals have no room the whole line goes.
-The change line is the pointer’s alone: never focused, and hidden from assistive
-technology (`aria-hidden`), since a tree’s item may own only items and groups.
-Its words, hidden too, say it, “Changed files: 21 added, 7 deleted, 15 modified; 1,234
-lines added, 567 deleted”, and only “Changed files” while there is none, and the row’s
-link, the item’s one stop, describes itself by them (`aria-describedby`).
-
-A pull request’s title is always bold in normal text ink, wherever it appears: the
-page’s heading, a Pulls row, the page’s stack menu, and a search result.
-A conventional-commit prefix that starts it is regular ([Titles](#titles)). A row or
-menu item is a link, so the title sets its own ink and weight, and no visited, hover,
-focus, selected, or current state changes them.
-A pull request’s number is bold wherever it names the pull request
-([Pull Request Numbers](#pull-request-numbers)). The number’s line gives the PR number
-normal row size and text ink.
-Usernames use the same small metadata size and bold normal text ink; the repository
-summary above the list is the [navigation metadata line](#navigation-metadata-line).
-A row names no branches: the pull request’s page names them, head → base, as
-[Merge Direction](#merge-direction) sets them, and the row’s room goes to its title.
-A row’s first line is the state icon, in the tree’s icon slot on the list’s row inset,
-then the title alone, from the text column to the row’s end, cut there with an ellipsis,
-so a member’s title has the room a first-level row’s has, less its one indent.
-The second line is its number’s line: a stack member’s place in its stack, as
-[Stacks](#stacks) sets it, the number, and the author, “1/4 · #113 · jlevy”, from the
-text column, with the age at the row’s end.
-A row in no stack is flush on the list’s inset; only a stack’s members are indented,
-under their stack’s row, so the indent itself says which rows are a stack’s. A row not
-in a stack starts its number’s line at its number.
-The third line is the chevron, in the same slot under the state icon, and then the
-values it discloses, in the text column, one column gap after the chevron’s slot.
-So the three lines share two columns: the state icon and the chevron in the slot, and
-the title, the number’s line, and the values starting at one x after it.
-The changed files hang one tree level under the chevron.
-The number’s line is one line, so the row’s link is always two, and its parts give way
-in order: the author’s name ends in an ellipsis, down to its avatar and a little of the
-name; past that the author, with its separator, leaves the line whole; and a place too
-wide for what is left is cut short with an ellipsis, the number whole after it.
-The author is on the pull request’s page, and the age never gives way.
-The author’s avatar in a row is a tenth smaller than the shell’s `--actor-avatar-size`
-(`.github-pulls-by` in `builtin_plugins/github/styles.css`), since the number’s line is
-secondary to the title above it.
-The Pulls column has no tooltips
-([Tooltips Add Information](#tooltips-add-information)). Stack membership comes from one
-shared repository snapshot, indexed once by PR number; rows make no stack requests, and
-enrichment updates retain the row and any focused changed-file tree.
-
-Changed files use the Files tree’s row height, indent, chevron, and inline change stats.
-A one-letter change badge replaces the file icon.
-A folder chain is one row, and every folder row ends with the line counts of the files
-under it, rolled up, open or closed, as in a diff’s [Diff summary](#diff-summary), which
-draws its tree on the same model.
-Up, Down, J, and K move through the visible rows, with one Tab anchor per file tree.
-A file step calls the diff’s public jump API; a held key replaces the address once it
-stops, while Enter and a click push it.
-A hand-scrolled diff reports its current file through the same public page handle, so
-the tree follows without moving the address.
-Only the active PR’s file carries the page-selection mark.
-Leaving a PR clears that mark while preserving its reader-expanded tree and roving
-keyboard anchor. Repeated notices for the same page retain the observed diff file;
-explicit file addresses remain selected while their jump is temporarily unavailable.
-
-Expanding a row shows its changed files.
-A tree waits up to `FILES_OPEN_HOLD_MS` for the cached list before it paints open, so a
-cached list opens in one step at its height; past that, it shows its loading line,
-“Listing changed files…” with the shared delayed spinner, until the files arrive, and
-draws its first rows whenever they come.
-Once rows are drawn, a change to them (a list’s further pages, or a refresh that changes
-it) that comes `LATE_ROWS_MS` after the reader’s last press or key is offered rather
-than drawn: **Show N more files** or **Show the updated list of N files**, on the tree’s
-line, or floating over its top when the line is hidden, so drawn rows never move without
-input. A refresh that lists no files is offered as **Show the updated list (no files)**,
-and the rows drawn meanwhile keep no line saying there are none; once the reader asks
-for the empty list, the tree says “No changed files.”
-A read or a refresh that answers that the server no longer holds the list is offered as
-**Show the updated list (not listed)**: the drawn rows stay as the files last listed,
-breathing while the list is listed again rather than sitting under the loading line.
-The offer says what the tree holds, not what the latest answer says, so it stands across
-a refresh’s answer that carries no rows, and it is withdrawn once a read brings back the
-same files.
-**An offer stands in only for a change to drawn rows.** An expanded tree with
-none drawn never shows one.
-`test_a_tree_opens_once_and_never_grows_without_input` holds both.
-
-The tree draws a viewport window, keeping its focused anchor mounted.
-Counts name the files fetched and say when the list is partial or capped; the rows do
-not depend on hydrated diff documents.
-The measured expansion and overscan choices are beside `AUTO_EXPAND_FILES` and
-`FILE_ROWS_OVERSCAN` in the GitHub plugin.
-
-The tab also has ready, behind the reader, the comparison of each pull request it is
-likely to open next, so its page draws the [Diff summary](#diff-summary) at once: the
-open pull request, the two rows the pointer or focus last rested on, the open pull
-request’s neighbours in its stacks, which Control-N and Control-P reach, and the rows
-above and below the one that takes Tab, at most `WARM_COMPARISONS` an ask
-(`createComparisonWarmer` in `builtin_plugins/github/comparison-prefetch.js`). They are
-read one at a time when the browser is idle and only once no page is reading one, each a
-record from the cache and a comparison from the repository store, with no GitHub request
-and no rendered Markdown, at most `WARM_PER_HOUR` an hour, each counted before its
-record is read. A comparison already kept or on its way is not asked for again, and no
-outcome is looked up again within the record’s freshness window: a record that names no
-comparison, a refusal, and an answer too large to keep included.
-The tab warms only while it is shown, visible, and online; hidden, parked, or offline,
-it empties the queue.
-A warm’s record read is not a view, so it adds nothing to the records the server’s
-prefetch lane refreshes after a scan.
-Its cost is beside the constants.
-`tests/dom/github-pulls-files-prefetch-behavior.js` holds which pull requests the tab
-names, and `tests/dom/github-pull-prefetch-session.js` what the warmer reads.
-
-### A Pull Request’s State
-
-Four states, each with the shape GitHub gives it and a color token in GitHub’s hue:
-
-| State | Glyph | Token | Hue |
-| --- | --- | --- | --- |
-| Open | Lucide `git-pull-request` | `--github-pull-open` | Green |
-| Draft | Lucide `git-pull-request-draft` | `--github-pull-draft` | Gray |
-| Merged | Lucide `git-merge` | `--github-pull-merged` | Purple |
-| Closed | Lucide `git-pull-request-closed` | `--github-pull-closed` | Red |
-
-The tokens are the plugin’s, in its stylesheet, as a domain’s tokens are, and each is
-one color seen against two backgrounds: the hue is GitHub’s and the same in both themes.
-The shapes differ. In the list, the icon’s accessible name gives the state.
-On the page, the same glyph sits beside the title and the text badge below names the
-state. Everything goes through `pullStateIcon` and `displayState` in
-`builtin_plugins/github/pull-state.js`, so a row and its page cannot disagree: the ref
-selector’s rows, in the shell, draw the same icon through the plugin’s exported
-`pullStateIcon` ([The Ref Selector](#the-ref-selector)).
-`test_pull_state_colors_keep_their_hue_and_read_on_both_grounds` holds the hue and a
-4.5:1 contrast on both grounds, because a badge sets its word in that color.
-
-### Pull Request Numbers
-
-A pull request’s number, “#455”, is bold wherever it names the pull request, at the
-weight of a stack’s position, so a member’s “1/6 · #455” reads as one identifier.
-One token sets it, `--pull-number-weight` in the shell’s stylesheet, and every surface
-that shows a number takes it:
-
-| Surface | Class |
-| --- | --- |
-| The pull request page’s title | `.github-pull-number`, after the title |
-| A Pulls row | `.github-pulls-number`, on the number’s line |
-| A stack menu’s member | `.github-pull-stack-member-number` |
-| A Quick Search result | `.search-palette-pull-number` |
-| The ref selector, on a pull request’s head | `.source-ref-selector-pull-number`, after “Pull request:” |
-| The ref selector, on a branch’s row | `.source-ref-selector-pull-number`, after the state icon |
-
-The GitHub plugin’s three are one rule.
-A number in prose, a commit subject, or a tooltip is text, and keeps its line’s weight.
-A count’s numeral, such as a heading’s tally, is not a pull request’s number and takes
-its own token, `--count-numeral-weight` ([Heading Tallies](#heading-tallies)). A stack’s
-own number, in “Stack #286”, is part of the stack’s label, in the label register
-([Stacks](#stacks)). `test_the_pulls_tab_carries_the_shells_primitives` holds the rules
-to the token, and `tests/dom/github-pulls-stacks-chrome.mjs` and
-`tests/dom/github-pull-header-chrome.mjs` read each surface’s computed weight in Chrome.
-
-### Titles
-
-A commit’s or a pull request’s title that starts with a conventional-commit prefix sets
-the prefix at regular weight and the rest of the title at the title’s own weight, so in
-“feat(ledger): chart strategies, range bands and Extended default” only “feat(ledger):”
-is regular. The prefix is a type, an optional scope in parentheses, an optional `!`, and
-the colon:
-
-- The type is lowercase ASCII letters, as commitlint’s conventional config holds types
-  to. A capitalized word before a colon, as in “Docs:” or “WIP:”, is the title’s own
-  text.
-- The scope is one or more characters other than parentheses, so a list such as
-  `fix(ui, git):` counts, as conventional-changelog’s parser reads one, and an empty
-  `()` does not.
-- It counts only at 16 characters or fewer, colon included, counted in code points:
-  `refactor(stack):` counts, and `refactor(stacks):` is part of the title.
-- Whitespace and more of the title follow the colon.
-  `fix:keep` and a title that ends at its colon have no prefix.
-
-A merge commit, a `Revert "…"` title, and every title that does not match have no
-prefix: the same element holds the same text, all of it at the title’s own weight.
-
-One function splits a title, `titlePrefix` in `static/formatters.js`, and `titleNodes`
-and `titleHtml` beside it draw the prefix in a `span.title-prefix`; plugins draw with
-`metabrowser.titleNodes`. One rule, `.title-prefix` in the shell’s stylesheet, sets the
-prefix’s weight from `--weight-normal`, so no surface sets a weight or writes markup of
-its own, and the prefix keeps the title’s face, size, and ink.
-The title’s element still holds the whole title, so an ellipsis, a two-line clamp, and a
-tooltip that gives the whole of a title cut short all work on all of it.
-
-| Surface | Title element | The rest |
-| --- | --- | --- |
-| A Pulls row | `.github-pulls-title` | Bold |
-| The pull request page’s title | `.github-pull-title-text` | Bold |
-| A stack menu’s member | `.github-pull-stack-member-title` | Bold |
-| A Conversation commit | `.github-pull-commit-subject` | Bold |
-| A Quick Search pull request | `.search-palette-label` | Bold; a match in the prefix is marked bold, as a match in a path is |
-| A branch’s pull request in the ref selector | `.source-ref-selector-pull-title` | Bold |
-| A Commits tab row | `.git-graph-subject` | Bold, as every title is; the row keeps its 22 px, and a long subject is cut short a little sooner |
-| A commit’s page | `.git-commit-subject.page-heading` | Bold |
-| A commit’s tooltip | `.git-commit-summary-compact .git-commit-subject` | Bold |
-
-A plain-text tooltip, such as the whole of a title cut short, has no weights.
-`tests/dom/title-prefix-session.js` pins the split, and
-`tests/test_title_prefix_chrome.py` reads each surface’s computed weights in Chrome and
-holds the one helper and the one rule in source.
-
-### Rows
-
-| Part | Primitive | Why |
-| --- | --- | --- |
-| Tab | `.tab-btn` in the nav’s `.tab-bar` | [The Tab Bar](#the-tab-bar) |
-| Row | The item, `.github-pulls-entry`, around the link and its change line: the link’s `min-height: --ui-row-height`; one `--hover-bg` under all three lines, the -2px focus ring round them, and `--highlight-bg` when current, with the 2px `--highlight-bar` down the link’s and the change line’s edge, as on a Files row (`.tree-item`) | [One Row Contract](#one-chevron-one-row-contract) |
-| State icon | The tree’s icon slot, `--tree-icon-slot`, around `--icon-glyph`, on the row’s inset, on the first line before the title | [One Glyph Size](#one-glyph-size) |
-| Change line | The third line, `.github-pulls-change`, one `--ui-row-height` less 4 px: the registry’s chevron in the row’s one slot, under the state icon, then the [brief change line](#brief-change-line) in the text column, under the title and the number’s line, to the row’s end, or the pending placeholder (`.tally-pending` in `.mb-delayed-loading`) while it is read; no ground or stop of its own, and hidden from assistive technology, its words describing the link: under the pointer its chevron stands on a `--border` plate in `--text` ink, the inner target’s hover inside the item’s | The line with the toggle, so a click on it toggles the changed files ([A Click on the Toggle’s Line Toggles](#a-click-on-the-toggles-line-toggles)) |
-| Title | `--nav-font-size`, `--weight-bold` in `--text`, set on the title itself; the first line, alone, from the text column to the row’s end, over the age, cut there with an ellipsis, the whole of it on the page it opens | It is the row’s identity, and a pull request’s title is bold wherever it appears, with a conventional-commit prefix regular ([Titles](#titles)) |
-| Updated time | `metabrowser.formatAge`, at the second line’s end, on the number’s baseline; the page gives the exact time | [Age](#age), with no tooltip ([Tooltips Add Information](#tooltips-add-information)) |
-| PR number | `--nav-font-size`, text ink, bold (`--pull-number-weight`) | Shares the title’s primary navigation size, and names the pull request ([Pull Request Numbers](#pull-request-numbers)) |
-| Username | `--nav-font-size`; `.actor-name`. The repository summary above the list is the [navigation metadata line](#navigation-metadata-line), at `--nav-font-size` too | Secondary metadata reads at the size of its line, the number’s ([Type Scale](#type-scale)); usernames remain bold in normal text ink, and on a short line a row’s username ellipsizes, then leaves the number’s line whole |
-| Stack place | `.github-pulls-place`, before the number on the number’s line and at its size, “1/6 · #455”, with what it shows set in [Stacks](#stacks); on a line too short for it, cut short with an ellipsis, the number whole | A passive part of the row’s link, from the shared optional snapshot; the stack’s row above it has the icon |
-| Stack group | A row of the tree: the chevron, the Layers icon, “Stack #N” in the label register (`.group-heading.github-pull-stack-label`), with no count of its pull requests ([Heading Tallies](#heading-tallies)); its pull requests one icon slot and gap in, each state icon under the Layers icon and each title under the label | [Stack Groups in the Pulls Tab](#stack-groups-in-the-pulls-tab) |
-| Open, Closed, All | `metabrowser.filterControls.groupHtml`, joined and exclusive, the tab’s toolbar in the navigation’s toolbar slot; Open is the default | Small, muted tallies show each filter’s exact catalog total. Zero is visible and unknown is distinct. See [Choosing Among Values](#choosing-among-values). |
-| Count | The first line of the [navigation metadata line](#navigation-metadata-line): the numeric total bold ([Count Summaries Bold Their Numbers](#count-summaries-bold-their-numbers)), the words in the line’s regular weight, and the bold `.repository-name` in “N PRs on owner/repo,” or just the repository name while the count is unknown, cut short rather than wrapped | Counts describe the repository, set as the Files and Commits totals are. Nothing says how many rows are held: the list continues as the reader scrolls. |
-| Reload | Flush right beside Open, Closed, All, in the same toolbar row | The update age stays below the repository summary. |
-| Connection | The second, muted line of the navigation metadata line, one live status: the shared small gray spinner and “Fetching pull requests…” only while no rows are shown; otherwise the quiet update age, which breathes while a refresh runs, and actionable copy during failures, which wraps only when it is longer than the pane | Cached rows stay visible and still. See [Refreshing Content](#refreshing-content). |
-| Progress below the rows | The navigation’s scan indicator, `.index-progress-spinner` and `.index-progress-text`, in `.github-pulls-progress` with `.mb-delayed-loading`: “~N pull requests fetched” while GitHub’s pages for the filter arrive, or “Fetching pull requests…” while a page is read | One progress language for a crawl, after the quiet period, and only below rows, never over them. It leaves with the filter’s last row. |
-| Reload | `.btn` | Reload checks GitHub for updates. See [Control Families](#control-families). |
-
-A pull request is three lines, one item, and two targets, because a pane is narrower
-than its parts. Its link is the first two: the state icon and the title alone, from the
-text column to the row’s end; then the number’s line, a stack member’s place, the
-number, and the author, with the age at the row’s end on its baseline.
-The third is its change line, the chevron and the brief change line, a click on which
-opens and closes the files and opens no page.
-The keys see the item as one row of the list.
-The title is the link’s first text, so the row’s accessible name gives the state, from
-the state icon’s label, and then the title, before the number’s line.
-It is one link, so a new tab and a copied address are the browser’s own, and all of its
-text is text: GitHub’s users write it, and none of it reaches markup or a style.
-A closed row is one height whatever its line holds, so nothing moves when one arrives:
-`ROW_ESTIMATE_PX` in `builtin_plugins/github/pulls-panel.js`, which
-`tests/dom/github-pulls-row-lines-chrome.mjs` holds the measured row to.
-
-New pull requests use the [shared arrival highlight](#live-row-arrivals), and the rows’
-keys are under [Navigational Row Collections](#navigational-row-collections).
-
-## The Agents Views
-
-The agents plugin’s home, session list, and Session view (`builtin_plugins/agents/`) are
-built from the shell’s parts, and add only what a session needs.
-The page’s title is `.page-heading`, a section’s title is `.section-heading` over its
-rule, a statistic’s label and a table’s headers are labels, and a status is the shell’s
-badge. Color is an event’s kind or a tool’s family, nothing else: an agent is a label,
-bold, never a color.
-
-### Session Rows
-
-The home’s Running now and Recent sessions are one list of two-line rows
-(`sessionRowsHtml` in `session-rows.js`), in the manner of
-[The Pulls Tab](#the-pulls-tab)’s rows.
-The first line is the agent, bold, the session’s title as a link, and the age at the
-line’s end, muted, in tabular numerals, never wrapping.
-The second line is muted: a status badge where the list has one, the project, then the
-model, parted by the design’s separator
-([Count Summaries Bold Their Numbers](#count-summaries-bold-their-numbers)). The title
-and the project are cut short with an ellipsis, the project first, and the model keeps
-its words unless it alone runs past its cap (`.agents-row-model`’s `max-inline-size` in
-`agents-views.css`), so a long path never pushes the age onto a line of its own, and a
-row is two lines whatever it holds.
-A row whose second line has nothing to say keeps the line’s height, so the rows of a
-list stand at one height.
-`tests/dom/agents-views-chrome.mjs` holds that the age stays at the end of the first
-line and the row keeps its height under a long title and a long path.
-
-An agent’s line on the home, “Claude Code · 2,202 sessions, 6.2 GB”, is a count summary:
-the dot is the design’s separator, the figures are bold, and the served folder’s own
-home names no path, so none is shown.
-
-### Session Links
-
-A session’s title is a link to its file, in every view that draws one, with the
-treatment of the [Link row](#chrome): `--link` at rest and once visited, no underline at
-rest, an underline on hover, and the focus ring with the outset offset
-(`a.agents-session-link`). A session with no file is plain muted text with the same
-class on a `<span>`. `tests/dom/agents-views-chrome.mjs` reads every anchor the three
-views render, in both themes.
-
-### The Session List’s Table
-
-Its columns (`COLUMNS` in `session-rows.js`) are wider than a normal pane, so the table
-scrolls inside its own wrap, as a wide table does elsewhere
-([Reading Width](#reading-width)), and the wrap is a keyboard stop (`tabindex="0"`, a
-region named “Sessions”) with the one focus ring, so a reader without a pointer reaches
-every column too.
-The cells that can run long, the title, the project, and the model, are
-capped and cut with an ellipsis, the whole value in a tooltip, so a long model list
-never pushes the columns after it out of reach.
-
-## Stacks
-
-**A native GitHub stack is named, placed, and listed one way wherever it appears:** the
-pull request page’s stack button and menu, a Pulls row’s place, and the Pulls tab’s
-stack groups. The words come from one place, `builtin_plugins/github/pull-stacks.js`
-(`stackLabel`, `stackPosition`, `stackPositionHint`, `stackCaption` for a Pulls row’s
-place, `stackGroupHint` for a stack group’s row, and `stackMenuOrder`), and the look
-from one set of classes in the GitHub plugin’s stylesheet on the shell’s tokens, so no
-surface keeps a copy of either.
-
-| Part | Primitive | Where |
-| --- | --- | --- |
-| Label, “Stack #N” | `.group-heading.github-pull-stack-label`: the shell’s [group heading](#groups-in-a-menu), so the label register (`--label-color`, `--label-font-size`, `--label-font-weight`, `--label-letter-spacing`, `--label-text-transform`): gray, all caps, and tracked | The stack menu’s heading; a stack group’s row in the Pulls tab |
-| Position, “2/4” | `.github-pull-stack-position`, tabular, at the pull request number’s weight (`--pull-number-weight`); on the stack button, after the Layers icon, `.github-pull-stack-icon`, at `--icon-glyph`, and after its stack’s number when the pull request is in another stack too, “⧉300 2/2” | The stack button on the page, at the right end of the author’s row; a Pulls row’s place, before its number, with no icon |
-| Member row | Its position, bold; its title, bold in normal text ink; its `#number`, bold ([Pull Request Numbers](#pull-request-numbers)); and on the current pull request a check, `aria-current="page"`, and the Pulls list’s current-row mark, `--highlight-bg` and a 2px `--highlight-bar` at its left edge | The stack menu |
-| Stack group row | The registry’s chevron, the Layers icon, and the label, with no count, since its pull requests are the rows under it ([Heading Tallies](#heading-tallies)); then, after a muted dot, the stack’s [brief change line](#brief-change-line) | The Pulls tab |
-
-- **Label.** A stack is “Stack #N”, with GitHub’s number for it, in the label register:
-  the register the menu’s heading has, so the menu’s heading and a stack group’s row are
-  one class, and nothing in the GitHub plugin restyles its type or ink.
-  In a menu it starts on the menu’s row inset, as every group heading does; in the Pulls
-  list a stack’s row starts on the list’s row inset, where every first-level row starts,
-  so its label sits in its pull requests’ title column.
-- **Position.** A member’s place is its position counted from the stack’s base, as
-  GitHub numbers it, over the stack’s size: “2/4”. A pull request in more than one stack
-  shows each position, separated by a middle dot, and names every stack but its own by
-  the Layers glyph and its number before its position, `.github-pull-stack-other` at the
-  text’s size: “3/4 · ⧉300 2/2”, where ⧉ is the glyph.
-  A number alone, “#300”, would read as the pull request number on the same row.
-  Its own stack is its only stack, the one a group places it under, or else the first
-  GitHub lists. On the page a pull request in more than one stack has a stack button for
-  each, and each names its stack, “⧉286 4/4” and “⧉300 2/2”, since no button is the
-  page’s own stack; two bare positions told the stacks apart only by their tips
-  (`namedStackPosition` in `pull-stacks.js`). In one stack the button is the glyph and
-  the bare position, “⧉3/4”.
-- **Ink.** The position is in normal text ink wherever it appears: in a Pulls row’s
-  place, the ink of the number it comes before, on the stack button, and in a member
-  row. A member row is a link, so its position, title, and number each set their own ink,
-  and no link, visited, hover, focus, or current state changes them; a part that set
-  none would take the link’s blue.
-- **Order.** A stack’s members are listed top of the stack first, the order of
-  `stackMenuOrder`: the menu’s rows and a stack group’s rows in the Pulls tab are one
-  order.
-- **Links, hover, and focus.** A member row is a link to its pull request and a menu
-  item, with the menu’s hover.
-  The current member is marked as the Pulls list marks its current row, `--highlight-bg`
-  and the 2px `--highlight-bar`, drawn inset since a menu row has no border, and keeps
-  that mark hovered or focused; focus on any member shows as the header’s link ring.
-  The menu’s keys are [Keys in a Menu](#keys-in-a-menu)’s: every way it opens, a press,
-  Enter, Space, `↓`, or `↑`, puts focus on the current member, and Escape gives it back
-  to the button. A stack group’s row is a row of the Pulls tree, not a link, since no
-  page stands for a stack: it hovers, takes the focus ring, and takes the pointer as a
-  pull request’s row does, and a press opens or closes it as a folder’s does.
-- **Tips.** The position’s tip names the stack and the place: “Stack #286, position 3 of
-  4”, every stack of a pull request in two, joined by semicolons.
-  The stack button carries it, as its glyph and position do not name the stack, and its
-  accessible name is “Navigate” before it.
-  In the Pulls column, which has none
-  ([Tooltips Add Information](#tooltips-add-information)), the glyph in a row’s place
-  has no words of its own, and the place’s accessible name names each stack, “Stack
-  #300, position 2 of 2”. A stack group’s row’s accessible name says its size, how many
-  the list holds when that is fewer, and how many of those sit under an earlier stack:
-  “Stack #286, 4 pull requests, 3 in this list, 1 under Stack #290”. Once its change
-  line is shown, the name says the line in words after the label, as the Diff summary’s
-  does after its file count: “Stack #286: 10 added, 5 deleted, 4 modified; 1,234 lines
-  added, 567 deleted; 4 pull requests”.
-
-### Stack Groups in the Pulls Tab
-
-**The Pulls tab always groups by stack** once the repository’s stacks are known; there
-is no option to turn it off, because a Group by stack chip, worded or a glyph alone,
-does not fit the Pulls toolbar beside the Show group and Reload at the default pane
-width.
-
-- **Rows.** Each stack with a pull request in the list has a row, open by default, and
-  under it, one tree level in, the stack’s pull requests that the list holds, in the
-  stack’s order. Each keeps its own change line and changed files, a level further in.
-- **Stack order.** The stacks come in the order of their first pull request in the list,
-  so the list’s own order, newest first, still decides which comes first.
-  The pull requests in no stack follow the stacks, in the list’s order.
-- **Shared membership.** A pull request in two stacks sits once, under the first of them
-  in that order, and its place names the other.
-  A later stack’s row’s accessible name still counts it among the pull requests the list
-  holds and says where it sits.
-  A stack all of whose listed pull requests sit under earlier stacks has no row; their
-  places name it.
-- **Unknown stacks.** Stacks are optional and arrive on their own; nothing waits for
-  them. Until a snapshot is known for the list’s own GitHub account, while none of the
-  list’s pull requests is in a stack, or when the stacks cannot be read, the list stays
-  flat: the rows and the pull request page say nothing of stacks either.
-  A snapshot kept through a failed or expired refresh still groups, as the places and
-  the stack menu still show it.
-- **Keys.** A stack’s row is a row of the tree, as a folder is: `J` and `K` stop on it
-  and open nothing; Enter and Space open or close it; Right opens it, or goes to its
-  first pull request; Left closes it, or from a pull request in it, goes to it.
-  An address that names a pull request in a closed stack opens the stack.
-  A grouped list’s Tab stop, until the reader moves it, is its first row.
-- **Scroll.** A grouping that arrives at the top of the list keeps the top, so its first
-  stack’s row shows; elsewhere the row the reader is reading keeps its place, and a
-  stack’s row can be that row, so opening one keeps its header still.
-  A row a reveal scrolled to stays the row being read until the reader scrolls, at the
-  top too: stacks that arrive after the list’s first window regroup the list around it,
-  as far as the list’s top allows, rather than around the first row in view, which moved
-  the revealed row out of view.
-  It stays so across a trip to another tab, as the Pulls tab’s button brings the list
-  back where the reader left it: stacks that arrive while the reader is away, or just
-  after the return, regroup the list around it too.
-- **Read ahead.** An open reads ahead the pull requests a key reaches next as drawn, a
-  stack’s row passed over, and the first pull requests drawn.
-- **Change line.** A stack’s row shows the stack’s combined change as its
-  [brief change line](#brief-change-line), after its label and a muted dot: “Stack #286
-  · 10 A, 5 D, 4 M · +1,234 −567”. A stack is the accumulation of its pull requests,
-  merged or open, so its change is theirs: each member’s own changed files, the list its
-  expanded row shows, bottom first, every file once with a status composed from what the
-  members did to it (removed if the last one removed it, else added if the first one
-  added it, else renamed or modified), and every member’s lines summed
-  (`pull_change_sums.py`). The server accumulates them from the cache
-  (`GET stack-change`); it never asks GitHub, fetches, or runs Git.
-  Totals a member’s list could not count, a binary file it listed, are followed by the
-  Diff summary’s muted “(estimated)”, which gives way first, and the accessible name
-  says “estimated” after the line’s words.
-  It is read for the stacks the list draws, one at a time when the browser is idle,
-  within the lines’ own hourly cap, apart from the comparison warms’, and read again
-  never on a timer but when what it is made of may have changed: when a member moves or
-  the members change, as the list’s rows report them, a member the list holds no row of
-  taken as unchanged; when a member’s list arrives or is refreshed, as the prefetch or a
-  row’s own read sees it; and, silently, while its answer names members not yet settled,
-  a list missing or one its row would refresh, a minute on and less often each time.
-  The prefetch asks for those members’ lists after the reader’s own rows, in a few
-  places kept for them, so a closed stack’s line fills in too.
-  The answer is kept for the document under its stack and its revision, so a heading
-  drawn again has it in its first paint, and a line stays shown while its stack is read
-  again and when that read fails (`builtin_plugins/github/stack-lines.js`). While its
-  stack’s first read is on its way, the heading holds the shell’s pending placeholder
-  where the line will be, after the quiet period, and its accessible name says “change
-  pending”, in the filter chips’ words; a heading whose read is queued behind another’s
-  does not wait. A stack whose change cannot be had yet, a member whose changed files are
-  not cached, shows neither, and a read again of it, or of a stack still settling, shows
-  no placeholder, so its heading never pulses and goes blank twice.
-  The row stays one line at every pane width: the label is never cut for the line, the
-  line’s statuses and their dot give way first, whole, never cut short with an ellipsis,
-  so a narrow heading shows its totals alone, and where even its totals have no room the
-  whole line goes.
-
-`tests/dom/github-pulls-stack-groups-session.js` runs the grouping, the keys, and what
-an open reads ahead against the production code on the server’s recorded answers, and
-mounts the panel and the page’s stack menu to hold the tree’s roles, places, and order.
-`tests/dom/github-pulls-stack-lines-session.js` runs what each heading shows of its
-change line, and when it is read, against the production code on the route’s recorded
-answers, and mounts the panel to print a heading waiting, with its line, with none, and
-with “(estimated)”. `tests/test_github_pulls_stack_lines_chrome.py` measures in headless
-Chrome, at every width down to the pane’s minimum in both themes, that nothing in a
-stack’s row moves when its line arrives, that the row stays one line with its label
-whole and the line whole, its totals alone, or out of view, its statuses never cut
-short, and that the line’s inks and weights are the component’s.
-`tests/test_github_pulls_stacks_chrome.py` measures the same design in headless Chrome
-against a running server with two native stacks: the shared label tokens, a stack’s row
-that shows its label alone with its size in its accessible name, where rows start, hover
-and focus, the toolbar’s fit, real keys and presses, a row’s change line among them,
-which Right reaches first, the scroll, a pull request’s row of three lines with the
-state icon centered on its title’s line, the number’s line under it, and the chevron on
-its change line, a member’s place and its missing icon, and the menu’s order and ink.
-`tests/dom/github-pull-header-chrome.mjs` lays out members’ rows at every width down to
-the pane’s minimum and holds that a place arriving moves nothing else in its row, sits
-before the number, and ends inside the row with nothing scrolling sideways; that one
-stack’s place shows whole; that the number’s line stays one line, the link two, and the
-row three, the title from the text column to the row’s end, the icon centered on the
-number’s line, and the chevron on the change line; and that the author keeps its floor
-with its name inside the line, or leaves the line whole.
-`tests/dom/github-pulls-row-lines-session.js` runs what each row’s third line shows,
-when it is read, and what a press and each key do, against the production code on the
-summary route’s recorded answers, and `tests/test_github_pulls_row_lines_chrome.py`
-measures in headless Chrome, at every width down to the pane’s minimum in both themes,
-that nothing in a row moves when its line arrives, that the line stays one line, that
-its inks and weights are the component’s, and that a press, Right, and Left keep the row
-in place.
-`tests/test_github_stack_design.py` holds the source to one label class and one
-place for every stack word.
+See [Rendering Large Content](arch-large-content-rendering.md) for the loading policy
+behind the chunk sizes these controls request.
 
 ## Keyboard Shortcuts
 
 These are the rules every key follows: which key a meaning gets, how a key is matched,
 named, and drawn, and how a command reaches what it acts on.
-The reference of which key does what is [Keyboard Shortcuts](keyboard-shortcuts.md), and
-`tests/test_keymap.py` holds its table to the keys the registry, the manifests, and the
-built-in plugins bind.
+The reference of which key does what is
+[Keyboard Shortcuts](reference-keyboard-shortcuts.md), and `tests/test_keymap.py` holds
+its table to the keys the registry, the manifests, and the built-in plugins bind.
 Help, the Shift reveal, the other documents, and the code’s comments link to the two
 rather than restate them.
 
@@ -3484,7 +2377,7 @@ rather than restate them.
   A page with a natural next and previous uses Control-N and Control-P, a rendered view
   is always `V`, and no other meaning takes those keys.
 - **Numbers for situational items.** Links and one-off actions that depend on what the
-  screen shows, such as the Files tab’s filters or a pull request’s Refresh, take `1`,
+  screen shows, such as the Files tab’s filters or a pull request’s Retry, take `1`,
   `2`, `3`, and on, in reading order, up to `9`. A tenth and later get no key: no letter
   and no wrap-around, and `0` is not a tenth number.
   Numbers are positional, so `1` reaches a different control on a different screen; Help
@@ -3498,11 +2391,11 @@ rather than restate them.
   a known meaning: `H`, Home’s first letter, is commit History.
   Shift-0 is `0`, as Shift with any digit is.
 - **No key on an ancillary item.** Copying a path, a revision, or a hash; a per-row or
-  per-file affordance, such as a changed file’s View on branch or its Rendered | Source
-  chooser, of which a page has many; and a control that shows only on hover take no key.
+  per-file affordance, such as a changed file’s View on branch or its chooser of views,
+  of which a page has many; and a control that shows only on hover take no key.
   Each stays reachable by pointer and Tab.
   A key goes on a major tab or a major button, and a rare one, such as the Metabrowser
-  menu, print, retry, or the freshness row’s Reload, goes without.
+  menu, print, Retry, or Reload page, goes without.
 - **One key, and Control only for next and previous.** Every shortcut is a single key
   but Control-N and Control-P on macOS and iOS ([Control Chords](#control-chords)),
   Shift changes nothing, and Command, Option, and every other Control chord stay the
@@ -3566,8 +2459,8 @@ keeps it, because Safari moves focus with Option-Tab.
 
 So Command-R always reloads, whatever has focus: the `modified` part of
 `tests/dom/key-reveal-session.js` presses it in each place the shell puts focus.
-[Keyboard Shortcuts](keyboard-shortcuts.md#browser-and-app-keys) is the user reference,
-with the app’s menu keys.
+[Keyboard Shortcuts](reference-keyboard-shortcuts.md#browser-and-app-keys) is the user
+reference, with the app’s menu keys.
 
 ### Control Chords
 
@@ -3638,6 +2531,7 @@ glyph itself.
 | --- | --- | --- | --- |
 | `?` | `?` | Question mark | Omitted when matched as a produced character |
 | `/` | `/` | Slash | Omitted when matched as a produced character |
+| `#` | `#` | Hash | Omitted when matched as a produced character |
 | Letter key | Uppercase letter, such as `T` | The letter | Uppercase letter, such as `T` |
 | Digit key | The digit | The digit | The digit |
 | `ArrowUp` | `↑` | Up arrow | `ArrowUp` |
@@ -3829,10 +2723,8 @@ names for it:
   control, where a badge inside the target would be cut off.
   It covers the icon or the crumb’s last letter, never the file name, note, size, path,
   or author that follows.
-  A crumb narrower than a keycap, such as the root’s `/`, lets the keycap reach back
-  over the text before it: at the root, the end of the dimmed root name, the folder Up
-  opens. The target and the anchor become containing blocks through zero-specificity
-  rules, so one that already declares a position keeps it.
+  The target and the anchor become containing blocks through zero-specificity rules, so
+  one that already declares a position keeps it.
 - **Hover-revealed controls take no key.** A control that appears only on hover or
   focus, such as either copy button, is ancillary
   ([Keyboard Shortcuts](#keyboard-shortcuts)), so it is never a badge target and the
@@ -3893,8 +2785,8 @@ it passed. The collections differ in the rest:
   focus, and history. On a file tree row, both keys toggle a folder or container file or
   show the next page and leave history alone.
   On a commit row, both keys select it again, replacing the entry.
-- **A pull request** is one item of three lines and one stop: its change line is never
-  focused
+- **A pull request** is one item and one stop: its toggle, the lines and the chevron, is
+  never focused
   ([A Click on the Toggle’s Line Toggles](#a-click-on-the-toggles-line-toggles)). Up,
   Down, `J`, and `K` walk whole pull requests, past any open files, and expand nothing.
   Every key acts on the item with focus, even after a poll or a reveal has moved the
@@ -3904,12 +2796,15 @@ it passed. The collections differ in the rest:
   opens or closes them in place, and is consumed, so the list does not scroll from under
   the focused row. In its files, Left on a top-level row goes back to the pull request.
 - **A stack’s row** in the Pulls tab, grouped by stack, is a stop of its own that opens
-  nothing: Enter, Space, Right, and Left open, close, enter, and leave it as a folder’s
-  ([Stack Groups in the Pulls Tab](#stack-groups-in-the-pulls-tab)).
+  nothing: Enter, Space, Right, and Left open, close, enter, and leave it as a folder’s.
+  Its Stack Overview row is a folder as a pull request’s row is, of the stack’s changed
+  files: Right, Left, and Space open and close them, and Enter opens the stack’s page
+  ([Stack Groups in the Pulls Tab](project/architecture/arch-plugin-github-interface.md#stack-groups-in-the-pulls-tab)).
 - **The other keys** in the Pulls tab are `J` and `K`, with or without Shift, for its
   rows, and Control-N and Control-P on macOS and iOS for a pull request’s stack
-  ([The Pull Request Page](#the-pull-request-page)). Help reads the `pull-requests` and
-  `pull-stack` groups of the shortcut registry, and no surface there names a key.
+  ([The Pull Request Page](project/architecture/arch-plugin-github-interface.md#the-pull-request-page)).
+  Help reads the `pull-requests` and `pull-stack` groups of the shortcut registry, and
+  no surface there names a key.
 
 These differences are deliberate: making one collection conform to another changes a
 plain folder’s Back.
@@ -3990,7 +2885,8 @@ A manifest view key that takes a reserved letter keeps the whole plugin from loa
 while a letter already held by an earlier view of the kind only costs the later view its
 key ([Scopes and Collisions](#scopes-and-collisions)). A reserved letter passed to
 `metabrowser.shortcuts.attach()` is refused with a warning.
-[Keyboard Shortcuts in docs/plugins.md](plugins.md#keyboard-shortcuts) has the API.
+[Keyboard Shortcuts in docs/plugin-sdk-reference.md](plugin-sdk-reference.md#keyboard-shortcuts)
+has the API.
 
 ## Icons and Icon Buttons
 
@@ -4015,22 +2911,46 @@ mark on a tree or palette row, or a menu row’s leading mark.
 Never inline a pixel size at a use site.
 Where an icon reserves a column in a palette or menu row, or a file identity’s, the
 alignment box around it is `--icon-box`, one step wider than the glyph, so the mark sits
-optically centered.
+optically centered. In a text heading, lay out adjacent icons on one flex centerline and
+align their ink with the visual center of the text.
+Apply any optical adjustment to the SVG inside its slot so the click target stays
+centered in the row.
+Centered text-adjacent marks read `--text-icon-offset-y` in `static/styles.css`. Files
+navigation applies `--nav-icon-lift` to its fixed slots.
+Inline links use the surrounding font’s capital height to center their glyphs.
+A drawing taller than that band extends below the baseline.
+Icon-only controls retain their geometric center.
+`tests/test_text_icons_chrome.py` checks the production CSS and renderers with the
+shipped fonts, including ordinary navigation beside KPress prose, enlarged text, file
+and PR titles, and PR rows.
+The test checks inline position against the text baseline and the effect of moving
+centered glyphs without repositioning slots or labels.
+In the sidebar heading, `--heading-icon-offset-y` places the source mark on the name’s
+capital-height band.
+Info uses the source mark’s ink center as its reference.
+The folder variants have slightly different ink bounds inside their shared 24-unit SVG
+box, so `--source-mark-ink-offset-y` carries that difference to Info at the current icon
+size.
 
 A tree row’s leading slot is the glyph’s own width, `--tree-icon-slot`, which is
 `--icon-glyph`: a folder’s or a container’s chevron, a file’s type icon, a change
-letter, and a Pulls row’s chevron, state icon, and a stack’s Layers icon all take it, so
-chevrons and icons make one column and the names after them line up.
+letter, and a Pulls row’s chevron, state icon, and a Stack Overview row’s Layers icon
+all take it, so chevrons and icons make one column and the names after them line up.
 The chevron, `--toggle-chevron-size`, is narrower than the slot and centered in it, and
 a file icon fills the slot, the row’s gap from its name.
 `tests/test_files_tab_chrome.py` and `tests/test_github_pulls_stacks_chrome.py` measure
 the slots and where the names start in Chrome.
 
 Files and exact file extensions use the `.file-identity-icon` alignment-box primitive.
-Resolve its host-owned SVG and subtype class with `window.metabrowser.fileTypeIcon()`;
-do not copy the filename matcher, SVG, or `ft-*` mapping into a component.
+Resolve its complete host-owned `svg`, `className`, and `style` descriptor with
+`window.metabrowser.fileTypeIcon()` and carry all three into the box; do not copy the
+filename matcher, SVG, or palette into a component.
 The navigation tree, plugin views, and aggregate rows therefore change together when a
-file type is added.
+file type is added. Ordinary inline file links draw at the same `--icon-glyph` height as
+navigation, with their SVG’s intrinsic aspect ratio and a thin space before the text.
+They reserve no fixed-width slot; navigation keeps its column.
+Display contexts such as a view header and measured treemap labels keep their explicit
+glyph sizing.
 
 There are two deliberate exceptions, each documented at its rule.
 `.menu-seg svg`, in the segmented theme and font choosers, is the segment’s label rather
@@ -4067,9 +2987,9 @@ The rules for the page are:
   checkout (GitHub: owner/repo)”, or “Local folder”
   ([Tooltips Add Information](#tooltips-add-information), for a glyph-only mark).
   It is no control, and takes no focus.
-- **It stands outside the name’s link.** The name is [Home](#home), with its own hover
-  surface and focus ring.
-  The chevron opens [Repository Details](#repository-details).
+- **It shares the Home link with the name.** [Home](#home) puts the hover surface and
+  focus ring around both.
+  The adjacent chevron opens [Repository Details](#repository-details).
 - **It is drawn at `--icon-glyph` in `--muted`**, so the bold name stays the heading,
   like a folder’s glyph in a view header, and it shortens nothing: the name still ends
   in an ellipsis where the column is narrow.
@@ -4084,8 +3004,9 @@ to the navigation’s mark and a folder inside it to the ordinary one.
 
 An icon-only button is one primitive, `.icon-btn`, documented in the
 `── Icon buttons ──` block of `static/styles.css`. It pairs `--icon-glyph` with
-`--icon-btn-size` for the hit target, so the settings gear, the print action, and the
-copy buttons are interchangeable wherever they appear.
+`--icon-btn-size` for the hit target, so the settings gear, the navigation’s Refresh
+beside it, the print action, and the copy buttons are interchangeable wherever they
+appear.
 
 At rest an icon button is a bare muted glyph with no border and no fill.
 It raises a hover surface and a hairline border only while hovered, focused, or holding
@@ -4101,14 +3022,24 @@ weight without adding information.
 The one sanctioned resting surface is `.icon-btn-overlay`, for a button that floats
 above content: a bare glyph over source text is unreadable, so it needs an opaque plate.
 
+An icon button that cannot act now keeps its place with its glyph dimmed, at
+`--dimmed-content-opacity`, and raises no surface under the pointer, since a press does
+nothing.
+Up at the served root is `disabled`; the navigation’s Refresh is `aria-disabled`
+while it waits, which leaves it its focus, its tooltip, and its number
+([Refresh, Retry, and Reload Page](#refresh-retry-and-reload-page)). The primitive holds
+the state (`.icon-btn:is(:disabled, [aria-disabled="true"])`), so no use site draws its
+own.
+
 ### Copyable Identifiers Use One Delegate
 
 A copyable path, revision, or other exact identifier pairs its visible value with an
 adjacent `.icon-btn.icon-btn-reveal` using the registry’s `copy` icon.
 The visible value may be abbreviated when its meaning remains clear, but the copy
 payload must preserve the complete identifier.
-The Git commit header therefore shows the short revision
-([Short Commit IDs](#short-commit-ids)) and copies the full commit ID.
+The Git commit header and the checkout’s folder details show the short revision
+([Short Commit IDs](project/architecture/arch-interface-git-history.md#short-commit-ids))
+and copy the full commit ID.
 
 Explicit values use `data-mb-copy="text"`, carry their escaped payload in
 `data-mb-copy-text`, and name the resting action in `data-mb-copy-label`,
@@ -4183,10 +3114,10 @@ with consistent gaps, so the set can wrap without drawing one frame around sever
 A `.chip-menu` composes the floating `.menu` surface rather than introducing a second
 menu look, and adds what `.menu` and the native `.menu-select` lack: picking several
 things. Its trigger summarises the selection the way a select does (`Any age`,
-`Past week`, `.md +2`) so the closed control still answers “what is filtered?”.
-Dismissal follows the same rule as every other floating menu: Escape or outside
-interaction. Opening one puts focus on its checked row, and closing it gives focus back
-to the trigger ([Keys in a Menu](#keys-in-a-menu)). The trigger uses the shared Lucide
+`Past week`, `.md +2`) so the closed control still answers “what is filtered?”. It
+closes as [every menu closes](#every-menu-closes-alike), a press on the bar beside it
+included. Opening one puts focus on its checked row, and closing it gives focus back to
+the trigger ([Keys in a Menu](#keys-in-a-menu)). The trigger uses the shared Lucide
 disclosure chevron at the standard chrome glyph size, rotated downward; do not
 substitute a text caret or shrink it to fit the label.
 
@@ -4232,13 +3163,13 @@ above it, and a plain separator before the raw list.
 The navigation type chooser uses broad group presets first, families grouped under the
 recommended file-type definitions’ group labels second, and canonical/raw extension rows
 last. Groups are listed Documentation first
-([Grouping the Files Tree](#grouping-the-files-tree)). Empty groups and empty presets
-are omitted; an empty preset must never alias the Any state.
-A preset is checked only when every value it names is selected, so a half-covered group
-never claims to be on, and a selection that is exactly one preset shows by its name
-rather than as `.md +21`. Other remains a family-section heading rather than a broad
-preset because its unknown extension population is open-ended and cannot be represented
-by a fixed token list.
+([Grouping the Files Tree](project/architecture/arch-interface-files.md#grouping-the-files-tree)).
+Empty groups and empty presets are omitted; an empty preset must never alias the Any
+state. A preset is checked only when every value it names is selected, so a half-covered
+group never claims to be on, and a selection that is exactly one preset shows by its
+name rather than as `.md +21`. Other remains a family-section heading rather than a
+broad preset because its unknown extension population is open-ended and cannot be
+represented by a fixed token list.
 Named families such as Log files remain selectable within that section.
 
 Selecting a semantic family adds all declared canonical suffixes; selecting a broad
@@ -4290,154 +3221,6 @@ names a value.
 Keyboard behavior follows the kind: an exclusive group is one tab stop with arrow-key
 traversal and roving `tabindex`, while each chip in an additive group is its own tab
 stop, because each is an independent control.
-
-### Grouping the Files Tree
-
-**The Files tab’s filter row holds Group by; the three filters and Show ignored sit in
-the drawer behind the chevron.** Group by splits the tree into sections and removes
-nothing, so it needs no drawer and no badge.
-The drawer holds Modified within, File type, and Minimum file size, then Show ignored,
-whose tick states its own direction.
-The chevron shows no count, so Clear and the chevron fit beside Group by; its accessible
-name counts the ones set, Show ignored turned off among them, since the closed drawer
-hides it, and Clear says that some are set.
-A Git revision has no gitignored entries, so its drawer has no Show ignored.
-Clear sits beside the chevron and shows while any filter is set, Show ignored included;
-it resets them all, Show ignored back on, and keeps the grouping.
-
-- **Values.** No grouping is the default and shows the one tree.
-  By age splits by modification time and By file type by the registry’s display groups.
-  Each row reads as the closed trigger does when it is chosen, so the menu and the
-  trigger never name one value two ways.
-  A Git revision has no modification times of its own: its files are dated by their last
-  commit when the Git can read that
-  ([file ages](project/architecture/arch-git.md#file-ages)), and a revision whose Git
-  cannot offers neither By age nor Modified within.
-  Where it can, the groups and the window read the times of the files that are dated;
-  the rest are not in either.
-  The page opens at once and draws them again when the ages land.
-  Until then the Modified within counts read “…”, a Recent list says it is reading, and
-  the line that counts the files a filter keeps says so, as one more item of that line,
-  which moves nothing; it says too why a read failed, and how many files could not be
-  dated when some could not (a shallow clone, or a read that ran out of time), and the
-  Undated group is named for each state.
-- **Groups.** Age groups are disjoint bands cut from Modified within’s windows: Live,
-  then Past hour, Past day, Past week, and Past month, each holding only what the
-  windows before it do not, then Older.
-  A Git revision adds a last group, Undated, for the files whose last commit its answer
-  does not know yet, or at all: a shallow clone, a read cut by its budget, or a read
-  still running. Its name says the time they are older than when the answer has one, as
-  Undated, older than 2020-03-01, and the group is gone once every file is dated.
-  A folder row in a group or a window is dated by the newest of the files that put it
-  there, as its count is, and a submodule has no age and is in no age group.
-  File type groups are Documentation, Code, Data, Archives, Media, and Other, which
-  takes every file the registry does not recognize.
-  A group the filters leave empty is not shown.
-- **Sections.** Each section is a group heading in the menu group pattern, the group’s
-  name with its file count beside it ([Heading Tallies](#heading-tallies)), over a full
-  tree of the group’s members after the filters.
-  The heading starts on the tree’s row inset, as a menu’s starts on its rows’, and names
-  the section and its tree; sections after the first draw the divider above themselves.
-  A file type section’s heading starts with its category’s icon
-  ([File-Type Category Icons](#file-type-category-icons)); an age band names no category
-  and has none. A folder opened inside a section lists only that group’s members.
-  A section is a fixed heading that never closes, where the Pulls tab’s
-  [stack group](#stack-groups-in-the-pulls-tab) is a row that opens and closes, and the
-  difference is deliberate: a grouping splits the whole tree into sections, while a
-  stack gathers some rows of one list like a folder.
-- **Age inks.** By age, a section’s name takes its band’s [file age](#file-age) ink.
-  Each elapsed band lies inside one age tier, so its name reads in the ink of every file
-  age it holds and of Modified within’s row for that window; Older takes the oldest
-  tier’s, and Live the Live ink, as Live’s row and badge do.
-  Only the ink changes: the heading keeps its size, weight, caps, and tracking, and its
-  tally stays muted, so the name is a band’s name and not an age.
-  The section carries the route’s group id, so the ink is paint, keyed by that id in
-  `static/styles.css`; `tests/test_tree_groups.py` holds the mapping to Modified
-  within’s and to `AGE_TIERS`. File type sections keep the heading’s own ink.
-- **One order.** Every surface that lists the file type groups lists them in one
-  presentation order, Documentation first: the type filter’s Groups and sections, Group
-  by, and File Overview’s type table and bars.
-  The order is `FILE_TYPE_GROUP_DISPLAY_ORDER` in `file_type_filters.py`, published to
-  the browser as `fileTypes.displayGroups`. The registry keeps its own order, Code
-  first, because a group’s `order` is part of the File Rollup Format’s fingerprinted
-  definitions that rollups and conformance fixtures follow.
-- **Symbolic links.** Grouping keeps them, as No grouping does: By file type puts a link
-  in Other, since a link has no file type, and By age places it by its own modification
-  time. A file filter set beside the grouping leaves links out, as it does without one.
-  On a Git pin a link is a blob, counted and grouped by its name as a file is.
-- **Keys.** The drawer’s filters keep their numbers while it is closed.
-  Its triggers are inert then, so the numbers sit on stand-ins beside the chevron, in
-  the order the triggers take when it opens, and a filter’s number opens the drawer with
-  its menu. Group by’s rows take `N`, `A`, and `T` while its menu is open and has focus
-  ([Keys in a Menu](#keys-in-a-menu)).
-- **Persistence.** The choice is transient view state, as the filters are: every page
-  starts with No grouping.
-- **Waiting.** A choice shows at once: the trigger reads it in the frame it is made,
-  whatever the groups then take, because the bar renders from the choice before any
-  request starts. The tree on screen stays while the groups load, and the trigger does
-  not breathe: it reads the choice in the link’s ink on the accent ground, and only
-  primary ink breathes ([Refreshing Content](#refreshing-content)). For a choice’s first
-  sections, the tree on screen is the arrangement the reader left, so past
-  `--loading-state-delay` it dims to `--loading-dim-opacity`, and the navigation’s scan
-  row says what is coming, “Grouping by file type…” or “Grouping by age…”, in its
-  spinner and words. The dim is the tree’s dimmest level, `--dimmed-content-opacity`’s
-  0.45, and a row already dimmed, an ignored file or an empty folder, is held there
-  rather than dimmed twice: at 0.45 of 0.45 its name read 1.54:1 in Chrome, near
-  invisible, where it reads 2.86:1, as at rest.
-  The metadata band and notices above the tree keep their ink, and an answer inside the
-  quiet period shows none of it; a scan the row is already showing keeps its words
-  through the quiet period too.
-  The scan row rather than a metadata line holds the words because a metadata line takes
-  its line box the moment it is drawn: a choice answered inside the quiet period would
-  push the tree down a line and back.
-  A newer choice, a filter change, or No grouping cancels the load on its way at once,
-  and its answer is never painted.
-  Pressing a grouping’s row asks for that grouping ahead of the choice, and so does
-  resting on it with the arrow keys for the dwell `GROUPS_PREFETCH_DWELL_MS` sets in
-  `app.js`, where its reasoning is; a row the keys pass over on the way to another asks
-  for nothing, since the server runs one grouped pass at a time and a pass for that row
-  would hold up the one chosen.
-  Opening the menu asks for nothing, since a reader chooses at most one grouping and
-  often none. A file change keeps an answer asked for ahead rather than dropping it: the
-  choice takes it, since it comes sooner than a new one, and then refreshes.
-  A reveal made while a choice’s first sections are on their way
-  ([Navigation Reveals the Item](#navigation-reveals-the-item)) waits for them, and
-  lands in its section once they paint.
-- **Refresh.** When files change, the sections refresh in place, in one frame: each
-  keeps its heading and updates its count, a group that fills or empties appears or
-  goes, the folders open in a section stay open, and the scroll position and the focused
-  row are kept. A folder whose cached children a write dropped is fetched before the
-  paint. A refresh that fails keeps what is shown and retries with a backoff.
-  A refresh asked for while a choice’s first sections are on their way waits for them
-  and runs once they paint; started at once, it would discard them and begin again, and
-  on a folder whose files keep changing each refresh would restart the wait.
-- **Width.** The row fits the default pane width at its widest, “No grouping” with Clear
-  showing, in the default font set, in a Git checkout whose branch chooser shares the
-  row; the measurements are beside `.nav-filter-bar-end` in `styles.css`. In a narrower
-  pane, or in the system font set in a checkout, the row wraps, Clear and the chevron
-  moving down together ([Navigation Toolbars Wrap](#navigation-toolbars-wrap)). The open
-  drawer wraps the same way: at the default pane its three menus take its first line and
-  Show ignored its second.
-
-The server decides membership, order, and counts (`/api/tree?group_by=` and `?group=`,
-`metabrowser/tree_groups.py`), pinned by
-`tests/golden/cli-api-tree-groups.tryscript.md`; the browser’s requests and sections,
-its prefetch and the keyboard’s dwell, and its loads’ lifecycle run browserlessly in
-`tests/dom/files-group-by-session.js`, and its refresh in
-`tests/dom/group-by-refresh-behavior.js`; and `tests/test_files_tab_chrome.py` measures
-the row, the drawer, the numbers, the sections’ headings and their tallies, a refresh
-after a write, and, with the grouped requests held, the wait: the trigger in the
-choice’s frame, the dimmed tree and the scan row’s words, a refresh that waits,
-cancelling, and the arrow keys asking only for a row they rest on, in Chrome.
-
-The server reads every group from one pass over the index, at one index version
-(`GroupedTreeQuery` in `inventory_engine/contract.py`), so a grouped tree costs about
-one pass whatever the number of groups.
-Two groupings asked for at once each take about twice as long, which is why opening the
-menu asks for neither and the keyboard asks only for a row it rests on; opening a folder
-inside a section costs what it does outside one.
-The measurements are in
-[Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#grouping-cost).
 
 ### Filters Say What They Do Not Know
 
@@ -4564,12 +3347,13 @@ A specific format, a family or an extension, keeps its own icon and its own colo
 - **Icon.** `.category-icon` in `styles.css`: `--icon-glyph` square, in `currentColor`,
   with `--category-icon-gap` between it and the name.
   A heading that starts on a row inset starts there with the icon, and the name follows.
-  In Details the icon stands in its rows’ icon box, so the heading’s icon and name start
-  where its family rows’ do.
+  In Details the heading uses the same icon box and name gap as its rows, with family
+  rows indented beneath it and extensions one level further in.
 - **Where.** Every heading that names a category: a section of Group by’s By file type
-  ([Grouping the Files Tree](#grouping-the-files-tree)), each family section of the type
-  chooser ([Groups Or Dropdowns](#groups-or-dropdowns)), and each group of File
-  Overview’s Details table ([Aggregate Distributions](#aggregate-distributions)).
+  ([Grouping the Files Tree](project/architecture/arch-interface-files.md#grouping-the-files-tree)),
+  each family section of the type chooser ([Groups Or Dropdowns](#groups-or-dropdowns)),
+  and each group of File Overview’s Details table
+  ([Aggregate Distributions](#aggregate-distributions)).
 
 | Category | Representative | Icon | Why |
 | --- | --- | --- | --- |
@@ -4650,15 +3434,30 @@ A caption naming the population labels the legend and the table for assistive te
 only.
 Legend items wrap whole: in a pane too narrow for a line of them a dot never ends a
 line with its name on the next, no entry is cut or clipped, and they read in order down
-the lines (`tests/test_overview_label_column_chrome.py`). The table sits behind a
-**Details** toggle, the same trigger and bold label as an **N more** row, which starts
-closed on each mount and keeps its state through repaints.
-Each group of rows is headed by its category, led by the category’s icon
-([File-Type Category Icons](#file-type-category-icons)). Every row names its category
-and reports absolute values and percentages; fills are not tab stops, carry no duplicate
-tooltips, and are hidden from the accessibility tree, and no label relies on color or
-sits on a fill. Membership comes from the File Rollup Format type definitions that
-rollups, filters, and Treemap colors also use, by the format’s
+the lines (`tests/test_overview_label_column_chrome.py`). In the Overview’s wide band,
+where an expanded README’s table of contents becomes a rail, the legend leaves its place
+under the bars for that rail’s track beside File Overview, KPress’s 3rem gap past the
+card and its 15rem width, from the section’s top, one entry to a line with its share at
+the line’s end (`.file-overview-body`, `overview.css`). Inside the track it takes the
+table of contents’ own inset, so the two read as one column: each dot sits on the line
+of the contents’ entry marks, each name starts where a level-1 entry’s text does at any
+root font size, and each share ends where the entries do
+(`tests/test_overview_readme_toc_chrome.py`; `tests/test_kpress_dependency_contract.py`
+pins the KPress values the rail copies).
+The switch follows the pane’s width alone, by the same container query, so in narrower
+bands File Overview is as it was, and the bars and the map keep the card’s measure in
+every band. The table sits behind a **Details** toggle, the same trigger and bold label
+as an **N more** row, which starts closed on each mount and keeps its state through
+repaints. Each group of rows is headed by its category, led by the category’s icon
+([File-Type Category Icons](#file-type-category-icons)). Family labels sit one level
+inside the category heading, and extension labels another level inside their family;
+iconless labels retain the icon slot so their words follow the same nesting.
+The inset tightens in a narrow pane to leave room for wrapping text.
+Every row names its category and reports absolute values and percentages; fills are not
+tab stops, carry no duplicate tooltips, and are hidden from the accessibility tree, and
+no label relies on color or sits on a fill.
+Membership comes from the File Rollup Format type definitions that rollups, filters, and
+Treemap colors also use, by the format’s
 [Logical Extension](project/architecture/file-rollup-format/file-rollup-format.md#logical-extension)
 rule, and the row grammar, from family parents to **N more**, is in
 `builtin_plugins/folder/file-type-summary-model.js` beside
@@ -4681,30 +3480,33 @@ The **File Overview** section begins expanded: one control row with the Files / 
 measure and the `.filter-check` **Show ignored** checkbox, the same as navigation’s,
 then three tally rows, **Files**, **Ignored**, and **Total** set off by a hairline, then
 the legend and the Details table, under no heading of their own, since they ask the same
-question at a finer resolution.
-Each tally shows one absolute value and a track segmented by the top-level families in
-their colors, in one order across the three rows; `buildFolderTotalsComposition` in
+question at a finer resolution, and last a compact treemap of where those files sit
+([Folder Treemap](project/architecture/arch-interface-files.md#folder-treemap)). Each
+tally shows one absolute value and a track segmented by the top-level families in their
+colors, in one order across the three rows; `buildFolderTotalsComposition` in
 `folder-totals.js` explains the three rows, the order, and the pending fill.
 The bars of the tallies and of Details start at one place, in every row, with Details
 closed or open and with Files or Bytes.
 What they stand to the right of is a label column of one width,
-`--file-type-summary-label-width` in `file_type_summary.css`: as wide as the longest
-label the table holds in practice, the Documentation heading and the No extension and
-Markdown rows, measured in both font sets and recorded beside the token, and no wider,
-so the bars sit as far left as those labels allow.
+`--file-type-summary-label-width` in `file_type_summary.css`, sized from common labels
+measured in both font sets and recorded beside the token.
+Nesting uses the space inside that column, leaving the metric columns aligned.
 A pane too narrow for it keeps the column a share of the table, as it always was, which
 is never wider than the width would be: no pane has its bars further right than before.
-A label wider than the column, a plugin’s family name or a filename, wraps inside it and
-moves no bar. The Treemap’s tally rows keep their share of the table.
+A label wider than the space its inset leaves, a plugin’s family name or a filename,
+wraps inside the column and moves no bar.
+The Treemap’s tally rows keep their share of the table.
 `tests/test_overview_label_column_chrome.py` measures it, at widths either side of the
 one where the column becomes one width, in both font sets.
 Show ignored begins checked without a saved preference and changes only the population
 the distribution counts.
 There is one chooser and one checkbox, because both act on the same numbers.
-A segment’s hover tooltip, the shared body-portaled one, gives the family name in bold
-and its file count and byte size, and a tooltip-bearing mark deepens or lifts by
-`--viz-data-mark-hover-filter`, as a Treemap cell does, grows by `--viz-hover-grow`, and
-shimmers
+A segment’s hover tooltip, the shared body-portaled one, names the family as Details
+does: its category in the table’s label type (`.data-label`), over the family’s name led
+by its icon, the glyph a Treemap cell of its files shows (the generic page for files
+with no extension, none for Other types), then its file count and byte size.
+A tooltip-bearing mark deepens or lifts by `--viz-data-mark-hover-filter`, as a Treemap
+cell does, grows by `--viz-hover-grow`, and shimmers
 ([Hover Styles the Thing Under the Pointer](#hover-styles-the-thing-under-the-pointer)).
 The hover marks what its handle names.
 A segment names one value, its family’s share of its row, so pointing at it marks that
@@ -4731,15 +3533,16 @@ is off. The bars, the legend, and the table share one hover (`distribution-hover
 the bars draw it on themselves and show the tooltip, the legend
 (`distribution-legend.js`) on its entries, and the distribution on Details, so none
 keeps a copy of another’s behavior.
-The Treemap shows the same legend on the same hover ([Folder Treemap](#folder-treemap)).
-Other answers no hover and is never marked: it is the families too small to name and the
-files no family claims, each its own segment in its own place, so there is no one mark
-to point at. The bars draw again whenever the folder’s sums arrive, which a changed file
+The Treemap shows the same legend on the same hover
+([Folder Treemap](project/architecture/arch-interface-files.md#folder-treemap)). Other
+answers no hover and is never marked: it is the families too small to name and the files
+no family claims, each its own segment in its own place, so there is no one mark to
+point at. The bars draw again whenever the folder’s sums arrive, which a changed file
 sends. A segment under the pointer is replaced, and the browser enters its replacement;
 an entry outlives the draw and hears nothing, so the bars draw its hover again
-themselves. A legend rebuilt or emptied under the pointer lets go of the hover its entry
-held, because a removed element never hears the pointer leave, and the browser enters
-the rebuilt entry under the pointer.
+themselves. When the index refreshes with the same visible legend and population, the
+entry remains under the pointer and keeps its tooltip.
+A change to the legend entries or population releases the hover before replacing them.
 In a window too short for the tooltip under the legend, the shell flips it above the
 entry, onto the bars, where it can cover part of the segments it lifts; File Overview is
 the first panel, so that takes a window about 330 px tall or less.
@@ -4754,112 +3557,6 @@ Zero totals produce no colored fill, division artifact, or header-only table: a 
 metric uses the neutral track while the other stays meaningful, an empty population
 shows the parent surface’s empty state, and a scope of only ignored files leaves the
 distribution body empty, since the adjacent Show ignored already offers the action.
-
-### Folder Treemap
-
-Treemap is the hierarchy complement to File types, not a second composition summary.
-It always lays out the bounded directory tree as folders and files; it does not offer a
-Folders/Types grouping choice.
-File types already answers which extensions make up the population, while Treemap
-answers where space or file count sits and keeps folder and file cells navigable.
-
-The Files context above the map mounts the same reusable folder-rollup controls used by
-Overview. The metric control appears before Files and Ignored; the scope control appears
-after them:
-
-- A joined, exclusive **Files / Bytes** group chooses the cell-area metric and starts on
-  Files when there is no saved preference.
-- A labelled **Show ignored** checkbox chooses scope and starts checked.
-  Checked includes gitignored cells and dims them; unchecked removes them and switches
-  folder, remainder, and status values to the rollup’s unignored totals.
-
-Both views observe one state object and preference key, so changing either control in
-Overview or Treemap updates the other surface without a second interpretation of scope
-or metric. The metric switches all three totals rows and the map.
-Show ignored changes map membership but leaves the explicit Files and Ignored rows
-intact.
-
-There is no separate color selector.
-Every file maps its exact extension through the taxonomy’s distribution key, every
-folder maps its dominant extension through the same helper, and remainder cells take the
-neutral Other color.
-The File types panel and Treemap read the same declared palette, so a semantic family
-keeps the same color across both views and across folders.
-Modification age remains available in the tooltip; it does not compete with file type as
-a second cell-color vocabulary.
-Treemap derives a theme-aware surface wash and stronger border from that shared base
-color so labels retain contrast; the Overview’s data bars keep the full-strength swatch.
-Hover brightens the composed cell, including its type-derived surface and border, so
-their contrast and hue relationship remain intact.
-There is no separate label hover surface.
-It never changes stacking or display: nested folder containers and their descendant
-rectangles are flattened siblings, so raising a container would cover its children.
-
-Under the tally bars the Treemap shows File Overview’s legend, from the same builder
-(`distribution-legend.js` and `buildFileTypeLegendModel`), on a row one line tall that
-it holds while it has no entries, so at a width that fits the entries the map does not
-move when they arrive.
-In a pane too narrow for them the entries wrap, the row takes the lines they need, and
-the map below moves down by those lines once and is measured again for the space left
-under it. The map’s cells, its bars, and its legend share one hover
-(`distribution-hover.js`), as File Overview’s do
-([Aggregate Distributions](#aggregate-distributions)). Pointing at an entry marks every
-cell painted its family’s color, the files of its types and the folders it is the
-dominant type of, its segment in every tally row, and the entry, with the entry’s counts
-tooltip. Pointing at a cell or a segment marks it and its family’s entry, and a cell
-keeps its own tooltip.
-Every marked cell lifts, and none grows
-([Hover Styles the Thing Under the Pointer](#hover-styles-the-thing-under-the-pointer)).
-Only the cell under the pointer also shimmers, its sheen under its label: a family can
-hold every cell the map draws, and each shimmering cell is a layer and an animation of
-its own, so a family’s cells take the lift alone while the bars and the entry’s dot
-shimmer. The cost at the map’s cell limit is measured beside the rule in the folder
-plugin’s stylesheet.
-A layout replaces the cells: it lets go of a cell’s hover, which the browser enters
-again on the new cell, and draws an entry’s hover again on the new cells.
-`tests/test_treemap_legend_hover_chrome.py` measures it.
-
-The complete visible rectangle of every folder or file is its pointer target, including
-the uncovered header, gutter, and background of a nested folder.
-When rectangles are nested, the deepest rectangle under the pointer wins; an inert
-remainder cell does not fall through to its parent.
-The nested parent remains an ARIA group and its label remains the keyboard control, so
-full-cell pointer handling never creates an invalid button containing descendant
-buttons.
-
-Cell typography grows continuously with usable rectangle geometry.
-The scale combines the short side with the square root of area, which lets a genuinely
-large box grow while preventing a long, thin sliver from claiming display type.
-Folder and file labels, and value labels, stay between the bounds in
-`TYPOGRAPHY_DEFAULTS` (`builtin_plugins/folder/treemap-layout.js`). Geometry-derived
-inline custom properties are allowed here because they encode layout data, just as
-inline bar widths encode percentages; theme colors still come only from tokens and
-shared utility classes.
-
-Large nested folders place their formatted aggregate value in the reserved header row.
-Non-nested cells place the value below the name when both lines fit.
-File leaves keep their formatted byte size in either area mode because “1 file” adds no
-information; aggregate folders and remainder cells report the selected metric.
-Values use the shared byte and file-count formatters.
-A label or value that cannot fit is omitted rather than shrunk below its lower bound or
-allowed to overlap child cells.
-Visible folder labels end in `/`, while file labels carry the same file-identity icon as
-the navigation tree.
-The slash is a visual kind cue and is not added to the folder’s accessible name or path.
-The accessible name preserves the cell name, kind, and visible value; the tooltip
-retains the complete name, counts, bytes, and modification time.
-
-Treemap navigation preserves the user’s spatial context.
-Activating a folder cell opens that folder with Treemap selected, and Backspace opens
-the parent with Treemap selected.
-Every non-root Treemap also places a compact labelled action immediately above the map.
-Its up arrow and enclosing folder name make the zoom-out target explicit, and activation
-opens that parent with Treemap still selected.
-The top-level target is shown as `/`; the control is omitted at the served root because
-there is no enclosing folder within the browsing scope.
-Activating a file cell opens the file’s ordinary default view.
-This uses the public navigation preference rather than simulating a tab click; an
-unavailable preferred view falls back to the destination’s declared default.
 
 ## Panels and Tabs
 
@@ -4882,7 +3579,14 @@ tab.
 
 Files and Pulls each keep their last selection and navigation scroll position.
 A reader who switches to one returns to that tab’s destination, or to its default on the
-first visit. A direct URL or a browser history step selects the tab that owns the
+first visit. Pulls’ default is its top pull request, the first row its list draws, as
+Commits’ is its newest commit: the list’s own address shows no pull request, and a pane
+that only said to choose one read as a page that had not loaded.
+A switch that would land on the list lands there instead.
+While the list holds no pull request yet, the switch lands on the list, marked as a
+landing, and the list replaces that entry with its top pull request once it draws one,
+as Commits replaces its landing with the newest commit, so the pane never stays on a
+prompt to choose. A direct URL or a browser history step selects the tab that owns the
 destination and reveals the item there, as every route to an item does
 ([Navigation Reveals the Item](#navigation-reveals-the-item)).
 
@@ -4904,8 +3608,10 @@ The tab’s shortcut moves focus to the newest row without scrolling the list, s
 focus until the row arrives, unless the reader moves focus first.
 An empty history selects nothing, and the pane says “No commits yet.”
 Clicking Commits while it is already in front changes nothing.
-`static/git-panel.js` (`landOnNewestCommit`) owns the selection;
-`tests/dom/git-commit-history-session.js` runs it.
+The history is the revision the Files tab shows, under the same revision row, and a
+revision chosen there reloads the page on Commits at its newest commit
+([The Ref Selector](#the-ref-selector)). `static/git-panel.js` (`landOnNewestCommit`)
+owns the selection; `tests/dom/git-commit-history-session.js` runs it.
 
 The bar is as wide as the pane and sits under the identity it belongs to and over the
 content it switches.
@@ -4916,9 +3622,9 @@ In the navigation, a pane too narrow for its tabs wraps the bar between them
 
 ### Home
 
-**The folder’s name at the top of the nav is Home, and so is `0`.** Either shows the
-served folder’s home view exactly as a fresh load of `/view/` shows it, from any tab and
-whatever the reader was doing.
+**The folder icon and name at the top of the nav link to Home, and `0` goes there too.**
+Either shows the served folder’s home view as a fresh load of `/view/` does, from any
+tab and whatever the reader was doing.
 A reader who has wandered off into a pull request’s Changes, a file’s Source, or an old
 commit gets the page back as it first came up.
 
@@ -4961,13 +3667,10 @@ Home keeps what a fresh load would only fetch again, or keeps itself:
   Files already shows the root at `/view/`, so Back returns to where the reader was, and
   a pull request’s page writes its place into its entry first.
 
-The name reads as a link home.
-Its box is the name’s own, and it takes a folder crumb’s treatment: the hover surface
-under the name and the link-colored ring on keyboard focus.
-The mark before it, for the kind of root, is outside the link
-([Source Kind Marks](#source-kind-marks)). Its accessible name is “Home:” and the name
-it shows, read from its own content, so the ref and commit that head a pin with no
-mirror are in it too.
+Home uses a folder crumb’s hover surface and link-colored focus ring around the icon and
+name. The [source kind mark](#source-kind-marks) keeps its own tooltip.
+The link’s accessible name is “Home:” followed by the visible name, including the ref
+and commit for a pin without a mirror.
 It stays a link to `/view/`, so a modified or middle click and its context menu do what
 they do on any link.
 A plain click, or Enter on it, stays in the page.
@@ -5007,8 +3710,9 @@ the Backslash key.** The page slides left over the pane to fill the window, and 
 chevron turns to point right; a second press slides the page back and shows the pane as
 it was. Shift-Backslash, which types `|` on a US keyboard, does the same, as Shift
 changes no key ([Keyboard Shortcuts](#keyboard-shortcuts)); the key is read by the
-character it types, so the key in its place on a UK or German keyboard, which types `#`,
-is not it.
+character it types.
+On UK and German keyboards, the key in that position types `#`, which
+opens Quick Search for pull requests in a GitHub repository.
 
 The chevron is the shared disclosure chevron in an icon button
 ([Every Icon-Only Control Is the Same Control](#every-icon-only-control-is-the-same-control)),
@@ -5043,10 +3747,37 @@ back from where the frame is, for the share of the time that distance is.
 Under reduced motion the page moves at once.
 The state belongs to the page and is not kept across a reload.
 
+**With the pane hidden, a reading column is centered in the frame.** A column left at
+the gutter put all the room the pane gave up at its end, beside the text, and the point
+of hiding the pane is a calmer page to read.
+A rendered document and a folder’s Overview sit in the middle of the pane, the same room
+before them as after.
+The document’s table of contents is part of that group.
+A page with a top-level table in the Document view places the rail at the trailing edge
+to make room for tables beside the reading column.
+The header’s Up, icon, and title and the first tab move with the column, so the page
+keeps one reading edge, and what is flush right, the header’s corner and the eyebrow’s
+copy button, stays there.
+A view whose body is not a column, source, a table, a diff, or a log, keeps the gutter
+and the frame’s whole width.
+Only in the wide band, a main view wide enough for KPress to dock a document’s table of
+contents (`@container kpress-doc` in `markdown.css`): narrower, the card is nearly all
+the pane holds, and with the pane shown every column starts at the gutter, as before.
+The column glides to its place with the frame’s slide, from where it was drawn, rather
+than jumping when the layout changes, and moves at once under reduced motion.
+
+A view opts in by stating its column’s width as `--reading-unit` on the main view’s
+children; the shell turns it into `--reading-inset` (`static/styles.css`), which the
+header’s rows, the tab bar, and the body add to their start.
+The Markdown plugin (`markdown.css`) and the folder plugin’s Overview (`overview.css`)
+state theirs.
+
 `static/nav-collapse.js` owns it, and `static/shell-keymap.js` binds the key.
 `tests/dom/key-reveal-session.js`, pinned by `cli-ui-nav-collapse.tryscript.md`, runs
-both on the production code; `tests/test_nav_collapse_chrome.py` measures the chevron’s
-place and the slide in headless Chrome with real keys.
+both on the production code, the column’s glide included;
+`tests/test_nav_collapse_chrome.py` measures the chevron’s place and the slide in
+headless Chrome with real keys, and `tests/test_reading_column_chrome.py` where a
+centered column lands and how it glides.
 
 ### Navigation Reveals the Item
 
@@ -5189,24 +3920,23 @@ The Files row and the Pulls filters are one primitive, `.nav-toolbar-row` in
   controls do not fit, and never adds space when they do.
 - **Where it breaks.** Between controls, in their order, each line as full as it can be,
   so a control moves down only when it must.
-  The leading controls stay first: on a served mirror or checkout, the
-  [ref selector](#the-ref-selector) leads the Files row, before Group by.
+  The Files filters start with Group by.
+  A mirror or checkout shows the [revision row](#the-ref-selector) above the filters,
+  directly below the tabs.
   The trailing group, which takes the line’s end with an auto margin, moves down whole
-  and stays right-aligned: Clear and the chevron on Files, Reload on Pulls.
+  and stays right-aligned: Clear and the chevron on Files.
   The Commits tally breaks between its phrases, “12,345 commits”, then “begun 1y ago”,
   and the tab bar between its tabs.
   A segmented group in the cluster layout (below) is the one exception: it is one
   control drawn over several lines, and what follows it starts a line of its own.
-  So where the Pulls Show group is the cluster, Reload takes a line under it even where
-  it would fit beside the cluster’s last chip.
 - **Line spacing.** A row’s lines are `--nav-toolbar-line-height` tall, a chip’s height,
   and `--nav-toolbar-gap` apart.
   That is also the gap between controls along a line and above the first line and below
   the last, so a wrapped toolbar is a grid of one spacing and reads as one toolbar, and
   it grows by a line and a gap for each line it adds.
   Every control is one line tall: a shorter one is centered in a line’s height, and a
-  taller one, a `.btn` such as Reload, is held to it, so no line is cramped and none
-  stands taller than the rest.
+  taller one, such as a `.btn`, is held to it, so no line is cramped and none stands
+  taller than the rest.
   An open drawer’s controls wrap on the same gap and are one line tall too, Show
   ignored’s checkbox centered in its line, and a closed drawer adds nothing under the
   lines. The Commits tally is text, so its lines are its line height apart,
@@ -5241,8 +3971,9 @@ without a browser.
 Under each main tab’s toolbar, a line or two says what the list below holds and how
 current it is: the Files totals, “12,797 files (413.8 MB)” over “+ 248,189 ignored (10.1
 GB)”, and the filter’s remarks under them; the Commits tally, “10,044 commits begun 1y
-ago”; and the Pulls count, “381 PRs on owner/repo”, over its connection line, “Updated
-just now” or what keeps the list from refreshing.
+ago”; and the Pulls count, “381 pull requests · 12 open”.
+Pulls operations use the separate [status area](#operational-status); incomplete results
+carry a content advisory beside the list.
 All of them are one component, `.nav-metadata` in `static/styles.css`. They were three
 recipes, and the reader saw it: 13px text 6px under the Files filters, 13px text centred
 in the Commits slot, and 12px muted text with no space above it under the Pulls filters.
@@ -5251,8 +3982,8 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   ([Type Scale](#type-scale)), in regular weight and `--text` ink, line height
   `--nav-metadata-line-height`, and tabular numerals, so a count that grows while it is
   counted does not jitter.
-  A remark on the line above it, such as a filter’s count or a connection’s state or
-  remedy, adds `.nav-metadata-note`, which mutes it and changes nothing else.
+  A remark on the line above it, such as a filter’s count, adds `.nav-metadata-note`,
+  which mutes it and changes nothing else.
   Inside a line, spans carry only what they mean: the gitignored half is muted, an age
   is the [age primitive](#age), a repository name is `.repository-name`, and a count’s
   number is bold, `.summary-number`
@@ -5262,8 +3993,9 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   `--nav-metadata-rule-width`, under it.
   The padding is derived from the slot’s height, the line height, and the rule, so one
   line of it is exactly the toolbar slot’s height, and on Commits, which has no toolbar
-  of its own, the line stands in the slot and its text sits as far from either rule as
-  it does under the Files and Pulls toolbars.
+  of its own, the line stands in the slot and its text sits as far from what stands over
+  it, the tab bar’s rule or a checkout’s revision row, and from the rule under it, as it
+  does under the Files and Pulls toolbars.
   Consecutive lines are one band: padding above the first, below the last, and one rule.
 - **Placement.** Every line stands in the fixed chrome over its panel, never in the
   panel’s scroller, so it stays in view while the tree or the list scrolls, and its rule
@@ -5311,8 +4043,9 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   ignored, the line says so, “No ignored files”, in the same box, rather than go away
   and move the tree. A reload of that folder draws the one-line band.
   A folder that gains its first ignored file while it is open gains the line, as the
-  pull request header gains its labels row with its first label ([Layout](#layout));
-  that is the folder changing, not a count arriving late.
+  pull request header gains its labels row with its first label
+  ([Layout](project/architecture/arch-plugin-github-interface.md#layout)); that is the
+  folder changing, not a count arriving late.
   The [Files totals layout record](project/qa/qa-2026-11-16-files-totals-layout.md)
   holds the measurements.
 - **Height.** Each line reserves its own line box before anything arrives.
@@ -5342,11 +4075,11 @@ first tally; and reads each line’s tooltip, which shows only while the line is
 at one wide enough for every text: the Files totals settled, pending, counting,
 filtered, with the outside-filter note, and with the stale recent-files note; the
 Commits tally settled, as the server ships it pending, and failed; and the Pulls lines
-loading, updated, unreachable, signed out, and with no gh; and the Pulls count cut short
-in a narrow pane. It also holds every section rule on Files, Commits, and Pulls, the tab
-bar’s, the toolbar’s, and the band’s, to the pane’s full width, at the narrowest pane,
-the default, and a wide one, with the content under them overflowing its scroller and
-not.
+loading, updated, unreachable, signed out, and with no gh; and the Pulls lead count cut
+short with its state tally visible in a narrow pane.
+It also holds every section rule on Files, Commits, and Pulls, the tab bar’s, the
+toolbar’s, and the band’s, to the pane’s full width, at the narrowest pane, the default,
+and a wide one, with the content under them overflowing its scroller and not.
 
 ### Section Headings
 
@@ -5359,120 +4092,6 @@ primitive. Overview’s panels and a pull request’s sections carry it, and
 `test_section_headings_and_fold_expanders_are_primitives` holds it.
 A heading that counts its section sets the count beside its name
 ([Heading Tallies](#heading-tallies)), as Review comments does.
-
-### Folder Views Are Tabs
-
-The Folder Overview applies these rules to every served directory.
-A tab changes the primary way the selected item is inspected.
-For folders, **Overview** is the default tab and **Treemap** is a peer visualization.
-A future **Files** listing also belongs at this level because it replaces the primary
-working surface; it is not an Overview panel.
-
-Tab renderers receive a dedicated container and own its contents.
-Default views mount immediately; hidden views mount on first activation.
-A loading state should preserve the tab’s dimensions and communicate whether the work is
-local parsing or an HTTP request.
-
-### Folder Overview Is a Panel Stack
-
-Overview is one vertically ordered composition surface, not a fixed page template.
-Its panel registry lets a capability contribute a region without knowing which other
-regions are installed:
-
-- **File Overview** is the required panel for every folder and starts expanded.
-  It carries the rollup controls, the totals, and the detailed type distribution as one
-  section.
-- **README** is a content panel only when a direct-child README exists.
-- License and other future panels use the same contribution contract and appear only
-  when applicable.
-
-The Overview composer owns panel order, measure, gaps, responsive stacking, loading,
-failure isolation, and disposal.
-Panels own only their data and internal rendering.
-They must not query sibling DOM, reserve ad hoc margins for another panel, or create a
-second preview scroll owner.
-Named placement bands establish broad order; stable panel IDs break ties, so
-asynchronous resolution and plugin load timing never rearrange the page.
-
-Every contribution is a labelled semantic section.
-The composer renders the label as a visible, document-aligned
-[section heading](#section-headings) above the panel body.
-Collapsible headings contain the shared section-disclosure trigger, with its gray
-trailing chevron and unchanged heading typography.
-File Overview and README start expanded.
-Both collapse in place without disposing their mounted contents.
-File Overview uses the stable internal panel ID `folder.file-overview`. It owns the only
-Overview control row; shared state applies those choices to its own bodies and to
-Treemap.
-
-Panel bodies use one of two presentations:
-
-- A **surface panel** receives a flat host-rendered body and chrome typography.
-  File Overview uses this presentation without surrounding cards.
-- A **document panel** supplies its normal rendered-document surface.
-  README therefore looks exactly like an ordinarily rendered Markdown file, including
-  its metadata, diagnostics, breakpoints, table of contents, print button, and print
-  behavior. Overview adds the shared section heading but does not override the document
-  card. The card keeps its standard border and shadow at regular and wide document bands,
-  then becomes borderless through KPress’s own narrow breakpoint.
-
-“Panel” describes composition and lifecycle, not a requirement to draw the same box
-around unlike content.
-Surface content, section headings, and document content use one responsive alignment
-contract and shared stack gap.
-At regular and wide Markdown breakpoints, flat surface panels and section headings align
-to the README card’s outer edges.
-The shared column is bounded by `--doc-measure` plus its document insets.
-The same `kpress-doc` container selects the card breakpoint for the README and a
-standalone file. The Markdown mount supplies KPress’s rendering and the pane gutter for
-both. See [Reading Width](#reading-width).
-
-Text the Overview draws itself starts on one left edge at every width: each panel
-heading’s label, and a surface body’s controls, rows, and toggles such as **Details**,
-start `--file-tab-padding-x` in from the card edge, under the active tab’s label.
-The README’s prose keeps KPress’s responsive inset inside its card, as a standalone file
-does, so it is not that edge.
-The inset is declared once, outside any container query, because an inset that followed
-the README’s would move the labels as the window widened.
-`tests/test_folder_overview_alignment.py` measures the edge in Chrome at widths in all
-three document bands.
-
-Panel availability is independent.
-A missing README removes only that region, and one failed optional panel gets a local
-error without replacing Overview or its siblings.
-Transient failures offer Retry; invalid or permanent failures provide the applicable
-corrective action instead of a control that cannot help.
-Printing includes only contributions that declare themselves printable; host summaries
-and empty-state chrome stay off paper.
-
-### Folder Rollup Loading
-
-Directory totals and detailed rollups have separate readiness contracts.
-The totals rows at the start of Files render from the inventory snapshot attached to the
-selected folder and subscribe to the public directory-totals store for later revisions.
-Navigation must never replace a known total with a fabricated zero or a loading
-placeholder.
-
-The type distribution and Treemap render only terminal rollup generations.
-The distribution also publishes its validated terminal envelope to the per-directory
-projection pool used by Files.
-While a scan is pending, they keep their geometry stable and render the same
-low-contrast pulsing block used by the navigation tally.
-Provisional rows or rectangles are never painted and then reshuffled.
-The motion is delayed briefly, respects reduced-motion preferences, and is replaced
-atomically when the complete, truncated, or failed generation arrives.
-
-Treemap repeats the fixed **Files** context immediately above the map.
-It does not make that context collapsible and does not duplicate totals or scan state in
-a footer sentence. Without a README the Overview prints nothing of its own: Command-P
-prints the line saying the view is not printable, and no print button is drawn
-([Print](#print)).
-
-An empty folder is still a completed Overview.
-Files remains visible with the message **No files to summarize.** It renders no empty
-bars, table, standalone tally, or synthetic “No README” document panel.
-Loading, partial, empty, and failed states must remain visually and semantically
-distinct.
 
 ## Overlays, Menus, and Dialogs
 
@@ -5502,12 +4121,14 @@ the rule is enforced rather than remembered.
 anywhere the app owns the markup**: browser sources, built-in plugins, and the HTML the
 server renders. `devtools/check_tooltips.py` fails the build on one, and runs in
 `make lint`. Its exemption list names each exception and why: an iframe’s accessible
-name, and a rendered document’s own links and embeds.
+name, a rendered document’s own links and embeds, and a link whose card’s code did not
+load, which gets back the title its author wrote.
 
 | Need | Use |
 | --- | --- |
 | A short string | `data-tip-text="…"` |
 | Rich content: counts, sizes, several lines | `MetabrowserTooltip.show(html, anchor)`, or `mb.tooltip.show` from a plugin |
+| A link in authored text, in-app or to another site | The link card: register the link through the SDK, `metabrowser.previewLink` ([Tooltips on Links](#tooltips-on-links)) |
 
 **A tooltip reads at body size**, `--tooltip-font-size`, and so do its subordinate
 lines, which set no size and read at the tooltip’s: a file’s size and age under its name
@@ -5519,6 +4140,11 @@ size a side effect of a decision about chrome, so the next adjustment to small c
 text moves every tooltip with it.
 A tooltip is prose the reader has stopped to read.
 `devtools/check_tooltips.py` holds this alongside the rule above.
+
+**A tooltip’s text stays inside it.** A long path or file name has no space to break at,
+so every line of the tooltip may break anywhere (`.custom-tooltip` in `styles.css`), and
+a name breaks anywhere already (`.tip-name`). `tests/test_treemap_containment_chrome.py`
+holds it on a name with no break in it.
 
 KPress’s own tooltip inside an embedded document is not this tooltip and keeps its own
 ramp; see the note beside the radius bridge in `styles.css` for why the app flattens
@@ -5536,10 +4162,10 @@ A tooltip earns its place by one of these:
 
 | Reason | Examples |
 | --- | --- |
-| The name of a glyph-only control or mark | Copy, print, the parent folder’s arrow, the theme and font segments, the filter drawer’s chevron, the served root’s “/” |
+| The name of a glyph-only control or mark | Copy, print, the parent folder’s arrow, the theme and font segments, the filter drawer’s chevron |
 | What a letter, badge, or color abbreviates | A Git file’s status letter, a compression badge, a front-matter error |
 | The exact value behind a rounded or relative one | An age’s exact time on the pull request page; a tree row’s exact date, a folder’s other total, and the exact bytes of a size its chip rounds |
-| What a control does that its words do not say | The ref selector’s “Switch branch or tag”, the HTML preview’s “Open as full page” (its own tab, still sandboxed), a View file control’s commit, a freshness line’s “Press to refresh now”, a fallback layout’s reason |
+| What a control does that its words do not say | The ref selector’s “Switch branch or tag”, the HTML preview’s “Open as full page” (its own tab, still sandboxed), a View file control’s commit, a fallback layout’s reason |
 | The whole of something cut short | A chip’s full name, a crumb’s own name, a diff file bar’s path, the page title past its two lines, a pull request header’s Diff summary with its breakdown cut short |
 
 **The Pulls column has none.** A pull request’s row, a stack’s row, and their parts
@@ -5618,8 +4244,27 @@ and small, that is the only question the tooltip exists to answer.
 `mb.tooltip.show(html, anchor)` takes the element, and there is deliberately no
 `move()`. The controller centers the tooltip under its anchor, flips above when there is
 no room below, and clamps to the viewport.
-Calling `show` again with the same anchor is how a surface says “still here”: it cancels
-a pending hide and leaves the tooltip exactly where it is.
+Calling `show` again with the element whose tooltip is up is how a surface says “still
+here”: it cancels a pending hide and leaves the tooltip exactly as and where it is.
+Calling it again for an element whose tooltip still waits out its delay gives that
+tooltip the newer markup and keeps its time, so what a surface learns during the delay,
+such as a link card’s title, appears on schedule with it.
+Only the element whose markup is up is still here: a pointer that moves straight from
+one element onto the next, within the first one’s fade, gets the next one’s tooltip at
+the next one’s place, however often the next is announced again, and never the first
+one’s (`tooltipShown` in `static/app.js`). `tests/dom/tooltip-anchor-session.js` holds
+this on the shell’s own code, for a link card and for `data-tip-text`, and
+`tests/test_link_card_chrome.py` holds it in Chrome on a document’s links.
+
+**A tooltip that is up does not take new markup.** What a surface learns once its
+tooltip is up waits for the tooltip’s next appearance.
+New markup in place would not move the box, but it would change the box’s size: one that
+grows wider from where it was placed is no longer centered on its anchor, and one
+flipped above its anchor grows down over it, while placing it again moves it.
+Either breaks this rule, and the lines the reader is partway through would shift with
+it. A link card’s title that arrives after the card is up is its provider’s to keep, and
+the next rest’s card says it from the pointer’s arrival
+([Tooltips on Links](#tooltips-on-links)).
 
 ### A Surface Puts Away Only Its Own Tooltip
 
@@ -5652,6 +4297,158 @@ redraw and the filter bar rebuilds.
 `tests/dom/treemap-not-indexed-session.js` and `tests/dom/git-panel-behavior.js` check
 that each of those surfaces passes its own element.
 
+### Tooltips on Links
+
+**Every link follows one rule for its tooltip, by where it goes and what its words say,
+on every page.** A link’s words in authored text are the author’s, and say nothing of
+whether it leaves the app; the app’s own chrome names what it opens.
+A page with no GitHub identity, a plain folder’s or a checkout with no github.com
+remote, keeps the rule too: its documents’ links to files and folders, and its links to
+other sites, have their cards.
+A pull request’s, a stack’s, or a commit’s card exists only where a repository identity
+makes such a link open here.
+
+| Link | Tooltip |
+| --- | --- |
+| Opens a page in Metabrowser, in text whose words say nothing about what it opens (rendered Markdown, a pull request’s text, a Guided Review note, a commit’s message, a rendered diff) | The **link card** shows the destination and its title or other metadata where available |
+| Leaves for another site, in the same texts | A readable destination URL such as `example.com/guide#installation` |
+| The app’s own chrome, whose text names what it opens (a Pulls row’s title, a crumb, a Files row) | None, as [Tooltips Add Information](#tooltips-add-information) says |
+
+An outside link has a card because its words do not say where it goes, and nothing else
+there does: the macOS app’s web view has no status bar to show its address, and the
+[External GitHub Links](#external-github-links) mark is only a GitHub address’s. The
+card shows the actual host, port when present, and a readable path, query, and fragment.
+A long URL keeps its host and both ends of the rest of the address.
+An address the browser reads as one of the page’s own, such as `http:example.com` on an
+`http` page, leaves for no other site and has no such card.
+
+The card is the app’s one tooltip
+([One Tooltip, and It Is Ours](#one-tooltip-and-it-is-ours)), so it keeps every rule
+above: it appears on pointer rest and never on focus or a touch
+([Tooltip Input Modality](#tooltip-input-modality)), and a press or a focus while the
+pointer rests on the link ends that rest, so nothing it asked for brings the card back
+(`endOnInput` in `static/link-previews.js`); placed on its link and holding still
+([A Tooltip Holds Still](#a-tooltip-holds-still)), and the surface that drew the link
+puts it away
+([A Surface Puts Away Only Its Own Tooltip](#a-surface-puts-away-only-its-own-tooltip)).
+
+**Its lines**, in order, using the tooltip’s own content classes, as a Files row’s
+tooltip does:
+
+1. **What it is**, in `.tip-name`: “Pull request #12”, “Stack #3”, “Commit a1b2c3d” (the
+   short commit ID,
+   [Short Commit IDs](project/architecture/arch-interface-git-history.md#short-commit-ids)),
+   the path of a file or folder, a folder’s ending in `/`, the root by the name its
+   [view header](#view-headers)’s title gives it, the served folder’s own, with or
+   without a repository identity and whatever the repository is called, from the one
+   function both read (`servedRootName` in `static/app.js`), or “Pull requests”.
+   A link to a tab or a changed file names it after the identity: “Pull request #12 ·
+   Changes · docs/guide.md”.
+2. **Its title**, when the app knows it: a pull request’s title, a commit’s subject, a
+   stack’s top member’s title, or a document’s nonblank `title` in front matter, drawn
+   as every title is
+   ([Titles](project/architecture/arch-plugin-github-interface.md#titles)).
+3. **The author’s title**, when the author gave the link one, in quotation marks, as the
+   author’s words and never the app’s.
+4. **A detail**, in `.tip-detail`, when its data has one.
+   A file link reports the same size and age as the file header, when available.
+   An image that did not load adds the address it would have loaded.
+5. **A revision or availability detail**, when relevant.
+   A branch link can open the served working tree or revision.
+   A missing commit can show “Not in this repository”.
+   The words are `OPENS` in `static/link-previews.js`. Only a commit is ever called
+   missing. A file’s or folder’s card says where it opens whether or not the page lists
+   it, since nothing the page holds is every path a link can open: a served folder’s
+   Quick File catalog leaves out hidden, gitignored, and symlinked files that the folder
+   still opens, and a pin’s lists no folder, though a link with no closing slash can
+   name one (`knownPath` in `static/link-preview-providers.js`).
+
+File cards always show the full path relative to the served root, followed by the
+front-matter title when one is available.
+Other cards leave out a line that repeats the link’s own text, in any case and spacing,
+or a line above it. The first line the card keeps leads with the object’s mark.
+A card that quotes its author keeps its identity first even then, so the author’s words
+never stand where the app says what the link opens.
+
+**An outside link’s card** shows the destination with its host in bold.
+It uses the same destination mark that accompanies the link in the text, or the
+external-link arrow.
+The author’s title follows when supplied.
+
+**The mark** is the [icon catalog](design-system-icons.md#git-and-github-objects)’s for
+the object: a pull request’s state glyph only where its data gives the state, and the
+neutral pull request mark where only its address is known, the two marks
+`decorateExternalLink` gives a pull request’s address, since the address alone never
+establishes a state; a stack’s `layers`; a file’s type, from `fileTypeIcon`. A folder
+ends in `/` and a commit is its ID, as the catalog draws neither.
+
+**An author’s title is folded in.** A trusted Markdown link can carry its author’s
+`title`, an in-app link’s or an outside link’s, and so can an image inside it, as
+`[![d](d.png "Its title")](x.md)` writes one.
+The surface that registers the link takes every title off the link and what it holds,
+and hands the link’s own, or else the image’s, to the card.
+For destinations other than files, the card can quote this hint after the identity and
+the object’s title. A title is also what assistive technology reads of a link, its name
+where nothing else names it and otherwise its description, so the titles leave through
+the SDK alone (`takeAuthorTitles` in `static/plugin-sdk-views.js`), which keeps the
+card’s for it: as the link’s `aria-label` where it has no words, `aria-label`, or image
+`alt` of its own, and otherwise as its `aria-description`, unless that says its name
+again, never in place of one the link already has.
+When an image’s title supplies its accessible name, that name stays on the image as
+`aria-label`. Wherever the link’s card ends, when it is forgotten, its text disposed, a
+later registration gives it none, or the card’s code does not load, the SDK gives back
+exactly the titles it took and takes off only what it added (`giveAuthorTitlesBack`), so
+the link is as its author wrote it.
+An image the page does not load is a chip whose own tooltip says its address
+([Images the Page Does Not Load](#images-the-page-does-not-load)); inside a link with a
+card, the card takes that tooltip off the chip as the link is registered, gives it back
+if the link loses its card, and says the address itself.
+So the reader never sees two tooltips, and moving from a link’s words onto its image
+changes nothing.
+
+**Its timing.** The card is asked for as soon as the pointer arrives and appears on the
+tooltip’s own appear delay, `TOOLTIP_APPEAR_DELAY` in `static/app.js`. Once the pointer
+has rested for the tree’s own hover delay (`INTENT_MS` in `static/link-previews.js`,
+equal to app.js’s `FILE_PREFETCH_HOVER_DELAY_MS`), the card’s data is read and what the
+link opens is prefetched.
+Providers use local metadata and repository caches for these reads.
+File cards start the tooltip’s appear delay at intent so that file metadata can arrive
+during the delay. The card still shows the destination if the metadata takes longer.
+A title that arrives while the tooltip still waits is shown with it, on the delay the
+rest began; one that arrives after the card is up is its provider’s to keep
+([A Tooltip Holds Still](#a-tooltip-holds-still)). The card’s registry keeps no answer:
+each provider keeps what it reads for as long as that stays true, reads again what
+failed or was not yet known, and says what it keeps as the pointer arrives, so a card
+never says what the page knew once and no longer does.
+At most one read and one prefetch are in flight, and a newer rest waits for them rather
+than aborting them, since an aborted request counts against the page’s `fetch_aborts`
+budget
+([performance budgets](../explorations/performance-loop/performance-budgets.toml)).
+
+**One renderer draws every card.** A surface registers each link it draws through the
+SDK, `metabrowser.previewLink`, and puts its links away with `disposePreviews`
+([docs/plugin-sdk-reference.md](plugin-sdk-reference.md)), never through the module’s
+window global; it never draws a card.
+`card` in `static/link-previews.js` draws every one from data, escaping every value, and
+each kind’s provider gives that data as plain text, never markup.
+The card’s code loads only at a page’s first rest on a link it registered, so a page
+whose pointer rests on none fetches none of it, and that first rest still shows its
+card, its appear delay counted from the code’s arrival (`previewLink` in
+`static/plugin-sdk-views.js`, and `server.py`’s `link-previews` bundle, which has the
+measurement). `devtools/check_tooltips.py` fails any other browser source or stylesheet
+that writes the card’s classes or its words for where a link opens.
+`tests/dom/link-previews-session.js` holds the lines, the timing, and the input modality
+on the module’s own code and app.js’s tooltip, and `tests/test_link_previews_js.py`
+holds its invariants; `tests/dom/link-card-integration-session.js` runs app.js’s tooltip
+and its delegated listeners, the resolver, the registry, and the providers on recorded
+answers together, and `tests/test_link_card_integration_session.py` holds the rules
+across those boundaries.
+`tests/dom/link-preview-loader-session.js` holds what a link registered before the
+card’s code loads does, on pages with no GitHub identity among them, and what assistive
+technology reads of a titled link while it has its card and after, by the rules Chrome’s
+accessibility tree follows for the same markup, and
+`tests/test_link_preview_loader_session.py` its invariants.
+
 ### Shared Overlay Lifecycle
 
 One overlay controller owns body portals, viewport-relative placement, flip and clamp,
@@ -5672,16 +4469,73 @@ but neither installs another document-level shortcut dispatcher.
 
 Opening and closing meet these requirements:
 
+- activating an open menu’s trigger closes it once, with the same result for pointer,
+  keyboard, and accessibility actions;
+- a press or activation outside both the trigger and panel closes the menu and leaves
+  focus on the reader’s destination;
 - pointer and keyboard triggers reach the same controller and state;
 - triggers expose the appropriate accessible name, `aria-expanded`, `aria-controls`, and
   `aria-haspopup` value;
 - the interaction that opens a surface cannot dismiss it in the same event sequence;
 - scrolling inside a bounded overlay does not dismiss it;
-- closing restores focus to the connected trigger or a documented connected fallback;
+- closing from within the surface restores focus to the connected trigger or a
+  documented connected fallback;
 - modal background content cannot receive pointer, keyboard, or assistive-technology
   interaction while the dialog is open; and
 - `dispose()` removes portals, scrims, registrations, observers, and listeners and
   restores any focus, trigger, or inert state it changed.
+
+### Every Menu Closes Alike
+
+Every menu closes the same way, wherever it is and whoever draws it: the Files tab’s
+Group by and filter dropdowns, every other filter bar’s, the branch chooser, the gear,
+the root’s details, a ref’s action menu, View on GitHub’s menu, a pull request’s stack
+menu, and a table’s column menus.
+
+- **A press or a tap outside** the menu and its trigger closes it, and the press goes on
+  to act on what it landed on, as a press beside the branch chooser always has.
+  A press inside the menu leaves it open, and so does a drag that starts inside it, as
+  in selecting a field’s text, and lets go outside it.
+- **A second press on the trigger** closes it, through the trigger’s own toggle.
+- **Escape** closes it and gives focus back to its trigger.
+  An Escape that a surface above the menu took first, such as Quick Search’s, closes
+  only that surface, and one held with Command, Control, or Option is the browser’s.
+- **Focus arriving outside** the menu and its trigger closes it, as does the window
+  losing focus, to another application or to a frame in the page, such as an HTML
+  preview, whose presses never reach the page.
+  Focus that goes nowhere, as when the focused row is removed, leaves it open.
+  Focus that a press in the menu or on its trigger moves is that press’s own and closes
+  nothing: WebKit, the macOS app’s engine, focuses no button on a press and gives focus
+  to the nearest ancestor a press can focus instead, which for a menu in a view is the
+  preview pane. A menu opened with focus outside it, as that press leaves it, takes focus
+  to its trigger, so a tree redrawn under it that puts focus back on its row does not
+  close it. A press is over at its click, at the next press, and at any key.
+  One that brings no click, as on a disabled row, is over a task after a mouse’s or a
+  pen’s button comes up, and at once where the browser takes it for a scroll or a
+  context menu, so focus that arrives outside afterwards closes the menu.
+- **Opening one menu closes any other**, so at most one is open.
+
+A press inside a filter bar beside its open dropdown closes the dropdown once the
+control it landed on has acted: on the control’s click, or a checkbox’s change, since
+the bar is redrawn as the dropdown closes and would otherwise take that control from
+under the press. So a press on the drawer’s chevron opens the drawer, a press on Show
+ignored turns it off, and a press on another dropdown’s trigger opens that one, each
+closing the dropdown that was open.
+
+A filter bar answers for every dropdown inside the element it is bound to
+(`filterControls.bind`), so each control is bound by itself, and never a region that
+holds another bound control: the outer binding would take that control’s open dropdown
+for its own, and opening it there closes it for the control.
+A diff binds each file’s Rendered and Source chooser by itself for that reason, since
+the diff’s toolbar holds the File type menu.
+
+The behavior is one helper’s, `metabrowser.menus.dismissible` (`static/menus.js`,
+reached through `static/filter-controls.js`), and a plugin’s menu uses it too
+([Menus](plugin-sdk-reference.md#menus)). A menu says how it closes and which nodes are
+its own; the helper listens on the document only while a menu is open.
+`tests/test_menu_dismissal.py` fails a `.menu` surface that does not close through it,
+`tests/dom/menu-dismissal-session.js` walks each rule without a browser, and
+`tests/test_menu_dismissal_chrome.py` presses each menu in Chrome.
 
 ### Surface Anatomy and Styling
 
@@ -5706,43 +4560,83 @@ children. Visually similar surfaces do not borrow the wrong role merely to share
 
 ### The Ref Selector
 
-The ref selector is one control for a served mirror and a served checkout: a
-`.chip-menu-trigger` that names what the Files tab shows, over a `.menu` panel with a
-list chooser, a filter box, and one row for each ref (`static/source-ref-selector.js`).
+A served mirror or a served checkout has a revision row directly below the tab bar,
+above the Files filters, including Group by, and above the Commits tally
+(`static/source-ref-selector.js`). The row names what the page shows in one form: a ref
+alone, and, for a checkout’s files on disk, **Working tree** and the branch they are on.
+The source indicator, name, and down chevron form one button that opens the revision
+chooser. It stays visually quiet at rest, and hover and keyboard focus surface the whole
+target with the icon button’s shared tokens.
+The button’s leading inset uses `--compact-chip-padding-inline` in
+[`static/styles.css`](../src/metabrowser/static/styles.css); the centered caret box
+supplies the trailing inset.
+Its tooltip says “Switch branch or tag”; its accessible name adds the visible current
+source to that action.
+The `W` shortcut opens the same list.
+The list spans the pane to give ref names, commit IDs, and ages room.
 
-- **It leads the Files tab’s toolbar,** before Group by, because it chooses what that
-  tab shows and nothing else, and it wraps with the row as any control there does
-  ([Navigation Toolbars Wrap](#navigation-toolbars-wrap)). The Pulls tab does not depend
-  on it, and a checkout’s Commits tab shows the checkout’s history whichever revision
-  Files shows, so neither tab carries it
+The chooser begins with a compact current-source summary: **Working tree** and its
+branch or detached commit, or **Pinned revision** and the ref or commit being served.
+A named branch or tag has its shared
+[action menu](project/architecture/arch-interface-git-history.md#action-menu) in this
+summary, with copy and open actions.
+The panel keeps its width when a ref name is long.
+The chip shrinks to fit the summary, and its action and accessible name still use the
+full ref.
+Closing that action menu with Escape returns focus to the outer chooser button.
+
+The chooser has a tab for each list, a filter box, and one row per ref.
+A mirror’s tabs are **Branches** and **Tags**, and a checkout’s are **Working tree**,
+**Branches**, **Remotes**, and **Tags**.
+
+- **The list opens on the tab that holds what the page shows** (`openKind`): the working
+  tree’s on a page of the files on disk, and a branch’s, a remote-tracking branch’s, or
+  a tag’s own list on a page of that ref, where its row is marked current.
+  A commit with no ref, or a pull request’s head, which no list holds, opens on
+  Branches. It opens there each time, whichever tab it was closed on.
+
+- **One choice heads Files and Commits.** The server serves one source at a time, and
+  both tabs show it: Files its files, and Commits its history, from the chosen commit,
+  or, on a checkout’s working tree, from `HEAD`, its upstream, and the trunk refs
   ([Source Sessions and Pins](project/architecture/arch-source-sessions-and-pins.md)).
-  Its list opens under the toolbar and across the pane, not under the button, because a
-  ref’s name, its commit, and the commit’s age need the room.
+  So the row is one element with one chooser, mounted once, which `activateNavPanel` in
+  `static/main-tabs.js` shows under both tabs.
+  The two tabs cannot name different revisions, and a tab switch neither resets the row
+  nor draws it again; it only closes an open list, as each tab’s own menus close.
+  Pulls has its own scope, and the row hides there.
+
+- **A switch keeps the reader on their tab.** Chosen under Files, the page reloads on
+  the same file or folder in the new revision when it has it, else at the root.
+  Chosen under Commits, the page reloads on Commits at the tab’s own landing, the newest
+  commit of the new history, as a press on the tab lands (`switchTo`).
 
 - **A ref’s row is its name, its commit, and its age.** The name is its
-  [chip](#branch-chips), the commit is its [short ID](#short-commit-ids), and the age is
-  `MetabrowserFormatters.age` in the compact style, in its tier’s ink, with the commit’s
-  time as its tooltip ([Age](#age)). A tag’s age is its commit’s. The ID is the size of
-  the row’s text, as an ID is everywhere.
+  [chip](project/architecture/arch-interface-git-history.md#branch-chips), the commit is
+  its [short ID](project/architecture/arch-interface-git-history.md#short-commit-ids),
+  and the age is `MetabrowserFormatters.age` in the compact style, in its tier’s ink,
+  with the commit’s time as its tooltip ([Age](#age)). A tag’s age is its commit’s. The
+  ID is the size of the row’s text, as an ID is everywhere.
   The ages end the rows in one column, so the IDs line up.
-  A pin that names no ref puts “Commit:” and the same face on the button.
+  A pin that names no ref puts “Commit:” and the same face beside the chevron.
 
-- **A commit reads the same wherever a line names it.** The button, the rows, and a
-  mirror’s line about the commit its branch moved to all show it by the one rule in
-  [Short Commit IDs](#short-commit-ids).
+- **A commit reads the same wherever a line names it.** The revision row, the chooser
+  rows, and a mirror’s line about the commit its branch moved to show it by the rule in
+  [Short Commit IDs](project/architecture/arch-interface-git-history.md#short-commit-ids).
 
-- **The button names the ref and the heading does not.** A served mirror’s navigation
-  heading is the repository’s name alone, and a checkout’s revision’s is the folder’s
-  (`_pin_label_html` in `server.py`). The selector names the ref and its rows show the
-  short commit IDs. A pin with no mirror has no selector, so its heading is its ref and
-  its short commit.
+- **The revision row names the ref.** The navigation heading remains a Home link named
+  for the repository or checkout folder.
+  The chooser’s rows show the short commit IDs.
+  A pin with no mirror shows its ref and short commit in the heading.
 
 - **A branch that is a pull request’s head shows the pull request, on a second line.**
   The row’s own line, the chip, its badge, its commit, and its age, is every row’s;
-  under it goes the pull request: its [state’s icon](#a-pull-requests-state) in the
-  Pulls tab’s shape and hue, its [number](#pull-request-numbers), and its
-  [title](#titles), bold in normal text ink and cut at the line’s end, with the whole
-  title and any other pull request of the branch in the row’s tooltip.
+  under it goes the pull request: its
+  [state’s icon](project/architecture/arch-plugin-github-interface.md#a-pull-requests-state)
+  in the Pulls tab’s shape and hue, its
+  [number](project/architecture/arch-plugin-github-interface.md#pull-request-numbers),
+  and its [title](project/architecture/arch-plugin-github-interface.md#titles), bold in
+  normal text ink and cut at the line’s end, with the whole title and any other pull
+  request of the branch in the row’s tooltip.
   A branch with several shows the open ones first and then the newest, and counts the
   rest, “+1”, in the muted ink; the row lists the first `REF_PULLS_PER_ROW` of them and
   says how many there are, so a branch with dozens is no larger a row, and the others
@@ -5751,7 +4645,7 @@ list chooser, a filter box, and one row for each ref (`static/source-ref-selecto
   of the same name is another branch.
   A tag, which no pull request has for its head, never has the line, and a pull
   request’s `refs/pull/<n>/head` is not listed as a ref of its own: it is the branch’s
-  pull request, and a page served on one says “Pull request: #7” on the button.
+  pull request, and a page served on one says “Pull request: #7” in the revision row.
   The pull requests are what the repository’s provider has cached, so the list never
   waits for GitHub: a list opened before they are cached shows none, asks again every
   `PULLS_POLL_MS` while the server fills them, and its rows gain the line as the pages
@@ -5770,77 +4664,192 @@ list chooser, a filter box, and one row for each ref (`static/source-ref-selecto
   list loads on demand and draws the rows with once it has; the slot is the icon’s width
   from the first frame, so nothing moves.
 
-- **The list holds every ref, newest first, and draws only the rows near its view.** It
-  reads by the age its rows show, after the mirror’s default branch or the checkout’s
-  checked-out one, and states no count, since it leaves nothing out.
+- **The list holds every ref and draws only the rows near its view.** The branch lists
+  put `main`, `master`, their remote-tracking counterparts, and known default branches
+  above other branches.
+  Each group sorts newest first by the age its rows show.
+  Tags sort newest first.
+  The lists state no count because they hold every ref.
   Each row is placed by its offset over a box as tall as the whole list (`rowOffsets`,
   `ROWS_OVERSCAN` and `drawWindow` in `static/source-ref-selector.js`), and a row has
   one of two heights, with a pull request or without, each measured by a row drawn out
   of sight, so nothing else in a row may make it taller than the rest of its kind: the
-  badge’s border reaches into the row’s padding, and the pull request’s line is one line
-  of `--nav-metadata-line-height`, however tall the glyphs of its title are: an emoji or
-  a Japanese title falls back to a font whose `normal` line is taller, which made the
-  row 2 to 3 px taller than the list places it.
+  badge fits the row’s line, and the pull request’s line is one line of
+  `--nav-metadata-line-height`, however tall the glyphs of its title are: an emoji or a
+  Japanese title falls back to a font whose `normal` line is taller, which made the row
+  2 to 3 px taller than the list places it.
   A row with no pull request is as tall as every row was before the line existed.
   The row that takes Tab stays drawn however far the list scrolls from it, so focus on
-  it is never lost, and a list that holds the served ref opens scrolled to its row.
+  it is never lost. Branches and Remotes open at the top, with their first row as the
+  initial Tab stop. Tags opens scrolled to the served tag when it holds it.
   The `ul` says `role="list"`, which WebKit drops from a list drawn without markers.
   `tests/test_ref_selector_long_list_chrome.py` measures in headless Chrome over
   thousands of branches that the rows are one height and abut, that a scroll and End
   draw the rows they bring into view, that a focused row keeps focus, and that the
   filter narrows the list; `tests/test_ref_selector_pulls_chrome.py` does the same over
   branches that are pull requests’ heads, with the two heights, each row where the rows
-  before it put it, the pull request’s icon, number, and title, and the filter’s finds.
+  before it put it, the pull request’s icon, title, and number, and the filter’s finds.
 
-A checkout adds three things, and each uses a primitive the control already had:
+A checkout also has the live working tree and can switch between it and pinned
+revisions.
 
-- **The working tree is a row, above the lists, and not in them.** It is a `.menu-item`
-  like a ref’s (`.source-ref-selector-working-tree`), ruled off from the list chooser
-  below it, because it is the one choice that is not a ref: the filter and the list
-  shown do not apply to it, so it stays where it is whichever list is open.
-  Its name is “Working tree”, and where a ref’s row has its commit and age, this one has
+- **The working tree is the first tab, and its panel is one entry.** It is the one
+  choice that is not a ref, so it has a tab of its own and no filter or list.
+  The entry is a `.menu-item` like a ref’s (`.source-ref-selector-working-tree`): where
+  a ref’s row has its name it has the branch `HEAD` is on, as that branch’s
+  [chip](project/architecture/arch-interface-git-history.md#branch-chips), or the
+  [short ID](project/architecture/arch-interface-git-history.md#short-commit-ids) of the
+  commit a detached `HEAD` is at, and where a ref’s row has its commit and age it has
   the folder’s path as the page names the folder, with the home directory as `~`, in the
   same muted ink, and the folder’s own name in the row’s ink.
   It has no age, since it is the files on disk now.
-  Where the pane is too narrow, the path before the folder’s name gives way, and the
-  folder’s name stays whole.
+  Where the pane is too narrow, the path before the folder’s name gives way first, and
+  the branch and the folder’s name stay whole.
+  A screen reader hears “Working tree, on main”, and the path as the entry’s
+  description. The entry shows no count of uncommitted changes: counting them is a
+  `git status`, whose cost grows with the working tree, and it would be out of date at
+  the next save.
 
-- **The served choice is marked one way.** A ref’s row and the working-tree row both
-  carry `aria-current` and the medium weight when they are what the server shows, and
-  exactly one of them does.
-  The checked-out branch is not that row unless it was chosen: it says “checked out” in
-  the `.source-ref-selector-badge` a mirror’s default branch says “default” in.
+- **Choosing the working tree switches the page to the files on disk, and changes
+  nothing on disk.** Nothing is checked out: the branch is whichever one `HEAD` is on,
+  which is why the entry names it.
+  The owner asked for the tab to “show the actual branch of the working tree, because we
+  should not be changing the working tree but rather just switching to it” (2026-11-25).
 
-- **The button says “Working tree” in words,** with no chip, since a chip is a ref.
-  On a revision it is the ref’s chip, as on a mirror, so the button is what tells a
-  revision’s page from the working tree’s before the list is opened: both are headed by
-  the folder’s name. The main heading’s note says “committed revision of” the folder, and
-  the root menu describes the pinned source beside its local path.
+- **A press on the Working tree tab switches; an arrow key onto it does not.** A
+  pointer’s click on the tab, or Enter or Space with focus on it, from a page that shows
+  a ref, asks for the working tree at once, as choosing the tab’s entry does
+  (`pressKind`). The tabs are a radio group
+  ([Choosing Among Values](#choosing-among-values)), where an arrow key moves the
+  selection, so an arrow key onto Working tree shows its entry and leaves the page where
+  it is (`setKind`): a reader moving along the tabs to look never loses their page.
+  The entry is there for the same reason.
+  A tab that switched the page as focus passed over it would be a trap for a keyboard or
+  screen-reader user, and one that could only be pressed would leave them nothing to
+  read first. With both, the arrow keys read, the entry says what will be shown, and
+  Enter on either one switches.
+  A press on the tab while the page already shows the working tree has nothing to
+  switch, and shows the tab.
+  `cli-ui-source-ref-selector-keys.tryscript.md` presses and arrows the mounted tab.
+
+- **The served choice is marked one way.** A ref’s row and the working tree’s entry both
+  carry `aria-current` when they are what the server shows, and exactly one of them
+  does. It is drawn as a Pulls row and a stack’s member are drawn current: the medium
+  weight, `--highlight-bg`, and the 2px `--highlight-bar` inset at its left edge,
+  hovered or not. The weight alone left the list on the working tree and the list on a
+  revision looking the same (2026-11-25). The highlight takes the place of the hover
+  tint a menu row shows focus with, so keyboard focus on the current row draws the one
+  [focus ring](#focus-ring) instead.
+
+- **The checked-out branch stays in Branches, as its last commit.** It says “checked
+  out” in the `.source-ref-selector-badge` a mirror’s default branch says “default” in.
+  Choosing it shows what is committed on it.
+  Uncommitted changes appear in Working tree.
+  It is current there only once it was chosen.
+  Dropping it would leave Branches without the branch a reader is most likely to look
+  for, and the filter unable to find it; and its committed state beside the files on
+  disk is a view worth having.
+  The two no longer read alike, since each is under its own tab and names itself
+  differently in the row.
+
+- **The row says “Working tree” exactly when the page shows the files on disk.** A
+  checkout has two views, the working tree and a revision, and the checked-out branch
+  names both: its live files, and its last commit chosen from the list.
+  So the ref alone cannot say which one the page is.
+  The owner found choosing **Working tree** changed nothing on screen when the row named
+  only the branch, on the working tree and on the branch’s revision alike (2026-11-25).
+  - **Working tree · `main`**: the live files.
+    The words (`.source-ref-selector-view`), a muted dot (`.source-ref-selector-sep`),
+    then the branch `HEAD` is on as its chip, which opens its actions.
+    A detached `HEAD` names its commit, in the commit-ID face; a `HEAD` the server
+    cannot read leaves the words alone.
+  - **`feature`**: one commit chosen from the list, read-only, whichever ref it came
+    from, the checked-out branch included.
+    The row names it alone, as a mirror’s row does, so there is one form for a ref
+    wherever it is served.
+    An earlier row said “Revision” before it and ended with a “← Working tree” button.
+    The word told a reader nothing the absence of “Working tree” does not, and the
+    button was a second way to do what the list does, on some pages only, which made the
+    row a different shape on them; the owner asked for both to go (2026-11-25). The main
+    heading’s note still says “committed revision of” the folder, and the Info button’s
+    menu describes the pinned source beside its local path.
+
+- **The source label’s tooltip gives the location and freshness.** A working tree shows
+  the resolved absolute checkout path and how long ago Metabrowser read its `HEAD` from
+  disk. A revision read from the checkout shows the same path and says it is read-only.
+  A cloud-backed revision identifies the remote repository and shows how long ago
+  Metabrowser last synced it successfully, when that time is known.
+  Paths use the app’s path typography and wrap within the
+  [shared tooltip](#one-tooltip-and-it-is-ours).
+
+- **The working tree’s branch is kept current.** The server names `HEAD` when it draws
+  the page. After that the page watches the checkout’s `HEAD` on the event stream it
+  already holds, as a
+  [file watch](project/architecture/arch-live-delivery.md#file-watches) on
+  `HEAD_WATCH_PATH`, and when a terminal or an agent checks out another branch, detaches
+  `HEAD`, or commits, it asks where `HEAD` is now and names it in the row, its tooltip,
+  and the open tab’s entry, in place (`headChanged`). The Files view follows the files
+  on disk, and an open list keeps its scroll and focus.
+  An open Branches list moves its “checked out” mark too.
+  The ask is the refs route’s `kind=working_tree`, which runs no Git.
+  The server’s poll of its watches sets how soon the row follows, and its measurement is
+  beside `HEAD_WATCH_PATH` in `file_watches.py`. A page that shows a ref has no event
+  stream, so there the entry names `HEAD` as each listing reads it: when the list opens
+  and when the tab is shown.
+
+- **Entering origin data fetches it.** Opening a checkout’s Remotes or Tags list, or
+  either list of a mirror, asks for a real background fetch through
+  `POST /api/source/refresh` with `{"for": "refs"}`, without the page’s freshness-window
+  condition or ordinary Refresh’s companion-only optimization.
+  This intent fetches branches and tags alone; it does not refresh attended pull-request
+  data. The chooser shares one pending request across its origin lists.
+  Each later visit explicitly joins work already running, promoting a quiet fetch that
+  the reader now depends on.
+  Cached rows stay usable while the list follows the operation through its ordinary refs
+  reads. The first successful listing consumes the entry’s fetch intent, including a
+  filtered listing that superseded the initial read.
+  Subsequent filters and polls only read.
+  Working tree and a checkout’s own Branches ask nothing of the origin.
+  The shared operational-status component shows progress, cancellation or failure and
+  recovery. Ordinary success has no explanatory paragraph: only a compact fetched age,
+  with the exact timestamp in the shared tooltip.
+  That age is the last successful fetch, so a pending or failed attempt never makes old
+  refs look fresh.
+
+- **Refresh reads the list again and fetches the origin.** The navigation’s
+  [Refresh](#refresh-retry-and-reload-page) reads an open list again in place, with its
+  scroll and focus kept (`reread`). A press on Refresh is therefore the one press beside
+  the list that does not close it ([Every Menu Closes Alike](#every-menu-closes-alike)):
+  closing it would hide what the press asked to read again.
+  The row or box that had focus has it back once the list is read.
+  On a page that shows a ref it does so after the fetch of the mirror or the origin’s
+  store, so the list holds what the fetch brought.
+  On the working tree’s page nothing on screen waits for a fetch, so Refresh reads the
+  disk and the history first and only then fetches the store of the origin, in the
+  background (`fetchOrigin`); an open Remotes or Tags list follows that fetch to its
+  end.
 
 - **A page the server has moved on from says so at the foot of the pane,** in the
-  freshness row a mirror offers its reload in, with one `.btn`, “Reload”
-  (`.source-ref-selector-stale`). Every tab shows it, not only Files: the Pulls tab’s
-  requests and a comparison’s are refused as the Files tab’s are, and the button is in
-  the Files toolbar, which the other tabs hide.
-  A checkout’s Commits tab is answered whichever revision is served (`SourcePinGuard` in
-  `source_routes.py`). It appears only after another tab has switched the server.
+  freshness row a mirror offers its reload in, with one `.btn`, “Reload page”
+  (`.source-ref-selector-stale`). Every tab shows it because every tab’s requests are
+  refused then (`SourcePinGuard` in `source_routes.py`): the Files tree’s, the Commits
+  history’s, which is the revision’s, and the Pulls tab’s and a comparison’s. It appears
+  only after another tab has switched the server.
 
-- **The selector keeps its box from first paint.** The module arrives after the tree’s
-  first rows, so the server draws the selector in the Files toolbar with the button it
-  will have, and the module adopts that button and never swaps it, so focus put on it
-  early stays ([Regions Keep Their Boxes](#regions-keep-their-boxes)). The toolbar is
-  drawn again whenever a filter or a tally changes, and it carries the selector over
-  rather than drawing it, so an open list keeps what was typed and where it was scrolled
-  to, and the control that had focus keeps it.
-  A box taken out of the page loses its scroll position, and a scroll made a moment
-  before has sent no event to say where, so the page reads each scrolled box’s position
-  before it rebuilds the bar and sets it again after: no scroll the page or the browser
-  makes is put back at the position the last event named (`renderNavFilterBar` in
-  `static/app.js`; `tests/test_ref_selector_long_list_chrome.py` scrolls and redraws in
-  one task). `tests/test_checkout_ref_selector_chrome.py` records the selector’s height
-  and the first tree row’s place in every frame of the working tree’s page and of a
-  revision’s, and each has one value; `tests/test_files_totals_stable_chrome.py` holds
-  the same for every box of the Files navigation on a folder that holds a `.git`.
+- **The revision row is one shape, from first paint.** It is its label and the chooser’s
+  button on every page, with nothing else in it, so it is one line of one height
+  whatever the page shows, and nothing in it moves when the list opens, when the page
+  switches, or when `HEAD` moves.
+  A switch that fails says why in the open list, where every switch is asked from, not
+  in the row. The server draws the row, the working tree’s words included, before the
+  chooser module loads.
+  The module adopts the chevron button, preserving focus that reaches it early
+  ([Regions Keep Their Boxes](#regions-keep-their-boxes)). Changes to filters or tallies
+  leave the open chooser’s query, scroll position, and focus in place.
+  `tests/test_checkout_ref_selector_chrome.py` records the selector’s height and the
+  first tree row’s place in every frame of the working tree’s page and of a revision’s,
+  and each has one value; `tests/test_files_totals_stable_chrome.py` holds the same for
+  every box of the Files navigation on a folder that holds a `.git`.
 
 What each state shows is pinned by
 `tests/golden/cli-ui-source-ref-selector.tryscript.md`, and
@@ -5919,8 +4928,8 @@ read as a total of the heading’s row rather than the size of its group.
   regular, untracked, in `--muted`, with tabular numerals.
   Its numeral is bold and its words regular, through the shell’s token for a count’s
   numeral, `--count-numeral-weight`. That token is not `--pull-number-weight`
-  ([Pull Request Numbers](#pull-request-numbers)): a count is not a pull request’s
-  number.
+  ([Pull Request Numbers](project/architecture/arch-plugin-github-interface.md#pull-request-numbers)):
+  a count is not a pull request’s number.
 - **One line.** The tally itself never wraps, and keeps its spaces where a heading lays
   out its name and tally as flex items.
   Cutting the name short is the heading’s own: a flex heading whose name shrinks with an
@@ -5932,17 +4941,22 @@ read as a total of the heading’s row rather than the size of its group.
 - **Accessible name.** The dot is hidden from assistive technology, so the heading reads
   its name and its count: Chrome names a Files section “OLDER 10,004 files”, in the
   label register’s capitals.
-- **No tally where its rows are the count.** A heading over rows that each stand for one
-  of what it would count carries none, since the rows show it: a Pulls stack group’s row
-  shows no count of its pull requests ([Stacks](#stacks)). Its accessible name still
-  says how many. Its [brief change line](#brief-change-line) is no tally: it says what
-  the stack changes, not how many rows it heads.
+- **A row of a tree is not a heading.** A Pulls stack group’s row says its stack’s size,
+  “Stack #286 · 4 pulls”, in this place, beside its name after a dot, but it is a row
+  that opens and closes, in the nav’s type and the text’s ink, not a heading over a
+  section, and the figure is the stack’s size, not the number of rows under it, which a
+  filter changes. So it is a count summary, painted by `metabrowser.countPartsNodes`, its
+  number bold in the line’s ink
+  ([Count Summaries Bold Their Numbers](#count-summaries-bold-their-numbers)), and not
+  `.heading-tally`, which is muted
+  ([Stacks](project/architecture/arch-plugin-github-interface.md#stacks)). It showed no
+  count at first, and a closed stack said nothing of its size.
 
 The headings that carry a tally, each with the builder that writes its markup:
 
 | Heading | Builder | Its name cut short |
 | --- | --- | --- |
-| A Files Group by section’s ([Grouping the Files Tree](#grouping-the-files-tree)) | `treeSectionHeadingHtml` in `src/metabrowser/static/app.js` | With an ellipsis and a tooltip, in a flex heading |
+| A Files Group by section’s ([Grouping the Files Tree](project/architecture/arch-interface-files.md#grouping-the-files-tree)) | `treeSectionHeadingHtml` in `src/metabrowser/static/app.js` | With an ellipsis and a tooltip, in a flex heading |
 | A pull request page’s Review comments | `reviewThreads` in `src/metabrowser/builtin_plugins/github/pull-page.js` | Never: an inline `.section-heading`, whose name wraps |
 | An event log view’s section headings, over what failed, what never ended, what the pages reported, and each kind | `tally` in `src/metabrowser/builtin_plugins/event_log/event-log-views.js` | Never: an inline `.section-heading`, whose name wraps |
 
@@ -5959,8 +4973,8 @@ its numeral at `--count-numeral-weight`, and leaves the section and its tree nam
 the heading’s words without the dot, and that at 180 px a name cut short shows its whole
 in a tooltip and a whole one shows none; `tests/dom/github-pull-timeline-chrome.mjs`
 holds the Review comments heading to the same place and register, and
-`tests/dom/github-pulls-stacks-chrome.mjs` holds that a stack’s row shows its label and
-no tally.
+`tests/dom/github-pulls-stacks-chrome.mjs` holds that a stack’s row shows its label, its
+size, and its age.
 
 ### Menu Height
 
@@ -6002,14 +5016,15 @@ Focus lands on the checked row, or on the first row when none is checked, so `�
 `Home`, `End`, Enter, Escape, and the rows’ letters below act on the next key.
 `W`’s branch list is the precedent: it opens with focus in its filter box.
 The pull request page’s stack menu opens the same way, on its current member, the row it
-checks, by a press, Enter, Space, `↓`, or `↑` ([Stacks](#stacks)); on its button, as on
-a filter’s trigger, `Home` and `End` open nothing.
+marks, by a press, Enter, Space, `↓`, or `↑`
+([Stacks](project/architecture/arch-plugin-github-interface.md#stacks)); on its button,
+as on a filter’s trigger, `Home` and `End` open nothing.
 
 - **Closing.** Escape, a second click on the trigger, and a choice that closes a
-  single-select menu give focus back to the trigger.
-  Focus the reader moved elsewhere in the page stays there, and an Escape that a surface
-  above the menu took, such as Quick Search’s or Help’s, closes only that surface: the
-  topmost closes first.
+  single-select menu give focus back to the trigger
+  ([Every Menu Closes Alike](#every-menu-closes-alike)). Focus the reader moved
+  elsewhere in the page stays there, and an Escape that a surface above the menu took,
+  such as Quick Search’s or Help’s, closes only that surface: the topmost closes first.
 - **Staying.** A pick in a multi-select menu leaves it open with focus on the row
   picked, and a rebuild of the bar while a row or a trigger has focus, such as a tally
   refresh, puts focus back on the same control, or on the trigger of a menu the rebuild
@@ -6059,8 +5074,8 @@ type as the bar rebuilds.
 Quick Search is a modal dialog whose results are one option list for files and pull
 requests. File rows show the filename and path.
 Pull request rows show the title first, with the PR number, bold
-([Pull Request Numbers](#pull-request-numbers)), and state below it.
-The accessible option name includes that context.
+([Pull Request Numbers](project/architecture/arch-plugin-github-interface.md#pull-request-numbers)),
+and state below it. The accessible option name includes that context.
 In a GitHub repository, a leading `#` scopes results to PRs.
 The empty prefix lists recent PRs, digits match number prefixes, and words match titles.
 
@@ -6083,6 +5098,11 @@ Use structured rows rather than syntax-colored walls of punctuation when the use
 inspecting object relationships.
 Keys, scalar values, array counts, and expansion controls each have consistent roles.
 
+A YAML or JSON mapping key uses the standard text color and regular weight, including
+dollar-prefixed keys such as `$schema`. Values, Tree, Source, and syntax-highlighted
+diffs share that rule from `static/styles.css`. Markdown front matter and structured
+fence Source excerpts use the same syntax highlighting as standalone Source.
+
 ## Data Tables
 
 Every table of data the app draws is one component, with one definition of each rule in
@@ -6091,6 +5111,18 @@ tabular source draws through, and the folder’s Distribution and totals tables,
 take its numeric and label rules.
 The view is drawn after the knowledge-base browser in
 [paraverse](https://github.com/jlevy/paraverse) and adapted to these tokens.
+
+When a source exposes several tables, use the shared linked catalog from
+`builtin_plugins/table/table-catalog.js`. SQLite and SoftSchema use its headings,
+table-name links and right-aligned counts.
+In the grid, keyed records expose a linked label, and the record’s source is an ordinary
+file link. A collection’s Tables button and a record’s return button use
+[Parent Navigation](#parent-navigation).
+[Shared structured data views](project/specs/active/plan-2026-11-26-structured-data-views.md)
+defines Values, Tree, and Source for nested YAML and JSON across the main app.
+In Values, copy controls appear beside scalar fields or values on hover, and complete
+containers offer whole-subtree copy.
+These rows have a steady background while their controls appear.
 
 | Class | Rule |
 | --- | --- |
@@ -6138,6 +5170,12 @@ Every filter is a removable chip in the filter pill, `--radius-pill`; a header�
 sorts its column either way, filters it by an operator and a value, and hides it.
 Search is one field, which asks the server once the typing pauses.
 
+**Relationship links retain their context.** A back-reference count opens rows for the
+field pair it counted.
+Its filter chip links to the original record and uses the card’s name when available.
+The record heading uses the source’s label when it provides one.
+The key fields or position remain visible in the record.
+
 **One Tab stop.** The grid is a row collection under
 [Navigational Row Collections](#navigational-row-collections): one element of the grid
 is in the Tab order, a row, a cell’s link, or a header’s button.
@@ -6160,7 +5198,7 @@ view at one fixed row height; there, Search stands in for find in page, Shift wi
 Down, Home, or End selects rows that copy as tab-separated values, since a chord such as
 Command-A stays the browser’s, and print draws the rows held, up to `PRINT_MAX_ROWS`,
 with a line on the paper saying which rows it printed when it did not print them all
-([Rendering Large Content](large-content-rendering.md)).
+([Rendering Large Content](arch-large-content-rendering.md)).
 
 **The reader’s place is kept.** Back to the table, and a reload, return to the row that
 had focus and the scroll it had.
@@ -6169,30 +5207,32 @@ navigates, when the page is hidden, and once a pause after the last move or scro
 (`PLACE_SAVE_MS`), because browsers bound history writes and a write a key press would
 use up the one a record’s address needs.
 
-**A live table moves nothing under the reader.** When its file changes, the table reads
-the rows it holds again with the same question, gathering a burst of changes for
-`LIVE_COALESCE_MS` (`builtin_plugins/table/table-view.js`). A row whose cells changed,
-and a row that arrived where the reader is, flash once in `--row-flash-bg`, as
-[Live Row Arrivals](#live-row-arrivals) do; a row that would land above the first row on
-screen is offered as a “3 new rows” `.btn` in the toolbar rather than drawn, and taking
-it draws the rows, goes to the first, and puts the keyboard on it.
-The scroll position, the focused row and the selected rows (by key, or by position where
-rows have none), an open menu, and what is typed but not sent stay as they were, and a
-read whose rows are the same draws nothing.
-A **Live** `.btn` beside it, whose label is its state and whose accessible name is the
-action, pauses the table and then reads **Paused · 2 changes**; pressing it again reads
-once. An open record has its own, since the toolbar is hidden while it shows, and is
-drawn again only when its cells change, keeping the keyboard on its control.
-Both the offer and the Live control sit between the fit note and Columns, and once shown
-keep their slot while hidden, so the toolbar keeps its box
+**A live table updates automatically without moving what is under the reader.** When its
+file changes, the table reads the rows it holds again with the same question, gathering
+a burst of changes for `LIVE_COALESCE_MS` (`builtin_plugins/table/table-view.js`). Every
+changed or newly arrived row merges directly and flashes once in `--row-flash-bg`, as
+[Live Row Arrivals](#live-row-arrivals) do.
+When rows insert or leave above the first visible row, `anchoredScrollTop`
+(`static/plugin-sdk-views.js`) compensates `scrollTop` so the visible rows stay
+stationary while the new rows are already present above; at the top of the table
+(`scrollTop === 0`), newly arrived rows appear immediately in view.
+The focused row and the selected rows (by key, or by position where rows have none), an
+open menu, and what is typed but not sent stay as they were, and a read whose rows are
+the same draws nothing.
+A **Live** `.btn` between the fit note and Columns, whose label is its state and whose
+accessible name is the action, pauses the table and then reads **Paused · 2 changes**;
+pressing it again reads once.
+An open record has its own, since the toolbar is hidden while it shows, and is drawn
+again only when its cells change, keeping the keyboard on its control.
+Once shown, the Live control keeps its slot while hidden, so the toolbar keeps its box
 ([Regions Keep Their Boxes](#regions-keep-their-boxes)). A read is spaced from the last
 by `LIVE_COST_SPACING` times what that one took, and none is made while the page is
 hidden; it reads once when shown.
 A read that fails keeps the rows on screen with a notice saying they are the last read,
 a watch the page could not register says the table is not following its file, and a
 column the address named that is gone is dropped from the address with a notice.
-The offer when it appears, Paused, and a failure until a read succeeds are each
-announced once in the view’s one polite live region.
+Paused and a failure until a read succeeds are each announced once in the view’s one
+polite live region.
 
 `tests/dom/table-view-session.js` runs the view’s behavior from the command line, and
 `tests/test_table_view_chrome.py` checks in Chrome what only layout and the browser’s
@@ -6300,8 +5340,9 @@ Where a handle can mark every mark a view draws, as a legend entry marks every T
 cell of its family, those marks take the lift alone, and only the mark under the pointer
 shimmers. The cost at the Treemap’s cell limit, with and without the family’s sheen, is
 measured beside the rule in the folder plugin’s stylesheet
-([Folder Treemap](#folder-treemap)). A new mark that a handle can name in numbers
-bounded only by the view states the same, or measures the shimmer at that bound.
+([Folder Treemap](project/architecture/arch-interface-files.md#folder-treemap)). A new
+mark that a handle can name in numbers bounded only by the view states the same, or
+measures the shimmer at that bound.
 
 The lift darkens on light and brightens on dark, and it is relative to the mark’s own
 color rather than a fixed overlay: file-type families sit at different lightnesses in a
@@ -6357,47 +5398,108 @@ WebKit, the macOS app’s engine, runs the reveal unprefixed: `@keyframes`, `ani
 and the `scale` property need no `-webkit-` form there, unlike `user-select`. A new
 reveal uses `--motion-reveal` rather than a duration of its own.
 
+### Automatic Live Updates
+
+**Every live or refreshed view updates automatically in place.** Lists, trees, tables,
+and comparison pages never withhold ready data behind timer, interaction, or
+above-viewport “Show more” / “new rows” buttons.
+Instead, each surface preserves the reader’s place through the shared SDK primitives in
+`static/plugin-sdk-views.js`:
+
+- **`resolveLiveComparison(input)`** and **`transitionLiveComparison(state, event)`**
+  govern live comparison surfaces (`pull-page.js` and `stack-page.js`).
+  `resolveLiveComparison` returns `"offer"` only when `pinned === true`, and
+  `transitionLiveComparison` returns one unified state (`drawn`, `pinned`, `followed`,
+  `offer`) for the view, history, and controls so only an explicit `"goBack"` creates a
+  pin, every visible offer targets the latest comparison and differs from `drawn`, and
+  upstream reversion to `drawn` clears both `pinned` and `offer` automatically.
+- **`createMountClaim()`** issues a fresh ownership token for each async view
+  replacement, retry, or disposal and centrally disposes obsolete handles when a stale
+  render settles late (`stack-page.js`).
+- **`preserveScrollAnchor(scroller, readAnchor, mutate)`** keeps an anchored element
+  stationary in its scroll container when DOM rows grow or shrink above it (used by the
+  PR changed-files tree in `pull-files-view.js`).
+- **`anchoredScrollTop(input)`** keeps an anchored row stationary in a virtualized
+  fixed-row-height list when rows insert or leave above it (used by the Live Data Table
+  in `table-view.js`).
+
+Manual confirmation is permitted for exactly three named exceptions:
+
+1. **Explicit user pin or backtrack:** a pinned commit SHA whose branch moved (`Switch`
+   in `source-freshness.js`), or an earlier PR/stack comparison the reader explicitly
+   went back to (`pinned: true`).
+2. **Explicit user pause:** the Live Data Table’s `Live` / `Paused` toggle while paused,
+   which cancels queued timers and invalidates in-flight live commits until resumed.
+3. **Hard boundary or unrecoverable failure:** `Reload page` when the server switched to
+   another revision, or `Retry` when a fetch failed or a continuously churning history
+   walk exhausted `MAX_STALE_AUTO_REFRESHES` (`static/git-panel.js`).
+
+Verification is split between static checks and executable behavioral tests:
+
+- `test_live_updates_follow_automatically_by_construction` in
+  `tests/test_design_vocabulary.py` checks that retired withheld-update identifiers, CSS
+  classes, and copy remain absent and that comparison and list views wire the shared SDK
+  primitives.
+- Executable DOM and Chrome suites (`tests/dom/browser-primitives-behavior.js`,
+  `tests/dom/git-panel-behavior.js`, `tests/dom/github-pull-changes-follow-behavior.js`,
+  `tests/dom/github-stack-page-session.js`,
+  `tests/dom/github-stack-guide-mount-session.js`,
+  `tests/dom/github-pull-files-tree-session.js`, `tests/dom/table-view-session.js`, and
+  `tests/dom/github-stack-page-notice-chrome.mjs`) assert the behavioral invariants on
+  the production modules: bounded stale-history recovery, mount-claim ownership and
+  single disposal, guide step and diff scroll/focus preservation, read-revision ordering
+  for file-tree refreshes, provisional stack backtracking with scoped conditional
+  validators, reversion cleanup across both PR and stack adapters, and strict pause
+  isolation in the live table scheduler.
+
 ### Live Row Arrivals
 
-The Files tree and Pulls apply `.tree-item-flash-in` to a newly arrived row.
-The shared `--row-flash-bg` tint fades to transparent on the `.tree-item-flash-in`
-rule’s animation and uses the near-instant reduced-motion treatment.
-The highlight leaves the row’s size and controls in place.
+Files and Pulls use the SDK’s `highlightChange(element, {signal})` for live arrivals and
+visible data updates.
+It owns `.tree-item-flash-in`, restarts its existing animation when another change
+arrives, and clears it on animation end, cancellation, or the owner’s abort.
+If a hidden ancestor prevents the animation from starting, it consumes the mark at once,
+so revealing the item cannot replay the change.
+`clearChangeHighlight(element)` ends it when a row leaves the viewport or the surface is
+hidden. The shared `--row-flash-bg` tint and the animation’s duration live in
+`static/styles.css`, including the near-instant reduced-motion treatment.
+The tint changes no box, control, focus, or selection.
+Files removals keep their collapse animation in the same tint.
+A [data table](#data-tables) paints its cells with this same animation through
+`.table-row-flash`.
 
-Initial snapshots, older rows revealed by paging, and edits to existing rows use their
-regular presentation, except in a [data table](#data-tables), which flashes a row whose
-cells a live refresh changed as it flashes one that arrived (`.table-row-flash`). Each
-data source decides which rows arrived.
-A live list fed by another provider can apply the same treatment when it inserts a new
-item.
-
-PR arrival classification uses a conservative timestamp cutoff.
-A machine clock ahead of GitHub can suppress the tint.
-The new catalog row still appears with its regular controls and selection behavior.
+Each data source identifies meaningful changes.
+See
+[Pulls Live Changes](project/architecture/arch-plugin-github-interface.md#pulls-live-changes)
+for GitHub change detection.
 
 ### Regions Keep Their Boxes
 
 Every region’s box is decided by the first paint and does not depend on data that
-arrives later, except a navigation toolbar in a pane too narrow for it (below), because
-chrome that comes and goes moves the content beside or below it
+arrives later, except a navigation toolbar in a pane too narrow for it (below) and the
+scoped [operational footer](#operational-status), because chrome that comes and goes
+moves the content beside or below it
 ([measurements](../explorations/performance-loop/design-rule-measurements.md#regions-that-moved)).
+An operational footer can show a longer update or an action that needs attention.
+Its header and count metadata stay fixed when it resizes the list viewport.
 So a region keeps its slot while its content is absent, and holds the height it will
 have: one toolbar slot at the top of the navigation that every main tab fills with its
 own toolbar at one height while each is one line (the Files filters, the Commits tally,
 the Pulls filters), the Commits tab from the server at a repository’s root, a scrollbar
 gutter on the tree and the preview pane, the shortcut strip’s row, a view tab bar in
-every file, a run badge’s width, the Pulls tab’s status and connection lines and its age
-column, the Files totals’ ignored line, which a folder with nothing ignored does not
-have ([Navigation Metadata Line](#navigation-metadata-line)), and the pull request
-header’s rows, but for a labels row a pull request with no labels does not have
-([Layout](#layout)). In a pane too narrow for a toolbar’s controls the toolbar wraps
-instead of cutting them ([Navigation Toolbars Wrap](#navigation-toolbars-wrap)), and the
-slot is as tall as the lines of the toolbar in front.
+every file, a run badge’s width, the Pulls tab’s count line and its age column, the
+Files totals’ ignored line, which a folder with nothing ignored does not have
+([Navigation Metadata Line](#navigation-metadata-line)), and the pull request header’s
+rows, but for a labels row a pull request with no labels does not have
+([Layout](project/architecture/arch-plugin-github-interface.md#layout)). In a pane too
+narrow for a toolbar’s controls the toolbar wraps instead of cutting them
+([Navigation Toolbars Wrap](#navigation-toolbars-wrap)), and the slot is as tall as the
+lines of the toolbar in front.
 There a tab switch can move the panel under the slot, and the Commits slot gains a line
 when its tally lands, if the tally is wider than the pane; the Treemap’s legend row
 likewise holds one line and takes as many as its entries wrap to
-([Folder Treemap](#folder-treemap)), which `tests/test_treemap_legend_hover_chrome.py`
-holds at one line where they fit.
+([Folder Treemap](project/architecture/arch-interface-files.md#folder-treemap)), which
+`tests/test_treemap_legend_hover_chrome.py` holds at one line where they fit.
 Heights are in line units, or struts of the controls a row holds, never pixels measured
 in one engine, because WebKit’s font metrics differ from Chrome’s. Where a region’s size
 is its data’s and arrives a moment after the rest, as the File Overview’s first rollup
@@ -6419,13 +5521,9 @@ utility, whose length is `--loading-state-delay` in `styles.css`. The placeholde
 reserves its final layout immediately but stays invisible long enough for synchronous
 work and fast local requests to replace it before paint.
 
-**Loading chrome does not appear inside the quiet period.** This holds at every grain,
-not only for view- and panel-level placeholders: a subtree expanding under the cursor is
-exactly the case where the request usually beats the eye, and a spinner that appears and
-vanishes reads as a glitch rather than as progress.
-A spinner is the strongest form and has no reason to exist before the quiet period ends;
-below it, the most that may appear is the neutral pulsing block used by the navigation
-tally. Apply the utility rather than adding independent timers at each renderer.
+**Loading chrome does not appear inside the quiet period.** This holds at every grain.
+A subtree expanding under the cursor usually beats the eye, so give the request a chance
+to finish before drawing any progress.
 
 Selection feedback is distinct from loading chrome.
 When file or Git navigation can retain useful preview content, the shell immediately
@@ -6472,62 +5570,57 @@ High-churn navigational rows update hover, focus, and selection backgrounds with
 transition so the visible answer does not ease in behind the input.
 Motion belongs on the single incoming preview, not on each row crossed while scrolling.
 
-### Progress Spinners Stay Neutral
-
-Loading and progress spinners use the shared neutral-gray track and accent tokens.
-They must not borrow link, status, file-type, or chart colors because a spinner conveys
-activity, not meaning.
-Prefer the shared spinner classes; custom sizes must still use the shared spinner tokens
-and keyframe.
-
 ### Loading States Are Shapes, Not Sentences
 
-A loading state says “this will be content” by taking the shape of the content.
-It does not announce itself in words.
-“Loading history…”, “Loading file types…”, and “Loading bytes…” are all the same
-sentence, they all say what the surface being replaced already implies, and a column of
-them reads as a page in trouble rather than a page working.
+1. **Case 1, quiet update.** Keep the current view steady for quick work and background
+   freshness checks that the reader is not waiting on.
+   Work that finishes within `--loading-state-delay` shows no loading chrome.
+2. **Case 2, missing content.** Reserve the page, section, row, or tally’s space and use
+   breathing placeholders while its content arrives.
+   Use a broad placeholder when only the region’s shape is known.
+   Reuse the neutral pulse of the navigation tally.
+3. **Case 3, visible content receiving updates.** Keep usable results in place.
+   Use one small, delayed Files-scan spinner in the surface’s status area or in the
+   initiating control while data fills in.
+   A crawl with a measured count can show that count in its status row.
 
-Two forms, and the choice between them is about whether the shape is known:
+Choose one case per surface for a given operation.
+A stack with some members fetching and others queued uses one mark while its comparison
+is usable. A chooser whose list has yet to arrive uses a placeholder in the list’s slot.
+Both use `createLoadingProgress` in `static/plugin-sdk-views.js`: `missing` builds the
+breathing rows and `updating` uses the Files-scan glyph.
+The caller supplies an accessible name, and the component keeps it out of visible copy.
+Keep the same node mounted while an operation reports more than one answer so it keeps
+its delay. A quick or passive update needs no visual node.
 
-- **Skeleton blocks are the default.** When the layout is known before the data (rows,
-  cells, a tally, a list), draw that layout as neutral blocks carrying the slow pulse
-  used by the navigation tally (`.tally-pending`, `tally-pending-pulse`). The block
-  reserves the real geometry, so arriving content replaces it without reflow, and the
-  pulse reads as “loading” rather than “blinking”.
-- **A spinner is for an indeterminate wait whose shape is unknown.** A document about to
-  render, a comparison whose file count is not yet known: a skeleton there would invent
-  a structure the result may not have.
-  The spinner says only that work is happening, which is all that is honestly known.
+Shell and plugin scripts use the shared helpers to build the loading chrome.
+Views own the status slot and the amount of space it reserves.
+`test_only_the_sdk_constructs_browser_progress_markup` in
+`tests/test_design_vocabulary.py` keeps the shared component’s internal classes out of
+view scripts.
 
-Both forms observe the quiet period above: a state that resolves inside
-`--loading-state-delay` shows nothing at all.
+`mountOperationalStatus` uses the same mark for a working model in its scoped host.
+Paused and failed operations still show their state and remedy immediately.
+Use `renderIndexProgress` in that status slot when a scan has a factual count to show.
 
-Screen-reader text is required and is not a violation of this rule.
-A spinner or a skeleton is invisible to a screen reader, so it carries an `sr-only`
-label or an `aria-label` naming what is loading.
-That text is not visible copy; the rule is about what is painted.
+### Progress Spinners Stay Neutral
 
-Visible copy is for a state neither form can express (a scan still running behind an
-empty result, an index that failed), and it says what that state is rather than that
-something is loading.
-A background refresh of content already shown is neither form: it is
-[Refreshing Content](#refreshing-content).
+The Files scan and shared activity mark use the same gray track and accent tokens.
+Reduced motion leaves the activity mark visible and still.
 
 ### Refreshing Content
 
-**Content already rendered is never covered by progress.** When a refresh checks data
-the reader can already see, such as a cached pull request, its changed files, or a Pulls
-list, the content stays as it is, at full size and in place, with no spinner and no
-progress or staleness sentence beside it.
-A spinner over rendered content is the strongest loading signal pointed at something
-that is not loading, and it drew the eye to a wait the reader was not making.
+Keep rendered content in place and usable while a refresh checks it.
+A passive check can stay quiet.
+A longer incremental load uses case 3 in its status slot, clear of the content.
 
-Instead, the text a refresh is checking **breathes**: its opacity eases down and back
-once every `--refreshing-text-period`, starting only after `--loading-state-delay`, so a
-refresh that lands within the quiet period shows nothing.
-A status text that breathes, such as a page’s age line or the Pulls connection row’s
-text, carries `aria-busy="true"` while it does.
+An age or the label of a record being rechecked can briefly **breathe** as freshness
+feedback.
+Its opacity eases down and back once every `--refreshing-text-period`, starting
+only after `--loading-state-delay`, so a refresh that lands within the quiet period
+shows nothing. A status text that breathes, such as a page’s age line or a retry notice,
+carries `aria-busy="true"` while it does.
+The navigation’s Refresh shows its own spinner after a press.
 Names and titles that breathe sit in rows that stay usable links and tree items, so
 their breathing is paint alone and nothing marks them busy.
 
@@ -6544,8 +5637,10 @@ their breathing is paint alone and nothing marks them busy.
   and lifts toward full ink instead.
   Status inks (change badges, line stats, state icons) never breathe.
 - **One container per surface:** the pull request page’s age line, a changed-files
-  tree’s folder and file names, the Pulls connection row’s age, and the titles of the
-  rows whose own data GitHub is being read for.
+  tree’s folder and file names, the Pulls operational status, and the titles of the rows
+  in view whose own data GitHub is being read for.
+  A record the background prefetch reads ahead of the reader is a refresh the clock asks
+  for, so its row does not breathe.
   A tree’s file that the comparison does not hold is muted, and its name breathes as a
   muted line does.
 - **Opacity only**, so the compositor runs it with no main-thread style, layout, or
@@ -6557,10 +5652,10 @@ their breathing is paint alone and nothing marks them busy.
   text’s `aria-busy` still says a refresh runs.
 
 A Group by choice’s first sections are the one wait that dims what is shown
-([Grouping the Files Tree](#grouping-the-files-tree), Waiting): the tree on screen then
-is not the content being checked but the arrangement the reader left, and the reader is
-waiting for the new one, so past the quiet period it dims to its own token,
-`--loading-dim-opacity`, while the scan row says what is coming.
+([Grouping the Files Tree](project/architecture/arch-interface-files.md#grouping-the-files-tree),
+Waiting): the tree on screen then is not the content being checked but the arrangement
+the reader left, and the reader is waiting for the new one, so past the quiet period it
+dims to its own token, `--loading-dim-opacity`, while the scan row says what is coming.
 Nothing else takes that token.
 
 What a stale view says follows from the same rule.
@@ -6570,6 +5665,11 @@ It names a problem only when no refresh can run: offline, held by GitHub’s rat
 until a stated time, a failure with Retry or Refresh, or a setup message.
 A page left open refreshes again each time its data goes stale, at most once a freshness
 window, rather than settling into a stale state.
+A pull request page breathes its age line only for a refresh that is news: GitHub
+changed the pull request since the record (the envelope’s `changed` or `head_moved`),
+the reader asked for it, or nothing is cached yet.
+A refresh the clock alone asks for runs without a word, and the page repaints if it
+brings anything, since a record nothing says changed almost never has.
 The skeleton and spinner forms above remain for content with nothing usable cached.
 `test_refreshing_text_breathes_on_the_compositor_and_keeps_its_contrast` holds the
 utility, its tokens, and its contrast, and
@@ -6786,6 +5886,242 @@ When adding a component or plugin view:
    lifecycle, spoken labels, and contextual availability instead of testing one surface
    in isolation.
 7. Run Biome, TypeScript check-JS, and the relevant browser-side tests.
+
+## Feature Interface References
+
+These references describe how specific features use the shared design rules above.
+
+### Grouping the Files Tree
+
+[Grouping the Files Tree](project/architecture/arch-interface-files.md#grouping-the-files-tree).
+
+### Folder Treemap
+
+[Folder Treemap](project/architecture/arch-interface-files.md#folder-treemap).
+
+### Folder Views Are Tabs
+
+[Folder Views Are Tabs](project/architecture/arch-interface-files.md#folder-views-are-tabs).
+
+### Folder Overview Is a Panel Stack
+
+[Folder Overview Is a Panel Stack](project/architecture/arch-interface-files.md#folder-overview-is-a-panel-stack).
+
+### Folder Rollup Loading
+
+[Folder Rollup Loading](project/architecture/arch-interface-files.md#folder-rollup-loading).
+
+### Git History
+
+[Git History interface reference](project/architecture/arch-interface-git-history.md#git-history).
+
+#### Lane Colors
+
+[Lane Colors interface reference](project/architecture/arch-interface-git-history.md#lane-colors).
+
+#### Commit Nodes
+
+[Commit Nodes interface reference](project/architecture/arch-interface-git-history.md#commit-nodes).
+
+#### History Rows
+
+[History Rows interface reference](project/architecture/arch-interface-git-history.md#history-rows).
+
+#### Git Commit Summary
+
+[Git Commit Summary interface reference](project/architecture/arch-interface-git-history.md#git-commit-summary).
+
+#### Short Commit IDs
+
+[Short Commit IDs interface reference](project/architecture/arch-interface-git-history.md#short-commit-ids).
+
+#### Branch Chips
+
+[Branch Chips interface reference](project/architecture/arch-interface-git-history.md#branch-chips).
+
+##### One Size
+
+[One Size interface reference](project/architecture/arch-interface-git-history.md#one-size).
+
+##### Kinds and Forms
+
+[Kinds and Forms interface reference](project/architecture/arch-interface-git-history.md#kinds-and-forms).
+
+##### Which Kind Each Context Gets
+
+[Which Kind Each Context Gets interface reference](project/architecture/arch-interface-git-history.md#which-kind-each-context-gets).
+
+##### Color
+
+[Color interface reference](project/architecture/arch-interface-git-history.md#color).
+
+##### Action Menu
+
+[Action Menu interface reference](project/architecture/arch-interface-git-history.md#action-menu).
+
+#### Merge Direction
+
+[Merge Direction interface reference](project/architecture/arch-interface-git-history.md#merge-direction).
+
+#### File Change Status
+
+[File Change Status interface reference](project/architecture/arch-interface-git-history.md#file-change-status).
+
+### Diffs
+
+[Diffs interface reference](project/architecture/arch-plugin-diff-interface.md#diffs).
+
+#### Inline Change Stats
+
+[Inline Change Stats interface reference](project/architecture/arch-plugin-diff-interface.md#inline-change-stats).
+
+#### Brief Change Line
+
+[Brief Change Line interface reference](project/architecture/arch-plugin-diff-interface.md#brief-change-line).
+
+#### Change Size Line
+
+[Change Size Line interface reference](project/architecture/arch-plugin-diff-interface.md#change-size-line).
+
+#### Diff Summary
+
+[Diff Summary interface reference](project/architecture/arch-plugin-diff-interface.md#diff-summary).
+
+#### Diff File Bar
+
+[Diff File Bar interface reference](project/architecture/arch-plugin-diff-interface.md#diff-file-bar).
+
+#### Diff Change Surfaces
+
+[Diff Change Surfaces interface reference](project/architecture/arch-plugin-diff-interface.md#diff-change-surfaces).
+
+#### Diff Toolbar
+
+[Diff Toolbar interface reference](project/architecture/arch-plugin-diff-interface.md#diff-toolbar).
+
+#### Diff Layout Control
+
+[Diff Layout Control interface reference](project/architecture/arch-plugin-diff-interface.md#diff-layout-control).
+
+#### Diff File Type Control
+
+[Diff File Type Control interface reference](project/architecture/arch-plugin-diff-interface.md#diff-file-type-control).
+
+### The Pull Request Page
+
+[The Pull Request Page interface reference](project/architecture/arch-plugin-github-interface.md#the-pull-request-page).
+
+#### Layout
+
+[Layout interface reference](project/architecture/arch-plugin-github-interface.md#layout).
+
+#### Text
+
+[Text interface reference](project/architecture/arch-plugin-github-interface.md#text).
+
+#### Conversation Timeline
+
+[Conversation Timeline interface reference](project/architecture/arch-plugin-github-interface.md#conversation-timeline).
+
+#### Chrome
+
+[Chrome interface reference](project/architecture/arch-plugin-github-interface.md#chrome).
+
+#### Guided Review
+
+[Guided Review interface reference](project/architecture/arch-plugin-github-interface.md#guided-review).
+
+#### Label Colors
+
+[Label Colors interface reference](project/architecture/arch-plugin-github-interface.md#label-colors).
+
+### The Pulls Tab
+
+[The Pulls Tab interface reference](project/architecture/arch-plugin-github-interface.md#the-pulls-tab).
+
+#### Pull Request Status Vocabulary
+
+[Pull Request Status Vocabulary interface reference](project/architecture/arch-plugin-github-interface.md#pull-request-status-vocabulary).
+
+##### GitHub’s Vocabulary
+
+[GitHub’s Vocabulary interface reference](project/architecture/arch-plugin-github-interface.md#githubs-vocabulary).
+
+##### The Vocabulary
+
+[The Vocabulary interface reference](project/architecture/arch-plugin-github-interface.md#the-vocabulary).
+
+#### A Pull Request’s State
+
+[A Pull Request’s State interface reference](project/architecture/arch-plugin-github-interface.md#a-pull-requests-state).
+
+#### A Pull Request’s Readiness
+
+[A Pull Request’s Readiness interface reference](project/architecture/arch-plugin-github-interface.md#a-pull-requests-readiness).
+
+##### On the Pull Request Page
+
+[On the Pull Request Page interface reference](project/architecture/arch-plugin-github-interface.md#on-the-pull-request-page).
+
+##### In the Pulls Tab and on Stacks
+
+[In the Pulls Tab and on Stacks interface reference](project/architecture/arch-plugin-github-interface.md#in-the-pulls-tab-and-on-stacks).
+
+#### Pull Request Numbers
+
+[Pull Request Numbers interface reference](project/architecture/arch-plugin-github-interface.md#pull-request-numbers).
+
+#### One Order for a Pull Request’s Fields
+
+[One Order for a Pull Request’s Fields interface reference](project/architecture/arch-plugin-github-interface.md#one-order-for-a-pull-requests-fields).
+
+#### Authors Follow Pull Requests
+
+[Authors Follow Pull Requests interface reference](project/architecture/arch-plugin-github-interface.md#authors-follow-pull-requests).
+
+#### Titles
+
+[Titles interface reference](project/architecture/arch-plugin-github-interface.md#titles).
+
+#### Rows
+
+[Rows interface reference](project/architecture/arch-plugin-github-interface.md#rows).
+
+### The Agents Views
+
+[The Agents Views interface reference](project/architecture/arch-plugin-agents.md#the-agents-views).
+
+#### Session Rows
+
+[Session Rows interface reference](project/architecture/arch-plugin-agents.md#session-rows).
+
+#### Session Links
+
+[Session Links interface reference](project/architecture/arch-plugin-agents.md#session-links).
+
+#### The Session List’s Table
+
+[The Session List’s Table interface reference](project/architecture/arch-plugin-agents.md#the-session-lists-table).
+
+### Stacks
+
+[Stacks interface reference](project/architecture/arch-plugin-github-interface.md#stacks).
+
+#### The Stack Page
+
+[The Stack Page interface reference](project/architecture/arch-plugin-github-interface.md#the-stack-page).
+
+##### A New Comparison
+
+[A New Comparison interface reference](project/architecture/arch-plugin-github-interface.md#a-new-comparison).
+
+##### The Stack Page’s Spacing
+
+[The Stack Page’s Spacing interface reference](project/architecture/arch-plugin-github-interface.md#the-stack-pages-spacing).
+
+#### Stack Groups in the Pulls Tab
+
+[Stack Groups in the Pulls Tab interface reference](project/architecture/arch-plugin-github-interface.md#stack-groups-in-the-pulls-tab).
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

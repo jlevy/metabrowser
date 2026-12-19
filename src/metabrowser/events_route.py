@@ -104,6 +104,7 @@ from metabrowser.inventory_engine.contract import (
     EntryType,
     IndexState,
     InventoryConfig,
+    InventoryContractError,
     LifecyclePhase,
     NavigationProjection,
     NavigationQuery,
@@ -128,6 +129,7 @@ from metabrowser.inventory_engine.runtime import (
     inventory_provider_from_environment,
 )
 from metabrowser.inventory_engine.tree_page_assembly import assemble_tree_pages
+from metabrowser.inventory_outcome import InventoryOutcome, inventory_outcome
 from metabrowser.settings import (
     DEFAULT_EXECUTOR_WORKERS,
     INDEX_PROGRESS_UPDATE_FILES,
@@ -449,12 +451,20 @@ class _EventBus:
     async def _relay_loop(self) -> None:
         # A relay exception must not stop application-wide SSE delivery. Resume
         # from the last successfully projected host cursor after a short backoff.
+        # A change whose rereads the inventory cannot answer is not one: its
+        # connections resync, and the loop goes on (`_resync_unprojected`).
         backoff = 0.5
         while True:
             try:
                 async for change in self._coordinator.changes(after=self._after):
                     async with self._lock:
-                        await self._project_change(change)
+                        try:
+                            await self._project_change(change)
+                        except InventoryContractError as error:
+                            outcome = inventory_outcome(error)
+                            if outcome is None:
+                                raise
+                            self._resync_unprojected(change, outcome, error)
                     self._after = change.cursor
                     backoff = 0.5
             except asyncio.CancelledError:
@@ -463,6 +473,27 @@ class _EventBus:
                 LOG.exception("events bus relay crashed; restarting in %.1fs", backoff)
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 30.0)
+
+    def _resync_unprojected(
+        self, change: HostChange, outcome: InventoryOutcome, error: InventoryContractError
+    ) -> None:
+        """Ask the connections *change* reaches for a fresh snapshot: its rereads failed.
+
+        The inventory could not answer the rereads a change needs, because its version
+        moved past the read or it is no longer served. Neither is the relay's own
+        failure, and the connections cannot be brought level without those reads, so they
+        resync now, with the outcome's code as the reason (inventory_outcome.py), and the
+        relay carries on with the next change.
+        """
+
+        outcome.log(
+            LOG,
+            error,
+            "events bus: could not project a change; resync reason=%s: %s",
+            outcome.value,
+            error,
+        )
+        self._forward_event(FsResyncRequired(reason=outcome.value), change=change)
 
     async def _project_change(self, change: HostChange) -> None:
         # A fresh SSE connection always starts with a coherent snapshot. Until
@@ -746,9 +777,28 @@ async def _stream_events(
     bus = _event_bus_for(request)
     scope = _scope_from_query(request)
     last_id = _parse_last_event_id(request)
-    snap, queue = await bus.snapshot_and_attach(scope)
     client = getattr(request, "client", None)
     client_str = f"{client.host}:{client.port}" if client else "?"
+    try:
+        snap, queue = await bus.snapshot_and_attach(scope)
+    except InventoryContractError as error:
+        outcome = inventory_outcome(error)
+        if outcome is None:
+            raise
+        # The snapshot assembly ran out of attempts while the version moved, or the
+        # inventory is no longer served, so this connection has no coherent starting
+        # point. The response has already started, so instead of failing it, ask for a
+        # fresh snapshot the way every other gap does, with the outcome's code as the
+        # reason: the browser reconnects with its own backoff (inventory_outcome.py).
+        outcome.log(
+            LOG,
+            error,
+            "sse: snapshot unavailable client=%s; requesting resync: %s",
+            client_str,
+            error,
+        )
+        yield encode_sse(EventEnvelope(id=0, event=FsResyncRequired(reason=outcome.value)))
+        return
     LOG.debug(
         "sse: attached client=%s scope=%s last_id=%s conns=%d",
         client_str,

@@ -109,24 +109,24 @@
           "path": "data.json",
           "views": [
             {
-              "id": "tree",
-              "label": "Tree",
-              "key": "v",
-              "default": true,
-              "container_class": "content-body",
-              "printable": false,
-              "print_profile": "plain",
-              "render_runtime": null
-            },
-            {
               "id": "table",
-              "label": "Table",
+              "label": "Values",
               "key": "a",
-              "default": false,
+              "default": true,
               "container_class": "content-body table-view-host",
               "printable": true,
               "print_profile": "table",
               "render_runtime": "client"
+            },
+            {
+              "id": "tree",
+              "label": "Tree",
+              "key": "v",
+              "default": false,
+              "container_class": "content-body",
+              "printable": false,
+              "print_profile": "plain",
+              "render_runtime": null
             },
             {
               "id": "source",

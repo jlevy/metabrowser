@@ -60,7 +60,7 @@ status: 200
   "index": {
     "complete": true,
     "indexed_files": 2,
-    "max_files": 500000,
+    "max_files": 1000000,
     "truncated": false,
     "provider": "python",
     "contract": "inventory-provider-v1"
@@ -135,7 +135,7 @@ status: 200
   "index": {
     "complete": true,
     "indexed_files": 2,
-    "max_files": 500000,
+    "max_files": 1000000,
     "truncated": false,
     "provider": "python",
     "contract": "inventory-provider-v1"
@@ -187,7 +187,7 @@ status: 200
   "index": {
     "complete": true,
     "indexed_files": 1,
-    "max_files": 500000,
+    "max_files": 1000000,
     "truncated": false,
     "provider": "python",
     "contract": "inventory-provider-v1"

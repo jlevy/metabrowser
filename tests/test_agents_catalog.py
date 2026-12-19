@@ -29,7 +29,7 @@ from metabrowser.builtin_plugins.agents.model import (
     Home,
     SessionSummary,
 )
-from metabrowser.plugin_api import PluginCacheUnavailableError
+from metabrowser.plugin_api import PluginCacheUnavailableError, plugin_cache_directory
 from tests import agents_synthetic_home as syn
 
 Handler = Callable[[Request], JSONResponse]
@@ -280,6 +280,9 @@ def test_an_unavailable_cache_directory_still_answers_uncached(
 def test_a_cache_that_cannot_be_written_degrades_to_uncached(
     served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Fail the entry publication after the private cache has been initialized.
+    plugin_cache_directory("agents")
+
     def refuse(*_args: object) -> int:
         raise PermissionError("read-only")
 

@@ -40,7 +40,11 @@ from metabrowser.cli.plugin_paths import apply_extra_plugin_dirs
 from metabrowser.dotenv import load_dotenv_chain as _load_dotenv_chain
 from metabrowser.errors import CLIError
 from metabrowser.git.process import stop_process_groups
-from metabrowser.server_utils import listen_on_available_local_port, port_search_range
+from metabrowser.server_utils import (
+    listen_on_available_local_port,
+    port_search_range,
+    url_host,
+)
 from metabrowser.source import subject_open_failure
 from metabrowser.view_routes import format_view_href
 
@@ -131,12 +135,12 @@ def _stop_now(sig: int, _frame: FrameType | None) -> NoReturn:
     on. Anything still connected is a browser tab that sees its socket
     close, which is what stopping the server means.
 
-    A background refresh's Git runs in its own process group, which exiting
-    here would leave running, so those groups are killed first, including one
-    whose spawn has not returned, by :func:`stop_process_groups`, which needs
-    nothing from the event loop this handler interrupted. What a killed fetch
-    leaves in its store is removed by the next refresh. A terminal hangup that
-    lands here exits with the status a shell reports for it.
+    :func:`stop_process_groups` starts cleanup of Git and ``gh`` groups,
+    including any whose spawn has not returned. It needs nothing from the event
+    loop this handler interrupted, and macOS guardians can finish after the
+    server exits. The next refresh removes what an interrupted fetch leaves in
+    its store. A terminal hangup that lands here exits with the status a shell
+    reports for it.
     """
     _write_stopping_notice()
     # The event log says what was still running when the process stopped. A handler must
@@ -295,8 +299,12 @@ def run_serve(
 
     def attach_root() -> None:
         from metabrowser import server
+        from metabrowser.checkout_store import serve_checkout_store
 
         server._set_root_dir(resolved)
+        # After the root is chosen, which forgets it: a server keeps the store of its
+        # checkout's origin fresh, where a one-shot command only reads it.
+        serve_checkout_store()
 
     serve_until_interrupted(
         served=str(resolved),
@@ -371,13 +379,15 @@ def serve_until_interrupted(
     # The shell requests these assets on every load. Resolve them before the
     # inventory lifespan starts so a render-blocking request never owns the
     # deferred KPress import while the initial walk is competing for the CPU.
+    local_delivery = (
+        local_client and delivery.loopback_host(host) and not delivery.remote_session(os.environ)
+    )
     try:
-        kpress_adapter.prepare_browser_assets()
+        kpress_adapter.prepare_browser_assets(precompress=not local_delivery)
     except (ImportError, kpress_adapter.KPressAssetNotFoundError) as exc:
         raise CLIError(f"KPress cannot provide the browser shell's assets: {exc}") from exc
-    # The same for the static and plugin asset stamps: read their files now, not on the
-    # first page.
-    server.prepare_asset_stamps()
+    # Prepare the fixed palette and stylesheet before the inventory can contend for CPU.
+    server.prepare_browser_shell(precompress=not local_delivery)
 
     # The port is held from here on, so the `Serving` line names a port only this
     # server can answer on, however long the rest of startup takes.
@@ -398,7 +408,7 @@ def serve_until_interrupted(
             mode=mode,
             place=place,
             banner=banner,
-            local_client=local_client,
+            local_delivery=local_delivery,
         )
 
 
@@ -413,7 +423,7 @@ def _serve_on(
     mode: Literal["folder", "mirror"],
     place: Path | None,
     banner: Sequence[str],
-    local_client: bool,
+    local_delivery: bool,
 ) -> None:
     """Attach the root, print the banner, and serve on *listener* until stopped.
 
@@ -430,22 +440,23 @@ def _serve_on(
     # the Host-validation boundary. Wildcard binds accept every interface,
     # so the printed URL, readiness probe, and auto-open use loopback
     # (which the allowlist always permits) instead of an unroutable
-    # 0.0.0.0-style name.
+    # 0.0.0.0-style name, and an IPv6 literal is bracketed (`url_host`).
     server._register_allowed_host(host)
-    delivery.serve_locally(
-        local_client and delivery.loopback_host(host) and not delivery.remote_session(os.environ)
-    )
-    display_host = "127.0.0.1" if host in server._WILDCARD_BIND_HOSTS else host
+    delivery.serve_locally(local_delivery)
+    display_host = url_host(host, listener)
     url = f"http://{display_host}:{actual_port}{view_href}"
 
     # Recorded once the root is attached and a port is found, so a root that cannot be
     # served never enters the list, and before the line a shell waits for. It never
     # raises, and waits for another writer for at most `recent_targets.LOCK_WAIT_S`.
+    # Only an open someone asked for records (`recent_targets.serve_records`): one told to,
+    # or a person's at a terminal; an agent's, a test's, or a tool's serve does not, and
+    # neither does one the macOS app starts, as the app records each open itself.
     # Imported here, as the server is: owner-only storage is serve mode's alone.
     from metabrowser import recent_targets
     from metabrowser.repository_context import is_checkout_root
 
-    if recent_targets.recording_enabled():
+    if recent_targets.serve_records():
         # Asked first, so a server told not to record does not resolve its root either.
         if mode == "folder":
             recent_targets.record_quietly(
@@ -511,6 +522,7 @@ def _serve_on(
                 timeout_graceful_shutdown=0,
             )
         )
+        server.app.state.prepare_initial_history = True
         if _run_until_interrupted(uvicorn_server, listener):
             raise typer.Exit(code=INTERRUPTED_EXIT_CODE)
         # Uvicorn returns normally when the application's startup fails, so an
@@ -523,6 +535,7 @@ def _serve_on(
                 else "the server did not start; the log above says why"
             )
     finally:
+        server.app.state.prepare_initial_history = False
         uvicorn_logger.removeFilter(_shutdown_noise_filter)
         uvicorn_logger.removeFilter(_subject_open_failure_filter)
         uvicorn_logger.setLevel(original_uvicorn_log_level)

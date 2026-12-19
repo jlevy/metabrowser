@@ -142,6 +142,159 @@
     return Object.freeze({ initialView, status: "ready", views: Object.freeze(views) });
   }
 
+  /** @param {MetabrowserPublicViewDescriptor} view @param {(value: unknown) => string} esc */
+  function viewMetaAttrs(view, esc) {
+    const printable = /** @type {unknown} */ (view.printable);
+    const isPrintable = printable === true || printable === "true" || printable === "1";
+    const profile = view.print_profile || "plain";
+    const runtime = view.render_runtime;
+    let attrs = ` data-printable="${isPrintable}" data-print-profile="${esc(profile)}"`;
+    if (runtime) {
+      attrs += ` data-render-runtime="${esc(runtime)}"`;
+    }
+    if (runtime === "kpress") {
+      attrs += ' data-kpress-enabled="true"';
+    }
+    return attrs;
+  }
+
+  /**
+   * The tabs and empty hosts for a file or folder's prepared views. A single tab
+   * keeps the same height as any other bar, without a shortcut for switching views.
+   *
+   * @param {MetabrowserPublicPreparedViewComposition["views"]} views
+   * @param {string | undefined} activeId
+   * @param {(value: unknown) => string} esc
+   */
+  function renderTabs(views, activeId, esc) {
+    if (views.length === 0) {
+      return '<div class="tab-bar" aria-hidden="true"><span class="tab-btn tab-slot">&nbsp;</span></div>';
+    }
+    const keyedBar = views.length > 1;
+    let html = '<div class="tab-bar" role="tablist">';
+    for (const { view } of views) {
+      const isActive = view.id === activeId;
+      const viewKey =
+        typeof view.key === "string" && view.key ? ` data-view-key="${esc(view.key)}"` : "";
+      html +=
+        '<button class="tab-btn' +
+        (isActive ? " active" : "") +
+        '" type="button" role="tab" aria-selected="' +
+        (isActive ? "true" : "false") +
+        '" data-tab="' +
+        esc(view.id) +
+        '"' +
+        (keyedBar ? viewKey : "") +
+        viewMetaAttrs(view, esc) +
+        ">" +
+        esc(view.label) +
+        "</button>";
+    }
+    html += "</div>";
+    for (const { renderer, view } of views) {
+      const containerClass = view.container_class || "content-body";
+      const hidden = view.id === activeId ? "" : "display:none;";
+      const padding = view.id === "raw" || view.id === "source" ? "padding-block:0;" : "";
+      html +=
+        '<div class="' +
+        containerClass +
+        '" data-tab-content="' +
+        view.id +
+        '"' +
+        (renderer ? ` data-plugin-view="${esc(view.id)}"` : "") +
+        viewMetaAttrs(view, esc) +
+        ' data-active-view="false"' +
+        (hidden || padding ? ` style="${hidden}${padding}"` : "") +
+        ">" +
+        (renderer
+          ? ""
+          : '<div class="preview-empty" role="alert">This view is unavailable. Reload the page to try again.</div>') +
+        "</div>";
+    }
+    return html;
+  }
+
+  /** @type {WeakMap<HTMLElement, NonNullable<MetabrowserPublicViewRenderHandle["refresh"]>>} */
+  const refreshers = new WeakMap();
+
+  /**
+   * @typedef {{
+   *   views: MetabrowserPublicPreparedViewComposition["views"],
+   *   context: {current: MetabrowserPublicRenderContext},
+   * }} InstalledViews
+   */
+  /** @type {WeakMap<HTMLElement, InstalledViews>} */
+  const installedViews = new WeakMap();
+
+  /**
+   * @param {HTMLElement} host
+   * @param {InstalledViews} installed
+   * @param {Array<() => void>} disposers
+   */
+  function retain(host, installed, disposers) {
+    installedViews.set(host, installed);
+    disposers.push(() => {
+      if (installedViews.get(host) === installed) {
+        installedViews.delete(host);
+      }
+    });
+  }
+
+  /**
+   * Check the tab descriptors and every mounted view before reusing the layout.
+   * A lazy view uses the retained context when its mount eventually starts.
+   *
+   * @param {HTMLElement} host
+   * @param {MetabrowserPublicPreparedViewComposition["views"]} views
+   * @param {MetabrowserPublicRenderContext} context
+   * @param {() => boolean} isCurrent
+   */
+  async function refresh(host, views, context, isCurrent) {
+    const installed = installedViews.get(host);
+    if (
+      !installed ||
+      views.length !== installed.views.length ||
+      !views.every(({ renderer, view }, index) => {
+        const before = installed.views[index];
+        return (
+          renderer === before.renderer &&
+          Object.keys(view).length === Object.keys(before.view).length &&
+          Object.entries(view).every(
+            ([key, value]) =>
+              Object.hasOwn(before.view, key) && Object.is(Reflect.get(before.view, key), value),
+          )
+        );
+      })
+    ) {
+      return false;
+    }
+    const active = host.querySelector(':scope > [data-active-view="true"]');
+    if (!(active instanceof HTMLElement) || !refreshers.has(active)) {
+      return false;
+    }
+    /** @type {Array<NonNullable<MetabrowserPublicViewRenderHandle["refresh"]>>} */
+    const mounted = [];
+    for (const container of host.querySelectorAll(":scope > [data-plugin-view]")) {
+      if (
+        !(container instanceof HTMLElement) ||
+        typeof container._metabrowserMount === "function"
+      ) {
+        continue;
+      }
+      const reread = refreshers.get(container);
+      if (reread === undefined) {
+        return false;
+      }
+      mounted.push(reread);
+    }
+    if (!isCurrent()) {
+      return false;
+    }
+    installed.context.current = context;
+    const outcomes = await Promise.all(mounted.map((reread) => isCurrent() && reread(context)));
+    return isCurrent() && outcomes.every((outcome) => outcome === true);
+  }
+
   /**
    * Mount one registered renderer and bind its handle to a staged or active
    * lifecycle. A cancellation owns a late async handle, while a render failure
@@ -159,13 +312,14 @@
    * @returns {Promise<"mounted" | "cancelled" | "error">}
    */
   async function mount(container, renderer, context, disposers, options = {}) {
-    /** @type {{disposed: boolean, handle: {dispose?: () => void, ready?: Promise<void>} | null}} */
+    /** @type {{disposed: boolean, handle: MetabrowserPublicViewRenderHandle | null}} */
     const record = { disposed: false, handle: null };
     disposers.push(() => {
       if (record.disposed) {
         return;
       }
       record.disposed = true;
+      refreshers.delete(container);
       // The net runs before the view's own dispose, which may take its DOM, and the keys
       // attached inside it, out of the container. Detaching twice is harmless.
       releaseShortcutsWithin(container);
@@ -180,7 +334,7 @@
       const rendered = await Promise.resolve(renderer.render(container, context));
       const handle =
         rendered && typeof rendered === "object"
-          ? /** @type {{dispose?: () => void, ready?: Promise<void>}} */ (rendered)
+          ? /** @type {MetabrowserPublicViewRenderHandle} */ (rendered)
           : null;
       if (record.disposed) {
         // Rendered after the net ran: it is cast again over what this render attached.
@@ -196,6 +350,9 @@
         return "cancelled";
       }
       options.afterMount?.(container);
+      if (typeof handle?.refresh === "function") {
+        refreshers.set(container, handle.refresh.bind(handle));
+      }
       return "mounted";
     } catch (error) {
       // A render that failed may have attached keys first, and the error state below
@@ -209,7 +366,7 @@
         options.renderError(container, error);
       } else {
         container.innerHTML =
-          '<div class="preview-empty" role="alert">Could not display this view. Refresh the page to try again.</div>';
+          '<div class="preview-empty" role="alert">Could not display this view. Reload the page to try again.</div>';
       }
       return "error";
     }
@@ -323,11 +480,188 @@
     });
   }
 
+  // ── View tabs ─────────────────────────────────────────────────
+  //
+  // A file's views share one tab bar, drawn with the views as its siblings, in the
+  // preview pane or in the stage a file waits in while it holds its first paint
+  // (app.js, renderFile). A stage sits inside the pane, so everything here reaches a
+  // host's own children only: a tab chosen in the pane is not a staged file's, unless
+  // the stage is the same file's.
+
+  /**
+   * The stage of `path` in `pane`, while the pane holds that file's first paint. Its bar
+   * is drawn and takes a choice, and its commit brings the chosen view to the front.
+   *
+   * @param {HTMLElement} pane
+   * @param {string | undefined} path
+   * @returns {HTMLElement | null}
+   */
+  function stagedFile(pane, path) {
+    const stage = /** @type {HTMLElement | null} */ (
+      pane.querySelector(":scope > .preview-file-stage")
+    );
+    return stage && path !== undefined && stage.dataset.renderedPath === path ? stage : null;
+  }
+
+  /**
+   * Say which of a host's views is in front, and the print state that follows from it.
+   * The print stylesheet reads that state from the pane: the active view prints when it
+   * is printable, and otherwise the page prints a line saying it is not. Printing itself
+   * is the browser's: Command-P (Control-P elsewhere), the app's File > Print, and a
+   * rendered document's print button (builtin_plugins/markdown/print-indicator.js) all
+   * print through it, so no shell control or command stands in front of it.
+   *
+   * @param {HTMLElement} host The preview pane, or a stage.
+   * @param {string | null | undefined} viewId
+   */
+  function setActiveView(host, viewId) {
+    /** @type {HTMLElement | null} */
+    let active = null;
+    for (const content of /** @type {NodeListOf<HTMLElement>} */ (
+      host.querySelectorAll(":scope > [data-tab-content]")
+    )) {
+      const isActive = !!viewId && content.dataset.tabContent === viewId;
+      window.MetabrowserViewState.setActive(content, isActive);
+      if (isActive) {
+        active = content;
+      }
+    }
+    if (!active || !viewId) {
+      delete host.dataset.activeView;
+      host.dataset.printable = "false";
+      host.dataset.printProfile = "plain";
+      delete host.dataset.renderRuntime;
+      delete host.dataset.kpressEnabled;
+      return;
+    }
+    const printable = active.dataset.printable;
+    host.dataset.activeView = viewId;
+    host.dataset.printable = printable === "true" || printable === "1" ? "true" : "false";
+    host.dataset.printProfile = active.dataset.printProfile || "plain";
+    if (active.dataset.renderRuntime) {
+      host.dataset.renderRuntime = active.dataset.renderRuntime;
+    } else {
+      delete host.dataset.renderRuntime;
+    }
+    if (active.dataset.kpressEnabled) {
+      host.dataset.kpressEnabled = active.dataset.kpressEnabled;
+    } else {
+      delete host.dataset.kpressEnabled;
+    }
+  }
+
+  /**
+   * Select one tab of a view tab bar: mark its button, show its content, mount a view not
+   * shown before, and say which view is active. The tab's click, its letter key, and the
+   * shell's showPreviewTab share this path, and none of them moves focus. Reports whether
+   * the bar has that tab.
+   *
+   * A staged bar takes the choice as the pane's does, and its commit reads the view in
+   * front from the stage, so a tab chosen while a file holds its first paint is the one
+   * that comes up (mb-s588). A tab chosen in the pane while the same file is staged
+   * again, as Load more's render is, is chosen in that stage too.
+   *
+   * @param {HTMLElement} bar
+   * @param {string} tabId
+   */
+  function selectTab(bar, tabId) {
+    const host = bar.parentElement;
+    let found = false;
+    for (const button of /** @type {NodeListOf<HTMLElement>} */ (
+      bar.querySelectorAll(".tab-btn")
+    )) {
+      const on = button.dataset.tab === tabId;
+      button.classList.toggle("active", on);
+      button.setAttribute("aria-selected", on ? "true" : "false");
+      found ||= on;
+    }
+    if (!host || !found) {
+      return false;
+    }
+    /** @type {HTMLElement | null} */
+    let chosen = null;
+    for (const content of /** @type {NodeListOf<HTMLElement>} */ (
+      host.querySelectorAll(":scope > [data-tab-content]")
+    )) {
+      const on = content.dataset.tabContent === tabId;
+      content.style.display = on ? "" : "none";
+      if (on) {
+        chosen = content;
+      }
+    }
+    const inPane = host.id === "preview-pane";
+    if (inPane || host.classList.contains("preview-file-stage")) {
+      setActiveView(host, tabId);
+    }
+    const mountChosen = chosen?._metabrowserMount;
+    if (chosen && typeof mountChosen === "function") {
+      chosen._metabrowserMount = null;
+      mountChosen();
+    }
+    const again = inPane ? stagedFile(host, host.dataset.renderedPath) : null;
+    const againBar = /** @type {HTMLElement | null} */ (again?.querySelector(":scope > .tab-bar"));
+    if (againBar) {
+      selectTab(againBar, tabId);
+    }
+    return true;
+  }
+
+  /**
+   * Give every view tab under `root` its click. The shell binds a staged file's bar before
+   * its first view mounts, so the bar takes a choice through the hold that follows.
+   *
+   * @param {ParentNode} root
+   */
+  function bindTabs(root) {
+    for (const button of /** @type {NodeListOf<HTMLElement>} */ (
+      root.querySelectorAll(".tab-btn")
+    )) {
+      button.addEventListener("click", () => {
+        const bar = /** @type {HTMLElement | null} */ (button.closest(".tab-bar"));
+        if (bar && button.dataset.tab) {
+          selectTab(bar, button.dataset.tab);
+        }
+      });
+    }
+  }
+
+  // `metabrowser.capabilities()` and `metabrowser.host` (types.d.ts). They are here, not
+  // in the eager plugin-sdk.js, because only a view reads them and every view mounts
+  // through this bundle: the startup-script budget (performance-budgets.toml) had no room.
+  /** @returns {string[]} */
+  function hostActions() {
+    const actions = window.metabrowserHost?.actions;
+    return Array.isArray(actions) ? actions.filter((a) => typeof a === "string" && a !== "") : [];
+  }
+
+  const sdk = window.metabrowser;
+  if (sdk) {
+    sdk.capabilities = function capabilities() {
+      const block = window.METABROWSER_SETTINGS?.CAPABILITIES;
+      return Object.freeze({
+        activeContent: block?.active_content === true,
+        mutations: block?.mutations === true,
+      });
+    };
+    sdk.host = Object.freeze({
+      actions: hostActions,
+      /** @param {string} action */
+      supports: (action) => hostActions().includes(action),
+    });
+  }
+
   window.MetabrowserViewComposition = Object.freeze({
     FACE_WAIT_MS,
+    bindTabs,
     createLifecycle,
     mount,
     prepare,
+    refresh,
+    renderTabs,
+    retain,
+    selectTab,
+    setActiveView,
     settleFaces,
+    stagedFile,
   });
 })();

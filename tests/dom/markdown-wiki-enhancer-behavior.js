@@ -21,6 +21,11 @@ class FakeElement {
     this.parentElement = null;
     this.tagName = tagName.toUpperCase();
     this.textContent = textContent;
+    this.classList = { add: (...names) => this.setAttribute("class", names.join(" ")) };
+  }
+
+  append(...children) {
+    this.children = children;
   }
 
   getAttribute(name) {
@@ -248,7 +253,9 @@ async function loadModule() {
     },
   };
   const registered = [];
+  const { createLoadingProgress } = require("./sdk-ref-fixture.js").refHelpers(FAKE_DOCUMENT);
   const mb = {
+    createLoadingProgress,
     fetchKpressRender: async () => ({ html: '<article class="kpress">Embedded</article>' }),
     fetchText: async () => "# Embedded note\n",
     fileCatalog: {
@@ -444,14 +451,16 @@ async function loadModule() {
     "a fallback link on a truncated catalog is disabled with an explanation",
     cappedLink.getAttribute("data-metabrowser-link-status") === "unsupported" &&
       cappedLink.getAttribute("aria-disabled") === "true" &&
-      cappedLink.getAttribute("title") === "Unsupported link (catalog-truncated)." &&
+      cappedLink.getAttribute("data-metabrowser-link-reason") === "catalog-truncated" &&
+      cappedLink.getAttribute("title") === "Unsupported link." &&
       !cappedLink.textContent.includes("resolving"),
     `${cappedLink.getAttribute("title")} / ${cappedLink.textContent}`,
   );
   check(
     "a note embed on a truncated catalog explains why it is not embedded",
     cappedEmbed.getAttribute("data-metabrowser-link-status") === "unsupported" &&
-      cappedEmbed.getAttribute("title") === "Unsupported link (catalog-truncated).",
+      cappedEmbed.getAttribute("data-metabrowser-link-reason") === "catalog-truncated" &&
+      cappedEmbed.getAttribute("title") === "Unsupported link.",
     String(cappedEmbed.getAttribute("title")),
   );
   check("a truncated catalog keeps the wiki subscription", typeof cappedListener === "function");
@@ -586,6 +595,7 @@ async function loadModule() {
     transitionContainer,
     "docs/current.md",
     {
+      createLoadingProgress,
       fetchKpressRender: async () => {
         transitionRenders += 1;
         return { html: "<p>stale</p>" };
@@ -661,6 +671,111 @@ async function loadModule() {
   );
   transitionHandle.dispose();
 
+  // `![[report.pdf]]` is the card the link enhancer's `embedPdf` draws, replaced and
+  // disposed when a later catalog revision changes its result; without `embedPdf` it is a
+  // link to the PDF's view. Neither is ever an address under /raw.
+  const pdfEmbedElement = () =>
+    new FakeElement(
+      "span",
+      { "data-mb-wiki-action": "embed", "data-mb-wiki-target": "report.pdf#page=2" },
+      "report.pdf",
+    );
+  const pdfContainer = new FakeContainer([pdfEmbedElement()]);
+  const pdfScheduler = createScheduler();
+  let pdfSnapshot = { complete: false, files: catalogFiles(["docs/report.pdf"]) };
+  let pdfListener = null;
+  const pdfDrawn = [];
+  const pdfHandle = module.enhanceWikiLinks(
+    pdfContainer,
+    "docs/current.md",
+    {
+      ...mb,
+      fileCatalog: {
+        snapshot: () => pdfSnapshot,
+        subscribe: (listener) => {
+          pdfListener = listener;
+          return () => {
+            pdfListener = null;
+          };
+        },
+      },
+    },
+    () => {},
+    {
+      ...pdfScheduler,
+      embedPdf: (template, target, name) => {
+        const drawn = { disposed: 0, name, target, template };
+        pdfDrawn.push(drawn);
+        return {
+          element: new FakeElement("span", { class: "metabrowser-pdf-embed" }),
+          dispose: () => {
+            drawn.disposed += 1;
+          },
+        };
+      },
+    },
+  );
+  pdfScheduler.runAll();
+  const firstSlot = pdfContainer.elements[0];
+  check(
+    "an embedded PDF is the card embedPdf draws, for its view and its name",
+    pdfDrawn.length === 1 &&
+      pdfDrawn[0].target.path === "docs/report.pdf" &&
+      pdfDrawn[0].target.fragment === undefined &&
+      pdfDrawn[0].name === "report.pdf" &&
+      firstSlot.getAttribute("class") === "metabrowser-pdf-embed" &&
+      firstSlot.getAttribute("data-metabrowser-link-syntax") === "wiki-embed",
+  );
+  pdfSnapshot = { complete: false, files: catalogFiles(["docs/report.pdf"]) };
+  pdfListener();
+  pdfScheduler.runAll();
+  check(
+    "the same PDF across revisions keeps its card",
+    pdfContainer.elements[0] === firstSlot && pdfDrawn.length === 1 && pdfDrawn[0].disposed === 0,
+  );
+  pdfSnapshot = { complete: true, files: [] };
+  pdfListener();
+  pdfScheduler.runAll();
+  const missingPdf = pdfContainer.elements[0];
+  check(
+    "a PDF that converges to missing disposes its card for a new placeholder",
+    pdfDrawn[0].disposed === 1 &&
+      missingPdf !== firstSlot &&
+      missingPdf.getAttribute("class") !== "metabrowser-pdf-embed" &&
+      missingPdf.getAttribute("data-metabrowser-link-status") === "missing",
+  );
+  pdfHandle.dispose();
+  check("disposing the document disposes no card twice", pdfDrawn[0].disposed === 1);
+
+  const linkedPdfContainer = new FakeContainer([pdfEmbedElement()]);
+  const linkedPdfRegistered = [];
+  const linkedPdfScheduler = createScheduler();
+  const linkedPdfHandle = module.enhanceWikiLinks(
+    linkedPdfContainer,
+    "docs/current.md",
+    {
+      ...mb,
+      fileCatalog: {
+        snapshot: () => ({ complete: true, files: catalogFiles(["docs/report.pdf"]) }),
+        subscribe: () => () => {},
+      },
+    },
+    (element, target) => linkedPdfRegistered.push({ element, target }),
+    linkedPdfScheduler,
+  );
+  linkedPdfScheduler.runAll();
+  const linkedPdf = linkedPdfContainer.elements[0];
+  check(
+    "without embedPdf an embedded PDF links to its view, not /raw",
+    linkedPdf.tagName === "A" &&
+      linkedPdf.getAttribute("href") === "/view/docs/report.pdf" &&
+      linkedPdf.getAttribute("data-metabrowser-link-syntax") === "wiki-embed" &&
+      linkedPdfRegistered.length === 1 &&
+      linkedPdfRegistered[0].element === linkedPdf,
+    `${linkedPdf.tagName} ${linkedPdf.getAttribute("href")}`,
+  );
+  linkedPdfHandle.dispose();
+
   const lateElement = new FakeElement(
     "span",
     { "data-mb-wiki-action": "navigate", "data-mb-wiki-target": "Later" },
@@ -718,6 +833,7 @@ async function loadModule() {
     movedContainer,
     "docs/current.md",
     {
+      createLoadingProgress,
       fetchKpressRender: async () => ({ html: "<p>moved</p>" }),
       fetchText: async ({ path: filePath }) => {
         movedPaths.push(filePath);
@@ -796,6 +912,7 @@ async function loadModule() {
       staggeredContainer,
       "docs/current.md",
       {
+        createLoadingProgress,
         fetchKpressRender: async () => ({ html: "<p>embedded</p>" }),
         fetchText: async () => "# Embedded\n",
         fileCatalog: {

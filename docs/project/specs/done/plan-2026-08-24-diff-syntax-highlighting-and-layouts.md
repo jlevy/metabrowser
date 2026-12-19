@@ -330,7 +330,7 @@ The existing measured syntax bound still protects responsiveness, and the actual
 lexer-input total—not patch file size or line count—is the quantity checked.
 If later fixtures show a problem below that bound, record the browser measurement beside
 any new limit or worker decision as required by
-[Rendering large content](../../../large-content-rendering.md).
+[Rendering large content](../../../arch-large-content-rendering.md).
 
 Give the mount one `AbortController` and a disposed generation guard.
 Disposal aborts pending syntax waits and deferred file fetches where the loader accepts
@@ -522,8 +522,8 @@ the backing file is larger.
 Loading beyond that bound withdraws highlighting from the whole visible source and
 continues with the existing text chunk policy.
 The measurements and durable invariants live in
-[Rendering large content](../../../large-content-rendering.md),
-[Development](../../../development.md#browser-code), and
+[Rendering large content](../../../arch-large-content-rendering.md),
+[Development](../../../dev-workflow.md#browser-code), and
 [Views, Models, and Routes](../../architecture/arch-views-models-routes.md#shared-source-rendering).
 
 ## Final Review Evidence
@@ -576,7 +576,7 @@ explicit later decisions rather than hidden dependencies of syntax or split layo
 - [General Diff Rendering](../active/plan-2026-08-17-general-diff-rendering.md)
 - [Web Diff Viewer Architecture and Intermediate Representations](../../research/archive/research-2026-07-17-web-diff-viewer-architecture.md)
 - [File Diff Format](../../architecture/file-diff-format/file-diff-format.md)
-- [Rendering large content](../../../large-content-rendering.md)
+- [Rendering large content](../../../arch-large-content-rendering.md)
 - [GitHub: Reviewing proposed changes in a pull request](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/reviewing-proposed-changes-in-a-pull-request)
 - [GitHub pull-request files UI reviewed](https://github.com/jlevy/metabrowser/pull/75/files)
 - [React Diff View](https://github.com/otakustay/react-diff-view)

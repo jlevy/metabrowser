@@ -588,5 +588,9 @@
     });
   }
 
-  window.MetabrowserCatalogFeed = Object.freeze({ BULK_APPLY_SLICE_ITEMS, create });
+  window.MetabrowserCatalogFeed = Object.freeze({
+    BULK_APPLY_SLICE_ITEMS,
+    create,
+    createTaskYielder,
+  });
 })();

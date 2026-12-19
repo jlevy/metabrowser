@@ -23,14 +23,16 @@ status: 200
   "last_fetch_at": null,
   "last_outcome": null,
   "refreshing": false,
+  "refresh_quiet": false,
   "stale": false,
+  "probe_every_s": null,
   "pull_request": null,
   "selection_state": null,
   "selection_href": null
 }
 --- stderr ---
 
-== The selector lists the working tree and the checkout's own branches. working_tree says the working tree is served and which branch is checked out; kinds names the three lists. The checked-out branch lists first and is checked_out, not current: chosen as a ref it shows its commit, which the working tree is not.
+== The selector lists the working tree and the checkout's own branches. working_tree says the working tree is served and where HEAD is, its branch and its commit, read from the checkout as the listing is made; kinds names the four lists in the order of the selector's tabs. The origin's default branch lists with the primary branches. The checked_out field names the branch the working tree is on. The current field marks a served ref.
 
 # metab checkout --api /api/source/refs
 exit: 0
@@ -43,17 +45,20 @@ status: 200
   "pin": null,
   "ref": null,
   "kinds": [
+    "working_tree",
     "branch",
-    "tag",
-    "remote"
+    "remote",
+    "tag"
   ],
   "working_tree": {
     "current": true,
     "head": "refs/heads/topic",
     "head_name": "topic",
+    "head_commit": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
     "name": "checkout",
     "location": "<ROOT>"
   },
+  "origin": null,
   "pull_requests": null,
   "refs": [
     {
@@ -87,7 +92,53 @@ status: 200
 }
 --- stderr ---
 
-== Remote-tracking branches are a third list, each with its remote's name. The symbolic origin/HEAD a clone writes is not a row. Tags list newest first, peeled to the commit they name.
+== The working tree's own list has no refs and answers working_tree alone, with no Git process: what the selector's Working tree tab shows, and what a page asks each time its watch says the checkout's HEAD moved. That watch is on the path .git/HEAD of the page's event stream, whose generation is what HEAD names, so it is the same for a linked worktree, whose HEAD is not under that path.
+
+# metab checkout --api '/api/source/refs?kind=working_tree'
+exit: 0
+--- stdout ---
+api: /api/source/refs?kind=working_tree
+status: 200
+{
+  "kind": "working_tree",
+  "query": "",
+  "pin": null,
+  "ref": null,
+  "kinds": [
+    "working_tree",
+    "branch",
+    "remote",
+    "tag"
+  ],
+  "working_tree": {
+    "current": true,
+    "head": "refs/heads/topic",
+    "head_name": "topic",
+    "head_commit": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
+    "name": "checkout",
+    "location": "<ROOT>"
+  },
+  "origin": null,
+  "pull_requests": null,
+  "refs": []
+}
+--- stderr ---
+
+# metab checkout --api /api/events/watch --data watch-head.json
+exit: 0
+--- stdout ---
+api: /api/events/watch
+status: 200
+{
+  "type": "file_watch",
+  "connection": null,
+  "path": ".git/HEAD",
+  "watching": false,
+  "generation": "e116d38afab58b32"
+}
+--- stderr ---
+
+== Remote-tracking branches are a third list, each with its remote's name. The symbolic origin/HEAD a clone writes puts its target among the primary branches. Tags list newest first, peeled to the commit they name.
 
 # metab checkout --api '/api/source/refs?kind=remote'
 exit: 0
@@ -100,33 +151,36 @@ status: 200
   "pin": null,
   "ref": null,
   "kinds": [
+    "working_tree",
     "branch",
-    "tag",
-    "remote"
+    "remote",
+    "tag"
   ],
   "working_tree": {
     "current": true,
     "head": "refs/heads/topic",
     "head_name": "topic",
+    "head_commit": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
     "name": "checkout",
     "location": "<ROOT>"
   },
+  "origin": null,
   "pull_requests": null,
   "refs": [
-    {
-      "name": "origin/feature",
-      "ref": "refs/remotes/origin/feature",
-      "commit": "c7ae2a331f546e6a2431ed7093e9e430a9d1269b",
-      "committed_at": 1767232800.0,
-      "default": false,
-      "checked_out": false,
-      "current": false
-    },
     {
       "name": "origin/topic",
       "ref": "refs/remotes/origin/topic",
       "commit": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
       "committed_at": 1767229200.0,
+      "default": false,
+      "checked_out": false,
+      "current": false
+    },
+    {
+      "name": "origin/feature",
+      "ref": "refs/remotes/origin/feature",
+      "commit": "c7ae2a331f546e6a2431ed7093e9e430a9d1269b",
+      "committed_at": 1767232800.0,
       "default": false,
       "checked_out": false,
       "current": false
@@ -146,17 +200,20 @@ status: 200
   "pin": null,
   "ref": null,
   "kinds": [
+    "working_tree",
     "branch",
-    "tag",
-    "remote"
+    "remote",
+    "tag"
   ],
   "working_tree": {
     "current": true,
     "head": "refs/heads/topic",
     "head_name": "topic",
+    "head_commit": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
     "name": "checkout",
     "location": "<ROOT>"
   },
+  "origin": null,
   "pull_requests": null,
   "refs": [
     {
@@ -202,17 +259,20 @@ status: 200
     "borrows": null,
     "shallow": false,
     "refreshable": false,
-    "follows": false,
-    "latest": null,
+    "follows": true,
+    "latest": "c7ae2a331f546e6a2431ed7093e9e430a9d1269b",
     "ref_on_origin": null,
     "last_fetch_at": null,
     "last_outcome": null,
     "refreshing": false,
+    "refresh_quiet": false,
     "stale": false,
+    "probe_every_s": 2.0,
     "pull_request": null,
     "selection_state": null,
     "selection_href": null
   },
+  "read_from": "checkout",
   "view_href": "/view/g1-UkVBRE1FLm1k"
 }
 --- stderr ---
@@ -238,17 +298,20 @@ status: 200
     "borrows": null,
     "shallow": false,
     "refreshable": false,
-    "follows": false,
-    "latest": null,
+    "follows": true,
+    "latest": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
     "ref_on_origin": null,
     "last_fetch_at": null,
     "last_outcome": null,
     "refreshing": false,
+    "refresh_quiet": false,
     "stale": false,
+    "probe_every_s": 2.0,
     "pull_request": null,
     "selection_state": null,
     "selection_href": null
   },
+  "read_from": "checkout",
   "view_href": "/view/"
 }
 --- stderr ---
@@ -274,17 +337,20 @@ status: 200
     "borrows": null,
     "shallow": false,
     "refreshable": false,
-    "follows": false,
-    "latest": null,
+    "follows": true,
+    "latest": "c7ae2a331f546e6a2431ed7093e9e430a9d1269b",
     "ref_on_origin": null,
     "last_fetch_at": null,
     "last_outcome": null,
     "refreshing": false,
+    "refresh_quiet": false,
     "stale": false,
+    "probe_every_s": 2.0,
     "pull_request": null,
     "selection_state": null,
     "selection_href": null
-  }
+  },
+  "read_from": "checkout"
 }
 --- stderr ---
 
@@ -307,17 +373,20 @@ status: 200
     "borrows": null,
     "shallow": false,
     "refreshable": false,
-    "follows": false,
-    "latest": null,
+    "follows": true,
+    "latest": "fcb9d63c3c8533d1b929861f451a066e6d4f2d9e",
     "ref_on_origin": null,
     "last_fetch_at": null,
     "last_outcome": null,
     "refreshing": false,
+    "refresh_quiet": false,
     "stale": false,
+    "probe_every_s": 2.0,
     "pull_request": null,
     "selection_state": null,
     "selection_href": null
-  }
+  },
+  "read_from": "checkout"
 }
 --- stderr ---
 
@@ -348,11 +417,14 @@ status: 200
     "last_fetch_at": null,
     "last_outcome": null,
     "refreshing": false,
+    "refresh_quiet": false,
     "stale": false,
+    "probe_every_s": null,
     "pull_request": null,
     "selection_state": null,
     "selection_href": null
-  }
+  },
+  "read_from": null
 }
 --- stderr ---
 
@@ -413,18 +485,85 @@ status: 200
   "borrows": null,
   "shallow": false,
   "refreshable": false,
-  "follows": false,
-  "latest": null,
+  "follows": true,
+  "latest": "c7ae2a331f546e6a2431ed7093e9e430a9d1269b",
   "ref_on_origin": null,
   "last_fetch_at": null,
   "last_outcome": null,
   "refreshing": false,
+  "refresh_quiet": false,
   "stale": false,
+  "probe_every_s": 2.0,
   "pull_request": null,
   "selection_state": null,
   "selection_href": null
 }
 --- stderr ---
+
+== A revision of one of the checkout's own branches follows that branch: follows is true, latest is the branch's commit as last read in the checkout, and probe_every_s is how often a visible page asks where the branch is. That ask is the page's own; for it the server reads the checkout's refs, fetches nothing, and answers probed. A commit opened by its ID and the working tree never move, so the ask is refused there as a folder's refresh is.
+
+# metab checkout --ref feature --api /api/source/refresh --data page-ask.json
+exit: 0
+--- stdout ---
+api: /api/source/refresh
+status: 200
+{
+  "refresh": "probed",
+  "status": {
+    "subject": "git_revision",
+    "generation": 2,
+    "pin": "c7ae2a331f546e6a2431ed7093e9e430a9d1269b",
+    "ref": "refs/heads/feature",
+    "ref_name": "feature",
+    "name": "checkout",
+    "origin": null,
+    "location": "<ROOT>",
+    "borrows": null,
+    "shallow": false,
+    "refreshable": false,
+    "follows": true,
+    "latest": "c7ae2a331f546e6a2431ed7093e9e430a9d1269b",
+    "ref_on_origin": null,
+    "last_fetch_at": null,
+    "last_outcome": null,
+    "refreshing": false,
+    "refresh_quiet": false,
+    "stale": false,
+    "probe_every_s": 2.0,
+    "pull_request": null,
+    "selection_state": null,
+    "selection_href": null
+  }
+}
+--- stderr ---
+
+# metab checkout --ref fcb9d63c3c85 --api /api/source/refresh --data page-ask.json
+exit: 1
+--- stdout ---
+api: /api/source/refresh
+status: 409
+{
+  "error": "This is not available here.",
+  "detail": "source does not support refresh",
+  "code": "unsupported_for_subject",
+  "capability": "refresh"
+}
+--- stderr ---
+Error: /api/source/refresh returned HTTP 409
+
+# metab checkout --api /api/source/refresh --data page-ask.json
+exit: 1
+--- stdout ---
+api: /api/source/refresh
+status: 409
+{
+  "error": "This is not available here.",
+  "detail": "source does not support refresh",
+  "code": "unsupported_for_subject",
+  "capability": "refresh"
+}
+--- stderr ---
+Error: /api/source/refresh returned HTTP 409
 
 == A revision's files are read by the routes a page reads them by. feature has FEATURE.md and the committed README.md, and none of the working tree's edited, staged, or untracked files. The catalog is every file of the revision, each named by its GitPath wire (p), as on a mirror.
 
@@ -462,7 +601,7 @@ views: rendered (default, key V), source (key S)
 model: text envelope; size=17 content_bytes=17 content_truncated=False
 --- stderr ---
 
-== The Commits tab is the checkout's whichever revision the Files tab shows: on feature, the repository's HEAD is still the checked-out topic, and the history starts there, at second, as it does on the working tree.
+== The Commits tab shows the revision the Files tab shows: on feature, HEAD is feature's commit, detached, and the history is that commit's, from feature back to first, where the working tree's starts at the checked-out topic.
 
 # metab checkout --ref feature --api /api/git/repo
 exit: 0
@@ -473,9 +612,9 @@ status: 200
   "is_repo": true,
   "root": "",
   "head": {
-    "ref": "refs/heads/topic",
-    "revision": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
-    "detached": false,
+    "ref": null,
+    "revision": "c7ae2a331f546e6a2431ed7093e9e430a9d1269b",
+    "detached": true,
     "unborn": false
   }
 }
@@ -490,8 +629,8 @@ status: 200
   "is_repo": true,
   "commits": [
     {
-      "id": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
-      "short_id": "42382ea",
+      "id": "c7ae2a331f546e6a2431ed7093e9e430a9d1269b",
+      "short_id": "c7ae2a3",
       "parent_ids": [
         "fcb9d63c3c8533d1b929861f451a066e6d4f2d9e"
       ],
@@ -499,30 +638,28 @@ status: 200
         "name": "Mirror",
         "email": "mirror@example.invalid"
       },
-      "authored_at": 1767229200.0,
-      "committed_at": 1767229200.0,
-      "subject": "second",
+      "authored_at": 1767232800.0,
+      "committed_at": 1767232800.0,
+      "subject": "feature",
       "refs": [
         {
-          "id": "refs/heads/topic",
-          "name": "topic",
+          "id": "refs/heads/feature",
+          "name": "feature",
           "kind": "branch",
-          "revision": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
-          "is_head": true
+          "revision": "c7ae2a331f546e6a2431ed7093e9e430a9d1269b"
         },
         {
-          "id": "refs/remotes/origin/HEAD",
-          "name": "origin/HEAD",
+          "id": "refs/remotes/origin/feature",
+          "name": "origin/feature",
           "kind": "remote",
-          "revision": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
+          "revision": "c7ae2a331f546e6a2431ed7093e9e430a9d1269b",
           "remote": "origin"
         },
         {
-          "id": "refs/remotes/origin/topic",
-          "name": "origin/topic",
-          "kind": "remote",
-          "revision": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
-          "remote": "origin"
+          "id": "refs/tags/local-tag",
+          "name": "local-tag",
+          "kind": "tag",
+          "revision": "c7ae2a331f546e6a2431ed7093e9e430a9d1269b"
         }
       ]
     },
@@ -553,17 +690,14 @@ status: 200
   "page_cursor": "<CURSOR>",
   "previous_cursor": null,
   "scope": "default",
-  "scope_refs": [
-    "HEAD",
-    "@{upstream}"
-  ],
-  "scope_fingerprint": "77531ab97ae7a07db786f0d2f77a0026057639febd2e0380382abbe20f95bdf5",
+  "scope_refs": [],
+  "scope_fingerprint": "8babf87cfe78ef7afbd5e55558a35a29ae97d9cb4478b282154a97b5e7ef58a2",
   "graph_checkpoint": {
     "version": 1,
     "prior_swimlanes": [],
     "color_index": -1,
-    "head_revision": "42382ea2303b733e1e21b4bd6ddb974ca4e775eb",
-    "scope_fingerprint": "77531ab97ae7a07db786f0d2f77a0026057639febd2e0380382abbe20f95bdf5"
+    "head_revision": "c7ae2a331f546e6a2431ed7093e9e430a9d1269b",
+    "scope_fingerprint": "8babf87cfe78ef7afbd5e55558a35a29ae97d9cb4478b282154a97b5e7ef58a2"
   }
 }
 --- stderr ---
@@ -678,7 +812,8 @@ exit: 1
 api: /api/source/refs
 status: 409
 {
-  "error": "source does not support refs",
+  "error": "This is not available here.",
+  "detail": "source does not support refs",
   "code": "unsupported_for_subject",
   "capability": "refs"
 }

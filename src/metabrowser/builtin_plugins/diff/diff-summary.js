@@ -63,7 +63,7 @@ export const SUMMARY_AUTO_EXPAND_FILES = 3000;
  * rows, one --ui-row-height each, in the page's flow, and the document holds only the rows in
  * the window's view and this many each way. Its length is bounded by the comparison's, at
  * most 2,000 files (`MAX_MANIFEST_FILES`), a few thousand rows, tens of thousands of pixels,
- * where a browser lays out 33,554,428 (docs/large-content-rendering.md). Measured 2026-11-15
+ * where a browser lays out 33,554,428 (docs/arch-large-content-rendering.md). Measured 2026-11-15
  * in headless Chrome 152 at 1280×900, at a load average of 16, five loads each, a press after
  * a hover, on synthetic patches of 106 files (133 rows, 3,197 px), 600 files (968 rows,
  * 23,237 px), and 2,000 files four folders deep (2,290 rows, 54,965 px): the rows showed 8.4
@@ -277,6 +277,7 @@ function h(tag, attributes, children = []) {
  *   files: ReadonlyArray<MetabrowserChangedFileRow>,
  *   id: string,
  *   formatCount: (count: number) => string,
+ *   changeLineNodes: MetabrowserPublicSdk["changeLineNodes"],
  *   chevron: () => Node | null,
  *   jump: (path: string) => void,
  * }} host
@@ -323,10 +324,11 @@ export function mountSummaryTree(host) {
     return stats === null
       ? []
       : [
-          h("span", { class: "changed-file-stats", "aria-hidden": "true" }, [
-            h("span", { class: "diff-stat-add" }, [stats.additions]),
-            h("span", { class: "diff-stat-del" }, [stats.deletions]),
-          ]),
+          h(
+            "span",
+            { class: "changed-file-stats", "aria-hidden": "true" },
+            host.changeLineNodes(stats),
+          ),
         ];
   }
 

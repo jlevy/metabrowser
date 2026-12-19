@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from starlette.testclient import TestClient
 
-from metabrowser.builtin_plugins.github import pull_snapshot, pull_snapshot_cache
+from metabrowser.builtin_plugins.github import pull_catalog, pull_snapshot
 from metabrowser.builtin_plugins.github.pull_record import (
     PullRecord,
     read_pull_record,
@@ -24,11 +24,13 @@ from metabrowser.builtin_plugins.github.pull_snapshot import (
     Snapshot,
     _admission,  # pyright: ignore[reportPrivateUsage]
 )
-from metabrowser.builtin_plugins.github.pull_snapshot_cache import read_snapshot_bindings
-from metabrowser.cache.paths import source_pull_snapshots
+from metabrowser.builtin_plugins.github.pull_snapshot_cache import (
+    PULL_SNAPSHOTS_OP_KIND,
+    read_snapshot_bindings,
+)
 from metabrowser.git.tree_source import GitPath, GitTreeSource
 from tests.git_pin_harness import git_env
-from tests.github_pull_fixture import Origin
+from tests.github_pull_fixture import Origin, delete_pull_op
 from tests.test_github_pulls import (
     _answering_head,  # pyright: ignore[reportPrivateUsage]
     _move_pull_head,  # pyright: ignore[reportPrivateUsage]
@@ -90,8 +92,8 @@ def _image_route(client: TestClient, number: int = 7) -> str:
     return client.get("/api/plugin/github/pull", params={"number": number}).json()["image_route"]
 
 
-def _image(route: str, name: str) -> str:
-    return f"{route}&path={_wire(name)}"
+def _image(route: str, name: str, side: str = "new") -> str:
+    return f"{route}&side={side}&path={_wire(name)}"
 
 
 def _at_head(stand: _Stand, client: TestClient, head: str) -> str:
@@ -144,7 +146,7 @@ def test_an_image_link_survives_a_record_without_a_comparison(
     assert answer.headers["cache-control"] == "no-store"
     latest = stand.refresh(7)
     assert latest.comparison is not None
-    (stand.published.home / source_pull_snapshots(stand.published.slug, 7)).unlink()
+    delete_pull_op(stand.published.home, stand.published.slug, PULL_SNAPSHOTS_OP_KIND, 7)
     write_pull_record(
         stand.published.home,
         stand.published.slug,
@@ -164,6 +166,7 @@ def test_an_image_link_survives_a_record_without_a_comparison(
             "left": "0" * 40,
             "right": envelope["pin"],
             "store": store,
+            "side": "new",
             "path": _wire("src/app.txt"),
         },
     )
@@ -179,15 +182,18 @@ def test_references_stay_in_the_heads_tree() -> None:
     snapshot = Snapshot(7, "a" * 40, "b" * 40, "test")
     source = GitPath.from_display("docs/readme.md")
     route = "/api/plugin/github/pull-image?number=7&left=" + "a" * 40 + "&right=" + "b" * 40
-    assert snapshot.reference(source, "../assets/image.png", True) == (
-        f"{route}&store=test&path={_wire('assets/image.png').replace('/', '%2F')}"
+    assert snapshot.reference(source, "../assets/image.png", True, "new") == (
+        f"{route}&store=test&side=new&path={_wire('assets/image.png').replace('/', '%2F')}"
     )
-    assert snapshot.reference(source, "../guide.md", False) == "/view/" + _wire("guide.md")
-    assert snapshot.reference(source, "notes.md#Setup Steps", False) == (
+    assert snapshot.reference(source, "../guide.md", False, "new") == "/view/" + _wire("guide.md")
+    assert snapshot.reference(source, "notes.md#Setup Steps", False, "new") == (
         "/view/" + _wire("docs/notes.md") + "#user-content-Setup%20Steps"
     )
-    assert snapshot.reference(source, "#topic", False) == "#topic"
-    assert snapshot.reference(source, "?plain=1", False) == "/view/" + _wire("docs/readme.md")
+    assert snapshot.reference(source, "#topic", False, "new") == "#topic"
+    assert snapshot.reference(source, "?plain=1", False, "new") == "/view/" + _wire(
+        "docs/readme.md"
+    )
+    assert snapshot.reference(source, "../guide.md", False, "old") is None
     for href, image in (
         ("../../outside.md", False),
         ("../", False),
@@ -195,7 +201,7 @@ def test_references_stay_in_the_heads_tree() -> None:
         ("https://example.org/x.png", True),
         ("//example.org/x", False),
     ):
-        assert snapshot.reference(source, href, image) is None, href
+        assert snapshot.reference(source, href, image, "new") is None, href
 
 
 def test_an_image_keeps_its_type_and_nothing_else_is_served(
@@ -224,11 +230,15 @@ def test_an_image_keeps_its_type_and_nothing_else_is_served(
     for name in ("diagram.svg", "payload.bin"):
         assert _code(client, _image(route, name)) == "unsupported_image", name
     for address in (
-        route + "&path=",
+        route + "&side=new&path=",
         # A segment that names the parent, `..`, in its wire form.
-        route + "&path=" + _wire("a") + "/g1-Li4",
-        route.replace("number=7", "number=x") + "&path=" + _wire("image.png"),
-        route.replace(f"right={head}", "right=HEAD") + "&path=" + _wire("image.png"),
+        route + "&side=new&path=" + _wire("a") + "/g1-Li4",
+        _image(route.replace("number=7", "number=x"), "image.png"),
+        _image(route.replace(f"right={head}", "right=HEAD"), "image.png"),
+        route + "&path=" + _wire("image.png"),
+        _image(route, "image.png", "head"),
+        _image(route, "image.png") + "&side=old",
+        _image(route, "image.png") + "&path=" + _wire("diagram.svg"),
     ):
         refused = client.get(address)
         assert refused.status_code == 400, address
@@ -237,6 +247,101 @@ def test_an_image_keeps_its_type_and_nothing_else_is_served(
             "message": "This image address is invalid.",
         }
         assert refused.headers["cache-control"] == "no-store"
+
+
+def test_renamed_and_deleted_documents_keep_each_images_path_and_exact_revision(
+    pinned_pull: tuple[_Stand, TestClient],
+) -> None:
+    from html.parser import HTMLParser
+
+    stand, client = pinned_pull
+    record = stand.refresh(7)
+    assert record.comparison is not None
+    old_image, new_image = _PNG + b" old", _PNG + b" new"
+    old_blob, new_blob = _blob(stand, old_image), _blob(stand, new_image)
+    old = b"# Guide\n\n" + b"Unchanged instructions.\n\n" * 12 + b"![Old](logo.png)\n"
+    new = old.replace(b"![Old]", b"![New]")
+
+    def directory(document: bytes, logo: str) -> str:
+        return _git(
+            stand,
+            "mktree",
+            data=(
+                f"100644 blob {_blob(stand, document)}\tguide.md\n100644 blob {logo}\tlogo.png\n"
+            ).encode(),
+        )
+
+    base = _commit(
+        stand,
+        record.comparison.base,
+        [
+            ("040000", "tree", directory(old, old_blob), "before"),
+            ("100644", "blob", old_blob, "shared.png"),
+            ("100644", "blob", _blob(stand, b"![Gone](shared.png)\n"), "gone.md"),
+        ],
+    )
+    head = _commit(
+        stand,
+        base,
+        [
+            ("040000", "tree", directory(new, new_blob), "after"),
+            ("100644", "blob", new_blob, "shared.png"),
+        ],
+    )
+    write_pull_record(
+        stand.published.home,
+        stand.published.slug,
+        record.model_copy(
+            update={"comparison": record.comparison.model_copy(update={"base": base, "head": head})}
+        ),
+        store_id=stand.published.store_id,
+    )
+    envelope = client.get("/api/plugin/github/pull", params={"number": 7}).json()
+    pin = envelope["pin"]
+    manifest = client.get(envelope["comparison_route"]).json()["manifest"]
+    rename = next(
+        each
+        for each in manifest["files"]
+        if (each.get("new") or {}).get("path") == "after/guide.md"
+    )
+    assert rename["kind"] == "renamed" and rename["old"]["path"] == "before/guide.md"
+    deleted = next(
+        each for each in manifest["files"] if (each.get("old") or {}).get("path") == "gone.md"
+    )
+    stand.calls()
+
+    class Images(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__()
+            self.sources: dict[str, str] = {}
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            if tag == "img":
+                values = dict(attrs)
+                self.sources[values.get("alt") or ""] = values.get("src") or ""
+
+    for change, expected in (
+        (rename, {"Old": old_image, "New": new_image}),
+        (deleted, {"Gone": old_image}),
+    ):
+        answer = client.get(f"{envelope['rendered_route']}&file={change['id']}").json()
+        assert answer["status"] == "ready", answer
+        images = Images()
+        images.feed("".join(block["html"] for block in answer["blocks"]))
+        assert images.sources.keys() == expected.keys()
+        for alt, content in expected.items():
+            served = client.get(images.sources[alt])
+            assert served.status_code == 200, served.text
+            assert served.content == content
+            assert served.headers["cache-control"] == "no-store"
+
+    route = envelope["image_route"]
+    assert client.get(_image(route, "shared.png", "old")).content == old_image
+    assert client.get(_image(route, "shared.png", "new")).content == new_image
+    assert _code(client, _image(route, "before/logo.png", "new")) == "file_not_found"
+    assert _code(client, _image(route, "after/logo.png", "old")) == "file_not_found"
+    assert client.get("/api/plugin/github/pull", params={"number": 7}).json()["pin"] == pin
+    assert stand.calls() == []
 
 
 # ── History and admission ───────────────────────────────────────
@@ -328,7 +433,7 @@ def test_a_replaced_pair_stays_with_the_store_that_computed_it(stand: _Stand) ->
     home, slug = stand.published.home, stand.published.slug
     first = stand.refresh(7)
     assert first.comparison is not None
-    (home / source_pull_snapshots(slug, 7)).unlink()
+    delete_pull_op(home, slug, PULL_SNAPSHOTS_OP_KIND, 7)
     write_pull_record(home, slug, first, store_id="old-store")
     write_pull_record(home, slug, _with_head(first, "d" * 40), store_id="new-store")
     head = first.comparison.head[:4]
@@ -337,48 +442,54 @@ def test_a_replaced_pair_stays_with_the_store_that_computed_it(stand: _Stand) ->
     assert _admits(stand, first.comparison.base, first.comparison.head) == "refused"
 
 
-def test_history_is_kept_through_a_transient_failure_and_restarted_from_a_foreign_file(
+def test_history_is_kept_through_a_transient_failure_and_restarted_from_a_foreign_row(
     stand: _Stand, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Review C3 (R1) and A18: a read that fails now changes nothing, and says so."""
+    """Review C3 (R1) and A18: a transient WAL read failure aborts atomically without losing
+    retained pairs, a foreign row restarts with the replaced pair, and an unreadable catalog
+    fails closed."""
     home, slug, store = stand.published.home, stand.published.slug, stand.published.store_id
     first = stand.refresh(7)
     assert first.comparison is not None
     base, p0 = first.comparison.base, first.comparison.head
     for head in ("1" * 40, "2" * 40):
         write_pull_record(home, slug, _with_head(first, head), store_id=store)
-    real = pull_snapshot_cache.read_bytes_bounded
+    real_select = pull_catalog.select_pull_op
     calls = 0
 
-    def failing_once(*args: Any, **kwargs: Any) -> bytes:
+    def failing_once(*args: Any, **kwargs: Any) -> Any:
         nonlocal calls
         calls += 1
         if calls == 1:
             raise OSError(errno.EIO, "transient I/O error")
-        return real(*args, **kwargs)
+        return real_select(*args, **kwargs)
 
     caplog.set_level(logging.DEBUG, logger="metabrowser.builtin_plugins.github")
     with monkeypatch.context() as patch:
-        patch.setattr(pull_snapshot_cache, "read_bytes_bounded", failing_once)
-        write_pull_record(home, slug, _with_head(first, "3" * 40), store_id=store)
-    assert [pair[2] for pair in _pairs(stand)] == [p0[:4], "1111", "2222", "3333"]
+        patch.setattr(pull_catalog, "select_pull_op", failing_once)
+        with pytest.raises(OSError):
+            write_pull_record(home, slug, _with_head(first, "3" * 40), store_id=store)
+    # Atomic rollback preserved every previously retained pair.
+    assert [pair[2] for pair in _pairs(stand)] == [p0[:4], "1111", "2222"]
     assert _admits(stand, base, p0) == "retained"
-    assert "could not keep pull request 7's revision history" in caplog.text
-    # A file this format never writes is started over, with the pair it replaces.
-    (home / source_pull_snapshots(slug, 7)).write_text('{"version": 2, "pairs": []}')
+    write_pull_record(home, slug, _with_head(first, "3" * 40), store_id=store)
+    assert [pair[2] for pair in _pairs(stand)] == [p0[:4], "1111", "2222", "3333"]
+    # A row body this format never writes is started over, with the pair it replaces.
+    pull_catalog.write_pull_op(home, slug, PULL_SNAPSHOTS_OP_KIND, 7, '{"version": 2, "pairs": []}')
     write_pull_record(home, slug, _with_head(first, "4" * 40), store_id=store)
     assert [pair[2] for pair in _pairs(stand)] == ["3333", "4444"]
     assert "discarding pull request 7's revision history" in caplog.text
-    # One that cannot be opened now, such as a symbolic link, stays as it is.
-    history = home / source_pull_snapshots(slug, 7)
-    kept = history.with_name("kept.json")
-    history.rename(kept)
-    history.symlink_to(kept.name)
-    write_pull_record(home, slug, _with_head(first, "5" * 40), store_id=store)
-    assert history.is_symlink()
-    assert read_snapshot_bindings(home, slug, 7) is None
-    assert _admits(stand, base, "4" * 40) == "unknown"
-    assert read_pull_record(home, slug, 7) == _with_head(first, "5" * 40)
+
+    # When the catalog cannot be read now, admission fails closed ("unknown") instead of
+    # returning an empty retained set.
+    def unreadable(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError(errno.EIO, "catalog unreadable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pull_catalog, "read_pull_op", unreadable)
+        assert read_snapshot_bindings(home, slug, 7) is None
+        assert _admits(stand, base, "3" * 40) == "unknown"
+    assert read_pull_record(home, slug, 7) == _with_head(first, "4" * 40)
 
 
 def test_undecided_admission_and_lost_objects_answer_what_the_reader_can_do(
@@ -609,6 +720,126 @@ def test_rendered_markdown_past_the_html_cap_is_too_large(
     }
 
 
+def _guide_address(stand: _Stand, client: TestClient) -> str:
+    """The rendered route's address for ``docs/guide.md`` of pull request 8."""
+
+    stand.refresh(8)
+    envelope = client.get("/api/plugin/github/pull", params={"number": 8}).json()
+    file = next(
+        change
+        for change in client.get(envelope["comparison_route"]).json()["manifest"]["files"]
+        if change["new"]["path"] == "docs/guide.md"
+    )
+    return f"{envelope['rendered_route']}&file={file['id']}"
+
+
+def test_a_markdown_pair_past_the_read_bound_is_too_large(
+    pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The route reads a Markdown pair past what a thread projects, up to its own bound."""
+
+    from metabrowser.builtin_plugins.github import pull_rendered_diff
+    from metabrowser.diff.markdown_projection import MARKDOWN_DIFF_MAX_BYTES
+
+    assert pull_rendered_diff._MARKDOWN_PAIR_MAX_BYTES > MARKDOWN_DIFF_MAX_BYTES  # pyright: ignore[reportPrivateUsage]
+    stand, client = pinned_pull
+    address = _guide_address(stand, client)
+    monkeypatch.setattr(pull_rendered_diff, "_MARKDOWN_PAIR_MAX_BYTES", 8)
+    assert client.get(address).json() == {
+        "version": "markdown-diff-v1",
+        "status": "too_large",
+        "blocks": [],
+        "source_only": False,
+    }
+
+
+def test_a_file_whose_content_did_not_change_says_so(
+    pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.builtin_plugins.github import pull_rendered_diff
+    from metabrowser.diff.format import FilePatch
+
+    async def no_hunks(_self: object, *_args: object) -> FilePatch:
+        # What a rename or a mode change hydrates to.
+        return FilePatch(file_id="renamed", hunks=(), truncated=False)
+
+    stand, client = pinned_pull
+    address = _guide_address(stand, client)
+    monkeypatch.setattr(pull_rendered_diff._Patches, "get", no_hunks)  # pyright: ignore[reportPrivateUsage]
+    assert client.get(address).json() == {
+        "version": "markdown-diff-v1",
+        "status": "unsupported",
+        "blocks": [],
+        "source_only": False,
+        "reason": "no_changes",
+    }
+
+
+def test_a_projection_the_child_could_not_finish_is_not_kept_as_the_files_answer(
+    pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pair no child could run is asked again at once, and one the child was stopped on
+    after a while: neither is the pair's own answer, which the route keeps (mb-rm40)."""
+
+    from metabrowser.builtin_plugins.github import pull_rendered_diff
+    from metabrowser.diff.markdown_projection import (
+        MarkdownRefusal,
+        PreparedMarkdownDiff,
+        unavailable_markdown_diff,
+    )
+    from metabrowser.diff.markdown_projection_worker import ProjectionWorker
+
+    refusing: list[MarkdownRefusal | None] = []
+    asked: list[str] = []
+
+    class Scripted(ProjectionWorker):
+        async def prepare(self, **pair: Any) -> PreparedMarkdownDiff:
+            asked.append("asked")
+            if refusing:
+                return unavailable_markdown_diff("too_large", refusing.pop(0))
+            return await super().prepare(**pair)
+
+    now = [1_000.0]
+    monkeypatch.setattr(pull_rendered_diff, "monotonic", lambda: now[0])
+    stand, client = pinned_pull
+    address = _guide_address(stand, client)
+    application: Any = client.app
+    monkeypatch.setattr(
+        application.state, "pull_rendered_diff_worker", Scripted(processes=False), raising=False
+    )
+
+    # Process peak RSS includes earlier requests: even this same pair can succeed on retry.
+    refusing.append("memory")
+    assert client.get(address).json()["reason"] == "memory"
+
+    # No child could run it: the thread's budget refuses, and the next request asks again.
+    refusing.append(None)
+    unavailable = client.get(address).json()
+    assert (unavailable["status"], "reason" in unavailable) == ("too_large", False)
+    assert client.get(address).json()["status"] == "ready"
+    assert asked == ["asked", "asked", "asked"]
+    asked.clear()
+
+    # Stopped at the deadline: refused without asking the child again, for a while. The
+    # answer kept above is dropped first, as a server that had none would stand.
+    monkeypatch.setattr(application.state, "pull_rendered_diff_cache", None, raising=False)
+    refusing.append("deadline")
+    stopped = {
+        "version": "markdown-diff-v1",
+        "status": "too_large",
+        "blocks": [],
+        "source_only": False,
+        "reason": "deadline",
+    }
+    assert client.get(address).json() == stopped
+    now[0] += pull_rendered_diff._STOPPED_TTL_S - 1  # pyright: ignore[reportPrivateUsage]
+    assert client.get(address).json() == stopped
+    assert asked == ["asked"], "the child is not asked again yet"
+    now[0] += 2
+    assert client.get(address).json()["status"] == "ready"
+    assert asked == ["asked", "asked"]
+
+
 def test_one_git_diff_hydrates_the_markdown_files_after_the_one_asked_for() -> None:
     import asyncio
     from types import SimpleNamespace
@@ -667,7 +898,7 @@ def test_one_git_diff_hydrates_the_markdown_files_after_the_one_asked_for() -> N
 
 
 def test_a_request_ahead_of_changes_starts_the_projection_process(
-    pinned_pull: tuple[_Stand, TestClient],
+    pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from metabrowser.diff.markdown_projection_worker import ProjectionWorker
 
@@ -686,7 +917,12 @@ def test_a_request_ahead_of_changes_starts_the_projection_process(
         if change["new"]["path"] == "docs/guide.md"
     )
     application: Any = client.app
-    application.state.pull_rendered_diff_worker = Recording(processes=False)
+    # The served app is the process's own, so a worker set on it without monkeypatch
+    # would answer every later in-process request on this xdist worker, `metab --api`
+    # runs included, with a child that never starts.
+    monkeypatch.setattr(
+        application.state, "pull_rendered_diff_worker", Recording(processes=False), raising=False
+    )
     address = f"{envelope['rendered_route']}&file={file['id']}"
     assert client.get(address).json()["status"] == "ready"
     assert starts == [], "one request does not start a child"

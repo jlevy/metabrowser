@@ -14,6 +14,8 @@ answers stay bounded.
 [Source Sessions and Pins](arch-source-sessions-and-pins.md) covers what a session
 serves and how a pinned revision projects its tree, and the
 [Diff Pipeline](arch-diff-pipeline.md) covers comparisons.
+The [Git History Interface](arch-interface-git-history.md) covers the graph, commit
+rows, ref chips, and merge notation.
 
 ## Modules
 
@@ -176,8 +178,8 @@ Object IDs are full: SHA-1 or SHA-256 hexadecimal, checked by `is_full_revision`
 `git/wire.py`. Every address and copy carries the full ID. Git’s own abbreviation comes
 as `short_id`, which respects `core.abbrev` and grows with the repository, for a caller
 that hands it back to Git; the page shows a commit by a fixed length cut from `id`, as
-GitHub does ([Short Commit IDs](../../design-system.md#short-commit-ids)), since a shown
-ID is read, not resolved.
+GitHub does ([Short Commit IDs](arch-interface-git-history.md#short-commit-ids)), since
+a shown ID is read, not resolved.
 
 ## Discovery and the Exact-Root Gate
 
@@ -200,10 +202,9 @@ assuming a `.git` directory.
 A pinned revision is not a working tree.
 Its `GitLocation` is a `RepositoryStoreTarget` plus the pinned commit ID; discovery
 reports a detached `HEAD` at that commit and an empty `root`, and history walks that
-commit by default rather than the store’s `HEAD`. The Commits tab’s routes do not take
-the served pin as that commit (`history_git_location` in `git/routes.py`): a mirror’s
-use its default branch’s commit, and a checkout’s read its folder, so the tab is the
-same whichever revision the Files tab shows.
+commit by default rather than the store’s `HEAD`. Every route of the Commits tab reads
+the served pin as that commit (`session_git_location` in `git/routes.py`), a mirror’s
+and a checkout’s alike, so the tab shows the revision the Files tab shows.
 
 The identity is cached per location for `GIT_REPO_INFO_TTL_S`. Past it, a repository the
 reader owns keeps its identity while the refs’ state (below) is unchanged, and
@@ -401,6 +402,20 @@ no diff surface of its own.
 The page keeps those comparisons, as [the diff pipeline](arch-diff-pipeline.md#caches)
 describes.
 
+A link to a commit elsewhere on the page reads the commit through the same cache, by
+public methods of `window.MetabrowserGitPanel` that the link card’s provider
+(`static/link-preview-providers.js`) calls.
+`commitSummary(revision)` answers the subject, author, and commit time from the cache, a
+read already on its way, or one more read the panel then keeps, and answers a commit the
+server called `commit_not_found` missing without asking again until the panel’s Refresh
+or a fetch clears that answer; it reads only a full commit ID and never fetches from
+origin. `keptCommitSummary(revision)` answers the same from what the panel holds now,
+with no read, for the card the pointer’s arrival shows, so the card keeps nothing of its
+own and says what the panel’s cache says.
+`prefetchCommit(revision)` prepares the commit as a hover on its row does, and prepares
+nothing for a commit the repository lacks or in place of a preparation still on its way,
+so a rest on a link aborts no request.
+
 ## File Ages
 
 **Status:** Implemented: a pinned revision’s tree nodes and file envelopes carry
@@ -430,7 +445,8 @@ for the command.
   `file_ages_availability` is the one place the question is answered.
 - **Never waited for.** `file_ages_service.FileAgesService` keeps one answer per commit
   ID, in memory, bounded by `GIT_AGES_CACHE_REVISIONS`, and reads a missing one as a
-  background job named `file_ages.read` in the [event log](../../realtime-debugging.md).
+  background job named `file_ages.read` in the
+  [event log](../../dev-realtime-debugging.md).
   A route asks `request`, which returns the answer, or `dating`, or why there is none,
   at once. `/api/tree` carries `mtime` on the nodes it can date and an `ages` state;
   `/api/index/progress` carries the same state, which a page polls and a command that
@@ -560,7 +576,7 @@ past the request deadline, which is kept for the process so it is paid once.
 `/api/git/commit-size/{revision}` is a route of its own, apart from the commit route the
 hover card asks for on every row, because a first measurement takes a pack’s time.
 The pull request’s size is `GET github/pull-size`
-([GitHub Pull Requests](arch-github-pull-requests.md)).
+([GitHub Pull Requests](arch-plugin-github.md)).
 
 ## Wire Models
 
@@ -585,7 +601,7 @@ checks, and threads, and refers to Git content by object ID. It composes no Git 
 of its own: repository selection and pull-request acquisition may ask for explicit refs,
 but core resolves them to object IDs, and content, history, and diffs stay Git’s. Git
 code does not import provider code.
-[GitHub pull requests](arch-github-pull-requests.md) describes the provider.
+[GitHub pull requests](arch-plugin-github.md) describes the provider.
 
 ## References
 

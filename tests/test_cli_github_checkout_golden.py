@@ -33,6 +33,7 @@ import pytest
 from metabrowser.builtin_plugins.github import pull_files_refresh, pull_list, pulls
 from metabrowser.builtin_plugins.github.pull_catalog import read_catalog
 from metabrowser.cache.urls import GitSource
+from metabrowser.storage_lease import cache_use_scope
 from tests.checkout_replica import fingerprint
 from tests.github_pull_fixture import (
     CANONICAL,
@@ -52,12 +53,13 @@ from tests.golden_harness import (
     check_recording,
     isolate_cli,
     label_home,
+    operational_once,
     origin_identity,
     quoted,
     run_metab,
 )
 from tests.required_tools import needs_git
-from tests.test_skill_commands import SKILL, refresh_body, refresh_findings
+from tests.test_skill_commands import PULL_REQUEST_WORKFLOW, refresh_body, refresh_findings
 
 pytestmark = [
     needs_git,
@@ -83,7 +85,13 @@ class _Session:
 
         monkeypatch.setattr("metabrowser.cache.acquire.remote_url_for", remote_url_for)
         monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
+        elapsed = count(step=300_000_000)
+        monkeypatch.setattr(
+            "metabrowser.builtin_plugins.github.pull_list_refresh.monotonic_ns", elapsed.__next__
+        )
         monkeypatch.setattr(pulls, "utc_now", lambda: FETCHED_AT)
+        elapsed_pull = count(step=425_000_000)
+        monkeypatch.setattr(pulls, "monotonic_ns", elapsed_pull.__next__)
         generations = count(1)
         monkeypatch.setattr(pull_files_refresh, "uuid4", lambda: UUID(int=next(generations)))
         self.blocks: list[str] = []
@@ -147,6 +155,7 @@ def _answered(result: Invocation) -> dict[str, Any]:
     return json.JSONDecoder().raw_decode(result.stdout[start:])[0]
 
 
+@cache_use_scope()
 def test_golden_a_checkouts_pull_requests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
 ) -> None:
@@ -244,12 +253,11 @@ def test_golden_a_checkouts_pull_requests(
     assert again.payload()["record"]["unavailable"] == {"comparison": "no_store"}
 
     session.say("A comparison request attaches the cached store without changing the folder")
-    # The agent skill's own recipe for a pull request beside a checkout, whose body this
-    # posts and whose filter reads fields of the answer; `tests/test_skill_commands.py`.
+    # Post the manual's recipe and check each field its filter reads against the answer.
     fetched = session.post(checkout, f"{PULL}-refresh", refresh_body(10))
     assert fetched.exit_code == 0, fetched.stderr
     after = _after(fetched)
-    assert refresh_findings(SKILL.read_text(encoding="utf-8"), after) == []
+    assert refresh_findings(PULL_REQUEST_WORKFLOW.read_text(encoding="utf-8"), after) == []
     assert after["pin"] is None and after["record"]["comparison"] is not None
     route = after["comparison_route"]
     assert route.startswith("/api/plugin/github/pull-comparison?")
@@ -282,9 +290,10 @@ def test_golden_a_checkouts_pull_requests(
     rendered = label_home(labels.apply("".join(session.blocks)), session.home)
     assert str(tmp_path) not in rendered and str(session.home) not in rendered
     assert "file://" not in rendered
-    check_golden("cli-github-checkout.txt", rendered)
+    check_golden("cli-github-checkout.txt", operational_once(rendered))
 
 
+@cache_use_scope()
 def test_golden_idle_comparison_preparation_on_a_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
 ) -> None:
@@ -348,4 +357,4 @@ def test_golden_idle_comparison_preparation_on_a_checkout(
     labels.add(query["store"][0], "<STORE_TAG>")
     rendered = label_home(labels.apply("".join(session.blocks)), session.home)
     assert str(tmp_path) not in rendered and str(session.home) not in rendered
-    check_golden("cli-github-checkout-idle.txt", rendered)
+    check_golden("cli-github-checkout-idle.txt", operational_once(rendered))

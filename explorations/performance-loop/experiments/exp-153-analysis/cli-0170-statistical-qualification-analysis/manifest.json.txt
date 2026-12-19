@@ -1,0 +1,30 @@
+{
+  "schema": "cli-0170-statistical-qualification-design-freeze/v1",
+  "experiment_id": "cli-0170-statistical-qualification-001",
+  "status": "design-frozen-awaiting-final-candidate-and-independent-launch-review",
+  "launch_ready": false,
+  "release_authorized": false,
+  "schedule_sha256": "31e750686e2bfc3eea7deb0c7f882db119912b990f8f5eddfceaee46d4a9a4d4",
+  "historical_run": "47470705044",
+  "historical_data_reused": false,
+  "original_analysis_manifest_sha256": "8b8551b45046fc3acbd3e925e7bc1724876be560359f3e82773831d7beb758fd",
+  "files": {
+    "PROTOCOL.md": "025cc186208760a1e740f504731371154eedd2e1e7d6cb9a73241063c2bc5c74",
+    "analysis.test.cjs": "466c3b3e2391e4d5d6105ae2d009a6c0a671fab9a8b25a1ccde1bdde820e9078",
+    "analyze.cjs": "6306a571f29cae4472579f58d8e73f7cc04efa61828341233daceb9c997172e0",
+    "config.cjs": "726d29a15d218423ce04b42f2774edc6e4ee740e35b2126af31064bd5caeb9b6",
+    "identities.cjs": "cb4dcdfdd4779397c827525afb93b867f414623c52f850dda7e8aaca64c41b44",
+    "identities.test.cjs": "ce2267ba4bd4aaedcddb1bb3278111a20971bdfafe02aab864df989260ec2874",
+    "identity-stage.json": "0b2b5d84421893b9b478f000f98de17f8251bf751bf4991ee76b5cb40241bd0f",
+    "interface.json": "7be77407217cbb9c2515857e0da2cc27aabde315159a8cd1be7f748c27aa34e7",
+    "pilot-context.json": "b9d4d78083098023a22a242817da70d0b67ad1e9d1cec74bd02843ae0a764056",
+    "planning.cjs": "aa3626af65507e513d2e3f40ed74bdebb653acb562fd562d28dde28abf5a45ac",
+    "planning.json": "235a4a94a2b6e2a86dcaf616b30e34e2211710c67564b9b0618b9dee06e5b91e",
+    "schedule.cjs": "094b7f2888e858799418d30f5b6c4364c52b151bc9a4fe80fb62aeed46e6b700",
+    "schedule.json": "31e750686e2bfc3eea7deb0c7f882db119912b990f8f5eddfceaee46d4a9a4d4",
+    "simulation.json": "5b28e3e1a7596f36f2384fdfa67b07694828b447084721493b6dd6c04bc27ac1",
+    "statistics.cjs": "9d63bac50c6c8660ea6b6fae8048eedaa06a9b50c9dc5dcbecc39cc9ea95f52d",
+    "test-identities.cjs": "826ee7e0fa154f1968b9eba0cced4e9cce85dd59a08dd93baeee8b5bdfc6078b",
+    "verify.cjs": "ea8f217bbc434cb4efc83a413f88e820581796a7b8d8fedb3c69b251c41b6e74"
+  }
+}

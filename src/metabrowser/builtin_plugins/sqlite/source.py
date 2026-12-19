@@ -65,6 +65,7 @@ from metabrowser.plugin_api import (
     FieldRef,
     FieldType,
     RecordNotFoundError,
+    RefFilter,
     SourceUnreadableError,
     TableCard,
     TableField,
@@ -136,11 +137,18 @@ class SourceBusyError(TableSourceError):
     http_status = 409
 
 
+# The refusal of a sort or filter on a table with no row key to read it by in parts.
+_UNSORTABLE: Final = (
+    "This table is too large to sort or filter. Open it in its original order without a filter."
+)
+
+
 def access_error(exc: SqliteAccessError) -> TableSourceError:
     """A reader's refusal as the table routes answer it, naming its state."""
+    detail = {"detail": exc.detail} if exc.detail else {}
     if exc.state in _BUSY_STATES:
-        return SourceBusyError(str(exc), state=exc.state)
-    return SourceUnreadableError(str(exc), state=exc.state)
+        return SourceBusyError(str(exc), state=exc.state, **detail)
+    return SourceUnreadableError(str(exc), state=exc.state, **detail)
 
 
 # ── Types ──────────────────────────────────────────────────────
@@ -336,9 +344,7 @@ class SqliteSource:
                 "needle": query.q,
             }
         if query.ref is not None:
-            spec["ref"] = self._ref_filter(
-                description, schema, query.ref.table, query.ref.key, deadline
-            )
+            spec["ref"] = self._ref_filter(schema, query.ref, deadline)
         filtered = bool(spec["filters"] or query.q is not None or query.ref is not None)
         if filtered:
             spec["scan_rows"] = reader.FILTER_SCAN_ROWS
@@ -349,9 +355,10 @@ class SqliteSource:
             and (rows_upto is None or rows_upto > reader.SORT_UNINDEXED_MAX_ROWS)
         ):
             raise SourceUnreadableError(
-                "This object has no stable row key and is too large to sort or filter "
-                "within one read. Open it in its original order without a filter.",
+                _UNSORTABLE,
                 table=table,
+                detail="This object has no stable row key and is too large to sort or filter "
+                "within one read.",
             )
         served = 0
         if query.after is not None:
@@ -371,17 +378,19 @@ class SqliteSource:
         if answer.get("toobig"):
             if query.sort is not None:
                 raise TableQueryError(
-                    f"field {query.sort!r} holds a value longer than {VALUE_MAX_BYTES:,} "
-                    "bytes, so it cannot be sorted",
+                    f"Column {query.sort!r} holds a value too large to sort by.",
                     param="sort",
                     field=query.sort,
+                    detail=f"field {query.sort!r} holds a value longer than "
+                    f"{VALUE_MAX_BYTES:,} bytes, so it cannot be sorted",
                 )
             # A keyless object is numbered in its own order by a statement that holds
             # every value of each row, so one past the limit stops it.
             raise SourceUnreadableError(
-                f"a row holds a value longer than {VALUE_MAX_BYTES:,} bytes, so rows with "
-                "no key can be read only in their own order, unfiltered",
+                _UNSORTABLE,
                 table=table,
+                detail=f"a row holds a value longer than {VALUE_MAX_BYTES:,} bytes, so rows "
+                "with no key can be read only in their own order, unfiltered",
             )
         found = cast(list[dict[str, Any]], answer["rows"])
         counted = cast(dict[str, Any] | None, answer.get("count"))
@@ -478,12 +487,16 @@ class SqliteSource:
             )
             for ref, counted in zip(schema.referenced_by, found.get("backrefs") or [], strict=False)
         )
+        label = cells.get(_label_field(schema))
         return TableRecord(
             key=key,
             cells=cells,
             generation=self.generation(),
             positional=key.startswith("@"),
             referenced_by=referenced_by,
+            label=label[:TABLE_CELL_PREVIEW_CHARS]
+            if isinstance(label, str) and label.strip()
+            else None,
         )
 
     def card(self, table: str, key: str, budget: Budget) -> TableCard:
@@ -559,25 +572,23 @@ class SqliteSource:
 
     def _ref_filter(
         self,
-        description: dict[str, Any],
         schema: TableSchema,
-        target_table: str,
-        key: str,
+        relationship: RefFilter,
         deadline: float,
     ) -> list[dict[str, Any]]:
-        """`ref=<table>:<key>`: for each foreign key to that table, the values its
-        fields hold for that record."""
+        """Resolve the target values for each foreign key selected by the filter."""
         options: list[dict[str, Any]] = []
+        target_table = relationship.table
         target = self._describe(target_table, deadline)
         target_schema = _schema(target, target_table)
         for ref in schema.references:
-            if ref.table != target_table:
+            if not relationship.matches(ref):
                 continue
             found = self._read_record(
                 target,
                 target_schema,
                 target_table,
-                key,
+                relationship.key,
                 list(ref.to),
                 deadline,
                 inline=VALUE_MAX_BYTES,
@@ -684,7 +695,9 @@ class SqliteSource:
             for index, position in zip(missing, positions, strict=True):
                 if position is None:
                     raise SourceUnreadableError(
-                        "A row's key is too large to name it by", table=description["name"]
+                        "A row on this page has a key too large to link to.",
+                        table=description["name"],
+                        detail="A row's key is too large to name it by",
                     )
                 names[index] = position_key(position)
         return [name or "" for name in names]
@@ -816,11 +829,17 @@ def _schema(description: dict[str, Any], table: str) -> TableSchema:
 
 
 def _label_field(schema: TableSchema) -> str:
-    """The field a card leads with: the first text field that is not the key, else the
-    first column."""
-    for item in schema.fields:
-        if item.type == "text" and not item.key and not item.hidden:
-            return item.name
+    """Prefer a descriptive column for a record and its card."""
+    visible_text = {
+        item.name.casefold(): item.name
+        for item in schema.fields
+        if item.type == "text" and not item.key and not item.hidden
+    }
+    for preferred in ("name", "title", "label"):
+        if preferred in visible_text:
+            return visible_text[preferred]
+    if visible_text:
+        return next(iter(visible_text.values()))
     return schema.default_columns[0] if schema.default_columns else schema.fields[0].name
 
 

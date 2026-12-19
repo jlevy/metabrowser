@@ -1,13 +1,14 @@
 """Golden transcript: the images a pull request's rendered Markdown shows, through ``metab --api``.
 
-``GET github/pull-image`` serves an image at the head of the comparison a pull request's
+``GET github/pull-image`` serves an image at either side of the comparison a pull request's
 record names, without changing the served pin, and admits nothing else. This drives it
 in-process, as ``tests/test_cli_github_pull_golden.py`` drives the rest of the pull
 routes, and writes ``tests/golden/cli-github-pull-image.txt``: the pair the envelope's
 ``image_route`` names is admitted, which a text file at its head shows by being no image,
 every refusal has its own code, ``<n>.snapshots.json`` keeps the pair a refresh replaced,
-and that earlier pair is still admitted after the head moved. The fixture's commits hold
-no image; ``tests/test_github_pull_snapshot.py`` serves one.
+and that earlier pair is still admitted after the head moved. A logo added at the head
+is absent on the old side; ``tests/test_github_pull_snapshot.py`` also checks different
+bytes at the same path on each side, renamed documents, and deleted images.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from tests.golden_harness import (
     check_golden,
     label_home,
     normalize_pull_comparison_scopes,
+    operational_once,
     run_metab,
 )
 from tests.test_cli_github_pull_golden import PULL, ROUTE, _body, _Session
@@ -85,8 +87,8 @@ def test_golden_images_open_only_from_an_admitted_pair(
     first = envelope["image_route"]
     assert first.startswith("/api/plugin/github/pull-image?number=7&")
 
-    def image(route: str, query: str) -> str:
-        result = session.run(selected, "--api", f"{route}&{query}")
+    def image(route: str, query: str, side: str = "new") -> str:
+        result = session.run(selected, "--api", f"{route}&side={side}&{query}")
         assert result.exit_code != 0, (query, result.stdout)
         return result.stdout
 
@@ -97,12 +99,26 @@ def test_golden_images_open_only_from_an_admitted_pair(
     other = first.replace(f"left={envelope['record']['comparison']['base']}", "left=" + "0" * 40)
     assert '"code": "snapshot_expired"' in image(other, app)
     assert '"code": "invalid_image"' in image(first, "path=")
+    assert '"code": "invalid_image"' in image(first, app, "head")
+    missing_side = session.run(selected, "--api", f"{first}&{app}")
+    assert '"code": "invalid_image"' in missing_side.stdout
     assert '"code": "file_not_found"' in image(first, f"path={_wire('src/absent.png')}")
     assert '"code": "not_a_file"' in image(first, f"path={_wire('src')}")
-    history = sorted((session.home / "sources").glob("*/pulls/7.snapshots.json"))
-    assert len(history) == 1, history
-    snapshots = history[0]
-    session.blocks.append(f"# sources/<SLUG>/pulls/7.snapshots.json\n{snapshots.read_text()}\n\n")
+    from metabrowser.builtin_plugins.github import pull_catalog
+    from metabrowser.builtin_plugins.github.pull_snapshot_cache import PULL_SNAPSHOTS_OP_KIND
+
+    catalogs = sorted((session.home / "sources").glob("*/pulls/catalog.sqlite3"))
+    assert len(catalogs) == 1, catalogs
+    slug = catalogs[0].parent.parent.name
+
+    def _snapshots_body() -> str:
+        row = pull_catalog.read_pull_op(session.home, slug, PULL_SNAPSHOTS_OP_KIND, 7)
+        assert row is not None
+        return row.body
+
+    session.blocks.append(
+        f"# sources/<SLUG>/pulls/catalog.sqlite3 pull_ops(pull_snapshots, 7)\n{_snapshots_body()}\n\n"
+    )
 
     # The pull request gains a commit that adds an image, and a reader's refresh reads it.
     # Its bytes are a few of text, which the route serves by its name's type.
@@ -114,10 +130,13 @@ def test_golden_images_open_only_from_an_admitted_pair(
     assert refreshed.exit_code == 0, refreshed.stderr
     later = run_metab((selected, "--api", f"{ROUTE}?number=7")).payload()["image_route"]
     assert later != first and f"right={head}" in later
-    session.blocks.append(f"# sources/<SLUG>/pulls/7.snapshots.json\n{snapshots.read_text()}\n\n")
-    served = session.run(selected, "--api", f"{later}&path={_wire('logo.png')}")
+    session.blocks.append(
+        f"# sources/<SLUG>/pulls/catalog.sqlite3 pull_ops(pull_snapshots, 7)\n{_snapshots_body()}\n\n"
+    )
+    served = session.run(selected, "--api", f"{later}&side=new&path={_wire('logo.png')}")
     assert served.exit_code == 0, served.stdout
     assert served.stdout.endswith(f"status: 200\n{_LOGO.decode()}\n"), served.stdout
+    assert '"code": "file_not_found"' in image(later, f"path={_wire('logo.png')}", "old")
     # The earlier pair is still admitted, and its head has no such image.
     assert '"code": "unsupported_image"' in image(first, app)
     assert '"code": "file_not_found"' in image(first, f"path={_wire('logo.png')}")
@@ -128,5 +147,5 @@ def test_golden_images_open_only_from_an_admitted_pair(
         label_home(labels.apply("".join(session.blocks)), session.home)
     )
     assert str(tmp_path) not in rendered
-    assert json.loads(snapshots.read_text())[0]["reader"] == "gh:octo-reader"
-    check_golden("cli-github-pull-image.txt", rendered)
+    assert json.loads(_snapshots_body())[0]["reader"] == "gh:octo-reader"
+    check_golden("cli-github-pull-image.txt", operational_once(rendered))

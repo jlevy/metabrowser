@@ -22,9 +22,15 @@ shell's own page, and measures what no browserless DOM computes:
   (200 in 10 seconds) writes the place once, after the keys stop, so Enter still pushes
   the record's address; its Back link returns to the grid at the row and scroll the keys
   left; and a reload returns there too.
-- the structured kind's Table tab draws a JSON list of records, a record's nested values
-  as the structured plugin's own tree, through the view it hands the table, and a JSON
-  mapping as a notice that it is not a list of records;
+- the structured kind's Values tab draws a JSON record list and its nested values in
+  the shared grid, and presents a mapping and a mixed list in the structured node table;
+- Values paging replaces rows at the root and inside a branch, and its continuation
+  aligns with the child keys without making the row taller;
+- scalar copy controls sit beside their own fields and reveal independently without
+  shading the row;
+- an embedded Markdown Source excerpt numbers and wraps its own lines and preserves CRLF
+  in the copy payload after expanding branches in the frontmatter table;
+- the Files scan and a plugin's index status use the same type and spinner paint;
 - a real SQLite table refreshes after a WAL-only commit and after its file is replaced at
   the same path.
 
@@ -102,6 +108,48 @@ def _write_folder(root: Path) -> None:
     ]
     (root / "records.json").write_text(json.dumps(records), encoding="utf-8")
     (root / "mapping.json").write_text('{"name": "metabrowser"}', encoding="utf-8")
+    nested: dict[str, Any] = {"bottom": "value"}
+    for depth in range(8, 0, -1):
+        nested = {f"depth-{depth}": nested}
+    (root / "copy-fields.md").write_text(
+        "---\n"
+        + json.dumps(
+            {
+                "unbrokenkey" * 15: "A phrase long enough to wrap. " * 15,
+                "short": "value",
+                "nest": nested,
+            }
+        )
+        + "\n---\n# Copy fields\n",
+        encoding="utf-8",
+    )
+    (root / "mixed.json").write_text('[{"name": "Ada"}, "Grace"]', encoding="utf-8")
+    (root / "types.json").write_text(
+        '{"group": {"name": "Ada", "count": 42, "enabled": true, "empty": null}}',
+        encoding="utf-8",
+    )
+    (root / "types.yaml").write_text(
+        "group: {name: Ada, count: 42, enabled: true, empty: null}\n", encoding="utf-8"
+    )
+    (root / "invalid.yaml").write_text("name: [unfinished\n", encoding="utf-8")
+    # Siblings share the inline projection budget, so "small" and "large" both
+    # start collapsed. The root and large branch grow in several steps.
+    previews = {
+        "tiny": [1, 2],
+        "long": ["wide" * 15],
+        "small": list(range(9)),
+        "large": list(range(142)),
+        **{f"sibling-{index}": list(range(16)) for index in range(15)},
+        **{f"sibling-{index}": index for index in range(15, 68)},
+    }
+    (root / "previews.json").write_text(json.dumps(previews), encoding="utf-8")
+    (root / "frontmatter.md").write_bytes(
+        b"---\r\ntitle: " + b"unbroken" * 30 + b"\r\n"
+        b"person: {section: {slot: {roles: [host,\r\n editor]}}}\r\n"
+        b"---\r\n# Body\r\n"
+        b"\r\n~~~yaml\r\nroles: [host, editor]\r\n~~~\r\n"
+        b'\r\n```json\r\n\r\n{"roles": ["host", "editor"]}\r\n```\r\n'
+    )
 
 
 def _measure(tmp_path: Path, chrome_profile: Path) -> dict[str, Any]:
@@ -243,23 +291,86 @@ def _check_a_record_list_draws_its_records_and_their_trees(measured: dict[str, A
     assert records["tab"] == "table"
     assert records["headers"] == ["#", "name", "tags", "meta"]
     assert records["rows"] == 2
+    assert json.loads(records["copy"]) == {
+        "name": "Ada",
+        "tags": ["math", "engines"],
+        "meta": {"born": 1815},
+    }
     assert len(records["trees"]) == 2
     assert "math" in records["trees"][0] and "born" in records["trees"][1]
-    mapping = measured["mapping"]
-    assert mapping["notice"] == (
-        "This document is not a list of records: its top level is a mapping, not a list."
-    )
-    assert (mapping["toolbar"], mapping["links"]) == (False, 0)
+    assert measured["mappingTabs"] == ["table", "tree", "source"]
+    assert measured["mappingRow"] == ["name", '"metabrowser"']
+    assert measured["mappingCopy"] == ["name", "metabrowser"]
+    assert measured["copyFields"] == {
+        "longWrapped": True,
+        "shortFitsOneLine": True,
+        "shortStaysCompact": True,
+        "contained": True,
+        "reservedWidthMatchesIcon": True,
+        "upperRight": True,
+        "keyboardVisible": True,
+        "heightStable": True,
+    }
+    assert measured["deepCopyFits"] is True
+    assert measured["mixed"] == [["0", '{"name": "Ada"}'], ["name", '"Ada"'], ["1", '"Grace"']]
+    assert measured["branchLayout"] == {
+        "usesTableTextSize": True,
+        "iconAfterLabel": True,
+        "iconCentered": True,
+        "rowHeightMatches": True,
+        "flatPointer": True,
+    }
+    assert measured["previewFit"] == {
+        "tinyWhole": True,
+        "tinyCountShown": True,
+        "completeLongPreview": True,
+        "longClipped": True,
+        "noDuplicateTooltip": True,
+        "longCountShown": True,
+        "countFits": True,
+        "controlFitsAfterCount": True,
+        "oneControl": True,
+        "countMuted": True,
+    }
+    assert measured["initialFrontmatter"] == {
+        "keys": ["title", "person", "section", "slot"],
+        "pickers": 0,
+        "slotOpen": "false",
+        "slotPreview": "{roles: [host, editor]}",
+        "slotPreviewKeys": ["roles"],
+    }
+    assert measured["branchCopy"] == "{slot: {roles: [host,\r\n editor]}}"
+    assert measured["inlineExpansion"] is True
+    indent = measured["nestedIndent"]
+    first, *later = indent["steps"]
+    assert first >= indent["rowFontSize"], indent
+    assert all(abs(step - first) <= 1 for step in later), indent
+    assert measured["frontmatterFits"] is True
+    assert measured["frontmatter"] == {"firstLine": 1, "copy": "[host,\r\n editor]"}
+    assert measured["fencedViews"] == {
+        "firstLine": 1,
+        "wraps": True,
+        "source": '\r\n{"roles": ["host", "editor"]}\r\n',
+        "yamlTableStaysOpen": True,
+        "jsonFallbackReturns": True,
+    }
+    assert measured["fencedValues"] == ["[host, editor]", '["host", "editor"]']
+    assert measured["sameSyntaxStyle"] == {"types.json": True, "types.yaml": True}
+    assert measured["structuredNotice"] == {
+        "actionBesideMessage": True,
+        "activeView": "source",
+    }
 
 
 def test_the_table_view_in_chrome(tmp_path: Path, chrome_profile: Path) -> None:
     measured = _measure(tmp_path, chrome_profile)
+    assert measured["progressPaint"] is True
     # Review A of #675, A11: the Live pill and the offer sit between the fit note and
     # Columns, and a hidden one keeps its slot, so neither moves those or the toolbar's
     # height, and with it the grid (Columns, then the fit note, then the toolbar height).
     toolbar = measured["toolbar"]
     assert toolbar["pillLive"] is True, toolbar
-    assert toolbar["live"] == toolbar["waiting"] == toolbar["offered"] == toolbar["taken"], toolbar
+    assert toolbar["live"] == toolbar["waiting"] == toolbar["returned"], toolbar
     assert measured["exceptions"] == []
     assert measured["sqliteRefresh"] is True
     assert measured["sqliteSearch"] is True

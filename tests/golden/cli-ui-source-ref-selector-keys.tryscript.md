@@ -17,6 +17,19 @@ Option-Tab is the one chord the list keeps, since Safari moves focus with it.
 The plain keys still work: `↓` from the filter reaches the first row, Tab and Option-Tab
 wrap from the last stop, and Escape closes the list and returns focus to its button.
 
+`workingTreeTab` is a checkout’s chooser on a page that shows a branch.
+An arrow key onto the **Working tree** tab shows the tab and asks for its listing, and
+asks the pin route nothing; a press on the tab, which a pointer’s click and Enter or
+Space on it both are, asks the pin route for the working tree, once.
+`refresh` is a press on the navigation’s Refresh with the list open: the one press
+beside the list that leaves it open, since Refresh reads it again, after which the row
+that had focus has it back, while a press anywhere else closes the list.
+
+`trigger` presses the label within the combined chooser button, both when the module
+builds it and when it adopts the first-paint button.
+Each press opens or closes the list once, and its compact summary distinguishes a pinned
+revision from the working tree.
+
 This browserless session loads the production `static/filter-controls.js` and
 `static/source-ref-selector.js` on the stand-in DOM of `tests/dom/key-reveal-dom.js`,
 mounts the selector as the shell does, and answers its listing with the recorded
@@ -29,6 +42,8 @@ $ node tests/dom/source-ref-selector-keys-session.js
     "open": true,
     "focus": "the filter",
     "requests": [
+      "/api/source/refs?kind=branch",
+      "POST /api/source/refresh {\"for\":\"refs\"}",
       "/api/source/refs?kind=branch"
     ],
     "rows": [
@@ -78,22 +93,87 @@ $ node tests/dom/source-ref-selector-keys-session.js
     {
       "key": "Tab from the row refs/remotes/origin/feature",
       "taken": true,
-      "focus": "Branches",
+      "focus": "topic",
       "listOpen": true
     },
     {
       "key": "Option-Tab from the row refs/remotes/origin/feature",
       "taken": true,
-      "focus": "Branches",
+      "focus": "topic",
       "listOpen": true
     },
     {
       "key": "Escape from the row refs/remotes/origin/topic",
       "taken": true,
-      "focus": "topic",
+      "focus": "Switch branch or tag",
       "listOpen": false
     }
-  ]
+  ],
+  "workingTreeTab": {
+    "opened": {
+      "tabs": [
+        "Working tree",
+        "Branches (shown)",
+        "Remotes",
+        "Tags"
+      ],
+      "focus": "the filter"
+    },
+    "arrowed": {
+      "tabs": [
+        "Working tree (shown)",
+        "Branches",
+        "Remotes",
+        "Tags"
+      ],
+      "focus": "Working tree",
+      "requests": [
+        "/api/source/refs?kind=working_tree"
+      ]
+    },
+    "pressed": {
+      "requests": [
+        "POST /api/source/pin {\"working_tree\":true,\"view\":\"/view/\"}"
+      ]
+    },
+    "refresh": {
+      "after": {
+        "listOpen": true,
+        "requests": [
+          "/api/source/refs?kind=branch"
+        ],
+        "focus": "the row refs/remotes/origin/feature"
+      },
+      "pressedElsewhere": {
+        "listOpen": false
+      }
+    }
+  },
+  "trigger": [
+    {
+      "adopted": false,
+      "opened": true,
+      "closed": true,
+      "summary": "Pinned revision · origin/topic"
+    },
+    {
+      "adopted": true,
+      "opened": true,
+      "closed": true,
+      "summary": "Working tree · 42382ea"
+    }
+  ],
+  "originRetry": {
+    "forward": "Retry",
+    "backward": "the row refs/remotes/origin/trunk",
+    "wraps": true,
+    "retried": [
+      "POST /api/source/refresh {\"for\":\"refs\"}",
+      "/api/source/refs?kind=remote"
+    ],
+    "hiddenWhileWorking": true,
+    "hungObservationReachedRetry": true
+  }
 }
 ? 0
 ```

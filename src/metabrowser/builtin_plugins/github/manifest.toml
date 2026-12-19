@@ -3,8 +3,10 @@ name = "github"
 display_name = "GitHub"
 version = "0.0.1"
 sdk_version = "0.8"
-# A text's Mermaid diagrams are drawn by the Markdown plugin's diagram host.
-requires = ["markdown"]
+python_requires = ["markdown-it-py", "pydantic", "softschema", "starlette"]
+# A text's Mermaid diagrams are drawn by the Markdown plugin's diagram host, and Guided Review's
+# excerpts by the diff plugin's file renderer (`mountFilePatch`).
+requires = ["markdown", "diff"]
 
 # GitHub support: the URL reducer, the gh credential helper, and pull-request records
 # reach core through metabrowser.cache.providers, not this manifest. The manifest mounts
@@ -36,7 +38,7 @@ route = "pull-comparison"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_comparison_handler"
 methods = ["GET"]
 
-# An image at an admitted comparison's head, which its rendered Markdown shows.
+# An image at either side of an admitted comparison, which its rendered Markdown shows.
 [[data_hook]]
 route = "pull-image"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_image_handler"
@@ -65,6 +67,12 @@ methods = ["POST"]
 [[data_hook]]
 route = "pull-markdown"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_markdown_handler"
+methods = ["GET"]
+
+# A cached PR description's Guided Review artifact and one step of its pinned comparison.
+[[data_hook]]
+route = "guided-review"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:guided_review_handler"
 methods = ["GET"]
 
 # A filtered window of the repository's shared PR catalog (open, closed, or all), with
@@ -101,6 +109,20 @@ route = "stack-change"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:stack_change_handler"
 methods = ["GET"]
 
+# A native stack's page at /stack/<n>: its members, the comparison from its bottom's merge
+# base to its top's head restricted to the files its layers change, the members the top
+# lacks, and each file's layers. Reads never contact GitHub or fetch.
+[[data_hook]]
+route = "stack"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:stack_handler"
+methods = ["GET"]
+
+# That comparison as a diff document, immutable at the address the stack route names.
+[[data_hook]]
+route = "stack-comparison"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:stack_comparison_handler"
+methods = ["GET"]
+
 # The repository's whole label set, cached, which colors a label a record names alone.
 # Reads never contact GitHub. Only labels-refresh asks for it, which a pull request's page
 # sends when it shows a label named alone that its envelope has no entry for.
@@ -127,6 +149,14 @@ methods = ["GET"]
 [[data_hook]]
 route = "pull-files-summary"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_files_summary_handler"
+methods = ["GET"]
+
+# Each named pull request's operational status and its verdict, for the readiness its Pulls
+# row shows: what the Pulls tab's scan, which pulls-refresh starts, or the page's own read
+# last kept. From the cache alone: no gh and no Git.
+[[data_hook]]
+route = "pull-statuses"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_statuses_handler"
 methods = ["GET"]
 
 # Start or join that list's refresh in the refresh coordinator. A POST with a JSON object
@@ -159,12 +189,31 @@ route = "status"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:status_handler"
 methods = ["POST"]
 
+# What the servers sharing the event log asked of GitHub in a window, from its gh spans:
+# the calls by budget and job, what they cost, the share answered 304, their latency, how
+# many ran at once, and how long their jobs queued. From the event log alone: no gh and
+# no Git.
+[[data_hook]]
+route = "gh-requests"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:gh_requests_handler"
+methods = ["GET"]
+
 # A pull request's page at /pull/<n>[/files]. No file is ever this kind: the
 # shell selects it for the pull-request route and mounts this view there.
 [[view]]
 kind = "pull-request"
 id = "pull-request"
 label = "Pull request"
+default = true
+container_class = "content-body github-pull-host"
+render_runtime = "client"
+
+# A native stack's page at /stack/<n>[/files|/docs|/changes[/<path>]]. No file is ever this
+# kind: the shell selects it for the stack route and mounts this view there.
+[[view]]
+kind = "pull-stack"
+id = "pull-stack"
+label = "Stack"
 default = true
 container_class = "content-body github-pull-host"
 render_runtime = "client"

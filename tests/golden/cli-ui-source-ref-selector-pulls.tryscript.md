@@ -40,6 +40,8 @@ $ node tests/dom/source-ref-selector-pulls-session.js
     {
       "step": "pull requests not cached yet: the rows show none, and the list will ask again",
       "requests": [
+        "GET /api/source/refs?kind=branch",
+        "POST /api/source/refresh {\"for\":\"refs\"}",
         "GET /api/source/refs?kind=branch"
       ],
       "filterPending": false,
@@ -49,6 +51,7 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "pullRequests": "none cached, filling",
         "kind": "branch",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -56,6 +59,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       },
       "pullsPending": true
@@ -72,6 +79,7 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "pullRequests": "none cached, filling",
         "kind": "branch",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -79,6 +87,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
@@ -93,6 +105,7 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "pullRequests": "partly cached, filling",
         "kind": "branch",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -100,6 +113,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       },
       "pullsPending": true
@@ -117,6 +134,7 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "pullRequests": "partly cached, filling",
         "kind": "branch",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -124,12 +142,18 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
     {
       "step": "a full cache lists each branch's pull requests, open first, and asks no more",
       "requests": [
+        "GET /api/source/refs?kind=branch",
+        "POST /api/source/refresh {\"for\":\"refs\"}",
         "GET /api/source/refs?kind=branch"
       ],
       "filterPending": false,
@@ -140,6 +164,7 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "pullRequests": "cached",
         "kind": "branch",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -147,6 +172,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z | #21 open feat(ref): choose among branches +1"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
@@ -163,6 +192,7 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "pullRequests": "cached",
         "kind": "branch",
         "query": "#1",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -170,6 +200,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design +1"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
@@ -186,18 +220,25 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "pullRequests": "cached",
         "kind": "branch",
         "query": "start the",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
           "topic 42382ea 2026-01-01T01:00:00Z [default] [current] | #12 merged Start the topic"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
     {
       "step": "a list of tags has no pull requests, and the filter finds tags",
       "requests": [
+        "GET /api/source/refs?kind=tag&q=start+the",
+        "POST /api/source/refresh {\"for\":\"refs\"}",
         "GET /api/source/refs?kind=tag&q=start+the"
       ],
       "filterPending": false,
@@ -206,18 +247,25 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "open": true,
         "kind": "tag",
         "query": "start the",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
           "v1 fcb9d63 2026-01-01T00:00:00Z"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       }
     },
     {
       "step": "the server has half its pull requests, and is filling the rest",
       "requests": [
+        "GET /api/source/refs?kind=branch",
+        "POST /api/source/refresh {\"for\":\"refs\"}",
         "GET /api/source/refs?kind=branch"
       ],
       "filterPending": false,
@@ -228,6 +276,7 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "pullRequests": "partly cached, filling",
         "kind": "branch",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -235,6 +284,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       },
       "pullsPending": true
@@ -252,6 +305,7 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "pullRequests": "partly cached, filling",
         "kind": "branch",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -259,6 +313,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       },
       "pullsPending": true,
@@ -275,6 +333,7 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "pullRequests": "partly cached, filling",
         "kind": "branch",
         "query": "",
+        "progress": null,
         "loading": false,
         "switching": false,
         "rows": [
@@ -282,6 +341,10 @@ $ node tests/dom/source-ref-selector-pulls-session.js
           "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design"
         ],
         "note": "",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       },
       "pullsPending": true
@@ -299,15 +362,47 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "pullRequests": "partly cached, filling",
         "kind": "branch",
         "query": "try",
+        "progress": "updating",
         "loading": false,
         "switching": false,
         "rows": [
           "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design"
         ],
-        "note": "Pull requests are not all cached yet, so a number or title may match more branches.",
+        "note": "Some pull requests are unavailable to this search.",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       },
       "pullsPending": true
+    },
+    {
+      "step": "a failed observation stops progress and retains the matches",
+      "requests": [
+        "GET /api/source/refs?kind=branch&q=try"
+      ],
+      "filterPending": false,
+      "paint": {
+        "button": "Branch: topic",
+        "open": true,
+        "filter": "Filter branches or pull requests",
+        "pullRequests": "partly cached, filling",
+        "kind": "branch",
+        "query": "try",
+        "progress": null,
+        "loading": false,
+        "switching": false,
+        "rows": [
+          "feature c7ae2a3 2026-01-01T02:00:00Z | #18 closed Try the first design"
+        ],
+        "note": "Some pull requests are unavailable to this search.",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
+        "error": null
+      }
     },
     {
       "step": "a filter that finds nothing says so, and that it may find more later",
@@ -322,10 +417,15 @@ $ node tests/dom/source-ref-selector-pulls-session.js
         "pullRequests": "partly cached, filling",
         "kind": "branch",
         "query": "zzz",
+        "progress": "updating",
         "loading": false,
         "switching": false,
         "rows": [],
-        "note": "No branches match. Pull requests are not all cached yet, so a number or title may match more branches.",
+        "note": "No branches match. Some pull requests are unavailable to this search.",
+        "origin": {
+          "fetchedAt": "2026-09-17T12:00:05Z",
+          "operation": null
+        },
         "error": null
       },
       "pullsPending": true
@@ -333,6 +433,8 @@ $ node tests/dom/source-ref-selector-pulls-session.js
     {
       "step": "closing stops asking for pull requests",
       "requests": [
+        "GET /api/source/refs?kind=branch",
+        "POST /api/source/refresh {\"for\":\"refs\"}",
         "GET /api/source/refs?kind=branch"
       ],
       "filterPending": false,

@@ -102,11 +102,17 @@ SLACK_S = 0.5
 CHROME_TESTS = (
     "tests.test_agents_views_chrome",
     "tests.test_changed_file_rows_chrome",
+    "tests.test_chip_affordance_chrome",
     "tests.test_checkout_ref_selector_chrome",
     "tests.test_chrome_starts",
     "tests.test_control_chords_chrome",
+    "tests.test_diff_current_chrome",
+    "tests.test_diff_file_bar_chrome",
+    "tests.test_diff_hunk_gap_chrome",
     "tests.test_diff_markdown_fold_chrome",
+    "tests.test_diff_markdown_spacing_chrome",
     "tests.test_diff_structured_chrome",
+    "tests.test_structured_initial_expansion_chrome",
     "tests.test_document_print_chrome",
     "tests.test_event_log_details_chrome",
     "tests.test_event_log_view_chrome",
@@ -115,18 +121,25 @@ CHROME_TESTS = (
     "tests.test_files_totals_stable_chrome",
     "tests.test_folder_home_chrome",
     "tests.test_folder_overview_alignment",
+    "tests.test_frontmatter_source_layout_chrome",
     "tests.test_git_commit_summary_chrome",
+    "tests.test_github_changes_ready_chrome",
+    "tests.test_github_guided_review_chrome",
     "tests.test_github_pull_core_markdown_chrome",
     "tests.test_github_pull_header_chrome",
     "tests.test_github_pull_text_chrome",
     "tests.test_github_pull_timeline_chrome",
+    "tests.test_github_pulls_readiness_chrome",
     "tests.test_github_pulls_row_lines_chrome",
     "tests.test_github_pulls_stack_lines_chrome",
     "tests.test_github_pulls_stacks_chrome",
+    "tests.test_github_stack_page_chrome",
     "tests.test_inert_render_refusal_chrome",
+    "tests.test_link_card_chrome",
     "tests.test_markdown_badges_chrome",
     "tests.test_markdown_diagrams_chrome",
     "tests.test_markdown_github_layout_chrome",
+    "tests.test_menu_dismissal_chrome",
     "tests.test_nav_collapse_chrome",
     "tests.test_nav_metadata_chrome",
     "tests.test_nav_reveal_chrome",
@@ -134,15 +147,22 @@ CHROME_TESTS = (
     "tests.test_overview_legend_hover_chrome",
     "tests.test_overview_readme_toc_chrome",
     "tests.test_page_header_chrome",
+    "tests.test_pdf_preview_chrome",
     "tests.test_prose_faces_chrome",
     "tests.test_raw_profile_cache_chrome",
+    "tests.test_reading_column_chrome",
     "tests.test_ref_selector_long_list_chrome",
     "tests.test_ref_selector_pulls_chrome",
     "tests.test_root_kind_mark_chrome",
     "tests.test_shortcut_strip_chrome",
     "tests.test_staged_fonts_chrome",
+    "tests.test_structured_excerpt_tree_layout_chrome",
+    "tests.test_structured_key_paint_chrome",
+    "tests.test_structured_values_motion_chrome",
+    "tests.test_text_icons_chrome",
     "tests.test_title_prefix_chrome",
     "tests.test_transitions_instrument",
+    "tests.test_treemap_containment_chrome",
     "tests.test_treemap_legend_hover_chrome",
     "tests.test_type_scale_chrome",
     "tests.test_view_header_chrome",
@@ -325,13 +345,26 @@ def test_a_live_group_is_stopped_without_reading_the_process_table(
     """The stop's looks at the table were what failed a Chrome test at 3 s beside heavy
     load; on macOS signal 0 answers whether the group has a live member."""
 
-    _no_table(monkeypatch)
-    pid_file = tmp_path / "child.pid"
-    run = run_in_own_group(
-        _parent(STUBBORN, tmp_path, pid_file, "hang"), timeout_s=1.0, env=os.environ
+    # The child reports readiness after installing its SIGTERM handler.
+    ready = tmp_path / "ready.pid"
+    stubborn = STUBBORN + (
+        f" require('node:fs').writeFileSync({json.dumps(str(ready))}, String(process.pid));"
     )
-    assert run.timed_out
-    assert _gone(_wait_for(pid_file))
+    process = subprocess.Popen(
+        _parent(stubborn, tmp_path, tmp_path / "child.pid", "hang"),
+        start_new_session=True,
+        text=True,
+    )
+    try:
+        child = _wait_for(ready)
+        _no_table(monkeypatch)
+        stop_group(process)
+        assert _gone(child)
+    finally:
+        # macOS refuses signals to groups that have only zombies left.
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=DEADLINE_S)
 
 
 def test_a_group_that_already_ended_gets_no_signal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -600,6 +633,20 @@ def _outside_the_group(snapshot: list[dict[str, Any]], node: int, profile: Path)
     return outside
 
 
+# The probe's bound, above its two Chrome starts' bounds and its two closes' waits
+# together, 76 s: each start may take 30 s (START_BOUND_MS in tests/dom/chrome-session.mjs,
+# endpointTimeoutMs in launchBrowser), and each close waits for a Chrome that on a Mac does
+# not leave promptly (stopChrome 5 s after SIGTERM and 5 s after SIGKILL; launchBrowser
+# 3 s for Browser.close and 3 s more). Measured on a 10-core Mac on 2026-11-23, three
+# probes at once at a load average near 180 took 17.6 to 18.1 s, 8.5 s of it those closes'
+# waits; six at once, the load rising from 200 to 300, took 26.3 to 27.4 s, their Chrome
+# starts 6.4 to 9.1 s and 4.7 to 5.1 s. The former 40 s was under those bounds, and the
+# probe printed nothing until it ended, so a run stopped there failed with an empty
+# message (mb-hsul). The probe writes each step's end to stderr, which a failure shows.
+PROBE_BUDGET_S = 90
+
+
+@pytest.mark.timeout(PROBE_BUDGET_S + pg.GROUP_STOP_S + pg.PROFILE_TEARDOWN_S + 10)
 def test_chrome_keeps_its_processes_in_the_launched_group(chrome_profile: Path) -> None:
     """Stopping the group stops Chrome only if Chrome stays in it. Chrome's crash reporter
     leaves: it is reparented and leads a group of its own, but it names no test profile
@@ -607,13 +654,15 @@ def test_chrome_keeps_its_processes_in_the_launched_group(chrome_profile: Path) 
 
     run = run_in_own_group(
         [require_node(), str(PROBE)],
-        timeout_s=40,
+        timeout_s=PROBE_BUDGET_S,
         env={**os.environ, "CHROME_BIN": require_chrome(), "CHROME_PROFILES": str(chrome_profile)},
     )
+    assert not run.timed_out, f"the probe ran past its {PROBE_BUDGET_S} s:\n{run.stderr}"
     assert run.returncode == 0, run.stderr or run.stdout
     probe = json.loads(run.stdout)
     for launcher, snapshot in probe["snapshots"].items():
-        assert not _outside_the_group(snapshot, probe["node"], chrome_profile), launcher
+        outside = _outside_the_group(snapshot, probe["node"], chrome_profile)
+        assert not outside, f"{launcher}: {outside}"
 
 
 STOP_CHROME = """

@@ -27,10 +27,19 @@ from uuid import UUID
 
 import pytest
 
-from metabrowser.builtin_plugins.github import gh_lists, pull_files_refresh, pull_list, pull_record
+from metabrowser.builtin_plugins.github import (
+    gh_lists,
+    pull_catalog,
+    pull_files_refresh,
+    pull_list,
+    pull_record,
+)
 from metabrowser.builtin_plugins.github.gh import GhError, GhResponse
 from metabrowser.builtin_plugins.github.gh_lists import PullDataError
-from metabrowser.builtin_plugins.github.pull_files_refresh import refresh_pull_files
+from metabrowser.builtin_plugins.github.pull_files_refresh import (
+    FallbackRefused,
+    refresh_pull_files,
+)
 from metabrowser.builtin_plugins.github.pull_files_route import (
     FilesRefreshRequest,
     FilesRequestError,
@@ -43,8 +52,10 @@ from metabrowser.builtin_plugins.github.pull_files_route import (
     start_files_refresh,
 )
 from metabrowser.builtin_plugins.github.pull_list import (
+    FILES_REFRESH_OP_KIND,
     MAX_FILE_PATH_BYTES,
     MAX_PULL_FILES,
+    PULL_FILES_BLOB_KIND,
     PULL_FILES_SCHEMA,
     ListedRepository,
     LocalComparison,
@@ -57,8 +68,7 @@ from metabrowser.builtin_plugins.github.pull_list import (
     write_pull_files,
 )
 from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
-from metabrowser.cache.paths import source_pull_files
-from metabrowser.mirror_refresh import MAX_PULL_JOBS
+from metabrowser.mirror_refresh import MAX_PULL_JOBS, RefreshCoordinator
 from tests.cache_home_fixture import (
     FixtureSource,
     _stage_and_publish_source,  # pyright: ignore[reportPrivateUsage]
@@ -70,10 +80,12 @@ from tests.github_pull_fixture import (
     FETCHED_AT,
     TREE_PULL,
     account,
+    blob_path,
     file_item,
     file_pages,
     files_page,
     install_fake_gh,
+    put_raw_blob,
     tree_files,
 )
 
@@ -161,11 +173,23 @@ def test_github_list_succeeds_for_a_source_with_no_store_and_runs_no_git(
     assert not list((home / "repos").iterdir())
     added = {path for path in tmp_path.rglob("*") if path not in before}
     pulls = home / "sources" / SOURCE.slug / "pulls"
-    assert {path for path in added if not path.name.startswith("fake-gh")} == {
+    blob = blob_path(home, SOURCE.slug, PULL_FILES_BLOB_KIND, str(TREE_PULL))
+    assert blob is not None
+    expected = {
         pulls,
-        pulls / f"{TREE_PULL}.files.json",
-        pulls / f"{TREE_PULL}.files.refresh.json",
+        pulls / "catalog.sqlite3",
+        pulls / "blobs",
+        pulls / "blobs" / ".tmp",
+        blob.parent,
+        blob,
     }
+    actual = {
+        path
+        for path in added
+        if not path.name.startswith("fake-gh")
+        and path.name not in {"catalog.sqlite3-wal", "catalog.sqlite3-shm"}
+    }
+    assert actual == expected
 
 
 def test_no_written_file_carries_a_credential_or_a_patch(
@@ -286,24 +310,20 @@ def test_a_read_during_a_republication_sees_the_old_stamp_and_list_or_the_new(
 ) -> None:
     """A job republishes its stamp and its list while the routes read them.
 
-    Each is renamed into place between a read's inspection of its entry and its open, as
-    the job's ``gh_missing`` stamp was while the route read ``files`` in CI run
-    44043888346, which then said that no refresh had ended and the list was current
-    (mb-kq72). Mutation check: open once in ``read_bytes_bounded``, and the stamp reads
-    ``None`` and the list ``unreadable``.
+    Even when a concurrent writer commits a new blob and Step 3 unlinks the replaced blob
+    between reading ``blob_meta`` and opening the blob file, the reader re-reads
+    ``blob_meta`` once and returns the new list instead of reporting missing/unreadable
+    (mb-kq72). Operational stamps live in WAL ``pull_ops`` with MVCC snapshot isolation.
     """
-
-    from metabrowser.cache.paths import source_pull_files_refresh
 
     _answer(tmp_path, monkeypatch, file_pages(TREE_PULL, tree_files()))
     old = _refresh(repository, TREE_PULL)
     new = old.model_copy(update={"generation": "f" * 32})
     stamp = PullRefreshStamp(outcome="gh_missing", at="2026-09-17T12:00:01Z")
-    stamp_name = source_pull_files_refresh(SOURCE.slug, TREE_PULL).rpartition("/")[2]
-    list_name = source_pull_files(SOURCE.slug, TREE_PULL).rpartition("/")[2]
+    old_blob = blob_path(home, SOURCE.slug, PULL_FILES_BLOB_KIND, str(TREE_PULL))
+    assert old_blob is not None
     republish: dict[str, Callable[[], None]] = {
-        stamp_name: partial(write_files_refresh, home, SOURCE.slug, TREE_PULL, stamp),
-        list_name: partial(write_pull_files, home, SOURCE.slug, new),
+        old_blob.name: partial(write_pull_files, home, SOURCE.slug, new),
     }
     real_stat = os.stat
 
@@ -316,6 +336,7 @@ def test_a_read_during_a_republication_sees_the_old_stamp_and_list_or_the_new(
         return result
 
     monkeypatch.setattr(os, "stat", racing_stat)
+    write_files_refresh(home, SOURCE.slug, TREE_PULL, stamp)
     assert read_files_refresh(home, SOURCE.slug, TREE_PULL) == stamp
     assert read_pull_files(home, SOURCE.slug, TREE_PULL) == new
     assert republish == {}
@@ -363,7 +384,9 @@ def test_concurrent_same_second_refreshes_keep_distinct_persisted_generations(
     assert minted == [first.generation, second.generation]
     kept = read_pull_files(home, SOURCE.slug, TREE_PULL)
     assert isinstance(kept, PullFileList) and kept.generation in minted
-    before = (home / source_pull_files(SOURCE.slug, TREE_PULL)).read_bytes()
+    kept_blob = blob_path(home, SOURCE.slug, PULL_FILES_BLOB_KIND, str(TREE_PULL))
+    assert kept_blob is not None
+    before = kept_blob.read_bytes()
     view, window = FilesView(TREE_PULL, repository, None, False, None), FilesWindow(TREE_PULL)
     assert [pull_files_envelope(view, window)["generation"] for _ in range(2)] == [
         kept.generation,
@@ -390,7 +413,7 @@ print(json.dumps(record.model_dump()))
         check=True,
     )
     assert json.loads(child.stdout) == kept.model_dump(mode="json")
-    assert (home / source_pull_files(SOURCE.slug, TREE_PULL)).read_bytes() == before
+    assert kept_blob.read_bytes() == before
     assert len(minted) == 2
 
 
@@ -402,8 +425,14 @@ def test_old_file_list_schema_is_a_nonmutating_miss_then_refetched(
     payload = previous.model_dump()
     payload["schema_version"] = PULL_FILES_SCHEMA - 1
     del payload["generation"]
-    path = home / source_pull_files(SOURCE.slug, TREE_PULL)
-    path.write_text(json.dumps(payload), encoding="utf-8")
+    path = put_raw_blob(
+        home,
+        SOURCE.slug,
+        PULL_FILES_BLOB_KIND,
+        str(TREE_PULL),
+        json.dumps(payload).encode("utf-8"),
+        revision=previous.generation,
+    )
     before = path.read_bytes()
     view, window = FilesView(TREE_PULL, repository, None, False, None), FilesWindow(TREE_PULL)
     absent = pull_files_envelope(view, window)
@@ -432,8 +461,13 @@ def test_invalid_file_generation_is_not_adopted_or_rewritten(
     _answer(tmp_path, monkeypatch, file_pages(TREE_PULL, [file_item("a.py")]))
     payload = _refresh(repository, TREE_PULL).model_dump()
     payload["generation"] = generation
-    path = home / source_pull_files(SOURCE.slug, TREE_PULL)
-    path.write_text(json.dumps(payload), encoding="utf-8")
+    path = put_raw_blob(
+        home,
+        SOURCE.slug,
+        PULL_FILES_BLOB_KIND,
+        str(TREE_PULL),
+        json.dumps(payload).encode("utf-8"),
+    )
     before = path.read_bytes()
     assert read_pull_files(home, SOURCE.slug, TREE_PULL) == "unreadable"
     assert path.read_bytes() == before
@@ -613,6 +647,96 @@ def test_a_comparison_git_cannot_list_falls_through_to_github(
     assert (listed.listed_from, len(listed.rows)) == ("github", 2)
 
 
+def test_a_fallback_the_caller_refuses_reads_nothing_and_keeps_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repository: ListedRepository
+) -> None:
+    """B1 of review B on #737: the prefetch lists what the store gives past its governor,
+    and asks it again only when Git cannot give the list after all."""
+
+    _answer(tmp_path, monkeypatch, file_pages(TREE_PULL, tree_files()[:2]))
+    local = LocalComparison(tmp_path / "no-such-store.git", "b" * 40, "c" * 40)
+    asked: list[bool] = []
+
+    async def fallback(answer: bool) -> bool:
+        asked.append(answer)
+        return answer
+
+    with pytest.raises(FallbackRefused):
+        asyncio.run(
+            refresh_pull_files(
+                repository, TREE_PULL, local=local, slot=_free, fallback=partial(fallback, False)
+            )
+        )
+    assert asked == [False]
+    assert not Path(os.environ["FAKE_GH_LOG"]).exists(), "no account check and no list"
+    assert read_files_refresh(repository.home, repository.slug, TREE_PULL) is None
+    assert read_pull_files(repository.home, repository.slug, TREE_PULL) == "not_cached"
+    listed = asyncio.run(
+        refresh_pull_files(
+            repository, TREE_PULL, local=local, slot=_free, fallback=partial(fallback, True)
+        )
+    )
+    assert (listed.listed_from, len(listed.rows), asked) == ("github", 2, [False, True])
+
+
+def test_a_reader_who_joins_a_background_job_has_the_list_its_fallback_would_refuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repository: ListedRepository
+) -> None:
+    """D3 of review D on #737: a reader who opened the files while the prefetch's job for a
+    list the store was to give ran joined it, and when Git could not give the list and
+    the lane's fallback was refused, the job ended with no list and the reader's tree had
+    none until it asked again. A mark an earlier reader left admits no later job."""
+
+    _answer(tmp_path, monkeypatch, file_pages(TREE_PULL, tree_files()[:2]))
+    local = LocalComparison(tmp_path / "no-such-store.git", "b" * 40, "c" * 40)
+    asked: list[bool] = []
+
+    async def lanes() -> bool:
+        asked.append(False)
+        return False
+
+    async def background_job(*, reader: bool) -> list[str]:
+        coordinator = RefreshCoordinator()
+        view = FilesView(TREE_PULL, repository, coordinator, False, None)  # pyright: ignore[reportArgumentType]
+        ask = FilesRefreshRequest(TREE_PULL, False)
+        answers = [
+            start_files_refresh(
+                view, ask, wanted=True, local=local, background=True, fallback=lanes
+            )
+        ]
+        if reader:
+            # The reader's request arrives while the job runs, before its fallback is asked.
+            answers.append(start_files_refresh(view, ask, wanted=True, local=None))
+        await coordinator.drain(timeout_s=10)
+        return answers
+
+    assert asyncio.run(background_job(reader=True)) == ["started", "joined"]
+    listed = read_pull_files(repository.home, repository.slug, TREE_PULL)
+    assert isinstance(listed, PullFileList)
+    assert (listed.listed_from, len(listed.rows), asked) == ("github", 2, [])
+    log = Path(os.environ["FAKE_GH_LOG"])
+    calls = log.read_text(encoding="utf-8")
+    assert asyncio.run(background_job(reader=False)) == ["started"]
+    assert asked == [False]
+    assert log.read_text(encoding="utf-8") == calls, "nothing more was asked of GitHub"
+
+
+def test_a_list_the_store_gives_never_asks_the_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repository: ListedRepository
+) -> None:
+    _answer(tmp_path, monkeypatch, {})
+    local = _comparison_for_limit_test(tmp_path)
+
+    async def fallback() -> bool:
+        raise AssertionError("the store gave the list")
+
+    listed = asyncio.run(
+        refresh_pull_files(repository, TREE_PULL, local=local, slot=_free, fallback=fallback)
+    )
+    assert listed.listed_from == "comparison" and listed.rows
+    assert not Path(os.environ["FAKE_GH_LOG"]).exists()
+
+
 @pytest.mark.parametrize("lender", ["lender_missing", "commits_unavailable"])
 def test_a_borrowed_store_that_can_no_longer_read_the_comparison_falls_through_to_github(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repository: ListedRepository, lender: str
@@ -695,6 +819,31 @@ def test_a_force_push_makes_either_list_stale(
     assert pull_files_envelope(view, window)["state"] == "stale"
 
 
+def test_a_list_nothing_vouches_for_is_read_again_every_full_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repository: ListedRepository
+) -> None:
+    """With no catalog row to say when the pull request changed, the clock decides, at
+    FULL_REFRESH_S; a list the row vouches for is current whatever its age."""
+
+    from metabrowser.builtin_plugins.github.served_pull import FULL_REFRESH_S
+
+    _answer(tmp_path, monkeypatch, file_pages(TREE_PULL, tree_files()[:2]))
+    _refresh(repository, TREE_PULL)
+    view = FilesView(TREE_PULL, repository, None, False, None)
+    window = FilesWindow(TREE_PULL, limit=0)
+    route = "metabrowser.builtin_plugins.github.pull_files_route._facts"
+    fetched = pull_list.parse_stamp(pull_files_envelope(view, window)["fetched_at"])  # pyright: ignore[reportArgumentType]
+
+    def at(seconds: float, updated_at: str | None) -> str:
+        monkeypatch.setattr(pull_list, "utc_now", lambda: fetched + timedelta(seconds=seconds))
+        monkeypatch.setattr(route, lambda *_: SimpleNamespace(updated_at=updated_at, record=None))
+        return pull_files_envelope(view, window)["state"]
+
+    assert at(FULL_REFRESH_S, None) == "current"
+    assert at(FULL_REFRESH_S + 1, None) == "stale"
+    assert at(24 * 3600, "2026-09-17T11:59:59Z") == "current"
+
+
 def test_local_list_retarget_and_unknown_old_base_are_stale(
     home: Path, repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -740,7 +889,14 @@ def test_local_list_retarget_and_unknown_old_base_are_stale(
     old_payload = listed.model_dump()
     del old_payload["base"]
     # A cache missing comparison identity cannot prove freshness.
-    (home / source_pull_files(SOURCE.slug, 7)).write_text(json.dumps(old_payload), encoding="utf-8")
+    put_raw_blob(
+        home,
+        SOURCE.slug,
+        PULL_FILES_BLOB_KIND,
+        "7",
+        json.dumps(old_payload).encode("utf-8"),
+        revision=listed.generation,
+    )
     old = read_pull_files(home, SOURCE.slug, 7)
     assert isinstance(old, PullFileList) and old.base is None
     assert pull_files_envelope(view, window)["state"] == "stale"
@@ -857,6 +1013,49 @@ def test_the_newest_of_record_and_row_names_the_head(
     assert pull_files_route.known_head(home, SOURCE.slug, 7) == ("b" * 40, "topic")
     row.head_oid = None
     assert pull_files_route.known_head(home, SOURCE.slug, 7) == (None, "topic")
+
+
+def test_a_closed_pull_request_is_listed_from_its_base_commit_and_stays_current(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An open pull request's list comes from its base branch, a closed one's from the
+    ``base.sha`` its record or cached core names for that head; a list from the branch stays
+    current after the merge while the head and base branch are unchanged."""
+
+    from metabrowser.builtin_plugins.github import pull_core_cache, pull_files_route
+
+    head, base = "c" * 40, "b" * 40
+    facts = SimpleNamespace(
+        updated_at="2026-09-17T13:00:00Z",
+        record=None,
+        head=head,
+        base_ref="topic",
+        open=True,
+        known_head=(head, "topic"),
+    )
+    core: dict[str, Any] | None = None
+    monkeypatch.setattr(pull_files_route, "_facts", lambda *_: facts)
+    monkeypatch.setattr(pull_core_cache, "read_cached_core", lambda *_: core)
+    assert pull_files_route.list_source(home, SOURCE.slug, 7) == (head, "topic", None)
+    facts.open = False
+    # Closed, and nothing names its base commit.
+    assert pull_files_route.list_source(home, SOURCE.slug, 7) is None
+    core = {"pull": {"head": {"sha": "d" * 40}, "base": {"sha": base}}}
+    assert pull_files_route.list_source(home, SOURCE.slug, 7) is None
+    core = {"pull": {"head": {"sha": head}, "base": {"sha": base}}}
+    assert pull_files_route.list_source(home, SOURCE.slug, 7) == (head, "topic", base)
+    # A record of that head names it first.
+    facts.record = SimpleNamespace(
+        comparison=None,
+        pull=SimpleNamespace(head=SimpleNamespace(sha=head), base=SimpleNamespace(sha="e" * 40)),
+    )
+    assert pull_files_route.list_source(home, SOURCE.slug, 7) == (head, "topic", "e" * 40)
+
+    listed = SimpleNamespace(listed_from="comparison", head=head, base_ref="topic", base=base)
+    state = pull_files_route._state  # pyright: ignore[reportPrivateUsage]
+    assert state(listed, None, facts) == "current"  # pyright: ignore[reportArgumentType]
+    facts.known_head = ("d" * 40, "topic")
+    assert state(listed, None, facts) == "stale"  # pyright: ignore[reportArgumentType]
 
 
 # ── Requests ────────────────────────────────────────────────────
@@ -1054,17 +1253,25 @@ def test_local_cache_failure_keeps_the_network_hold(
 def test_malformed_saved_reset_does_not_become_a_network_hold(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repository: ListedRepository, reset: str
 ) -> None:
-    from metabrowser.cache.paths import source_pull_files_refresh
-
     _answer(tmp_path, monkeypatch, file_pages(TREE_PULL, tree_files()[:2]))
     valid = PullRefreshStamp(outcome="succeeded", at="2026-09-17T12:00:00Z")
     write_files_refresh(repository.home, repository.slug, TREE_PULL, valid)
-    path = repository.home / source_pull_files_refresh(repository.slug, TREE_PULL)
-    path.write_text(json.dumps({**valid.model_dump(), "reset_at": reset}), encoding="utf-8")
+    pull_catalog.write_pull_op(
+        repository.home,
+        repository.slug,
+        FILES_REFRESH_OP_KIND,
+        TREE_PULL,
+        json.dumps({**valid.model_dump(), "reset_at": reset}),
+    )
     assert read_files_refresh(repository.home, repository.slug, TREE_PULL) is None
     listed = asyncio.run(refresh_pull_files(repository, TREE_PULL, local=None, slot=_free))
     assert (listed.listed_from, len(listed.rows)) == ("github", 2)
     assert len(Path(os.environ["FAKE_GH_LOG"]).read_text().splitlines()) == 3
+
+
+def _read_disk_files_stamp(home: Path, slug: str, number: int) -> PullRefreshStamp | None:
+    row = pull_catalog.read_pull_op(home, slug, FILES_REFRESH_OP_KIND, number)
+    return None if row is None else PullRefreshStamp.model_validate_json(row.body)
 
 
 def test_memory_only_file_refusal_does_not_mask_a_later_shared_rate_hold(
@@ -1072,25 +1279,24 @@ def test_memory_only_file_refusal_does_not_mask_a_later_shared_rate_hold(
 ) -> None:
     """Another process's durable deadline still holds after a local admission refusal."""
 
-    from metabrowser.cache.paths import source_pull_files_refresh
-
     refused = PullRefreshStamp(
         outcome="cache_unwritable", at="2026-09-17T12:00:00Z", message="cache refused"
     )
     write_files_refresh(home, repository.slug, TREE_PULL, refused, persist=False)
-    relative = source_pull_files_refresh(repository.slug, TREE_PULL)
-    assert not (home / relative).exists()
+    assert _read_disk_files_stamp(home, repository.slug, TREE_PULL) is None
     held = PullRefreshStamp(
         outcome="rate_limited", at="2026-09-17T12:00:00Z", reset_at="2026-09-17T12:05:00Z"
     )
-    # The canonical disk writer models another process, which has no local memory entry.
-    pull_record.write_refresh_stamp(home, repository.slug, relative, held)
+    # The direct WAL op writer models another process, which has no local memory entry.
+    pull_catalog.write_pull_op(
+        home, repository.slug, FILES_REFRESH_OP_KIND, TREE_PULL, held.model_dump_json()
+    )
     assert read_files_refresh(home, repository.slug, TREE_PULL) == held
     write_files_refresh(home, repository.slug, TREE_PULL, refused, persist=False)
     remembered = read_files_refresh(home, repository.slug, TREE_PULL)
     assert remembered is not None and remembered.outcome == "cache_unwritable"
     assert remembered.reset_at == held.reset_at
-    assert pull_record.read_refresh_stamp(home, relative) == held
+    assert _read_disk_files_stamp(home, repository.slug, TREE_PULL) == held
     monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT + timedelta(minutes=6))
     succeeded = PullRefreshStamp(outcome="succeeded", at="2026-09-17T12:06:00Z")
     write_files_refresh(home, repository.slug, TREE_PULL, succeeded)
@@ -1102,8 +1308,6 @@ def test_newer_memory_file_refusal_keeps_a_later_shared_deadline(
 ) -> None:
     """A delayed older publication must retain its hold, not replace the latest outcome."""
 
-    from metabrowser.cache.paths import source_pull_files_refresh
-
     refused = PullRefreshStamp(
         outcome="cache_unwritable", at="2026-09-17T12:00:01Z", message="cache refused"
     )
@@ -1111,9 +1315,10 @@ def test_newer_memory_file_refusal_keeps_a_later_shared_deadline(
     held = PullRefreshStamp(
         outcome="rate_limited", at="2026-09-17T12:00:00Z", reset_at="2026-09-17T12:05:00Z"
     )
-    relative = source_pull_files_refresh(repository.slug, TREE_PULL)
     # Another process captured its outcome earlier but finishes publication later.
-    pull_record.write_refresh_stamp(home, repository.slug, relative, held)
+    pull_catalog.write_pull_op(
+        home, repository.slug, FILES_REFRESH_OP_KIND, TREE_PULL, held.model_dump_json()
+    )
     view = FilesView(TREE_PULL, repository, None, False, None)
     envelope = pull_files_envelope(view, FilesWindow(TREE_PULL))
     assert envelope["last_refresh"] == {
@@ -1125,7 +1330,7 @@ def test_newer_memory_file_refusal_keeps_a_later_shared_deadline(
     for retry in (False, True):
         wanted, _local = files_refresh_wanted(view, FilesRefreshRequest(TREE_PULL, retry))
         assert not wanted
-    assert pull_record.read_refresh_stamp(home, relative) == held
+    assert _read_disk_files_stamp(home, repository.slug, TREE_PULL) == held
 
 
 def test_expired_equal_time_file_hold_keeps_the_memory_outcome(
@@ -1133,16 +1338,15 @@ def test_expired_equal_time_file_hold_keeps_the_memory_outcome(
 ) -> None:
     """An expired deadline does not change the existing equal-time memory precedence."""
 
-    from metabrowser.cache.paths import source_pull_files_refresh
-
     monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT + timedelta(minutes=6))
     refused = PullRefreshStamp(
         outcome="cache_unwritable", at="2026-09-17T12:00:00Z", message="cache refused"
     )
     write_files_refresh(home, repository.slug, TREE_PULL, refused, persist=False)
     held = PullRefreshStamp(outcome="rate_limited", at=refused.at, reset_at="2026-09-17T12:05:00Z")
-    relative = source_pull_files_refresh(repository.slug, TREE_PULL)
-    pull_record.write_refresh_stamp(home, repository.slug, relative, held)
+    pull_catalog.write_pull_op(
+        home, repository.slug, FILES_REFRESH_OP_KIND, TREE_PULL, held.model_dump_json()
+    )
     assert read_files_refresh(home, repository.slug, TREE_PULL) == refused
 
 
@@ -1157,10 +1361,13 @@ def test_absent_file_cache_repairs_a_recent_success_but_preserves_failure_holds(
     """A success stamp is not a substitute for readable rows; failures still back off."""
 
     if absence != "not_cached":
-        path = home / source_pull_files(SOURCE.slug, TREE_PULL)
-        path.parent.mkdir(mode=0o700, exist_ok=True)
-        path.write_text("{" if absence == "unreadable" else '{"schema_version": 0}')
-        path.chmod(0o600)
+        put_raw_blob(
+            home,
+            SOURCE.slug,
+            PULL_FILES_BLOB_KIND,
+            str(TREE_PULL),
+            b"{" if absence == "unreadable" else b'{"schema_version": 0}',
+        )
     assert read_pull_files(home, SOURCE.slug, TREE_PULL) == absence
     write_files_refresh(
         home,
@@ -1177,3 +1384,44 @@ def test_absent_file_cache_repairs_a_recent_success_but_preserves_failure_holds(
         outcome == "succeeded",
         None,
     )
+
+
+def test_an_aged_lists_automatic_read_waits_for_the_budget_and_a_readers_retry_does_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repository: ListedRepository
+) -> None:
+    from metabrowser.builtin_plugins.github import gh_budget
+    from metabrowser.builtin_plugins.github.pull_files_route import (
+        FilesRefreshRequest,
+        files_refresh_wanted,
+    )
+    from metabrowser.builtin_plugins.github.served_pull import FULL_REFRESH_S
+
+    _answer(tmp_path, monkeypatch, file_pages(TREE_PULL, tree_files()[:2]))
+    _refresh(repository, TREE_PULL)
+    view = FilesView(TREE_PULL, repository, None, False, None)
+    fetched = pull_list.parse_stamp(
+        pull_files_envelope(view, FilesWindow(TREE_PULL, limit=0))["fetched_at"]  # pyright: ignore[reportArgumentType]
+    )
+
+    def wanted(seconds: float, *, retry: bool = False) -> bool:
+        monkeypatch.setattr(pull_list, "utc_now", lambda: fetched + timedelta(seconds=seconds))
+        return files_refresh_wanted(view, FilesRefreshRequest(TREE_PULL, retry))[0]
+
+    assert not wanted(FULL_REFRESH_S)
+    assert wanted(FULL_REFRESH_S + 1)
+    low = {
+        "x-ratelimit-limit": "5000",
+        "x-ratelimit-remaining": "1000",
+        "x-ratelimit-reset": str(int((fetched + timedelta(minutes=30)).timestamp())),
+    }
+    try:
+        gh_budget.observe(low, resource="core")
+        assert not wanted(FULL_REFRESH_S + 1)
+        assert wanted(FULL_REFRESH_S + 1, retry=True)
+        gh_budget.forget()
+        # Past the process's own ceiling it is read five minutes after the last.
+        gh_budget.spent(gh_budget.AUTOMATIC_CORE_PER_HOUR, now=fetched)
+        assert not wanted(FULL_REFRESH_S + 1)
+        assert wanted(gh_budget.CEILING_FULL_READ_S + 1)
+    finally:
+        gh_budget.forget()

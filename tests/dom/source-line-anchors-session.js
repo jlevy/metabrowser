@@ -306,7 +306,7 @@ class FakeSourceHost extends FakeElement {
     }
     if (markup.includes("metabrowser-source-truncation-warning")) {
       this.appendChild(
-        new FakeElement("div", "notice partial-notice metabrowser-source-truncation-warning"),
+        new FakeElement("div", "notice-row partial-notice metabrowser-source-truncation-warning"),
       );
     }
     const wrap = this.appendChild(new FakeElement("div", "content-copy-wrap"));
@@ -331,7 +331,7 @@ class FakeSourceHost extends FakeElement {
     }
     if (markup.includes("metabrowser-source-more-footer")) {
       this.appendChild(
-        new FakeElement("div", "notice partial-notice metabrowser-source-more-footer"),
+        new FakeElement("div", "notice-row partial-notice metabrowser-source-more-footer"),
       );
     }
   }
@@ -425,6 +425,7 @@ const sandbox = {
 };
 sandbox.window = sandbox;
 sandbox.globalThis = sandbox;
+sandbox.URLSearchParams = URLSearchParams;
 fakeDocument.defaultView = sandbox;
 vm.createContext(sandbox);
 
@@ -522,6 +523,8 @@ const preferredView = Object.fromEntries(
     ["README.md?plain=10", { path: "README.md", query: "plain=10" }],
     ["README.md#install", { path: "README.md", fragment: "install" }],
     ["README.md", { path: "README.md" }],
+    ["records?table=Person", { path: "records", query: "table=Person" }],
+    ["records?table=", { path: "records", query: "table=" }],
   ].map(([label, target]) => [label, anchors.preferredView(target)]),
 );
 const lineAt = {

@@ -76,12 +76,13 @@ def test_a_static_file_without_its_current_stamp_is_revalidated(
 
 def test_a_mermaid_chunk_is_immutable_at_its_plain_address(client: TestClient) -> None:
     """Mermaid's entry imports its chunks by relative specifiers, which drop the entry's
-    ``?v=``, and each chunk's name is a hash of its content, so it needs no stamp of ours;
-    revalidating each one on every load was review A of #597, A9."""
+    ``?v=``. Their graph namespace names the exact vendored versions, so the plain
+    chunk URLs need no extra stamp; revalidation was review A of #597, A9."""
     _shell(client)
-    chunks = server.STATIC_DIR / "vendor" / "mermaid" / "chunks" / "mermaid.esm.min"
+    vendor = server._MERMAID_VENDOR  # pyright: ignore[reportPrivateUsage]
+    chunks = server.STATIC_DIR / vendor / "chunks" / "mermaid.esm.min"
     name = min(path.name for path in chunks.glob("*.mjs"))
-    url = f"/static/vendor/mermaid/chunks/mermaid.esm.min/{name}"
+    url = f"/static/{vendor}/chunks/mermaid.esm.min/{name}"
     answer = client.get(url)
     assert answer.status_code == 200
     assert answer.headers["cache-control"] == IMMUTABLE
@@ -89,8 +90,14 @@ def test_a_mermaid_chunk_is_immutable_at_its_plain_address(client: TestClient) -
     assert again.status_code == 304
     assert again.headers["cache-control"] == IMMUTABLE
     # The entry's name holds no hash: only its `?v=` address is immutable.
-    entry = client.get("/static/vendor/mermaid/mermaid.esm.min.mjs")
+    entry = client.get(f"/static/{vendor}/mermaid.esm.min.mjs")
     assert entry.headers["cache-control"] == "no-cache"
+    # Its official sanitizer has an exact versioned name within the same graph.
+    (sanitizer_module,) = chunks.glob("purify-*.es.mjs")
+    sanitizer = client.get(f"/static/{vendor}/chunks/mermaid.esm.min/{sanitizer_module.name}")
+    assert sanitizer.status_code == 200
+    assert sanitizer.headers["cache-control"] == IMMUTABLE
+    assert client.get("/static/vendor/mermaid/mermaid.esm.min.mjs").status_code == 404
 
 
 def test_a_self_named_file_is_immutable_only_while_the_stamp_holds_it(tmp_path: Path) -> None:
@@ -152,7 +159,7 @@ def test_a_relative_import_under_a_stamp_is_served_immutable(tmp_path: Path) -> 
     """A module's imports and worker resolve against its path, so they inherit the stamp."""
     plugin = _fixture_plugin(tmp_path)
     tree = StampedTree(tmp_path, live=True)
-    prefix = plugin_asset_prefix("fixture", tree)
+    prefix = plugin_asset_prefix("fixture", tree.stamp())
     assert re.fullmatch(r"/plugin-static/fixture/@[0-9a-f]{16}", prefix)
     client = _plugin_client(plugin, tree)
     for name in ("index.js", "part.js", "worker.js"):
@@ -169,7 +176,7 @@ def test_an_edit_after_the_stamp_is_revalidated_and_moves_the_next_stamp(
 ) -> None:
     plugin = _fixture_plugin(tmp_path)
     tree = StampedTree(tmp_path, live=True)
-    prefix = plugin_asset_prefix("fixture", tree)
+    prefix = plugin_asset_prefix("fixture", tree.stamp())
     client = _plugin_client(plugin, tree)
 
     # A page rendered before the edit asks with the old stamp after it.
@@ -182,7 +189,7 @@ def test_an_edit_after_the_stamp_is_revalidated_and_moves_the_next_stamp(
     assert client.get(f"{prefix}/index.js").headers["cache-control"] == IMMUTABLE
 
     # The next page names the edited tree, and its answers are immutable again.
-    after = plugin_asset_prefix("fixture", tree)
+    after = plugin_asset_prefix("fixture", tree.stamp())
     assert after != prefix
     assert client.get(f"{after}/part.js").headers["cache-control"] == IMMUTABLE
     # And the page that still holds the old stamp is revalidated for every file.
@@ -197,14 +204,14 @@ def test_a_stamp_this_process_never_gave_is_revalidated(tmp_path: Path) -> None:
     answer = client.get("/plugin-static/fixture/@0123456789abcdef/index.js")
     assert answer.status_code == 200
     assert answer.headers["cache-control"] == "no-cache"
-    plugin_asset_prefix("fixture", tree)
+    tree.stamp()
     answer = client.get("/plugin-static/fixture/@0123456789abcdef/index.js")
     assert answer.headers["cache-control"] == "no-cache"
 
 
 def test_routes_without_trees_revalidate_every_answer(tmp_path: Path) -> None:
     plugin = _fixture_plugin(tmp_path)
-    prefix = plugin_asset_prefix("fixture", StampedTree(tmp_path, live=True))
+    prefix = plugin_asset_prefix("fixture", StampedTree(tmp_path, live=True).stamp())
     client = TestClient(Starlette(routes=build_plugin_routes([plugin])))
     answer = client.get(f"{prefix}/index.js")
     assert answer.status_code == 200
@@ -290,7 +297,7 @@ def test_a_tree_past_the_bound_is_not_stamped(tmp_path: Path) -> None:
     plugin = _fixture_plugin(tmp_path)
     tree = StampedTree(tmp_path, live=True, max_files=3)
     assert tree.stamp() is None
-    prefix = plugin_asset_prefix("fixture", tree)
+    prefix = plugin_asset_prefix("fixture", tree.stamp())
     assert prefix == "/plugin-static/fixture"
     answer = _plugin_client(plugin, tree).get(f"{prefix}/index.js")
     assert answer.headers["cache-control"] == "no-cache"
@@ -303,18 +310,18 @@ def test_a_rewrite_that_restores_size_and_time_is_not_the_stamped_file(tmp_path:
     the next stamp names its bytes."""
     plugin = _fixture_plugin(tmp_path)
     tree = StampedTree(tmp_path, live=True)
-    prefix = plugin_asset_prefix("fixture", tree)
+    prefix = plugin_asset_prefix("fixture", tree.stamp())
     client = _plugin_client(plugin, tree)
     part = tmp_path / "part.js"
     times = (499_187_700_000_000_000, 499_187_700_000_000_000)
     os.utime(part, ns=times)
-    prefix = plugin_asset_prefix("fixture", tree)
+    prefix = plugin_asset_prefix("fixture", tree.stamp())
     part.write_text("export const part = 9;\n")  # the same size as before
     os.utime(part, ns=times)
     answer = client.get(f"{prefix}/part.js")
     assert answer.text == "export const part = 9;\n"
     assert answer.headers["cache-control"] == "no-cache"
-    assert plugin_asset_prefix("fixture", tree) != prefix
+    assert plugin_asset_prefix("fixture", tree.stamp()) != prefix
 
 
 def test_tooling_under_a_plugin_directory_is_not_part_of_its_stamp(tmp_path: Path) -> None:

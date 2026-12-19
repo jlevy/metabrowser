@@ -87,6 +87,26 @@ check(
   JSON.stringify(contextualCase),
 );
 
+const dottedI = matcher.prepareQuery("docs/i\u0307");
+check(
+  "path-aware eligibility preserves lowercase expansions and original UTF-16 offsets",
+  JSON.stringify(dottedI("docs/İ.txt")?.matchRanges) === JSON.stringify([{ start: 0, end: 6 }]),
+);
+check(
+  "eligibility needs the lowercase expansion, not just the base letter",
+  !dottedI("docs/I.txt"),
+);
+const astral = matcher.prepareQuery("😀𐐨");
+check(
+  "eligibility matches astral code points and highlights full surrogate pairs",
+  JSON.stringify(astral("docs/😀𐐀.js")?.matchRanges) === JSON.stringify([{ start: 5, end: 9 }]),
+);
+check("eligibility rejects reversed astral code points", astral("docs/𐐀😀.js") === null);
+check(
+  "a lone surrogate does not become eligible by matching half a code point",
+  matcher.matchPath("\ud83d", "docs/😀.js") === null,
+);
+
 const boundaryChoice = matcher.matchPath("srcapp", "src/metabrowser/static/app.js");
 check(
   "alignment honors boundary priority instead of the first eligible letters",

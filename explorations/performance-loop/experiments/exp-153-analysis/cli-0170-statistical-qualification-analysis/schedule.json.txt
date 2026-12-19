@@ -1,0 +1,1594 @@
+{
+  "schema": "cli-0170-statistical-qualification-design/v1",
+  "seed": "cli-0170-statistical-qualification-001-allocation-v1",
+  "experiment_id": "cli-0170-statistical-qualification-001",
+  "roles": [
+    "published",
+    "earlier",
+    "held"
+  ],
+  "counts": {
+    "shards": 8,
+    "triplets": 128,
+    "aa_pairs": 32,
+    "captures": 448
+  },
+  "shards": [
+    {
+      "id": "h01",
+      "units": [
+        {
+          "id": "h01-u01",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h01-u02",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h01-u03",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h01-u04",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h01-u05",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h01-u06",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h01-u07",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h01-u08",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h01-u09",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h01-u10",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h01-u11",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h01-u12",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h01-u13",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h01-u14",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h01-u15",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h01-u16",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h01-u17",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h01-u18",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h01-u19",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h01-u20",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h02",
+      "units": [
+        {
+          "id": "h02-u01",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h02-u02",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h02-u03",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h02-u04",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h02-u05",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h02-u06",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h02-u07",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h02-u08",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h02-u09",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h02-u10",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h02-u11",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h02-u12",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h02-u13",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h02-u14",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h02-u15",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h02-u16",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h02-u17",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h02-u18",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h02-u19",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h02-u20",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h03",
+      "units": [
+        {
+          "id": "h03-u01",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h03-u02",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h03-u03",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h03-u04",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h03-u05",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h03-u06",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h03-u07",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h03-u08",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h03-u09",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h03-u10",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h03-u11",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h03-u12",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h03-u13",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h03-u14",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h03-u15",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h03-u16",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h03-u17",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h03-u18",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h03-u19",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h03-u20",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h04",
+      "units": [
+        {
+          "id": "h04-u01",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h04-u02",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h04-u03",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h04-u04",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h04-u05",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h04-u06",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h04-u07",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h04-u08",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h04-u09",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h04-u10",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h04-u11",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h04-u12",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h04-u13",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h04-u14",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h04-u15",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h04-u16",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h04-u17",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h04-u18",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h04-u19",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h04-u20",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h05",
+      "units": [
+        {
+          "id": "h05-u01",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h05-u02",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h05-u03",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h05-u04",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h05-u05",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h05-u06",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h05-u07",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h05-u08",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h05-u09",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h05-u10",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h05-u11",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h05-u12",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h05-u13",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h05-u14",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h05-u15",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h05-u16",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h05-u17",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h05-u18",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h05-u19",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h05-u20",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h06",
+      "units": [
+        {
+          "id": "h06-u01",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h06-u02",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h06-u03",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h06-u04",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h06-u05",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h06-u06",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h06-u07",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h06-u08",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h06-u09",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h06-u10",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h06-u11",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h06-u12",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h06-u13",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h06-u14",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h06-u15",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h06-u16",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h06-u17",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h06-u18",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h06-u19",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h06-u20",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h07",
+      "units": [
+        {
+          "id": "h07-u01",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h07-u02",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h07-u03",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h07-u04",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h07-u05",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h07-u06",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h07-u07",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h07-u08",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h07-u09",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h07-u10",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h07-u11",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h07-u12",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h07-u13",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h07-u14",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h07-u15",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h07-u16",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h07-u17",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h07-u18",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h07-u19",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h07-u20",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h08",
+      "units": [
+        {
+          "id": "h08-u01",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h08-u02",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h08-u03",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h08-u04",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "published",
+            "held"
+          ]
+        },
+        {
+          "id": "h08-u05",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h08-u06",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h08-u07",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h08-u08",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "y",
+            "x"
+          ]
+        },
+        {
+          "id": "h08-u09",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h08-u10",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h08-u11",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h08-u12",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h08-u13",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h08-u14",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "held",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h08-u15",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "published",
+            "earlier"
+          ]
+        },
+        {
+          "id": "h08-u16",
+          "kind": "triplet",
+          "roles": [
+            "held",
+            "earlier",
+            "published"
+          ]
+        },
+        {
+          "id": "h08-u17",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        },
+        {
+          "id": "h08-u18",
+          "kind": "triplet",
+          "roles": [
+            "published",
+            "earlier",
+            "held"
+          ]
+        },
+        {
+          "id": "h08-u19",
+          "kind": "aa",
+          "roles": [
+            "held",
+            "held"
+          ],
+          "aa_labels": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "id": "h08-u20",
+          "kind": "triplet",
+          "roles": [
+            "earlier",
+            "held",
+            "published"
+          ]
+        }
+      ]
+    }
+  ]
+}

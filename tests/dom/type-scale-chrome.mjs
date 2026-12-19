@@ -127,44 +127,39 @@ try {
   await waitFor(
     "document.querySelector('.github-pull-header .page-header-line') !== null && document.querySelector('#tab-pulls .github-pulls-row') !== null",
   );
-  // The list's refresh and the page's, so the connection line and the status line say what
-  // they settle on: "Updated just now" and "Fetched just now via GitHub CLI".
+  // The list's count and the PR's settled author row have no routine freshness line.
   await waitFor(
-    "/Updated/.test(document.querySelector('.github-pulls-connection')?.textContent ?? '') && /Fetched/.test(document.querySelector('.github-pull-freshness')?.textContent ?? '')",
+    "document.querySelector('.github-pulls-status .github-pulls-total-line .summary-number') !== null && document.querySelector('.github-pull-header .github-pull-action')?.textContent && document.querySelector('.github-pull-note')?.hidden",
   );
   phase("pull request");
   const pulls = "the Pulls panel";
   await role(pulls, "list text", "#tab-pulls .github-pulls-title");
   await role(pulls, "list text", "#tab-pulls .github-pulls-number");
-  await role(pulls, "list text", "#tab-pulls .github-pulls-author");
   await role(pulls, "list text", "#tab-pulls .github-pulls-age");
-  await role(pulls, "list text", ".github-pulls-connection-text");
+  await role(pulls, "list text", ".github-pulls-status");
   await role(pulls, "control", ".github-pulls-filters .chip");
   await role(pulls, "label", ".nav-tab-bar .tab-btn");
   await role(pulls, "hint strip", ".nav-shortcut-label");
-  await accompanies(pulls, "#tab-pulls .github-pulls-author", "#tab-pulls .github-pulls-number");
   await accompanies(pulls, "#tab-pulls .github-pulls-age", "#tab-pulls .github-pulls-title");
-  await accompanies(pulls, ".github-pulls-connection-text", "#tab-pulls .github-pulls-title");
-  // The age's column is 5ch of the row's type, and the longest compact age is four
-  // characters, "12mo": written into a row's age, it is whole inside the column.
+  await accompanies(pulls, ".github-pulls-status", "#tab-pulls .github-pulls-title");
+  // The longest compact age stays whole in the metadata line.
   const longestAge = await evaluate(`(async () => {
     const age = [...document.querySelectorAll("#tab-pulls .github-pulls-age")].find((e) => e.getClientRects().length);
     const saved = age.textContent;
     age.textContent = "12mo";
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const row = age.closest(".github-pulls-row").getBoundingClientRect();
+    const row = age.closest(".github-pulls-tail").getBoundingClientRect();
     const box = age.getBoundingClientRect();
     const range = document.createRange();
     range.selectNodeContents(age);
     const text = range.getBoundingClientRect();
-    const column = Number.parseFloat(getComputedStyle(age.closest(".github-pulls-row")).gridTemplateColumns.split(" ").pop());
-    const read = { text: Math.round(text.width * 100) / 100, box: Math.round(box.width * 100) / 100, column: Math.round(column * 100) / 100, cut: age.scrollWidth > age.clientWidth, inside: text.right <= row.right + 0.5 };
+    const read = { text: Math.round(text.width * 100) / 100, box: Math.round(box.width * 100) / 100, cut: age.scrollWidth > age.clientWidth, inside: text.right <= row.right + 0.5 };
     age.textContent = saved;
     return read;
   })()`);
   check(
-    `${pulls}: the longest age, "12mo", is whole in its column`,
-    !longestAge.cut && longestAge.inside && longestAge.text <= longestAge.column,
+    `${pulls}: the longest age, "12mo", is whole beside the diff toggle`,
+    !longestAge.cut && longestAge.inside && longestAge.text <= longestAge.box + 0.5,
     JSON.stringify(longestAge),
   );
   process.stderr.write(`measured 12mo ${JSON.stringify(longestAge)}\n`);
@@ -175,10 +170,9 @@ try {
     const element = document.createElement("div");
     element.className = "source-freshness";
     document.getElementById("tree-pane").append(element);
-    const label = document.createElement("button");
-    label.type = "button";
+    const label = document.createElement("span");
     label.className = "source-freshness-label";
-    label.textContent = "Fetched just now";
+    label.textContent = "Refreshing…";
     element.replaceChildren(label);
     const size = (node) => Number.parseFloat(getComputedStyle(node).fontSize);
     const row = [...document.querySelectorAll("#tab-pulls .github-pulls-title")].find((e) => e.getClientRects().length);
@@ -196,15 +190,20 @@ try {
   await role(header, "page title", ".github-pull-header .github-pull-title-text");
   await role(header, "reading text", ".github-pull-header .github-pull-action");
   await role(header, "reading text", ".github-pull-opened .github-pull-age");
-  await role(header, "reading text", ".github-pull-freshness");
   await role(header, "control", ".github-pull-header .github-pull-state");
   await role(header, "control", ".github-pull-label");
   await role(header, "label", "#preview-pane .tab-bar .tab-btn");
-  await accompanies(header, ".github-pull-freshness", ".github-pull-header .github-pull-action");
   await accompanies(header, ".github-pull-opened .github-pull-quiet", ".github-pull-action");
+  await waitFor(
+    "/^(Refreshed|Last fetched) /.test(document.querySelector('#nav-refresh')?.getAttribute('aria-description') ?? '')",
+  );
+  await hover("#nav-refresh");
+  await role("the Refresh receipt", "tooltip", ".custom-tooltip.visible");
+  await chrome.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+  await evaluate("window.MetabrowserTooltip.hide()");
   // The full record's conversation paints once its description's Markdown arrives, or its
-  // hold's bound passes (DESCRIPTION_HOLD_MS in pull-page.js): its review comments' cards
-  // are drawn then, which can be after the freshness line says Fetched.
+  // hold's bound passes (DESCRIPTION_HOLD_MS in pull-page.js). Its review comment cards
+  // are drawn then.
   await waitFor("document.querySelector('.github-pull-card-head .github-pull-file') !== null");
   const conversation = "a pull request's Conversation";
   await role(conversation, "reading text", ".github-pull-card-head");
@@ -228,7 +227,7 @@ try {
   phase("conversation");
 
   // Checks: its summary and each check are the main view's secondary text.
-  await click("#preview-pane .tab-bar .tab-btn:nth-child(3)");
+  await click("#preview-pane .tab-bar .tab-btn[href$='/checks']");
   await waitFor("document.querySelector('.github-pull-checks li') !== null");
   const checksTab = "a pull request's Checks";
   await role(checksTab, "reading text", ".github-pull-checks li");

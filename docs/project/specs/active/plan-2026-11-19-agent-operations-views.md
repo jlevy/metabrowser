@@ -4,13 +4,16 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft for the owner’s review, revised for reviews A and B on
-jlevy/metabrowser#623. It builds on the
+**Status:** The agent homes, catalog, session, log, and chart views landed in Phases 1
+and 2 (#636, #639, #640, #648, #654, and #655). The later phases remain tracked under
+`mb-elct`.
+
+The design was reviewed in #623 and builds on the
 [agent home visibility research brief](../../research/research-2026-11-19-agent-home-visibility.md),
 which surveys every file format under `~/.claude` and `~/.codex` and recommends an
 `agents` plugin built only on the public plugin contract.
-Bead `mb-d7q6` tracks the research; this plan’s beads are created when the owner accepts
-it. [Open Questions](#open-questions) lists what the owner decides.
+Bead `mb-d7q6` tracks the research.
+[Open Questions](#open-questions) lists the design questions and decisions.
 
 ## The Owner’s Words
 
@@ -367,7 +370,8 @@ of scope and puts a new page on the `folder` kind instead (its Decision 19).
     colored by event kind at close zoom.
   - Clicking a bar opens its session.
   - The rendering technique (DOM, SVG, or canvas) and its bounds are set from a Chrome
-    measurement, per [rendering large content](../../../large-content-rendering.md).
+    measurement, per
+    [rendering large content](../../../arch-large-content-rendering.md).
 
 - **Live events.** One merged, following tail of new events across running sessions,
   colored by kind.
@@ -512,7 +516,7 @@ It accelerates the usage family when it is installed:
 - **Doctor:** `metab doctor` gains an optional-dependency report, which names
   `urollup`’s presence, version, and floor.
   It follows the
-  [command-line dependencies plan](plan-2026-11-18-cli-dependencies-and-doctor.md),
+  [command-line dependencies plan](../done/plan-2026-11-18-cli-dependencies-and-doctor.md),
   which covers required dependencies only.
 
 Later, `urollup` can also produce the events family in the same shape, and its planned
@@ -742,10 +746,10 @@ masking. This plan adds:
 ## References
 
 - [Agent home visibility research brief](../../research/research-2026-11-19-agent-home-visibility.md)
-- [Plugin Authoring](../../../plugins.md)
+- [Plugin Authoring](../../../plugin-sdk-reference.md)
 - [Parity Registry](../../architecture/arch-parity-registry.md)
-- [Rendering large content](../../../large-content-rendering.md)
-- [Command-line dependencies and doctor plan](plan-2026-11-18-cli-dependencies-and-doctor.md)
+- [Rendering large content](../../../arch-large-content-rendering.md)
+- [Command-line dependencies and doctor plan](../done/plan-2026-11-18-cli-dependencies-and-doctor.md)
 - [Design System](../../../design-system.md)
 - [Object data model plan](plan-2026-11-14-object-data-model-and-views.md)
 

@@ -14,7 +14,8 @@ env:
   METABROWSER_CACHE_DIR: "/tmp/metabrowser-doctor-golden-never-created/cache"
   METABROWSER_STATE_DIR: "/tmp/metabrowser-doctor-golden-never-created/state"
   METABROWSER_EVENT_LOG: "1"
-  METABROWSER_MAX_FIRST_CLONE_KB: "1"
+  METABROWSER_CACHE_RESERVE_MB: "0"
+  SOFTSCHEMA_PURE_YAML: "1"
 patterns:
   FAKE_GH: '[^\s"]+/fixtures/github-status/gh'
   FAKE_GIT: '[^\s"]+/fixtures/doctor/git'
@@ -23,7 +24,7 @@ patterns:
   PYTHON: '[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+]* at [^\s"]+'
   INSTALL_LOCATION: '(?:from the source checkout|in the Python environment) [^\s"]+'
   SANDBOX: '[^\s"]+/tryscript-[A-Za-z0-9]+'
-  FREE: '[0-9]+\.[0-9] GB'
+  FREE: '(?:[0-9]+\.[0-9] GB|[0-9]+ MB|under 1 MB)'
 before: >-
   mkdir -m 700 config cache badconfig &&
   mkdir -m 755 shared &&
@@ -52,23 +53,25 @@ minimum to compare; `tests/test_doctor.py` covers that comparison.
 The patterns elide what the host decides: the `metab` version and executable, the
 Python, the install location, and the free space.
 A source checkout may keep its Python virtual environment on an external scratch volume.
-`METABROWSER_MAX_FIRST_CLONE_KB` admits a first clone of 1 KB, so the cache check warns
-of low free space only on a full volume; `tests/test_doctor.py` covers that warning.
+`METABROWSER_CACHE_RESERVE_MB` is 0, so the cache check never warns of low free space;
+`tests/test_doctor.py` covers that warning.
 
 ## Test: a clean setup, as text
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor 2>/dev/null
 metab --doctor: open_in browser (environment); --present looks for no app
-metab --doctor: 16 plugin(s) OK
+metab --doctor: 18 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
-  diff: requires structured
+  diff: requires structured, pdf, markdown
   event-log: requires agents
   folder: requires markdown
   fsqlite: requires sqlite, table
-  github: requires markdown
+  github: requires markdown, diff
+  markdown: requires pdf
+  softschema: requires structured, table
   sqlite: requires table
   structured: requires table
   unknown-jsonl: requires agents
@@ -80,12 +83,26 @@ metab: ok: metab [METAB_VERSION]
   version: [METAB_VERSION]
   executable: [EXECUTABLE]
   python: [PYTHON]
+  SoftSchema YAML parser: pure
   installed: [INSTALL_LOCATION]
   app: not looked for
+  version policy: checks the app's declared minimum when known and tool capability/security floors; does not query the latest release
+  GitHub capabilities: missing, old, or signed-out gh prevents opening uncached pull requests; local folders and cached pull requests remain usable subject to the Git and cache checks; missing_scope limits uncached access to public repositories
+  scope: this process's effective configuration and executables; rerun in the same launch environment after a fix, or use the app's Check Setup for its servers
+  exit status: 0 allows warnings about affected capabilities; 1 means at least one reported problem; inspect its check for the affected operation and fix, and inspect the GitHub state
+  rerun: [EXECUTABLE] --doctor --json
+  help: [EXECUTABLE] --help
+  documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
+  agent handoff: share this JSON report with the failing command and its error; built-in structured details omit token values and arbitrary configuration values, but paths, accounts, plugin/discovery diagnostics and other text may contain private data; review the complete report before sharing
 git: ok: git version 2.56.1, which meets every floor
   executable: [FAKE_GIT]
   version: git version 2.56.1
   file ages: available
+  cloning and fetching: available; meets the security floor
+  partial-clone revisions: available; meets the security and partial-clone floors
+  unaffected: browsing local folders and their filesystem times needs no Git
+  after upgrading: ensure the intended git is on PATH, then rerun Doctor; the executable above is the one this process uses
+  documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
 config: ok: the configuration directory is private
   directory: [SANDBOX]/config
   source: METABROWSER_CONFIG_DIR
@@ -109,7 +126,7 @@ This is the report the app’s Check Setup… reads.
 $ metab --doctor --json
 {
   "ok": true,
-  "plugin_count": 16,
+  "plugin_count": 18,
   "problems": [],
   "open_in": {
     "value": "browser",
@@ -140,11 +157,11 @@ $ metab --doctor --json
       "id": "plugins",
       "title": "Plugins",
       "state": "ok",
-      "summary": "16 plugins and the packaged cache record contracts check out",
+      "summary": "18 plugins and the packaged cache record contracts check out",
       "details": [
         {
           "name": "plugins",
-          "value": "16"
+          "value": "18"
         }
       ],
       "remedy": null
@@ -189,12 +206,48 @@ $ metab --doctor --json
           "value": "[PYTHON]"
         },
         {
+          "name": "SoftSchema YAML parser",
+          "value": "pure"
+        },
+        {
           "name": "installed",
           "value": "[INSTALL_LOCATION]"
         },
         {
           "name": "app",
           "value": "not looked for"
+        },
+        {
+          "name": "version policy",
+          "value": "checks the app's declared minimum when known and tool capability/security floors; does not query the latest release"
+        },
+        {
+          "name": "GitHub capabilities",
+          "value": "missing, old, or signed-out gh prevents opening uncached pull requests; local folders and cached pull requests remain usable subject to the Git and cache checks; missing_scope limits uncached access to public repositories"
+        },
+        {
+          "name": "scope",
+          "value": "this process's effective configuration and executables; rerun in the same launch environment after a fix, or use the app's Check Setup for its servers"
+        },
+        {
+          "name": "exit status",
+          "value": "0 allows warnings about affected capabilities; 1 means at least one reported problem; inspect its check for the affected operation and fix, and inspect the GitHub state"
+        },
+        {
+          "name": "rerun",
+          "value": "[EXECUTABLE] --doctor --json"
+        },
+        {
+          "name": "help",
+          "value": "[EXECUTABLE] --help"
+        },
+        {
+          "name": "documentation",
+          "value": "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup"
+        },
+        {
+          "name": "agent handoff",
+          "value": "share this JSON report with the failing command and its error; built-in structured details omit token values and arbitrary configuration values, but paths, accounts, plugin/discovery diagnostics and other text may contain private data; review the complete report before sharing"
         }
       ],
       "remedy": null
@@ -216,6 +269,26 @@ $ metab --doctor --json
         {
           "name": "file ages",
           "value": "available"
+        },
+        {
+          "name": "cloning and fetching",
+          "value": "available; meets the security floor"
+        },
+        {
+          "name": "partial-clone revisions",
+          "value": "available; meets the security and partial-clone floors"
+        },
+        {
+          "name": "unaffected",
+          "value": "browsing local folders and their filesystem times needs no Git"
+        },
+        {
+          "name": "after upgrading",
+          "value": "ensure the intended git is on PATH, then rerun Doctor; the executable above is the one this process uses"
+        },
+        {
+          "name": "documentation",
+          "value": "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup"
         }
       ],
       "remedy": null
@@ -298,11 +371,13 @@ metab --doctor: 2 problem(s):
 plugin requirements:
   agents: requires structured
   delimited: requires table
-  diff: requires structured
+  diff: requires structured, pdf, markdown
   event-log: requires agents
   folder: requires markdown
   fsqlite: requires sqlite, table
-  github: requires markdown
+  github: requires markdown, diff
+  markdown: requires pdf
+  softschema: requires structured, table
   sqlite: requires table
   structured: requires table
   unknown-jsonl: requires agents
@@ -314,12 +389,26 @@ metab: ok: metab [METAB_VERSION]
   version: [METAB_VERSION]
   executable: [EXECUTABLE]
   python: [PYTHON]
+  SoftSchema YAML parser: pure
   installed: [INSTALL_LOCATION]
   app: not looked for
+  version policy: checks the app's declared minimum when known and tool capability/security floors; does not query the latest release
+  GitHub capabilities: missing, old, or signed-out gh prevents opening uncached pull requests; local folders and cached pull requests remain usable subject to the Git and cache checks; missing_scope limits uncached access to public repositories
+  scope: this process's effective configuration and executables; rerun in the same launch environment after a fix, or use the app's Check Setup for its servers
+  exit status: 0 allows warnings about affected capabilities; 1 means at least one reported problem; inspect its check for the affected operation and fix, and inspect the GitHub state
+  rerun: [EXECUTABLE] --doctor --json
+  help: [EXECUTABLE] --help
+  documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
+  agent handoff: share this JSON report with the failing command and its error; built-in structured details omit token values and arbitrary configuration values, but paths, accounts, plugin/discovery diagnostics and other text may contain private data; review the complete report before sharing
 git: ok: git version 2.56.1, which meets every floor
   executable: [FAKE_GIT]
   version: git version 2.56.1
   file ages: available
+  cloning and fetching: available; meets the security floor
+  partial-clone revisions: available; meets the security and partial-clone floors
+  unaffected: browsing local folders and their filesystem times needs no Git
+  after upgrading: ensure the intended git is on PATH, then rerun Doctor; the executable above is the one this process uses
+  documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
 config: problem: the configuration directory does not exist, and metab cannot create it: / is not writable by this user
   directory: /nonexistent/metabrowser-doctor-golden/config
   source: METABROWSER_CONFIG_DIR
@@ -342,12 +431,17 @@ event_log: ok: no event log is written yet; the first server creates its directo
 A warning never changes the exit status: a folder is served without cloning anything.
 
 ```console
-$ FAKE_GIT_VERSION=apple-old METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A4 '^git:' doctor.txt
+$ FAKE_GIT_VERSION=apple-old METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A9 '^git:' doctor.txt
 exit: 0
 git: warning: git version 2.39.5 (Apple Git-154) is below the floor for cloning, 2.43.7 or a patched release at least 2.50.1 on a newer track, so metab clones no Git source and shows no branch or tag of a checkout
   executable: [FAKE_GIT]
   version: git version 2.39.5 (Apple Git-154)
   file ages: needs Git 2.53 or newer, so a Git revision shows no By age
+  cloning and fetching: unavailable; needs Git 2.43.7 or a patched release at least 2.50.1 on a newer track with the required security patches
+  partial-clone revisions: unavailable; needs the security floor and Git 2.45.4 or a patched release at least 2.50.1 on a newer track
+  unaffected: browsing local folders and their filesystem times needs no Git
+  after upgrading: ensure the intended git is on PATH, then rerun Doctor; the executable above is the one this process uses
+  documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
   fix: Update Git with the package manager that installed it, or from Git's downloads. https://git-scm.com/downloads
 ? 0
 ```
@@ -355,12 +449,17 @@ git: warning: git version 2.39.5 (Apple Git-154) is below the floor for cloning,
 ## Test: a Git below a partial clone’s release
 
 ```console
-$ FAKE_GIT_VERSION=before-partial-clone METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A4 '^git:' doctor.txt
+$ FAKE_GIT_VERSION=before-partial-clone METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A9 '^git:' doctor.txt
 exit: 0
 git: warning: git version 2.44.4 shows no branch or tag of a partial clone, which needs 2.45.4 or a patched release at least 2.50.1 on a newer track
   executable: [FAKE_GIT]
   version: git version 2.44.4
   file ages: needs Git 2.53 or newer, so a Git revision shows no By age
+  cloning and fetching: available; meets the security floor
+  partial-clone revisions: unavailable; needs the security floor and Git 2.45.4 or a patched release at least 2.50.1 on a newer track
+  unaffected: browsing local folders and their filesystem times needs no Git
+  after upgrading: ensure the intended git is on PATH, then rerun Doctor; the executable above is the one this process uses
+  documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
   fix: Update Git with the package manager that installed it, or from Git's downloads. https://git-scm.com/downloads
 ? 0
 ```
@@ -372,12 +471,17 @@ that meets every floor for cloning still shows a revision no By age.
 The report says so, and says which release it needs, and the exit status stays 0.
 
 ```console
-$ FAKE_GIT_VERSION=before-file-ages METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A4 '^git:' doctor.txt
+$ FAKE_GIT_VERSION=before-file-ages METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A9 '^git:' doctor.txt
 exit: 0
 git: warning: File ages on Git revisions need Git 2.53 or newer (found 2.50.1)
   executable: [FAKE_GIT]
   version: git version 2.50.1
   file ages: needs Git 2.53 or newer, so a Git revision shows no By age
+  cloning and fetching: available; meets the security floor
+  partial-clone revisions: available; meets the security and partial-clone floors
+  unaffected: browsing local folders and their filesystem times needs no Git
+  after upgrading: ensure the intended git is on PATH, then rerun Doctor; the executable above is the one this process uses
+  documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
   fix: Update Git with the package manager that installed it, or from Git's downloads. https://git-scm.com/downloads
 ? 0
 ```
@@ -385,12 +489,17 @@ git: warning: File ages on Git revisions need Git 2.53 or newer (found 2.50.1)
 ## Test: a Git that names no version
 
 ```console
-$ FAKE_GIT_VERSION=unreadable METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A4 '^git:' doctor.txt
+$ FAKE_GIT_VERSION=unreadable METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A9 '^git:' doctor.txt
 exit: 0
 git: warning: git at [FAKE_GIT] did not name a version metab can read
   executable: [FAKE_GIT]
   version: a build of git that names no version
   file ages: needs Git 2.53 or newer, so a Git revision shows no By age
+  cloning and fetching: unavailable; needs Git 2.43.7 or a patched release at least 2.50.1 on a newer track with the required security patches
+  partial-clone revisions: unavailable; needs the security floor and Git 2.45.4 or a patched release at least 2.50.1 on a newer track
+  unaffected: browsing local folders and their filesystem times needs no Git
+  after upgrading: ensure the intended git is on PATH, then rerun Doctor; the executable above is the one this process uses
+  documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
   fix: Update Git with the package manager that installed it, or from Git's downloads. https://git-scm.com/downloads
 ? 0
 ```
@@ -422,11 +531,13 @@ metab --doctor: 1 problem(s):
 plugin requirements:
   agents: requires structured
   delimited: requires table
-  diff: requires structured
+  diff: requires structured, pdf, markdown
   event-log: requires agents
   folder: requires markdown
   fsqlite: requires sqlite, table
-  github: requires markdown
+  github: requires markdown, diff
+  markdown: requires pdf
+  softschema: requires structured, table
   sqlite: requires table
   structured: requires table
   unknown-jsonl: requires agents
@@ -438,15 +549,30 @@ metab: ok: metab [METAB_VERSION]
   version: [METAB_VERSION]
   executable: [EXECUTABLE]
   python: [PYTHON]
+  SoftSchema YAML parser: pure
   installed: [INSTALL_LOCATION]
   app: not looked for
+  version policy: checks the app's declared minimum when known and tool capability/security floors; does not query the latest release
+  GitHub capabilities: missing, old, or signed-out gh prevents opening uncached pull requests; local folders and cached pull requests remain usable subject to the Git and cache checks; missing_scope limits uncached access to public repositories
+  scope: this process's effective configuration and executables; rerun in the same launch environment after a fix, or use the app's Check Setup for its servers
+  exit status: 0 allows warnings about affected capabilities; 1 means at least one reported problem; inspect its check for the affected operation and fix, and inspect the GitHub state
+  rerun: [EXECUTABLE] --doctor --json
+  help: [EXECUTABLE] --help
+  documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
+  agent handoff: share this JSON report with the failing command and its error; built-in structured details omit token values and arbitrary configuration values, but paths, accounts, plugin/discovery diagnostics and other text may contain private data; review the complete report before sharing
 git: ok: git version 2.56.1, which meets every floor
   executable: [FAKE_GIT]
   version: git version 2.56.1
   file ages: available
+  cloning and fetching: available; meets the security floor
+  partial-clone revisions: available; meets the security and partial-clone floors
+  unaffected: browsing local folders and their filesystem times needs no Git
+  after upgrading: ensure the intended git is on PATH, then rerun Doctor; the executable above is the one this process uses
+  documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
 config: problem: The Metabrowser storage directory is accessible to other users (mode 0755). Run chmod 700 on it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own.
   directory: [SANDBOX]/shared
   source: METABROWSER_CONFIG_DIR
+  fix: Correct the storage ownership, permissions, or path problem above, or set METABROWSER_CONFIG_DIR to a private absolute directory you own. Change the environment that launches metab; relaunch the app if applicable, then rerun Doctor.
 cache: ok: the cache directory is private and writable
   directory: [SANDBOX]/cache
   source: METABROWSER_CACHE_DIR
@@ -478,7 +604,7 @@ cache: ok: the cache directory is private and writable
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab --doctor --json 2>/dev/null
 {
   "ok": false,
-  "plugin_count": 16,
+  "plugin_count": 18,
   "problems": [
     "cache: METABROWSER_CACHE_DIR must be a nonempty absolute path without '..' components."
   ],
@@ -511,11 +637,11 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab --doct
       "id": "plugins",
       "title": "Plugins",
       "state": "ok",
-      "summary": "16 plugins and the packaged cache record contracts check out",
+      "summary": "18 plugins and the packaged cache record contracts check out",
       "details": [
         {
           "name": "plugins",
-          "value": "16"
+          "value": "18"
         }
       ],
       "remedy": null
@@ -560,12 +686,48 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab --doct
           "value": "[PYTHON]"
         },
         {
+          "name": "SoftSchema YAML parser",
+          "value": "pure"
+        },
+        {
           "name": "installed",
           "value": "[INSTALL_LOCATION]"
         },
         {
           "name": "app",
           "value": "not looked for"
+        },
+        {
+          "name": "version policy",
+          "value": "checks the app's declared minimum when known and tool capability/security floors; does not query the latest release"
+        },
+        {
+          "name": "GitHub capabilities",
+          "value": "missing, old, or signed-out gh prevents opening uncached pull requests; local folders and cached pull requests remain usable subject to the Git and cache checks; missing_scope limits uncached access to public repositories"
+        },
+        {
+          "name": "scope",
+          "value": "this process's effective configuration and executables; rerun in the same launch environment after a fix, or use the app's Check Setup for its servers"
+        },
+        {
+          "name": "exit status",
+          "value": "0 allows warnings about affected capabilities; 1 means at least one reported problem; inspect its check for the affected operation and fix, and inspect the GitHub state"
+        },
+        {
+          "name": "rerun",
+          "value": "[EXECUTABLE] --doctor --json"
+        },
+        {
+          "name": "help",
+          "value": "[EXECUTABLE] --help"
+        },
+        {
+          "name": "documentation",
+          "value": "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup"
+        },
+        {
+          "name": "agent handoff",
+          "value": "share this JSON report with the failing command and its error; built-in structured details omit token values and arbitrary configuration values, but paths, accounts, plugin/discovery diagnostics and other text may contain private data; review the complete report before sharing"
         }
       ],
       "remedy": null
@@ -587,6 +749,26 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab --doct
         {
           "name": "file ages",
           "value": "available"
+        },
+        {
+          "name": "cloning and fetching",
+          "value": "available; meets the security floor"
+        },
+        {
+          "name": "partial-clone revisions",
+          "value": "available; meets the security and partial-clone floors"
+        },
+        {
+          "name": "unaffected",
+          "value": "browsing local folders and their filesystem times needs no Git"
+        },
+        {
+          "name": "after upgrading",
+          "value": "ensure the intended git is on PATH, then rerun Doctor; the executable above is the one this process uses"
+        },
+        {
+          "name": "documentation",
+          "value": "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup"
         }
       ],
       "remedy": null
@@ -623,7 +805,11 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab --doct
           "value": "METABROWSER_CACHE_DIR"
         }
       ],
-      "remedy": null
+      "remedy": {
+        "text": "Unset METABROWSER_CACHE_DIR to use its default, or set it to a nonempty absolute path without '..' components. Set METABROWSER_CACHE_DIR and METABROWSER_CONFIG_DIR to separate, non-overlapping directories. Change the environment that launches metab; relaunch the app if applicable, then rerun Doctor.",
+        "command": null,
+        "url": null
+      }
     },
     {
       "id": "event_log",

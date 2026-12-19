@@ -20,12 +20,16 @@
 // the population the shares are of is for screen readers only, so it is not in the text;
 // a step with one prints it apart as `caption`. A hover step prints the segments marked
 // as hovered and the tooltip the shell would show, with the handle it is anchored on, the
-// legend entry or the segment the pointer is on. Exits 1 on a failed invariant.
+// legend entry or the segment the pointer is on. Each step also prints the compact
+// treemap's box under the breakdown, which follows the breakdown's answer: left out, its
+// skeleton, unavailable, or drawn, and whether it has asked for its own deep tree. Exits 1
+// on a failed invariant.
 
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const vm = require("node:vm");
+const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const sourceRoot = path.join(repoRoot, "src/metabrowser");
@@ -84,6 +88,21 @@ class FakeElement {
       this.children.push(child);
     }
   }
+  insertBefore(child, before) {
+    if (before === null) {
+      this.append(child);
+      return child;
+    }
+    child.remove();
+    const position = this.children.indexOf(before);
+    if (position < 0) {
+      throw new Error("reference child is missing");
+    }
+    child.parentNode = this;
+    this.children.splice(position, 0, child);
+    return child;
+  }
+
   replaceChildren(...children) {
     this.children = [];
     this.html = "";
@@ -103,6 +122,11 @@ class FakeElement {
   }
   addEventListener(type, listener) {
     this.listeners[type] = listener;
+  }
+  removeEventListener(type, listener) {
+    if (this.listeners[type] === listener) {
+      delete this.listeners[type];
+    }
   }
   closest() {
     return null;
@@ -138,7 +162,7 @@ class FakeElement {
   /** What a sighted reader sees: nothing hidden and nothing for screen readers only. */
   get textContent() {
     const visible = this.children.filter(
-      (child) => !child.hidden && !child.classList.contains("sr-only"),
+      (child) => !child.hidden && !child.inert && !child.classList.contains("sr-only"),
     );
     return [
       this.ownText,
@@ -161,6 +185,9 @@ class FakeElement {
     }
     return null;
   }
+  get ownerDocument() {
+    return global.document;
+  }
 }
 
 const windowListeners = new Map();
@@ -168,6 +195,7 @@ global.window = globalThis;
 global.addEventListener = (type, listener) => windowListeners.set(type, listener);
 global.removeEventListener = () => {};
 global.document = { createElement: (tag) => new FakeElement(tag) };
+global.metabrowser = createSdkSandbox().metabrowser;
 document.body = new FakeElement("body");
 global.METABROWSER_SETTINGS = {};
 const originalWarn = console.warn;
@@ -183,6 +211,21 @@ const COMPLETE_ROLLUP = {
   indexed_files: 3,
   max_files: 500000,
   truncated: false,
+  // The folder itself, without its tree, as a depth 0 request answers.
+  node: {
+    name: "docs",
+    path: "docs",
+    type: "dir",
+    state: "complete",
+    total_files: 3,
+    total_size: 3000,
+    unignored_files: 2,
+    unignored_size: 2000,
+    mtime: 1700000000.0,
+    gitignored: false,
+    dominant_ext: ".py",
+    children: null,
+  },
   file_type_breakdown: {
     schema: "file-type-breakdown-v1",
     registry: { schema_version: 1, revision: 1, fingerprint: "session" },
@@ -285,6 +328,7 @@ const rollupError = (status) =>
   function page(dir, firstAnswer) {
     const answers = { next: firstAnswer };
     let requests = 0;
+    let mapRequests = 0;
     // The page's one tooltip, as the shell keeps it: what it shows and the element it is
     // anchored on, until a hide puts it away. A hide within an element puts away only a
     // tooltip anchored there (docs/design-system.md, "A Surface Puts Away Only Its Own
@@ -329,8 +373,18 @@ const rollupError = (status) =>
         },
       },
       viewState: { isActive: () => true, subscribeActive: () => () => {} },
-      watchRollup: (scope, options, onUpdate) =>
-        window.MetabrowserInventoryScope.createInventoryWatch(
+      // Two requests, told apart by shape. The breakdown asks for no tree (depth 0) and
+      // takes every answer a step gives. The section's compact treemap (treemap-compact.js)
+      // asks for the deepest tree, and only once the breakdown says the index has settled;
+      // its watch is counted and never answers, so the map shows its skeleton wherever it
+      // keeps its box. What the map draws from a tree is treemap-compact-session.js's.
+      watchRollup: (scope, options, onUpdate) => {
+        if (options.depth !== 0) {
+          assert(options.depth === "max", `the map asked for depth ${options.depth}`);
+          mapRequests += 1;
+          return { dispose() {}, refresh: async () => {}, stale: () => false };
+        }
+        return window.MetabrowserInventoryScope.createInventoryWatch(
           scope,
           {
             active: options.active,
@@ -349,7 +403,8 @@ const rollupError = (status) =>
             onError: options.onError,
           },
           onUpdate,
-        ),
+        );
+      },
     };
     const controls = createFolderRollupControls(mb);
     const container = new FakeElement("div");
@@ -367,6 +422,19 @@ const rollupError = (status) =>
     const settle = () => new Promise((resolve) => setImmediate(resolve));
     const totals = () => container.querySelector(".folder-totals");
     const summary = () => container.querySelector(".file-type-summary-body");
+    /** The compact treemap's box: left out, its skeleton, unavailable, or drawn. */
+    const mapState = () => {
+      const box = container.querySelector(".tm-compact");
+      if (!box || box.hidden) {
+        return "left out";
+      }
+      const html = box.querySelector(".tm-viewport")?.html ?? "";
+      return html.includes("tm-loading")
+        ? "skeleton"
+        : html.includes("Treemap unavailable.")
+          ? "unavailable"
+          : "drawn";
+    };
     return {
       answers,
       controls,
@@ -382,7 +450,7 @@ const rollupError = (status) =>
           return { totals: "nothing", distribution: container.textContent, retry: false };
         }
         const caption = summary().querySelector(".file-type-summary-caption");
-        return {
+        const shown = {
           totals: shownTotals.html.includes("folder-totals-loading")
             ? "skeleton"
             : shownTotals.querySelector(".folder-totals-table")
@@ -400,7 +468,24 @@ const rollupError = (status) =>
               }
             : {}),
           retry: summary().html.includes("data-file-types-retry"),
+          map: mapState(),
+          mapAsked: mapRequests > 0,
         };
+        // The map's box is decided by the breakdown's answer: no box where the breakdown
+        // offers Retry or the totals have nothing to say, and no deep request while the
+        // breakdown still waits.
+        if (shown.retry || (shown.totals === "nothing" && shown.distribution !== "skeleton")) {
+          assert(shown.map === "left out", `the map kept its box: ${JSON.stringify(shown)}`);
+        }
+        assert(mapRequests <= 1, `the map asked for its tree ${mapRequests} times`);
+        if (shown.distribution === "skeleton") {
+          assert(shown.map === "skeleton", `the map did not wait: ${JSON.stringify(shown)}`);
+          assert(
+            !shown.mapAsked,
+            `the map asked before the index settled: ${JSON.stringify(shown)}`,
+          );
+        }
+        return shown;
       },
       retry() {
         summary().querySelector("[data-file-types-retry]").listeners.click();
@@ -466,7 +551,10 @@ const rollupError = (status) =>
           if (element.dataset.segmentKey !== undefined) {
             return `${rowOf(element)} ${element.dataset.segmentKey}`;
           }
-          const detailsRow = element.parentNode?.parentNode?.parentNode?.parentNode;
+          let detailsRow = element.parentNode;
+          while (detailsRow && detailsRow.dataset.typeKey === undefined) {
+            detailsRow = detailsRow.parentNode;
+          }
           return detailsRow?.dataset.typeKey !== undefined
             ? `Details ${detailsRow.dataset.typeKey}`
             : `not a mark: ${element.className}`;
@@ -481,8 +569,9 @@ const rollupError = (status) =>
             tooltip.html === null
               ? null
               : tooltip.html
-                  .replace(/<br>/g, " ")
+                  .replace(/<br>|<\/div>/g, " ")
                   .replace(/<[^>]*>/g, "")
+                  .replace(/\s+/g, " ")
                   .trim(),
           anchoredOn:
             tooltip.anchor === null
@@ -598,7 +687,7 @@ const rollupError = (status) =>
     const shown = view.read();
     noSkeleton(shown, "a capped index");
     assert(
-      shown.distribution.includes("Only the first 3 files were scanned"),
+      shown.distribution.includes("Index coverage is incomplete (configured file limit: 3 files)"),
       `capped: ${shown.distribution}`,
     );
     transcript["a capped index says its summary is partial"] = shown;
@@ -822,14 +911,20 @@ const rollupError = (status) =>
       ) && unignored.caption === "Share of Files (920 B)",
       `Show ignored off: ${unignored.distribution}`,
     );
+    const detailsBeforeScan = toggle();
     view.answers.next = { path: "docs", index_status: "scanning", node: null };
     await view.inventoryChanged();
-    const rescanning = view.read().distribution;
+    const rescanning = {
+      keptDistribution: view.read().distribution === refreshed.distribution,
+      keptOpenDetails:
+        toggle() === detailsBeforeScan && toggle().attributes["aria-expanded"] === "true",
+    };
+    assert(rescanning.keptDistribution, "a rescan replaced the completed distribution");
+    assert(rescanning.keptOpenDetails, "a rescan replaced the open Details toggle");
     view.answers.next = MANY_TYPES_ROLLUP;
     await view.inventoryChanged();
     const rescanned = state("a rescan answered");
-    assert(rescanning === "skeleton", `a rescan: ${rescanning}`);
-    assert(rescanned.details === "true", "a rescan closed Details");
+    assert(rescanned.details === "true", "the completed rescan closed Details");
     toggle().listeners.click();
     const reclosed = state("Details closed");
     assert(reclosed.details === "false", "Details did not close");
@@ -917,11 +1012,11 @@ const rollupError = (status) =>
     segment.listeners.mouseenter();
     const onSegment = view.hover();
     segment.listeners.mouseleave();
-    // One value, and its family's entry; the name joins the counts on the segment, which
-    // shows none, and the tooltip sits by what the pointer is on.
+    // One value, and its family's entry; the category and the name join the counts on the
+    // segment, which shows neither, and the tooltip sits by what the pointer is on.
     assert(
       same(onSegment.marked, ["Total family:json", "legend family:json"]) &&
-        onSegment.tooltip === `JSON ${entry.tooltip}` &&
+        onSegment.tooltip === `Data JSON ${entry.tooltip}` &&
         onSegment.anchoredOn === "Total family:json",
       `the Total row's JSON segment: ${JSON.stringify(onSegment)}`,
     );
@@ -984,7 +1079,7 @@ const rollupError = (status) =>
     view.segment("Files", "family:markdown").listeners.mouseenter();
     assert(
       same(view.hover().marked, ["Files family:markdown", "legend family:markdown"]) &&
-        view.hover().tooltip === `Markdown ${filesOnly.tooltip}`,
+        view.hover().tooltip === `Documentation Markdown ${filesOnly.tooltip}`,
       "the Files row's segment drew another hover",
     );
     view.segment("Files", "family:markdown").listeners.mouseleave();
@@ -1004,26 +1099,36 @@ const rollupError = (status) =>
       `the bars redrawn under the entry dropped its hover: ${JSON.stringify(redrawn)}`,
     );
 
-    // A rollup with no totals yet empties the legend and leaves the bars as they are, so
-    // only the legend can let go of the hover its entry held.
+    // The incomplete rollup keeps the existing legend entry and its hover.
+    const entryBeforeScan = markdown();
     view.answers.next = { path: "docs", index_status: "scanning", node: null };
     await view.inventoryChanged();
-    const emptied = view.hover();
+    const rescanning = view.hover();
     assert(
-      view.read().distribution === "skeleton" && same(emptied, nothing),
-      `a legend emptied under the pointer kept its hover: ${JSON.stringify(emptied)}`,
+      markdown() === entryBeforeScan && same(rescanning, filesOnly),
+      `a rescan displaced the legend hover: ${JSON.stringify(rescanning)}`,
     );
     view.answers.next = MANY_TYPES_ROLLUP;
     await view.inventoryChanged();
-
-    markdown().listeners.mouseenter();
-    await view.inventoryChanged();
     const repainted = view.hover();
-    assert(same(repainted, nothing), `a repaint kept the hover: ${JSON.stringify(repainted)}`);
-    // The browser enters the rebuilt entry under a pointer that has not moved.
-    markdown().listeners.mouseenter();
-    const reentered = view.hover();
-    assert(same(reentered, filesOnly), "entering the rebuilt entry drew nothing");
+    assert(
+      markdown() === entryBeforeScan && same(repainted, filesOnly),
+      `a completed refresh displaced the stationary legend hover: ${JSON.stringify(repainted)}`,
+    );
+
+    // Double every count and size without changing a family's share. The legend stays
+    // put while the bars replace their model and refresh the tooltip from its new values.
+    const amounts = new Set(["files", "bytes", "indexed_files", "total", "value", "other"]);
+    view.answers.next = JSON.parse(JSON.stringify(MANY_TYPES_ROLLUP), (key, value) =>
+      amounts.has(key) && typeof value === "number" ? 2 * value : value,
+    );
+    await view.inventoryChanged();
+    const recounted = view.hover();
+    assert(
+      markdown() === entryBeforeScan &&
+        same(recounted, { ...filesOnly, tooltip: "300 files · 600 B" }),
+      `new family counts failed to reach the stationary tooltip: ${JSON.stringify(recounted)}`,
+    );
 
     view.panel.dispose();
     const disposed = view.hover();
@@ -1040,9 +1145,8 @@ const rollupError = (status) =>
       "Show ignored turned off under the pointer": toggled,
       "pointer on the Markdown entry, Show ignored off": filesOnly,
       "the folder's sums redrew the bars under the pointer": redrawn,
-      "a rescan emptied the legend under the pointer": emptied,
+      "a rescan kept the legend under the pointer": rescanning,
       "the rollup refreshed under the pointer": repainted,
-      "the browser entered the rebuilt entry": reentered,
       "the section disposed under the pointer": disposed,
     };
   }
@@ -1060,7 +1164,7 @@ const rollupError = (status) =>
       return match[0];
     };
     const shellPage = {
-      MetabrowserFormatters: { age: () => ({ className: "age", label: "3h" }) },
+      MetabrowserFormatters: { ageLabelHtml: () => '<span class="age">3h</span>' },
     };
     shellPage.window = shellPage;
     vm.createContext(shellPage);
@@ -1078,7 +1182,7 @@ const rollupError = (status) =>
        MetabrowserViewHeader.create({
          esc: notDrawnHere,
          servedRoot: notDrawnHere,
-         pathBaseName: notDrawnHere,
+         servedRootName: notDrawnHere,
          ownedControlAttr: notDrawnHere,
          mirrorHeading: notDrawnHere,
          getFileIcon: notDrawnHere,
@@ -1116,15 +1220,16 @@ const rollupError = (status) =>
       `${["formatCountParts", "formatCount", "treeTruncationNoteHtml"].map(lift).join("\n")}
        treeTruncationNoteHtml;`,
     );
-    const note = (maxFiles) => noteHtml(maxFiles).replace(/<[^>]*>/g, "");
+    const note = (maxFiles) =>
+      noteHtml(maxFiles)
+        .replace(/<[^>]*>/g, "")
+        .replaceAll("&lt;", "<")
+        .replaceAll("&gt;", ">");
     const notes = { "3 files": note(3), "1 file": note(1), "no limit named": note(undefined) };
-    assert(
-      notes["3 files"] ===
-        "File list incomplete. Metabrowser stopped after 3 files, so some files and folders are not shown.",
-      `the capped note: ${notes["3 files"]}`,
-    );
-    assert(notes["1 file"].includes("stopped after 1 file,"), `one file: ${notes["1 file"]}`);
-    assert(notes["no limit named"].includes("its file limit"), notes["no limit named"]);
+    assert(notes["3 files"].includes("3 files."), notes["3 files"]);
+    assert(notes["1 file"].includes("1 file."), notes["1 file"]);
+    assert(notes["3 files"].includes("metab --settings --set inventory_max_files"));
+    assert(!notes["no limit named"].includes("metab --settings"));
     transcript["the file list's note on a capped index"] = notes;
   }
 

@@ -1,6 +1,6 @@
 """Design-vocabulary agreements the stylesheet cannot state for itself.
 
-Each check pins one cross-file agreement from ``docs/design-system.md``:
+Each check pins an agreement from the design system or an interface reference:
 the disclosure chevron is one glyph everywhere it appears, row-like
 activation targets share one height token, and their hover is the one
 hover token. A failure here means a surface forked the vocabulary.
@@ -8,13 +8,20 @@ hover token. A failure here means a surface forked the vocabulary.
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 from pathlib import Path
+from typing import get_args
+
+from metabrowser.builtin_plugins.github.pull_readiness import Tone
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 STATIC = REPO_ROOT / "src" / "metabrowser" / "static"
 BUILTIN_PLUGINS = "src/metabrowser/builtin_plugins"
+ARCHITECTURE = REPO_ROOT / "docs/project/architecture"
+GIT_HISTORY_INTERFACE = ARCHITECTURE / "arch-interface-git-history.md"
+PULL_REQUEST_INTERFACE = ARCHITECTURE / "arch-plugin-github-interface.md"
 
 CHEVRON_PATH = "m9 18 6-6-6-6"  # Lucide chevron-right
 
@@ -23,6 +30,21 @@ def _rule(css: str, selector: str) -> str:
     match = re.search(r"(?m)^" + re.escape(selector) + r"\s*\{([^}]*)\}", css)
     assert match is not None, f"selector not found: {selector}"
     return match.group(1)
+
+
+def test_only_the_sdk_constructs_browser_progress_markup() -> None:
+    """A new view takes the component's delay, shape, and accessible label together."""
+    private_classes = re.compile(r"\b(?:mb-loading-(?:block|mark)|index-progress-spinner)\b")
+    constructor = STATIC / "plugin-sdk-views.js"
+    browser_sources = [*STATIC.rglob("*.js"), *(REPO_ROOT / BUILTIN_PLUGINS).rglob("*.js")]
+    bypasses = [
+        str(path.relative_to(REPO_ROOT))
+        for path in browser_sources
+        if path != constructor and private_classes.search(path.read_text(encoding="utf-8"))
+    ]
+    assert not bypasses, "Use createLoadingProgress or renderIndexProgress in " + ", ".join(
+        sorted(bypasses)
+    )
 
 
 def test_disclosure_chevron_is_one_glyph_everywhere() -> None:
@@ -336,42 +358,48 @@ def _baseline_rows() -> list[tuple[str, str, _El]]:
         ),
     ]
     # Diff file bar: renderFileBar in the diff plugin, inside its host.
-    toggle = el(
-        "diff-file-toggle expanded",
+    toggle = box(
+        "diff-file-toggle disclosure-toggle expanded",
         box("diff-file-chevron"),
         text("diff-file-kind diff-file-kind-modified"),
         text("diff-file-path"),
-        text("diff-file-stats", el("diff-stat-add"), el("diff-stat-del")),
+    )
+    # The change's stats and notes, after the copy control: a box at the path's size, which
+    # centering puts on its baseline, with its own text on one baseline.
+    facts = box(
+        "diff-file-facts",
+        text(
+            "diff-file-stats",
+            el("change-line", el("change-line-stats", el("diff-stat-add"), el("diff-stat-del"))),
+        ),
         text("diff-file-note"),
     )
-    bar = el(
-        "diff-file-bar",
+    # The bar is a centered row of boxes: the name's group, the toggle with the copy control
+    # right after it and the change's stats; the View file or View on branch control, a box
+    # at the path's size, which centering puts on its baseline; and the group at its end, a
+    # file's Full | Concise | Source chooser behind its progress mark (`add` in diff-markdown.js).
+    # Each group is a centered row of boxes too.
+    lead = box(
+        "diff-file-lead",
         toggle,
-        # The View file or View on branch control: a box at the path's size, which centering
-        # puts on its baseline.
-        box("diff-file-view"),
         box("icon-btn icon-btn-reveal diff-file-copy"),
+        facts,
     )
+    end = box(
+        "diff-file-end",
+        box("diff-markdown-progress"),
+        box("diff-markdown-control"),
+    )
+    bar = el("diff-file-bar diff-file-bar-markdown", lead, box("diff-file-view"), end)
     el("content-body metabrowser-diff-host", el("diff-file", bar))
     rows.append(("Diff file bar", f"{diff_host} .diff-file-toggle", toggle))
+    rows.append(("Diff file bar", f"{diff_host} .diff-file-facts", facts))
+    rows.append(("Diff file bar", f"{diff_host} .diff-file-lead", lead))
+    rows.append(("Diff file bar", f"{diff_host} .diff-file-end", end))
     rows.append(("Diff file bar", f"{diff_host} .diff-file-bar", bar))
-    # Pull request row: buildRow in the GitHub plugin's pulls-panel.js. The chevron and the
-    # state icon are boxes on the first line, centered, beside the number's line and the age,
-    # which share its baseline; the title is alone on the second (mb-lkkt, mb-3cbf).
-    rows.append(
-        (
-            "Pull request row",
-            ".github-pulls-row",
-            el(
-                "github-pulls-row",
-                box("github-pulls-toggle"),
-                box("github-pull-state-icon"),
-                text("github-pulls-title"),
-                text("github-pulls-age age-min"),
-                text("github-pulls-meta"),
-            ),
-        )
-    )
+    # A Pulls row is not one: its title is one run of inline text, and its change line sets
+    # its text at one size on one line height and centers it (docs/design-system.md, "Row
+    # Text Shares a Baseline"; mb-85op, mb-lqkb).
     return rows
 
 
@@ -427,10 +455,10 @@ def test_row_text_shares_one_baseline() -> None:
         assert not re.search(r"\.(?:file-header|view-header)", selector), (
             f"{selector} aligns a view header's text to a baseline"
         )
-    # The diff bar's View file controls are centered boxes beside the toggle, so they
-    # land on the path's baseline only at the path's own size: the toggle's, which its
-    # path inherits, and the view's, both the main view's body size.
-    for selector in (".diff-file-toggle", ".diff-file-view"):
+    # The diff bar's stats and View file controls are centered boxes beside the toggle, so
+    # they land on the path's baseline only at the path's own size: the toggle's, which its
+    # path inherits, the stats', and the view's, all the main view's body size.
+    for selector in (".diff-file-toggle", ".diff-file-facts", ".diff-file-view"):
         assert "font-size: var(--body-font-size);" in _rule(
             diff_css, f".metabrowser-diff-host {selector}"
         ), f"{selector} left the diff bar's one text size"
@@ -438,7 +466,8 @@ def test_row_text_shares_one_baseline() -> None:
     # And at the toggle's line height, a button's `normal`: at the bar's 1.5, which a link
     # inherits, the link form sat 0.5 px above the path's baseline in Chrome and the button
     # form on it (Design Rule Measurements, "Row Baselines").
-    assert "line-height: normal;" in _rule(diff_css, ".metabrowser-diff-host .diff-file-view")
+    for selector in (".diff-file-facts", ".diff-file-view"):
+        assert "line-height: normal;" in _rule(diff_css, f".metabrowser-diff-host {selector}")
     assert "line-height" not in _rule(diff_css, ".metabrowser-diff-host .diff-file-toggle")
 
 
@@ -450,20 +479,27 @@ def test_disclosure_motion_is_one_recipe_everywhere() -> None:
     overview_css = (REPO_ROOT / "src/metabrowser/builtin_plugins/folder/overview.css").read_text(
         encoding="utf-8"
     )
+    github_css = (REPO_ROOT / "src/metabrowser/builtin_plugins/github/styles.css").read_text(
+        encoding="utf-8"
+    )
     for css, selector in (
         (styles, ".tree-children"),
+        (diff_css, ".metabrowser-diff-host .diff-summary-body"),
         (diff_css, ".metabrowser-diff-host .diff-file-body"),
         (diff_css, ".metabrowser-diff-host .diff-fold-group"),
         (overview_css, ".folder-overview-panel-body"),
+        (github_css, ".github-pull-stack-members-body"),
     ):
         rule = _rule(css, selector)
-        assert "height var(--transition-fast)" in rule, f"{selector} lost the travel"
+        assert "height var(--transition-disclosure)" in rule, f"{selector} lost the travel"
         assert "interpolate-size: allow-keywords" in rule, f"{selector} lost keyword sizing"
     for css, selector in (
         (styles, ".tree-children-collapsed"),
+        (diff_css, ".metabrowser-diff-host .diff-summary-body-collapsed"),
         (diff_css, ".metabrowser-diff-host .diff-file-body-collapsed"),
         (diff_css, ".metabrowser-diff-host .diff-fold-collapsed"),
         (overview_css, ".folder-overview-panel-body-collapsed"),
+        (github_css, ".github-pull-stack-members-body-collapsed"),
     ):
         rule = _rule(css, selector)
         assert "height: 0" in rule and "visibility: hidden" in rule, f"{selector} state drifted"
@@ -494,17 +530,11 @@ def test_disclosure_motion_is_one_recipe_everywhere() -> None:
 
 
 def test_inline_change_stats_are_bold() -> None:
+    # Every lines summary is the brief change line, a file's and a folder's too, so its one
+    # rule inks and weighs every +N and −N (mb-ox6a).
     styles = (STATIC / "styles.css").read_text(encoding="utf-8")
-    diff_css = (REPO_ROOT / "src/metabrowser/builtin_plugins/diff/styles.css").read_text(
-        encoding="utf-8"
-    )
-    for css, selector in (
-        (diff_css, ".metabrowser-diff-host .diff-stat-add"),
-        (diff_css, ".metabrowser-diff-host .diff-stat-del"),
-        (styles, ".git-stat-add"),
-        (styles, ".git-stat-del"),
-    ):
-        assert "font-weight: var(--weight-bold)" in _rule(css, selector), f"{selector} not bold"
+    for selector in (".change-line-stats > .diff-stat-add", ".change-line-stats > .diff-stat-del"):
+        assert "font-weight: var(--weight-bold)" in _rule(styles, selector), f"{selector} not bold"
 
 
 def test_branch_chips_are_bold_and_square() -> None:
@@ -544,6 +574,80 @@ def test_row_targets_share_the_hover_token() -> None:
     assert "background: var(--hover-bg);" in _rule(
         diff_css, ".metabrowser-diff-host .diff-file-bar:hover"
     )
+
+
+def test_diff_file_bar_keeps_its_actions_by_the_name_and_its_chooser_at_its_end() -> None:
+    """A diff's file bar: the name's group, then View file, then a chooser at its end.
+
+    ``tests/dom/diff-view-behavior.js`` and ``tests/dom/diff-view-file-session.js`` hold what
+    each part contains, in order. Where they sit is layout, and these declarations are what
+    put them there (docs/design-system.md, "Diff File Bar"; mb-leg0, mb-ceap).
+    ``tests/test_diff_file_bar_chrome.py`` lays the bars out in headless Chrome at widths
+    from 1,063 to 159 px and holds that no part is cut off or covers another, that a bar
+    with a chooser cuts its name only on a line of its own, and that at rest the stats read
+    with the name. On a pull request's Docs and Changes and a commit's page, measured at
+    those widths, the name kept at least the width it had with View on branch in the end
+    group (review A of #759, A1; Design Rule Measurements, "Diff File Bar Widths").
+    """
+
+    diff_css = (REPO_ROOT / "src/metabrowser/builtin_plugins/diff/styles.css").read_text(
+        encoding="utf-8"
+    )
+    host = ".metabrowser-diff-host"
+    # Every bar wraps its parts in order where they do not fit one line, so nothing is cut
+    # off past its end.
+    assert "flex-wrap: wrap;" in _rule(diff_css, f"{host} .diff-file-bar")
+    # The name's group gives way before anything else does, so Copy path and the stats sit
+    # right after the name at any width and a long path is cut short with them still beside
+    # it. Without a chooser the group is laid out at its basis, so a long name is cut on one
+    # line beside View file down to that basis, and grows no wider than its content, so View
+    # file follows the name; with one it is laid out whole, so View file and the chooser
+    # take the next line before the name is cut at all.
+    lead = _rule(diff_css, f"{host} .diff-file-lead")
+    assert "flex: 1 1 var(--diff-file-lead-basis);" in lead
+    assert "max-width: max-content;" in lead
+    assert "min-width: 0;" in lead
+    chooser_lead = _rule(diff_css, f"{host} .diff-file-bar-markdown .diff-file-lead")
+    assert "flex: 0 1 auto;" in chooser_lead
+    toggle = _rule(diff_css, f"{host} .diff-file-toggle")
+    assert "flex: 0 1 auto;" in toggle and "min-width: 0;" in toggle
+    for selector in (".diff-file-copy", ".diff-file-facts", ".diff-file-view"):
+        assert "flex: none;" in _rule(diff_css, f"{host} {selector}"), f"{selector} gives way"
+    # The space before View file is the first thing to give way, before the name.
+    space = _rule(diff_css, f"{host} .diff-file-lead:has(+ .diff-file-view)::after")
+    assert "width: var(--diff-file-actions-gap);" in space
+    assert "flex: 0 1000000 auto;" in space and "min-width: 0;" in space
+    # The end group keeps its width, and its start margin takes the bar's free space, which
+    # holds it at the bar's end on a line of its own too; empty, it takes no line.
+    end = _rule(diff_css, f"{host} .diff-file-end")
+    assert "flex: none;" in end
+    assert "margin-inline-start: auto;" in end
+    assert "display: none;" in _rule(diff_css, f"{host} .diff-file-end:empty")
+    # A chooser's group, where it alone is wider than the bar, wraps too, with each line at
+    # the bar's end.
+    wrapping_end = _rule(diff_css, f"{host} .diff-file-bar-markdown .diff-file-end")
+    assert "flex: 0 1 auto;" in wrapping_end
+    assert "flex-wrap: wrap;" in wrapping_end
+    assert "justify-content: flex-end;" in wrapping_end
+    # Copy path shows while the pointer is on the bar or the keyboard's focus is in it, the
+    # reveal contract of every `.icon-btn-reveal` ("Copyable Identifiers Use One Delegate"),
+    # and through its own "Copied", as a file header's does. The focus is `:focus-visible`:
+    # in headless Chrome a mouse press on the name focused the disclosure, and under
+    # `:focus-within` the control stayed at full opacity with the pointer off the bar.
+    reveal = (
+        f"{host} .diff-file-bar:hover .diff-file-copy,\n"
+        f"{host} .diff-file-bar:has(:focus-visible) .diff-file-copy,\n"
+        f"{host} .diff-file-copy.copied {{\n"
+        "  opacity: 1;\n"
+        "  pointer-events: auto;\n"
+        "}"
+    )
+    assert reveal in diff_css, "the bar no longer reveals Copy path on hover and keyboard focus"
+    assert ":focus-within .diff-file-copy" not in diff_css, (
+        "a press on a bar's name would hold Copy path shown"
+    )
+    copied = f"{host} .diff-file-copy.copied {{\n  color: var(--status-success-text);\n}}"
+    assert copied in diff_css, "a copied path no longer shows in the success ink"
 
 
 def test_preview_navigation_arrival_motion_is_shared_and_reduced_motion_safe() -> None:
@@ -645,44 +749,6 @@ def test_copyable_identifiers_share_the_copy_contract() -> None:
     assert "git-commit-revision-copy" in git
     for source in (app, header, diff, git):
         assert "data-copy-path" not in source, "a local path-copy contract reappeared"
-
-
-def test_age_is_one_primitive_everywhere() -> None:
-    """An age is an age: one formatter, one styling rule, and call sites
-    that add positioning only."""
-    styles = (STATIC / "styles.css").read_text(encoding="utf-8")
-    formatters = (STATIC / "formatters.js").read_text(encoding="utf-8")
-    assert "function age(epochSeconds, options = {})" in formatters, (
-        "the shared age primitive moved"
-    )
-    for name in ("git-panel.js", "app.js"):
-        consumer = (STATIC / name).read_text(encoding="utf-8")
-        assert "MetabrowserFormatters" in consumer and "age(" in consumer, (
-            f"{name} must take its ages from the shared primitive"
-        )
-    tiers = _rule(
-        styles, ":is(.age-live, .age-sec, .age-min, .age-hr, .age-day, .age-wk, .age-old)"
-    )
-    for declaration in ("color:", "font-weight:", "font-variant-numeric:"):
-        assert declaration in tiers, f"the age primitive lost {declaration}"
-    # An age is secondary metadata, which reads at the size of the text it sits in
-    # ("Type Scale"; mb-ctlu): the primitive sets no size, and no rule sets one on an age.
-    assert "font-size" not in tiers, "an age takes the size of the text it sits in"
-    # The classes an age's own element carries: the primitive's tiers and each call site's.
-    age_selector = re.compile(
-        r"\.(age-(live|sec|min|hr|day|wk|old)|tree-item-age|git-graph-age|git-commit-age"
-        r"|git-history-summary-age|github-pulls?-age)(?![\w-])"
-    )
-    for sheet in _stylesheets():
-        for selector, declarations in _rules_of(sheet):
-            assert not (age_selector.search(selector) and "font-size" in declarations), (
-                f"{sheet.name}: {selector} sizes an age"
-            )
-    # A call site that restates color or weight has forked the vocabulary.
-    graph_age = _rule(styles, ".git-graph-age")
-    assert "color:" not in graph_age and "font-weight:" not in graph_age, (
-        ".git-graph-age must carry positioning only"
-    )
 
 
 def test_branch_chips_have_their_own_ground() -> None:
@@ -929,36 +995,24 @@ _CHIP_TYPE_AND_BOX = frozenset(
 _CHIP_FORM_ROOM = {".git-ref-tag": {"padding-left"}}
 
 
-# The boxes a chip sits in, in every context: a merge's grid, a history row's ref group, a commit summary's identity and ref groups, and
-# the ref selector's label and row name. None sets a size, so the chip scales from the
-# text beside it.
-_CHIP_CONTAINERS = frozenset(
-    {
-        "merge-refs",
-        "git-graph-refs",
-        "git-commit-identity",
-        "git-commit-refs",
-        "source-ref-selector-label",
-        "source-ref-selector-name",
-    }
-)
+def test_branch_chips_are_one_size_everywhere() -> None:
+    """A ref chip is one size in every context ("Branch Chips", "One Size").
 
-
-def test_branch_chips_scale_with_their_text() -> None:
-    """A ref chip is slightly smaller than the text around it ("Branch Chips", "One Ratio").
-
-    One size everywhere made a chip as large as a Pulls row's text and smaller than a
-    header's. Now `.git-ref` sets its size as one ratio of the size it inherits, no rule
-    in any shipped stylesheet restyles a chip from where it sits, and no box a chip sits
-    in sets a size of its own, so in every context the ratio is to the text beside it.
+    As a ratio of the text around it, a chip's type ran 10.8px to 12.6px against a box
+    that stayed one height, so a name sat level in a history row and low in a commit's
+    header (mb-uokj). Now `.git-ref` alone sets a chip's type and box, from tokens that
+    resolve to lengths with no part taken from the text the chip sits in, and no rule in
+    any shipped stylesheet restyles a chip from where it sits. What size that is, and
+    where the name then sits in the box, is the tokens' to say: it is measured in a
+    browser, not pinned here.
     """
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
-    section = doc.split("#### One Ratio", 1)[1].split("\n#### ", 1)[0]
-    assert "test_branch_chips_scale_with_their_text" in section
-    # One ratio, defined once for both themes, and a size that is that ratio in em. Only the
-    # core :root defines either token: a rule anywhere else, a plugin's included, that set
-    # `--git-ref-font-size: 12px` would put back one size for every chip inside it.
-    for token in ("--git-ref-font-scale", "--git-ref-font-size"):
+    doc = GIT_HISTORY_INTERFACE.read_text(encoding="utf-8")
+    section = doc.split("#### One Size", 1)[1].split("\n#### ", 1)[0]
+    assert "test_branch_chips_are_one_size_everywhere" in section
+    # Only the core :root defines the tokens a chip's type and box are made of: a rule
+    # anywhere else, a plugin's included, that set one would resize every chip inside it.
+    chip_tokens = ("--git-ref-font-scale", "--git-ref-font-size", "--compact-chip-height")
+    for token in chip_tokens:
         defined = [
             (_sheet_name(sheet), selector)
             for sheet in _stylesheets()
@@ -966,38 +1020,52 @@ def test_branch_chips_scale_with_their_text() -> None:
             if token in declarations
         ]
         assert defined == [("styles.css", ":root")], f"{token} is defined at {defined}"
-    root = dict(_rules_of(STATIC / "styles.css"))[":root"]
-    scale = float(root["--git-ref-font-scale"])
-    assert 0.8 <= scale < 1, "a chip is slightly smaller than its text, not larger or equal"
-    assert root["--git-ref-font-size"] == "calc(var(--git-ref-font-scale) * 1em)"
+    root = _root_rule(STATIC / "styles.css")
+    # The size is the navigation column's chip size: a ratio of that column's fixed text
+    # size, so it has no unit that resolves against the chip's surroundings.
+    assert root["--git-ref-font-size"] == ("calc(var(--git-ref-font-scale) * var(--nav-font-size))")
+    assert re.fullmatch(r"\d+(\.\d+)?", root["--git-ref-font-scale"])
+    for token in ("--nav-font-size", "--compact-chip-height"):
+        assert re.fullmatch(r"\d+(\.\d+)?px", root[token]), f"{token} is not a fixed length"
     shell = dict(_rules_of(STATIC / "styles.css"))
     chip = shell[".git-ref"]
     assert chip["font-size"] == "var(--git-ref-font-size)"
     assert chip["font-weight"] == "var(--weight-bold)"
-    # The box scales with the text: 16px at 12px, and a 13px history row's chip is 15.6px,
-    # so a HEAD ring (2px out) fits the 22px row.
-    line = float(chip["line-height"])
-    assert abs(line - 4 / 3) < 0.001
-    assert 13 * scale * line + 4 <= 22
-    assert chip["padding"] == "0 5px"
+    # The line is the box's height, so one token sets the height and centers the name. The
+    # shared outer height leaves room for the HEAD ring in a history row.
+    assert chip["line-height"] == "var(--compact-chip-height)"
+    assert chip["align-items"] == "center"
+    assert not {"height", "min-height", "block-size", "padding-top", "padding-bottom"} & set(chip)
+    assert float(root["--compact-chip-height"].removesuffix("px")) + 4 <= 22
+    assert chip["padding"] == "0 var(--compact-chip-padding-inline)"
     assert chip["border-radius"] == "var(--radius-tag)"
-    assert chip["max-width"] == "22em", "the width bound scales with the chip"
+    assert chip["max-width"] == "22em", "the width bound is in the chip's own fixed size"
+    github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
+    table = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "table/styles.css"))
+    for bordered_chip in (
+        shell[".source-ref-selector-badge"],
+        github[".github-pull-label"],
+        table[".table-ref"],
+    ):
+        assert (
+            bordered_chip["line-height"]
+            == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"
+        )
+        assert bordered_chip["border"] == "var(--chip-border) solid var(--border)"
+        assert bordered_chip["padding"] == chip["padding"]
+        assert bordered_chip["border-radius"] == chip["border-radius"]
+    assert table[".table-chip"]["min-block-size"] == "var(--chip-height)"
     restyled = []
-    sized = []
     for sheet in _stylesheets():
         for selector, declarations in _rules_of(sheet):
             classes = set(re.findall(r"\.([\w-]+)", _compounds(selector)[-1]))
-            where = f"{sheet.parent.name}/{sheet.name}: {selector}"
-            if classes & _CHIP_CONTAINERS and {"font-size", "font"} & set(declarations):
-                sized.append(where)
             if selector == ".git-ref" or not classes & _CHIP_CLASSES:
                 continue
             touched = _CHIP_TYPE_AND_BOX & set(declarations)
             touched -= _CHIP_FORM_ROOM.get(selector, set())
             if touched:
-                restyled.append(f"{where} {sorted(touched)}")
+                restyled.append(f"{sheet.parent.name}/{sheet.name}: {selector} {sorted(touched)}")
     assert not restyled, f"a context restyles a ref chip: {restyled}"
-    assert not sized, f"a box a chip sits in sets its own size, so the chip loses its text: {sized}"
 
 
 def test_each_context_assigns_its_chip_kind() -> None:
@@ -1012,7 +1080,7 @@ def test_each_context_assigns_its_chip_kind() -> None:
     `tests/test_git_api.py` holds that the detail and the refs listing carry the
     refs and trunk the history row does.
     """
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    doc = GIT_HISTORY_INTERFACE.read_text(encoding="utf-8")
     section = doc.split("#### Which Kind Each Context Gets", 1)[1].split("\n#### ", 1)[0]
     assert "test_each_context_assigns_its_chip_kind" in section
     for context in (
@@ -1021,7 +1089,7 @@ def test_each_context_assigns_its_chip_kind() -> None:
         "A commit’s summary",
         "A commit’s tooltip",
         "A pull request’s header",
-        "The ref selector’s button and list",
+        "The Files revision row and chooser list",
     ):
         assert f"| {context} |" in section, f"the table lost {context!r}"
     # One mapping from a Git kind to a chip's: a tag, a remote branch, else a local branch.
@@ -1050,16 +1118,19 @@ def test_each_context_assigns_its_chip_kind() -> None:
         assert 'kind: "remote"' in options, f"{name}'s branches are remote"
         assert not re.search(r"\b(?:trunk|head):", calls[0]), f"{name} marks trunk or HEAD"
     # The ref selector: a tag is a tag, and a branch is remote but for a checkout's own,
-    # which is local, on the button and in the list. Neither is trunk or HEAD; the list
+    # which is local, in the source row and the list. Neither is trunk or HEAD; the list
     # says "default", and "checked out" for a checkout's HEAD, in words.
     selector = (STATIC / "source-ref-selector.js").read_text(encoding="utf-8")
     chips = re.findall(r"metabrowser\.refChip\((.*?)\}\)", selector, re.S)
-    assert len(chips) == 2, "the selector draws a chip on its button and on each row"
+    assert len(chips) == 4, (
+        "the selector draws chips for the source button and its menu summary, for the working tree's branch,"
+        " and for each list row"
+    )
     for chip in chips:
-        assert re.search(r"kind: (?:model\.selectedRef\.kind|row\.chip),", chip)
+        assert re.search(r'kind: (?:model\.selectedRef\.kind|row\.chip|"local"),', chip)
         assert not re.search(r"\b(?:trunk|head):", chip), "the selector marks trunk or HEAD"
     squeezed = re.sub(r"\s+", " ", selector)
-    # A list's rows, by the list shown, and the button, by what the page shows.
+    # The chooser's rows by list kind and the source row by the currently viewed ref.
     assert (
         'state.kind === "tag" ? "tag" : state.kind === "branch" && checkout ? "local" : "remote";'
         in squeezed
@@ -1077,11 +1148,10 @@ def test_each_context_assigns_its_chip_kind() -> None:
 
 
 def test_git_history_vocabulary_is_documented() -> None:
-    """The git panel's own elements are design-system material, not
-    panel-local decisions."""
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    """The Git History Interface defines the history panel's visual vocabulary."""
+    doc = GIT_HISTORY_INTERFACE.read_text(encoding="utf-8")
     for heading in ("## Git History", "### Lane Colors", "### Commit Nodes", "### History Rows"):
-        assert heading in doc, f"the design system lost {heading!r}"
+        assert heading in doc, f"the Git History Interface lost {heading!r}"
     styles = (STATIC / "styles.css").read_text(encoding="utf-8")
     # The lane set is the documented exception to the hue rule: identical
     # in both themes, so it must be defined exactly once.
@@ -1093,7 +1163,7 @@ def test_git_history_vocabulary_is_documented() -> None:
 
 def test_git_commit_summary_is_one_component() -> None:
     """Commit identity and description have one maintained component boundary."""
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    doc = GIT_HISTORY_INTERFACE.read_text(encoding="utf-8")
     panel = (STATIC / "git-panel.js").read_text(encoding="utf-8")
     styles = (STATIC / "styles.css").read_text(encoding="utf-8")
 
@@ -1115,7 +1185,7 @@ def test_git_commit_summary_is_one_component() -> None:
     # A on #470).
     assert "html += renderCommitChangeStats(stats, options.size ?? null);" in panel
     assert (
-        'html += `<div class="git-commit-size page-header-line">'
+        'html += `<div class="git-commit-size page-header-line page-header-size">'
         "${commitSizeLineHtml(stats, kept)}</div>`;"
     ) in panel
     assert (
@@ -1170,8 +1240,8 @@ def test_git_commit_summary_is_one_component() -> None:
     ):
         assert "font-size: var(--body-font-size)" in rule
         assert "font-size: var(--ui-small-font-size)" not in rule
-    # Its ref chips take their size from this text, by the chip ratio, and no rule here
-    # sizes them: test_branch_chips_scale_with_their_text.
+    # Its ref chips are the chip's one size, and no rule here sizes them:
+    # test_branch_chips_are_one_size_everywhere.
     assert ".git-commit-summary .git-ref" not in styles
     # The revision is monospace, the documented exception, at the size of its line, with its
     # face's x-height the sans's: "Short Commit IDs" in the design system, and
@@ -1183,7 +1253,7 @@ def test_git_commit_summary_is_one_component() -> None:
 
 
 # The lines under a page header's title, by the class each page's line has: the commit page's
-# author, revision, and age, and the pull request's author, branches, ages, and status.
+# author, revision, and age, and the pull request's state and ages, author, branches, and status.
 _PAGE_HEADER_LINES = (
     "page-header-line",
     "git-commit-byline",
@@ -1197,11 +1267,15 @@ _PAGE_HEADER_LINES = (
 
 
 def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
-    """A commit's page and a pull request's have one header (mb-26zj, "Page Headers").
+    """A commit's, a pull request's, and a stack's page have one header ("Page Headers").
 
-    Each is a `.page-header`, its title, then its lines, the first `--page-title-gap` under
-    the title and the rest 6 px apart, and every line under the title but the labels, a row of chips, is a `.page-header-line` at `--body-font-size`, an
-    age in it and the Diff summary's row included, whose header the diff plugin sets at the
+    One since mb-26zj, and the stack's since mb-cm31.
+
+    Each is a `.page-header`, with its first line `--page-title-gap` under the title and
+    the common line gap beneath it. Each metadata row reserves the same envelope. Every
+    line under the title but the labels and a stack's members card is a
+    `.page-header-line` at
+    `--body-font-size`, including the ages and Diff summary, whose text the diff plugin sets at the
     same token: the owner found the summary and the pull request's
     rows of ages and status a step smaller than the lines above them (mb-kisi). No rule sets
     another size on a line or its text; a chip keeps its own (Branch Chips, Label Colors) and
@@ -1213,12 +1287,11 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
     assert "### Page Headers" in doc
     assert "test_page_headers_set_every_line_under_the_title_at_the_body_size" in doc
     shell = dict(_rules_of(STATIC / "styles.css"))
-    assert shell[".page-header"] == {
-        "--page-header-line-gap": "6px",
-        "display": "flex",
-        "flex-direction": "column",
-        "gap": "var(--page-header-line-gap)",
-    }
+    # Geometry belongs to the Chrome invariants, including the browser's minimum-font
+    # preference. Keep only the ownership contract here: header summary controls consume
+    # the common envelope, and metadata spacing comes from the header's shared token.
+    assert shell[".page-header"]["--summary-toggle-height"] == "var(--page-header-row-height)"
+    assert shell[".page-header"]["gap"] == "var(--page-header-line-gap)"
     # The first line is `--page-title-gap` under the title, the gap a view header leaves
     # between its title and the metadata line after it (mb-wcbc).
     assert shell[".page-header > .page-heading"] == {
@@ -1229,7 +1302,7 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
     )
     assert shell[".page-header-line"]["font-size"] == "var(--body-font-size)"
     # An age in a line takes the line's size because the age primitive sets none
-    # (test_age_is_one_primitive_everywhere), so no rule restates it here.
+    # (tests/test_age_single_source.py), so no rule restates it here.
     assert not any(":is(.age-live" in selector for selector in shell if ".page-header" in selector)
     diff = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "diff/styles.css"))
     assert diff[".metabrowser-diff-host .diff-summary"]["font-size"] == "var(--body-font-size)"
@@ -1268,8 +1341,13 @@ def test_page_headers_set_every_line_under_the_title_at_the_body_size() -> None:
         "github-pull-status",
         "github-pull-summary metabrowser-diff-host",
     ):
-        assert f'class: "{row} page-header-line"' in page, row
+        assert re.search(r'class: "' + re.escape(row) + r' page-header-line(?: [^"]*)?"', page), row
     assert 'class: "github-pull-labels"' in page, "the labels row is a row of chips"
+    # A native stack's page is a pull request's header for the whole stack ("The Stack
+    # Page"): it builds its header and the lines it shares with a pull request's page with
+    # the pull request page's builders (`pageHeaderParts` and its neighbours in
+    # pull-page.js), and its members with the stack menu's (`stackMemberRow`), so nothing
+    # here restates their classes.
 
 
 def test_a_person_is_one_identity_on_every_page() -> None:
@@ -1356,7 +1434,8 @@ def test_one_document_surface_has_one_set_of_breakpoints() -> None:
     )
     assert "@container kpress-doc (min-width: 48rem)" in folder
     for css in (folder, markdown):
-        assert "@container kpress-doc (min-width: 75rem)" in css
+        assert "@container kpress-doc (width >= 70rem)" in css
+        assert "@container kpress-doc (width < 70rem)" in css
         assert "@container (min-width:" not in css
     assert "--kpress-column-inset:" not in markdown
     assert "--kpress-prose-gutter:" not in markdown
@@ -1391,7 +1470,11 @@ def _browser_sources() -> list[Path]:
 def _stylesheets() -> list[Path]:
     """Every stylesheet the app ships. Vendored ones are not ours to hold to this."""
 
-    return [STATIC / "styles.css", *sorted((REPO_ROOT / BUILTIN_PLUGINS).glob("*/*.css"))]
+    return [
+        STATIC / "styles.css",
+        STATIC / "structured-tree.css",
+        *sorted((REPO_ROOT / BUILTIN_PLUGINS).glob("*/*.css")),
+    ]
 
 
 def _declarations(body: str) -> list[tuple[str, str]]:
@@ -1413,6 +1496,13 @@ def _rules_of(path: Path) -> list[tuple[str, dict[str, str]]]:
         for selectors, body in _style_rules(path.read_text(encoding="utf-8"))
         for selector in _split_top(selectors, ",")
     ]
+
+
+def _root_rule(path: Path) -> dict[str, str]:
+    """The sheet's first `:root` rule, its unconditional tokens. The window's steps after it
+    in styles.css restate the main view's gutter in `:root` rules inside `@media`."""
+
+    return next(declarations for selector, declarations in _rules_of(path) if selector == ":root")
 
 
 _ROLE_TAB = re.compile(r"""role="tab"|"role",\s*"tab"|role:\s*"tab\"""")
@@ -1504,7 +1594,7 @@ _FONT_SIZE_EXEMPT: dict[tuple[str, str], str] = {
     ("styles.css", ".md-body:not(.metabrowser-kpress-host) h4"): "relative fallback heading",
     ("styles.css", ".md-body:not(.metabrowser-kpress-host) .checkbox"): "relative to its text",
     # A treemap cell's label and value are sized from the cell's area, set on each cell inline
-    # by treemap.js; the stylesheet's defaults are the small size.
+    # by treemap-map.js; the stylesheet's defaults are the small size.
     ("folder/styles.css", ".tm-cell-label"): "a cell's size, from its area",
     ("folder/styles.css", ".tm-cell-sub"): "a cell's size, from its area",
 }
@@ -1521,12 +1611,15 @@ _TYPE_SCALE_TOKENS = frozenset(
         "--kbd-font-size",
         "--label-font-size",
         "--mono-block-font-size",
+        "--inline-code-font-size",
         "--git-ref-font-size",
         "--micro-font-size",
     }
 )
 _TYPE_SCALE_VALUE = re.compile(
-    r"var\((" + "|".join(sorted(_TYPE_SCALE_TOKENS, key=len, reverse=True)) + r")\)"
+    r"(?:inherit|var\(("
+    + "|".join(sorted(_TYPE_SCALE_TOKENS, key=len, reverse=True))
+    + r")(?:, inherit)?\))"
 )
 
 
@@ -1539,8 +1632,8 @@ def _sheet_name(sheet: Path) -> str:
 def test_font_sizes_come_from_the_type_scale() -> None:
     """No literal font size at a use site, as "Type Scale" says, or a reason named above.
 
-    And no size outside the ramp: a `var()` names one of its tokens, never a variable of its
-    own that a stylesheet sets to whatever it likes.
+    Named sizes take a role token. Inline code's token follows the containing text's
+    x-height. Inherited sizes take the containing text role.
 
     A plugin's stylesheet is held to it too: it consumes the host's tokens, so a change to
     the ramp reaches it. `font` shorthands count, since they set a size just the same.
@@ -1571,6 +1664,10 @@ def test_font_sizes_come_from_the_type_scale() -> None:
 _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ("styles.css", ".app-header"): "the navigation header's controls; its path sets its own",
     ("styles.css", ".btn"): "a button",
+    (
+        "styles.css",
+        ".page-header",
+    ): "the button font context for its typed row envelope; each visible row sets its own text role",
     ("styles.css", ".parent-nav-arrow"): "a button's glyph",
     ("styles.css", ".fold-expander"): "a control row (Fold Expanders)",
     ("styles.css", ".menu-item"): "a menu",
@@ -1592,10 +1689,6 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ): "the stand-in for a badge: an image the page does not load",
     ("styles.css", ".tree-container-badge"): "a tree row's leading letter, its slot's glyph",
     ("agents/agent-log.css", ".log-event-kind"): "a badge",
-    (
-        "diff/styles.css",
-        ".metabrowser-diff-host .diff-markdown details.diff-markdown-context > summary",
-    ): "a fold's control",
     ("github/styles.css", ".github-pull-labels"): "a row of label chips",
     ("github/styles.css", ".github-pull-label"): "a label chip",
     ("github/styles.css", ".github-pull-stacks"): "the stack chip's slot",
@@ -1617,7 +1710,8 @@ _SMALL_SIZE_TOKENS = frozenset({"--kbd-font-size", "--label-font-size", "--mono-
 # parts of a line whose box sets the line's size (a Pulls row's number and place). A size
 # restated here is a second place to change when the text beside it moves: the file header
 # took four edits to follow the body size where it now takes none. A rule left off this list
-# is not checked.
+# is not checked. Index progress has its own shared size across navigation and content;
+# the table Chrome session compares those two actual surfaces.
 _INHERITED_METADATA: tuple[tuple[str, str], ...] = (
     ("styles.css", ".notice"),
     ("styles.css", ".tip-detail"),
@@ -1628,15 +1722,12 @@ _INHERITED_METADATA: tuple[tuple[str, str], ...] = (
     ("styles.css", ".tree-empty-note"),
     ("styles.css", ".recent-empty"),
     ("styles.css", ".source-freshness"),
-    ("styles.css", ".index-progress"),
     ("styles.css", ".changed-file-stats"),
     ("styles.css", ".git-graph-meta"),
     ("styles.css", ".git-graph-more"),
     ("styles.css", ".git-history-page-placeholder"),
     ("styles.css", ".git-panel-empty"),
     ("styles.css", ".git-commit-files-summary"),
-    ("styles.css", ".git-stat-add"),
-    ("styles.css", ".git-stat-del"),
     ("styles.css", ".git-stat-binary"),
     ("styles.css", ".file-header-path"),
     ("styles.css", ".file-header-mirror"),
@@ -1645,14 +1736,12 @@ _INHERITED_METADATA: tuple[tuple[str, str], ...] = (
     ("styles.css", ".view-header-age"),
     ("diff/styles.css", ".metabrowser-diff-host .diff-file-path"),
     ("diff/styles.css", ".metabrowser-diff-host .diff-file-note"),
-    ("github/styles.css", ".github-pulls-by"),
     ("github/styles.css", ".github-pulls-number"),
     ("github/styles.css", ".github-pulls-place"),
     ("github/styles.css", ".github-pulls-empty"),
     ("github/styles.css", ".github-pulls-foot"),
     ("github/styles.css", ".github-pull-files-line"),
-    ("github/styles.css", ".github-pull-files-offer-floating"),
-    ("structured/styles.css", ".tok-meta"),
+    ("structured-tree.css", ".tok-meta"),
 )
 
 
@@ -1897,8 +1986,17 @@ def test_section_headings_and_fold_expanders_are_primitives() -> None:
     plugins = REPO_ROOT / BUILTIN_PLUGINS
     overview = (plugins / "folder/overview.js").read_text(encoding="utf-8")
     assert '"section-heading folder-overview-panel-heading"' in overview
-    diff = (plugins / "diff/diff-view.js").read_text(encoding="utf-8")
-    assert '"fold-expander diff-fold-control disclosure-toggle"' in diff
+    # One fold bar for every fold of a diff: a code file's run of changed lines and a
+    # rendered Markdown file's run of unchanged blocks (docs/design-system.md, "Fold
+    # Expanders").
+    fold_bar = (plugins / "diff/diff-fold.js").read_text(encoding="utf-8")
+    assert '"fold-expander diff-fold-control disclosure-toggle"' in fold_bar
+    for user in ("diff/diff-view.js", "diff/diff-markdown.js"):
+        source = (plugins / user).read_text(encoding="utf-8")
+        assert re.search(
+            r'import \{[^}]*\bfoldExpander\b[^}]*\} from "\./diff-fold\.js";', source
+        ), user
+        assert "fold-expander" not in source, f"{user} builds a fold bar of its own"
     page = (plugins / "github/pull-page.js").read_text(encoding="utf-8")
     headings = re.findall(r'h\("h2", \{([^}]+)\}', page)
     assert headings and len(headings) == page.count('h("h2",')
@@ -1919,10 +2017,104 @@ def test_section_headings_and_fold_expanders_are_primitives() -> None:
     for selector, declarations in _rules_of(github):
         details.setdefault(selector, declarations)
     travel = details[".github-pull-hunk-earlier::details-content"]
-    assert "height var(--transition-fast)" in travel["transition"]
+    assert "height var(--transition-disclosure)" in travel["transition"]
     assert travel["interpolate-size"] == "allow-keywords"
     assert travel["height"] == "0"
     assert details[".github-pull-hunk-earlier[open]::details-content"]["height"] == "auto"
+
+
+# A fold expander's two glyphs, KPress's table-of-contents pair, each by a path only it has
+# (docs/design-system.md, "Fold Expanders"): chevrons-up-down closed, chevrons-down-up open.
+FOLD_CLOSED_PATH = "m7 15 5 5 5-5"
+FOLD_OPEN_PATH = "m7 20 5-5 5 5"
+# The browser sources that build a fold expander, each with the builder it uses: the diff's
+# factory, and a review comment's earlier lines, on a native summary.
+_FOLD_BUILDERS = {
+    "diff/diff-fold.js": '"fold-expander diff-fold-control disclosure-toggle"',
+    "github/pull-page.js": '{ class: "fold-expander disclosure-toggle" }',
+}
+# The classes a fold is built of: the primitive, the diff's bar, and the pull page's fold.
+_FOLD_CLASSES = ("fold-expander", "diff-fold-control", "github-pull-hunk-earlier")
+
+
+def test_a_fold_expander_draws_the_pair_not_the_chevron() -> None:
+    """Every fold leads with the expand/contract pair its primitive draws, never a chevron.
+
+    A fold sets withheld content back in place; a chevron turns for a row's children. The
+    primitive draws the pair from the control's own state, so no fold's markup holds a
+    glyph, and none can turn one.
+    """
+
+    styles = (STATIC / "styles.css").read_text(encoding="utf-8")
+    rules = _rules_of(STATIC / "styles.css")
+    glyph = dict(_declarations(_rule(styles, ".fold-expander::before")))
+    assert glyph["content"] == '""'
+    assert glyph["width"] == glyph["height"] == "var(--toggle-chevron-size)"
+    assert glyph["background-color"] == "currentcolor", "the glyph is the expander's muted ink"
+    assert f"d='{FOLD_CLOSED_PATH}'" in glyph["mask"] and FOLD_OPEN_PATH not in glyph["mask"]
+    # Open is the control's own state: a button's aria-expanded, a native summary's open.
+    opened = [
+        (selector, declarations)
+        for selector, declarations in rules
+        if f"d='{FOLD_OPEN_PATH}'" in declarations.get("mask-image", "")
+    ]
+    assert [selector for selector, _ in opened] == [
+        '.fold-expander[aria-expanded="true"]::before',
+        "details[open] > summary.fold-expander::before",
+    ]
+    # The text's ink under the pointer and the ring, and CanvasText in forced colors, which
+    # force the glyph's background to Canvas (tests/test_icon_catalog.py holds every mask).
+    assert {
+        declarations["background-color"]
+        for selector, declarations in rules
+        if selector == ".fold-expander:is(:hover, :focus-visible)::before"
+    } == {"var(--text)", "CanvasText"}, (
+        "the glyph takes the text's ink under the pointer and the ring"
+    )
+    # Nothing styles a chevron in a fold or turns anything there, and the control itself
+    # does not move: only the group it opens travels.
+    for sheet in _stylesheets():
+        for selector, declarations in _rules_of(sheet):
+            if not any(re.search(rf"\.{name}(?![\w-])", selector) for name in _FOLD_CLASSES):
+                continue
+            where = f"{_sheet_name(sheet)}: {selector}"
+            assert "toggle-chevron" not in selector and "svg" not in selector, where
+            assert not any("rotate" in value for value in declarations.values()), where
+            if re.search(r"\.(?:fold-expander|diff-fold-control)(?![\w-])", selector):
+                assert "transform" not in declarations, where
+                assert "transition" not in declarations, where
+    plugins = REPO_ROOT / BUILTIN_PLUGINS
+    for path in [*_browser_sources(), *_stylesheets()]:
+        text = path.read_text(encoding="utf-8")
+        for retired in ("diff-fold-chevron", "github-pull-fold-chevron"):
+            assert retired not in text, f"{path.name} names the fold's old chevron, {retired}"
+    # Only the registered builders make a fold, and neither puts a glyph in it.
+    building = {
+        _source_key(source)
+        for source in _browser_sources()
+        if re.search(r"(?<![\w-])fold-expander(?![\w-])", source.read_text(encoding="utf-8"))
+    }
+    assert building == set(_FOLD_BUILDERS), "a new fold expander is built outside its builders"
+    for key, builder in _FOLD_BUILDERS.items():
+        assert builder in (plugins / key).read_text(encoding="utf-8"), key
+        for glyph_text, listed_builder in _TOGGLE_GLYPHS.get(key, ()):
+            assert listed_builder != builder or "summary" in glyph_text, (
+                f"{key} puts {glyph_text} in a fold expander, which draws its own glyph"
+            )
+    # The factory's body alone, to its top-level closing brace, so a glyph helper declared
+    # after it in the file is not read as the factory's.
+    fold = (plugins / "diff/diff-fold.js").read_text(encoding="utf-8")
+    factory = fold.split("export function foldExpander", 1)[1].split("\n}\n", 1)[0]
+    assert "return { control, group" in factory, "the slice is not foldExpander's body"
+    assert "shellIcon(" not in factory, "foldExpander draws a glyph; .fold-expander draws it"
+    page = (plugins / "github/pull-page.js").read_text(encoding="utf-8")
+    assert re.search(
+        r'h\("summary", \{ class: "fold-expander disclosure-toggle" \}, \[\s*'
+        r'h\("span", \{ class: "github-pull-fold-closed" \}',
+        page,
+    ), "a review comment's fold summary holds its words alone"
+    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    assert "test_a_fold_expander_draws_the_pair_not_the_chevron" in doc
 
 
 # ── Disclosure toggles never select text ───────────────────────────
@@ -1963,10 +2155,10 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
         '"icon-btn nav-collapse-toggle disclosure-toggle"',
     ),
     "server.py": ('class="icon-btn root-details-trigger disclosure-toggle"',),
-    "charts.js": ("'<div class=\"tally-node disclosure-toggle'",),
+    "charts.js": ('class="tally-node disclosure-toggle"',),
     "filter-controls.js": ('class="chip chip-menu-trigger disclosure-toggle"',),
     "source-ref-selector.js": (
-        '"chip chip-menu-trigger source-ref-selector-toggle disclosure-toggle"',
+        '"icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle"',
     ),
     # The View on GitHub button's chevron, which opens its menu.
     "plugin-sdk-views.js": (
@@ -1976,9 +2168,16 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     ),
     "agents/agent-log.js": ('class="log-event-header disclosure-toggle"',),
     "event_log/event-log-views.js": ('"disclosure-toggle event-log-row-head"',),
-    "structured/tree.js": ('" srow-container disclosure-toggle"',),
+    "structured-tree.js": ('" srow-container disclosure-toggle"',),
+    "structured-node-table.js": ('"structured-branch-toggle disclosure-toggle"',),
     "markdown/inert-toc.js": ('"kpress-toc-toggle disclosure-toggle"',),
-    "markdown/rendered.js": ('class="section-disclosure-trigger disclosure-toggle">Diagnostics',),
+    "markdown/frontmatter-view.js": (
+        'summary.className = "section-disclosure-trigger disclosure-toggle"',
+    ),
+    "markdown/fenced-views.js": (
+        'summary.className = "section-disclosure-trigger disclosure-toggle"',
+    ),
+    "markdown/rendered.js": ('summary.className = "section-disclosure-trigger disclosure-toggle"',),
     "folder/distribution-view.js": (
         "file-type-summary-details-toggle disclosure-toggle",
         '"file-type-summary-disclosure section-disclosure-trigger disclosure-toggle"',
@@ -1986,26 +2185,31 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "folder/overview.js": (
         '"folder-overview-panel-toggle section-disclosure-trigger disclosure-toggle"',
     ),
+    "diff/diff-fold.js": ('"fold-expander diff-fold-control disclosure-toggle"',),
     "diff/diff-view.js": (
-        '"fold-expander diff-fold-control disclosure-toggle"',
         '"diff-file-bar disclosure-toggle"',
-        '"diff-summary diff-summary-toggle disclosure-toggle collapsed"',
+        '"diff-file-toggle disclosure-toggle expanded"',
+        '"diff-summary diff-summary-toggle summary-toggle disclosure-toggle collapsed"',
     ),
     "diff/diff-summary.js": (
         '"changed-file-row diff-summary-row diff-summary-folder disclosure-toggle"',
     ),
-    "diff/diff-markdown.js": (
-        'heading.className = "disclosure-toggle"',
-        'summary.className = "disclosure-toggle"',
+    "diff/diff-markdown.js": ('heading.classList.add("disclosure-toggle")',),
+    "diff/diff-structured.js": (
+        'class="structured-branch-toggle disclosure-toggle${toggleState}"',
     ),
     "github/pulls-panel.js": (
         '"github-pulls-change disclosure-toggle collapsed"',
         '"github-pulls-row github-pulls-stack-row disclosure-toggle"',
+        '"github-pulls-change github-pulls-whole-change disclosure-toggle collapsed"',
     ),
     "github/pull-files-view.js": ('"changed-file-row github-pull-folder-row disclosure-toggle"',),
     "github/pull-page.js": (
         '"btn github-pull-stack-trigger disclosure-toggle"',
         '{ class: "fold-expander disclosure-toggle" }',
+    ),
+    "github/stack-page.js": (
+        '"summary-toggle github-pull-stack-members-toggle disclosure-toggle collapsed"',
     ),
 }
 # Sources with a marker that build no toggle of their own, and why.
@@ -2028,13 +2232,12 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
         ("ICONS.toggle +", "'<div class=\"tree-item tree-folder disclosure-toggle collapsed'"),
         ("${ICONS.toggle}", '"icon-btn nav-collapse-toggle disclosure-toggle"'),
     ),
-    "server.py": (("<summary", 'class="icon-btn root-details-trigger disclosure-toggle"'),),
-    "charts.js": (("ICONS.toggle +", "'<div class=\"tally-node disclosure-toggle'"),),
+    "charts.js": (("ICONS.toggle +", 'class="tally-node disclosure-toggle"'),),
     "filter-controls.js": (("${menuChevron}", 'class="chip chip-menu-trigger disclosure-toggle"'),),
     "source-ref-selector.js": (
         (
             "MetabrowserIcons?.toggle ??",
-            '"chip chip-menu-trigger source-ref-selector-toggle disclosure-toggle"',
+            '"icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle"',
         ),
     ),
     "plugin-sdk-views.js": (
@@ -2045,14 +2248,34 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
         ),
     ),
     "agents/agent-log.js": (("mb.icons.toggle +", 'class="log-event-header disclosure-toggle"'),),
-    "structured/tree.js": (('srow-chevron"', '" srow-container disclosure-toggle"'),),
+    "structured-tree.js": (('srow-chevron"', '" srow-container disclosure-toggle"'),),
+    "structured-node-table.js": (
+        ("MetabrowserIcons?.toggle ??", '"structured-branch-toggle disclosure-toggle"'),
+    ),
+    "markdown/frontmatter-view.js": (
+        (
+            'createElement("summary")',
+            'summary.className = "section-disclosure-trigger disclosure-toggle"',
+        ),
+    ),
+    "markdown/fenced-views.js": (
+        (
+            'createElement("summary")',
+            'summary.className = "section-disclosure-trigger disclosure-toggle"',
+        ),
+    ),
     "markdown/rendered.js": (
-        ("<summary", 'class="section-disclosure-trigger disclosure-toggle">Diagnostics'),
+        (
+            'createElement("summary")',
+            'summary.className = "section-disclosure-trigger disclosure-toggle"',
+        ),
     ),
     "diff/diff-view.js": (
-        ('shellIcon("toggle")', '"fold-expander diff-fold-control disclosure-toggle"'),
-        ('shellIcon("toggle")', '"diff-file-bar disclosure-toggle"'),
-        ('shellIcon("toggle")', '"diff-summary diff-summary-toggle disclosure-toggle collapsed"'),
+        ('shellIcon("toggle")', '"diff-file-toggle disclosure-toggle expanded"'),
+        (
+            'shellIcon("toggle")',
+            '"diff-summary diff-summary-toggle summary-toggle disclosure-toggle collapsed"',
+        ),
     ),
     "diff/diff-summary.js": (
         (
@@ -2061,12 +2284,21 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
         ),
     ),
     "diff/diff-markdown.js": (
-        ('createElement("summary")', 'heading.className = "disclosure-toggle"'),
-        ('createElement("summary")', 'summary.className = "disclosure-toggle"'),
+        ('createElement("summary")', 'heading.classList.add("disclosure-toggle")'),
+    ),
+    "diff/diff-structured.js": (
+        (
+            "MetabrowserIcons?.toggle ??",
+            'class="structured-branch-toggle disclosure-toggle${toggleState}"',
+        ),
     ),
     "github/pulls-panel.js": (
         ("[chevron()]", '"github-pulls-change disclosure-toggle collapsed"'),
         ("[chevron()]", '"github-pulls-row github-pulls-stack-row disclosure-toggle"'),
+        (
+            "[chevron()]",
+            '"github-pulls-change github-pulls-whole-change disclosure-toggle collapsed"',
+        ),
     ),
     "github/pull-files-view.js": (
         ("host.chevron()", '"changed-file-row github-pull-folder-row disclosure-toggle"'),
@@ -2074,7 +2306,12 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
     "github/pull-page.js": (
         ('h( "summary"', '"btn github-pull-stack-trigger disclosure-toggle"'),
         ('h("summary"', '{ class: "fold-expander disclosure-toggle" }'),
-        ("chevron(),", '{ class: "fold-expander disclosure-toggle" }'),
+    ),
+    "github/stack-page.js": (
+        (
+            "[chevron()]",
+            '"summary-toggle github-pull-stack-members-toggle disclosure-toggle collapsed"',
+        ),
     ),
 }
 # A glyph built far from its builder: a folder row's parts are made by one function and
@@ -2114,6 +2351,8 @@ _TOGGLE_CLASSES: frozenset[str] = frozenset(
         "changed-file-row",
         "btn",
         "github-pull-stack-trigger",
+        "github-pull-stack-members-toggle",
+        "summary-toggle",
     }
 )
 # One compound selector that names a toggle: its marker class, a component class, or a
@@ -2263,14 +2502,14 @@ def test_an_unmarked_chevron_beside_a_marked_toggle_fails() -> None:
     new chevron button built just after a diff fold's passed.
     """
 
-    key = "diff/diff-view.js"
+    key = "diff/diff-fold.js"
     text = (REPO_ROOT / BUILTIN_PLUGINS / key).read_text(encoding="utf-8")
-    anchor = (
-        '  const control = el("button", "fold-expander diff-fold-control disclosure-toggle");\n'
-    )
+    anchor = '  control.className = "fold-expander diff-fold-control disclosure-toggle";\n'
     assert anchor in text
     beside = anchor + (
-        '  const more = el("button", "diff-fold-more");\n  more.innerHTML = shellIcon("toggle");\n'
+        '  const more = document.createElement("button");\n'
+        '  more.className = "diff-fold-more";\n'
+        '  more.innerHTML = shellIcon("toggle");\n'
     )
     assert _toggle_source_problems(key, text) == []
     assert _toggle_source_problems(key, text.replace(anchor, beside))
@@ -2338,23 +2577,32 @@ def _contrast(foreground: str, background: str) -> float:
 
 
 def test_pull_state_colors_keep_their_hue_and_read_on_both_grounds() -> None:
-    """Each state is one color seen against two backgrounds, legible on both.
+    """Each of the plugin's colors is one color seen against two backgrounds, legible on both.
 
     `test_themed_colors_keep_their_hue` reads the shell's stylesheet; these tokens are the
-    plugin's, as a domain's tokens are (docs/design-system.md, "Token Layers"). A state's
-    badge sets its name in this color, so it is held to the 4.5:1 of text, on the surface the
-    page's header sits on and on the panel's.
+    plugin's, as a domain's tokens are (docs/design-system.md, "Token Layers"): a pull
+    request's four states, and the attention tone of its readiness. A state's badge sets its
+    name in its color, and a readiness's badge its label, so each is held to the 4.5:1 of
+    text, on the surface the page's header sits on and on the panel's. Every color the
+    plugin's theme rules declare is held, so a new one cannot miss the check.
     """
 
     styles = (STATIC / "styles.css").read_text(encoding="utf-8")
     light_block, dark_block = _theme_blocks()
-    # The plugin's own theme rules, parsed: a comment or another rule's brace cannot move them.
-    rules = _rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css")
-    plugin_light = next(body for selector, body in rules if selector == ":root")
-    plugin_dark = next(body for selector, body in rules if selector == '[data-theme="dark"]')
+    # The plugin's own theme rules, parsed and merged: its states' and its readiness's are
+    # rules of their own, and a comment or another rule's brace cannot move them.
+    plugin_light: dict[str, str] = {}
+    plugin_dark: dict[str, str] = {}
+    for selector, body in _rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"):
+        if selector == ":root":
+            plugin_light.update(body)
+        elif selector == '[data-theme="dark"]':
+            plugin_dark.update(body)
+    colors = sorted(token for token, value in plugin_light.items() if value.startswith("oklch("))
+    assert colors == sorted(plugin_dark), "each of the plugin's colors is themed, and only those"
+    assert "--github-pull-attention" in colors, "a readiness's attention is the plugin's color"
     assert "--sidebar-bg" in styles
-    for name in ("open", "draft", "merged", "closed"):
-        token = f"--github-pull-{name}"
+    for token in colors:
         light = plugin_light[token]
         dark = plugin_dark[token]
         assert _oklch_channels(light)[2] == _oklch_channels(dark)[2], f"{token} changes hue"
@@ -2365,6 +2613,107 @@ def test_pull_state_colors_keep_their_hue_and_read_on_both_grounds() -> None:
                     f"{token} on {ground} in the {theme} theme reads at "
                     f"{_contrast(color, surface):.2f}:1"
                 )
+
+
+# The least distance in OKLab between two status tones' inks in one theme, which a reader
+# must tell apart in a column of glyphs: success, attention, severe, and danger. Measured on
+# the inks as shipped (2026-11-26): the closest pair is severe and danger, 0.079 in the light
+# theme and 0.093 in the dark, where Primer's own severe and danger are 0.078 apart in light.
+# The bound sits just below, so a change that crowds two tones fails.
+MIN_TONE_DISTANCE = 0.075
+# The marks' tones besides a readiness's: neutral, a skipped or cancelled check's, which only
+# the Checks tab draws, on the page, so it is held on the page's ground alone.
+_MARK_TONES = ("neutral",)
+# The data a status mark carries for what reads the page, which no rule may color it by.
+_MEANING_ATTRIBUTES = ("data-verdict", "data-bucket", "data-status")
+
+
+def test_a_readinesss_color_is_its_tones_alone_and_reads_where_it_is_drawn() -> None:
+    """Every status mark takes its tone's ink, by one rule for each tone, and nothing else.
+
+    The server gives each verdict and each requirement its tone (`Tone` in pull_readiness.py),
+    and pull-readiness.js writes it on every mark, a verdict's glyph and chip, a requirement's
+    chip, and a check's, with the class `github-pull-tone`; only the tone may color a mark, so
+    one meaning cannot read in one color on one surface and another elsewhere
+    ("Pull Request Status Vocabulary" in the interface reference). Each tone is its own ink, the
+    design system's table of each tone's ink is the stylesheet's, each reads at the 4.5:1 of
+    text in both themes on the page, where the header and the Checks tab draw it, and on the
+    panel, where a Pulls row does, and at a glyph's 3:1 on a row under the pointer and the open
+    one; neutral, which only a check's chip on the page takes, on the page. The four
+    readiness tones are `MIN_TONE_DISTANCE` apart. Attention is not the shell's
+    warning ink, which is severe's: its hue is outside the family
+    `test_status_text_inks_keep_their_fills_hue` allows one ink.
+    """
+
+    github_sheet = REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"
+    by_meaning = [
+        f"{_sheet_name(sheet)} {selector}"
+        for sheet in _stylesheets()
+        for selector, _declarations in _rules_of(sheet)
+        if any(attribute in selector for attribute in _MEANING_ATTRIBUTES)
+        and (sheet == github_sheet or "data-verdict" in selector)
+    ]
+    assert by_meaning == [], "a status mark is colored by its tone, never its meaning"
+    rules = _rules_of(github_sheet)
+    readiness_tones = get_args(Tone.__value__)
+    tones = (*readiness_tones, *_MARK_TONES)
+    by_tone = {
+        selector: declarations
+        for selector, declarations in rules
+        if "data-tone" in selector and "color" in declarations
+    }
+    expected = {f'.github-pull-tone[data-tone="{tone}"]' for tone in tones}
+    assert set(by_tone) == expected, "one rule for each tone colors every status mark"
+    inks = {tone: by_tone[f'.github-pull-tone[data-tone="{tone}"]']["color"] for tone in tones}
+    assert len(set(inks.values())) == len(tones), "each tone is its own ink"
+    doc = PULL_REQUEST_INTERFACE.read_text(encoding="utf-8")
+    section = doc[doc.index("### Pull Request Status Vocabulary") :]
+    section = section[: section.index("\n### ")]
+    table = dict(re.findall(r"^\| `(\w+)` \| `(--[\w-]+)`", section, flags=re.MULTILINE))
+    assert {tone: f"var({token})" for tone, token in table.items()} == inks
+    plugin = {
+        theme: {
+            name: value
+            for selector, declarations in rules
+            if selector == scope
+            for name, value in declarations.items()
+        }
+        for theme, scope in (("light", ":root"), ("dark", '[data-theme="dark"]'))
+    }
+    shell = _theme_tokens()
+    themes = {
+        "light": {**shell["light"], **plugin["light"]},
+        "dark": {**shell["dark"], **plugin["light"], **plugin["dark"]},
+    }
+    for theme, tokens in themes.items():
+        colors: dict[str, str] = {}
+        for tone, ink in inks.items():
+            alias = re.fullmatch(r"var\((--[\w-]+)\)", ink)
+            assert alias is not None, f"the {tone} ink is a token: {ink}"
+            colors[tone] = _resolved(tokens, alias[1])
+            ink_luminance = _srgb_luminance(_srgb(colors[tone]))
+            on_page_only = tone in _MARK_TONES
+            for ground in ("--bg",) if on_page_only else ("--bg", "--sidebar-bg"):
+                ratio = _ratio(ink_luminance, _srgb_luminance(_ground(tokens, ground)))
+                assert ratio >= _AA_TEXT, (
+                    f"the {tone} ink on {ground} in the {theme} theme reads at {ratio:.2f}:1"
+                )
+            # A Pulls row's glyph, a mark and not text, on the row under the pointer and as
+            # the open one, the highlight's tint over the panel (mb-3n21).
+            for ground in () if on_page_only else ("--hover-bg", "--highlight-bg"):
+                ratio = _ratio(ink_luminance, _srgb_luminance(_ground(tokens, ground)))
+                assert ratio >= _AA_GRAPHIC, (
+                    f"the {tone} glyph on {ground} in the {theme} theme reads at {ratio:.2f}:1"
+                )
+        for first, second in itertools.combinations(readiness_tones, 2):
+            distance = math.dist(_oklab(colors[first]), _oklab(colors[second]))
+            assert distance >= MIN_TONE_DISTANCE, (
+                f"{first} and {second} are {distance:.3f} apart in the {theme} theme"
+            )
+        warning = _oklch_channels(_resolved(tokens, "--status-warning-text"))[2]
+        assert _hue_gap(_oklch_channels(colors["attention"])[2], warning) > 15, (
+            f"attention is the shell's warning ink in the {theme} theme"
+        )
 
 
 def _declared(block: str, token: str) -> str:
@@ -2380,13 +2729,13 @@ def test_the_pulls_tab_carries_the_shells_primitives() -> None:
     state = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-state.js").read_text(encoding="utf-8")
     page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
     icons = (STATIC / "icons.js").read_text(encoding="utf-8")
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    doc = PULL_REQUEST_INTERFACE.read_text(encoding="utf-8")
     assert "## The Pulls Tab" in doc
     assert "test_the_pulls_tab_carries_the_shells_primitives" in doc
     github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
     # One Chevron, One Row Contract: the row height, the hover, and a row's own focus ring. A
-    # pull request's three lines are one item (mb-1z7j): its zone hovers, carries the current
-    # mark, and takes the ring of the link inside it, as a Files row's `.tree-item` does.
+    # pull request's run and last line are one item (mb-1z7j): its zone hovers, carries the
+    # current mark, and takes the ring of the link inside it, as a Files row's `.tree-item` does.
     row = github[".github-pulls-row"]
     assert row["min-height"] == "var(--ui-row-height)"
     item = ".github-pulls-entry"
@@ -2404,8 +2753,9 @@ def test_the_pulls_tab_carries_the_shells_primitives() -> None:
         == "var(--focus-ring-width) solid var(--focus-ring-color)"
     )
     assert github[f"{item} > .github-pulls-row:focus-visible"]["outline"] == "none"
-    # The change line is the item's inner target: no ground of its own, and only its chevron's
-    # plate answers the pointer, so its status inks keep the grounds their contrast is held on.
+    # The toggle, the lines and the chevron, is the item's inner target: no ground of its own,
+    # and only its chevron's plate answers the pointer, so its status inks keep the grounds
+    # their contrast is held on.
     assert ".github-pulls-change:hover" not in github
     assert github[".github-pulls-change:hover > .github-pulls-toggle"]["background"] == (
         "var(--border)"
@@ -2425,34 +2775,22 @@ def test_the_pulls_tab_carries_the_shells_primitives() -> None:
         assert f'"{name}"' in state
         assert name not in icons, f"{name} is back in the shell's eager icon registry"
     assert 'fill="none" stroke="currentColor"' in state, "a state's glyph takes its color"
-    # A row and its page match: one state's icon, from one module.
-    assert "pullStateIcon(" in panel and "pullStateIcon(" in page
+    # A row and its page match: one state's icon, from one module; a Pulls row draws its
+    # icon with its fields (stack-member-row.js).
+    member_row = (REPO_ROOT / BUILTIN_PLUGINS / "github/stack-member-row.js").read_text(
+        encoding="utf-8"
+    )
+    assert "pullStateIcon(" in member_row and "pullStateIcon(" in page
     assert 'aria-label", PULL_STATES[state].label' in state
-    # Ages, filters, buttons, and the spinner are the shell's.
-    assert "mb.formatAge(" in panel
+    # Filters and the operational host belong to the shell.
     assert "controls.groupHtml(" in panel
-    assert 'class: "github-pulls-connection nav-metadata nav-metadata-note"' in panel
     assert 'class: "github-pulls-status nav-metadata"' in panel
-    assert 'class: "btn github-pulls-reload"' in panel
-    assert '"mb-delayed-loading"' in panel
-    assert 'class: "spinner spinner-sm"' in panel
-    # No control or notice counts the rows held. Below them, pages still on their way show
-    # the nav's own scan indicator, its spinner and text classes, after the quiet period.
+    assert "mb.mountOperationalStatus(" in panel
+    # The browserless Pulls session owns the progress and operational lifecycle checks.
+    # No control or notice counts the rows held.
     assert "github-pulls-more" not in panel and "Showing last" not in panel
     assert "Catalog paused" not in panel
-    assert 'class: "github-pulls-progress mb-delayed-loading"' in panel
-    assert 'h("span", { class: "index-progress-spinner", "aria-hidden": "true" })' in panel
-    assert 'h("span", { class: "index-progress-text" })' in panel
-    assert "pull requests fetched" in panel
-    # Rows already shown are never covered by progress ("Refreshing Content"): the spinner and
-    # "Fetching pull requests…" are only for a list with no rows. While rows are held, the
-    # connection row keeps its age, muted and breathing, and a row whose data GitHub is read
-    # for breathes its title, which is primary ink. Only the status text is marked busy: a row
-    # and a tree group stay usable links, so the breathing there is paint alone.
-    assert 'const connectionMessage = h("span", { class: "mb-refreshing-muted" });' in panel
-    assert 'connectionMessage.classList.toggle("mb-refreshing", refreshing);' in panel
-    assert 'connectionText.setAttribute("aria-busy", "true");' in panel
-    assert "} else if ((working || page.more) && !holding) {" in panel
+    # Freshness paint leaves links and tree groups usable.
     assert 'entry.title.classList.toggle("mb-refreshing", on);' in panel
     assert 'entry.row.setAttribute("aria-busy"' not in panel, "a usable row is never busy"
     files = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-files-view.js").read_text(encoding="utf-8")
@@ -2474,8 +2812,11 @@ def test_the_pulls_tab_carries_the_shells_primitives() -> None:
     # computed weight is 700 in the text ink for a normal, visited, hovered, focused and
     # selected row, and for a stack member at rest, hovered and current.
     assert "A pull request’s title is always bold in normal text ink" in doc
-    assert 'h("span", { class: "github-pulls-title" }, mb.titleNodes(row.title))' in panel
-    assert 'h("span", { class: "github-pull-stack-member-title" })' in page
+    # A Pulls row, the stack menu, a stack's page, and a guide's pull request row draw a pull
+    # request's fields with one builder (stack-member-row.js), its title through the SDK's
+    # titleNodes.
+    assert "stackMemberRow(heading, mb.titleNodes, rowAuthor, PULLS_RUN)" in panel
+    assert "stackMemberRow(link, deps.titleNodes, deps.identity)" in page
     titles = (".github-pulls-title", ".github-pull-stack-member-title")
     for title in titles:
         assert github[title]["color"] == "var(--text)", title
@@ -2491,9 +2832,10 @@ def test_the_pulls_tab_carries_the_shells_primitives() -> None:
     assert (label["color"], label["font-weight"]) == ("var(--text)", "var(--weight-bold)")
     # A pull request's number is bold wherever it names the pull request, the weight of a
     # stack's position, through one token (mb-vrvs): one rule in the GitHub plugin for the
-    # title's, a Pulls row's, and a stack member's, and the shell's Quick Search result
-    # and ref selector; no other rule sets a number's weight. In headless Chrome each
-    # computes to 700 (github-pulls-stacks-chrome.mjs, github-pull-header-chrome.mjs).
+    # title's, a Pulls row's, and a stack menu member's (mb-1kzu), and the shell's Quick
+    # Search result and ref selector; no other rule sets a number's weight. In headless
+    # Chrome each computes to 700 (github-pulls-stacks-chrome.mjs,
+    # github-pull-header-chrome.mjs).
     assert "### Pull Request Numbers" in doc
     shell_css = (STATIC / "styles.css").read_text(encoding="utf-8")
     assert shell_css.count("--pull-number-weight:") == 1
@@ -2518,15 +2860,15 @@ _PULL_NUMBERS = frozenset(
     {
         ".github-pull-number",
         ".github-pulls-number",
-        ".github-pull-stack-member-number",
         ".github-pull-stack-position",
         ".github-pull-stack-member-position",
+        ".github-pull-stack-member-number",
+        ".github-pull-guide-reference-pull",
         ".search-palette-pull-number",
         ".source-ref-selector-pull-number",
     }
 )
-# A class a source gives a count summary's number beside `.summary-number`, as the Pulls
-# count's `.github-pulls-total`.
+# A class a source gives a count summary's number beside `.summary-number`.
 _SUMMARY_NUMBER_CLASSES = re.compile(
     r"""class(?:Name)?\s*[:=]\s*["']([^"']*\bsummary-number\b[^"']*)["']"""
 )
@@ -2579,16 +2921,13 @@ def test_count_summaries_bold_their_numbers_through_one_token() -> None:
         for name in found.group(1).split()
         if name != "summary-number"
     }
-    assert beside == {".github-pulls-total"}, beside
+    assert not beside, beside
     for sheet in _stylesheets():
         for selector, declarations in _rules_of(sheet):
             assert selector == ".summary-number" or "summary-number" not in selector, (
                 sheet,
                 selector,
             )
-            for name in beside:
-                if re.search(re.escape(name) + r"(?![\w-])", selector):
-                    assert "font-weight" not in declarations, (sheet, selector)
             # The Checks summary's numbers are spans in a quiet paragraph; nothing styles a
             # paragraph's descendants' weight there.
             if re.search(r"\.github-pull-quiet(?![\w-])\s*[\s>+~]\s*\S", selector):
@@ -2599,7 +2938,7 @@ def test_count_summaries_bold_their_numbers_through_one_token() -> None:
         "static/app.js": "window.MetabrowserFormatters.countPartsNodes(document, parts)",
         "static/git-panel.js": "window.MetabrowserFormatters.countPartsNodes(document, [",
         "builtin_plugins/diff/diff-view.js": "words.append(...paint(parts));",
-        "builtin_plugins/github/pulls-panel.js": '{ class: "github-pulls-total summary-number" }',
+        "builtin_plugins/github/pulls-panel.js": "mb.countPartsNodes(summary.total)",
         "builtin_plugins/github/pull-page.js": "mb.countPartsNodes(counted)",
     }
     for path, painted in painters.items():
@@ -2623,6 +2962,7 @@ _PUNCTUATION_PAINTERS = {
         '...(at === 0 ? [] : [{ punctuation: "," }, " "]),',
         "{ status: entry.status, letter: entry.letter, count: written(entry.count) },",
         'const CHANGE_LINE_CLASS = "change-line";',
+        'const CHANGE_LINE_NONE_CLASS = "change-line-none";',
         "{ statuses: entries, additions: totals.additions, deletions: totals.deletions },",
     ),
     "static/plugin-sdk.js": (
@@ -2757,12 +3097,15 @@ def test_count_summaries_mute_their_punctuation_and_ink_their_status_counts() ->
         "align-items": "baseline",
         "column-gap": "inherit",
     }
+    # A line leaves out a total of zero and says "0 lines" for a change of none, muted at
+    # its line's weight, wherever it stands (mb-efum, mb-ox6a).
+    assert shell[".change-line-stats > .change-line-none"] == {"color": "var(--muted)"}
 
 
 def test_merges_read_source_to_target_in_one_notation() -> None:
     """Every merge reads source → target, through `mergeRefs` ("Merge Direction")."""
 
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    doc = GIT_HISTORY_INTERFACE.read_text(encoding="utf-8")
     assert "### Merge Direction" in doc
     assert "test_merges_read_source_to_target_in_one_notation" in doc
     # One writer: the arrow, its accessible name, and the left-to-right island are the SDK's.
@@ -2794,7 +3137,7 @@ def test_merges_read_source_to_target_in_one_notation() -> None:
         assert not re.search(r"\brefChip(?:Html)?\(", source), f"{name} draws a ref chip itself"
         assert "←" not in source, f"{name} writes a merge target ← source"
     # The arrow is a connector, in muted ink at the size of the sentence it sits in, which
-    # the group inherits (each chip is slightly smaller); the names give way first,
+    # the group inherits (each chip is its own one size); the names give way first,
     # and never past both chips' frames, an ellipsis in each, and the arrow.
     shell = dict(_rules_of(STATIC / "styles.css"))
     group = shell[".merge-refs"]
@@ -2802,46 +3145,27 @@ def test_merges_read_source_to_target_in_one_notation() -> None:
     assert group["grid-template-columns"] == (
         "minmax(0, max-content) max-content minmax(0, max-content)"
     ), "each name may shrink and the arrow never shrinks"
-    assert group["min-width"] == "calc(2 * 5px + 3em)", "the merge's floor"
-    assert shell[".git-ref"]["padding"] == "0 5px"
+    assert group["min-width"] == "calc(2 * var(--compact-chip-padding-inline) + 3em)", (
+        "the merge's floor"
+    )
     assert "font-size" not in group, "the arrow and chips take the text around the merge"
     assert ".merge-refs > .git-ref" not in shell, "a merge places its chips; it never sizes them"
     assert shell[".merge-refs-arrow"] == {"color": "var(--muted)", "white-space": "pre"}
-    # The Pulls tab's number's line names no branches (the pull request's page does) and is
-    # one line (mb-lkkt): the author carries its separator, a break falls at its floor onto a
-    # second line its box clips, one line of the number's type tall, and a separator that
-    # starts a line lies in the one-separator offset the box clips.
+    # A Pulls row names no branches (the pull request's page does) (mb-lkkt, mb-pw8t, mb-rb3n):
+    # its run is the title, the place, the number, and the author, the number never breaking,
+    # the author in the row's type and its name ending in an ellipsis only where it is wider
+    # than a line; its last line is the lines, and the age at the row's end.
     github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
-    meta = github[".github-pulls-meta"]
-    assert (meta["min-width"], meta["overflow"], meta["height"]) == ("0", "clip", "1lh")
-    assert meta["font-size"] == "var(--nav-font-size)", "1lh is the number's line"
-    # The author is the number's line's secondary metadata, at its size, which it inherits.
-    assert "font-size" not in github[".github-pulls-by"]
-    assert "text-overflow" not in meta
-    line = github[".github-pulls-line"]
-    assert (line["display"], line["flex-wrap"], line["white-space"]) == ("flex", "wrap", "pre")
-    assert line["margin-inline-start"] == "calc(-1 * var(--github-pulls-sep))"
-    assert github[".github-pulls-id"]["margin-inline-start"] == ("var(--github-pulls-sep)")
-    assert github[".github-pulls-sep"]["width"] == "var(--github-pulls-sep)"
-    by_rule = github[".github-pulls-by"]
-    assert (by_rule["flex"], by_rule["max-width"]) == ("1 1 0", "max-content")
+    assert ".github-pulls-meta" not in github and ".github-pulls-line" not in github
+    assert github[".github-pulls-number"]["white-space"] == "nowrap", "the number never breaks"
+    assert ".github-pulls-byline" not in github, "the author is in the run"
+    assert github[".github-pulls-row > .github-pulls-tail"]["height"] == (
+        "var(--github-pulls-change-line)"
+    )
+    assert github[".github-pulls-tail > .github-pull-row-end"]["margin-inline-start"] == "auto"
+    assert github[".github-pulls-row > .github-pulls-tail"]["gap"] == "var(--tree-inline-age-gap)"
+    assert ".github-pulls-id" not in github, "the row names the number once"
     assert ".github-pulls-merge" not in github, "a Pulls row names no branches"
-    by = github[".github-pulls-by"]
-    assert by["min-width"] == "calc(var(--github-pulls-sep) + 1.75em)", "never a lone separator"
-    avatar = " ".join(github[".github-pulls-by:has(.actor-avatar)"]["min-width"].split())
-    assert avatar == (
-        "calc( var(--github-pulls-sep) + var(--actor-avatar-size) +"
-        " var(--actor-identity-gap) + 1.75em )"
-    ), "a name beside it"
-    # The floor counts the avatar's box and its gap, through the two tokens that size them in
-    # the shell's identity (mb-xlla, mb-nunw).
-    shell = dict(_rules_of(STATIC / "styles.css"))
-    assert (shell[".actor-avatar"]["width"], shell[".actor-identity"]["gap"]) == (
-        "var(--actor-avatar-size)",
-        "var(--actor-identity-gap)",
-    ), "the floor counts the avatar and its gap"
-    author = github[".github-pulls-by .github-pulls-author"]
-    assert (author["min-width"], author["text-overflow"]) == ("0", "ellipsis")
     assert ".github-pulls-who" not in github
     # The header's details may be narrower than its merge, whose chips then ellipsize.
     assert github[".github-pull-meta-details"]["min-width"] == "0"
@@ -2851,14 +3175,13 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     """What "The Pull Request Page" says it reuses is what its markup says."""
 
     page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
-    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    doc = PULL_REQUEST_INTERFACE.read_text(encoding="utf-8")
     assert "## The Pull Request Page" in doc
     assert "test_the_pull_request_page_carries_the_shells_primitives" in doc
     # Branch names and file paths are chrome: no `<code>` for either.
     assert 'h("code"' not in page
     assert "mb.mergeRefs(" in page and 'kind: "remote"' in page
-    # One age, not a timestamp at each call site.
-    assert "mb.formatAge(" in page
+    # One exact time, in the age's tooltip, not a timestamp at each call site.
     assert page.count("mb.formatTimestamp(") == 1, "the exact time belongs in the age's tooltip"
     assert "`file-header-badge github-pull-badge github-pull-${kind}`" in page
     assert 'class: "notice github-pull-notice"' in page
@@ -2930,8 +3253,15 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     # The events the line joins: the description, each comment and review, and each commit.
     assert page.count("github-pull-event") == 3, "the description, a card, and a commit"
     # Every author there is the shell's identity, whose avatar's box is there for an author
-    # without one, the person glyph in it (mb-nunw); only a Pulls row asks for none.
-    assert page.count("authorLabel(mb, ") == 4, "the header, the description, a card, a reply"
+    # without one, the person glyph in it (mb-nunw); only a Pulls row, a stack menu member, and
+    # a guide's pull request row (mb-x0z1) ask for none.
+    assert page.count("authorLabel(mb, ") == 6, (
+        "the header, the description, a card, a reply, a member, a guide's pull request row"
+    )
+    # Biome sets the guide's on lines of their own, so its braces are read past white space.
+    assert len(re.findall(r"\{\s*placeholder: false,?\s*\}", page)) == 2, (
+        "a stack menu member and a guide's pull request row"
+    )
     assert "{ slot: true }" not in page and "github-pull-avatar-slot" not in github
     shell = dict(_rules_of(STATIC / "styles.css"))
     avatar = shell[".actor-avatar"]
@@ -2948,19 +3278,21 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     assert "github-pull-browse" not in page and '"Browse code"' in page
     assert page.count('class: "github-pull-text-action"') == 1
     assert '"github-pull-file github-pull-text-action"' in page
-    # The status line's Refresh or Fetch and Switch to the head are text actions too: the
-    # line is one of the header's metadata lines, and a bordered .btn made it 26 px where
-    # the row of ages above it is 18 (mb-2u08).
-    assert '"github-pull-text-action github-pull-refresh"' in page
-    assert '"github-pull-text-action github-pull-switch"' in page
+    # The status line's remedy, Retry or Fetch, is a text action too (mb-ablv): the line is
+    # one of the header's metadata lines, and a bordered .btn made it 26 px where the row of
+    # ages above it is 18 (mb-2u08). A switch to the head was one, until the server followed
+    # the head itself (mb-6a6w). The page has no Refresh of its own.
+    assert '"github-pull-text-action github-pull-remedy"' in page
+    assert "github-pull-refresh" not in page
+    assert "github-pull-switch" not in page
     # A <button> is an atomic inline box whatever its display, so the link and the plain
     # path are one too: a wrapped path then puts the badge after it on the next line in every
     # form, where the link alone let it follow the text. Measured in Chrome on a 685 px card
     # head: before, the link's head was 45 px and the button's 63 px; after, both 63 px.
     assert github[".github-pull-file"]["display"] == "inline-block"
     # Content already shown is never covered by progress ("Refreshing Content"): no spinner in
-    # the header, a section, or the description card. The age line is one persistent element,
-    # muted, that breathes while a refresh runs or is due, on a status line marked busy; a
+    # the header, a section, or the description card. The progress text is one persistent,
+    # muted element that breathes while a refresh runs or is due; a
     # section a description preview lacks shows the cold page's blocks after the quiet period.
     assert "github-pull-progress" not in page and "github-pull-progress" not in str(github)
     assert "github-pull-timeline-loading" not in page
@@ -2970,8 +3302,8 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     assert '"loading mb-delayed-loading github-pull-diff-loading"' in page
     assert '"loading mb-delayed-loading github-pull-changes-pending"' in page
     assert 'h("span", { class: "github-pull-freshness mb-refreshing-muted" })' in page
-    assert 'freshnessLine.classList.toggle("mb-refreshing", busy);' in page
-    assert 'freshnessLine.setAttribute("aria-busy", "true");' in page
+    assert 'meta.line.classList.toggle("mb-refreshing", busy);' in page
+    assert 'meta.line.setAttribute("aria-busy", "true");' in page
     assert 'status.setAttribute("aria-busy"' not in page, "the status line's controls stay usable"
     assert '"recent-loading github-pull-loading github-pull-section-loading"' in page
     assert github[".github-pull-section-loading"] == {"height": "calc(var(--ui-row-height) * 3)"}
@@ -3001,6 +3333,68 @@ def test_no_pull_request_surface_says_it_may_be_out_of_date() -> None:
     assert sources
     for source in sources:
         assert "may be out of date" not in source.read_text(encoding="utf-8").lower(), source.name
+
+
+def test_live_updates_follow_automatically_by_construction() -> None:
+    """Retired withheld-update UI stays absent and live surfaces wire the shared SDK primitives.
+
+    This narrow static check guards retired withheld-update identifiers, CSS classes, and
+    copy, plus shared SDK wiring (`resolveLiveComparison`, `transitionLiveComparison`,
+    `createMountClaim`, `preserveScrollAnchor`, `anchoredScrollTop`). The executable
+    behavioral guarantees for ordering, retry budgets, mount claims, backtracking, pause,
+    and scroll preservation live in the browserless DOM suites (`tests/dom/*`).
+    """
+
+    doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
+    assert "### Automatic Live Updates" in doc
+    assert "test_live_updates_follow_automatically_by_construction" in doc
+
+    pull_page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
+    stack_page = (REPO_ROOT / BUILTIN_PLUGINS / "github/stack-page.js").read_text(encoding="utf-8")
+    assert "window.metabrowser.resolveLiveComparison" in pull_page, (
+        "pull-page.js must use resolveLiveComparison"
+    )
+    assert "transitionLiveComparison" in pull_page, (
+        "pull-page.js must drive comparison state through transitionLiveComparison"
+    )
+    assert "window.metabrowser.resolveLiveComparison" in stack_page, (
+        "stack-page.js must use resolveLiveComparison"
+    )
+    assert "transitionLiveComparison" in stack_page, (
+        "stack-page.js must drive comparison state through transitionLiveComparison"
+    )
+    assert "createMountClaim" in stack_page, (
+        "stack-page.js must guard async body replacements with createMountClaim"
+    )
+
+    pull_files_view = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-files-view.js").read_text(
+        encoding="utf-8"
+    )
+    table_view = (REPO_ROOT / BUILTIN_PLUGINS / "table/table-view.js").read_text(encoding="utf-8")
+    assert "preserveScrollAnchor(" in pull_files_view, (
+        "pull-files-view.js must anchor scrolled live updates via preserveScrollAnchor"
+    )
+    assert "anchoredScrollTop(" in table_view, (
+        "table-view.js must anchor virtualized live updates via anchoredScrollTop"
+    )
+
+    forbidden = re.compile(
+        r"(?:\bLATE_ROWS_MS\b|\bofferFloats\b|\btable-offer\b|\bgit-history-stale\b"
+        r"|Show the updated list|History changed since this list loaded\."
+        r"|Show \$\{[^}]*\} more file)",
+    )
+    browser_sources = [
+        *STATIC.rglob("*.js"),
+        *STATIC.rglob("*.css"),
+        *(REPO_ROOT / BUILTIN_PLUGINS).rglob("*.js"),
+        *(REPO_ROOT / BUILTIN_PLUGINS).rglob("*.css"),
+    ]
+    offenders = [
+        f"{path.relative_to(REPO_ROOT)}: {match.group(0)}"
+        for path in sorted(browser_sources)
+        if (match := forbidden.search(path.read_text(encoding="utf-8"))) is not None
+    ]
+    assert not offenders, "Withheld live-update patterns are forbidden: " + ", ".join(offenders)
 
 
 def _srgb(value: str) -> tuple[float, float, float]:
@@ -3289,11 +3683,26 @@ def test_both_trees_of_changed_files_use_the_shells_rows() -> None:
             named = any(re.search(rf"\.{name}(?![\w-])", subject) for name in classes)
             if named and "::" not in subject:
                 assert set(body) <= owned, (sheet, selector, body)
-    # The Diff summary's header hovers and rings as its rows do: square, the ring inside.
-    diff = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "diff/styles.css"))
-    toggle = ".metabrowser-diff-host .diff-summary-toggle"
-    assert diff[toggle]["border-radius"] == "0"
-    assert diff[toggle + ":focus-visible"]["outline-offset"] == "var(--focus-ring-offset)"
+    # The Diff summary's header hovers and rings as its rows do: square, the ring inside. It
+    # is the shell's summary toggle, which the stack page's members toggle is too, and no
+    # plugin restates its box, hover, ring, or chevron slot (A5 of review A on #861). The
+    # shell's own values are not repeated here: one rule holds them (B4 of review B).
+    assert {".summary-toggle", ".summary-toggle:hover", ".summary-toggle-chevron"} <= set(shell)
+    for sheet, source, classes in (
+        ("diff/styles.css", "diff/diff-view.js", ("diff-summary-toggle", "diff-summary-chevron")),
+        (
+            "github/styles.css",
+            "github/stack-page.js",
+            ("github-pull-stack-members-toggle", "summary-toggle-chevron"),
+        ),
+    ):
+        text = (REPO_ROOT / BUILTIN_PLUGINS / source).read_text(encoding="utf-8")
+        assert re.search(r'"(?:[\w-]+ )*summary-toggle(?: [\w-]+)*"', text), source
+        assert re.search(r'"(?:[\w-]+ )*summary-toggle-chevron(?: [\w-]+)*"', text), source
+        for selector, body in _rules_of(REPO_ROOT / BUILTIN_PLUGINS / sheet):
+            if any(re.search(rf"\.{name}(?![\w-])", selector) for name in classes):
+                restated = {"padding", "margin", "border-radius", "outline", "cursor"} & set(body)
+                assert not restated, (sheet, selector, restated)
     # A folder's tooltip gives what its sums leave out, the counts alone.
     for source in sources:
         text = (REPO_ROOT / BUILTIN_PLUGINS / source).read_text(encoding="utf-8")
@@ -3332,7 +3741,7 @@ def test_tree_slots_and_avatar_geometry_derive_from_their_tokens() -> None:
     # A person's avatar box and the gap after it are the shell's, declared once on its root,
     # and every page that draws a person reads them: a commit's author and a pull request's
     # alike (mb-nunw). No plugin declares its own.
-    root = shell[":root"]
+    root = _root_rule(STATIC / "styles.css")
     assert (root["--actor-avatar-size"], root["--actor-identity-gap"]) == ("18px", "4px")
     assert "--github-pull-avatar-size" not in github and "--github-pull-identity-gap" not in github
     assert (
@@ -3347,7 +3756,6 @@ def test_tree_slots_and_avatar_geometry_derive_from_their_tokens() -> None:
     for selector in (
         ".github-pull-commit",
         ".github-pull-meta-details > .github-pull-identity",
-        ".github-pulls-by:has(.actor-avatar)",
     ):
         geometry = " ".join(
             rules[selector].get("padding", rules[selector].get("min-width", "")).split()
@@ -3436,6 +3844,7 @@ _DOCUMENT_FACES = {
 _CHROME_PROSE_BUILDERS = {
     "static/git-panel.js": 1,  # a commit's body
     "builtin_plugins/github/pull-page.js": 1,  # textBlock: a pull request's every text
+    "builtin_plugins/github/guided-review.js": 1,  # proseHost: a guide step's title and note
 }
 
 
@@ -3520,7 +3929,9 @@ def test_serif_is_only_for_documents() -> None:
     for name in ("test_serif_is_only_for_documents", "test_prose_faces_chrome.py", "chrome-prose"):
         assert name in doc
     # The plugin-facing contract names the class too.
-    assert "`chrome-prose`" in (REPO_ROOT / "docs/plugins.md").read_text(encoding="utf-8")
+    assert "`chrome-prose`" in (REPO_ROOT / "docs/plugin-sdk-reference.md").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_file_status_ink_is_shared_and_legible() -> None:
@@ -3599,11 +4010,18 @@ def test_diff_text_and_reserved_geometry_use_the_dense_mono_token() -> None:
 
 
 def test_ref_menu_chevron_uses_neutral_ink_without_reserving_space() -> None:
-    rules = dict(_rules_of(STATIC / "styles.css"))
-    caret = rules[".git-ref-menu-caret"]
+    rules = list(_rules_of(STATIC / "styles.css"))
+    caret, reduced_motion = [
+        declarations for selector, declarations in rules if selector == ".git-ref-menu-caret"
+    ]
     assert caret["position"] == "absolute"
     assert caret["color"] == "var(--muted)"
-    assert rules[".git-ref-menu-caret > svg"]["transform"] == "rotate(90deg)"
+    background = _MIX_OVER_TRANSPARENT.fullmatch(caret["background"])
+    assert background is not None and background["token"] == "--viz-surface-raised"
+    assert 0 < float(background["percent"]) < 100
+    assert "opacity var(--transition-fast)" in caret["transition"]
+    assert reduced_motion["transition"] == "none"
+    assert dict(rules)[".git-ref-menu-caret > svg"]["transform"] == "rotate(90deg)"
 
 
 # ── The Shift reveal's paint ────────────────────────────────────────
@@ -3964,11 +4382,13 @@ def test_key_reveal_fades_in_hides_at_once_and_respects_reduced_motion() -> None
     assert hold is not None and duration < int(hold[1]), "the fade fits inside the hold"
     rules = _first_rules()
     assert rules[".kbd-badge"]["animation"] == "key-reveal-in var(--motion-reveal)"
-    assert rules[".nav-shortcut-reveal"]["animation"] == "key-reveal-fade-in var(--motion-reveal)"
+    assert (
+        rules[".nav-shortcut-reveal"]["animation"] == "chrome-reveal-fade-in var(--motion-reveal)"
+    )
     assert "--transition-fast" not in rules[".kbd-badge"]["animation"]
     for name, properties in (
         ("key-reveal-in", {"opacity", "scale"}),
-        ("key-reveal-fade-in", {"opacity"}),
+        ("chrome-reveal-fade-in", {"opacity"}),
     ):
         keyframes = re.search(rf"@keyframes {name} \{{(.*?)\n\}}", styles, re.DOTALL)
         assert keyframes is not None, name
@@ -4164,6 +4584,7 @@ _EXTERNAL_PROPERTIES: frozenset[str] = frozenset(
         "--kpress-line-height-normal",
         "--kpress-toc-toggle-clearance",
         "--kpress-column-inset",
+        "--kpress-doc-surface-bg",
     }
 )
 _VAR_WITHOUT_FALLBACK = re.compile(r"var\(\s*(--[\w-]+)\s*\)")
@@ -4216,7 +4637,6 @@ _FOCUS_OFFSET_OUTSET = "var(--focus-ring-offset-outset)"
 _FOCUS_RING_OUTSET = frozenset(
     {
         ".nav-shortcut-action:focus-visible",
-        ".source-freshness-label:focus-visible",
         ".filter-check:has(input:focus-visible)",
         ".help-project a:focus-visible",
         ".event-log-details a:focus-visible",
@@ -4283,6 +4703,45 @@ def test_a_link_no_rule_colors_is_the_link_color() -> None:
                 )
 
 
+def test_a_control_no_rule_rings_takes_the_one_ring() -> None:
+    """A button or summary that no rule rings draws the one ring, not the user agent's.
+
+    The base is zero-specificity, `:focus-visible` inside the `:where` too, so every family's
+    own `:focus-visible` rule still wins; it states the ring from the four tokens and nothing
+    else; and it rings the elements a control is built from, `button` and `summary`, and not
+    links, whose ring is their context's (docs/design-system.md, "Focus Ring"). Because any
+    rule wins, KPress's ring on a `summary` in `article.kpress` does too, so the rendered
+    diff's fold states the ring itself; tests/test_diff_markdown_fold_chrome.py reads it.
+    """
+
+    styles = (STATIC / "styles.css").read_text(encoding="utf-8")
+    base = ":where(button:focus-visible, summary:focus-visible)"
+    assert dict(_declarations(_rule(styles, base))) == {
+        "outline": "var(--focus-ring-width) solid var(--focus-ring-color)",
+        "outline-offset": "var(--focus-ring-offset)",
+    }
+    # One base, stated once: a second would be a fork of it.
+    assert styles.count(base) == 1
+
+
+def test_the_ref_selectors_current_row_shows_focus_by_the_ring() -> None:
+    """A menu row shows focus by the hover tint, which the current row's highlight replaces.
+
+    So the current row, the working tree's or a ref's, draws the one ring on focus instead,
+    and keyboard focus on it is not invisible.
+    """
+
+    shell = dict(_rules_of(STATIC / "styles.css"))
+    assert shell[".menu-item:focus-visible"] == {"background": "var(--hover-bg)", "outline": "none"}
+    for row in (".source-ref-selector-row", ".source-ref-selector-working-tree"):
+        current = f'{row}[aria-current="true"]'
+        assert shell[current]["background"] == "var(--highlight-bg)", row
+        assert shell[current + ":focus-visible"] == {
+            "outline": _FOCUS_OUTLINE,
+            "outline-offset": _FOCUS_OFFSET,
+        }, row
+
+
 _STATUS_TEXT_TOKENS = (
     "--status-success-text",
     "--status-warning-text",
@@ -4307,6 +4766,8 @@ _STATUS_FILL_TOKENS = (
     "--status-info",
 )
 _AA_TEXT = 4.5
+# WCAG 2.2's 1.4.11 Non-text Contrast: a mark that says something, a glyph, against its ground.
+_AA_GRAPHIC = 3.0
 
 
 def test_status_and_badge_inks_read_in_both_themes() -> None:
@@ -4327,6 +4788,88 @@ def test_status_and_badge_inks_read_in_both_themes() -> None:
             assert _contrast(ink, fill) >= _AA_TEXT, (
                 f"--badge-{tone} in the {theme} theme reads at {_contrast(ink, fill):.2f}:1"
             )
+
+
+def test_a_clickable_chips_hover_keeps_its_inks_contrast() -> None:
+    """Under the pointer a clickable chip's ink still reads at 4.5:1, in both themes.
+
+    The hover ground is one layer, `--chip-hover-overlay`, over the whole chip, its fill and
+    its ink alike (docs/design-system.md, "Clickable and Static Chips"), so every ink a chip
+    that can be clickable takes is held on its fill with the layer over both: a ref chip's
+    three kinds on `--git-ref-bg`, and its trunk form, which swaps the two; a readiness
+    badge's three tones on the page, the outlined badge having no fill of its own; and an
+    image's chip, in the link ink, on its surface. A table's reference lays the layer under
+    its text ink, over the row's own hover ground. Where each is drawn, and its pixels, are
+    tests/dom/chip-affordance-chrome.mjs's.
+    """
+
+    plugin: dict[str, dict[str, str]] = {"light": {}, "dark": {}}
+    for selector, declarations in _rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"):
+        if selector == ":root":
+            plugin["light"].update(declarations)
+        elif selector == '[data-theme="dark"]':
+            plugin["dark"].update(declarations)
+    shell = _theme_tokens()
+    over_both = [
+        *((f"--git-ref-{kind}", "--git-ref-bg") for kind in ("remote", "local", "tag")),
+        *(("--git-ref-bg", f"--git-ref-{kind}") for kind in ("remote", "local", "tag")),
+        *((ink, "--bg") for ink in ("--status-success-text", "--github-pull-attention")),
+        ("--status-error-text", "--bg"),
+        ("--link", "--viz-surface"),
+    ]
+    for theme in ("light", "dark"):
+        tokens = {**shell[theme], **plugin["light"], **plugin[theme]}
+        layer, alpha = _translucent_token(tokens, "--chip-hover-overlay")
+        assert _oklch_channels(layer)[1] == 0, "the hover layer is a neutral, over any fill"
+        top = _srgb(layer)
+        for ink_token, fill_token in over_both:
+            ink = _over(top, _srgb(_resolved(tokens, ink_token)), alpha)
+            fill = _over(top, _srgb(_resolved(tokens, fill_token)), alpha)
+            ratio = _ratio(_srgb_luminance(ink), _srgb_luminance(fill))
+            assert ratio >= _AA_TEXT, (
+                f"{ink_token} on {fill_token} under the hover layer in the {theme} theme "
+                f"reads at {ratio:.2f}:1"
+            )
+        row = _over(top, _ground(tokens, "--hover-bg"), alpha)
+        ratio = _ratio(_srgb_luminance(_srgb(_resolved(tokens, "--text"))), _srgb_luminance(row))
+        assert ratio >= _AA_TEXT, f"a table's reference reads at {ratio:.2f}:1 in the {theme} theme"
+
+
+def test_the_clickable_chip_rules_name_one_list_of_atoms() -> None:
+    """Every rule that says how a chip shows it is clickable names the same chip atoms.
+
+    The shell's "Clickable and static chips" block (docs/design-system.md, "Clickable and
+    Static Chips") repeats its list of chip atoms in each rule, since a stylesheet cannot
+    name a list once; an atom added to one rule and not the others would underline, or take
+    no ground, or no ring. So each list in a rule that holds the hover layer, lays it, takes
+    the underline away, or rings a chip is the same set, and no other stylesheet lays the
+    layer except the table plugin's reference, which the document names.
+    """
+
+    atoms = re.compile(r":is\((\.[\w-]+(?:, \.[\w-]+)*)\)")
+    lists: set[frozenset[str]] = set()
+    layered: list[str] = []
+    for sheet in _stylesheets():
+        for selector, declarations in _rules_of(sheet):
+            if "var(--chip-hover-overlay)" in " ".join(declarations.values()):
+                layered.append(f"{_sheet_name(sheet)} {selector}")
+            if sheet == STATIC / "styles.css" and (
+                (
+                    "::after" in selector
+                    and "chip-hover-overlay" in declarations.get("background", "")
+                )
+                or ("button:enabled" in selector and declarations.get("position") == "relative")
+                or declarations.get("text-decoration-line", "").startswith("none !important")
+                or (":focus-visible >" in selector and "outline" in declarations)
+                or (":has(> :is(" in selector and declarations.get("outline") == "none")
+            ):
+                found = atoms.findall(selector)
+                assert found, f"{selector} names no chip atoms"
+                lists.update(frozenset(each.split(", ")) for each in found)
+    assert len(lists) == 1, f"the clickable chip rules name different atoms: {lists}"
+    assert {".file-header-badge", ".git-ref", ".mb-image-fallback"} <= next(iter(lists))
+    elsewhere = [rule for rule in layered if not rule.startswith("styles.css ")]
+    assert elsewhere == ["table/styles.css .table-ref:hover"], elsewhere
 
 
 def test_status_text_inks_keep_their_fills_hue() -> None:
@@ -4358,8 +4901,6 @@ def test_a_failure_is_one_ink_and_a_stat_is_one_pair() -> None:
     ink = {
         ".diff-stat-add": "--status-success-text",
         ".diff-stat-del": "--status-error-text",
-        ".git-stat-add": "--status-success-text",
-        ".git-stat-del": "--status-error-text",
     }
     seen: dict[str, set[str]] = {}
     for sheet in _stylesheets():
@@ -4440,3 +4981,36 @@ def test_text_fields_carry_the_field_primitive() -> None:
     server = (STATIC.parent / "server.py").read_text(encoding="utf-8")
     assert '<select class="field menu-select"' in server
     assert '<input class="field menu-number"' in server
+
+
+_CHEVRON_WRAPPER_SUBJECT = re.compile(r"\.[a-z][\w-]*-chevron\b")
+_ROTATE_FN = re.compile(r"\brotate(?:Z|3d)?\(", re.IGNORECASE)
+
+
+def test_disclosure_chevron_wrappers_never_double_rotate() -> None:
+    """Only `.toggle-chevron` rotates on disclosure; rotating its wrapper doubles to 180deg (left).
+
+    `styles.css` rotates `.disclosure-toggle[aria-expanded="true"] > * > .toggle-chevron`
+    by 90deg. Any stylesheet rule that also rotates a `*-chevron` wrapper (via `transform`
+    or the standalone `rotate` property) composes with the core rule to point expanded
+    chevrons left (`mb-0i0y`).
+    """
+
+    problems: list[str] = []
+    for sheet in _stylesheets():
+        for selector, declarations in _rules_of(sheet):
+            transform = declarations.get("transform", "")
+            rotate_prop = declarations.get("rotate", "")
+            has_rotate = bool(_ROTATE_FN.search(transform)) or (
+                bool(rotate_prop) and rotate_prop.lower() not in {"none", "0", "0deg"}
+            )
+            if not has_rotate:
+                continue
+            compounds = _compounds(selector)
+            subject = compounds[-1] if compounds else selector
+            if ".toggle-chevron" in subject:
+                continue
+            if _CHEVRON_WRAPPER_SUBJECT.search(subject):
+                prop = f"rotate: {rotate_prop}" if rotate_prop else f"transform: {transform}"
+                problems.append(f"{_sheet_name(sheet)} {selector}: {prop}")
+    assert not problems, "\n".join(problems)

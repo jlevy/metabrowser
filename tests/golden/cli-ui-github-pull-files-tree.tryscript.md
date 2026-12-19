@@ -15,6 +15,8 @@ documents. This browserless session loads the production
 gave while a fake `gh` replayed full-size pages, recorded in
 `tests/fixtures/github-pull-files-responses.json`. A folder row ends with the line
 counts of every file under it, rolled up, whether it is open or closed.
+Each row’s counts are written as the row writes them (`changeStats`), a total of zero
+left out and a row of no lines “0 lines” (mb-ox6a).
 
 `a list fills page by page` is pull request 106’s first list, read between its pages:
 each step says the window the tree asked for, which is past the rows it holds while the
@@ -79,19 +81,19 @@ $ node tests/dom/github-pull-files-tree-session.js
         "failure": null,
         "says": null,
         "rows": [
-          "v assets/ (1) +0 -0",
-          "  M logo.png +0 -0",
-          "v docs/ (2) +3 -12",
-          "  R guide.md (from docs/old-guide.md) +3 -0",
-          "  D removed.md +0 -12",
-          "v src/app/plugins/github/ (96) +384 -192",
-          "  M mod_000.py +4 -2",
-          "  M mod_001.py +4 -2",
-          "  M mod_002.py +4 -2",
+          "v assets/ (1) 0 lines",
+          "  M logo.png 0 lines",
+          "v docs/ (2) +3 −12",
+          "  R guide.md (from docs/old-guide.md) +3",
+          "  D removed.md −12",
+          "v src/app/plugins/github/ (96) +384 −192",
+          "  M mod_000.py +4 −2",
+          "  M mod_001.py +4 −2",
+          "  M mod_002.py +4 −2",
           "  … 91 more",
-          "  M mod_094.py +4 -2",
-          "  M mod_095.py +4 -2",
-          "M README.md +2 -1"
+          "  M mod_094.py +4 −2",
+          "  M mod_095.py +4 −2",
+          "M README.md +2 −1"
         ]
       },
       {
@@ -107,19 +109,19 @@ $ node tests/dom/github-pull-files-tree-session.js
         "failure": null,
         "says": null,
         "rows": [
-          "v assets/ (1) +0 -0",
-          "  M logo.png +0 -0",
-          "v docs/ (2) +3 -12",
-          "  R guide.md (from docs/old-guide.md) +3 -0",
-          "  D removed.md +0 -12",
-          "v src/app/plugins/github/ (196) +784 -392",
-          "  M mod_000.py +4 -2",
-          "  M mod_001.py +4 -2",
-          "  M mod_002.py +4 -2",
+          "v assets/ (1) 0 lines",
+          "  M logo.png 0 lines",
+          "v docs/ (2) +3 −12",
+          "  R guide.md (from docs/old-guide.md) +3",
+          "  D removed.md −12",
+          "v src/app/plugins/github/ (196) +784 −392",
+          "  M mod_000.py +4 −2",
+          "  M mod_001.py +4 −2",
+          "  M mod_002.py +4 −2",
           "  … 191 more",
-          "  M mod_194.py +4 -2",
-          "  M mod_195.py +4 -2",
-          "M README.md +2 -1"
+          "  M mod_194.py +4 −2",
+          "  M mod_195.py +4 −2",
+          "M README.md +2 −1"
         ]
       },
       {
@@ -135,28 +137,28 @@ $ node tests/dom/github-pull-files-tree-session.js
         "failure": null,
         "says": null,
         "rows": [
-          "v assets/ (1) +0 -0",
-          "  M logo.png +0 -0",
-          "v docs/ (2) +3 -12",
-          "  R guide.md (from docs/old-guide.md) +3 -0",
-          "  D removed.md +0 -12",
-          "v src/app/ (242) +1086 -479",
-          "  v plugins/github/ (240) +1076 -478",
-          "    M mod_000.py +4 -2",
-          "    M mod_001.py +4 -2",
-          "    M mod_002.py +4 -2",
+          "v assets/ (1) 0 lines",
+          "  M logo.png 0 lines",
+          "v docs/ (2) +3 −12",
+          "  R guide.md (from docs/old-guide.md) +3",
+          "  D removed.md −12",
+          "v src/app/ (242) +1086 −479",
+          "  v plugins/github/ (240) +1076 −478",
+          "    M mod_000.py +4 −2",
+          "    M mod_001.py +4 −2",
+          "    M mod_002.py +4 −2",
           "    … 235 more",
-          "    M mod_238.py +4 -2",
-          "    A pull_files.py +120 -0",
-          "  v views/ (2) +10 -1",
-          "    M one.py +1 -1",
-          "    A two.py +9 -0",
-          "v tools/new/ (1) +0 -0",
-          "  R script.sh (from scripts/script.sh) +0 -0",
-          "v weird/ (2) +2 -1",
-          "  A bell�name.txt +1 -0",
-          "  M zero�width.md +1 -1",
-          "M README.md +2 -1"
+          "    M mod_238.py +4 −2",
+          "    A pull_files.py +120",
+          "  v views/ (2) +10 −1",
+          "    M one.py +1 −1",
+          "    A two.py +9",
+          "v tools/new/ (1) 0 lines",
+          "  R script.sh (from scripts/script.sh) 0 lines",
+          "v weird/ (2) +2 −1",
+          "  A bell�name.txt +1",
+          "  M zero�width.md +1 −1",
+          "M README.md +2 −1"
         ]
       }
     ],
@@ -205,47 +207,47 @@ $ node tests/dom/github-pull-files-tree-session.js
     ],
     "a chain row toggles as one": {
       "closed": [
-        "v assets/ (1) +0 -0",
-        "  M logo.png +0 -0",
-        "v docs/ (2) +3 -12",
-        "  R guide.md (from docs/old-guide.md) +3 -0",
-        "  D removed.md +0 -12",
-        "> src/app/ (242) +1086 -479",
-        "v tools/new/ (1) +0 -0",
-        "  R script.sh (from scripts/script.sh) +0 -0",
-        "v weird/ (2) +2 -1",
-        "  A bell�name.txt +1 -0",
-        "  M zero�width.md +1 -1",
-        "M README.md +2 -1"
+        "v assets/ (1) 0 lines",
+        "  M logo.png 0 lines",
+        "v docs/ (2) +3 −12",
+        "  R guide.md (from docs/old-guide.md) +3",
+        "  D removed.md −12",
+        "> src/app/ (242) +1086 −479",
+        "v tools/new/ (1) 0 lines",
+        "  R script.sh (from scripts/script.sh) 0 lines",
+        "v weird/ (2) +2 −1",
+        "  A bell�name.txt +1",
+        "  M zero�width.md +1 −1",
+        "M README.md +2 −1"
       ],
       "reopened": [
-        "v assets/ (1) +0 -0",
-        "  M logo.png +0 -0",
-        "v docs/ (2) +3 -12",
-        "  R guide.md (from docs/old-guide.md) +3 -0",
-        "  D removed.md +0 -12",
-        "v src/app/ (242) +1086 -479",
-        "  v plugins/github/ (240) +1076 -478",
-        "    M mod_000.py +4 -2"
+        "v assets/ (1) 0 lines",
+        "  M logo.png 0 lines",
+        "v docs/ (2) +3 −12",
+        "  R guide.md (from docs/old-guide.md) +3",
+        "  D removed.md −12",
+        "v src/app/ (242) +1086 −479",
+        "  v plugins/github/ (240) +1076 −478",
+        "    M mod_000.py +4 −2"
       ]
     },
     "past the threshold only the top level shows": [
-      "> assets/ (1) +0 -0",
-      "> docs/ (2) +3 -12",
-      "> src/app/ (242) +1086 -479",
-      "> tools/new/ (1) +0 -0",
-      "> weird/ (2) +2 -1",
-      "M README.md +2 -1"
+      "> assets/ (1) 0 lines",
+      "> docs/ (2) +3 −12",
+      "> src/app/ (242) +1086 −479",
+      "> tools/new/ (1) 0 lines",
+      "> weird/ (2) +2 −1",
+      "M README.md +2 −1"
     ],
     "the file a page shows is revealed and current": [
-      "> assets/ (1) +0 -0",
-      "> docs/ (2) +3 -12",
-      "> src/app/ (242) +1086 -479",
-      "> tools/new/ (1) +0 -0",
-      "v weird/ (2) +2 -1",
-      "  A bell�name.txt +1 -0  <- current",
-      "  M zero�width.md +1 -1",
-      "M README.md +2 -1"
+      "> assets/ (1) 0 lines",
+      "> docs/ (2) +3 −12",
+      "> src/app/ (242) +1086 −479",
+      "> tools/new/ (1) 0 lines",
+      "v weird/ (2) +2 −1",
+      "  A bell�name.txt +1  <- current",
+      "  M zero�width.md +1 −1",
+      "M README.md +2 −1"
     ],
     "a name is the server's display, and its path the identity": [
       {
@@ -271,10 +273,10 @@ $ node tests/dom/github-pull-files-tree-session.js
       "failure": null,
       "says": null,
       "rows": [
-        "v docs/ (1) +1 -0",
-        "  A new.md +1 -0",
-        "v src/ (1) +1 -0",
-        "  M app.txt +1 -0"
+        "v docs/ (1) +1",
+        "  A new.md +1",
+        "v src/ (1) +1",
+        "  M app.txt +1"
       ]
     },
     "GitHub stops at 3,000 files": {
@@ -311,7 +313,7 @@ $ node tests/dom/github-pull-files-tree-session.js
       "capped": false,
       "truncated": false,
       "failure": "cache_unwritable",
-      "says": "The changed files of pull request #106 could not be written to the cache: An entry in the Metabrowser storage directory cannot be verified as private to the current user: permission was denied while creating it. Make sure the current user can write to the directory that holds it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry."
+      "says": "Could not save the GitHub update."
     },
     "a stale list's rows are never covered by progress": {
       "its refresh about to be asked for": {
@@ -356,7 +358,7 @@ $ node tests/dom/github-pull-files-tree-session.js
         "capped": false,
         "truncated": false,
         "failure": "not_logged_in",
-        "says": "GitHub CLI is not signed in to github.com. Run gh auth login --hostname github.com, then retry. You can still browse local files and any cached pull requests."
+        "says": "Run gh auth login --hostname github.com to sign in to GitHub."
       },
       "gh_too_old": {
         "status": "stale",
@@ -365,7 +367,7 @@ $ node tests/dom/github-pull-files-tree-session.js
         "capped": false,
         "truncated": false,
         "failure": "gh_too_old",
-        "says": "This GitHub CLI cannot report the active account. Update gh from https://cli.github.com/, then run gh auth status --hostname github.com. You can still browse local files and any cached pull requests."
+        "says": "GitHub CLI needs an update."
       },
       "not_found_or_private": {
         "status": "stale",
@@ -383,7 +385,7 @@ $ node tests/dom/github-pull-files-tree-session.js
         "capped": false,
         "truncated": false,
         "failure": "network_error",
-        "says": "Offline, or GitHub could not be reached. The files are as they were last listed."
+        "says": "Could not reach GitHub."
       },
       "gh_failed": {
         "status": "stale",
@@ -392,7 +394,7 @@ $ node tests/dom/github-pull-files-tree-session.js
         "capped": false,
         "truncated": false,
         "failure": "gh_failed",
-        "says": "GitHub answered with something other than JSON."
+        "says": "Could not list the changed files."
       },
       "account_changed": {
         "status": "stale",
@@ -401,7 +403,7 @@ $ node tests/dom/github-pull-files-tree-session.js
         "capped": false,
         "truncated": false,
         "failure": "account_changed",
-        "says": "The active gh account changed during the read, so it is not taken as complete; open the files again."
+        "says": "Could not list the changed files."
       },
       "rate_limited": {
         "status": "stale",
@@ -419,7 +421,7 @@ $ node tests/dom/github-pull-files-tree-session.js
         "capped": false,
         "truncated": false,
         "failure": "gh_missing",
-        "says": "Metabrowser could not find GitHub CLI (gh). Install it from https://cli.github.com/, then run gh auth login --hostname github.com. You can still browse local files and any cached pull requests."
+        "says": "GitHub CLI is not installed."
       },
       "cache_unwritable": {
         "status": "stale",
@@ -428,7 +430,7 @@ $ node tests/dom/github-pull-files-tree-session.js
         "capped": false,
         "truncated": false,
         "failure": "cache_unwritable",
-        "says": "The changed files of pull request #106 could not be written to the cache: An entry in the Metabrowser storage directory cannot be verified as private to the current user: permission was denied while creating it. Make sure the current user can write to the directory that holds it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry."
+        "says": "Could not save the GitHub update."
       }
     },
     "an answer for another read starts again at 0": {
@@ -579,48 +581,17 @@ $ node tests/dom/github-pull-files-tree-session.js
 ? 0
 ```
 
-## A Tree Opens Once and Never Grows Without Input
+## A Tree Opens Once and Updates Automatically
 
 A row’s tree waits `FILES_OPEN_HOLD_MS` for the cached list it reads at once, so a list
 the cache holds opens in one step (`cached`), as does a tree opened again on a list
-GitHub returned while it was closed (`reopenedFilled`). An expanded tree with no rows
-drawn shows its loading line, or its notice, until its first rows come, and then draws
-them however late: a list GitHub returns seconds after the click (`lateRows`), a cached
-read slower than `LATE_ROWS_MS` (`slowCachedRead`), the poll after a failed first read
-(`afterFailedRead`), a tree opened again (`reopened`) or shown again (`shownAgain`), one
-a read emptied (`refreshEmptied`), a landing (`landing`), and a list’s first page
-(`fill`). A refresh that answers not due, because another request listed the files,
-carries none of its rows, so the tree reads them at once and shows its loading line in
-between (`refreshNotDue`, `refreshNotDueLate`, with when the rows were drawn).
-When every read after that answer fails, the error and its Retry stand, and the tree
-reads again once a freshness window rather than every second, until Retry draws the rows
-(`refreshNotDueFailing`, with when each read was asked for).
-Only a change to rows already drawn that comes `LATE_ROWS_MS` after the reader’s last
-press or key, or after the tree’s opening on a landing, is offered rather than drawn: a
-list’s further pages on its line (`fill`), and a refreshed complete list over the tree’s
-top, floating (`refreshed`), which opening the tree again draws (`refreshedReopened`).
-Rows inside the input’s window are drawn as before (`promptRows`). A refresh that would
-draw the same rows is drawn in place, since it moves nothing (`unchangedRefresh`), and
-an offer hides none of the tree’s line or notices (`offerKeepsNotices`). An offer that a
-later answer makes empty, by bringing back the rows drawn, is withdrawn
-(`offerWithdrawn`). A refresh that lists no files at all is offered as well, and the
-drawn rows keep no line that says there are none until the reader asks for the empty
-list (`refreshListsNone`), whether a read past the rows held brings it, at the offset it
-asked for, or a refresh answering not due (`refreshNotDueListsNone`). A read that
-answers that the server no longer holds the list is offered as well, while the drawn
-rows breathe as the list is listed again (`listGone`, `listGoneWhileAsked`), and its
-notice and Retry join the offer when the list stays unavailable (`listGoneUnavailable`).
-A refresh that says the list is gone is offered the same way (`listGoneOnRefresh`), and
-the offer stands across a refresh’s answer that carries no rows until a read brings
-them, which withdraws it when they are the same files (`listGoneThenListed`); a read
-that fails leaves it standing with its error (`listGoneThenListedFailing`). Each hold’s
-span says how long it held and why it ended, an offer included when the reader presses
-it or the tree closes on it, and a first read that fails as failed (`spans`).
-`invariants` holds, across every model the stories rendered, their refresh answering
-started or not due, that an expanded tree with no rows drawn never offers, that once
-open it shows progress, a notice, or its line, that drawn rows never stand under the
-line of a list with no files, that a change held back from drawn rows is always offered,
-and that drawn rows never sit under progress.
+GitHub returned while it was closed (`reopenedFilled`). Once open, every later page,
+refreshed file list, emptied list (`refreshListsNone`, `refreshNotDueListsNone`), or
+disappeared list (`listGone`, `listGoneUnavailable`) updates the tree automatically in
+place without withholding rows behind a manual offer button.
+`invariants` holds across every rendered model that no model ever carries a manual
+offer, that an open empty tree shows progress, a notice, or its line, that drawn rows
+never stand under “No changed files.”, and that drawn rows never sit under progress.
 
 ```console
 $ node tests/dom/github-pull-files-opening-behavior.js
@@ -662,12 +633,6 @@ $ node tests/dom/github-pull-files-opening-behavior.js
     "loading line",
     "4 rows"
   ],
-  "refreshEmptied": [
-    "closed",
-    "4 rows",
-    "loading line",
-    "4 rows"
-  ],
   "refreshNotDue": {
     "painted": [
       "closed",
@@ -680,14 +645,6 @@ $ node tests/dom/github-pull-files-opening-behavior.js
       "rows": 0
     },
     "drawnAt": 0
-  },
-  "refreshNotDueLate": {
-    "painted": [
-      "closed",
-      "loading line",
-      "4 rows"
-    ],
-    "drawnAt": 700
   },
   "refreshNotDueFailing": {
     "readsAt": [
@@ -707,240 +664,69 @@ $ node tests/dom/github-pull-files-opening-behavior.js
       "closed",
       "loading line",
       "notice: The server did not answer.",
-      "loading line",
       "4 rows"
     ],
     "drawnAt": 121000
   },
-  "promptRows": [
-    "closed",
-    "loading line",
-    "4 rows"
-  ],
   "fill": {
     "painted": [
       "closed",
       "loading line",
       "103 rows",
-      "103 rows, offer: Show 100 more files",
-      "103 rows, offer: Show 149 more files",
+      "203 rows",
       "256 rows"
     ],
     "drawnFirst": 103,
-    "drawnWhileIdle": 103,
-    "drawnAfterPress": 256
+    "drawnAfterFill": 256
   },
-  "landing": [
+  "refreshed": [
     "closed",
-    "loading line",
-    "4 rows"
+    "4 rows",
+    "5 rows"
   ],
-  "refreshed": {
-    "painted": [
-      "closed",
-      "4 rows",
-      "4 rows, offer: Show 1 more file"
-    ],
-    "floats": true
-  },
-  "refreshedReopened": "5 rows",
-  "offerWithdrawn": {
-    "painted": [
-      "closed",
-      "4 rows",
-      "4 rows, offer: Show 1 more file",
-      "4 rows"
-    ],
-    "spans": [
-      "opening met 0 ms",
-      "lateRows withdrawn 60000 ms"
-    ]
-  },
   "refreshListsNone": {
     "painted": [
       "closed",
       "4 rows",
-      "4 rows, offer: Show the updated list (no files)",
       "empty"
     ],
-    "offered": {
-      "rows": 4,
-      "line": null,
-      "offer": "Show the updated list (no files)",
-      "floats": true
-    },
     "shown": {
       "rows": 0,
-      "line": "No changed files.",
-      "offer": null
+      "line": "No changed files."
     },
     "reads": [
       "/api/plugin/github/pull-files?number=7&offset=0",
       "/api/plugin/github/pull-files?number=7&offset=2"
-    ],
-    "spans": [
-      "opening met 0 ms",
-      "lateRows reader 400 ms"
     ]
   },
   "refreshNotDueListsNone": {
     "painted": [
       "closed",
       "4 rows",
-      "4 rows, offer: Show the updated list (no files)"
+      "empty"
     ],
-    "offered": {
-      "rows": 4,
-      "line": null,
-      "offer": "Show the updated list (no files)",
-      "floats": true
-    },
-    "reads": [
-      "/api/plugin/github/pull-files?number=7&offset=0",
-      "/api/plugin/github/pull-files?number=7&offset=2"
-    ]
-  },
-  "listGone": {
-    "painted": [
-      "closed",
-      "4 rows",
-      "4 rows, offer: Show the updated list (not listed)",
-      "4 rows"
-    ],
-    "whileListing": {
-      "rows": 4,
-      "line": null,
-      "loading": false,
-      "refreshing": true,
-      "notice": null,
-      "offer": "Show the updated list (not listed)",
-      "floats": true
-    },
-    "spans": [
-      "opening met 0 ms",
-      "lateRows withdrawn 2000 ms"
-    ]
-  },
-  "listGoneUnavailable": {
-    "painted": [
-      "closed",
-      "4 rows",
-      "4 rows, offer: Show the updated list (not listed)",
-      "notice: The list of changed files is unavailable."
-    ],
-    "offered": {
-      "rows": 4,
-      "line": null,
-      "loading": false,
-      "refreshing": false,
-      "notice": "The list of changed files is unavailable.",
-      "offer": "Show the updated list (not listed)",
-      "floats": true
-    },
     "shown": {
       "rows": 0,
-      "line": null,
-      "loading": false,
-      "refreshing": false,
-      "notice": "The list of changed files is unavailable.",
-      "offer": null,
-      "floats": false
+      "line": "No changed files."
     }
   },
-  "listGoneWhileAsked": {
-    "painted": [
-      "closed",
-      "4 rows",
-      "4 rows, offer: Show the updated list (not listed)"
-    ],
-    "offered": {
-      "rows": 4,
-      "line": null,
-      "loading": false,
-      "refreshing": true,
-      "notice": null,
-      "offer": "Show the updated list (not listed)",
-      "floats": true
-    }
-  },
-  "listGoneThenListed": {
-    "painted": [
-      "closed",
-      "4 rows",
-      "4 rows, offer: Show the updated list (not listed)",
-      "4 rows"
-    ],
-    "offers": [
-      "Show the updated list (not listed)",
-      "Show the updated list (not listed)",
-      null
-    ],
-    "reads": 3,
-    "spans": [
-      "opening met 0 ms",
-      "lateRows withdrawn 2000 ms"
-    ]
-  },
-  "listGoneThenListedFailing": {
-    "painted": [
-      "closed",
-      "4 rows",
-      "4 rows, offer: Show the updated list (not listed)"
-    ],
-    "shown": {
-      "rows": 4,
-      "line": null,
-      "loading": false,
-      "refreshing": false,
-      "notice": "The server did not answer.",
-      "offer": "Show the updated list (not listed)",
-      "floats": true
-    }
-  },
-  "listGoneOnRefresh": {
-    "painted": [
-      "closed",
-      "4 rows",
-      "4 rows, offer: Show the updated list (not listed)"
-    ],
-    "answered": {
-      "rows": 4,
-      "line": null,
-      "loading": false,
-      "refreshing": true,
-      "notice": null,
-      "offer": "Show the updated list (not listed)",
-      "floats": true
-    },
-    "whileReading": {
-      "rows": 4,
-      "line": null,
-      "loading": false,
-      "refreshing": true,
-      "notice": null,
-      "offer": "Show the updated list (not listed)",
-      "floats": true
-    }
-  },
+  "listGone": [
+    "closed",
+    "4 rows",
+    "loading line",
+    "4 rows"
+  ],
+  "listGoneUnavailable": [
+    "closed",
+    "4 rows",
+    "notice: The list of changed files is unavailable."
+  ],
   "unchangedRefresh": {
     "painted": [
       "closed",
       "4 rows"
     ],
-    "reads": 3,
-    "offer": null
-  },
-  "offerKeepsNotices": {
-    "stopped": {
-      "line": "200 files so far, 2 of 3 pages",
-      "notice": "GitHub rate limit reached. Next attempt after 2026-09-23T16:46:00Z.",
-      "offer": "Show 5 more files"
-    },
-    "failedPoll": {
-      "notice": "The server did not answer.",
-      "action": "retry",
-      "offer": "Show 1 more file"
-    }
+    "reads": 3
   },
   "slowRead": [
     "closed",
@@ -961,12 +747,7 @@ $ node tests/dom/github-pull-files-opening-behavior.js
       "opening met 0 ms"
     ],
     "fill": [
-      "opening met 0 ms",
-      "lateRows reader 3100 ms"
-    ],
-    "offerClosed": [
-      "opening met 0 ms",
-      "lateRows closed 400 ms"
+      "opening met 0 ms"
     ],
     "failedRead": [
       "opening failed 0 ms"
@@ -976,10 +757,9 @@ $ node tests/dom/github-pull-files-opening-behavior.js
     ]
   },
   "invariants": {
-    "an expanded tree with no rows drawn never offers": true,
+    "no model ever carries a manual offer": true,
     "an open tree with no rows drawn shows progress, a notice, or its line": true,
     "rows drawn never stand under the line of a list with no files": true,
-    "a change held back from rows drawn is always offered": true,
     "rows drawn never sit under progress": true
   }
 }

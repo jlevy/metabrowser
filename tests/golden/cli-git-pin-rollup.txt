@@ -200,8 +200,8 @@ status: 200
     "schema": "file-type-breakdown-v1",
     "registry": {
       "schema_version": 5,
-      "revision": 4,
-      "fingerprint": "0684a83a1e70e76215f7d65a2d49c0505c7135251e1e28fe26476a517e4e4a24"
+      "revision": 6,
+      "fingerprint": "543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3513c6"
     },
     "metrics": {
       "all": {
@@ -595,7 +595,7 @@ status: 200
   },
   "index_status": "done",
   "indexed_files": 16,
-  "max_files": 500000,
+  "max_files": 1000000,
   "truncated": false
 }
 --- stderr ---

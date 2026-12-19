@@ -9,7 +9,7 @@
 // linear pass touches about 300,000.
 //
 // Contract sessions assert these counts instead of wall-clock durations, which
-// vary with machine load (see docs/large-content-rendering.md). Real-time
+// vary with machine load (see docs/arch-large-content-rendering.md). Real-time
 // responsiveness budgets stay with the headed performance harness.
 
 const vm = require("node:vm");

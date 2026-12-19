@@ -37,7 +37,7 @@ api: /api/cache/layout
 status: 200
 {
   "home": "absent",
-  "supported_format": "f03",
+  "supported_format": "f04",
   "state": "absent",
   "layout": null,
   "config": {
@@ -73,10 +73,10 @@ api: /api/cache/layout
 status: 200
 {
   "home": "present",
-  "supported_format": "f03",
+  "supported_format": "f04",
   "state": "current",
   "layout": {
-    "format": "f03",
+    "format": "f04",
     "created_by": "0.11.0"
   },
   "config": {
@@ -97,7 +97,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [],
   "unrecognized_entries": 0,
   "limit": 25,
@@ -119,10 +119,10 @@ api: /api/cache/layout
 status: 200
 {
   "home": "present",
-  "supported_format": "f03",
+  "supported_format": "f04",
   "state": "current",
   "layout": {
-    "format": "f03",
+    "format": "f04",
     "created_by": "0.11.0"
   },
   "config": {
@@ -145,7 +145,7 @@ api: /api/cache/sources
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "sources": [
     {
       "slug": "github-com-pallets-click-gpnozfvu34k",
@@ -218,7 +218,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "github-com-pallets-click-rj1vthi8bez",
@@ -299,7 +299,7 @@ api: /api/cache/source/github-com-pallets-flask-wl2qiw4376x
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "source": {
     "slug": "github-com-pallets-flask-wl2qiw4376x",
     "publication": "published",
@@ -357,7 +357,7 @@ api: /api/cache/sources?limit=2
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "sources": [
     {
       "slug": "github-com-pallets-click-gpnozfvu34k",
@@ -406,10 +406,10 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/future metab roo
 api: /api/cache/sources
 status: 409
 {
-  "error": "This Metabrowser cache directory uses format f04, and this release reads formats up to f03. Upgrade Metabrowser, or set METABROWSER_CACHE_DIR to a different directory.",
+  "error": "This Metabrowser cache directory uses format f05, and this release reads formats up to f04. Upgrade Metabrowser. For an unpinned PyPI install managed by uv, run 'uv tool upgrade metabrowser'. For a pinned install, repeat the install command with a compatible version. If only a development build supports the newer format, use that build. To keep this CLI, set METABROWSER_CACHE_DIR to a separate directory.",
   "code": "future_format",
-  "found": "f04",
-  "supported": "f03"
+  "found": "f05",
+  "supported": "f04"
 }
 Error: /api/cache/sources returned HTTP 409
 ? 1
@@ -456,7 +456,7 @@ api: /api/cache/sources
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "sources": [
     {
       "slug": "github-com-pallets-click-gpnozfvu34k",
@@ -617,7 +617,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "github-com-pallets-click-rj1vthi8bez",
@@ -698,7 +698,7 @@ api: /api/cache/source/github-com-pallets-flask-wl2qiw4376x
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "source": {
     "slug": "github-com-pallets-flask-wl2qiw4376x",
     "publication": "damaged",
@@ -743,7 +743,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "github-com-pallets-itsdangerous-intq4qekuvi",

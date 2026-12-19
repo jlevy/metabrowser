@@ -15,12 +15,15 @@ type MetabrowserRenderContext = {
     /** The route that renders one changed Markdown, YAML or JSON file, which a page completes
      *  with its ID. */
     rendered_route?: string;
-    /** A pull request's Changes: its head ref when the comparison shows the pull request's
-     *  head, which View on branch opens, and null when it shows another commit. */
-    branch?: { ref: string } | null;
+    /** A pull request's Changes file controls. The head ref opens by branch, a
+     *  null ref opens by commit, and a null branch omits the controls. */
+    branch?: { ref: string | null } | null;
   };
   /** The owner of a selected comparison read, while its view is mounting. */
   comparisonSignal?: AbortSignal;
+  /** One changed file of the comparison, by its path: the diff view draws the comparison
+   *  route's one-file answer, as the diff plugin's `mountRenderedFile` asks it to. */
+  file?: string;
   /** How the host opens one of a comparison's changed files at its own address, as a pull
    *  request's Changes does at `/pull/<n>/files/<path>`; absent where a file has none. */
   openFile?: (path: string) => void;
@@ -44,6 +47,29 @@ type MetabrowserRenderContext = {
   /** Told the validated comparison a view mounts, so a page that draws its Diff summary
    *  itself has the comparison's files however the diff came by them. */
   onDocument?: (document: Record<string, unknown>) => void;
+  /** A diff's File type choice the host kept, which mounts first, and how the host is told
+   *  each new choice (null for every type); a pull request's page keeps it across tabs. */
+  types?: Array<string> | null;
+  onTypes?: (types: Array<string> | null) => void;
+  /** A diff narrowed to one fixed File type group, `type:<id>`, with no File type chooser;
+   *  every fold of a text diff drawn open, and each Markdown file opened in Full where it
+   *  is short enough to draw whole and in Concise otherwise (`prefer-full`, *unfold*);
+   *  and what it says when the group holds no file (*emptyText*). A pull request's Docs
+   *  tab is `type:docs`, with *unfold*. */
+  group?: string | null;
+  unfold?: boolean;
+  emptyText?: string;
+  /** Fixes the diff's layout at Unified whatever the reader's stored choice, with no layout
+   *  control and no `L`, as a pull request's Docs tab does. */
+  layout?: "unified";
+  /** What the diff's Diff | Current chooser opens on before the reader chooses on this
+   *  surface (Diff unless the host says Current), and the preference that choice is
+   *  remembered as (`diff.show` unless the host keeps its own): a pull request's Docs tab
+   *  opens on `"current"` and remembers it as `github.docs.show`. */
+  show?: "diff" | "current" | "full";
+  /** Render a file card inside a block that supplies the comparison controls. */
+  embedded?: boolean;
+  showPreference?: string;
   /** A pull request's page: its number, the tab its route names, and how it
    *  asks the shell to open a tab, or another pull request's page, in the URL. */
   number?: number;
@@ -84,10 +110,17 @@ type MetabrowserPullRoute = {
   jumped?: boolean;
   reader?: unknown;
   replace?: boolean;
+  /** The number is a native stack's, and the address its page, `/stack/<n>[/<tab>]`. */
+  stack?: boolean;
 };
 
 type MetabrowserPullsNavHost = Readonly<{
   filter: string;
+  /**
+   * Whether the address is a switch's landing on the list, which the list replaces with its
+   * top pull request once it draws one (main-tabs.js, `openMainTab`).
+   */
+  landing?: () => boolean;
   current: number | null;
   /** The changed file the address names, or null. */
   file: string | null;
@@ -98,16 +131,25 @@ type MetabrowserPullsNavHost = Readonly<{
   /** The tab's toolbar in the navigation's slot, which the list's filters fill; or null. */
   toolbar?: HTMLElement | null;
   /**
-   * The band under the toolbar, outside the panel's scroller, which the list's count and
-   * connection lines fill; or null.
+   * The band under the toolbar, outside the panel's scroller, which the count fills; or null.
    */
   metadata?: HTMLElement | null;
+  /** The shell's fixed operational status host, outside the list's scroller. */
+  operationalStatus?: HTMLElement | null;
+  /**
+   * The navigation's one Refresh (static/refresh-plan.js), to which the list provides its
+   * own refresh and the shown pull request page's; or null on a page with no Refresh.
+   */
+  refreshParts?: MetabrowserRefreshParts | null;
   scrollRoot: HTMLElement | null;
   open(route: MetabrowserPullRoute): unknown;
   /** A changed file's address, through the route's encoder; null where a path is not one. */
   fileHref(number: number, path: string): string | null;
+  /** A native stack's changed file's address, on its page's Changes; null as `fileHref`. */
+  stackFileHref(stack: number, path: string): string | null;
   /** The page of that pull request while it holds the pane, else null. */
   pageFor(number: number): unknown;
+  stackFor?(number: number): unknown;
   onPageChange(listener: () => void): () => void;
   filterChanged(state: string): void;
 }>;
@@ -121,9 +163,11 @@ type MetabrowserPullsPanelHandle = Readonly<{
     /**
      * *preserveScroll* keeps the list where the reader left it; *again* shows the pull
      * request again when the address names the one already current, for an open of the
-     * pull request shown (docs/design-system.md, "Navigation Reveals the Item").
+     * pull request shown (docs/design-system.md, "Navigation Reveals the Item"). *stack*,
+     * with no pull request, is the native stack whose own page the address names, whose
+     * Stack Overview row the list marks.
      */
-    options?: { preserveScroll?: boolean; again?: boolean },
+    options?: { preserveScroll?: boolean; again?: boolean; stack?: number | null },
   ): void;
   setFilter(state: string): void;
   move(delta: -1 | 1, how?: { repeat?: boolean }): boolean;
@@ -134,9 +178,14 @@ type MetabrowserPullsPanelHandle = Readonly<{
   /** Space on a stack's row, while the list is grouped by stack, opens or closes it. */
   toggleStack(number: number): boolean;
   /**
-   * Right and Left on a pull request's row: its changed files open, or close, and Left from
-   * a closed one goes to the stack's row it is under. On a stack's row: it opens, or Right
-   * goes to its first pull request, and Left closes it.
+   * Space on a stack's Stack Overview row toggles the stack's changed files in place, under
+   * it, as `toggleFiles` does a pull request's.
+   */
+  toggleStackFiles(stack: number): boolean;
+  /**
+   * Right and Left on a pull request's row, or a stack's Stack Overview row: its changed files
+   * open, or close, and Left from a closed one goes to the stack's row it is under. On a
+   * stack's row: it opens, or Right goes to its first row, Stack Overview, and Left closes it.
    */
   expand(): boolean;
   collapse(): boolean;
@@ -153,6 +202,13 @@ type MetabrowserPullsPanelHandle = Readonly<{
   dispose(): void;
 }>;
 
+type MetabrowserViewRenderHandle = {
+  dispose?: () => void;
+  ready?: Promise<void>;
+  /** Reread a mounted view in place. Return false when a new mount is needed. */
+  refresh?: (context: MetabrowserRenderContext) => boolean | Promise<boolean>;
+};
+
 type MetabrowserViewSpec = {
   render: (container: HTMLElement, ctx: MetabrowserRenderContext) => unknown;
   dispose?: (container: HTMLElement) => void;
@@ -161,6 +217,21 @@ type MetabrowserViewSpec = {
    * address `render` asks, so the browser's cache answers the render. The diff view has one.
    */
   prefetch?: (
+    comparison: {
+      left: string;
+      right: string;
+      base_policy: "direct" | "merge_base";
+      route?: string;
+      /** A fixed File type group, `type:<id>`, the narrowed answer `render` reads for that `ctx.group`. */
+      group?: string;
+    },
+    signal?: AbortSignal,
+  ) => Promise<unknown>;
+  /**
+   * A comparison's File type counts (the comparison route's `view=types` answer), at the
+   * address `prefetch` asks. The diff view has one.
+   */
+  typeCounts?: (
     comparison: {
       left: string;
       right: string;
@@ -184,7 +255,23 @@ type MetabrowserViewSpec = {
     },
     raw: unknown,
     signal: AbortSignal,
+    /** The view the tab opens a document in: Changes' `concise`, or Docs' `prefer-full`. */
+    view?: "concise" | "prefer-full",
   ) => Promise<void>;
+  /**
+   * Load the modules this comparison's diff mounts with, which `render` otherwise imports on
+   * demand and awaits before it draws: the View file controls and the File type filter. For
+   * a page whose reader is about to open the diff, as a pull request's page is before
+   * Changes. Nothing is read from the server, and a module that fails to load is `render`'s
+   * to report. The diff view has one.
+   */
+  preloadChanges?: (comparison: {
+    left: string;
+    right: string;
+    base_policy: "direct" | "merge_base";
+    route?: string;
+    branch?: { ref: string | null } | null;
+  }) => void;
   /**
    * A comparison's Diff summary on its own, drawn in *slot* from what `prefetch` or `render`
    * read, for a page that keeps it at its top while the view comes and goes, as a pull
@@ -194,6 +281,13 @@ type MetabrowserViewSpec = {
     slot: HTMLElement,
     ctx: { raw: unknown; openFile: (path: string) => void },
   ) => Promise<{ dispose: () => void } | null>;
+  /**
+   * The rows a comparison's Diff summary lists, from what `prefetch` or `render` read, for a
+   * page that draws the comparison's files in a tree of its own, as the Pulls tab draws a
+   * stack's under its Stack Overview row. The diff view has one; null for a comparison it
+   * cannot read.
+   */
+  summaryRows?: (raw: unknown) => Promise<MetabrowserChangedFileRow[] | null>;
   /**
    * Switch the served pin through the page's one switch, which the diff view's controls
    * share, for a page whose own controls switch it too, as a pull request's Browse code
@@ -238,6 +332,14 @@ type MetabrowserViewLifecycleStage = Readonly<{
 
 type MetabrowserViewCompositionRuntime = Readonly<{
   FACE_WAIT_MS: number;
+  /** Give every view tab under `root` its click. */
+  bindTabs(root: ParentNode): void;
+  /** Select one tab of a view tab bar; false when the bar lacks it. */
+  selectTab(bar: HTMLElement, tabId: string): boolean;
+  /** Say which of a host's views is in front, and its print state. */
+  setActiveView(host: HTMLElement, viewId: string | null | undefined): void;
+  /** The stage of `path` in the pane, while that file holds its first paint. */
+  stagedFile(pane: HTMLElement, path: string | undefined): HTMLElement | null;
   /** Wait, at most FACE_WAIT_MS, for the faces a staged view's text is set in; `null` when they are there. */
   settleFaces(root: Element | null | undefined): Promise<void> | null;
   createLifecycle(options?: { onDisposeError?: (error: unknown) => void }): Readonly<{
@@ -263,6 +365,28 @@ type MetabrowserViewCompositionRuntime = Readonly<{
     getRegisteredView(kind: string, viewId: string): MetabrowserViewSpec | null | undefined;
     isCurrent?: () => boolean;
   }): Promise<MetabrowserPreparedViewComposition>;
+  /** Render the tab bar and view hosts for a prepared file or folder. */
+  renderTabs(
+    views: MetabrowserPreparedViewComposition["views"],
+    activeId: string | undefined,
+    escapeHtml: (value: unknown) => string,
+  ): string;
+  /** Remember a committed layout and the context its lazy views will read. */
+  retain(
+    host: HTMLElement,
+    installed: {
+      views: MetabrowserPreparedViewComposition["views"];
+      context: { current: MetabrowserRenderContext };
+    },
+    disposers: Array<() => void>,
+  ): void;
+  /** Refresh a matching committed layout when all its mounted views support it. */
+  refresh(
+    host: HTMLElement,
+    views: MetabrowserPreparedViewComposition["views"],
+    context: MetabrowserRenderContext,
+    isCurrent: () => boolean,
+  ): Promise<boolean>;
 }>;
 
 type MetabrowserNavigationOpenOptions = {
@@ -279,6 +403,16 @@ type MetabrowserNavigationApi = Readonly<{
     target: MetabrowserNavigationTarget,
     options?: MetabrowserNavigationOpenOptions,
   ): Promise<void>;
+  /**
+   * Open an in-app page other than a file's in place, by the address a link carries: a
+   * pull request's page and its tabs and changed files (`/pull/`), a stack's (`/stack/`),
+   * the list (`/pulls`), or a commit (`/commit/`); the address shown is opened again
+   * where it is, pushing no history entry. Answers whether the shell opened it:
+   * false for any other address, one the shell cannot show yet, or before its tabs have
+   * loaded, and the caller then lets the browser follow the link. The shell's tab
+   * controller opens it (static/main-tabs.js, `openRoute`).
+   */
+  openRoute(href: string): boolean;
 }>;
 
 type MetabrowserNavigationTarget = Readonly<{
@@ -334,6 +468,8 @@ type MetabrowserRefChipOptions = {
   ref?: string;
   repository?: string | null;
   snapshot?: string;
+  /** The Files source chip is current. Its menu omits in-app navigation. */
+  current?: boolean;
 };
 
 type MetabrowserRepositoryContext = Readonly<{
@@ -605,6 +741,8 @@ type KpressRenderPayload = {
   assets: KpressAssetManifest;
   diagnostics?: Array<unknown>;
   html: string;
+  structured_fences?: ReadonlyArray<KpressStructuredFence>;
+  fence_revision?: string;
   /** The version of each served file the document embeds, by `/raw` identity. */
   raw_versions?: Record<string, string>;
 };
@@ -618,6 +756,11 @@ type DisposableHandle = {
 };
 
 type MetabrowserRequestErrorRuntime = Readonly<{
+  waitForSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T>;
+  withRequestDeadline<T>(
+    start: (signal: AbortSignal) => Promise<T>,
+    options: { owner?: AbortSignal; timeoutMs: number },
+  ): Promise<T>;
   RequestError: new (
     message: string,
     options?: { cause?: unknown; operation?: string; status?: number },
@@ -627,15 +770,25 @@ type MetabrowserRequestErrorRuntime = Readonly<{
 }>;
 
 type MetabrowserFormatterRuntime = Readonly<{
-  /** Abbreviated age and its freshness class — the one age primitive. */
-  age(
-    epochSeconds: number,
-    options?: { style?: "compact" | "relative" },
-  ): { label: string; className: string };
-  ageClass(epochSeconds: number): string;
+  /** Abbreviated age and its freshness class — the one age primitive. Its label is for words;
+   *  a drawn age is `ageLabel`'s or `ageLabelHtml`'s. */
+  age(epochSeconds: number, options?: MetabrowserAgeOptions): { label: string; className: string };
+  /** An age as every surface draws one: a span of its label in its freshness class, after
+   *  the call site's own class; empty where the time is not known. */
+  ageLabel(
+    doc: Document,
+    epochSeconds: number | null | undefined,
+    options?: MetabrowserAgeLabelOptions,
+  ): HTMLSpanElement;
+  /** `ageLabel` as escaped markup, or "" where the time is not known. */
+  ageLabelHtml(
+    epochSeconds: number | null | undefined,
+    options?: MetabrowserAgeLabelOptions,
+  ): string;
   countClass(value: number): "" | "count-large";
   /** What a change set's summary says, in a count summary's parts: "35 files changed · 2 A,
-   *  3 D, 30 M · +1,234 −3,423", its text, and its words for a screen reader. */
+   *  3 D, 30 M · +1,234 −3,423", its file count and its brief change line, its text, and its
+   *  words for a screen reader (docs/design-system.md, "Diff Summary"). */
   changeSummary(
     totals: {
       files: number | null;
@@ -646,7 +799,10 @@ type MetabrowserFormatterRuntime = Readonly<{
     entries: MetabrowserChangeLineInput["statuses"],
     formatCount: (count: number) => string,
   ): MetabrowserChangedFilesSummary;
-  /** A brief change line, "10 A, 5 D, 4 M · +1,234 −567", from statuses and line totals. */
+  /** A brief change line, "10 A, 5 D, 4 M · +1,234 −567", from statuses and line totals, each
+   *  count written with `formatCount` and an unknown one as "?": `text` as it reads, and
+   *  `label` in words, "10 added, 5 deleted, 4 modified; 1,234 lines added, 567 deleted". A
+   *  total of zero is left out; a change of no lines reads "0 lines". */
   changeLine(
     change: MetabrowserChangeLineInput,
     formatCount: (count: number) => string,
@@ -862,16 +1018,21 @@ type MetabrowserPullRouteRuntime = Readonly<{
     ): Readonly<
       | { action: "tab"; tab: string; file?: string }
       | { action: "mount"; number: number; tab: string; file?: string }
+      | { action: "stack"; number: number; tab: string; file?: string }
       | { action: "list" }
     > | null;
     open(route: MetabrowserPullRoute): Promise<{ status: "opened" | "cancelled" }>;
     show(route: Readonly<MetabrowserPullRoute>): Promise<{ status: "opened" | "cancelled" }>;
     showList(): Promise<{ status: "opened" | "cancelled" }>;
+    showStack(
+      route: Readonly<{ number: number; tab: string; file?: string }>,
+    ): Promise<{ status: "opened" | "cancelled" }>;
     /** The handle of the pull request's page holding the pane; null for the list or none. */
     page(): Handle | null;
     /** The page of that pull request when it holds the pane, else null. */
     pageFor(number: number): Handle | null;
-    shown(): number | "list" | null;
+    stackFor?(number: number): Handle | null;
+    shown(): number | "list" | `stack:${number}` | null;
   }>;
   createViewMount(shell: {
     sdk: MetabrowserSdk;
@@ -894,21 +1055,29 @@ type MetabrowserPullRouteRuntime = Readonly<{
     dispose(): void;
   } | null>;
   /** The host the shell made, for the Pulls tab beside the pane; null until one is made. */
-  attachedHost(): { pageFor(number: number): unknown } | null;
+  attachedHost(): {
+    pageFor(number: number): unknown;
+    stackFor?(number: number): unknown;
+  } | null;
   onPageChange(listener: () => void): () => void;
   parsePull(pathname: string): Readonly<{ number: number; tab: string; file: string }> | null;
   parsePulls(pathname: string, search?: string): Readonly<{ state: string }> | null;
+  parseStack(
+    pathname: string,
+  ): Readonly<{ number: number; tab: string; file: string; stack: true }> | null;
   pullHistoryAction(
     pathname: string,
-    shown: number | "list" | null,
+    shown: number | "list" | `stack:${number}` | null,
     heldTarget: boolean,
   ): Readonly<
     | { action: "tab"; tab: string; file?: string }
     | { action: "mount"; number: number; tab: string; file?: string }
+    | { action: "stack"; number: number; tab: string; file?: string }
     | { action: "list" }
   > | null;
   pullHref(number: number, tab?: string, file?: string): string;
   pullsHref(state?: string): string;
+  stackHref(number: number, tab?: string, file?: string): string;
 }>;
 
 type MetabrowserSourceLineAnchorsRuntime = Readonly<{
@@ -917,7 +1086,7 @@ type MetabrowserSourceLineAnchorsRuntime = Readonly<{
     fragment: string | null | undefined,
     loaded: Readonly<{ lines: number; truncated: boolean }>,
   ): MetabrowserSourceLineAnchorState;
-  gutterHtml(text: string): string;
+  gutterHtml(text: string, lineStart?: number): string;
   keyStep(
     current: string | null | undefined,
     focus: number,
@@ -940,7 +1109,7 @@ type MetabrowserSourceLineAnchorsRuntime = Readonly<{
   nextFragment(current: string | null | undefined, line: number, extend: boolean): string;
   normalizeLineEndings(text: string, afterCarriageReturn?: boolean): string;
   parse(fragment: string | null | undefined): Readonly<{ start: number; end: number }> | null;
-  preferredView(target: MetabrowserNavigationTarget | null | undefined): "source" | null;
+  preferredView(target: MetabrowserNavigationTarget | null | undefined): "source" | "table" | null;
   refresh(root: ParentNode, loaded: { content_truncated?: boolean }): void;
   spoken(state: MetabrowserSourceLineAnchorState): string;
 }>;
@@ -1148,6 +1317,8 @@ type MetabrowserFilterOption = {
   /** In a dropdown, the letter that chooses this row while the menu is open and has focus. */
   key?: string;
   label: string;
+  /** The chip's tooltip, its `data-tip-text` (`ChipOption` in filter-controls.js). */
+  tip?: string;
   title?: string;
   value: string;
 };
@@ -1201,9 +1372,61 @@ type MetabrowserFilterPreset = {
   values: Array<string>;
 };
 
+/** One File type tally row: `[key, tracked, ignored]`, as /api/rollup and /api/tree send. */
+type MetabrowserTypeTallyRow = Readonly<[string, number, number]>;
+
+/** The File type counts a menu is built from (a comparison's `view=types` answer too). */
+type MetabrowserTypeTally = Readonly<{
+  extensions?: ReadonlyArray<MetabrowserTypeTallyRow>;
+  canonical_extensions?: ReadonlyArray<MetabrowserTypeTallyRow>;
+  type_families?: ReadonlyArray<MetabrowserTypeTallyRow>;
+  type_presets?: ReadonlyArray<MetabrowserTypeTallyRow>;
+}>;
+
+type MetabrowserTypeMenuOptions = {
+  /** Count the gitignored column too; true unless said otherwise. */
+  showIgnored?: boolean;
+  /** At most this many extension rows; `typeMenu.MAX_OPTIONS` unless said otherwise. */
+  max?: number;
+  /** A row's icon for a file name; the shell's `MetabrowserFileTypes.iconFor` by default. */
+  iconFor?: (name: string) => { svg: string; cls: string };
+  /** A group heading's icon; the icon registry's `withClass` by default. */
+  groupIcon?: (name: string, cls: string) => string;
+};
+
+type MetabrowserTypePresetSection = {
+  id: string;
+  label?: string;
+  icon?: string;
+  presets: Array<MetabrowserFilterPreset>;
+};
+
+/** The File type menu's rows, shared by the Files tab and a diff's toolbar. */
+type MetabrowserTypeMenu = Readonly<{
+  MAX_OPTIONS: number;
+  options(
+    tally: MetabrowserTypeTally,
+    options?: MetabrowserTypeMenuOptions,
+  ): Array<MetabrowserFilterOption>;
+  presetSections(
+    tally: MetabrowserTypeTally,
+    options?: MetabrowserTypeMenuOptions,
+  ): Array<MetabrowserTypePresetSection>;
+  /** The selection after a preset row is pressed: its values added, or removed when it was on. */
+  togglePreset(
+    current: ReadonlyArray<string> | null,
+    values: ReadonlyArray<string>,
+    wasOn: boolean,
+  ): Array<string> | null;
+}>;
+
 type MetabrowserFilterControls = {
   /** Choose a dropdown row as a click on it does; false when no bound container holds it. */
   activateMenuRow(row: HTMLElement): boolean;
+  /** The File type menu's rows, built from a tally. */
+  typeMenu: MetabrowserTypeMenu;
+  /** Wire one control's element. It answers for every dropdown inside `root`, so bind no
+   * region that holds another bound control: it would take that control's open dropdown. */
   bind(root: Element, handlers: MetabrowserFilterHandlers): () => void;
   checkHtml(spec: {
     checked?: boolean;
@@ -1290,7 +1513,7 @@ type MetabrowserPluginData = {
 };
 
 /**
- * A row of the structured tree (structured/tree.js `materializeRows`). Its path is
+ * A row of the structured tree (static/structured-tree.js `materializeRows`). Its path is
  * positional ("$/3/0"). Internal to Metabrowser's own views: `renderInlineTree` is the
  * stable embedding contract, and a row's fields change with the views that draw them.
  */
@@ -1325,31 +1548,70 @@ type StructuredMaterializeOptions = {
   shown?: ReadonlyMap<string, number>;
 };
 
-/** The file view's first-draw expansion (structured/tree.js `EXPANSION`). */
+/**
+ * Optional first-draw budget in data rows. Tree counts its root.
+ * Values excludes the column header and paging controls.
+ */
+type StructuredInitialExpansion =
+  | "standalone"
+  | "embedded"
+  | Readonly<{ maxRows: number; maxDepth?: number }>;
+type StructuredTreeOptions = {
+  initialExpansion?: StructuredInitialExpansion;
+  /** Keep immediate children visible even when the initial row budget closes the root. */
+  expandRoot?: boolean;
+  maxLines?: number;
+  maxExpandThreshold?: number;
+  indentChars?: number;
+  virtualize?: boolean;
+};
+
+/** Explicit Tree line/branch limits (static/structured-tree.js `EXPANSION`). */
 type StructuredExpansion = Readonly<{
   maxLines: number;
   maxExpandThreshold: number;
   indentChars: number;
 }>;
 
+type StructuredFormattedValue = {
+  text: string;
+  colorClass: string;
+};
+
+type StructuredPreviewPart = {
+  kind: string;
+  text: string;
+  colorClass?: string;
+};
+
+type StructuredPreview = {
+  parts: StructuredPreviewPart[];
+  hasMore: boolean;
+};
+
 type StructuredExports = {
+  renderRecordValue(host: HTMLElement, value: unknown): DisposableHandle | undefined;
   calculateOptimalExpansion: (
     parsed: unknown,
     options: { maxLines?: number; maxExpandThreshold?: number; indentChars?: number },
   ) => Set<string>;
   expansion: StructuredExpansion;
-  formatValue: (...args: Array<unknown>) => unknown;
-  generateStructuredPreview: (...args: Array<unknown>) => unknown;
+  formatValue: (value: unknown) => StructuredFormattedValue;
+  generateStructuredPreview: (data: unknown, options?: { maxWidth?: number }) => StructuredPreview;
   materializeRows: (
     parsed: unknown,
     expandedPaths: ReadonlySet<string>,
     options?: StructuredMaterializeOptions,
   ) => StructuredTreeRow[];
-  renderRowHtml: (row: StructuredTreeRow, indentChars: number) => string;
+  renderRowHtml: (
+    row: StructuredTreeRow,
+    indentChars: number,
+    animateDisclosure?: boolean,
+  ) => string;
   renderInlineTree(
     container: HTMLElement,
     data: unknown,
-    options?: Record<string, unknown>,
+    options?: StructuredTreeOptions,
   ): DisposableHandle | undefined;
   renderSource: (container: HTMLElement, ctx: MetabrowserRenderContext) => unknown;
   renderTree: (container: HTMLElement, ctx: MetabrowserRenderContext) => unknown;
@@ -1368,6 +1630,52 @@ type AgentLogRenderers = {
 type AgentsExports = {
   /** The agent-log renderers and their stylesheet, loaded on demand, once. */
   loadLogRenderers: () => Promise<AgentLogRenderers>;
+};
+
+/** A file card's disclosure, as the diff view's `fileDisclosure` makes one: its `bar`,
+ * empty, and its `toggle`, the button that holds the chevron, for the caller to name the
+ * file in and place first on the bar; and the card's state, open at first. The one shape
+ * of it: the diff view returns it, and a plugin that requires the diff plugin takes it
+ * from `guidePatchDrawer().disclose(section, folded, changed)`, whose optional `changed`
+ * hears each fold and opening, after it is drawn, with whether the card is now open; a
+ * page that keeps a reader's folds keeps them from it. */
+type DiffFileDisclosureShape = {
+  bar: HTMLElement;
+  toggle: HTMLButtonElement;
+  expanded(): boolean;
+  setExpanded(next: boolean): void;
+};
+
+/** What the diff plugin exports to a plugin that requires it. */
+type DiffExports = {
+  loadFullSource: typeof import("../builtin_plugins/diff/index.js").loadFullSource;
+  guidePatchDrawer: () => ReturnType<
+    typeof import("../builtin_plugins/diff/index.js").guidePatchDrawer
+  >;
+  /** One file's hunks, as the diff route answers them, drawn as Changes draws a file's
+   * body: each hunk under its header bar, long changed runs behind fold bars, then changed
+   * runs paired and syntax colored. Unified only. `dispose` stops what is still to come. */
+  mountFilePatch: (
+    body: HTMLElement,
+    change: Record<string, unknown>,
+    patch: Record<string, unknown>,
+    api: MetabrowserPublicSdk,
+  ) => { dispose(): void };
+  /** One changed file of a comparison drawn whole from the comparison route's one-file
+   * answer by the diff view's own `render`, rendered layer included, *ctx* as a host passes
+   * that view. `settled` is true once the file is drawn, and false when it is not: the
+   * view's notice then says why in its place, or the handle was disposed first. `dispose`
+   * ends the read on its way or removes what was drawn. */
+  mountRenderedFile: (
+    container: HTMLElement,
+    comparison: NonNullable<MetabrowserRenderContext["comparison"]>,
+    path: string,
+    ctx?: MetabrowserRenderContext,
+  ) => {
+    settled: Promise<boolean>;
+    show(mode: "diff" | "current" | "full"): void;
+    dispose(): void;
+  };
 };
 
 /** What the GitHub plugin exports for the shell. */
@@ -1413,6 +1721,7 @@ type MarkdownExports = {
 /** A provider plugin's exports, the namespace of its index.js, by the plugin's name. */
 type MetabrowserPluginExports = {
   agents: AgentsExports;
+  diff: DiffExports;
   github: GithubExports;
   markdown: MarkdownExports;
   structured: StructuredExports;
@@ -1437,6 +1746,8 @@ type MetabrowserPlugins = Readonly<{
 type MetabrowserRollupEnvelope = {
   root: string;
   path: string;
+  /** Present only when the body is in the compact encoding. */
+  encoding?: "compact";
   node: Record<string, unknown> | null;
   ext_tallies: Array<Array<unknown>>;
   file_type_breakdown: MetabrowserFileTypeBreakdown | null;
@@ -1504,14 +1815,21 @@ type MetabrowserFileTypeLegend = {
 type MetabrowserRollupOptions = {
   active?: () => boolean;
   debounceMs?: number;
-  depth?: number;
+  depth?: number | "max";
+  /** `compact` writes each expanded folder's files as positional `files` entries
+   * (`RollupCompactFile` in wire_models.py); the SDK returns the body undecoded. */
+  encoding?: "json" | "compact";
   ext_rank?: "bytes" | "dual";
   ext_top?: number;
   filename_top?: number;
+  /** `exclude` leaves gitignored entries out of children and the node budget. */
+  ignored?: "include" | "exclude";
+  /** The node budget: a positive integer, or `max` for `ROLLUP_MAX_NODES`. */
+  nodes?: number | "max";
   onError?: (error: unknown) => void;
   remaining_top?: number;
   signal?: AbortSignal;
-  top?: number;
+  top?: number | "max";
 };
 
 type MetabrowserRollupWatch = {
@@ -1574,8 +1892,6 @@ type FolderOverviewRegistry = Readonly<{
   registerPanel<T>(id: string, spec: FolderOverviewPanelSpec<T>): () => void;
 }>;
 
-type MetabrowserAgeBucket = "sec" | "min" | "hr" | "day" | "wk" | "old";
-
 type MetabrowserDirectoryTotals = Readonly<{
   path: string;
   revision: number;
@@ -1584,6 +1900,15 @@ type MetabrowserDirectoryTotals = Readonly<{
   totalBytes: number;
   unignoredFiles: number;
   unignoredBytes: number;
+}>;
+
+/** One scoped operation's reader-facing state and available recovery action. */
+type OperationalStatus = Readonly<{
+  state: "working" | "degraded" | "failed" | "paused";
+  text: string;
+  busy: boolean;
+  retrying?: boolean;
+  action: Readonly<{ label: string; disabled: boolean; href?: string }> | null;
 }>;
 
 type MetabrowserDirectoryTotalsStore = Readonly<{
@@ -1600,6 +1925,8 @@ type MetabrowserDirectoryTotalsHostStore = MetabrowserDirectoryTotalsStore &
 type MetabrowserFileTypeIcon = Readonly<{
   className: string;
   svg: string;
+  /** The shared file family's light and dark color properties. */
+  style: string;
 }>;
 
 type MetabrowserTreemapCell = {
@@ -1637,9 +1964,137 @@ type MetabrowserTreemapLayoutApi = {
   worstAspect(areas: Array<number>, side: number): number;
 };
 
+type MetabrowserLiveComparisonAction = "wait" | "show" | "keep" | "hold" | "follow" | "offer";
+
+type MetabrowserLiveComparisonInput = Readonly<{
+  drawnKey: string | null;
+  nextKey: string | null;
+  equivalent?: boolean;
+  pending?: boolean;
+  pinned?: boolean;
+  kept?: boolean;
+}>;
+
+type MetabrowserMountClaim = {
+  /** Issue a fresh unique ownership token, invalidating any earlier uncommitted token. */
+  claim(): number;
+  /** Whether *token* is still the active claim. */
+  isCurrent(token: number): boolean;
+  /**
+   * Commit *handle* for *token*, disposing any previously committed handle.
+   * When *token* is stale, disposes *handle* immediately and returns false.
+   */
+  commit<T extends { dispose?: () => void } | null>(
+    token: number,
+    handle: T,
+    disposeHandle?: (handle: NonNullable<T>) => void,
+  ): boolean;
+  /** Advance ownership and dispose any currently committed handle once. */
+  invalidate(): void;
+  /** Return the currently committed handle, or null. */
+  currentHandle(): { dispose?: () => void } | null;
+};
+
+type MetabrowserLiveComparisonItem = Readonly<{ key: string }>;
+
+type MetabrowserLiveComparisonState<
+  T extends MetabrowserLiveComparisonItem = MetabrowserLiveComparisonItem,
+> = Readonly<{
+  drawn: T | null;
+  pinned: boolean;
+  followed: T | null;
+  offer: T | null;
+}>;
+
+type MetabrowserLiveComparisonEvent<
+  T extends MetabrowserLiveComparisonItem = MetabrowserLiveComparisonItem,
+> =
+  | Readonly<{
+      type: "answer";
+      next: T | null;
+      equivalent?: boolean;
+      pending?: boolean;
+      kept?: boolean;
+      keepEarlier?: boolean;
+    }>
+  | Readonly<{
+      type: "goBack";
+      target?: T | null;
+      offer?: T | null;
+    }>
+  | Readonly<{
+      type: "takeLatest";
+      target?: T | null;
+      keepEarlier?: boolean;
+    }>
+  | Readonly<{
+      type: "retireEarlier";
+    }>
+  | Readonly<{
+      type: "reset";
+    }>;
+
+type MetabrowserLiveComparisonTransitionAction =
+  | MetabrowserLiveComparisonAction
+  | "goBack"
+  | "takeLatest"
+  | "retireEarlier"
+  | "reset";
+
+type MetabrowserLiveComparisonTransition<
+  T extends MetabrowserLiveComparisonItem = MetabrowserLiveComparisonItem,
+> = MetabrowserLiveComparisonState<T> &
+  Readonly<{ action: MetabrowserLiveComparisonTransitionAction }>;
+
+type MetabrowserAnchoredScrollInput = Readonly<{
+  anchorIndex: number;
+  rowHeight: number;
+  offset: number;
+  fallbackTop: number;
+}>;
+
+type MetabrowserScrollAnchor =
+  | HTMLElement
+  | Readonly<{ element: HTMLElement; resolve?: () => HTMLElement | null }>;
+
 type MetabrowserSdk = {
+  /** Tint a visible live change with the shared row flash, ending on animation or disposal. */
+  highlightChange(element: HTMLElement, options?: { signal?: AbortSignal }): void;
+  clearChangeHighlight(element: HTMLElement): void;
+  /** Track ownership across async view replacements and centrally dispose obsolete handles. */
+  createMountClaim(): MetabrowserMountClaim;
+  /** Decide how a live comparison view handles a newer answer (`offer` only when `pinned`). */
+  resolveLiveComparison(input: MetabrowserLiveComparisonInput): MetabrowserLiveComparisonAction;
+  /** Apply a live-comparison event (`answer`, `goBack`, `takeLatest`, `retireEarlier`, `reset`). */
+  transitionLiveComparison<T extends MetabrowserLiveComparisonItem>(
+    state: MetabrowserLiveComparisonState<T>,
+    event: MetabrowserLiveComparisonEvent<T>,
+  ): MetabrowserLiveComparisonTransition<T>;
+  /** Compute `scrollTop` to keep a fixed-height anchored row stationary after insertions above it. */
+  anchoredScrollTop(input: MetabrowserAnchoredScrollInput): number;
+  /** Patch DOM inside *mutate* while keeping the anchored element stationary in *scroller*. */
+  preserveScrollAnchor(
+    scroller: HTMLElement | null,
+    readAnchor: () => MetabrowserScrollAnchor | null,
+    mutate: () => void,
+  ): void;
   ageBucket(mtimeSeconds: number | null | undefined): MetabrowserAgeBucket | null;
-  ageLabelHtml(mtimeSeconds: number | null | undefined): string;
+  /** An age as every surface draws one (`MetabrowserFormatters.ageLabel`): its label in its
+   *  freshness class, after `options.className`, which places it. */
+  ageLabel(
+    secondsSinceEpoch: number | null | undefined,
+    options?: MetabrowserAgeLabelOptions,
+  ): HTMLSpanElement;
+  ageLabelHtml(
+    secondsSinceEpoch: number | null | undefined,
+    options?: MetabrowserAgeLabelOptions,
+  ): string;
+  /** Tell a drawn age as of now, its freshness class swapped in place; returns its label. */
+  retellAge(
+    element: Element,
+    secondsSinceEpoch: number | null | undefined,
+    options?: MetabrowserAgeOptions,
+  ): string;
   bench?: MetabrowserBench;
   debug?: MetabrowserDebug;
   errors: MetabrowserRequestErrorRuntime;
@@ -1711,16 +2166,18 @@ type MetabrowserSdk = {
    *  a header's `.view-header-end`; resolves to the button, or null when there is none. */
   mountCounterpart(corner: Element, page: string): Promise<HTMLElement | null>;
   /** Start asking for `page`'s counterpart before its header is drawn; `mountCounterpart`
-   *  waits for this request rather than making another. */
-  prefetchCounterpart(page: string): void;
-  /** View-phase destination mark; a state icon may come only from trusted view metadata. */
+   *  waits for this request rather than making another. Resolves when the request finishes. */
+  prefetchCounterpart(page: string): Promise<void>;
+  /** A view-phase destination mark before the label by default.
+   * A state icon may come only from trusted view metadata. */
   decorateExternalLink<T extends HTMLElement>(
     anchor: T,
     options?: { icon?: Element | "github"; position?: "before" | "after" },
   ): T;
+  /** An age in words, for a sentence or an accessible name; a drawn age is `ageLabel`'s. */
   formatAge(
     secondsSinceEpoch: number,
-    options?: { style?: "compact" | "relative" },
+    options?: MetabrowserAgeOptions,
   ): { label: string; className: string };
   formatTimestamp(secondsSinceEpoch: number): string;
   /** A commit's or pull request's title as nodes for its element: a conventional-commit
@@ -1792,6 +2249,10 @@ type MetabrowserSdk = {
     options?: { signal?: AbortSignal },
   ): Promise<MetabrowserPluginData>;
   filterControls?: MetabrowserFilterControls;
+  /** How every menu closes (docs/plugin-sdk-reference.md, "Menus"); feature-detect `menus?.dismissible`.
+   *  static/filter-controls.js sets it, so a load where that script failed has none, and
+   *  the shell's own callers feature-detect it too (tests/test_menu_dismissal.py). */
+  menus?: MetabrowserMenus;
   filterState?: MetabrowserFilterState;
   /** A view's letter keys and badges (SDK 0.7); feature-detect `shortcuts?.attach`. */
   shortcuts?: MetabrowserPluginShortcutsApi;
@@ -1826,8 +2287,51 @@ type MetabrowserSdk = {
   loadKpressAssets(manifest: KpressAssetManifest): Promise<void>;
   /** The shared changed-files tree model, loaded once on demand (static/changed-files-tree.js). */
   loadChangedFilesTree(): Promise<MetabrowserChangedFilesTree>;
+  /**
+   * What a link in authored text opens (static/repository-links.js). Resolves to null off
+   * GitHub repository pages or when the load fails or exceeds its shared deadline.
+   * Later calls can use the resolver after it arrives (static/plugin-sdk-views.js).
+   */
+  loadRepositoryLinks(): Promise<MetabrowserRepositoryLinksRuntime | null>;
+  /**
+   * Give a link of *root* that opens *target*, a page here or one on another site, its link
+   * card (static/link-previews.js, loaded at the page's first rest on a link registered
+   * here); *authorTitle* is the title its author gave it, which the surface takes off the link
+   * when this answers true. Whether it has one (static/plugin-sdk-views.js).
+   */
+  previewLink(
+    root: Element,
+    anchor: Element,
+    target: MetabrowserLinkPreviewTarget,
+    options?: { authorTitle?: string | null },
+  ): boolean;
+  /** The link has no card any more. */
+  forgetPreview(anchor: Element): void;
+  /** Forget every card of *root*'s links, and put away the one it shows. */
+  disposePreviews(root: Element): void;
+  /**
+   * Take every title off a link `previewLink` gave a card, and off what it holds, keeping
+   * *authorTitle*, which the card says, for assistive technology (static/plugin-sdk-views.js).
+   */
+  takeAuthorTitles(anchor: Element, authorTitle: string | null | undefined): void;
+  /** Give a link with no card any more back what `takeAuthorTitles` took and added. */
+  giveAuthorTitlesBack(anchor: Element): void;
   navigation: MetabrowserNavigationApi;
   sourceKind(): "filesystem" | "git_revision";
+  /**
+   * The trust profile this page was served under, from the `CAPABILITIES` block the
+   * server writes into `METABROWSER_SETTINGS` (capabilities.py). A pinned revision's page
+   * is always inert, and a page served without the block reads as inert.
+   */
+  capabilities(): Readonly<{ activeContent: boolean; mutations: boolean }>;
+  /**
+   * The actions the page's host carries out beyond what any browser does, by name, from
+   * the frozen `window.metabrowserHost` the host defines before the page's scripts run.
+   * The macOS app defines one (apps/macos OpenFileRequests.swift); a browser defines
+   * none, so it supports nothing. A plugin asks about an action, never about which host
+   * it is in. It is a hint for what to draw: the host checks every request itself.
+   */
+  host: Readonly<{ actions(): string[]; supports(action: string): boolean }>;
   repository: MetabrowserRepositoryContext | null;
   perf: MetabrowserPerf;
   registerView(kind: string, view: string, spec: MetabrowserViewSpec): void;
@@ -1836,14 +2340,52 @@ type MetabrowserSdk = {
     state: { printable: boolean; profile?: string; runtime?: string },
   ): void;
   renderTextTruncationWarning(data: Record<string, unknown>): string;
+  /** Create a delayed shape with an accessible name and no visible prose. */
+  createLoadingProgress(
+    kind: "missing" | "updating",
+    label: string,
+    document?: Document,
+  ): HTMLElement;
+  /** Paint the shared Files-scan progress row. The caller controls visibility and live status. */
+  renderIndexProgress(
+    container: HTMLElement,
+    message: string,
+    options?: { delayed?: boolean },
+  ): void;
   renderTextLoadMoreFooter(data: Record<string, unknown>): string;
+  loadStructuredTree(): Promise<StructuredPreviewGlobal & StructuredTreeGlobal>;
+  mountStructuredNodeTable(
+    ...args: Parameters<typeof import("./structured-node-table.js").mountNodeTable>
+  ): Promise<ReturnType<typeof import("./structured-node-table.js").mountNodeTable>>;
+  createStructuredPageReader(
+    path: string,
+    options?: Parameters<
+      typeof import("./structured-page-reader.js").createStructuredPageReader
+    >[2],
+  ): Promise<ReturnType<typeof import("./structured-page-reader.js").createStructuredPageReader>>;
+  mountStructuredExcerpt(
+    host: HTMLElement,
+    options: Parameters<typeof import("./structured-excerpt.js").mountStructuredExcerpt>[2],
+  ): Promise<ReturnType<typeof import("./structured-excerpt.js").mountStructuredExcerpt>>;
   renderSourceView(
     container: HTMLElement,
     data: Record<string, unknown> & { content?: string; ext?: string },
-    options?: { parts?: ReadonlyArray<Readonly<{ text: string; language: string }>> },
+    options?: {
+      parts?: ReadonlyArray<Readonly<{ text: string; language: string }>>;
+      lineStart?: number;
+      signal?: AbortSignal;
+    },
   ): void;
+  mountOperationalStatus(
+    host: HTMLElement | null,
+    options: { scope: string; activate(): void; restoreFocus(): void },
+  ): {
+    element: HTMLElement;
+    update(model: MetabrowserOperationalStatus | null): void;
+    dispose(): void;
+  };
   partialNoticeHtml(
-    progress: { loaded: string; total: string },
+    progress: { loaded: string; total: string } | { readout: string },
     position: "top" | "bottom",
     options?: {
       useSiteClass?: string;
@@ -1860,6 +2402,7 @@ type MetabrowserSdk = {
   delegateOwnerAttribute(): string;
   /** Set that mark on a delegated control page code created; returns the element. */
   ownDelegate<T extends Element>(element: T): T;
+  showCopyResult(button: HTMLElement, writing: Promise<void>): void;
   viewState: Readonly<{
     isActive(container: HTMLElement): boolean;
     subscribeActive(container: HTMLElement, listener: (active: boolean) => void): () => void;
@@ -1868,19 +2411,15 @@ type MetabrowserSdk = {
 
 type StructuredPreviewGlobal = {
   calculateOptimalExpansion: StructuredExports["calculateOptimalExpansion"];
-  formatValue: (...args: Array<unknown>) => unknown;
-  generateStructuredPreview: (...args: Array<unknown>) => unknown;
+  formatValue: StructuredExports["formatValue"];
+  generateStructuredPreview: StructuredExports["generateStructuredPreview"];
 };
 
 type StructuredTreeGlobal = {
   expansion: StructuredExpansion;
   materializeRows: StructuredExports["materializeRows"];
   renderRowHtml: StructuredExports["renderRowHtml"];
-  renderInlineTree: (
-    container: HTMLElement,
-    data: unknown,
-    options?: Record<string, unknown>,
-  ) => DisposableHandle | undefined;
+  renderInlineTree: MetabrowserStructuredRawTreeRenderer;
 };
 
 type MetabrowserTreeExpansionNode = {
@@ -2543,6 +3082,10 @@ type MetabrowserCatalogFeedApi = Readonly<{
 }>;
 
 type MetabrowserCatalogFeedRuntime = Readonly<{
+  createTaskYielder(): Readonly<{
+    dispose(): void;
+    yieldControl(): Promise<void>;
+  }>;
   BULK_APPLY_SLICE_ITEMS: number;
   create(options: {
     catalog: Pick<
@@ -2585,6 +3128,7 @@ type MetabrowserFuzzyMatch = Readonly<{
 type MetabrowserFileFuzzyMatchRuntime = Readonly<{
   compareMatches(left: MetabrowserFuzzyMatch, right: MetabrowserFuzzyMatch): number;
   matchPath(query: string, path: string): MetabrowserFuzzyMatch | null;
+  prepareQuery(query: string): (path: string) => MetabrowserFuzzyMatch | null;
   rankPaths(query: string, paths: string[], limit?: number): ReadonlyArray<MetabrowserFuzzyMatch>;
 }>;
 
@@ -2674,6 +3218,11 @@ type MetabrowserSearchState = Readonly<{
 type MetabrowserSearchController = Readonly<{
   cancel(): void;
   dispose(): void;
+  /** Refresh the local file batch. A refresh after completion has its own promise. */
+  refreshFiles(
+    requestId: number,
+    revision: number,
+  ): Promise<MetabrowserSearchState | null> | undefined;
   registerProvider(provider: MetabrowserSearchProvider): () => void;
   search(
     request: MetabrowserSearchRequest,
@@ -2685,6 +3234,7 @@ type MetabrowserSearchController = Readonly<{
 
 type MetabrowserSearchRuntime = Readonly<{
   /** Rows pull requests have after the files' cap. */
+  PULL_QUERY_DELAY_MS: number;
   PULL_RESULT_LIMIT: number;
   createController(options?: { maxResults?: number }): MetabrowserSearchController;
   createLocalFileProvider(options: {
@@ -2734,7 +3284,12 @@ type MetabrowserSearchPaletteRuntime = Readonly<{
       error: unknown,
     ): Readonly<{ message: string; status: "error" | "unreachable" }>;
     document?: Document;
-    getCatalogSnapshot(): { complete: boolean; observedCount: number; truncated: boolean };
+    getCatalogSnapshot(): {
+      complete: boolean;
+      observedCount: number;
+      revision: number;
+      truncated: boolean;
+    };
     getFileIcon?(path: string): { cls?: string; svg?: string };
     maxRows?: number;
     onNotFound?(path: string): void | Promise<void>;
@@ -3033,7 +3588,7 @@ type MetabrowserShellKeymapRuntime = Readonly<{
 }>;
 
 /**
- * What a plugin passes `metabrowser.shortcuts.attach()`; see docs/plugins.md. A letter
+ * What a plugin passes `metabrowser.shortcuts.attach()`; see docs/plugin-sdk-reference.md. A letter
  * key names a known meaning; a situational control asks for `numbered: true` instead and
  * takes its number from its place on screen, with no letter, group, order, or copy.
  */
@@ -3170,6 +3725,43 @@ type MetabrowserTreeKeyboardRuntime = Readonly<{
 }>;
 
 declare global {
+  /** An age's freshness tier, as a treemap's fill reads it. */
+  type MetabrowserAgeBucket = "sec" | "min" | "hr" | "day" | "wk" | "old";
+  /** How an age is told: `now`, epoch seconds, is the time it is told as of, by default the
+   *  clock's. */
+  type MetabrowserAgeOptions = { style?: "compact" | "relative"; now?: number };
+  /** How an age is drawn: `className` is the call site's own class, which places it and sets
+   *  nothing of its ink; `tip` is its `data-tip-text`, the exact time. */
+  type MetabrowserAgeLabelOptions = MetabrowserAgeOptions & { className?: string; tip?: string };
+  /** Why a menu closed: a press outside it, focus or the window leaving it, Escape, or another menu opening. */
+  type MetabrowserMenuClose = "outside" | "away" | "escape" | "other";
+  /** One menu, as `metabrowser.menus.dismissible` closes it (docs/design-system.md, "Every Menu Closes Alike"). */
+  type MetabrowserDismissibleMenu = {
+    /** The menu's surface class beside `.menu`, which tests/test_menu_dismissal.py reads. */
+    name: string;
+    /** The button that opens it, or a function that finds it: inside the menu, and where Escape gives focus back. */
+    trigger: HTMLElement | null | (() => HTMLElement | null);
+    /** Whether a node is the menu's own, beyond its trigger: its panel, and anything it places. */
+    inside(node: Node): boolean;
+    isOpen(): boolean;
+    /** Close it, as its own code does; the helper moves focus only for Escape. */
+    close(how: MetabrowserMenuClose): void;
+  };
+  type MetabrowserDismissibleHandle = {
+    /** Call each time the menu opens: it closes any other menu, whichever handle holds it,
+     * so one menu has one handle, and starts listening. */
+    opened(): void;
+    /** Call when the menu's own code closes it, so the listeners go at once. */
+    closed(): void;
+    /** Stop for good, when the menu goes. */
+    dispose(): void;
+  };
+  /** How every menu closes (static/menus.js). The SDK's `menus` is in the startup scripts and
+   * forwards to it, asking for the shell's tools when a menu opens before they arrive. */
+  type MetabrowserMenus = {
+    dismissible(menu: MetabrowserDismissibleMenu): MetabrowserDismissibleHandle;
+  };
+
   /** A watched file's new generation (`file.changed`); null when nothing readable is there. */
   type MetabrowserFileChange = { path: string; generation: string | null };
   /** Where a file watch stands: waiting for a connection (or for a hidden page to be shown,
@@ -3227,6 +3819,14 @@ declare global {
 
   type MetabrowserEventOutcome = "ok" | "failed" | "cancelled" | "never_completed";
 
+  /** Explicit browser-only failure; HTTP and semantic failures are recorded by the server. */
+  type MetabrowserEventFailureOptions = {
+    action: "refresh";
+    /** A fixed machine scope, never a URL, response body, or exception message. */
+    scope: string;
+    code: "transport_failed" | "invalid_response";
+  };
+
   /** One report, as POST /api/event-log/client takes it. */
   type MetabrowserEventReport = {
     type: "fetch" | "render" | "wait";
@@ -3283,8 +3883,14 @@ declare global {
     started(request: { id: string; name: string }): void;
     settled(
       request: { id: string; name: string },
-      result: { status?: number; serverTiming?: string | null; error?: { name?: string } | null },
+      result: {
+        status?: number;
+        serverTiming?: string | null;
+        error?: { name?: string } | null;
+        subject?: unknown;
+      },
     ): void;
+    failure(subject: unknown, options: MetabrowserEventFailureOptions): boolean;
     wait(name: string, options?: MetabrowserEventWaitOptions): MetabrowserEventWait;
     blocked(entry: {
       duration: number;
@@ -3369,6 +3975,8 @@ declare global {
     lateMs: number;
     /** The window, in seconds, a failure's recent count covers. */
     failureWindowS: number;
+    /** Original Response/Error identity preserves request correlation and deduplicates reports. */
+    failure(subject: unknown, options: MetabrowserEventFailureOptions): boolean;
     wait(name: string, options?: MetabrowserEventWaitOptions): MetabrowserEventWait;
     showDetails(
       panel: HTMLElement,
@@ -3382,7 +3990,8 @@ declare global {
     esc(value: unknown): string;
     /** The served root, absolute. */
     servedRoot(): string;
-    pathBaseName(path: string): string;
+    /** The served root's name, "" for none (`MetabrowserShellRuntime.servedRootName`). */
+    servedRootName(): string;
     /** The SDK's owner mark for the shell's delegated controls. */
     ownedControlAttr(): string;
     /** What a served mirror's page adds to its headings (mirror-heading.js). */
@@ -3621,7 +4230,17 @@ declare global {
     last_fetch_at: string | null;
     last_outcome: { operation: string; outcome: string; at: string } | null;
     refreshing: boolean;
+    /**
+     * Whether all that is refreshing is a fetch of the mirror no reader asked for, the
+     * server's idle one or a visible page's once a window, which the row says nothing of.
+     */
+    refresh_quiet: boolean;
     stale: boolean;
+    /**
+     * How often, in seconds, a visible page of this pin makes its own ask, which has the
+     * server probe the served branch at its origin; null for a pin that is not probed.
+     */
+    probe_every_s: number | null;
     pull_request: number | null;
     selection_state: "pending" | "found" | "not_found" | "fetch_failed" | "superseded" | null;
     selection_href: string | null;
@@ -3639,6 +4258,212 @@ declare global {
     | { kind: "reload"; text: string; button: string }
     | { kind: "retry"; text: string; button: string };
 
+  type MetabrowserPublicRepositoryContext = MetabrowserRepositoryContext;
+  /** static/repository-links.js, the `repository-links` on-demand bundle. */
+  type MetabrowserRepositoryLinkTarget =
+    | Readonly<{
+        kind: "view";
+        target: MetabrowserNavigationTarget;
+        localization: "revision" | "working-tree";
+      }>
+    | Readonly<{
+        kind: "route";
+        href: string;
+        localization: "pull" | "commit" | "pulls";
+        /** The pull request or stack a `pull` route opens, for a page that opens it in place. */
+        pull: Readonly<{
+          number: number;
+          tab: "" | "files" | "checks" | "changes";
+          file: string;
+          stack: boolean;
+        }> | null;
+      }>
+    | Readonly<{ kind: "external"; url: string }>;
+
+  /** A pull request's text: the commit it describes and, when known, the files it changes. */
+  type MetabrowserRepositoryTextContext = {
+    head: string | null;
+    changes?: { number: number; stack: boolean; files: ReadonlySet<string> };
+  };
+
+  type MetabrowserRepositoryLinksRuntime = Readonly<{
+    localize(
+      url: string,
+      context: MetabrowserRepositoryContext | null | undefined,
+      options?: {
+        sourceKind?: "filesystem" | "git_revision";
+        text?: MetabrowserRepositoryTextContext;
+        pathRelative?: boolean;
+        views?: boolean;
+      },
+    ): MetabrowserRepositoryLinkTarget | null;
+    /** Each link it reads has its link card, registered with *root* through *mb*. */
+    enhance(
+      root: Element,
+      mb: MetabrowserRepositoryLinksSdk,
+      options?: {
+        text?: MetabrowserRepositoryTextContext;
+        open?: (route: Extract<MetabrowserRepositoryLinkTarget, { kind: "route" }>) => boolean;
+        views?: boolean;
+      },
+    ): number;
+    fileUrl(
+      context: MetabrowserRepositoryContext | null | undefined,
+      revision: string,
+      path: string[],
+      directory?: boolean,
+      suffix?: string,
+    ): string | null;
+    /** Whether a click is a plain primary one, which a link it made in-app opens in place. */
+    isPlainClick(event: Event): boolean;
+    viewFileUrl(
+      context: MetabrowserRepositoryContext | null | undefined,
+      revision: string,
+      href: string,
+    ): string | null;
+  }>;
+
+  /**
+   * What a link with a link card opens (static/link-previews.js): a resolver's in-app
+   * answer, a rendered diff's link to a file of its head, a pin's `/view/<GitPath
+   * wire>[#fragment]` address, or a page on another site, by its address.
+   */
+  /**
+   * What the resolver's `enhance` reads a text's links with, opens them through, and gives
+   * each its card through, which the surface that drew the text passes.
+   */
+  type MetabrowserRepositoryLinksSdk = Pick<
+    MetabrowserPublicSdk,
+    "forgetPreview" | "navigation" | "previewLink" | "repository" | "sourceKind"
+  >;
+
+  /**
+   * What a link's card is read and drawn with: the SDK members the card's registry and its
+   * providers call, the page's own SDK, which registered the link (`previewLink`).
+   */
+  type MetabrowserLinkCardSdk = Pick<
+    MetabrowserPublicSdk,
+    | "directoryTotals"
+    | "ensureKindAssets"
+    | "fetchPluginData"
+    | "fileCatalog"
+    | "formatAge"
+    | "formatFileCount"
+    | "formatSize"
+    | "navigation"
+    | "plugins"
+    | "repository"
+    | "sourceKind"
+    | "tooltip"
+  > &
+    /** The view helpers bring these, so a page that has drawn no view has none yet. */
+    Partial<Pick<MetabrowserPublicSdk, "giveAuthorTitlesBack" | "prefetchCounterpart">>;
+
+  type MetabrowserLinkPreviewTarget =
+    | Extract<MetabrowserRepositoryLinkTarget, { kind: "view" | "route" }>
+    | Readonly<{ kind: "view-head"; href: string }>
+    | Readonly<{ kind: "external"; url: string }>;
+
+  /** What a link card is about, as `MetabrowserLinkPreviews.subject` reads a target. */
+  type MetabrowserLinkPreviewSubject =
+    | Readonly<{ kind: "pull"; number: number; tab: "" | "files" | "checks"; file: string }>
+    | Readonly<{ kind: "stack"; number: number; file: string }>
+    | Readonly<{ kind: "commit"; revision: string }>
+    | Readonly<{
+        kind: "file" | "folder";
+        /** The path from the served root, decoded for display; "" for the root. */
+        path: string;
+        /** For a link to a branch, which opens whatever is served: "working-tree" on a
+         *  folder's page, "served-revision" on a pin's or a mirror's. */
+        opens: "here" | "working-tree" | "served-revision";
+        /** The navigation target as the address spelled it: a view target's own, or a head
+         *  link's GitPath wire path and decoded fragment. `card` does not read it. */
+        target: MetabrowserNavigationTarget;
+      }>
+    | Readonly<{ kind: "pulls" }>
+    /** A page on another site: its `http` or `https` address, and the host it goes to. */
+    | Readonly<{ kind: "external"; url: string; host: string }>;
+
+  /** A provider's answer for a subject: text and measurements, never markup. */
+  type MetabrowserLinkPreview = Readonly<{
+    title?: string;
+    /** A pull request's state, which only its metadata can say. */
+    state?: "open" | "closed" | "merged" | "draft";
+    detail?: string;
+    bytes?: number;
+    /** Last modification or commit time, in epoch seconds. */
+    timestamp?: number;
+    /** Said in place of where the link opens, as "Not in this repository". */
+    missing?: string;
+  }>;
+
+  /**
+   * One kind's data for its link cards (`MetabrowserLinkPreviews.provide`). The provider
+   * keeps what it reads, for as long as that stays true, and retries what failed; the
+   * registry keeps nothing. `summary` may read, and answers what it keeps at once; `known`
+   * answers what it keeps now with no read, or null.
+   */
+  type MetabrowserLinkPreviewProvider = Readonly<{
+    /** Start the tooltip's appear delay when the pointer rest reaches intent. */
+    showOnIntent?: boolean;
+    summary(
+      subject: MetabrowserLinkPreviewSubject,
+      context: { mb: MetabrowserLinkCardSdk },
+    ): Promise<MetabrowserLinkPreview | null> | MetabrowserLinkPreview | null;
+    known?(
+      subject: MetabrowserLinkPreviewSubject,
+      context: { mb: MetabrowserLinkCardSdk },
+    ): MetabrowserLinkPreview | null;
+    prefetch?(
+      subject: MetabrowserLinkPreviewSubject,
+      context: { mb: MetabrowserLinkCardSdk },
+    ): unknown;
+  }>;
+
+  /**
+   * static/link-previews.js, the first script of the `link-previews` on-demand bundle, which
+   * the SDK loads at a page's first rest on a link it registered (static/plugin-sdk-views.js).
+   */
+  type MetabrowserLinkPreviewsRuntime = Readonly<{
+    /** How long the pointer rests on a link before its summary and prefetch start. */
+    INTENT_MS: number;
+    /** A card's words for where its link opens, by its subject's `opens`. */
+    OPENS: Readonly<Record<"here" | "working-tree" | "served-revision", string>>;
+    register(
+      root: Element,
+      anchor: Element,
+      target: MetabrowserLinkPreviewTarget,
+      mb: MetabrowserLinkCardSdk,
+      options?: { authorTitle?: string | null },
+    ): boolean;
+    /**
+     * The pointer has rested on a registered link for *elapsed* ms since before the module
+     * loaded; *ended*, the reader's press or a focus ended that rest meanwhile.
+     */
+    rest(anchor: Element, options?: { elapsed?: number; ended?: boolean }): void;
+    forget(anchor: Element): void;
+    dispose(root: Element): void;
+    provide(
+      kind: MetabrowserLinkPreviewSubject["kind"],
+      provider: MetabrowserLinkPreviewProvider,
+    ): void;
+    subject(
+      target: MetabrowserLinkPreviewTarget | null | undefined,
+      sourceKind?: "filesystem" | "git_revision",
+    ): MetabrowserLinkPreviewSubject | null;
+    card(
+      subject: MetabrowserLinkPreviewSubject,
+      preview: MetabrowserLinkPreview | null | undefined,
+      options?: {
+        linkText?: string | null;
+        authorTitle?: string | null;
+        anchor?: Element;
+        /** The addresses of images inside the link the page did not load. */
+        images?: ReadonlyArray<string>;
+      },
+    ): string;
+  }>;
+
   /** What the freshness label says and offers; see static/source-freshness.js. */
   /** static/inert-html.js: untrusted Markdown reduced to an allowlist. */
   type MetabrowserInertHtmlRuntime = Readonly<{
@@ -3646,6 +4471,7 @@ declare global {
     ALLOWED_ATTRIBUTES: Readonly<Record<string, readonly string[]>>;
     ALLOWED_TAGS: readonly string[];
     ANCHOR_PREFIX: string;
+    CHECKBOX_ATTRIBUTES: ReadonlyArray<readonly [string, string]>;
     DIMENSIONS: Readonly<Record<string, readonly string[]>>;
     DROPPED_WITH_CONTENT: readonly string[];
     IMAGE_FALLBACK_CLASS: string;
@@ -3669,7 +4495,7 @@ declare global {
     outsideLink(href: string | null, base: string | null): string | null;
     remoteImage(src: string | null, base: string | null): string | null;
     kpressProse(nodes: Node[], doc: Document): HTMLElement;
-    sanitizeHtml(html: string, base: string | null): Node[];
+    sanitizeHtml(html: string, base: string | null, keepPathRelative?: boolean): Node[];
     sanitizeNodes(
       nodes: ArrayLike<Node>,
       doc: Pick<Document, "createElement" | "createTextNode">,
@@ -3684,8 +4510,6 @@ declare global {
     detail: string;
     offer: MetabrowserSourceOffer | null;
     error: string | null;
-    /** The attended pull request's page, when there is one. */
-    pull: { href: string; text: string } | null;
     /** The branch or tag the page goes with to a new commit, which the controller does. */
     follow: MetabrowserSourceFollow | null;
   };
@@ -3734,16 +4558,19 @@ declare global {
   type MetabrowserSourceResponse = { status: number; etag: string | null; body: unknown };
 
   type MetabrowserSourceFreshnessDependencies = {
+    operations: Pick<MetabrowserRequestErrorRuntime, "waitForSignal" | "withRequestDeadline">;
+    timeoutMs: number;
     request(
       method: "GET" | "POST",
       route: string,
-      options: { etag?: string | null; body?: unknown },
+      options: { etag?: string | null; body?: unknown; signal?: AbortSignal },
     ): Promise<MetabrowserSourceResponse>;
     schedule(callback: () => void, delayMs: number): unknown;
     cancel(handle: unknown): void;
     now(): number;
     isVisible(): boolean;
     render(model: MetabrowserSourceFreshnessModel): void;
+    observeStatus?(status: MetabrowserSourceStatus): void;
     reload(): void;
     navigate(href: string): void;
     /** The page's own `/view/` address, or null on any other page. */
@@ -3754,6 +4581,8 @@ declare global {
     start(): Promise<void>;
     poll(): Promise<void>;
     requestRefresh(body?: Record<string, unknown>): Promise<string | null>;
+    /** A reader's refresh, settled once nothing is fetching (static/refresh-plan.js). */
+    refreshNow(): Promise<void>;
     fetchMissing(options?: {
       retry?: boolean;
       waiting?: () => void;
@@ -3767,6 +4596,7 @@ declare global {
       shown: MetabrowserSourcePage | null;
       timerPending: boolean;
       refreshAskedWhileVisible: boolean;
+      pageAskedWhileVisible: boolean;
       error: string | null;
     };
   }>;
@@ -3807,6 +4637,9 @@ declare global {
 
   /** `remote` is a checkout's remote-tracking branches; a mirror has no such list. */
   type MetabrowserSourceRefKind = "branch" | "tag" | "remote";
+  /** A list the chooser has a tab for: a kind of ref, or a checkout's working tree, which
+   * is no ref and whose list answers only where its `HEAD` is. */
+  type MetabrowserSourceListKind = MetabrowserSourceRefKind | "working_tree";
 
   /** One row of `GET /api/source/refs`. */
   type MetabrowserSourceRef = {
@@ -3825,6 +4658,11 @@ declare global {
     pulls?: MetabrowserSourceRefPull[];
     /** How many pull requests the branch heads, of which `pulls` lists the first few. */
     pulls_total?: number;
+    /** On a row of the origin's branches read from Metabrowser's store, where the
+     * checkout's own remote-tracking branch is when that is not this row's commit: its
+     * commit and that commit's date, both null when the checkout has no such branch.
+     * Absent where the two agree, and on every other row. */
+    checkout?: { commit: string | null; committed_at: number | null };
   };
 
   /** A pull request as the ref list shows it: its state as the Pulls tab does. */
@@ -3843,42 +4681,73 @@ declare global {
     refreshing: boolean;
   };
 
-  /** One answer of `GET /api/source/refs`: every matching ref, the default or
-   * checked-out branch first and then newest first. */
+  /** One answer of `GET /api/source/refs`: every matching ref. Primary and default
+   * branches precede other branches, with each group newest first. Tags are newest first. */
   type MetabrowserSourceRefListing = {
-    kind: MetabrowserSourceRefKind;
+    kind: MetabrowserSourceListKind;
     query: string;
     /** The served commit and ref; both null while a checkout's working tree is served. */
     pin: string | null;
     ref: string | null;
-    /** The lists the subject has. */
-    kinds: MetabrowserSourceRefKind[];
-    /** A checkout's working tree: whether it is served, the branch checked out, and the
+    /** The lists the subject has, in the order of the chooser's tabs. */
+    kinds: MetabrowserSourceListKind[];
+    /** A checkout's working tree: whether it is served, the branch checked out or the
+     * commit a detached `HEAD` is at, both read when the listing was made, and the
      * folder's name and its path with the home directory as `~`. Null on a mirror. */
     working_tree: {
       current: boolean;
       head: string | null;
       head_name: string | null;
+      head_commit: string | null;
       name: string;
       location: string;
     } | null;
     /** Null where no provider has pull requests for the subject, and for tags. */
     pull_requests: MetabrowserSourceRefPullRequests | null;
+    /** The store these origin refs are listed from: a mirror's, or the store beside a
+     * checkout. Null for a checkout that keeps none. Local checkout lists do not fetch it. */
+    origin: MetabrowserSourceRefOrigin | null;
     refs: MetabrowserSourceRef[];
+  };
+
+  /** What a listing says of the origin store (`OriginStore` in
+   * metabrowser/checkout_store.py). */
+  type MetabrowserSourceRefOrigin = {
+    state: "ready" | "acquiring" | "absent";
+    /** Why there is no store, as a code, and as a sentence for the page. */
+    reason: string | null;
+    detail: string | null;
+    /** Checkout origin display address; mirrors expose theirs only through source status. */
+    address: string | null;
+    last_fetch_at: string | null;
+    last_outcome: { operation: string; outcome: string; at: string } | null;
+    /** Whether a fetch of the store, or its first acquisition, runs now. */
+    refreshing: boolean;
   };
 
   /** What the ref selector holds; see static/source-ref-selector.js. */
   type MetabrowserSourceRefSelectorState = {
     shown: MetabrowserSourcePage | null;
     open: boolean;
-    kind: MetabrowserSourceRefKind;
+    kind: MetabrowserSourceListKind;
     query: string;
     listing: MetabrowserSourceRefListing | null;
+    /** A failed observation leaves the rows but no longer confirms their work is active. */
+    listingConfirmed: boolean;
     loading: boolean;
     switching: boolean;
     error: string | null;
+    /** A forced origin fetch request awaiting acknowledgment; shared across list tabs. */
+    originRequesting: boolean;
+    /** A failed request or observation, without changing the last successful fetch time. */
+    originError: { source: "request" | "status"; text: string } | null;
     /** Whether the page is a checkout's; absent on a mirror's. */
     checkout?: boolean;
+    /** The branch the checkout's HEAD is on, when it names one: as the page was drawn
+     * with, and then as each listing says. */
+    workingBranch?: string;
+    /** The commit a detached HEAD is at, when HEAD names no branch. */
+    workingCommit?: string;
     /** What the server came to serve instead of this page: a commit, "" for the working
      * tree, or null while the page is current. A checkout's page only. */
     stale?: string | null;
@@ -3889,28 +4758,48 @@ declare global {
   /** What the ref selector shows for one state. */
   type MetabrowserSourceRefSelectorModel = {
     selectedRef: { name: string; label: string; kind: string; ref?: string } | null;
+    /** What the row says, as text: the ref, after "Working tree" and a dot on a
+     * checkout's files on disk. */
     button: string;
+    /** "Working tree", which a checkout's row starts with while the page shows its files
+     * on disk; null on any page that shows a ref. */
+    viewLabel: string | null;
+    /** Those words' tooltip. */
+    viewTip: string | null;
+    /** The ref the row names, as text: "Branch: main", or "" for a working tree whose
+     * HEAD could not be read. */
+    refText: string;
     /** The served pull request's number, "#7", when the page is a pull request's head. */
     pullNumber: string | null;
     /** The served commit's ID, set in the commit-ID face, when the page is a bare commit's. */
     commitId: string | null;
     open: boolean;
-    kind: MetabrowserSourceRefKind;
-    /** The lists offered: a checkout's remote-tracking branches are a third. */
-    kinds: MetabrowserSourceRefKind[];
+    kind: MetabrowserSourceListKind;
+    /** The tabs offered: a checkout's begin with its working tree, and its
+     * remote-tracking branches are another. */
+    kinds: MetabrowserSourceListKind[];
     query: string;
     /** What the filter box says and is named: it finds pull requests too once the server
-     * has them. */
-    filterLabel: string;
+     * has them. Null on the working tree's tab, which has no filter. */
+    filterLabel: string | null;
     /** What the listing says of its pull requests; null with none. */
     pullRequests: MetabrowserSourceRefPullRequests | null;
+    progress: "missing" | "updating" | null;
     loading: boolean;
     switching: boolean;
-    /** A checkout's working-tree row: whether it is what the server serves, and the
-     * folder's path, "" until the first listing says it. Null on a mirror. */
-    /** A checkout's working tree: its path, and that path cut before the folder's own
-     *  name, which the row keeps whole. */
-    workingTree: { current: boolean; location: string; directory: string; base: string } | null;
+    /** A checkout's working tree, the one entry of its tab: whether it is what the server
+     * serves; the branch `HEAD` is on, or the short ID of the commit a detached one is at,
+     * both null when it could not be read; and the folder's path, "" until the first
+     * listing says it, with that path cut before the folder's own name, which the entry
+     * keeps whole. Null on a mirror. */
+    workingTree: {
+      current: boolean;
+      branch: string | null;
+      commit: string | null;
+      location: string;
+      directory: string;
+      base: string;
+    } | null;
     rows: Array<{
       name: string;
       ref: string;
@@ -3924,12 +4813,18 @@ declare global {
       current: boolean;
       /** The chip a row's name is drawn as. */
       chip: "local" | "remote" | "tag";
+      /** What the row says where the reader's own `origin/<branch>` is not where the
+       * origin's is: a short tag and the sentence its tooltip carries; else null. */
+      own: { text: string; tip: string } | null;
       /** The pull requests the branch is the head of, the first of which the row shows. */
       pulls: MetabrowserSourceRefPull[];
       /** How many it heads, of which `pulls` lists the first few. */
       pullsTotal: number;
     }>;
     note: string;
+    /** Origin-backed lists show last-success age and a shared operational status only
+     * while fetching, paused, or failed. Local lists have neither. */
+    origin: { fetchedAt: string | null; operation: MetabrowserOperationalStatus | null } | null;
     error: string | null;
     /** What a checkout's page says once the server shows something else; else null. */
     stale: string | null;
@@ -3947,38 +4842,49 @@ declare global {
     schedule(callback: () => void, delayMs: number): unknown;
     cancel(handle: unknown): void;
     render(model: MetabrowserSourceRefSelectorModel): void;
-    navigate(href: string): void;
+    /** A successful read of the current working tree’s HEAD. */
+    workingTreeObserved?(moved: boolean, filesCovered: boolean): void;
+    /** Go to *href*, or, with *state*, reload there as that history entry: the Commits tab's
+     * landing, which has no address of its own. */
+    navigate(href: string, state?: Readonly<{ gitLanding: true }>): void;
     /** The page's own pathname, sent so a switch can keep it. */
     currentView(): string | null;
+    /** The main tab in front (`MAIN_TABS` in static/main-tabs.js), whose place a switch keeps. */
+    tab?(): string | null;
     /** A switch is asked: *going* settles true when the page goes, false when it stays. */
     hold?(going: Promise<boolean>): boolean | undefined;
   };
 
   /** The elements the ref selector paints into. */
   type MetabrowserSourceRefSelectorParts = {
-    releaseCopies?: () => void;
     /** Set when the selector is disposed, so a late load draws nothing. */
     disposed?: boolean;
     root: HTMLElement;
-    /** The button's own box, which a ref chip's menu trigger is placed against. */
-    buttonHost: HTMLElement;
     toggle: HTMLButtonElement;
     label: HTMLElement;
+    currentSource: HTMLElement;
     stale: HTMLElement;
     staleText: HTMLElement;
     reload: HTMLButtonElement;
     panel: HTMLElement;
     workingTree: HTMLButtonElement;
+    /** Where `HEAD` is: the branch's chip, or a detached commit's ID. */
+    workingTreeHead: HTMLElement;
     workingTreeDirectory: HTMLElement;
     workingTreeBase: HTMLElement;
     kinds: HTMLElement;
-    tabs: Record<MetabrowserSourceRefKind, HTMLButtonElement>;
+    tabs: Record<MetabrowserSourceListKind, HTMLButtonElement>;
     filter: HTMLInputElement;
     /** The list's scrolling box, whose rows are only those in its view (`drawWindow`). */
     list: HTMLElement;
     /** As tall as every row together, so the list scrolls over all of them. */
     sizer: HTMLElement;
     note: HTMLElement;
+    origin: HTMLElement;
+    originAge: HTMLElement;
+    originStatus: ReturnType<MetabrowserPublicSdk["mountOperationalStatus"]>;
+    missing: HTMLElement;
+    updating: HTMLElement;
     error: HTMLElement;
     /** The rows the list shows now and which of them are drawn; see `drawWindow`. */
     rows: MetabrowserSourceRefSelectorRows;
@@ -3998,8 +4904,6 @@ declare global {
     iconsAsked: boolean;
     /** Set when every row is to be drawn again, though its refs are the same. */
     rebuild: boolean;
-    /** The list's scroll position the drawn rows were drawn for, which a toolbar refill takes. */
-    drawnAt: number;
     /** The list and filter the rows are of, so a new one starts at its top. */
     listing: string;
     /** Whether this listing has been scrolled to the served ref's row, which it is once. */
@@ -4012,11 +4916,22 @@ declare global {
     open(): Promise<void>;
     close(): void;
     toggle(): Promise<void>;
-    setKind(kind: MetabrowserSourceRefKind): Promise<void>;
+    /** Show another tab's list, as an arrow key along the tabs does; never switches. */
+    setKind(kind: MetabrowserSourceListKind): Promise<void>;
+    /** A press on a tab: on Working tree from a page that shows a ref, switch to the files
+     * on disk; otherwise show the tab's list. */
+    pressKind(kind: MetabrowserSourceListKind): Promise<void>;
     setQuery(query: string): void;
     choose(ref: string): Promise<void>;
-    /** Serve a checkout's working tree again; does nothing on a mirror. */
+    /** Show a checkout's working tree; does nothing on a mirror. */
     chooseWorkingTree(): Promise<void>;
+    /** The checkout's `HEAD` moved: ask where it is and name it in place. */
+    headChanged(filesCovered?: boolean): Promise<void>;
+    /** Read an open list again, in place; a closed one reads when it next opens. */
+    reread(options?: { filesCovered?: boolean }): Promise<void>;
+    /** Force a fetch of the origin store, joining this chooser's in-flight request;
+     * an open origin-backed list follows it to its end. */
+    fetchOrigin(options?: { refs?: boolean }): Promise<void>;
     /** The server serves *served*, a commit or "" for the working tree, not this page. */
     servedChanged(served: string): void;
     dispose(): void;
@@ -4028,22 +4943,26 @@ declare global {
     Readonly<{
       activate(): Promise<void>;
       button: HTMLButtonElement;
-      /** The list's scroll position now, and a function that sets it again, for a rebuild
-       * of the toolbar around it. */
-      holdScroll(): () => void;
     }>;
 
   type MetabrowserSourceRefSelectorRuntime = Readonly<{
     FILTER_DELAY_MS: number;
     createSelector(
       deps: MetabrowserSourceRefSelectorDependencies,
-      options?: { shown?: MetabrowserSourcePage | null; checkout?: boolean },
+      options?: {
+        shown?: MetabrowserSourcePage | null;
+        checkout?: boolean;
+        workingBranch?: string;
+        workingCommit?: string;
+      },
     ): MetabrowserSourceRefSelector;
     describe(state: MetabrowserSourceRefSelectorState): MetabrowserSourceRefSelectorModel;
     mount(element: HTMLElement): MetabrowserSourceRefSelectorMount;
     /** The selector this page mounted, for the branch or tag key; null until it mounts. */
     mounted(): MetabrowserSourceRefSelectorMount | null;
     moveRow(key: string, index: number, count: number): number | null;
+    /** The tab a list opens on: the one that holds what the page shows. */
+    openKind(shown: MetabrowserSourcePage | null, checkout: boolean): MetabrowserSourceListKind;
     /** How often an open list asks again while the server fills its pull requests, in ms. */
     PULLS_POLL_MS: number;
     ROWS_OVERSCAN: number;
@@ -4195,11 +5114,79 @@ declare global {
     renderCommitGraph(row: MetabrowserGitGraphRow): SVGSVGElement;
   };
 
+  /** A part of the page the navigation's Refresh refreshes (static/refresh-plan.js). */
+  type MetabrowserRefreshPart = "source" | "refs" | "page" | "files" | "pulls" | "git" | "origin";
+
+  /** A completed read, with provider measurements only when observed. */
+  type MetabrowserRefreshTooltipTiming = {
+    finished_at: string;
+    duration_ms?: number;
+    provider?: "github_cli";
+    request_count?: number;
+    response_body_bytes?: number;
+    label?: string;
+  };
+
+  /** What a module that owns a part lends the plan: its refresh, until released. */
+  type MetabrowserRefreshParts = Readonly<{
+    provide(id: MetabrowserRefreshPart, refresh: () => unknown): () => void;
+    /** The refresh detail for a foreground tab or the current PR page, until released. */
+    provideTooltip?(
+      tab: string,
+      detail: () => string | MetabrowserRefreshTooltipTiming | null,
+    ): () => void;
+    updateTooltip?(): void;
+  }>;
+
+  type MetabrowserRefreshPlan = MetabrowserRefreshParts &
+    Readonly<{
+      press(): Promise<boolean>;
+      waiting(): boolean;
+      parts(): MetabrowserRefreshPart[];
+    }>;
+
+  type MetabrowserRefreshPlanRuntime = Readonly<{
+    PARTS: readonly MetabrowserRefreshPart[];
+    createPlan(deps: {
+      shown(id: MetabrowserRefreshPart): boolean;
+      waiting(on: boolean): void;
+      failed?(id: MetabrowserRefreshPart, error: unknown): void;
+    }): MetabrowserRefreshPlan;
+    inVisibilityOrder(
+      ids: readonly MetabrowserRefreshPart[],
+      shown: (id: MetabrowserRefreshPart) => boolean,
+    ): { visible: MetabrowserRefreshPart[]; hidden: MetabrowserRefreshPart[] };
+    isShown(
+      id: MetabrowserRefreshPart,
+      view: { front: string; owner: string; chooser?: boolean },
+    ): boolean;
+    mount(): MetabrowserRefreshPlan | null;
+    plan(): MetabrowserRefreshPlan | null;
+  }>;
+
+  /** A commit as a link's card names it (`MetabrowserGitPanel.commitSummary`): its subject,
+   *  author, and commit time in seconds, or that the repository lacks it. */
+  type MetabrowserGitCommitSummary =
+    | { subject: string; author: string | null; committedAt: number | null; missing: false }
+    | { subject: null; author: null; committedAt: null; missing: true };
+
   type MetabrowserGitPanelRuntime = {
     init(): Promise<void>;
+    /** Read the history again once it has been read; settles when it is drawn. */
+    refresh(): Promise<void>;
     /** Stops the panel's work for another owner; returns what disposes its shown commit diff. */
     cancelPending(): (() => void) | null;
     restoreCommitLanding(): Promise<void>;
+    /** A commit's summary from the panel's own detail cache and missing set, null for a
+     *  revision that is not a full commit ID or a read that failed. It never fetches from
+     *  origin. */
+    commitSummary(revision: string): Promise<MetabrowserGitCommitSummary | null>;
+    /** What `commitSummary` would answer from what the panel holds now, with no read: null
+     *  where it holds nothing of the commit. */
+    keptCommitSummary(revision: string): MetabrowserGitCommitSummary | null;
+    /** Prepare a commit as a rest on its row does, for a rest on a link to it: nothing for a
+     *  commit the repository lacks, and never in place of work still on its way. */
+    prefetchCommit(revision: string): Promise<void>;
     /** Test-only surface; not part of any supported contract. */
     _internals: Record<string, unknown>;
   };
@@ -4280,6 +5267,8 @@ declare global {
     landingRoute(source: "startup" | "user" | "popstate"): MetabrowserRevealRoute;
     onHistory(): void;
     open(id: string): void;
+    /** Open an address Pulls or Commits holds in place, as a link names it; see the SDK's. */
+    openRoute(href: string): boolean;
     register(panel: MetabrowserNavPanel): void;
     remember(): void;
     remove(id: string): void;
@@ -4293,9 +5282,11 @@ declare global {
   type MetabrowserPreviewClaim = number;
 
   /**
-   * The internal seam between the shell and core modules that are not file
-   * renderers. Deliberately not `window.metabrowser`, which is the
-   * documented plugin SDK and carries a compatibility contract.
+   * The internal seam between the shell (static/app.js) and core modules that are not
+   * file renderers. Deliberately narrow, and deliberately not `window.metabrowser`, which
+   * is the documented plugin SDK and carries a compatibility contract: this is an internal
+   * boundary that core modules loaded by the shell may use. Exposing it at all is what
+   * lets git-panel.js stay out of app.js instead of adding a thousand lines to it.
    */
   type MetabrowserShellRuntime = {
     activateNavPanel(panelId: string): void;
@@ -4311,6 +5302,14 @@ declare global {
     removeNavPanel(panelId: string): void;
     renderPreviewHtml(html: string, claim: MetabrowserPreviewClaim): HTMLElement | null;
     renderPreviewNode(node: HTMLElement, claim: MetabrowserPreviewClaim): HTMLElement | null;
+    /** Read the tree and the file or folder the pane holds again; settles when drawn. */
+    rereadFiles(): Promise<unknown>;
+    /**
+     * The served root's name: the last part of its address, or "" for none. The view
+     * header's title for the root and a link card's name for it (static/view-header.js,
+     * static/link-previews.js) both read it here, so they agree.
+     */
+    servedRootName(): string;
     stagePreviewNode(node: HTMLElement, claim: MetabrowserPreviewClaim): (() => void) | null;
     shortcuts(): ReturnType<MetabrowserKeyboardShortcutsRuntime["create"]> | null;
     /** The page's freshness controller once it is mounted; null when a folder is served. */
@@ -4329,6 +5328,11 @@ declare global {
   type MetabrowserPublicPluginShortcutsApi = MetabrowserPluginShortcutsApi;
   type MetabrowserPublicQueuedShortcut = MetabrowserQueuedShortcut;
   type MetabrowserPublicFileTypeTaxonomyRuntime = MetabrowserFileTypeTaxonomyRuntime;
+  type MetabrowserPublicFilterOption = MetabrowserFilterOption;
+  type MetabrowserPublicTypeTallyRow = MetabrowserTypeTallyRow;
+  type MetabrowserPublicTypeTally = MetabrowserTypeTally;
+  type MetabrowserPublicTypeMenuOptions = MetabrowserTypeMenuOptions;
+  type MetabrowserPublicTypePresetSection = MetabrowserTypePresetSection;
   type MetabrowserPublicPullRouteRuntime = MetabrowserPullRouteRuntime;
   type MetabrowserPublicPullStackNavigation = MetabrowserPullStackNavigation;
   type MetabrowserPublicPullsPanelHandle = MetabrowserPullsPanelHandle;
@@ -4477,6 +5481,9 @@ declare global {
     additions: string;
     /** "−567". */
     deletions: string;
+    /** The line totals it shows, in order: each but a zero one, so none for a change of no
+     *  lines, which it shows as "0 lines". */
+    shownTotals: ReadonlyArray<"additions" | "deletions">;
     /** "10 A, 5 D, 4 M · +1,234 −567". */
     text: string;
     /** "10 added, 5 deleted, 4 modified; 1,234 lines added, 567 deleted". */
@@ -4551,7 +5558,7 @@ declare global {
     changeStats(
       row: { additions: number | null; deletions: number | null },
       formatCount: (count: number) => string,
-    ): { additions: string; deletions: string } | null;
+    ): MetabrowserChangeLine | null;
     describeChanges(
       totals: { files: number; additions: number | null; deletions: number | null; exact: boolean },
       statuses: Iterable<string>,
@@ -4596,16 +5603,43 @@ declare global {
   }>;
 
   type MetabrowserPublicSdk = MetabrowserSdk;
+  type MetabrowserPublicMountClaim = MetabrowserMountClaim;
+  type MetabrowserPublicLiveComparisonItem = MetabrowserLiveComparisonItem;
+  type MetabrowserPublicLiveComparisonState<
+    T extends MetabrowserLiveComparisonItem = MetabrowserLiveComparisonItem,
+  > = MetabrowserLiveComparisonState<T>;
+  type MetabrowserPublicLiveComparisonEvent<
+    T extends MetabrowserLiveComparisonItem = MetabrowserLiveComparisonItem,
+  > = MetabrowserLiveComparisonEvent<T>;
+  type MetabrowserPublicLiveComparisonTransition<
+    T extends MetabrowserLiveComparisonItem = MetabrowserLiveComparisonItem,
+  > = MetabrowserLiveComparisonTransition<T>;
+  type MetabrowserOperationalStatus = OperationalStatus;
+  type KpressStructuredFence = Readonly<{
+    id: string;
+    opening_line: number;
+    format: "json" | "yaml";
+  }>;
+  type DiffFileDisclosure = DiffFileDisclosureShape;
   type MetabrowserPluginAssets = PluginAssets;
   type MetabrowserAgentLogRenderers = AgentLogRenderers;
   type MetabrowserGithubPullStateIcon = GithubExports["pullStateIcon"];
   type MetabrowserStructuredExports = StructuredExports;
   type MetabrowserStructuredTreeRow = StructuredTreeRow;
+  type MetabrowserStructuredInitialExpansion = StructuredInitialExpansion;
+  type MetabrowserStructuredRawTreeRenderer = (
+    container: HTMLElement,
+    data: unknown,
+    options?: StructuredTreeOptions,
+    expandedPaths?: Set<string>,
+  ) => DisposableHandle | undefined;
   type MetabrowserPublicViewDescriptor = MetabrowserViewDescriptor;
+  type MetabrowserPublicViewRenderHandle = MetabrowserViewRenderHandle;
   type MetabrowserPublicViewSpec = MetabrowserViewSpec;
 
   var hljs: {
     getLanguage(language: string): unknown;
+    registerLanguage(name: string, factory: () => Record<string, unknown>): void;
     highlight(
       source: string,
       options: { language: string; ignoreIllegals: boolean },
@@ -4625,6 +5659,7 @@ declare global {
   interface Window {
     __structuredPreview?: StructuredPreviewGlobal;
     __structuredTree?: StructuredTreeGlobal;
+
     /** Set by the shell's prefetch chain once every optional asset has settled. */
     METABROWSER_OPTIONAL_ASSETS_SETTLED?: boolean;
     METABROWSER_ASSET_BUNDLES?: Record<
@@ -4685,8 +5720,11 @@ declare global {
     MetabrowserResourceContext: MetabrowserResourceContextRuntime;
     MetabrowserSearch: MetabrowserSearchRuntime;
     MetabrowserShell?: MetabrowserShellRuntime;
+    MetabrowserRefreshPlan?: MetabrowserRefreshPlanRuntime;
     MetabrowserMainTabs?: Readonly<{
       create(deps: MetabrowserMainTabsDeps): MetabrowserMainTabsController;
+      /** The shell's controller's `openRoute`, false before the shell has made one. */
+      openRoute(href: string): boolean;
       REVEAL_ROUTES: readonly MetabrowserRevealRoute[];
       landingRoute(
         source: "startup" | "user" | "popstate",
@@ -4714,6 +5752,8 @@ declare global {
     MetabrowserSearchPalette: MetabrowserSearchPaletteRuntime;
     MetabrowserTheme: MetabrowserThemeRuntime;
     MetabrowserNavCollapse?: MetabrowserNavCollapseRuntime;
+    /** static/menus.js, a shell tool; the SDK's `menus` forwards to it. */
+    MetabrowserMenus?: MetabrowserMenus;
     MetabrowserRevisionAges?: MetabrowserRevisionAgesRuntime;
     MetabrowserTreeExpansion: MetabrowserTreeExpansion;
     MetabrowserTreeFilterModel: MetabrowserTreeFilterModel;
@@ -4723,6 +5763,7 @@ declare global {
     /** static/git-path.js, which only a pinned revision's shell loads. */
     MetabrowserGitPath?: Readonly<{
       display(path: string): string | null;
+      text(path: string): string | null;
       wire(path: string | Uint8Array): string | null;
     }>;
     /** static/pull-route.js, the `pull-route` on-demand bundle. */
@@ -4735,6 +5776,10 @@ declare global {
       dispose(): void;
       init(): Promise<void>;
       routeChanged(options?: { preserveScroll?: boolean }): void;
+      /** The top pull request's page a switch to Pulls lands on, or null (main-tabs.js). */
+      landingHref?(): string | null;
+      /** Quick Search selected this pull request, which Enter opens: warm its page. */
+      pickPull?(number: number): void;
     }>;
     MetabrowserSourceFreshness?: MetabrowserSourceFreshnessRuntime;
     /** static/event-reports.js, the `event-reports` on-demand bundle. */
@@ -4763,9 +5808,23 @@ declare global {
     }>;
     MetabrowserSourceRefSelector?: MetabrowserSourceRefSelectorRuntime;
     MetabrowserInertHtml?: MetabrowserInertHtmlRuntime;
+    MetabrowserRepositoryLinks?: MetabrowserRepositoryLinksRuntime;
+    /** static/link-previews.js, the link card, in the `repository-links` on-demand bundle. */
+    MetabrowserLinkPreviews?: MetabrowserLinkPreviewsRuntime;
+    /**
+     * Where a link to another site goes, as the browser follows it, or null for one a card
+     * names no site for (`outsideAddress` in static/plugin-sdk-views.js): the one reading
+     * the SDK answers `previewLink` with before the card loads and the card reads after.
+     */
+    MetabrowserOutsideLinks?: Readonly<{
+      address(url: unknown): URL | null;
+      label(url: string): string | null;
+      glyph(url: string, anchor?: Element): string;
+    }>;
     /** static/changed-files-tree.js, the `changed-files-tree` on-demand bundle. */
     MetabrowserChangedFilesTree?: MetabrowserChangedFilesTree;
     MetabrowserSourcePinGuard?: Readonly<{
+      hasChanged(): boolean;
       PIN_CHANGED_HEADER: string;
       PIN_HEADER: string;
       /** What the page of a checkout's working tree names in place of a commit. */
@@ -4855,9 +5914,12 @@ declare global {
     MetabrowserTooltip?: {
       hide(within?: Element | null): void;
       show(html: string, anchor: Element | null): void;
+      updateText?(anchor: HTMLElement): void;
     };
     METABROWSER_REPOSITORY_CONTEXT?: MetabrowserRepositoryContext | null;
     METABROWSER_SOURCE_KIND?: "filesystem" | "git_revision";
+    /** The page's host's actions, defined frozen by the macOS app before any page script. */
+    metabrowserHost?: Readonly<{ actions?: ReadonlyArray<unknown> }>;
     /** Whether the server's Git dates a revision's files, so its page offers Group by age and
      * Modified within (static/app.js `noFileAges`); set on a revision's page only. */
     METABROWSER_FILE_AGES?: boolean;
@@ -4936,6 +5998,7 @@ declare global {
       /** How long a page keeps asking for a read before it gives up, in milliseconds. */
       GIT_AGES_WATCH_GIVE_UP_MS?: number;
       GIT_LOG_LIMIT?: number;
+      STATUS_REQUEST_TIMEOUT_MS?: number;
       INDEX_PROGRESS_POLL_MS?: number;
       INDEX_PROGRESS_UPDATE_FILES?: number;
       PENDING_TALLY_DIAGNOSTIC_DELAY_MS?: number;

@@ -49,7 +49,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Literal, cast
+from typing import Final, Literal
 
 from metabrowser.errors import CLIError
 from metabrowser.invisible_chars import display_segment
@@ -102,61 +102,12 @@ def _shown(path: Path) -> str:
 def _configured(
     setting: str, fix: str, otherwise: str, directory: Path | None
 ) -> tuple[Path, object]:
-    """``config.yml``'s path and the value of *setting* in its ``config`` mapping.
-
-    *directory* is the configuration directory, ``configuration_directory()`` when
-    ``None``. No directory, no file, and a file without the setting all give ``None`` for
-    the value. Raises :class:`OpenInError` when the file cannot be read or is not YAML
-    with a ``config`` mapping: one about the file ends with *fix*, and one about where
-    it is kept with the sentence *otherwise*.
-    """
-
-    # Imported here: only a setting that neither the flag nor the environment gives reads
-    # the file, and the owner-only helpers are nothing else in `--present` needs.
-    import yaml
-
-    from metabrowser.config_file import CONFIG_MAX_BYTES, CONFIG_RECORD
-    from metabrowser.home import (
-        PrivateFileTooLargeError,
-        PrivateStorageError,
-        StorageDirectoryError,
-        configuration_directory,
-        read_private_file_bounded,
-    )
+    from metabrowser.config_file import ConfigSettingError, configured_value
 
     try:
-        home = directory if directory is not None else configuration_directory()
-    except StorageDirectoryError as exc:
-        raise OpenInError(f"{exc} {otherwise}") from exc
-    path = home / CONFIG_RECORD
-    try:
-        payload = read_private_file_bounded(
-            home, CONFIG_RECORD, max_bytes=CONFIG_MAX_BYTES, shared="keep"
-        )
-    except FileNotFoundError:
-        return path, None
-    except PrivateFileTooLargeError as exc:
-        raise OpenInError(
-            f"{_shown(path)} is larger than {CONFIG_MAX_BYTES} bytes, so it is not read; {fix}"
-        ) from exc
-    except PrivateStorageError as exc:
-        raise OpenInError(f"{exc} {otherwise}") from exc
-    except OSError as exc:
-        why = exc.strerror or "it cannot be read"
-        raise OpenInError(f"{_shown(path)} cannot be read ({why}); {fix}") from exc
-    try:
-        document: object = yaml.load(payload, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
-    except Exception as exc:
-        # PyYAML raises its YAMLError for text it cannot parse, and RecursionError, among
-        # others, for a document nested past the interpreter's limit: each one means
-        # this file holds no setting to read.
-        raise OpenInError(f"{_shown(path)} is not YAML; {fix}") from exc
-    values = (
-        cast(dict[object, object], document).get("config") if isinstance(document, dict) else None
-    )
-    if not isinstance(values, dict):
-        raise OpenInError(f"{_shown(path)} has no config mapping; {fix}")
-    return path, cast(dict[object, object], values).get(setting)
+        return configured_value(setting, fix, otherwise, directory)
+    except ConfigSettingError as exc:
+        raise OpenInError(str(exc)) from exc
 
 
 def configured_open_in(directory: Path | None = None) -> OpenInChoice | None:

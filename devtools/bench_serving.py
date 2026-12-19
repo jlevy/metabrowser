@@ -549,7 +549,9 @@ class Server:
         build: MetabBuild,
         *,
         provider: str,
+        state_root: Path | None = None,
     ) -> None:
+        self._state_root = state_root
         self._root = root
         self._log_path = log_path
         self._build = build
@@ -568,6 +570,9 @@ class Server:
             port = probe.getsockname()[1]
         with self._log_path.open("wb") as handle:
             environment = os.environ.copy()
+            if self._state_root is not None:
+                for name in ("CACHE", "CONFIG", "STATE"):
+                    environment[f"METABROWSER_{name}_DIR"] = str(self._state_root / name.lower())
             environment["METABROWSER_INVENTORY_PROVIDER"] = self._provider
             environment["METABROWSER_DEBUG"] = "1"
             # A benchmark's server is not an open: it stays out of the recent targets,
@@ -1439,7 +1444,7 @@ def render_markdown_summary(results: list[dict[str, Any]]) -> str:
     Three figures a reader can compare across machines and inventory providers,
     all from the scan with a client attached: when the first folder count
     reached the wire, how long the scan took, and the highest server RSS the
-    harness sampled. ``make benchmark`` prints this; docs/scale-benchmark.md
+    harness sampled. ``make benchmark`` prints this; docs/benchmark-scale.md
     records it.
     """
 

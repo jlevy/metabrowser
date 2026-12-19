@@ -25,11 +25,10 @@
   /**
    * Normalize one original string while retaining UTF-16 offsets for highlights.
    * @param {string} original
+   * @param {string} normalized
    */
-  function normalizedView(original) {
-    const normalizedUnits = Array.from(original.toLowerCase());
-    /** @type {string[]} */
-    const units = [];
+  function normalizedView(original, normalized) {
+    const units = Array.from(normalized);
     /** @type {number[]} */
     const starts = [];
     /** @type {number[]} */
@@ -37,20 +36,18 @@
     /** @type {boolean[]} */
     const boundaries = [];
     let offset = 0;
-    let normalizedOffset = 0;
     let previous = "";
     for (const character of original) {
-      const normalizedCharacterLength = Array.from(character.toLowerCase()).length;
+      const normalizedCharacterLength =
+        character.charCodeAt(0) < 128 ? 1 : Array.from(character.toLowerCase()).length;
       const boundary =
         offset === 0 ||
         BOUNDARY_SEPARATOR.test(previous) ||
         (isLowercaseLetter(previous) && isUppercaseLetter(character));
       for (let index = 0; index < normalizedCharacterLength; index += 1) {
-        units.push(normalizedUnits[normalizedOffset]);
         starts.push(offset);
         ends.push(offset + character.length);
         boundaries.push(index === 0 && boundary);
-        normalizedOffset += 1;
       }
       offset += character.length;
       previous = character;
@@ -285,33 +282,65 @@
   }
 
   /**
+   * Reject candidates that cannot match before allocating highlight maps or
+   * finding the best alignment. Search for each lowercased query code point
+   * in order. The ranker still decides eligibility at code-point boundaries.
+   * @param {string[]} queryUnits
+   * @param {string} normalized
+   */
+  function containsSubsequence(queryUnits, normalized) {
+    let offset = 0;
+    for (const unit of queryUnits) {
+      const position = normalized.indexOf(unit, offset);
+      if (position < 0) {
+        return false;
+      }
+      offset = position + unit.length;
+    }
+    return true;
+  }
+
+  /** @param {string} query */
+  function prepareQuery(query) {
+    const trimmed = typeof query === "string" ? query.trim() : "";
+    const queryUnits = Array.from(trimmed.toLowerCase());
+    const pathAware = trimmed.includes("/");
+    return (/** @type {string} */ path) => matchPreparedPath(queryUnits, pathAware, path);
+  }
+
+  /**
    * Score one served-root-relative path, or return null when it is ineligible.
    * @param {string} query
    * @param {string} path
    */
   function matchPath(query, path) {
-    if (typeof query !== "string" || typeof path !== "string") {
-      return null;
-    }
-    const trimmedQuery = query.trim();
-    if (!trimmedQuery || !path) {
+    return prepareQuery(query)(path);
+  }
+
+  /**
+   * @param {string[]} queryUnits
+   * @param {boolean} pathAware
+   * @param {string} path
+   */
+  function matchPreparedPath(queryUnits, pathAware, path) {
+    if (!queryUnits.length || !path || typeof path !== "string") {
       return null;
     }
 
-    const queryUnits = Array.from(trimmedQuery.toLowerCase());
     const basenameOffset = path.lastIndexOf("/") + 1;
     const basename = path.slice(basenameOffset);
-    const basenameView = normalizedView(basename);
-    const queryIsPathAware = trimmedQuery.includes("/");
+    const normalizedBasename = pathAware ? "" : basename.toLowerCase();
     let matchedValue = basename;
-    let matchedView = basenameView;
+    let matchedView;
     let pathOffset = basenameOffset;
     /** @type {number} */
     let matchClass = MATCH_CLASS.basenameSubsequence;
     /** @type {Alignment | null} */
     let alignment = null;
 
-    if (!queryIsPathAware) {
+    if (!pathAware && containsSubsequence(queryUnits, normalizedBasename)) {
+      const basenameView = normalizedView(basename, normalizedBasename);
+      matchedView = basenameView;
       if (equalUnits(basenameView.units, queryUnits)) {
         alignment = bestContiguous(queryUnits, basenameView);
         matchClass = MATCH_CLASS.basenameExact;
@@ -324,14 +353,17 @@
           matchClass = MATCH_CLASS.basenameContiguous;
         } else {
           alignment = bestSubsequence(queryUnits, basenameView, false);
-          matchClass = MATCH_CLASS.basenameSubsequence;
         }
       }
     }
 
-    if (queryIsPathAware || !alignment) {
+    const normalizedPath = path.toLowerCase();
+    if (!alignment) {
+      if (!containsSubsequence(queryUnits, normalizedPath)) {
+        return null;
+      }
       matchedValue = path;
-      matchedView = normalizedView(path);
+      matchedView = normalizedView(path, normalizedPath);
       pathOffset = 0;
       alignment = bestSubsequence(queryUnits, matchedView, true);
       if (!alignment) {
@@ -342,7 +374,7 @@
         : MATCH_CLASS.pathSegment;
     }
 
-    if (!alignment) {
+    if (!matchedView) {
       return null;
     }
     const rank = Object.freeze({
@@ -354,7 +386,7 @@
       startOffset: alignment.startOffset,
       candidateLength: matchedValue.length,
       directoryDepth: Array.from(path).filter((character) => character === "/").length,
-      normalizedPath: path.toLowerCase(),
+      normalizedPath,
       originalPath: path,
     });
     return Object.freeze({
@@ -396,12 +428,17 @@
   /** @param {string} query @param {string[]} paths @param {number} [limit] */
   function rankPaths(query, paths, limit = Number.POSITIVE_INFINITY) {
     const results = paths
-      .map((path) => matchPath(query, path))
+      .map(prepareQuery(query))
       .filter((result) => result !== null)
       .sort(compareMatches);
     const boundedLimit = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : results.length;
     return Object.freeze(results.slice(0, boundedLimit));
   }
 
-  window.MetabrowserFileFuzzyMatch = Object.freeze({ compareMatches, matchPath, rankPaths });
+  window.MetabrowserFileFuzzyMatch = Object.freeze({
+    compareMatches,
+    matchPath,
+    prepareQuery,
+    rankPaths,
+  });
 })();

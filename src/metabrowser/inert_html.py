@@ -54,6 +54,14 @@ only what is listed here and drops the rest.
   address, so the hardener's own answer hardens to itself, as the page needs it to. A
   document that writes the shape gets a chip and a tooltip of that address, which do
   nothing else.
+- Checkboxes: an ``input`` is kept only in the shape of a task list's box, as KPress
+  and github.com write one for ``- [ ]`` and ``- [x]``: ``type="checkbox"``, always
+  ``disabled``, and ``checked`` when the document's was, so a ticked item reads as
+  ticked (:data:`CHECKBOX_ATTRIBUTES`). The allowlist reads HTML, not where it came
+  from, so a checkbox the document writes in raw HTML, in a paragraph or a table cell,
+  is kept in that shape too. Like an image, it is not an allowed tag: any other
+  ``input``, and any other attribute of one, goes. A disabled checkbox with no name,
+  value, or form cannot be focused, changed, or submitted, and reaches no handler.
 - Heading anchors, in a document inside the served tree only: every ``h1`` to ``h6``
   gets an ``id`` the hardener makes, never one the document wrote, as github.com does:
   :data:`ANCHOR_PREFIX` and the GitHub slug of the heading's inert text
@@ -178,10 +186,12 @@ DIMENSIONS: Final = {
 # image's loading, which is always lazy, its referrerpolicy, which is always no-referrer,
 # and a span's, which only the image fallback's own shape (IMAGE_FALLBACK_CLASS) keeps. An
 # image is not an allowed tag: it is kept, with these, only inside the served tree and
-# from an https address.
+# from an https address. Nor is an input: it is kept only in the shape of a task list's
+# box, which CHECKBOX_ATTRIBUTES writes, wherever the document writes a checkbox.
 ALLOWED_ATTRIBUTES: Final = {
     "a": ("href", "target", "rel"),
     "img": ("loading", "referrerpolicy", "src", "alt", "align", "width", "height"),
+    "input": ("type", "disabled", "checked"),
     "span": ("class", "data-tip-text"),
     "ol": ("start",),
     "p": ("align",),
@@ -197,6 +207,13 @@ ALLOWED_ATTRIBUTES: Final = {
     "pre": ("lang",),
     **{f"h{level}": ("id", "align") for level in range(1, 7)},
 }
+# The one shape an input keeps, a task list's box, ahead of `checked` when the document's
+# was ticked: the hardener writes each of these, and reads only `type` and `checked` from
+# the document.
+CHECKBOX_ATTRIBUTES: Final = (("type", "checkbox"), ("disabled", ""))
+# The attributes written without a value, whose presence is their meaning. The allowlist
+# reads none of their values: HTML spells one as nothing or as the attribute's own name.
+BARE_ATTRIBUTES: Final = frozenset({"open", "disabled", "checked"})
 # The one language a block keeps: a Mermaid diagram's, spelled as GitHub's own fallback
 # markup spells it, `<pre lang="mermaid">`, so the page can draw it as an image
 # (builtin_plugins/markdown/diagrams.js). KPress marks the block with this class inside
@@ -416,6 +433,31 @@ def outside_link(href: str | None, base: str | None) -> str | None:
     return scheme + absolute[len(scheme) :]
 
 
+# Emitted only by the PR text hardener from the authored href. The browser otherwise
+# cannot tell that two identical absolute URLs had different origins.
+PATH_RELATIVE_LINK: Final = "data-metabrowser-path-relative"
+
+
+def _is_path_relative(href: str | None) -> bool:
+    if not href:
+        return False
+    cleaned = _clean(href)
+    if not cleaned or cleaned.startswith(("/", "\\", "#", "?")) or _SCHEME.match(cleaned):
+        return False
+    # A reference up from the PR page can name another explicit GitHub route.
+    # Mark paths that remain below this page's directory.
+    path = _dot_segments(cleaned.replace("\\", "/")).split("?", 1)[0].split("#", 1)[0]
+    depth = 0
+    for segment in path.split("/"):
+        if segment == "..":
+            if depth == 0:
+                return False
+            depth -= 1
+        elif segment not in {"", "."}:
+            depth += 1
+    return depth > 0
+
+
 def link_href(href: str | None, base: str | None) -> tuple[str, bool] | None:
     """What a link keeps: its address and whether it leaves the page, or ``None``."""
 
@@ -424,6 +466,15 @@ def link_href(href: str | None, base: str | None) -> tuple[str, bool] | None:
         return (fragment_link(cleaned) if cleaned.startswith("#") else cleaned), False
     outside = outside_link(href, base)
     return None if outside is None else (outside, True)
+
+
+def _checkbox_type(kind: str | None) -> bool:
+    """Whether an input's `type` makes it a checkbox, as a browser reads one: ASCII
+    letters in any case, and nothing around them. Python's `lower` also folds U+212A
+    KELVIN SIGN to `k`, which neither a browser's match nor KPress's sanitizer does."""
+
+    written = kind or ""
+    return written.isascii() and written.lower() == "checkbox"
 
 
 def allowed_attributes(
@@ -473,6 +524,10 @@ def allowed_attributes(
                 kept.append((name, value))
     elif tag == "details" and "open" in attrs:
         kept.append(("open", ""))
+    elif tag == "input" and _checkbox_type(attrs.get("type")):
+        kept += CHECKBOX_ATTRIBUTES
+        if "checked" in attrs:
+            kept.append(("checked", ""))
     elif tag == "pre" and (
         (attrs.get("lang") or "").lower() == DIAGRAM_LANGUAGE
         or _DIAGRAM_SOURCE_CLASS in (attrs.get("class") or "").split()
@@ -630,7 +685,8 @@ def image_fallback(text: str, address: str | None) -> str:
 
 def _open_tag(tag: str, kept: list[tuple[str, str]]) -> str:
     rendered = "".join(
-        f" {name}" if name == "open" else f' {name}="{escape(value)}"' for name, value in kept
+        f" {name}" if name in BARE_ATTRIBUTES else f' {name}="{escape(value)}"'
+        for name, value in kept
     )
     return f"<{tag}{rendered}>"
 
@@ -651,10 +707,16 @@ type RewriteLocal = Callable[[str, bool], str | None]
 
 
 class _Hardener(HTMLParser):
-    def __init__(self, base: str | None, rewrite_local: RewriteLocal | None) -> None:
+    def __init__(
+        self,
+        base: str | None,
+        rewrite_local: RewriteLocal | None,
+        mark_path_relative: bool,
+    ) -> None:
         super().__init__(convert_charrefs=True)
         self.base = base
         self.rewrite_local = rewrite_local
+        self.mark_path_relative = mark_path_relative
         self.out: list[str] = []
         # Depth inside a dropped element; nothing is written while it is above zero.
         self.dropped = 0
@@ -676,9 +738,17 @@ class _Hardener(HTMLParser):
             if tag not in _VOID:
                 self.dropped += 1
             return
-        values = dict(attrs)
+        # An attribute written twice is its first, as a browser, KPress's sanitizer, and
+        # static/inert-html.js read it: `<input type="text" type="checkbox">` is no box.
+        values = dict(reversed(attrs))
         if tag == "img":
             self._image(values)
+            return
+        if tag == "input":
+            # Kept only in the shape of a task list's box, wherever a checkbox is written;
+            # any other input is void, so nothing of it is left.
+            if kept := allowed_attributes("input", values, self.base):
+                self.out.append(_open_tag("input", kept))
             return
         if tag in ALLOWED_TAGS:
             kept = allowed_attributes(tag, values, self.base)
@@ -688,6 +758,8 @@ class _Hardener(HTMLParser):
                     scoped = self.rewrite_local(href, False)
                     kept = [] if scoped is None else [("href", scoped)]
             if tag == "a":
+                if self.mark_path_relative and kept and _is_path_relative(values.get("href")):
+                    kept.append((PATH_RELATIVE_LINK, ""))
                 self.links += 1
             self.out.append(_open_tag(tag, kept))
             if tag in _HEADINGS and self.base is None:
@@ -776,10 +848,10 @@ class _Hardener(HTMLParser):
         return replaced
 
 
-def harden(html: str, link_base: str | None = None) -> str:
-    """*html* reduced to :data:`ALLOWED_TAGS` and the attributes described above."""
+def harden(html: str, link_base: str | None = None, *, mark_path_relative: bool = False) -> str:
+    """Reduce *html* to the inert allowlist and optionally identify authored PR file links."""
 
-    return _harden(html, link_base)[0]
+    return _harden(html, link_base, mark_path_relative=mark_path_relative)[0]
 
 
 def harden_document(
@@ -801,9 +873,13 @@ def harden_document(
 
 
 def _harden(
-    html: str, link_base: str | None, rewrite_local: RewriteLocal | None = None
+    html: str,
+    link_base: str | None,
+    rewrite_local: RewriteLocal | None = None,
+    *,
+    mark_path_relative: bool = False,
 ) -> tuple[str, dict[str, str]]:
-    hardener = _Hardener(link_base, rewrite_local)
+    hardener = _Hardener(link_base, rewrite_local, mark_path_relative and link_base is not None)
     hardener.feed(html)
     hardener.close()
     replaced = hardener.anchor_headings()
@@ -815,6 +891,8 @@ __all__ = [
     "ALLOWED_ATTRIBUTES",
     "ANCHOR_PREFIX",
     "ALLOWED_TAGS",
+    "BARE_ATTRIBUTES",
+    "CHECKBOX_ATTRIBUTES",
     "DIMENSIONS",
     "DROPPED_WITH_CONTENT",
     "IMAGE_FALLBACK_CLASS",

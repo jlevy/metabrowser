@@ -378,19 +378,27 @@ class InventoryCoordinator:
         """
 
         handle = await self._begin_operation()
+        released = False
         try:
             result = await _drain_provider_operation_on_cancel(handle.read(request))
             async with self._lock:
-                if handle is not self._handle:
-                    raise InventoryConsistencyError(
-                        "the served root changed during a coordinated read"
+                try:
+                    if handle is not self._handle:
+                        raise InventoryConsistencyError(
+                            "the served root changed during a coordinated read"
+                        )
+                    return self._compose_read_locked(
+                        result,
+                        include_catalog_decorations=include_catalog_decorations,
                     )
-                return self._compose_read_locked(
-                    result,
-                    include_catalog_decorations=include_catalog_decorations,
-                )
+                finally:
+                    # The condition shares this lock. Release the lease here to avoid
+                    # scheduling a cleanup task for a completed provider read.
+                    released = True
+                    self._end_operation_locked()
         finally:
-            await asyncio.shield(self._end_operation())
+            if not released:
+                await asyncio.shield(self._end_operation())
 
     @contextlib.asynccontextmanager
     async def read_session(self) -> AsyncGenerator[InventoryReadSession]:
@@ -1022,11 +1030,14 @@ class InventoryCoordinator:
 
     async def _end_operation(self) -> None:
         async with self._condition:
-            if self._active_operations <= 0:
-                raise RuntimeError("inventory operation accounting underflow")
-            self._active_operations -= 1
-            if self._active_operations == 0:
-                self._condition.notify_all()
+            self._end_operation_locked()
+
+    def _end_operation_locked(self) -> None:
+        if self._active_operations <= 0:
+            raise RuntimeError("inventory operation accounting underflow")
+        self._active_operations -= 1
+        if self._active_operations == 0:
+            self._condition.notify_all()
 
     async def _wait_for_transition_locked(self) -> None:
         while self._transitioning:

@@ -142,6 +142,15 @@ class FakeElement {
   get firstElementChild() {
     return this.children[0] || null;
   }
+  get childNodes() {
+    return this.children;
+  }
+  get firstChild() {
+    return this.children[0] ?? null;
+  }
+  get lastChild() {
+    return this.children.at(-1) ?? null;
+  }
 
   set textContent(value) {
     this._text = String(value);
@@ -220,10 +229,19 @@ class FakeElement {
     return `<${this.tagName.toLowerCase()}${cls}${attrs}>${this.innerHTML}${this._text}</${this.tagName.toLowerCase()}>`;
   }
 
+  // A real element reflects its class attribute in its className, as the age builder
+  // reads and writes it.
   setAttribute(name, value) {
+    if (name === "class") {
+      this.className = value;
+      return;
+    }
     this.attributes.set(name, String(value));
   }
   getAttribute(name) {
+    if (name === "class") {
+      return this.classNames.size ? this.className : null;
+    }
     return this.attributes.has(name) ? this.attributes.get(name) : null;
   }
   removeAttribute(name) {
@@ -241,6 +259,13 @@ class FakeElement {
     child.remove();
     child.parentNode = this;
     this.children.push(child);
+    return child;
+  }
+  insertBefore(child, before) {
+    child.remove();
+    child.parentNode = this;
+    const index = before === null ? this.children.length : this.children.indexOf(before);
+    this.children.splice(index, 0, child);
     return child;
   }
   /** Text appended as a string, as `Element.append` takes it, is a text node of its own. */
@@ -325,6 +350,9 @@ class FakeElement {
   }
   matchesSelector(selector) {
     // Only the selector forms the panel actually uses.
+    if (/^[a-z][a-z0-9-]*$/i.test(selector)) {
+      return this.tagName === selector.toUpperCase();
+    }
     const classMatch = selector.match(/^\.([a-z0-9-]+)/i);
     if (classMatch && !this.classNames.has(classMatch[1])) {
       return false;
@@ -394,6 +422,8 @@ class FakeDocument {
 const document = new FakeDocument();
 const sandbox = {};
 sandbox.window = sandbox;
+// The address app.js's lifted startPreviewAtTop reads as each install commits.
+sandbox.location = { pathname: "/commits" };
 sandbox.globalThis = sandbox;
 sandbox.document = document;
 sandbox.console = console;
@@ -881,6 +911,13 @@ async function run() {
     });
     // A deleted file has nothing to open at the current revision.
     assertContains("file row: deleted is inert", deleted, "git-commit-file-inert");
+    // Its lines are the brief change line of its totals, the zero one left out (mb-ox6a).
+    assertContains(
+      "file row: a file's lines leave out a zero total",
+      deleted,
+      '<span class="change-line"><span class="change-line-stats"><span class="diff-stat-del">−9</span></span></span>',
+    );
+    assertNotContains("file row: no +0", deleted, "+0");
     assertNotContains("file row: deleted has no data-path", deleted, "data-path");
 
     const binary = internals.renderFileRow({
@@ -1098,13 +1135,9 @@ async function run() {
         deletions: 1,
       },
     });
-    assertEqual("tooltip: one file", changeLineText(one), "1 D·+0−1");
+    assertEqual("tooltip: one file", changeLineText(one), "1 D·−1");
     assertEqual("tooltip: one file, its size line", sizeLineText(one), "1 file changed");
-    assertContains(
-      "tooltip: one file, in words",
-      one,
-      ">1 deleted; 0 lines added, 1 deleted</span>",
-    );
+    assertContains("tooltip: one file, in words", one, ">1 deleted; 1 line deleted</span>");
     const empty = internals.renderCommitTooltip({
       ...detail,
       stats: {
@@ -1116,7 +1149,7 @@ async function run() {
         deletions: 0,
       },
     });
-    assertEqual("tooltip: no files", changeLineText(empty), "+0−0");
+    assertEqual("tooltip: no files", changeLineText(empty), "0 lines");
     assertEqual("tooltip: no files, its size line", sizeLineText(empty), "0 files changed");
   }
   internals.setStateForTests({ ...internals.emptyState(), selectedId: SHA_A });
@@ -1200,7 +1233,7 @@ async function run() {
   assertContains(
     "detail: the size line above the Diff summary says the file count",
     previewHtml,
-    '<div class="git-commit-size page-header-line"><span class="change-size-line">' +
+    '<div class="git-commit-size page-header-line page-header-size"><span class="change-size-line">' +
       '<span class="summary-number">2</span> files changed',
   );
   assertTrue(
@@ -1303,7 +1336,7 @@ async function run() {
       exact: true,
     },
   );
-  assertNotContains("detail: no truncation note", previewHtml, "the diff below is bounded");
+  assertNotContains("detail: no truncation note", previewHtml, "only some of them are shown");
   await internals.renderCommitDetail({
     is_repo: true,
     commit: commit(SHA_A, [], "outside commit"),
@@ -1335,7 +1368,7 @@ async function run() {
   });
   // A silently bounded diff reads as a complete one, which is the worse
   // failure — so the bound has to be stated, with the real total.
-  assertContains("detail: truncation is stated", previewHtml, "the diff below is bounded");
+  assertContains("detail: truncation is stated", previewHtml, "only some of them are shown");
   assertContains("detail: truncation names the total", previewHtml, "900");
   // A commit past the diff's bound on files: its summary is handed the whole commit's
   // totals, which the server counts before it caps the list, not the list's own (A3 of
@@ -2988,6 +3021,7 @@ async function run() {
     const lifted = [
       "claimPreview(owner, selection)",
       "finishRetainedPullPage()",
+      "startPreviewAtTop()",
       "renderPreviewHtml(html, claim)",
       "renderPreviewNode(node, claim)",
     ].map((signature) => {
@@ -3282,9 +3316,9 @@ async function run() {
   assertContains(
     "gate: helper failure has an actionable explanation",
     document.getElementById("tab-git").textContent,
-    "Could not load Git view controls. Refresh to try again.",
+    "Could not load Git view controls.",
   );
-  const retry = document.getElementById("tab-git").querySelector(".git-panel-refresh");
+  const retry = document.getElementById("tab-git").querySelector(".git-panel-retry");
   assertTrue("gate: helper failure exposes a real retry button", retry !== null);
   retry.dispatch("click");
   await new Promise(setImmediate);
@@ -3386,7 +3420,7 @@ async function run() {
     renderedDiffRevisions.length,
     renderedBeforeLanding,
   );
-  document.getElementById("tab-git").querySelector(".git-panel-refresh").dispatch("click");
+  document.getElementById("tab-git").querySelector(".git-panel-retry").dispatch("click");
   await new Promise(setImmediate);
   assetWaits.shift().resolve();
   for (
@@ -3458,8 +3492,8 @@ async function run() {
   assertEqual("cursor: rejected cursor is discarded", rejectedCursor.cursor, null);
   assertTrue("cursor: rejected cursor offers recovery", rejectedCursor.failed);
   assertEqual(
-    "cursor: rejected cursor renders refresh",
-    document.getElementById("tab-git").querySelectorAll(".git-panel-refresh").length,
+    "cursor: rejected cursor renders Retry",
+    document.getElementById("tab-git").querySelectorAll(".git-panel-retry").length,
     1,
   );
 
@@ -4668,6 +4702,96 @@ async function run() {
     container.scrollTop = 0;
   }
 
+  // ── The navigation's Refresh reads the history in place ─────
+  //
+  // The reader has scrolled the list and selected a row. Refresh (static/refresh-plan.js)
+  // reads the history again, and the rows stay on screen, with no skeleton, while the new
+  // walk is read as far as the reader had scrolled; then the new rows take their place at
+  // the same scroll offset, the selected row still selected.
+  {
+    const total = 8;
+    const revisions = Array.from({ length: total }, (_value, index) =>
+      (index + 6000).toString(16).padStart(40, "0"),
+    );
+    const walk = revisions.map((revision, index) =>
+      commit(revision, index + 1 < total ? [revisions[index + 1]] : [], `in place ${index}`),
+    );
+    const container = document.getElementById("tab-git");
+    const shown = internals.emptyState();
+    shown.headRevision = revisions[0];
+    shown.headRef = "refs/heads/main";
+    internals.setStateForTests(shown);
+    for (let page = 0; page < 2; page += 1) {
+      const wire = historyPage(page, walk.slice(page * 2, page * 2 + 2), total, revisions[0]);
+      internals.appendPage(walk.slice(page * 2, page * 2 + 2), wire.cursor, wire);
+    }
+    const scrolled = internals.stateForTests();
+    scrolled.selectedId = revisions[2];
+    delete scrolled.rows;
+    delete scrolled.commits;
+    internals.setStateForTests(scrolled);
+    container.clientHeight = 44;
+    container.scrollTop = 0;
+    internals.renderPanel();
+    container.scrollTop = 49;
+    internals.renderVirtualRows();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const rowsBefore = [...container.querySelectorAll(".git-graph-row")].map(
+      (row) => row.dataset.revision,
+    );
+    responses.set("/api/git/refs", { is_repo: true, refs: [] });
+    responses.set("/api/git/summary", { is_repo: true, commit_count: total });
+    let pagesAsked = 0;
+    responses.set("/api/git/log", (url) => {
+      pagesAsked += 1;
+      const cursor = new URL(`http://metabrowser.invalid${url}`).searchParams.get("cursor");
+      const page = cursor ? Number(cursor.split(":")[1]) : 0;
+      return historyPage(page, walk.slice(page * 2, page * 2 + 2), total, revisions[0]);
+    });
+    // The repository read is held, so the list can be looked at while the walk is read.
+    const repo = {
+      is_repo: true,
+      root: "",
+      head: { ref: "refs/heads/main", revision: revisions[0], detached: false, unborn: false },
+    };
+    let releaseRepo = () => {};
+    const repoHeld = new Promise((resolve) => (releaseRepo = resolve));
+    responses.set("/api/git/repo", async () => {
+      await repoHeld;
+      return repo;
+    });
+    const refreshed = panel.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assertTrue(
+      "in place: no skeleton while the history is read again",
+      container.querySelector(".git-history-skeleton") === null,
+    );
+    assertEqual(
+      "in place: the rows on screen stay while it is read",
+      [...container.querySelectorAll(".git-graph-row")].map((row) => row.dataset.revision),
+      rowsBefore,
+    );
+    assertEqual("in place: the scroll offset stays while it is read", container.scrollTop, 49);
+    releaseRepo();
+    await refreshed;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assertTrue("in place: the history was read again", pagesAsked >= 2);
+    assertEqual("in place: the scroll offset is where it was", container.scrollTop, 49);
+    assertEqual(
+      "in place: the selected row is still selected",
+      internals.stateForTests().selectedId,
+      revisions[2],
+    );
+    assertTrue(
+      "in place: the selected row is drawn selected",
+      container
+        .querySelector(`.git-graph-row[data-revision="${revisions[2]}"]`)
+        ?.classList.contains("selected") === true,
+    );
+    delete container.clientHeight;
+    container.scrollTop = 0;
+  }
+
   // ── Bounded session recovery ───────────────────────────────
   //
   // A reaped session replays its prefix one request per page against a
@@ -5320,9 +5444,9 @@ async function run() {
     await recovering;
     serveDetail(at(4));
 
-    // D1: Reload history after the refs moved, and the repository request fails, with a
-    // 500 and with a rejection. The summary shows none of the old session's refs, its
-    // diff stays, and the refresh that succeeds confirms the refs.
+    // D1: Automatic in-place refresh after the refs moved, when the repository request fails,
+    // with a 500 and with a rejection. The summary shows none of the old session's refs, its
+    // diff stays, and the retry that succeeds confirms the refs.
     for (const failure of ["500", "rejection"]) {
       await freshSession();
       await internals.selectCommit(at(0));
@@ -5333,16 +5457,6 @@ async function run() {
       );
       diffRenders = renderedDiffRevisions.length;
       comparisons = comparisonFetches.length;
-      // The next page says the history changed, which offers Reload history.
-      responses.set("/api/git/log", {
-        httpStatus: 409,
-        body: { error: "git history changed; refresh required", code: "history_stale" },
-      });
-      await internals.loadNextPage(false);
-      const reload = container
-        .querySelector(".git-history-stale")
-        ?.querySelector(".git-history-reload");
-      assertTrue(`D1 ${failure}: Reload history is offered`, reload);
       moved = true;
       responses.set(
         "/api/git/repo",
@@ -5352,11 +5466,16 @@ async function run() {
               throw new Error("the network went away");
             },
       );
-      reload?.dispatch("click");
+      // The next page says the history changed, which triggers an automatic in-place refresh.
+      responses.set("/api/git/log", {
+        httpStatus: 409,
+        body: { error: "git history changed; refresh required", code: "history_stale" },
+      });
+      await internals.loadNextPage(false);
       for (let attempt = 0; attempt < 20 && !internals.stateForTests().failed; attempt += 1) {
         await tick();
       }
-      assertTrue(`D1 ${failure}: the refresh failed`, internals.stateForTests().failed);
+      assertTrue(`D1 ${failure}: the automatic refresh failed`, internals.stateForTests().failed);
       assertEqual(`D1 ${failure}: the summary shows no refs`, mountedRefs(), "");
       assertEqual(
         `D1 ${failure}: the diff is not drawn again`,
@@ -5369,7 +5488,7 @@ async function run() {
         comparisons,
       );
       serveAll();
-      container.querySelector(".git-panel-refresh")?.dispatch("click");
+      container.querySelector(".git-panel-retry")?.dispatch("click");
       for (let attempt = 0; attempt < 20 && !mountedRefs().includes("b0-now"); attempt += 1) {
         await tick();
       }
@@ -5423,13 +5542,15 @@ async function run() {
     await tick();
   }
 
-  // ── A stale cursor is a typed state with a reload action ───
+  // ── A stale cursor automatically refreshes in place (bounded) ──
   //
   // `history_stale` means the refs the walk was fingerprinted by moved, as
-  // a mirror refresh or a pin switch in another tab does. The panel keeps
-  // the rows it has, says the history changed, stops paging, and reloads
-  // only when asked; it neither replays a different walk silently nor
-  // reports a failure.
+  // a mirror refresh or a branch update does. The panel clears kept
+  // comparisons and starts a fresh in-place walk automatically, preserving
+  // the selected commit without asking the reader to click Refresh. If the
+  // repository keeps churning past MAX_STALE_AUTO_REFRESHES consecutive
+  // stale responses, it falls back to a retryable page failure rather than
+  // looping unboundedly.
   {
     responses.set("/api/git/repo", {
       is_repo: true,
@@ -5440,13 +5561,17 @@ async function run() {
     let staleCalls = 0;
     responses.set("/api/git/log", () => {
       staleCalls += 1;
-      return {
-        httpStatus: 409,
-        body: { error: "git history changed; refresh required", code: "history_stale" },
-      };
+      if (staleCalls === 1) {
+        return {
+          httpStatus: 409,
+          body: { error: "git history changed; refresh required", code: "history_stale" },
+        };
+      }
+      return historyPage(0, [commit(SHA_B, [], "reloaded automatically")], 1, SHA_A);
     });
     const open = internals.emptyState();
     open.headRevision = SHA_A;
+    open.selectedId = SHA_B;
     internals.setStateForTests(open);
     appendTestPage([commit(SHA_A, [SHA_B], "on screen")], "history:1");
     const before = internals.stateForTests();
@@ -5462,36 +5587,280 @@ async function run() {
       internals.comparisonCacheStats().entries,
       0,
     );
-    const stale = internals.stateForTests();
-    assertEqual("stale: one request, no silent replay", staleCalls, 1);
-    assertTrue("stale: the state is typed stale", stale.stale);
-    assertTrue("stale: a stale walk is not a failure", !stale.failed);
-    assertEqual("stale: rows on screen are kept", stale.rowCount, 1);
-    internals.renderVirtualRows();
-    assertEqual("stale: scrolling does not page past a stale walk", staleCalls, 1);
-    const panelNode = document.getElementById("tab-git");
-    const notice = panelNode.querySelector(".git-history-stale");
-    assertTrue("stale: the panel says the history changed", notice);
-    assertContains(
-      "stale: the notice text",
-      notice?.textContent ?? "",
-      "History changed since this list loaded.",
+    const reloaded = internals.stateForTests();
+    assertEqual("stale: automatic in-place refresh re-read the walk", staleCalls, 2);
+    assertTrue("stale: automatic refresh succeeded without failure", !reloaded.failed);
+    assertEqual("stale: the new walk has its own rows", reloaded.commits[0]?.id, SHA_B);
+    assertEqual(
+      "stale: selected commit is preserved across auto-refresh",
+      reloaded.selectedId,
+      SHA_B,
     );
-    const reload = notice?.querySelector(".git-history-reload");
-    assertTrue("stale: the notice offers a reload", reload);
-    responses.set("/api/git/log", historyPage(0, [commit(SHA_B, [], "reloaded")], 1, SHA_A));
-    reload?.dispatch("click");
-    for (let tick = 0; tick < 50 && internals.stateForTests().commits.length === 0; tick += 1) {
+    const panelNode = document.getElementById("tab-git");
+    assertEqual(
+      "stale: no manual stale-history notice is shown",
+      panelNode.querySelector(".git-history-stale"),
+      null,
+    );
+
+    // Continuous churn (A1): real server returns 200 for initial page 0 (no cursor) and
+    // 409 history_stale for continuation cursors. Page-0 success must not reset
+    // staleAutoRefreshes, so auto-refreshes stop at MAX_STALE_AUTO_REFRESHES (2) and
+    // surface a retryable failure with retryStaleRefresh = true.
+    let churnPage0Calls = 0;
+    let churnContCalls = 0;
+    responses.set("/api/git/log", (url) => {
+      const parsed = new URL(url, "http://localhost");
+      if (!parsed.searchParams.get("cursor")) {
+        churnPage0Calls += 1;
+        return {
+          ...historyPage(0, [commit(SHA_A, [SHA_B], `churn-${churnPage0Calls}`)], 2, SHA_A),
+          cursor: `history:${churnPage0Calls}`,
+        };
+      }
+      churnContCalls += 1;
+      return {
+        httpStatus: 409,
+        body: { error: "git history changed; refresh required", code: "history_stale" },
+      };
+    });
+    const churning = internals.emptyState();
+    churning.headRevision = SHA_A;
+    internals.setStateForTests(churning);
+    appendTestPage([commit(SHA_A, [SHA_B], "churning")], "history:0");
+    // Stale hit 1 -> auto-refresh 1 (page 0 succeeds, counter stays 1).
+    await internals.loadNextPage(false);
+    assertEqual("stale churn: 1st hit triggers 1st auto-refresh", churnPage0Calls, 1);
+    assertTrue("stale churn: 1st hit does not fail", !internals.stateForTests().failed);
+    // Stale hit 2 -> auto-refresh 2 (page 0 succeeds, counter stays 2).
+    await internals.loadNextPage(false);
+    assertEqual("stale churn: 2nd hit triggers 2nd auto-refresh", churnPage0Calls, 2);
+    assertTrue("stale churn: 2nd hit does not fail", !internals.stateForTests().failed);
+    // Stale hit 3 -> budget exhausted (MAX_STALE_AUTO_REFRESHES = 2), stops with Retry.
+    await internals.loadNextPage(false);
+    assertEqual("stale churn: 3rd hit does not start a 3rd auto-refresh", churnPage0Calls, 2);
+    assertEqual("stale churn: 3 continuation attempts observed", churnContCalls, 3);
+    assertTrue(
+      "stale churn: stops with retryable failure instead of looping",
+      internals.stateForTests().failed,
+    );
+    assertTrue(
+      "stale churn: flags retryStaleRefresh so Retry starts a fresh walk",
+      internals.stateForTests().retryStaleRefresh,
+    );
+    responses.set("/api/git/log", historyPage(0, [commit(SHA_B, [], "after retry")], 1, SHA_A));
+    const retry =
+      panelNode.querySelector(".git-history-retry") ?? panelNode.querySelector(".git-panel-retry");
+    assertTrue("stale churn: Retry control is available", retry);
+    retry?.dispatch("click");
+    for (let tick = 0; tick < 50 && internals.stateForTests().commits[0]?.id !== SHA_B; tick += 1) {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
     for (let tick = 0; tick < 50 && internals.stateForTests().loading; tick += 1) {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    const reloaded = internals.stateForTests();
-    assertTrue("stale: reload starts a new walk", !reloaded.stale);
-    assertEqual("stale: the new walk has its own rows", reloaded.commits[0]?.id, SHA_B);
-    // The reloaded walk reached its end; later checks start from an open one.
+    assertEqual(
+      "stale churn: Retry recovers the walk",
+      internals.stateForTests().commits[0]?.id,
+      SHA_B,
+    );
+    assertTrue(
+      "stale churn: Retry clears retryStaleRefresh",
+      !internals.stateForTests().retryStaleRefresh,
+    );
+
+    // B1: loadPage finally must not call renderPanel -> scheduleRangeLoad before handing
+    // off to refreshHistory({ supersede: true }), or an evicted-page replay issues a
+    // duplicate stale cursor request and drops the auto-refresh.
+    let staleReplayCalls = 0;
+    let freshWalkCalls = 0;
+    responses.set("/api/git/log", (url) => {
+      const parsed = new URL(url, "http://localhost");
+      const cursor = parsed.searchParams.get("cursor");
+      if (cursor) {
+        staleReplayCalls += 1;
+        return {
+          httpStatus: 409,
+          body: { error: "git history changed; refresh required", code: "history_stale" },
+        };
+      }
+      freshWalkCalls += 1;
+      return historyPage(0, [commit(SHA_B, [], "recovered")], 1, SHA_A);
+    });
+    const reentrant = internals.emptyState();
+    reentrant.headRevision = SHA_A;
+    internals.setStateForTests(reentrant);
+    appendTestPage([commit(SHA_A, [SHA_B], "p0")], "history:1");
+    appendTestPage([commit(SHA_B, [], "p1")], null);
+    // Evict cached pages while keeping rowCount and cursorByPage so renderVirtualRows sees
+    // mounted < visible and would synchronously call scheduleRangeLoad if loadPage's finally
+    // called renderPanel before handing off to refreshHistory.
+    const cur = internals.stateForTests();
+    cur.pageCache.clear();
+    cur.cursorByPage.set(0, "history:0");
+    cur.failed = true;
+    cur.failedPage = 0;
+    cur.retryCursor = "history:0";
+    cur.retryInitial = false;
+    internals.setStateForTests(cur);
+    await internals.retryFailedPage();
+    assertEqual(
+      "stale handoff (B1): stale cursor requested once, no duplicate from finally renderPanel",
+      staleReplayCalls,
+      1,
+    );
+    assertEqual("stale handoff (B1): refreshHistory runs and completes", freshWalkCalls, 1);
+    assertTrue(
+      "stale handoff (B1): walk recovered without failure",
+      !internals.stateForTests().failed,
+    );
     internals.setStateForTests(internals.emptyState());
+
+    // D1: multi-page stale replay with the production 8-page cache and 2 rows/page.
+    // Rows 4-5 are visible (pages 0, 1, 2 loaded), row 4 is selected, and page 3 goes
+    // stale. Each replay gets pages 0 and 1 (an intermediate continuation succeeds), then
+    // hits 409 history_stale on page 2. The successful page 1 must NOT replenish the
+    // retry budget: auto-refresh must stop after exactly MAX_STALE_AUTO_REFRESHES (2)
+    // restarts, release paint with a working Retry button, and preserve selection.
+    {
+      const savedPanel = sandbox.MetabrowserGitPanel;
+      const savedCachePages = sandbox.METABROWSER_SETTINGS.GIT_HISTORY_PAGE_CACHE_PAGES;
+      const savedRegisteredPanel = registeredPanel;
+      const scroller = document.getElementById("tab-git");
+      const savedClientHeight = scroller.clientHeight;
+      const savedScrollTop = scroller.scrollTop;
+      sandbox.METABROWSER_SETTINGS.GIT_HISTORY_PAGE_CACHE_PAGES = 8;
+      try {
+        const gitPanelSource = fs.readFileSync(
+          path.join(repoRoot, "src/metabrowser/static", "git-panel.js"),
+          "utf-8",
+        );
+        vm.runInContext(gitPanelSource, sandbox, { filename: "git-panel.js" });
+        const deepPanel = sandbox.MetabrowserGitPanel;
+        const deepInternals = deepPanel._internals;
+        let deepRestarts = 0;
+        let deepPage1Hits = 0;
+        let deepPage2Hits = 0;
+        let allowPage2 = false;
+        const pageCommits = [
+          [commit(SHA_A, [SHA_B], "d1-0"), commit(SHA_B, [SHA_C], "d1-1")],
+          [commit(SHA_C, [SHA_D], "d1-2"), commit(SHA_D, [SHA_E], "d1-3")],
+          [commit(SHA_E, [SHA_F], "d1-4"), commit(SHA_F, [], "d1-5")],
+        ];
+        responses.set("/api/git/log", (url) => {
+          const parsed = new URL(url, "http://localhost");
+          const cursor = parsed.searchParams.get("cursor");
+          if (!cursor) {
+            deepRestarts += 1;
+            return {
+              ...historyPage(0, pageCommits[0], 8, SHA_A),
+              cursor: `d1-walk-${deepRestarts}:p1`,
+            };
+          }
+          if (cursor.endsWith(":p1")) {
+            deepPage1Hits += 1;
+            return {
+              ...historyPage(1, pageCommits[1], 8, SHA_A),
+              cursor: cursor.replace(":p1", ":p2"),
+            };
+          }
+          if (cursor.endsWith(":p2")) {
+            deepPage2Hits += 1;
+            if (allowPage2) {
+              return {
+                ...historyPage(2, pageCommits[2], 6, SHA_A),
+                cursor: null,
+              };
+            }
+            return {
+              httpStatus: 409,
+              body: { error: "git history changed; refresh required", code: "history_stale" },
+            };
+          }
+          // Initial page 3 request goes stale.
+          return {
+            httpStatus: 409,
+            body: { error: "git history changed; refresh required", code: "history_stale" },
+          };
+        });
+        await deepPanel.init();
+        const deepState = deepInternals.emptyState();
+        deepState.headRevision = SHA_A;
+        deepState.selectedId = SHA_E;
+        deepInternals.setStateForTests(deepState);
+        for (let pageIndex = 0; pageIndex < 3; pageIndex += 1) {
+          deepInternals.appendPage(
+            pageCommits[pageIndex],
+            pageIndex === 2 ? "initial:p3" : `initial:p${pageIndex + 1}`,
+            historyPage(pageIndex, pageCommits[pageIndex], 8, SHA_A),
+          );
+        }
+        // Scroll so rows 4-5 are visible on screen (`visibleEnd = 6` -> target place `through = 6`).
+        const rowPitch = sandbox.MetabrowserGitGraph.SWIMLANE_HEIGHT;
+        scroller.clientHeight = rowPitch * 2;
+        scroller.scrollTop = rowPitch * 4;
+        deepInternals.renderPanel();
+        await deepInternals.loadNextPage(false);
+        assertEqual(
+          "D1 multi-page churn: exactly 2 restarts despite page 1 succeeding on each replay",
+          deepRestarts,
+          2,
+        );
+        assertEqual(
+          "D1 multi-page churn: intermediate page 1 succeeded on both replays",
+          deepPage1Hits,
+          2,
+        );
+        assertEqual("D1 multi-page churn: page 2 hit stale on both replays", deepPage2Hits, 2);
+        assertTrue(
+          "D1 multi-page churn: surfaces retryable failure after budget exhausted",
+          deepInternals.stateForTests().failed && deepInternals.stateForTests().retryStaleRefresh,
+        );
+        assertEqual(
+          "D1 multi-page churn: preserves selected row across bounded restarts",
+          deepInternals.stateForTests().selectedId,
+          SHA_E,
+        );
+        const deepRetry =
+          panelNode.querySelector(".git-history-retry") ??
+          panelNode.querySelector(".git-panel-retry");
+        assertTrue(
+          "D1 multi-page churn: releases paint and exposes working Retry button",
+          Boolean(deepRetry),
+        );
+        allowPage2 = true;
+        deepRetry?.dispatch("click");
+        for (
+          let tick = 0;
+          tick < 50 &&
+          (deepInternals.stateForTests().loading || deepInternals.stateForTests().rowCount < 6);
+          tick += 1
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        assertEqual(
+          "D1 multi-page churn: Retry recovers all 6 rows to the saved place",
+          deepInternals.stateForTests().rowCount,
+          6,
+        );
+        assertTrue(
+          "D1 multi-page churn: Retry clears failed and retryStaleRefresh",
+          !deepInternals.stateForTests().failed && !deepInternals.stateForTests().retryStaleRefresh,
+        );
+        assertEqual(
+          "D1 multi-page churn: Retry preserves selected row",
+          deepInternals.stateForTests().selectedId,
+          SHA_E,
+        );
+        deepInternals.setStateForTests(deepInternals.emptyState());
+      } finally {
+        scroller.clientHeight = savedClientHeight;
+        scroller.scrollTop = savedScrollTop;
+        registeredPanel = savedRegisteredPanel;
+        sandbox.METABROWSER_SETTINGS.GIT_HISTORY_PAGE_CACHE_PAGES = savedCachePages;
+        sandbox.MetabrowserGitPanel = savedPanel;
+      }
+    }
   }
 
   // ── Teardown restores the shared scroller ──────────────────
@@ -5560,11 +5929,6 @@ async function run() {
     const tallyAge = container.querySelector(".git-history-summary-age");
     assertTrue("tally: age value is present", tallyAge !== null);
     assertEqual("tally: age value uses the shared formatter", tallyAge?.textContent, "2y");
-    assertContains(
-      "tally: age value carries the shared freshness tier",
-      tallyAge?.className,
-      "age-old",
-    );
     responses.delete("/api/git/summary");
   }
 
@@ -5577,6 +5941,7 @@ async function run() {
       body: { error: "unknown revision", code: "commit_not_found" },
     };
     const SHA_MISSING = "2".repeat(40);
+    const SHA_SHALLOW = "b2".repeat(20);
     const SHA_BROKEN = "3".repeat(40);
     const SHA_UNFETCHED = "4".repeat(40);
     const SHA_LEFT = "5".repeat(40);
@@ -5586,7 +5951,11 @@ async function run() {
     responses.set(`/api/git/commit/${SHA_MISSING}`, notFound);
     await internals.selectCommit(SHA_MISSING);
     await tick();
-    assertContains("missing commit: a folder names the miss", previewHtml, "Commit not found");
+    assertContains(
+      "missing commit: a folder names the miss",
+      previewHtml,
+      "This commit was not found",
+    );
     assertContains(
       "missing commit: a folder says where it looked",
       previewHtml,
@@ -5599,6 +5968,49 @@ async function run() {
       null,
     );
     assertEqual("missing commit: state on the element", previewNode.dataset.state, "not_found");
+    assertEqual("missing commit: no hosted repository", previewNode.querySelector("a"), null);
+
+    const hosted = {
+      host: "github.com",
+      owner: "example",
+      name: "docs",
+      revision: SHA_A,
+      branch: "main",
+      served_prefix: "",
+    };
+    sandbox.metabrowser.repository = hosted;
+    responses.set(`/api/git/commit/${SHA_SHALLOW}`, notFound);
+    await internals.selectCommit(SHA_SHALLOW);
+    await tick();
+    const outside = previewNode.querySelector("a");
+    assertEqual(
+      "missing commit: fallback names the exact commit on GitHub",
+      outside?.getAttribute("href"),
+      `https://github.com/example/docs/commit/${SHA_SHALLOW}`,
+    );
+    assertEqual("missing commit: fallback is labeled", outside?.textContent, "View on GitHub");
+    assertEqual(
+      "missing commit: fallback opens in a new tab",
+      outside?.getAttribute("target"),
+      "_blank",
+    );
+    assertEqual(
+      "missing commit: fallback isolates the opened page",
+      outside?.getAttribute("rel"),
+      "noopener noreferrer",
+    );
+
+    assertEqual(
+      "missing commit: fallback has the external link mark",
+      outside?.querySelector(".external-link-icon")?.getAttribute("data-external-kind"),
+      "github",
+    );
+
+    sandbox.metabrowser.repository = { ...hosted, name: ".." };
+    await internals.selectCommit(SHA_MISSING);
+    await tick();
+    assertEqual("missing commit: invalid repository name", previewNode.querySelector("a"), null);
+    sandbox.metabrowser.repository = hosted;
 
     // A request that failed is still a load failure, not a missing commit.
     responses.set(`/api/git/commit/${SHA_BROKEN}`, {
@@ -5724,7 +6136,11 @@ async function run() {
     endFetch(fetched("origin_unavailable"));
     await tick();
     await tick();
-    assertContains("unfetched commit: names the failed fetch", previewHtml, "Commit not fetched");
+    assertContains(
+      "unfetched commit: names the failed fetch",
+      previewHtml,
+      "Could not fetch this commit",
+    );
     assertContains("unfetched commit: says why", previewHtml, "The origin could not be read.");
     assertEqual(
       "unfetched commit: the failure is an alert",
@@ -5733,6 +6149,11 @@ async function run() {
     );
     const retry = previewNode.querySelector(".git-commit-missing-retry");
     assertTrue("unfetched commit: offers the fetch again", retry !== null);
+    assertEqual(
+      "unfetched commit: the outbound link and Retry coexist",
+      previewNode.querySelector("a")?.getAttribute("href"),
+      `https://github.com/example/docs/commit/${SHA_UNFETCHED}`,
+    );
 
     // Retry is the reader's click; this time the fetch brings the commit and it opens.
     retry.dispatch("click");
@@ -5786,7 +6207,11 @@ async function run() {
       previewHtml,
       "Could not load this commit.",
     );
-    assertNotContains("refused commit: not called not found", previewHtml, "Commit not found");
+    assertNotContains(
+      "refused commit: not called not found",
+      previewHtml,
+      "This commit was not found",
+    );
     assertEqual("refused commit: state on the element", previewNode.dataset.state, "failed");
 
     // Inside the freshness window the controller asks for nothing: the view says the
@@ -5798,8 +6223,8 @@ async function run() {
     await internals.selectCommit(SHA_INSIDE);
     await tick();
     await tick();
-    assertContains("inside the window: names the miss", previewHtml, "Commit not found");
-    assertContains("inside the window: says what it knows", previewHtml, "as fetched");
+    assertContains("inside the window: names the miss", previewHtml, "This commit was not found");
+    assertContains("inside the window: says what it knows", previewHtml, "as last fetched");
     assertNotContains("inside the window: no fetch is claimed", previewHtml, "did not bring it");
     assertNotContains("inside the window: never said fetching", previewHtml, "Fetching");
     assertEqual("inside the window: the route is asked once", commitRequests(SHA_INSIDE), 1);
@@ -5820,6 +6245,7 @@ async function run() {
     await tick();
     assertContains("left commit: the newer preview stays", previewHtml, "the reader moved on");
     freshnessController = null;
+    delete sandbox.metabrowser.repository;
   }
 
   // ── Kept comparisons ───────────────────────────────────────
@@ -6018,19 +6444,223 @@ async function run() {
     comparisonResponder = async (revision) => ({ comparison_id: revision });
   }
 
-  // ── Relative age ───────────────────────────────────────────
+  // ── A commit as a link's card names it ─────────────────────
+  //
+  // `commitSummary` answers from the panel's own detail cache, its reads on their way, and
+  // its missing set, so a rest on a link to a commit, a hover on its row, and a click share
+  // one request, and a commit the repository lacks is asked for once. `prefetchCommit`
+  // prepares a commit as a rest on its row does, never one the repository lacks, and never
+  // in place of work still on its way.
   {
-    const now = Date.now() / 1000;
-    // One age vocabulary everywhere: the same abbreviations the file
-    // tree uses, produced by the same primitive, so a commit's age and a
-    // file's age are never spelled differently.
-    assertEqual("age: sub-minute", internals.relativeAge(now - 10), "<1m");
-    assertEqual("age: minutes", internals.relativeAge(now - 300), "5m");
-    assertEqual("age: hours", internals.relativeAge(now - 7200), "2h");
-    assertEqual("age: days", internals.relativeAge(now - 3 * 86400), "3d");
-    assertEqual("age: carries its freshness class", internals.ageClass(now - 300), "age-min");
-    // A missing or zero timestamp renders nothing rather than "56y ago".
-    assertEqual("age: zero renders empty", internals.relativeAge(0), "");
+    internals.teardown();
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const PRESENT = "7a".repeat(20);
+    const SHARED = "7b".repeat(20);
+    const MISSING = "7c".repeat(20);
+    const LATE = "7d".repeat(20);
+    const BUSY = "7e".repeat(20);
+    const WAITING = "7f".repeat(20);
+    const COMMITTED_AT = 1_795_176_000;
+    const reads = (revision) =>
+      fetchRequests.filter((request) => request.url === `/api/git/commit/${revision}`).length;
+    const comparisonsOf = (revision) =>
+      comparisonFetches.filter((request) => request.params.revision === revision);
+    const detailOf = (revision, subject) => ({
+      is_repo: true,
+      commit: {
+        ...commit(revision, [], subject),
+        author: { name: "Ada Author", email: "ada@example.invalid" },
+        committed_at: COMMITTED_AT,
+      },
+      body: "",
+      stats: { files_changed: 1, additions: 1, deletions: 0 },
+      files: [],
+      files_truncated: false,
+    });
+    /** A read that answers when the test says so. */
+    const heldDetail = (revision, subject) => {
+      const held = { answer: () => {} };
+      responses.set(
+        `/api/git/commit/${revision}`,
+        () =>
+          new Promise((resolve) => {
+            held.answer = () => resolve(detailOf(revision, subject));
+          }),
+      );
+      return held;
+    };
+    responses.set(`/api/git/commit/${PRESENT}`, detailOf(PRESENT, "docs: write the guide"));
+    responses.set(`/api/git/commit/${MISSING}`, {
+      httpStatus: 404,
+      body: { error: "unknown revision", code: "commit_not_found" },
+    });
+
+    assertEqual(
+      "commit summary: a commit's subject, author, and commit time",
+      await panel.commitSummary(PRESENT),
+      {
+        subject: "docs: write the guide",
+        author: "Ada Author",
+        committedAt: COMMITTED_AT,
+        missing: false,
+      },
+    );
+    await internals.fetchCommitDetail(PRESENT);
+    await panel.commitSummary(PRESENT);
+    assertEqual(
+      "commit summary: the panel's own read and a second summary are served by the first read",
+      reads(PRESENT),
+      1,
+    );
+
+    const shared = heldDetail(SHARED, "a hovered row");
+    const hovered = internals.fetchCommitDetail(SHARED);
+    const summarized = panel.commitSummary(SHARED);
+    shared.answer();
+    await hovered;
+    assertEqual(
+      "commit summary: joins the read a hover has on its way",
+      (await summarized)?.subject,
+      "a hovered row",
+    );
+    assertEqual("commit summary: one request serves the hover and the card", reads(SHARED), 1);
+
+    assertEqual(
+      "commit summary: a commit the repository lacks is missing",
+      await panel.commitSummary(MISSING),
+      { subject: null, author: null, committedAt: null, missing: true },
+    );
+    assertEqual(
+      "commit summary: and missing again",
+      (await panel.commitSummary(MISSING))?.missing,
+      true,
+    );
+    await panel.prefetchCommit(MISSING);
+    assertEqual("commit summary: a missing commit is never asked for twice", reads(MISSING), 1);
+    assertEqual(
+      "commit prefetch: a missing commit's comparison is never asked for",
+      comparisonsOf(MISSING).length,
+      0,
+    );
+
+    const beforeShort = fetchRequests.length;
+    assertEqual(
+      "commit summary: a ref is not a commit ID",
+      await panel.commitSummary("HEAD"),
+      null,
+    );
+    assertEqual(
+      "commit summary: nor is an abbreviated one",
+      await panel.commitSummary(PRESENT.slice(0, 12)),
+      null,
+    );
+    await panel.prefetchCommit("HEAD");
+    assertEqual("commit summary: neither is read", fetchRequests.length, beforeShort);
+
+    // What the panel holds now, with no read, which a card says as the pointer arrives: a
+    // commit's kept detail, that the repository lacks one, and nothing before a read lands.
+    const late = heldDetail(LATE, "an answer after the card's first rest");
+    const beforeKept = fetchRequests.length;
+    assertEqual("kept summary: nothing before a read", panel.keptCommitSummary(LATE), null);
+    assertEqual("kept summary: which reads nothing", fetchRequests.length, beforeKept);
+    const waiting = panel.commitSummary(LATE);
+    await tick();
+    assertEqual(
+      "kept summary: nor while the read is on its way",
+      panel.keptCommitSummary(LATE),
+      null,
+    );
+    late.answer();
+    await waiting;
+    assertEqual(
+      "kept summary: the read's answer once it has landed",
+      panel.keptCommitSummary(LATE)?.subject,
+      "an answer after the card's first rest",
+    );
+    assertEqual(
+      "kept summary: and the next summary asks nothing more",
+      [(await panel.commitSummary(LATE))?.subject, reads(LATE)],
+      ["an answer after the card's first rest", 1],
+    );
+    assertEqual(
+      "kept summary: a commit the repository lacks",
+      panel.keptCommitSummary(MISSING)?.missing,
+      true,
+    );
+
+    // A rest on a link prepares the commit as a hover on its row does, sharing the detail the
+    // card read, and the click that follows takes that preparation.
+    const kindsBefore = ensuredKinds.length;
+    await panel.prefetchCommit(PRESENT);
+    assertEqual(
+      "commit prefetch: asks for the commit's comparison",
+      comparisonsOf(PRESENT).length,
+      1,
+    );
+    assertTrue(
+      "commit prefetch: and loads the diff plugin",
+      ensuredKinds.slice(kindsBefore).includes("diff"),
+    );
+    assertEqual("commit prefetch: reads no detail the card already read", reads(PRESENT), 1);
+    const clicked = internals.prepareRevision(PRESENT, false);
+    assertEqual(
+      "commit prefetch: the click takes the prepared revision",
+      clicked?.revision,
+      PRESENT,
+    );
+    assertEqual("commit prefetch: and asks for nothing again", comparisonsOf(PRESENT).length, 1);
+    responses.set(`/api/git/commit/${BUSY}`, detailOf(BUSY, "beside a selection"));
+    await panel.prefetchCommit(BUSY);
+    assertEqual("commit prefetch: a selected commit keeps the slot", comparisonsOf(BUSY).length, 0);
+
+    // Work still on its way keeps the slot: a rest on a link aborts no request.
+    internals.teardown();
+    /** @type {() => void} */
+    let finishComparison = () => {};
+    comparisonResponder = () =>
+      new Promise((resolve) => {
+        finishComparison = () => resolve({ comparison_id: WAITING });
+      });
+    responses.set(`/api/git/commit/${WAITING}`, detailOf(WAITING, "a hover's preparation"));
+    const hover = internals.prepareRevision(WAITING, true);
+    await hover?.detail;
+    const hoverComparison = comparisonsOf(WAITING)[0];
+    responses.set(`/api/git/commit/${BUSY}`, detailOf(BUSY, "beside a hover"));
+    await panel.prefetchCommit(BUSY);
+    assertTrue(
+      "commit prefetch: leaves a hover's comparison on its way",
+      hoverComparison !== undefined && hoverComparison.signal?.aborted !== true,
+    );
+    assertEqual(
+      "commit prefetch: and prepares nothing in its place",
+      comparisonsOf(BUSY).length,
+      0,
+    );
+    finishComparison();
+    await hover?.comparison;
+    await tick();
+    assertTrue("commit prefetch: the hover's preparation has settled", hover?.settled === true);
+    comparisonResponder = async (revision) => ({ comparison_id: revision });
+    await panel.prefetchCommit(BUSY);
+    assertEqual("commit prefetch: a settled preparation gives way", comparisonsOf(BUSY).length, 1);
+
+    // The panel's cache is what a card says: once the panel lets go of what it knew, as its
+    // Refresh and a fetch let go of the commits it knew are missing, a summary reads again.
+    internals.teardown();
+    assertEqual(
+      "kept summary: nothing once the panel lets go of what it knew",
+      [panel.keptCommitSummary(MISSING), panel.keptCommitSummary(LATE)],
+      [null, null],
+    );
+    await panel.commitSummary(MISSING);
+    assertEqual("commit summary: then a missing commit is asked for again", reads(MISSING), 2);
+    responses.set(
+      `/api/git/commit/${LATE}`,
+      detailOf(LATE, "an answer after the card's first rest"),
+    );
+    await panel.commitSummary(LATE);
+    assertEqual("commit summary: and so is a kept one", reads(LATE), 2);
+    internals.teardown();
   }
 
   if (failures.length > 0) {

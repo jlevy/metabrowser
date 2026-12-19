@@ -8,7 +8,7 @@
 //   ("event-log", "errors")   — failures by cause, the page's reports apart, unfinished work.
 // The fifth, Raw JSON, is the agents plugin's JSONL renderer: the provider the manifest
 // requires, whose exports load it on demand as the generic JSONL view loads it
-// ("Declared Dependencies" in docs/plugins.md).
+// ("Declared Dependencies" in docs/plugin-sdk-reference.md).
 
 import { disposeEventLogView, mountEventLogView } from "./event-log-views.js";
 

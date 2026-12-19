@@ -9,8 +9,8 @@ rendered from the same :func:`source_status`, so the label and
 ``metab --api /api/source/status`` cannot disagree.
 
 ``GET /api/source/refs`` lists every one of the mirror's branches or tags for the ref
-selector, filtered by name, the default branch first and then newest first, with the
-served ref marked. It reads the mirror alone, never the network. An answer the Git
+selector, filtered by name, with notable branches first and each group ordered newest
+first. The served ref is marked. It reads the mirror alone, never the network. An answer the Git
 routes' memo can keep is kept under the refs' state, so asking again while no ref moved
 runs no Git; past about 9,000 branches, fewer where branches list pull requests
 (:data:`REF_PULLS_PER_ROW`), or past ``MAX_REF_ENTRIES`` loose refs, every listing runs Git.
@@ -24,12 +24,18 @@ filled, so the page asks again while it is.
 A folder that is a repository's root answers the same two routes for its own checkout
 (:mod:`metabrowser.checkout_revisions`): the refs route lists its branches, tags, and
 remote-tracking branches from its own Git directory, and the pin route serves one of them
-as a pinned revision, or the working tree again, without writing the checkout.
+as a pinned revision, or the working tree again, without writing the checkout. When
+Metabrowser keeps a store of the checkout's origin (:mod:`metabrowser.checkout_store`),
+the refs route says so in ``origin``, lists the origin's branches and tags from that
+store, as last fetched, and the pin route serves one from it; the refresh route then
+fetches the store, where a folder with none is refused as before.
 
 ``POST /api/source/refresh`` starts a background refresh of the served mirror, or joins
 the one running, and returns at once. With ``{"for": "commit"}`` it is the fetch a
 commit the mirror lacks waits for, which a page asks for by itself only when the mirror
-is older than the freshness window. ``POST /api/source/pin`` switches the served pin
+is older than the freshness window. With ``{"for": "page"}`` it is a visible page's own
+ask, every few seconds on a branch: the server asks the origin where that branch is and
+fetches at once when it moved. ``POST /api/source/pin`` switches the served pin
 to a branch, tag, or commit in the mirror. Both change state or start work, so both are
 POST routes with a JSON body behind the application's same-origin guard: content inside
 an untrusted page cannot reach them with a link, an image, or a form.
@@ -65,11 +71,13 @@ from metabrowser.checkout_revisions import (
     checkout_ref_name,
     checkout_revisions,
 )
-from metabrowser.content_errors import ContentReadError
+from metabrowser.checkout_store import CheckoutStore, OriginStore, checkout_store
+from metabrowser.content_errors import ContentReadError, content_error_wire
 from metabrowser.git.process import GitError, GitLocation
-from metabrowser.git.ref_state import ref_state
-from metabrowser.git.repo import repo_info
-from metabrowser.git.route_memo import keep_body, kept_answer
+from metabrowser.git.ref_state import owned_ref_state, ref_state
+from metabrowser.git.repo import repo_info, repo_info_for_refs
+from metabrowser.git.route_memo import observed_answer
+from metabrowser.home import PrivateStorageError
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
 from metabrowser.mirror_refresh import (
     UNSERVED_FRESHNESS,
@@ -77,13 +85,16 @@ from metabrowser.mirror_refresh import (
     LastOutcome,
     MirrorRef,
     MirrorSession,
+    RecordedFreshness,
     RefKind,
     SelectionError,
     SelectionPendingError,
     SelectionState,
+    StoreSession,
     mirror_session,
 )
 from metabrowser.paths_safe import _safe_path  # pyright: ignore[reportPrivateUsage]
+from metabrowser.repository_context import CheckedOutHead, checked_out_head
 from metabrowser.source import (
     MAX_CONTAINER_INNER_DEPTH,
     SubjectNotOpenError,
@@ -107,6 +118,7 @@ if TYPE_CHECKING:
     from metabrowser.cache.resolve import ResolvedSelection, UnresolvedSelection
     from metabrowser.cache.urls import RepositorySelection
     from metabrowser.git.tree_source import GitRevisionSubject
+    from metabrowser.git.wire import GitHead
 
 log = logging.getLogger(__name__)
 
@@ -144,15 +156,19 @@ MAX_SOURCE_REQUEST_BYTES: Final = 4 * 1024
 REF_PULLS_PER_ROW: Final = 6
 # The filter is a name fragment; a ref name longer than this is not one a reader types.
 REFS_MAX_QUERY_CHARS: Final = 256
-# The lists a mirror has, and the ones a checkout has: its remote-tracking branches too.
-_MIRROR_REF_KINDS: Final[tuple[RefKind, ...]] = ("branch", "tag")
-_CHECKOUT_REF_KINDS: Final[tuple[RefKind, ...]] = ("branch", "tag", "remote")
+# The lists a mirror has, and the ones a checkout has, in the order the chooser's tabs
+# keep (static/source-ref-selector.js): its working tree, which is no ref and lists none,
+# and its remote-tracking branches too.
+type ListKind = RefKind | Literal["working_tree"]
+WORKING_TREE_KIND: Final = "working_tree"
+_MIRROR_REF_KINDS: Final[tuple[ListKind, ...]] = ("branch", "tag")
+_CHECKOUT_REF_KINDS: Final[tuple[ListKind, ...]] = (WORKING_TREE_KIND, "branch", "remote", "tag")
 # The remote a checkout's pull requests are of: its repository is the one ``origin`` names.
 _ORIGIN_REMOTE: Final = "origin/"
 # What a listing of a kind the subject has no list of is told, by whether a checkout answers.
 _KIND_REFUSAL: Final = {
     False: '"kind" is "branch" or "tag"',
-    True: '"kind" is "branch", "tag", or "remote"',
+    True: '"kind" is "working_tree", "branch", "remote", or "tag"',
 }
 
 
@@ -164,7 +180,8 @@ class SourceStatus(TypedDict):
     origin knows it by; both are ``None`` when no ref is known. A filesystem subject
     has no pin, so all three are ``None``. The freshness fields are described by
     :class:`~metabrowser.mirror_refresh.FreshnessFields`; they are empty and
-    ``refreshable`` is false unless the subject is a served mirror.
+    ``refreshable`` is false unless the subject is a served mirror, or a folder that
+    keeps a store of its checkout's origin, once that store is open.
 
     ``name``, ``origin``, and ``location`` are what a served mirror's page shows where
     a folder's shows its name and path, from
@@ -182,9 +199,19 @@ class SourceStatus(TypedDict):
 
     A revision a folder's server shows of its own checkout is a pin with no origin:
     ``name`` is the folder's name, ``location`` the checkout's path, shown as a folder's
-    is, ``origin`` is ``None``, and nothing is refreshable, since Metabrowser fetches
-    nothing into a checkout. ``GET /api/identity`` says such a subject's ``kind`` is
-    still ``folder``.
+    is, and ``origin`` is ``None``. Metabrowser fetches nothing into a checkout. What is
+    refreshable in a folder is the store Metabrowser keeps of the checkout's origin
+    (:mod:`metabrowser.checkout_store`): once it is open, the working tree's status and
+    that of a revision read from the checkout say when that store was fetched, and one of
+    the origin's branches or tags, read from the store, has its freshness fields as a
+    mirror's pin has. A revision read from the checkout under one of its own branches,
+    remote-tracking branches, or tags ``follows`` that ref as the checkout has it, with or
+    without a store: ``latest`` is the ref's commit as last read there, and
+    ``probe_every_s`` how often a visible page asks where it is, which reads the
+    checkout's refs and fetches nothing
+    (:meth:`~metabrowser.checkout_revisions.CheckoutRevisions.observe`). The working tree
+    and a commit opened by its ID follow nothing. ``GET /api/identity`` says such a
+    subject's ``kind`` is still ``folder``.
     """
 
     subject: str
@@ -206,7 +233,13 @@ class SourceStatus(TypedDict):
     last_fetch_at: str | None
     last_outcome: LastOutcome | None
     refreshing: bool
+    # True when all that is refreshing is a fetch of the mirror no reader asked for: the
+    # idle one, or a visible page's once a window. A page shows nothing for it.
+    refresh_quiet: bool
     stale: bool
+    # How often a visible page of this pin asks with ``{"for": "page"}``, in seconds; null
+    # when the pin is not one of the origin's branches, which alone are probed.
+    probe_every_s: float | None
     pull_request: int | None
     selection_state: SelectionState | None
     selection_href: str | None
@@ -223,6 +256,19 @@ def source_status(
     session = get_source_session()
     pin = as_git_revision_subject(session.subject)
     if pin is not None and checkout is not None and checkout.serves(pin):
+        # One of the origin's branches or tags, read from the store Metabrowser keeps of
+        # it, is fetched and followed as a mirror's pin is; the checkout's own is not.
+        store = checkout.origin
+        of_store = store is not None and store.owns(pin)
+        # One of the checkout's own follows its ref as the checkout has it, read and not
+        # fetched; all that is refreshable is the store of the origin.
+        freshness: FreshnessFields = (
+            store.freshness_fields(pin)
+            if store is not None and of_store
+            else checkout.freshness_fields(
+                pin, UNSERVED_FRESHNESS if store is None else store.unpinned_fields()
+            )
+        )
         return SourceStatus(
             subject=pin.kind,
             generation=session.generation,
@@ -233,15 +279,13 @@ def source_status(
             origin=None,
             location=checkout.display.location,
             borrows=None,
-            shallow=checkout.shallow,
-            **UNSERVED_FRESHNESS,
+            shallow=store.shallow() if store is not None and of_store else checkout.shallow,
+            **freshness,
         )
     if pin is not None:
         from metabrowser.git.tree_source import ref_short_name
 
-        freshness: FreshnessFields = (
-            mirror.freshness_fields(pin) if mirror is not None else UNSERVED_FRESHNESS
-        )
+        freshness = mirror.freshness_fields(pin) if mirror is not None else UNSERVED_FRESHNESS
         display = mirror.mirror.display if mirror is not None else None
         return SourceStatus(
             subject=pin.kind,
@@ -267,7 +311,12 @@ def source_status(
         location=None,
         borrows=None,
         shallow=False,
-        **UNSERVED_FRESHNESS,
+        # A folder that keeps a store of its checkout's origin says how fresh that is.
+        **(
+            checkout.origin.unpinned_fields()
+            if checkout is not None and checkout.origin is not None
+            else UNSERVED_FRESHNESS
+        ),
     )
 
 
@@ -293,14 +342,18 @@ class SourceRef(TypedDict):
     """One row of ``/api/source/refs``: a :class:`MirrorRef` and whether it is served.
 
     ``default`` marks a mirror's default branch and ``checked_out`` the branch a
-    checkout's ``HEAD`` is on; each lists first, and the other is false.
+    checkout's ``HEAD`` is on; the other is false.
     ``committed_at`` is the commit's committer date in epoch seconds, from which a row
     shows its age; ``None`` when Git printed none. The page shows ``commit`` as every line
     names a commit (``shortCommit`` in static/formatters.js). ``pulls`` are the pull
     requests the branch is the head of, open first and then newest first, and a filter's
     matches before the rest, the first :data:`REF_PULLS_PER_ROW` of them, and ``pulls_total``
     how many there are; a row with none has neither, so a list of thousands of branches
-    pays nothing for them.
+    pays nothing for them. ``checkout`` is on a row of a checkout's origin's branches
+    read from Metabrowser's store of that origin, and only where the checkout's own
+    ``origin/<branch>`` is not at the row's ``commit``
+    (:class:`CheckoutOwnRef`): the reader has not fetched what the origin has, or has
+    pushed what Metabrowser has not fetched yet.
     """
 
     name: str
@@ -312,6 +365,23 @@ class SourceRef(TypedDict):
     current: bool
     pulls: NotRequired[list[RefPull]]
     pulls_total: NotRequired[int]
+    checkout: NotRequired[CheckoutOwnRef]
+
+
+class CheckoutOwnRef(TypedDict):
+    """Where the checkout's own remote-tracking branch is, on a row whose commit it is not at.
+
+    ``commit`` is the commit the checkout's ``refs/remotes/origin/<branch>`` names and
+    ``committed_at`` that commit's committer date in epoch seconds; both are ``None``
+    when the checkout has no such ref, a branch the reader never fetched. The row says
+    that the two differ and no more: which is ahead, and by how many commits, would take
+    a walk of the history between them for every branch that differs
+    (``_own_difference`` in ``checkout_revisions.py``). It is the wire form of the
+    dataclass of the same name in ``mirror_refresh.py``, which a listing carries.
+    """
+
+    commit: str | None
+    committed_at: float | None
 
 
 class RefPullsStatus(TypedDict):
@@ -332,7 +402,11 @@ class WorkingTree(TypedDict):
     """A checkout's working tree, the choice a ref list has beside its refs.
 
     ``current`` is whether the server serves it now. ``head`` is the full ref ``HEAD`` is
-    on and ``head_name`` the branch's name, both ``None`` when ``HEAD`` is detached.
+    on and ``head_name`` the branch's name, both ``None`` when ``HEAD`` is detached, and
+    ``head_commit`` the commit it is at, ``None`` before a repository's first commit. All
+    three are read from the checkout when the listing is made (:func:`_working_tree`),
+    never from an identity kept for a while, so the page names the branch a terminal or an
+    agent has just checked out.
     ``name`` is the folder's name and ``location`` its path with the home directory as
     ``~``, as the page names the folder: display text, with any control or invisible
     character already replaced. The page keeps the name whole where the path ends with
@@ -342,6 +416,7 @@ class WorkingTree(TypedDict):
     current: bool
     head: str | None
     head_name: str | None
+    head_commit: str | None
     name: str
     location: str
 
@@ -349,28 +424,37 @@ class WorkingTree(TypedDict):
 class SourceRefs(TypedDict):
     """The envelope of ``GET /api/source/refs``.
 
-    ``refs`` are every matching ref, in listing order: the default or checked-out branch
-    first, then newest first by the date each row shows (``_newest_first`` in
+    ``refs`` are every matching ref, in listing order: notable branches first, newest
+    first within each group by the date each row shows (``_newest_first`` in
     ``cache/resolve.py``). ``pin`` and ``ref`` are what the server serves now, so the
     selector marks the served ref even when the page was rendered for another; both are
-    ``None`` while a checkout's working tree is served. ``kinds`` are the lists the subject has: a
-    checkout's remote-tracking branches are a third. ``working_tree`` is ``None`` for a
-    mirror, which has none. ``pull_requests`` is ``None`` where no provider has pull
+    ``None`` while a checkout's working tree is served. ``kinds`` are the lists the subject
+    has, in the order the chooser's tabs keep: a checkout's begin with ``working_tree``,
+    which lists no ref and answers ``working_tree`` alone, and its remote-tracking
+    branches are another. ``working_tree`` is ``None`` for a mirror, which has none. ``pull_requests`` is ``None`` where no provider has pull
     requests for the subject, and for a list of tags, which no pull request has as its
-    head.
+    head. ``origin`` is the store Metabrowser keeps of a checkout's origin
+    (:class:`~metabrowser.checkout_store.OriginStore`): once it is ``ready``, the
+    checkout's list of remote-tracking branches has the origin's branches from that
+    store, as last fetched, in place of the checkout's own ``origin/*``, and its list of
+    tags has the origin's tags from it with the tags only the checkout has. ``None`` for
+    a checkout that keeps no store: one with no ``origin``, or whose origin is on this
+    machine. A mirror lists its origin's refs in both lists and carries the same store
+    envelope, so opening either can follow a refresh through this route alone.
     """
 
-    kind: RefKind
+    kind: ListKind
     query: str
     pin: str | None
     ref: str | None
-    kinds: list[RefKind]
+    kinds: list[ListKind]
     working_tree: WorkingTree | None
+    origin: OriginStore | None
     pull_requests: RefPullsStatus | None
     refs: list[SourceRef]
 
 
-def _head_name(kind: RefKind, name: str) -> str | None:
+def _head_name(kind: ListKind, name: str) -> str | None:
     """The name a pull request knows the branch listed as *name* by, or ``None`` for none.
 
     A mirror's branches and a checkout's own are named as the repository names them. A
@@ -390,15 +474,16 @@ def source_refs(
     listed: tuple[MirrorRef, ...],
     subject: GitRevisionSubject | None,
     *,
-    kind: RefKind,
+    kind: ListKind,
     query: str,
     working_tree: WorkingTree | None = None,
     pulls: RefPulls | None = None,
+    origin: OriginStore | None = None,
 ) -> SourceRefs:
     """Every ref of *listed* that matches *query*, a case-insensitive name fragment.
 
     *subject* is the served revision, ``None`` on a checkout's working tree, and
-    *working_tree* is given for a checkout, whose first-listed branch is the one checked
+    *working_tree* is given for a checkout, whose marked local branch is the one checked
     out where a mirror's is its default. *pulls* are the pull requests the provider has
     cached by head branch: a row lists the ones of its branch, and a branch whose pull
     request matches *query* is listed whether or not its name does.
@@ -406,6 +491,8 @@ def source_refs(
 
     needle = query.casefold()
     of_checkout = working_tree is not None
+    # A checkout's checked-out badge belongs only to its local branch list.
+    checked_out = of_checkout and kind == "branch"
     served_ref = subject.ref if subject is not None else None
     found = pulls.matching(query) if pulls is not None and needle else frozenset[str]()
     rows: list[SourceRef] = []
@@ -418,13 +505,17 @@ def source_refs(
             ref=entry.ref,
             commit=entry.commit,
             committed_at=entry.committed_at,
-            default=entry.default and not of_checkout,
-            checked_out=entry.default and of_checkout,
+            default=entry.default and not checked_out,
+            checked_out=entry.default and checked_out,
             current=served_ref is not None and entry.ref == served_ref,
         )
         if pulls is not None and head is not None and (shown := pulls.pulls(head, query)):
             row["pulls"] = list(shown[:REF_PULLS_PER_ROW])
             row["pulls_total"] = len(shown)
+        if entry.checkout is not None:
+            row["checkout"] = CheckoutOwnRef(
+                commit=entry.checkout.commit, committed_at=entry.checkout.committed_at
+            )
         rows.append(row)
     return SourceRefs(
         kind=kind,
@@ -433,6 +524,7 @@ def source_refs(
         ref=served_ref,
         kinds=list(_CHECKOUT_REF_KINDS if of_checkout else _MIRROR_REF_KINDS),
         working_tree=working_tree,
+        origin=origin,
         pull_requests=RefPullsStatus(
             state="ready" if pulls.ready else "absent",
             complete=pulls.complete,
@@ -444,13 +536,14 @@ def source_refs(
     )
 
 
-async def _refs_answer_key(
+def _refs_answer_key(
     location: GitLocation,
     *,
+    state: str | None,
     kind: RefKind,
     query: str,
     subject: GitRevisionSubject | None,
-    first_ref: str | None,
+    marked_ref: str | None,
     pulls: RefPulls | None,
 ) -> tuple[str, ...] | None:
     """What a listing is kept under in the Git routes' memo, or ``None`` to keep nothing.
@@ -459,7 +552,7 @@ async def _refs_answer_key(
     :func:`~metabrowser.git.ref_state.ref_state` names; the list and the filter; what is
     served, which marks a row and says whether the working tree is; the pull requests'
     ``token``, which names what the provider has cached and whether it is filling it; and
-    *first_ref*, the branch listed first and marked. That is a mirror's default branch, which its store
+    *marked_ref*, the branch marked. That is a mirror's default branch, which its store
     records outside its refs, or the branch a checkout's ``HEAD`` is on as
     :func:`~metabrowser.git.repo.repo_info` names it, which ``working_tree`` reports too.
     ``repo_info`` keeps ``HEAD`` for ``GIT_REPO_INFO_TTL_S``, so the state alone, which
@@ -471,7 +564,6 @@ async def _refs_answer_key(
     (``MAX_REF_ENTRIES``).
     """
 
-    state = await ref_state(location)
     if state is None:
         return None
     return (
@@ -481,7 +573,7 @@ async def _refs_answer_key(
         query,
         subject.commit_oid if subject is not None else "",
         (subject.ref or "") if subject is not None else "",
-        first_ref or "",
+        marked_ref or "",
         pulls.token if pulls is not None else "",
         state,
     )
@@ -491,12 +583,13 @@ def _encoded_refs(
     listed: tuple[MirrorRef, ...],
     subject: GitRevisionSubject | None,
     *,
-    kind: RefKind,
+    kind: ListKind,
     query: str,
     working_tree: WorkingTree | None,
     pulls: RefPulls | None,
+    origin: OriginStore | None = None,
 ) -> bytes:
-    """The listing's body, as :func:`keep_body` keeps it, filtered and encoded.
+    """The listing's filtered and encoded body for the Git memo.
 
     Run off the event loop: its cost grows with every ref the namespace holds, which only
     Git's output cap bounds. Measured 2026-11-19 at a load average of about 20, filtering
@@ -504,17 +597,184 @@ def _encoded_refs(
     """
 
     page = source_refs(
-        listed, subject, kind=kind, query=query, working_tree=working_tree, pulls=pulls
+        listed,
+        subject,
+        kind=kind,
+        query=query,
+        working_tree=working_tree,
+        pulls=pulls,
+        origin=origin,
     )
     return bytes(JSONResponse(dict(page)).body)
 
 
+def _mirror_origin_state(source: MirrorSession, record: RecordedFreshness | None) -> OriginStore:
+    """The mirror's fetch state, in the same envelope as a checkout's origin store."""
+
+    fields = source.store_fields(record=record)
+    return OriginStore(
+        state="ready",
+        reason=None,
+        detail=None,
+        # The status surface owns the mirror's display address, which can be a local
+        # path. A refs listing needs only its operation and last-success timestamp.
+        address=None,
+        last_fetch_at=fields["last_fetch_at"],
+        last_outcome=fields["last_outcome"],
+        refreshing=fields["refreshing"],
+    )
+
+
+async def _ref_origin_record(session: StoreSession) -> RecordedFreshness | None:
+    from metabrowser.cache.atomic import RecordError
+
+    try:
+        return await session.mirror.recorded_freshness()
+    except (GitError, RecordError, PrivateStorageError, OSError):
+        # A missing store record cannot qualify a memo entry. The Git rows can
+        # still be read, just as when no default branch is recorded.
+        return None
+
+
+class _RefObservation(NamedTuple):
+    """The inputs a body depicts, captured alongside the version of its Git refs."""
+
+    key: tuple[str, ...] | None
+    marked_ref: str | None
+    working_tree: WorkingTree | None
+    origin: OriginStore | None
+    record: RecordedFreshness | None
+    store_key: str | None
+    ref_versions: tuple[str | None, ...]
+
+    def memo_key(self) -> tuple[str, ...] | None:
+        if self.key is None:
+            return None
+        return (
+            *self.key,
+            json.dumps(self.working_tree, sort_keys=True, separators=(",", ":")),
+            json.dumps(self.origin, sort_keys=True, separators=(",", ":")),
+            repr(self.record.record_stamp if self.record is not None else None),
+            self.store_key or "",
+        )
+
+
+async def _observe_checkout_refs(
+    source: CheckoutRevisions,
+    store: CheckoutStore | None,
+    *,
+    kind: RefKind,
+    query: str,
+    subject: GitRevisionSubject | None,
+    pulls: RefPulls | None,
+) -> _RefObservation:
+    location = GitLocation.filesystem(source.root)
+    local_version = await owned_ref_state(location)
+    session = source.origin
+    store_location = store.refs_location() if store is not None and kind != "branch" else None
+    origin_version = await ref_state(store_location) if store_location is not None else None
+    record = await _ref_origin_record(session) if session is not None else None
+    origin = (
+        store.state(record=record if store.session is session else None)
+        if store is not None
+        else None
+    )
+    marked_ref = record.default_ref if kind == "branch" and record is not None else None
+    context, _info = await repo_info_for_refs(location, local_version)
+    head_ref = context.head["ref"] if context is not None else None
+    key = _refs_answer_key(
+        location,
+        state=local_version,
+        kind=kind,
+        query=query,
+        subject=subject,
+        marked_ref=head_ref,
+        pulls=pulls,
+    )
+    if key is not None:
+        if session is not None and (
+            record is None or (kind != "branch" and origin_version is None)
+        ):
+            key = None
+        else:
+            key = (*key, marked_ref or "", origin_version or "")
+    tree = _working_tree(source, subject, context.head, None) if context is not None else None
+    return _RefObservation(
+        key,
+        marked_ref,
+        tree,
+        origin,
+        record,
+        session.mirror.key if session is not None else None,
+        (local_version, origin_version),
+    )
+
+
+async def _observe_mirror_refs(
+    source: MirrorSession,
+    subject: GitRevisionSubject,
+    *,
+    kind: RefKind,
+    query: str,
+    pulls: RefPulls | None,
+) -> _RefObservation:
+    location = GitLocation.revision(subject.command_target, subject.commit_oid)
+    version = await ref_state(location)
+    record = await _ref_origin_record(source)
+    origin = _mirror_origin_state(source, record)
+    marked_ref = record.default_ref if kind == "branch" and record is not None else None
+    key = _refs_answer_key(
+        location,
+        state=version if record is not None else None,
+        kind=kind,
+        query=query,
+        subject=subject,
+        marked_ref=marked_ref,
+        pulls=pulls,
+    )
+    return _RefObservation(key, marked_ref, None, origin, record, source.mirror.key, (version,))
+
+
+def _working_tree(
+    source: CheckoutRevisions,
+    subject: GitRevisionSubject | None,
+    head: GitHead,
+    tip: CheckedOutHead | None,
+) -> WorkingTree:
+    """A checkout's working tree as a listing reports it, with ``HEAD`` as read now.
+
+    *head* is ``HEAD`` as :func:`~metabrowser.git.repo.repo_info` has it, which it keeps
+    for ``GIT_REPO_INFO_TTL_S``: a listing asked for within that of a ``git checkout``
+    would name the branch left. So the branch and commit are *tip*'s, read from the
+    checkout's own files (:func:`~metabrowser.repository_context.checked_out_head`, which
+    runs no Git and is what the page's first paint names), and *head* answers only where
+    those files do not: a reftable repository, or one with no commit yet.
+    """
+
+    if tip is not None:
+        ref = f"refs/heads/{tip.branch}" if tip.branch is not None else None
+        commit: str | None = tip.revision
+    else:
+        ref, commit = head["ref"], head["revision"]
+    return WorkingTree(
+        current=subject is None,
+        head=ref,
+        head_name=checkout_ref_name(ref),
+        head_commit=commit,
+        name=source.display.name,
+        location=source.display.location,
+    )
+
+
 async def api_source_refs(request: Request) -> Response:
-    """``GET /api/source/refs?kind=branch|tag|remote&q=`` — the refs to choose among.
+    """``GET /api/source/refs?kind=branch|tag|remote|working_tree&q=`` — what to choose among.
 
     A mirror's branches or tags, read from the mirror alone. A checkout's branches, tags,
     or remote-tracking branches (``kind=remote``), read from its own Git directory, with
-    ``working_tree`` saying whether its working tree is served. A plain folder, a
+    ``working_tree`` saying whether its working tree is served and where its ``HEAD`` is.
+    A checkout's ``kind=working_tree`` lists no ref and answers that alone: it reads two
+    small files and runs no Git, so a page asks it each time the checkout's ``HEAD`` moves
+    (``HEAD_WATCH_PATH`` in ``file_watches.py``). A plain folder, a
     subdirectory of a checkout, or a pin with no mirror answers
     ``unsupported_for_subject`` (409); a ``kind`` the subject has no list of, or an
     overlong ``q``, ``invalid_request`` (400).
@@ -547,8 +807,22 @@ async def api_source_refs(request: Request) -> Response:
     of_checkout = isinstance(source, CheckoutRevisions)
     if kind not in (_CHECKOUT_REF_KINDS if of_checkout else _MIRROR_REF_KINDS):
         return _error(_KIND_REFUSAL[of_checkout], "invalid_request", 400)
-    kind = cast(RefKind, kind)
+    kind = cast(ListKind, kind)
     subject = as_git_revision_subject(get_source_session().subject)
+    if kind == WORKING_TREE_KIND:
+        checkout = cast(CheckoutRevisions, source)
+        context, _info = await repo_info(checkout.root)
+        if context is None:
+            # Git does not take the served root for a repository's root.
+            return JSONResponse(
+                unsupported_source_payload(UnsupportedSourceCapabilityError("refs")),
+                status_code=409,
+            )
+        tip = await asyncio.to_thread(checked_out_head, checkout.root)
+        tree = _working_tree(checkout, subject, context.head, tip)
+        return JSONResponse(
+            dict(source_refs((), subject, kind=kind, query=query, working_tree=tree))
+        )
     # What the provider has cached: never fetched here. A tag is no pull request's head.
     # Imported here, past the refusal a plain folder gets, so a folder's page never loads
     # the providers (tests/test_plugin_public_api.py).
@@ -563,72 +837,68 @@ async def api_source_refs(request: Request) -> Response:
             # that fails to read its cache shows none, and logs why, rather than fail the
             # list of branches the reader came to choose from (mb-tjbm review A10).
             log.warning("the pull requests of the refs could not be read: %s", exc)
-    working_tree: WorkingTree | None = None
-    try:
+    store = checkout_store(request.app) if of_checkout else None
+
+    async def observe() -> _RefObservation:
         if isinstance(source, CheckoutRevisions):
-            # HEAD as the listing will read it (`_repository`), and the key names it.
-            context, _info = await repo_info(source.root)
-            head_ref = context.head["ref"] if context is not None else None
-            key = await _refs_answer_key(
-                GitLocation.filesystem(source.root),
-                kind=kind,
-                query=query,
-                subject=subject,
-                first_ref=head_ref,
-                pulls=pulls,
+            return await _observe_checkout_refs(
+                source, store, kind=kind, query=query, subject=subject, pulls=pulls
             )
-            kept = kept_answer(request, key)
-            if kept is not None:
-                return kept
-            # One reading of the repository answers both: its HEAD and its refs.
-            head, listed = await source.list_refs(kind)
-            if head != head_ref:
-                # HEAD was read again between the key and the listing: keep nothing.
-                key = None
-            working_tree = WorkingTree(
-                current=subject is None,
-                head=head,
-                head_name=checkout_ref_name(head),
-                name=source.display.name,
-                location=source.display.location,
-            )
+        # The switchable mirror serves a pin.
+        return await _observe_mirror_refs(
+            source, cast("GitRevisionSubject", subject), kind=kind, query=query, pulls=pulls
+        )
+
+    async def read(observation: _RefObservation) -> bytes | None:
+        if isinstance(source, CheckoutRevisions):
+            head, listed = await source.list_refs(kind, origin_default_ref=observation.marked_ref)
+            tree = observation.working_tree
+            if tree is not None and head != tree["head"]:
+                return None
         else:
-            # A mirror is the source only while it serves a pin (`_switchable`).
-            pin = cast("GitRevisionSubject", subject)
-            default_ref = await source.mirror.default_ref() if kind == "branch" else None
-            key = await _refs_answer_key(
-                GitLocation.revision(pin.command_target, pin.commit_oid),
-                kind=kind,
-                query=query,
-                subject=pin,
-                first_ref=default_ref,
-                pulls=pulls,
-            )
-            kept = kept_answer(request, key)
-            if kept is not None:
-                return kept
-            listed = await source.mirror.list_refs(kind, default_ref=default_ref)
+            listed = await source.mirror.list_refs(kind, default_ref=observation.marked_ref)
+        return await asyncio.to_thread(
+            _encoded_refs,
+            listed,
+            subject,
+            kind=kind,
+            query=query,
+            working_tree=observation.working_tree,
+            pulls=pulls,
+            origin=observation.origin,
+        )
+
+    try:
+        if store is not None:
+            await store.ensure_open()
+        answer = await observed_answer(
+            request, observe=observe, key_for=_RefObservation.memo_key, read=read
+        )
     except UnsupportedSourceCapabilityError as exc:
         # Git does not take the served root for a repository's root.
         return JSONResponse(unsupported_source_payload(exc), status_code=409)
     except CheckoutGitUnsupportedError as exc:
-        # Its own words: the Git needed, and no path.
-        return _error(str(exc), exc.code, exc.http_status)
+        # The Git needed is the detail; the page says Git is too old.
+        return JSONResponse(content_error_wire(exc), status_code=exc.http_status)
     except ContentReadError as exc:
         # Git's text can name the store, so only the code leaves the server.
         log.warning("listing the refs failed: %s", exc)
         where = "checkout" if isinstance(source, CheckoutRevisions) else "mirror"
         return _error(f"the {where}'s refs could not be listed", exc.code, exc.http_status)
-    body = await asyncio.to_thread(
-        _encoded_refs,
-        listed,
-        subject,
-        kind=kind,
-        query=query,
-        working_tree=working_tree,
-        pulls=pulls,
+    if answer is not None:
+        return answer
+    # The smallest whole-second Retry-After lets the next read pass the burst
+    # that exhausted the server-side attempts.
+    retry_after = 1
+    return JSONResponse(
+        {
+            "error": "Git refs changed while they were being read.",
+            "code": "source_refs_moved",
+            "retry_after_s": retry_after,
+        },
+        status_code=503,
+        headers={"Retry-After": str(retry_after)},
     )
-    return keep_body(request, key, body)
 
 
 def _served_mirror(request: Request, capability: str) -> MirrorSession:
@@ -687,23 +957,29 @@ def _error(message: str, code: str, status_code: int) -> JSONResponse:
     return JSONResponse({"error": message, "code": code}, status_code=status_code)
 
 
-def _refresh_request(body: dict[str, Any]) -> tuple[bool, bool]:
-    """Whether a refresh request is for a missing commit, and whether it is a retry."""
+def _refresh_request(body: dict[str, Any]) -> tuple[Literal["commit", "page", "refs"] | None, bool]:
+    """The refresh intent, and whether a missing-commit request is an explicit retry."""
 
     unknown = sorted(set(body) - {"for", "retry"})
     if unknown:
         raise _BadRequestError('a refresh request names only "for" and "retry"')
     purpose = body.get("for")
     retry = body.get("retry", False)
-    if purpose is not None and purpose != "commit":
-        raise _BadRequestError('"for" may only be "commit"')
-    if not isinstance(retry, bool) or (retry and purpose is None):
-        raise _BadRequestError('"retry" is true or false, and goes with "for"')
-    return purpose == "commit", retry
+    if purpose is not None and purpose not in ("commit", "page", "refs"):
+        raise _BadRequestError('"for" may only be "commit", "page", or "refs"')
+    if not isinstance(retry, bool) or (retry and purpose != "commit"):
+        raise _BadRequestError('"retry" is true or false, and goes with "for": "commit"')
+    return purpose, retry
 
 
 async def api_source_refresh(request: Request) -> JSONResponse:
     """``POST /api/source/refresh`` — start or join a refresh of the served mirror.
+
+    A folder that keeps a store of its checkout's origin answers for that store,
+    whatever it serves (:meth:`~metabrowser.checkout_store.CheckoutStore.refresh`):
+    the store is fetched, or made when there is none yet, and the answer adds
+    ``origin``, the store's state, beside the folder's ``status``. Any other folder
+    answers ``unsupported_for_subject`` (409).
 
     Returns ``202`` as soon as the job is scheduled; the response never waits on the
     network. ``refresh`` says whether this request started the job or joined one that
@@ -722,20 +998,91 @@ async def api_source_refresh(request: Request) -> JSONResponse:
     refresh was answered (``started``, ``joined``, or ``too_many`` when the queue had no
     room for it), or null when none was asked for, so a page can tell a fetch that ran
     from one a full queue refused.
+
+    ``{"for": "refs"}`` is a chooser entry or its Retry: always start or join a fetch
+    of the origin's branches and tags alone, even when the mirror is fresh and only
+    its attended companion is stale. It does not refresh that companion. The default
+    navigation Refresh retains its existing choice of work.
+
+    ``{"for": "page"}`` is the ask a visible page makes by itself
+    (:meth:`~metabrowser.mirror_refresh.MirrorSession.page_ask`). It fetches a mirror
+    older than the freshness window, and otherwise asks the origin where the served
+    branch is and fetches at once if it moved: ``refresh`` is then ``"probed"`` for a
+    branch found where the mirror has it, ``"not_due"`` when nothing was asked of the
+    origin, and both answer ``200``. It waits for the probe at most ``STORE_PROBE_WAIT_S``
+    and never for a fetch. The status's ``probe_every_s`` says how often a page sends
+    it: a number for one of the origin's branches, and null for any other pin, whose page
+    sends none.
+
+    A folder's page on one of its checkout's own branches, remote-tracking branches, or
+    tags sends the same ask (:meth:`~metabrowser.checkout_revisions.CheckoutRevisions.observe`):
+    the server reads where that ref is in the checkout, fetching nothing, and serves its
+    new commit when the reader's commit or fetch moved it. ``refresh`` is ``"probed"``
+    unless the store of the origin, when the folder keeps one, had a fetch to start or
+    join, and a folder with no store answers it ``200`` where every other refresh of
+    it is ``409``.
     """
 
+    mirror: MirrorSession | None = None
+    store: CheckoutStore | None = None
+    checkout: CheckoutRevisions | None = None
+    # Whether a page's ask read the checkout's own refs for the branch it shows.
+    observed: bool | None = None
     try:
-        for_commit, retry = _refresh_request(await _json_object(request))
-        mirror = _served_mirror(request, "refresh")
+        purpose, retry = _refresh_request(await _json_object(request))
+        for_commit = purpose == "commit"
+        try:
+            mirror = _served_mirror(request, "refresh")
+        except UnsupportedSourceCapabilityError:
+            # A folder that keeps a store of its checkout's origin refreshes that.
+            store = checkout_store(request.app)
+            if store is not None:
+                await store.ensure_open()
+            checkout = checkout_revisions()
+            if purpose == "page" and checkout is not None:
+                observed = await checkout.observe()
+            if store is None or not store.fetchable:
+                if observed is None:
+                    raise
+                store = None
     except _BadRequestError as exc:
         return _error(str(exc), "invalid_request", exc.status_code)
     except UnsupportedSourceCapabilityError as exc:
         return JSONResponse(unsupported_source_payload(exc), status_code=409)
     pulled: dict[str, Any] = {}
+    if mirror is None and store is None:
+        # A folder with no store to fetch, on one of its checkout's own branches: the
+        # ask read where the branch is, which is all there is to ask.
+        return JSONResponse(
+            {"refresh": "probed", "status": dict(source_status(None, checkout))}, status_code=200
+        )
+    if mirror is None:
+        assert store is not None
+        started, pull_refresh = await store.refresh(purpose, retry=retry)
+        if observed is not None and started == "not_due":
+            # Nothing was due at the origin, and the checkout's own refs were read.
+            started = "probed"
+        if for_commit:
+            pulled["pull_refresh"] = pull_refresh
+        status = source_status(None, checkout_revisions())
+        origin = store.state()
+        pulled["origin"] = origin
+        # The store's fetch is work accepted whatever the folder serves.
+        accepted = started not in ("fresh", "probed", "not_due") or (
+            origin is not None and origin["refreshing"]
+        )
+        return JSONResponse(
+            {"refresh": started, **pulled, "status": dict(status)},
+            status_code=202 if accepted else 200,
+        )
     if for_commit:
         fetch = mirror.request_commit_fetch(retry=retry)
         started: str = fetch.refresh
         pulled["pull_refresh"] = fetch.pull_refresh
+    elif purpose == "page":
+        started = await mirror.page_ask()
+    elif purpose == "refs":
+        started = mirror.request_refresh(for_selection=True)
     else:
         started = mirror.request_refresh()
     status = source_status(mirror)
@@ -751,7 +1098,7 @@ async def api_source_refresh(request: Request) -> JSONResponse:
             status_code=429,
         )
     # Nothing scheduled and nothing running is an answer, not accepted work.
-    accepted = started != "fresh" or status["refreshing"]
+    accepted = started not in ("fresh", "probed", "not_due") or status["refreshing"]
     return JSONResponse(
         {"refresh": started, **pulled, "status": dict(status)},
         status_code=202 if accepted else 200,
@@ -882,7 +1229,7 @@ async def api_source_link(request: Request) -> JSONResponse:
             refresh = "started" if "started" in (refresh, fetched) else fetched
             if selection.pull_request is not None and mirror.pull_requests is not None:
                 # A commit inside a pull request may come only with the pull request's own.
-                mirror.request_pull_refresh(selection.pull_request)
+                mirror.request_pull_refresh(selection.pull_request, "record")
             return JSONResponse(
                 {
                     "error": "the mirror is fetching from its origin; ask again when it finishes",
@@ -1166,6 +1513,12 @@ async def api_source_pin(request: Request) -> JSONResponse:
     try:
         body = await _json_object(request)
         source = _switchable(request, "pin")
+        if isinstance(source, CheckoutRevisions):
+            # The store of its origin, if the cache has one: an origin branch is read
+            # from it, and a one-shot command opens it at the request that needs it.
+            store = checkout_store(request.app)
+            if store is not None:
+                await store.ensure_open()
         selection = _selection(body, checkout=isinstance(source, CheckoutRevisions))
         # Where the page is, read on the subject it was drawn for, before any switch.
         identity = _view_identity(
@@ -1200,13 +1553,17 @@ async def api_source_pin(request: Request) -> JSONResponse:
     except UnsupportedSourceCapabilityError as exc:
         return JSONResponse(unsupported_source_payload(exc), status_code=409)
     except CheckoutGitUnsupportedError as exc:
-        return _error(str(exc), exc.code, exc.http_status)
+        return JSONResponse(content_error_wire(exc), status_code=exc.http_status)
     except ContentReadError as exc:
         # A Git failure while resolving or opening. Its text can name the store, so
         # only the code leaves the server.
         log.warning("switching the pin failed: %s", exc)
         return _error("the selection could not be opened", exc.code, exc.http_status)
     answer: dict[str, Any] = {"changed": changed, "status": status()}
+    if checkout is not None:
+        # Where the revision is read from: the store Metabrowser keeps of the origin, or
+        # the checkout itself; null on the working tree.
+        answer["read_from"] = checkout.read_from
     switched = as_git_revision_subject(session.subject)
     if identity is not None:
         if switched is not None:
@@ -1234,12 +1591,6 @@ _PIN_EXEMPT_PREFIX: Final = "/api/source/"
 # it serves. A page left on an old pin still sends its reports there, the last of them as
 # it is left, and its Details read the log, so neither is refused (A4, review A of #629).
 _PIN_EXEMPT_EVENT_LOG: Final = "/api/event-log"
-# A checkout's Commits tab and a commit's view: answered whichever revision a page names,
-# since they read the checkout's history and its Git directory whichever revision Files
-# shows (`history_git_location` in git/routes.py). The chooser that switches the served
-# revision is in the Files toolbar, which the Commits tab hides, so a refusal there would
-# stop the tab at a reload offer its reader cannot see.
-_CHECKOUT_HISTORY_PREFIX: Final = "/api/git/"
 
 
 def pin_changed_response(claimed: str | None) -> JSONResponse | None:
@@ -1268,12 +1619,13 @@ class SourcePinGuard:
     working tree names :data:`WORKING_TREE_PIN`, since its server can serve a revision
     of the checkout instead, and is refused while one is served. The ``/api/source/``
     routes are exempt: a page learns what is served from the status route and switches
-    through the pin route. So are the event log's, which are about the server. So are a checkout's ``/api/git/`` routes, which answer the same
-    whichever of its revisions is served. A mirror's stay guarded: its freshness row, at
-    the foot of the pane, offers the reload on every tab. The refusal is
-    ``409 pin_changed`` with the served commit, or
-    an empty value when a folder is served, in :data:`PIN_CHANGED_HEADER`, which the page
-    reads without consuming the body.
+    through the pin route. So are the event log's, which are about the server. The
+    ``/api/git/`` routes are not: the Commits tab's history is the served revision's, as
+    the Files tab's tree is (``session_git_location`` in ``git/routes.py``), and a page's
+    freshness row, at the foot of the pane, offers the reload on every tab. The refusal
+    is ``409 pin_changed`` with the served commit, or an empty value when a folder is
+    served, in :data:`PIN_CHANGED_HEADER`, which the page reads without consuming the
+    body.
 
     One request that names nothing is refused too, on a server that can show a working
     tree. A working-tree page takes its guard with the selector's bundle, after its first
@@ -1305,7 +1657,7 @@ class SourcePinGuard:
                 # such page, and its requests are checked only by what they name.
                 claimed = WORKING_TREE_PIN
             response = pin_changed_response(claimed)
-            if response is not None and not _checkout_history(scope):
+            if response is not None:
                 await response(scope, receive, send)
                 return
         await self.app(scope, receive, send)
@@ -1326,18 +1678,6 @@ def _guarded(scope: dict[str, Any]) -> bool:
         and not path.startswith(_PIN_EXEMPT_PREFIX)
         and path != _PIN_EXEMPT_EVENT_LOG
         and not path.startswith(f"{_PIN_EXEMPT_EVENT_LOG}/")
-    )
-
-
-def _checkout_history(scope: dict[str, Any]) -> bool:
-    """Whether this is a checkout's ``/api/git/`` request, which no switch makes stale.
-
-    Asked only of a request about to be refused, so a page whose pin is served pays
-    nothing for it.
-    """
-
-    return (
-        _route_path(scope).startswith(_CHECKOUT_HISTORY_PREFIX) and checkout_revisions() is not None
     )
 
 
@@ -1388,7 +1728,9 @@ __all__ = [
     "PIN_HEADER",
     "REFS_MAX_QUERY_CHARS",
     "SOURCE_ROUTES",
+    "WORKING_TREE_KIND",
     "WORKING_TREE_PIN",
+    "CheckoutOwnRef",
     "SourcePinGuard",
     "SourceRef",
     "SourceRefs",

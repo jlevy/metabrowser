@@ -1,0 +1,69 @@
+{
+  "workflow_run": 47485900963,
+  "workflow_head": "66bbd5f9749be6ece6acc50b34ce70feae84711a",
+  "run_attempt": 1,
+  "archived_hosts": [
+    {
+      "shard": "h01",
+      "id": 15920106527,
+      "sha256": "2dd9058eed3c9527a67cb0c4453fe5365b24ef037ef8ae0660662555aecdd1e4",
+      "zip_bytes": 2057425,
+      "expires_at": "2027-01-04T06:34:23Z"
+    },
+    {
+      "shard": "h02",
+      "id": 15920329478,
+      "sha256": "eb800039d61a8060c6fdf7e7d3d459b5117387fc8316f91caf8482d8ef39cbec",
+      "zip_bytes": 2072142,
+      "expires_at": "2027-01-04T07:00:43Z"
+    },
+    {
+      "shard": "h03",
+      "id": 15920002930,
+      "sha256": "082725031944e3c38a08878245c348318cd06dcf8ced335211f24a1a85f4c616",
+      "zip_bytes": 2056862,
+      "expires_at": "2027-01-04T06:39:33Z"
+    },
+    {
+      "shard": "h04",
+      "id": 15919992430,
+      "sha256": "a5da8cbe3f54222ed675d7fdb5b030bd922f262e094d89a3d0f6c4921b7a1c38",
+      "zip_bytes": 2055551,
+      "expires_at": "2027-01-04T06:34:51Z"
+    },
+    {
+      "shard": "h05",
+      "id": 15920027647,
+      "sha256": "46ee21cfe373f70353615166bfde775cf905ea735a27c3a832c30ad4c53aab73",
+      "zip_bytes": 2058919,
+      "expires_at": "2027-01-04T06:36:51Z"
+    },
+    {
+      "shard": "h06",
+      "id": 15920659119,
+      "sha256": "74c6e2c4f31ad1790a7612186c1fd16e9c17970865d2152a02314e158bdf2278",
+      "zip_bytes": 2086999,
+      "expires_at": "2027-01-04T07:04:44Z"
+    },
+    {
+      "shard": "h07",
+      "id": 15920450883,
+      "sha256": "eed052cf2846e1727e5369be54fdb5a0a986dc2a55c2cd3996df38484951ddb8",
+      "zip_bytes": 2058474,
+      "expires_at": "2027-01-04T06:40:06Z"
+    },
+    {
+      "shard": "h08",
+      "id": 15920730858,
+      "sha256": "8b48e4a9fbffcb6cf1f818fe911ca91847cef3964412cbc86682d3771ef7c165",
+      "zip_bytes": 2073663,
+      "expires_at": "2027-01-04T06:52:27Z"
+    }
+  ],
+  "frozen_report_sha256": "feb188021cdf816e186b7d460e77c61652facdb479f1932614a0b248ed7e8743",
+  "independent_report_sha256": "978d43de9cdef5e554ba8f24905780f41767beeba994c1b65a71148f7115e585",
+  "stock_review_sha256": "1cae59b0bc773f15b9a184ec7806a7fd0c873a9be811c60fe74162d611ad87d9",
+  "design_sha256": "47a288ec965b9253e766357e4e47f4118059a25f5dd7270ab290e99e5e671df8",
+  "schedule_sha256": "31e750686e2bfc3eea7deb0c7f882db119912b990f8f5eddfceaee46d4a9a4d4",
+  "identities_sha256": "9590112a84794711fbe290289e8465701f906f197921314f40df4ca5b8edb844"
+}

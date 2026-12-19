@@ -4,16 +4,21 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** In review.
-Bead `mb-hl2i`, under the 0.13 release epic `mb-wzsl`, tracks this design; each
+**Status:** Phase 1 tooling, Phase 2 CI release workflow (`mb-3ey5`, `mb-yqrs`,
+`mb-mww5`), and CLI 0.17.0 qualification (`#1058`) are implemented.
+On 2026-12-08 the owner chose a two-stage alpha rollout: first cut `macos-v0.1.0` end to
+end through `.github/workflows/macos-release.yml` with signing and notarization
+explicitly stubbed (`MACOS_RELEASE_SIGNING_MODE=unsigned-alpha`, tracked by `mb-hijo`)
+to validate the tag, build, attestation, draft, and user-facing unnotarized install
+instructions; then enable Developer ID signing and Apple notarization in `macos-v0.2.0`
+(`mb-r3gg`) by completing O4/O5 and flipping `MACOS_RELEASE_SIGNING_MODE` to
+`notarized`. Bead `mb-hl2i`, under the release epic `mb-wzsl`, tracks this design; each
 agent-implementable step below is a bead under it.
 It details the open items of `mb-e9fm` (Developer ID signing, notarization, a DMG, and a
 Homebrew cask) in the [native macOS app plan](plan-2026-11-10-native-macos-app.md).
 The owner answered Q1, Q2, Q3, and Q5 on 2026-11-16 and Q6, Q7, and Q8 on 2026-11-17; Q4
-is open ([Open Questions](#open-questions)). Phase 1’s tooling is implemented, in two
-stacked pull requests (`mb-qu6j` and `mb-tfap`, then `mb-4hwg`, `mb-xd4o`, `mb-u36j`,
-and `mb-63cx`), and no Developer ID build has been made, so nothing that needs one is
-verified: the runbook’s signing-session checks list what the first release confirms.
+is open ([Open Questions](#open-questions)). No Developer ID build has been made yet, so
+the runbook’s signing-session checks remain to be confirmed with `mb-r3gg`.
 
 ## Overview
 
@@ -393,7 +398,7 @@ API, which the owner weighs again before the first CI release.
 
 Both paths follow one order, so the tag exists before anything is signed and the owner
 accepts a download before anything is published.
-[macOS App Releases](../../../publishing.md#macos-app-releases) holds the tag rule:
+[macOS App Releases](../../../dev-publishing.md#macos-app-releases) holds the tag rule:
 
 1. **Approve the commit.** The version change lands on `main`, and the owner approves
    `RELEASE_COMMIT`, its full SHA.
@@ -414,7 +419,7 @@ accepts a download before anything is published.
 
 Once the tag exists it is permanent: a failure after step 2 that needs a change is
 released under the next version, and a transient failure is retried at the same tag
-([Failure Handling](../../../publishing.md#failure-handling)).
+([Failure Handling](../../../dev-publishing.md#failure-handling)).
 
 Local, for 0.1.0, once O1 to O3 are done:
 
@@ -481,9 +486,9 @@ function in `common.sh` that `release.sh`, the workflow’s upload and attestati
   `macos-app.yml`: rehearses the keychain script, launches the development build, and
   lints the cask.
 - `devtools/check_supply_chain.py` and its tests: an allowlist for the release workflow.
-- `apps/macos/README.md`, `docs/publishing.md`, `SUPPLY-CHAIN-SECURITY.md`: the runbook,
-  the release checklist, and the reviews of each new action, Homebrew, and the committed
-  certificate.
+- `apps/macos/README.md`, `docs/dev-publishing.md`, `SUPPLY-CHAIN-SECURITY.md`: the
+  runbook, the release checklist, and the reviews of each new action, Homebrew, and the
+  committed certificate.
 
 ### API Changes
 
@@ -507,6 +512,8 @@ and its cask.
 | `mb-3ey5` | An ephemeral CI keychain script | 2 | `mb-qu6j` |
 | `mb-yqrs` | An allowlist for the release workflow | 2 | none |
 | `mb-mww5` | The release workflow | 2 | `mb-qu6j`, `mb-4hwg`, `mb-tfap`, `mb-xd4o`, `mb-3ey5`, `mb-yqrs` |
+| `mb-hijo` | `0.1.0` unnotarized alpha end-to-end CI test and unnotarized install docs | 2 | `mb-mww5` |
+| `mb-r3gg` | `0.2.0` notarized CI release (O4/O5 + flip `MACOS_RELEASE_SIGNING_MODE=notarized`) | 2 | `mb-hijo`, O4, O5 |
 | `mb-eoez` | Lint the generated cask in CI | 2 | none |
 | `mb-epgm` | Launch the development build in CI | 2 | none |
 
@@ -595,7 +602,7 @@ approves `macos-release` deployments only in the web UI ([Who Can Sign](#who-can
 
 - [ ] **O7. Approve each release,** in this order:
   1. the exact `RELEASE_COMMIT`, after which its tag is created
-     ([macOS App Releases](../../../publishing.md#macos-app-releases));
+     ([macOS App Releases](../../../dev-publishing.md#macos-app-releases));
   2. the go-ahead for its notarizations: locally, by unlocking the release keychain;
      from CI, by confirming that the waiting run’s commit, shown on the run page, is
      `RELEASE_COMMIT`, then approving the `macos-release` deployment in the web UI;
@@ -712,12 +719,12 @@ owner’s Mac.
   moved), the notes template, and the approval record.
   The matrix runs as part of the clean-account matrix (`mb-5fp7`), which the runbook
   links rather than repeats.
-  `docs/publishing.md`: the app release in the release checklist; its tag rule and
+  `docs/dev-publishing.md`: the app release in the release checklist; its tag rule and
   failure handling are already there.
 
 ### Phase 2: Release From CI
 
-- [ ] **`mb-3ey5` An ephemeral keychain script.** `scripts/ci-keychain.sh`, with
+- [x] **`mb-3ey5` An ephemeral keychain script.** `scripts/ci-keychain.sh`, with
   `create`, `import`, and `cleanup` commands: a keychain in `RUNNER_TEMP` with a
   password generated in the job, the identity imported with `-T /usr/bin/codesign` and a
   partition list of `apple-tool:,apple:,codesign:`, the committed G2 intermediate
@@ -726,12 +733,12 @@ owner’s Mac.
   keychain and the key and restores the list.
   As in GitHub’s recipe, the passwords reach `security` as arguments, which holds only
   on a runner discarded after the job; the script turns shell tracing off and never
-  echoes them. `macos-app.yml` rehearses it on every change with a throwaway self-signed
-  identity: the import succeeds, `security find-identity` lists the identity, and
-  cleanup leaves nothing.
+  echoes them. `test-scripts.sh` (run by `macos-app.yml`) rehearses it on every change
+  with a throwaway self-signed identity: the import succeeds, `security find-identity`
+  lists the identity, and cleanup leaves nothing (including after a forced failure).
 
-- [ ] **`mb-yqrs` An allowlist for the release workflow.** It lands with or before
-  `mb-mww5`, so the workflow never exists without its guard.
+- [x] **`mb-yqrs` An allowlist for the release workflow.** It lands with `mb-mww5`, so
+  the workflow never exists without its guard.
   `devtools/check_supply_chain.py` parses the workflows with PyYAML, already a
   dependency, which reads the `on:` key as `True`, and requires the allowed shape
   instead of refusing listed ones:
@@ -743,18 +750,18 @@ owner’s Mac.
   - no workflow-level write permissions;
   - no other workflow names the environment.
 
-  Tests in `tests/` cover each refused shape on fixture workflows, and the real workflow
-  passes once `mb-mww5` adds it.
+  Tests in `tests/test_supply_chain.py` cover each refused shape on fixture workflows,
+  and the real workflow passes.
 
-- [ ] **`mb-mww5` The release workflow.** `.github/workflows/macos-release.yml` as in
+- [x] **`mb-mww5` The release workflow.** `.github/workflows/macos-release.yml` as in
   [Release Flow](#release-flow): `push` of `macos-v*` tags only; the `check`, `sign`,
   and `draft` jobs with their permissions; `concurrency` per ref with
   `cancel-in-progress: false`; a full clone for the build number;
   `persist-credentials: false`; a timeout above two notarizations; actions pinned by
   full SHA and reviewed in `SUPPLY-CHAIN-SECURITY.md`; the notary logs kept as workflow
-  artifacts, not release assets; and the asset names from `common.sh`. It confirms once
-  that a tag created through `gh api` with the owner’s token starts the workflow: refs
-  created with `GITHUB_TOKEN` start none, and the user-token case is unverified here.
+  artifacts, not release assets; and the asset names from `common.sh`. Uses explicit
+  `MACOS_RELEASE_SIGNING_MODE` (`unsigned-alpha` for `0.1.0` end-to-end validation under
+  `mb-hijo`, flipping to `notarized` for `0.2.0` under `mb-r3gg` once O4/O5 are set).
 
 - [ ] **`mb-eoez` Lint the cask in CI.** `macos-app.yml` runs `brew style` and an
   offline `brew audit --cask` on the rendered rehearsal cask in a scratch tap, with
@@ -833,7 +840,7 @@ owner’s Mac.
   the workflow runs from the tagged commit and the tag cannot be reused.
   An app tag is created before signing, so a rejected notarization or a draft that fails
   its check needs a new version as well; only a transient failure is retried at the same
-  tag ([Failure Handling](../../../publishing.md#failure-handling)).
+  tag ([Failure Handling](../../../dev-publishing.md#failure-handling)).
 - **Two notarizations per release** double the wait and count against 75 a day; Apple’s
   simplest path notarizes the DMG only, and loses the dragged-out app’s own ticket (Q7).
 - **The certificate term:** new G2 certificates last a year, so renewal is a yearly
@@ -862,7 +869,7 @@ owner’s Mac.
   With the tag ruleset, every published version and every `macos-v*` tag is permanent: a
   `publish.yml` failure that needs a code or workflow change spends its version, and so
   does an app release whose notarization or draft check fails after its tag exists
-  ([Failure Handling](../../../publishing.md#failure-handling)).
+  ([Failure Handling](../../../dev-publishing.md#failure-handling)).
 - **Q4. Updates for the alpha** (open; `mb-fl72` tracks them): recommendation: the
   Homebrew cask in a personal tap plus the release page, and an in-app “update
   available” notice from the GitHub releases API next; Sparkle 2 (2.10.1 or later, EdDSA
@@ -883,11 +890,11 @@ owner’s Mac.
 - **Q8. Who creates the tag.** Decided 2026-11-17: the agent, as recommended.
   The question was whether, after the owner approves `RELEASE_COMMIT`, the agent or the
   owner runs the `gh api` command that creates the `macos-v*` tag
-  ([macOS App Releases](../../../publishing.md#macos-app-releases)). The recommendation
-  was the agent, as it creates the Python package’s tag; from Phase 2 that command
-  starts the release workflow, whose deployment only the owner approves, in the web UI.
-  The order is Release Flow’s: the agent creates the tag after the owner approves
-  `RELEASE_COMMIT`, at its step 2, before the build and the draft
+  ([macOS App Releases](../../../dev-publishing.md#macos-app-releases)). The
+  recommendation was the agent, as it creates the Python package’s tag; from Phase 2
+  that command starts the release workflow, whose deployment only the owner approves, in
+  the web UI. The order is Release Flow’s: the agent creates the tag after the owner
+  approves `RELEASE_COMMIT`, at its step 2, before the build and the draft
   (`gh release create --verify-tag` refuses a missing tag), and the owner approves the
   image’s SHA-256 and the notes before the draft is published.
 
@@ -896,8 +903,8 @@ owner’s Mac.
 - [Native macOS app plan](plan-2026-11-10-native-macos-app.md) and its bead `mb-e9fm`
 - [macOS packaging brief](../../research/research-2026-11-08-macos-app-packaging.md)
 - [apps/macos/README.md](../../../../apps/macos/README.md), Building a Release, and the
-  [macOS app guide](../../../macos-app.md), for what a downloader meets
-- [Publishing](../../../publishing.md) and
+  [macOS app guide](../../../guide-macos-app.md), for what a downloader meets
+- [Publishing](../../../dev-publishing.md) and
   [Supply-Chain Security](../../../../SUPPLY-CHAIN-SECURITY.md)
 - Apple:
   [Notarizing macOS software before distribution](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution),

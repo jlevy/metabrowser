@@ -17,12 +17,12 @@ nonisolated enum AppLog {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = RuntimeSettings()
     private lazy var recentFolders = RecentTargetsMenu(
-        setup: { [weak self] in self?.operations.launchableSetup() }, open: { [weak self] in self?.request($0) })
+        setup: { [weak self] in self?.operations.launchableSetup() }, open: { [weak self] in self?.requestRecent($0) })
     /// The folder chooser each window's title opens (`FolderChooser`).
     private lazy var folderChooser = FolderChooserMenu(
         openFolders: { [weak self] in self?.folderWindows.chooserFolders(for: $0) ?? [] },
         recent: { [weak self] in self?.recentFolders.listed() ?? [] },
-        choose: { [weak self] in self?.choose($0, in: $1) },
+        choose: { [weak self] in self?.choose($0, in: nil) },
         hasBackgroundFolders: { [weak self] in self?.folderSessions.contains(where: \.isInBackground) ?? false },
         closeBackgroundFolders: { [weak self] in
             AppLog.app.info("closing every folder open in the background")
@@ -37,10 +37,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// folder (`gate(for:)`).
     private let repositoryLaunchGate = LaunchGate()
     private let runtimeModel = RuntimeModel()
+    /// Settings > Plugins, kept while the window is closed, so reopening it lists them at once.
+    private let pluginList = PluginListModel()
     /// The runtime, and the folders waiting for one. `runtimeModel` only mirrors it.
     private lazy var selection = RuntimeSelection(settings: settings, setup: settings.usable())
     /// The window each waiting folder was asked to open in (`request(_:into:)`).
     private var waitingWindows = WaitingWindows<BrowserWindowController>()
+    /// The recent repositories the user chose that still wait in RuntimeSelection.
+    private var waitingRecentRepositories: Set<URL> = []
     /// The searches, rechecks, and choices that change `selection`, and what follows each.
     private lazy var operations: RuntimeOperations = {
         let settings = self.settings
@@ -76,12 +80,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         session: { [weak self] key in self?.sessions[key] as? FolderSession })
     /// Set when a launch found no runtime, so the last session is restored once one is.
     private var restoreAfterDiscovery = false
-    private var runtimeWindow: RuntimeWindowController?
-    /// Help > Check Setup…, made the first time it is chosen and kept.
-    private var checkSetupWindow: CheckSetupWindowController?
+    /// Metabrowser > Settings…, made the first time it is shown and kept.
+    private var settingsWindow: SettingsWindowController?
     private let checkSetupModel = CheckSetupModel()
-    /// The `metab --doctor --json` run Check Setup… awaits: at most one.
-    private var checkSetupRun: Task<Void, Never>?
     private var signalSources: [any DispatchSourceSignal] = []
     private var showPanelAfterDiscovery = false
     private var isTerminating = false
@@ -97,15 +98,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var linkProblems = LinkProblems()
     /// Whether a clone question or the problems alert is up: one at a time.
     private var isShowingLinkModal = false
+    private weak var cloneQuestionAlert: NSAlert?
     /// File > Open URL…, made the first time it is chosen and kept: it starts empty each
     /// time it comes on screen.
     private lazy var openURLWindow = OpenURLWindowController(
         onOpen: { [weak self] in self?.checkEnteredLink($0) },
         onDrop: { [weak self] in self?.stopCheckingEnteredLink($0) })
-    /// The dry run for the link File > Open URL… awaits, and the task that applies its
-    /// answer: at most one, since the panel awaits one answer and stops this one when it
-    /// drops it (`stopCheckingEnteredLink`).
-    private var enteredLinkCheck: (link: URL, task: Task<Void, Never>)?
+    /// The panel's one request, waiting for its own dry run or for a runtime to check it.
+    private var enteredLinkCheck: (request: OpenURLPanel.Request, task: Task<Void, Never>)?
+    private var waitingEnteredLink: OpenURLPanel.Request?
+    private var hasPendingEnteredLink: Bool { enteredLinkCheck != nil || waitingEnteredLink != nil }
     /// The runtime's file, or where `metab` may appear while there is none.
     private var watch: SetupWatch?
     private var watchedRuntime: Runtime?
@@ -118,6 +120,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Lifecycle
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // Before the menus, which AppKit would otherwise give its tab items.
+        BrowserWindowController.refuseTabs()
         NSApp.mainMenu = MainMenu.build(appName: appIdentity.name, recentFolders: recentFolders)
         installTerminationSignals()
         presentRuntime()
@@ -141,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         LaunchLocationNotice.showIfNeeded()
+        FolderPage.sweepOpenedCopies()
         if let setup = selection.setup {
             AppLog.app.info("using saved runtime \(setup.runtime.executable, privacy: .public)")
             openPendingFolders()
@@ -163,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Folders dropped on the Dock icon, opened with Open With, or passed to `open -a`, and
     /// links sent with `open -b`, as `metab LINK --present` sends them.
     func application(_ application: NSApplication, open urls: [URL]) {
-        urls.forEach { request($0) }
+        urls.forEach { request($0, as: .opened) }
     }
 
     /// The Dock icon's menu: the recent targets, as File > Open Recent lists them.
@@ -176,7 +181,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A launch or reopen with nothing to show offers the Open panel.
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
         if selection.setup != nil {
-            if sessions.openServers.isEmpty && selection.waitingFolders.isEmpty && linksAreIdle { openFolder(nil) }
+            if sessions.openServers.isEmpty && selection.waitingFolders.isEmpty && linksAreIdle && !hasPendingEnteredLink {
+                openFolder(nil)
+            }
         } else {
             showPanelAfterDiscovery = true
         }
@@ -262,14 +269,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// A click on the Dock icon with no window on screen shows the open folder shown most
     /// recently, which may be minimized or in the background, else offers the Open panel.
+    /// Bringing a folder forward is not an open, so the recent targets stay as they were;
+    /// a folder chosen in the panel is one.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if !hasVisibleWindows {
             if let session = folderWindows.mostRecentFolder() {
+                recentFolders.shown(session.root, .reopenedFromTheDock)
                 session.showFrontWindow()
             } else if selection.setup != nil {
                 openFolder(nil)
             } else {
-                showSettings(nil)
+                showRuntimeSettings()
             }
         }
         return true
@@ -277,24 +287,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Folders
 
-    /// Opens `url`: a folder in its own server and window or tab, or a file at its page
+    /// Opens `url`: a folder in its own server and window, or a file at its page
     /// inside the open folder that holds it, else inside its own folder (`OpenTarget`). A
     /// folder already open brings its window forward. A GitHub link opens as `requestLink`
     /// says.
     ///
     /// With `window`, a folder that opens is shown in that window in place of the folder it
-    /// shows (`FolderWindows.switchWindow`), as the folder chooser opens a recent folder,
+    /// shows (`FolderWindows.switchWindow`), as the Switch Folder panel opens a recent folder,
     /// and one that waits for a runtime still opens there (`WaitingWindows`). A link still
     /// opens in a window of its own: which repository it names is `metab`'s answer, which
     /// arrives later.
     ///
     /// With `inOwnFolder`, a file opens in its own folder even inside an open one, as
-    /// `metab FILE` would serve it (Help > Open Event Log, `EventLogLocation`). With
-    /// `remember` false, the folder is not added to Open Recent, by the app or by the
-    /// server it starts.
+    /// `metab FILE` would serve it (Help > Open Event Log, `EventLogLocation`). `showing`,
+    /// which every caller names, says why: `.opened` for the user's open, or
+    /// `.openedForTheApp` for a folder the app opens for itself, such as the event log's
+    /// directory, which the user did not choose and Open Recent does not list (`showOpened`).
     func request(
         _ url: URL, into window: BrowserWindowController? = nil, inOwnFolder: Bool = false,
-        remember: Bool = true
+        as showing: RecentTargets.Showing, finderRecovery: URL? = nil
     ) {
         guard url.isFileURL else { return requestLink(url) }
         let path = FileChecks.canonicalPath(url.path(percentEncoded: false))
@@ -308,31 +319,90 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let reason = CLIServeLaunch.unservableReason(root) {
             return refuse("Metabrowser cannot open this folder", "\(root.lastPathComponent) cannot be served: \(reason).")
         }
-        let open = sessions[SessionRoot.folder(root).key] as? FolderSession
-        if remember { recentFolders.noteOpened(root, isOpen: open != nil) }
-        if let session = open {
-            session.showFrontWindow(page: target.page)
+        if let session = sessions[SessionRoot.folder(root).key] as? FolderSession {
+            showOpened(session, in: .front(page: target.page), as: showing, finderRecovery: finderRecovery)
             return
         }
-        if let current = selection.setup?.runtime, !selection.isUnverified,
-           !current.isCurrent(fingerprint: FileFingerprint.of(current.executable)) {
-            beginRecheck()
-        }
+        recheckChangedRuntime()
         // A request waiting for a runtime is resolved again when one is found.
         let waiting = URL(filePath: path)
         guard selection.setupForOpening(waiting) != nil, let session = session(for: .folder(root)) else {
             if let window, selection.waitingFolders.contains(waiting) { waitingWindows.wait(waiting, in: window) }
-            if !selection.isBusy { showSettings(nil) }
+            if !selection.isBusy { showRuntimeSettings() }
             return
         }
-        // A window with a sheet open refuses the switch (`FolderWindows.switchWindow`); the
-        // folder, whose session now exists, then opens in a window of its own rather than
-        // in the background with no page.
-        let switched = window.map { folderWindows.switchWindow($0, to: session, page: target.page) } ?? false
-        if !switched { folderWindows.place(session.makeWindow(page: target.page)) }
-        Task {
-            await session.startServer(recording: remember)
-            if remember { self.recentFolders.refreshAfterOpen() }
+        showOpened(
+            session, in: window.map { .window($0, page: target.page) } ?? .front(page: target.page),
+            as: showing, finderRecovery: finderRecovery)
+        Task { await session.startServer() }
+    }
+
+    /// Where a folder that opens is shown (`showOpened`).
+    private enum WindowForOpen {
+        /// Its front window, brought forward, showing `page` if one is given.
+        case front(page: PageAddress?)
+        /// The repository's front window, whose server opens `link` (`FolderSession.open(link:)`).
+        case link(URL, showingProgress: Bool)
+        /// `window`, in place of the folder it shows (`FolderWindows.switchWindow`).
+        case window(BrowserWindowController, page: PageAddress?)
+        /// A new window of its own, or for a folder in the background, the window its page
+        /// moves to.
+        case newWindow
+    }
+
+    /// Shows `session`, a folder that opens or is open already, in `window`. Every
+    /// open of a folder comes through here: File > Open, `open -a`, a Dock drop, Open
+    /// With, `metab --present`, a sent GitHub link, Open Recent, the Dock menu, and the
+    /// folder chooser and Switch Folder panel. A folder that has no window yet gets one of
+    /// its own, never a tab (`FolderWindows.place`).
+    ///
+    /// Each records the folder as the most recent target, once, unless `showing` says the
+    /// app opened it for itself (`RecentTargetsMenu.shown`, `RecentTargets.changes`). This
+    /// is where the app records an open, so that what Open Recent lists is what the user
+    /// opened, most recent first; the server an open starts records nothing (mb-1q02). A
+    /// sent link into a repository already open is the one open shown without this, and
+    /// records with the same call.
+    ///
+    /// Three ways a window appears do not come through here. Reopening the last session
+    /// (`FolderWindows.restore`) puts the saved windows back, each alone, rather than
+    /// opening folders the user chose now. A Dock click with no window on screen brings
+    /// forward a folder already open. Both report what they show as what it is, which
+    /// records nothing. A page's link that opens a new window
+    /// (`FolderSession.openWindow(at:)`) opens another window of its own folder.
+    private func showOpened(
+        _ session: FolderSession, in window: WindowForOpen, as showing: RecentTargets.Showing,
+        finderRecovery: URL? = nil
+    ) {
+        recentFolders.shown(session.root, showing)
+        switch window {
+        case .front(let page):
+            if session.pages.isEmpty {
+                folderWindows.place(session.makeWindow(page: page, finderRecovery: finderRecovery))
+            } else {
+                session.showFrontWindow(page: page, finderRecovery: finderRecovery)
+            }
+        case .link(let link, let showingProgress):
+            if session.pages.isEmpty {
+                // A new session holds its link until its server is ready.
+                folderWindows.place(session.makeWindow())
+            } else {
+                session.open(link: link, showingProgress: showingProgress)
+            }
+        case .window(let target, let page):
+            // A window with a sheet open refuses the switch (`FolderWindows.switchWindow`); a
+            // folder with no page then opens in a window of its own rather than in the
+            // background with none.
+            if !folderWindows.switchWindow(target, to: session, page: page), session.pages.isEmpty {
+                folderWindows.place(session.makeWindow(page: page))
+            }
+        case .newWindow:
+            // A folder in the background moves its page to the new window; one shown
+            // elsewhere gets a second page.
+            if session.isInBackground {
+                session.showFrontWindow()
+            } else {
+                folderWindows.place(session.makeWindow())
+            }
         }
     }
 
@@ -352,13 +422,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 message: "Metabrowser opens folders, files, and GitHub links",
                 detail: "\(GitHubLink.shown(url)) is not a folder, a file, or an https link to GitHub."))
         }
-        if let current = selection.setup?.runtime, !selection.isUnverified,
-           !current.isCurrent(fingerprint: FileFingerprint.of(current.executable)) {
-            beginRecheck()
-        }
+        recheckChangedRuntime()
         guard selection.setupForOpening(url) != nil else {
             if selection.droppedLinks > 0 { showNextLinkModal() }
-            if !selection.isBusy { showSettings(nil) }
+            if !selection.isBusy { showRuntimeSettings() }
             return
         }
         switch links.offer(url) {
@@ -427,34 +494,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         "metab \(setup.runtime.version) at \(setup.runtime.executable)"
     }
 
-    /// File > Open URL…: one field for a full GitHub URL, which opens as a link sent to
-    /// the app does, in the repository's mirror and never a checkout of it
-    /// (`OpenURLPanel`). The panel asks `metab` itself, with the command `resolveLink`
-    /// runs, so a refusal is said in the panel, which stays open to fix the text, and not
-    /// in the alert at the end of a burst.
+    /// File > Open URL…: a GitHub URL or repository shortcut, always opened in a mirror.
+    /// The panel owns the submission through the dry run and window placement, so a
+    /// refusal stays under the field and the app can stop work on a cancelled request.
     @objc func showOpenURL(_ sender: Any?) {
         openURLWindow.show()
     }
 
-    /// Asks `metab` about a link typed into File > Open URL…, and opens its plan as a
-    /// link sent to the app opens (`open(_:with:)`). With no `metab` the app can run now,
-    /// as while it finds or checks one, the link goes to the link queue instead, which
-    /// waits for one as it waits for any link (`requestLink`): the panel closes, and a
-    /// refusal comes as the alert at the end of the burst.
-    private func checkEnteredLink(_ link: URL) {
-        if let current = selection.setup?.runtime, !selection.isUnverified,
-           !current.isCurrent(fingerprint: FileFingerprint.of(current.executable)) {
-            beginRecheck()
-        }
+    private func checkEnteredLink(_ request: OpenURLPanel.Request) {
+        guard !isQuitting else { return }
+        recheckChangedRuntime()
         guard let setup = operations.launchableSetup() else {
-            if let waiting = openURLWindow.handOff() { requestLink(waiting) }
+            waitForEnteredRuntime(request)
             return
         }
+        guard openURLWindow.setWaitingForRuntime(false, for: request) else { return }
+        waitingEnteredLink = nil
         enteredLinkCheck?.task.cancel()
+        let link = request.link
         let task = Task {
             let answer = await askMetab(about: link, with: setup)
-            // Dropped by an edit, Cancel, or closing the panel, which cancelled this task
-            // and so killed the dry run (`CommandRunner.finish`): its answer is moot.
+            // Editing or closing the panel cancels this dry run.
             guard !Task.isCancelled else { return }
             enteredLinkCheck = nil
             let text = link.absoluteString
@@ -469,19 +529,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     "Open URL…: could not resolve \(text, privacy: .private): metab \(reason, privacy: .public); its last output: \(output.suffix(PresentDryRun.shownLines).joined(separator: " | "), privacy: .private)")
             }
             guard !isQuitting,
-                  let plan = openURLWindow.answered(answer, for: link, metab: Self.describe(setup))
+                  let plan = openURLWindow.answered(answer, for: request, metab: Self.describe(setup))
             else { return }
-            await open(plan, with: setup)
-            showNextLinkModal()
+            if openEntered(plan) {
+                openURLWindow.presented(for: request)
+            } else if selection.isBusy {
+                waitForEnteredRuntime(request)
+            } else {
+                openURLWindow.failed("Metabrowser could not open a repository window. Try again.", for: request)
+            }
         }
-        enteredLinkCheck = (link, task)
+        enteredLinkCheck = (request, task)
     }
 
-    /// The Open URL… panel no longer awaits the answer about `link`: cancelling its task
-    /// kills the dry run's process group at once (`CommandRunner.finish`), so an edit,
-    /// Cancel, or a closed panel leaves no `metab` running for it.
-    private func stopCheckingEnteredLink(_ link: URL) {
-        guard let check = enteredLinkCheck, check.link == link else { return }
+    private func waitForEnteredRuntime(_ request: OpenURLPanel.Request) {
+        if selection.isBusy {
+            if openURLWindow.setWaitingForRuntime(true, for: request) { waitingEnteredLink = request }
+        } else {
+            waitingEnteredLink = nil
+            openURLWindow.failed(Self.openURLRuntimeUnavailable, for: request)
+        }
+    }
+
+    private static let openURLRuntimeUnavailable =
+        "Metabrowser needs a server runtime to open this URL. Find or choose metab in Settings, then try again."
+
+    private func failEnteredRuntimeWait() {
+        guard let request = waitingEnteredLink else { return }
+        waitingEnteredLink = nil
+        openURLWindow.failed(Self.openURLRuntimeUnavailable, for: request)
+    }
+
+    /// The panel no longer awaits this submission, so it cannot open when a runtime is
+    /// found or after its current dry run returns.
+    private func stopCheckingEnteredLink(_ request: OpenURLPanel.Request) {
+        if waitingEnteredLink == request { waitingEnteredLink = nil }
+        guard let check = enteredLinkCheck, check.request == request else { return }
         check.task.cancel()
         enteredLinkCheck = nil
     }
@@ -492,13 +575,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// resolves the link against its mirror, so a ref with a `/` in it opens the right
     /// page, and a second pull request of the repository opens in the same window.
     ///
-    /// A repository nobody has said may be cloned is looked up in `metab`'s cache in the
-    /// link's turn; one the cache does not hold asks, and its question, with any later
-    /// links into it, waits beside the queue, so the links behind it go on (`CloneQuestions`).
+    /// A sent link looks up its repository in the cache unless it already has approval.
+    /// A repository the cache does not hold needs a question. The question and later
+    /// links into that repository wait beside the queue, so other links go on.
     private func open(_ plan: PresentPlan, with setup: RuntimeSetup) async {
         let root = SessionRoot.repository(plan.repository)
         if let session = sessions[root.key] as? FolderSession {
-            recentFolders.noteOpened(root.url, isOpen: true)
+            // Shown in the window it is in already, not through `showOpened`, so recorded here.
+            recentFolders.shown(session.root, .opened)
             return session.open(link: plan.link)
         }
         let name = root.identity().fullName
@@ -513,13 +597,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppLog.app.error(
                 "\(CloneQuestions.limit) repositories wait for an answer about cloning them; a link into \(name, privacy: .public) was dropped")
         case .lookUp:
-            if await isCached(root, with: setup) {
-                if let link = clones.found(root), !isQuitting { openRepository(root, on: link) }
+            let cached = await isCached(root, with: setup)
+            // An explicit open can supersede this lookup while it is suspended.
+            guard !isQuitting, sessions[root.key] == nil else { return }
+            if cached {
+                if let link = clones.found(root) { openRepository(root, on: link) }
             } else {
                 clones.ask(root)
                 showNextLinkModal()
             }
         }
+    }
+
+    /// Opens the plan from a native Open URL submission or a selected recent repository.
+    /// That choice authorizes this open. Once its window is shown, a pending question
+    /// for an earlier link into the same repository has nothing left to decide.
+    private func openEntered(_ plan: PresentPlan) -> Bool {
+        let root = SessionRoot.repository(plan.repository)
+        guard !isQuitting, openRepository(root, on: plan.link, waitForRuntime: false) else { return false }
+        if clones.openedExplicitly(root), let alert = cloneQuestionAlert, NSApp.modalWindow === alert.window {
+            NSApp.abortModal()
+        }
+        showNextLinkModal()
+        return true
     }
 
     /// Whether `metab`'s cache holds `root` (`RepositoryCache`); an answer the app cannot
@@ -543,47 +643,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The repository's window, whose server opens `link`, or a new session whose first
-    /// ready server opens it. A new session's window joins the window of an open checkout of
-    /// the repository as a tab, if one is on screen (`CheckoutWindow`), and is placed as a
-    /// new folder's otherwise. Without a runtime accepted now, the link waits for one, and
-    /// is resolved again.
+    /// ready server opens it, in a window of its own, as every folder opens. Returns
+    /// whether a window was shown. A sent link waits for a missing runtime and is
+    /// resolved again. A native choice can handle that wait itself.
     ///
-    /// Either is an open, so the repository moves to the front of the recent targets: a
-    /// new session's server records it as it starts, and the app records one already open
-    /// itself, since opening a link in its server records nothing.
-    private func openRepository(_ root: SessionRoot, on link: URL) {
+    /// Either is an open, so the repository moves to the front of the recent targets
+    /// (`showOpened`).
+    @discardableResult
+    private func openRepository(
+        _ root: SessionRoot, on link: URL, waitForRuntime: Bool = true
+    ) -> Bool {
         if let session = sessions[root.key] as? FolderSession {
-            recentFolders.noteOpened(root.url, isOpen: true)
-            return session.open(link: link)
+            showOpened(session, in: .link(link, showingProgress: !waitForRuntime), as: .opened)
+            return true
         }
-        guard selection.setupForOpening(link) != nil, let session = session(for: root, link: link) else {
-            if !selection.isBusy { showSettings(nil) }
-            return
+        let setup = waitForRuntime ? selection.setupForOpening(link) : operations.launchableSetup()
+        guard setup != nil, let session = session(for: root, link: link) else {
+            if waitForRuntime, !selection.isBusy { showRuntimeSettings() }
+            return false
         }
-        let window = session.makeWindow()
-        if let checkout = checkout(of: root.url) {
-            AppLog.app.info(
-                "\(root.key, privacy: .public): its mirror opens as a tab of the checkout \(checkout.root.lastPathComponent, privacy: .private)")
-            folderWindows.place(window, besides: checkout)
-        } else {
-            folderWindows.place(window)
-        }
-        Task {
-            await session.startServer()
-            self.recentFolders.refreshAfterOpen()
-        }
-    }
-
-    /// The open checkout of `repository` whose window a new window of its mirror joins as
-    /// a tab, or nil (`CheckoutWindow`).
-    private func checkout(of repository: URL) -> FolderSession? {
-        let open = folderWindows.openFolders.byRecency.compactMap { sessions[$0] as? FolderSession }
-        let candidates = open.map { session in
-            CheckoutWindow.Candidate(
-                key: session.path, root: session.served, repository: session.title.identity.repository,
-                isShown: session.pages.contains { $0.host?.window?.isVisible == true })
-        }
-        return CheckoutWindow.host(for: repository, among: candidates).flatMap { sessions[$0] as? FolderSession }
+        showOpened(session, in: .link(link, showingProgress: !waitForRuntime), as: .opened)
+        Task { await session.startServer() }
+        return true
     }
 
     private func noteLinkProblem(_ alert: LinkAlert) {
@@ -637,7 +718,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "Metabrowser has no copy of \(name) yet. Opening this link clones the repository into metab’s cache, and reads it and its pull requests with your gh sign-in."
         alert.addButton(withTitle: "Cancel")  // the first button is the default
         alert.addButton(withTitle: "Clone and Open")
+        cloneQuestionAlert = alert
+        defer { cloneQuestionAlert = nil }
         let clone = alert.runModal() == .alertSecondButtonReturn
+        guard clones.asking == root else { return false }
         AppLog.app.info("\(name, privacy: .public): clone \(clone ? "confirmed" : "declined", privacy: .public)")
         return clone
     }
@@ -659,8 +743,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             accepted: { [weak self] in self?.operations.launchableSetup() })
         session.onWaitingForRuntime = { [weak self] in
             // A search, recheck, or choice that is running settles it, and opens Settings if it finds nothing.
-            if self?.selection.isBusy == false { self?.showSettings(nil) }
+            if self?.selection.isBusy == false { self?.showRuntimeSettings() }
         }
+        session.onOpenLog = { [weak self] in self?.openAppFile($0) }
         session.onRootRefused = { [weak self] refused in self?.folderWindows.rootRefused(refused) }
         session.onLinkNotFound = { [weak self] missing, link, outcome in
             let name = missing.served.identity().fullName
@@ -730,9 +815,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             })
     }
 
-    /// Carries out a choice made in the folder chooser of `window`, or of the window the
-    /// Switch Folder panel was opened over (`FolderChooser.action`).
-    func choose(_ action: FolderChooser.Action, in window: BrowserWindowController?) {
+    /// Carries out a choice from the title menu or the Switch Folder panel over `window`.
+    private func choose(_ action: FolderChooser.Action, in window: BrowserWindowController?) {
         let open = { (key: String) in self.folderSessions.first { $0.path == key } }
         switch action {
         case .nothing:
@@ -740,23 +824,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .showHere(let key):
             guard let window, let session = open(key) else { return }
             AppLog.app.info("switching a window to \(session.folderName, privacy: .public)")
-            folderWindows.switchWindow(window, to: session)
+            showOpened(session, in: .window(window, page: nil), as: .opened)
         case .bringForward(let key):
-            open(key)?.showFrontWindow()
+            guard let session = open(key) else { return }
+            showOpened(session, in: .front(page: nil), as: .opened)
         case .newWindow(let key):
             guard let session = open(key) else { return }
-            // A folder in the background moves its page to the new window; one shown
-            // elsewhere gets a second page.
-            if session.isInBackground {
-                session.showFrontWindow()
-            } else {
-                folderWindows.place(session.makeWindow())
-            }
+            showOpened(session, in: .newWindow, as: .opened)
         case .openHere(let url):
-            recentFolders.openListed(url) { [weak self] in self?.request($0, into: window) }
+            recentFolders.openListed(url) { [weak self] in self?.requestRecent($0, into: window) }
         case .openInNewWindow(let url):
-            recentFolders.openListed(url) { [weak self] in self?.request($0) }
+            recentFolders.openListed(url) { [weak self] in self?.requestRecent($0) }
         }
+    }
+
+    /// Reopens the canonical repository the user chose in Open Recent, the Dock menu,
+    /// or the folder chooser. A recent folder follows the usual native folder path.
+    private func requestRecent(_ url: URL, into window: BrowserWindowController? = nil) {
+        guard !isQuitting else { return }
+        guard let repository = PresentPlan.repositoryURL(url.absoluteString) else {
+            return request(url, into: window, as: .opened)
+        }
+        recheckChangedRuntime()
+        let plan = PresentPlan(kind: .repository, repository: repository, link: repository)
+        guard !openEntered(plan) else { return }
+        _ = selection.setupForOpening(repository)
+        if selection.waitingFolders.contains(repository) { waitingRecentRepositories.insert(repository) }
+        if selection.droppedLinks > 0 { showNextLinkModal() }
+        if !selection.isBusy { showRuntimeSettings() }
     }
 
     /// File > Close Folder, for the folder the key window shows. Returns false, having
@@ -769,7 +864,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func restoreLastSession() {
-        folderWindows.restore { [weak self] root in self?.session(for: root) }
+        folderWindows.restore { [weak self] root in
+            self?.recentFolders.shown(root, .restored)
+            return self?.session(for: root)
+        }
     }
 
     private func refuse(_ message: String, _ detail: String) {
@@ -796,9 +894,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Opens the folders that waited for a runtime, each in the window it was asked to
-    /// open in if that window is still open.
+    /// open in, if one was named and is still open.
     private func openReleased(_ folders: [URL]) {
-        for (folder, window) in waitingWindows.release(folders) { request(folder, into: window) }
+        for (folder, window) in waitingWindows.release(folders) {
+            if waitingRecentRepositories.remove(folder) != nil {
+                requestRecent(folder, into: window)
+            } else {
+                request(folder, into: window, as: .opened)
+            }
+        }
     }
 
     @objc func openFolder(_ sender: Any?) {
@@ -814,15 +918,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.message = "Choose a folder to browse with Metabrowser, or a file to see in its folder."
         panel.begin { [weak self] response in
             guard response == .OK else { return }
-            panel.urls.forEach { self?.request($0) }
+            panel.urls.forEach { self?.request($0, as: .opened) }
         }
     }
 
     // MARK: - Runtime
 
-    /// A search the launch, Find Again, or the watch starts (`RuntimeOperations`). It
-    /// counts as running before this returns, so a folder requested in the same run-loop
-    /// turn waits for it.
+    /// A search the launch, Refresh in Settings > Setup, or the watch starts
+    /// (`RuntimeOperations`). It counts as running before this returns, so a folder
+    /// requested in the same run-loop turn waits for it.
     private func beginDiscovery() {
         guard !selection.isSearching else { return }
         runtimeModel.notice = nil
@@ -842,9 +946,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch (finish.operation, finish.outcome) {
         case (_, .adopted(let found)):
             adopted(found, opening: finish.released)
+            if let request = waitingEnteredLink { checkEnteredLink(request) }
             switch finish.operation {
             case .search:
-                if showPanelAfterDiscovery, sessions.openServers.isEmpty, selection.waitingFolders.isEmpty, linksAreIdle {
+                if showPanelAfterDiscovery, sessions.openServers.isEmpty, selection.waitingFolders.isEmpty,
+                   linksAreIdle, !hasPendingEnteredLink {
                     openFolder(nil)
                 }
                 showPanelAfterDiscovery = false
@@ -863,8 +969,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Folders already open keep their servers; new ones wait for a runtime.
             AppLog.app.error("no usable metab in \(report.tried.count) places")
             lastLoginPath = report.loginPath
+            failEnteredRuntimeWait()
             await prepareGuide()
-            showSettings(nil)
+            showRuntimeSettings()
         case (.recheck(let path, let result), .notFound):
             AppLog.app.error(
                 "\(path, privacy: .public) is no longer usable (\(RuntimeView.describe(result), privacy: .public)); searching again"
@@ -873,8 +980,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             runtimeModel.notice = MetabRequirement.flagShortfall(version).map {
                 "\(path) is metab \(version), \($0), which Metabrowser needs."
             } ?? "\(path) is metab \(version), and Metabrowser needs \(MetabRequirement.minimum) or later."
+            if !selection.needsRecheck && !selection.needsSearch { failEnteredRuntimeWait() }
         case (.choice(let path), .rejected(let rejected)):
             runtimeModel.notice = "\(path) is not a working metab: \(RuntimeView.describe(rejected))."
+            if !selection.needsRecheck && !selection.needsSearch { failEnteredRuntimeWait() }
         case (.search, _):
             AppLog.app.info("a search finished after a newer choice; its result is dropped")
         case (.recheck, _):
@@ -908,6 +1017,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The Settings window shows what `selection` holds, and the watch follows it.
     private func presentRuntime() {
+        checkSetupModel.withholdUnless(selection.launchableSetup, app: appIdentity)
         runtimeModel.setup = selection.setup
         runtimeModel.isSearching = selection.isSearching
         runtimeModel.isChoosing = selection.isChoosing
@@ -915,18 +1025,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rewatch()
     }
 
+    /// Metabrowser > Settings…: the pane it showed last.
     @objc func showSettings(_ sender: Any?) {
-        if runtimeWindow == nil {
-            runtimeWindow = RuntimeWindowController(
-                model: runtimeModel,
-                actions: RuntimeActions(
-                    findAgain: { [weak self] in self?.beginDiscovery() },
-                    choose: { [weak self] in self?.chooseRuntime() },
-                    checkSetup: { [weak self] in self?.showCheckSetup(nil) },
-                    revealLogs: { [weak self] in self?.revealLogsFolder(nil) }))
+        showSettings(tab: nil)
+    }
+
+    /// Settings > Setup, where a missing or rejected `metab` is explained and another
+    /// found or chosen: what every start, link, and menu item that needs a runtime opens.
+    func showRuntimeSettings() {
+        showSettings(tab: .setup)
+    }
+
+    private func showSettings(tab: SettingsTab?) {
+        if settingsWindow == nil {
+            let window = SettingsWindowController(
+                runtime: runtimeModel,
+                runtimeActions: RuntimeActions(
+                    refresh: { [weak self] in
+                        self?.beginDiscovery()
+                        if case .unavailable = self?.pluginList.answer { self?.pluginList.refresh() }
+                    },
+                    choose: { [weak self] in self?.chooseRuntime() }),
+                plugins: pluginList,
+                checkSetup: checkSetupModel,
+                checkSetupActions: CheckSetupActions(refresh: { [weak self] in self?.runCheckSetup() }),
+                folders: SettingsFolders(
+                    cacheDirectory: appIdentity.cacheDirectory(),
+                    logsDirectory: appIdentity.logsDirectory(),
+                    openBuiltinPlugins: { [weak self] in self?.openAppFile($0) },
+                    openCacheFolder: { [weak self] in self?.openCacheFolder(nil) },
+                    openLogsFolder: { [weak self] in self?.openLogsFolder(nil) }))
+            // Check Setup runs each time its pane comes on screen, unless a run is under way.
+            window.onShow = { [weak self] shown in
+                if shown == .checkSetup { self?.runCheckSetup() }
+            }
+            settingsWindow = window
         }
-        runtimeWindow?.showWindow(nil)
-        runtimeWindow?.window?.makeKeyAndOrderFront(nil)
+        settingsWindow?.show(tab)
     }
 
     private func chooseRuntime() {
@@ -952,45 +1087,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         await operations.choose(path)
     }
 
-    /// Help > Check Setup…: runs `metab --doctor --json` each time the window comes on
-    /// screen, unless a run is under way, and shows its report (`DoctorRun`).
+    /// Help > Check Setup…: Settings > Check Setup, which runs `metab --doctor --json` each
+    /// time it comes on screen, unless a run is under way, and shows its report (`DoctorRun`).
     @objc func showCheckSetup(_ sender: Any?) {
-        if checkSetupWindow == nil {
-            checkSetupWindow = CheckSetupWindowController(
-                model: checkSetupModel,
-                actions: CheckSetupActions(
-                    checkAgain: { [weak self] in self?.runCheckSetup() },
-                    openSettings: { [weak self] in self?.showSettings(nil) }))
-        }
-        runCheckSetup()
-        checkSetupWindow?.showWindow(nil)
-        checkSetupWindow?.window?.makeKeyAndOrderFront(nil)
+        showSettings(tab: .checkSetup)
     }
 
     private func runCheckSetup() {
-        guard checkSetupRun == nil else { return }
-        let setup = selection.setup
-        let model = checkSetupModel
-        model.header = DoctorRun.header(app: appIdentity, setup: setup)
-        model.hasRuntime = setup != nil
-        guard let setup else {
-            model.answer = nil
-            return
-        }
-        model.isRunning = true
-        checkSetupRun = Task { [weak self] in
-            let result = await CommandRunner.run(
-                DoctorRun.spec(
-                    setup: setup, inherited: ProcessInfo.processInfo.environment, appBundle: Bundle.main.bundlePath),
-                timeout: DoctorRun.timeout)
-            let answer = DoctorRun.answer(result)
-            if case .unreadable(let reason, _) = answer {
-                AppLog.app.error("metab --doctor --json \(reason, privacy: .public)")
-            }
-            model.answer = answer
-            model.isRunning = false
-            self?.checkSetupRun = nil
-        }
+        checkSetupModel.refresh(
+            app: appIdentity, inherited: ProcessInfo.processInfo.environment, appBundle: Bundle.main.bundlePath,
+            eligible: { [weak self] in
+                guard let self, !isQuitting else { return nil }
+                recheckChangedRuntime()
+                return operations.launchableSetup()
+            })
     }
 
     // MARK: - Watching the Runtime
@@ -1007,6 +1117,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 self?.lookForRuntimeChanges()
             }
+        }
+    }
+
+    /// Open requests check immediately because the watch waits for files to settle.
+    private func recheckChangedRuntime() {
+        if let runtime = selection.setup?.runtime, !selection.isUnverified,
+           !runtime.isCurrent(fingerprint: FileFingerprint.of(runtime.executable)) {
+            beginRecheck()
         }
     }
 
@@ -1083,7 +1201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Offers to restart the open servers that `current`'s executable started at another
     /// version. Restarting them is the user's choice: a restart reloads every window. A
-    /// folder whose server never started, such as a restored one waiting for its tab, is
+    /// folder whose server never started, such as a restored one not yet brought forward, is
     /// not offered, and one waiting for a runtime starts from `current` anyway.
     ///
     /// The offer is a sheet, not `runModal`: this runs inside a main-actor task, and a
@@ -1113,7 +1231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // may have come since. With no runtime accepted now, nothing is stopped.
             guard let latest = operations.launchableSetup()?.runtime else {
                 AppLog.app.error("not restarting after the upgrade: no metab Metabrowser can run is selected now")
-                if !selection.isBusy { showSettings(nil) }
+                if !selection.isBusy { showRuntimeSettings() }
                 return
             }
             let folders = folderSessions
@@ -1123,28 +1241,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - About and Help
 
-    /// The standard About panel, which reads the version and build from the bundle,
-    /// with the build variant and a link to the repository.
+    /// The standard About panel, showing the version (with `-dev` for development builds),
+    /// build number, and short commit hash on the standard version line, plus the author's
+    /// credit and a link to the repository.
     @objc func showAbout(_ sender: Any?) {
         let centered = NSMutableParagraphStyle()
         centered.alignment = .center
         let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        let credits = NSMutableAttributedString(string: appIdentity.buildLine + "\n\n", attributes: [
+        let credit: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: NSColor.secondaryLabelColor,
+            .foregroundColor: NSColor.labelColor,
             .paragraphStyle: centered,
-        ])
+        ]
+        let credits = NSMutableAttributedString(string: "By ", attributes: credit)
+        credits.append(NSAttributedString(string: ProjectLinks.authorName, attributes: [
+            .font: font,
+            .link: ProjectLinks.author,
+            .paragraphStyle: centered,
+        ]))
+        credits.append(NSAttributedString(string: "\n", attributes: credit))
         let repository = ProjectLinks.repository
         credits.append(NSAttributedString(string: repository.absoluteString, attributes: [
             .font: font,
             .link: repository,
             .paragraphStyle: centered,
         ]))
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: appIdentity.name, .credits: credits])
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: appIdentity.name,
+            .applicationVersion: appIdentity.aboutApplicationVersion,
+            .version: appIdentity.aboutBuildVersion,
+            .credits: credits,
+        ])
     }
 
     /// Creates the folder first, since it holds nothing until a folder has been served.
-    @objc func revealLogsFolder(_ sender: Any?) {
+    @objc func openLogsFolder(_ sender: Any?) {
         let directory = appIdentity.logsDirectory()
         do {
             try FileManager.default.createDirectory(
@@ -1156,7 +1287,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 "\(directory.path(percentEncoded: false)) could not be created: \(error.localizedDescription) "
                     + "Check that ~/Library/Logs is a folder you can write to.")
         }
-        NSWorkspace.shared.open(directory)
+        openAppFile(directory)
+    }
+
+    /// Opens the Metabrowser repository cache folder so the user can browse it directly,
+    /// creating an owner-only directory first if no repository has been cached yet.
+    @objc func openCacheFolder(_ sender: Any?) {
+        let directory = appIdentity.cacheDirectory()
+        do {
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        } catch {
+            AppLog.app.error("could not create the cache folder: \(error, privacy: .public)")
+            return refuse(
+                "Could not open the cache folder",
+                "\(directory.path(percentEncoded: false)) could not be created: \(error.localizedDescription) "
+                    + "Check that ~/.cache is a folder you can write to.")
+        }
+        openAppFile(directory)
+    }
+
+    /// App-owned diagnostics open in their own folder, outside Open Recent. If no
+    /// runtime can serve them, keep Finder recovery explicit so logs remain reachable.
+    private func openAppFile(_ url: URL) {
+        let path = FileChecks.canonicalPath(url.path(percentEncoded: false))
+        guard let target = OpenTarget.resolve(path, kind: OpenTarget.Kind(of: path), openRoots: [String]()) else {
+            return request(url, inOwnFolder: true, as: .openedForTheApp)
+        }
+        let existing = sessions[SessionRoot.folder(URL(filePath: target.root)).key] as? FolderSession
+        recheckChangedRuntime()
+        if existing?.isServing == true || operations.launchableSetup() != nil {
+            request(url, inOwnFolder: true, as: .openedForTheApp, finderRecovery: url)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Metabrowser needs metab to open this location"
+        alert.informativeText = "Choose a working metab in Settings > Setup to browse \(url.lastPathComponent). "
+            + "You can also reveal it in Finder while repairing the runtime.\n\n\(path)"
+        alert.addButton(withTitle: "Open Setup…")
+        alert.addButton(withTitle: "Reveal in Finder")
+        alert.addButton(withTitle: "Cancel")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: showRuntimeSettings()
+        case .alertSecondButtonReturn: NSWorkspace.shared.activateFileViewerSelecting([url])
+        default: break
+        }
     }
 
     /// Help > Open Event Log: Metabrowser's own log of what its servers did, in a Metabrowser
@@ -1167,7 +1342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// say, is told in an alert, not left as a menu item that does nothing.
     @objc func openEventLog(_ sender: Any?) {
         guard let setup = selection.setup else {
-            if !selection.isBusy { showSettings(nil) }
+            if !selection.isBusy { showRuntimeSettings() }
             return
         }
         let folder = appIdentity.supportDirectory()
@@ -1179,7 +1354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onRunLoop { [weak self] in
                 switch EventLogLocation.action(for: answer) {
                 case .open(let segment):
-                    self?.request(segment, inOwnFolder: true, remember: false)
+                    self?.request(segment, inOwnFolder: true, as: .openedForTheApp)
                 case .tell(let title, let message):
                     if case .unavailable(let reason) = answer {
                         AppLog.app.error("could not ask metab where the event log is: \(reason, privacy: .public)")

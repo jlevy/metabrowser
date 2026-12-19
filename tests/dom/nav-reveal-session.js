@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: navigating to an item reveals it in the navigation pane, on the
 // production code (docs/design-system.md, "Navigation Reveals the Item").
 //
@@ -51,6 +52,13 @@
 // after a newer navigation, a filter the reader picks, or the panel was hidden, over the
 // route's windows and the catalog's one-row lookups; a row the list moved for takes focus
 // only while focus is where the move left it.
+//
+// `a link's address`, the part `links` prints, opens by a plain click on a link in a text
+// an address Pulls or Commits holds, through the SDK's `navigation.openRoute` and
+// static/main-tabs.js's `openRoute` over the same tabs: a commit, another commit, a pull
+// request, another tab of the one shown, another pull request, the list, and a stack's
+// page, each pushing one entry and landing as a tab's destination lands, and the addresses
+// it leaves to the browser, which move, write, and tell nothing.
 //
 // `invariants` are relations every step holds.
 
@@ -107,6 +115,9 @@ function createContext(document, address, modules) {
     setTimeout: () => 0,
     clearTimeout() {},
     location: {
+      get href() {
+        return location.href;
+      },
       get pathname() {
         return location.pathname;
       },
@@ -215,14 +226,11 @@ function ruleStory() {
 
 // ── The tabs ──────────────────────────────────────────────────────
 
-async function tabsStory() {
-  const document = new FakeDocument();
-  const context = createContext(document, "/view/README.md", [
-    "navigation.js",
-    "pull-route.js",
-    "main-tabs.js",
-    "pulls-nav.js",
-  ]);
+/**
+ * The shell's navigation pane over *document*: its three tabs with Files in front, the
+ * scroller that holds their panels, and the reading pane, which has focus.
+ */
+function navigationPane(document) {
   const navBar = element(document, "div", { class: "nav-tab-bar", role: "tablist" });
   for (const [id, label] of [
     ["files", "Files"],
@@ -254,28 +262,15 @@ async function tabsStory() {
   document.body.append(element(document, "nav", { class: "tree-pane" }, navBar, treeContent));
   document.body.append(reading);
   reading.focus();
+  return { treeContent, reading };
+}
 
-  const told = [];
-  let restores = 0;
-  const mainTabs = context.MetabrowserMainTabs.create({
-    cancelPreview: () => told.push("the pane given up"),
-    filesShown() {},
-    filesHidden() {},
-    flushPull() {},
-    focusFilesRow: () => false,
-    isGitHistoryLanding: () => false,
-    isPullAddress: (pathname) => pathname.startsWith("/pull/") || pathname === "/pulls",
-    openHome: () => Promise.resolve(),
-    restore() {
-      restores += 1;
-      return Promise.resolve();
-    },
-    async revealFile(how) {
-      told.push(`Files: reveal ${context.location.pathname}, scroll ${how.scroll}`);
-    },
-    scrollShadow() {},
-  });
-  context.mainTabs = mainTabs;
+/**
+ * static/pulls-nav.js's tab under *mainTabs*, whose view is the Pulls panel's own
+ * controller over the recorded lists: it decides whether a row is revealed, and what the
+ * host tells the view is *told* as it is told.
+ */
+function pullsTab(context, document, mainTabs, treeContent, told) {
   const nav = context.MetabrowserPullsNav.createPullsNav({
     routes: context.MetabrowserPullRoute,
     location: () => ({ pathname: context.location.pathname, search: context.location.search }),
@@ -325,6 +320,41 @@ async function tabsStory() {
     routeChanged: nav.routeChanged,
   });
   nav.start();
+  return nav;
+}
+
+async function tabsStory() {
+  const document = new FakeDocument();
+  const context = createContext(document, "/view/README.md", [
+    "navigation.js",
+    "pull-route.js",
+    "main-tabs.js",
+    "pulls-nav.js",
+  ]);
+  const { treeContent, reading } = navigationPane(document);
+
+  const told = [];
+  let restores = 0;
+  const mainTabs = context.MetabrowserMainTabs.create({
+    cancelPreview: () => told.push("the pane given up"),
+    filesShown() {},
+    filesHidden() {},
+    flushPull() {},
+    focusFilesRow: () => false,
+    isGitHistoryLanding: () => false,
+    isPullAddress: (pathname) => pathname.startsWith("/pull/") || pathname === "/pulls",
+    openHome: () => Promise.resolve(),
+    restore() {
+      restores += 1;
+      return Promise.resolve();
+    },
+    async revealFile(how) {
+      told.push(`Files: reveal ${context.location.pathname}, scroll ${how.scroll}`);
+    },
+    scrollShadow() {},
+  });
+  context.mainTabs = mainTabs;
+  const nav = pullsTab(context, document, mainTabs, treeContent, told);
   // The Commits panel, which reveals a commit from its own landing (git-panel.js).
   mainTabs.register({ id: "git", label: "Commits", onFirstShow: null });
   await settle();
@@ -480,6 +510,250 @@ async function tabsStory() {
     return mainTabs.reveal("address");
   });
   return { steps, "tab switches restored the address": restores };
+}
+
+// ── A link's address ──────────────────────────────────────────────
+
+/**
+ * A link in a text opens an address Pulls or Commits holds in place, through the SDK's
+ * `navigation.openRoute` (static/navigation.js) and the tab controller's `openRoute`
+ * (static/main-tabs.js), loaded whole with static/pull-route.js and static/pulls-nav.js, as
+ * a plain click on such a link asks it (static/repository-links.js, `enhance`, and the
+ * Markdown plugin's link-enhancer.js). Each step prints its answer, the address and the tab
+ * in front after it, how many history entries it pushed, and what the shell's parts were
+ * asked: a pull request's page writing its place into its entry, the pane given up on a
+ * switch of tab, the pane applying the address (app.js's `applyNavigationTarget`, which the
+ * controller's `restore` runs), the Commits panel's landing (git-panel.js's
+ * `restoreCommitLanding`, the one Back runs), and what the Pulls tab's view was told.
+ */
+/**
+ * A switch to Pulls that would land on the list lands on the top pull request instead, as
+ * Commits lands on the newest commit (main-tabs.js, `openMainTab`): a pane that only said
+ * to choose one read as a page that had not loaded. While the list holds no pull request,
+ * it lands on the list.
+ */
+async function landingStory() {
+  /** @param {() => string | null} landingHref */
+  const switchToPulls = async (landingHref) => {
+    const document = new FakeDocument();
+    const context = createContext(document, "/view/README.md", [
+      "navigation.js",
+      "pull-route.js",
+      "main-tabs.js",
+    ]);
+    navigationPane(document);
+    const mainTabs = context.MetabrowserMainTabs.create({
+      cancelPreview() {},
+      filesShown() {},
+      filesHidden() {},
+      flushPull() {},
+      focusFilesRow: () => false,
+      isGitHistoryLanding: () => false,
+      isPullAddress: (pathname) => pathname.startsWith("/pull/") || pathname === "/pulls",
+      openHome: () => Promise.resolve(),
+      restore: () => Promise.resolve(),
+      async revealFile() {},
+      scrollShadow() {},
+    });
+    context.MetabrowserPullsNav = Object.freeze({ routeChanged() {}, landingHref });
+    mainTabs.register({ id: "pulls", label: "Pulls", onFirstShow: null, reveal() {} });
+    await settle();
+    mainTabs.open("pulls");
+    await settle();
+    return {
+      address: context.location.pathname + context.location.search,
+      tab: mainTabs.active(),
+      // The list's entry is marked as a landing, which the list replaces with its top pull
+      // request once it draws one (pulls-panel.js, landOnTop).
+      landing: context.history.state?.pullsLanding === true,
+    };
+  };
+  const story = {
+    "the list holds pull requests: the top one's page": await switchToPulls(() => "/pull/9"),
+    "the list holds none yet: the list": await switchToPulls(() => null),
+  };
+  assert.deepEqual(story["the list holds pull requests: the top one's page"], {
+    address: "/pull/9",
+    tab: "pulls",
+    landing: false,
+  });
+  assert.deepEqual(story["the list holds none yet: the list"], {
+    address: "/pulls",
+    tab: "pulls",
+    landing: true,
+  });
+  return story;
+}
+
+async function linksStory() {
+  const document = new FakeDocument();
+  const context = createContext(document, "/view/README.md", [
+    "navigation.js",
+    "pull-route.js",
+    "main-tabs.js",
+    "pulls-nav.js",
+  ]);
+  const { treeContent, reading } = navigationPane(document);
+  const navigation = context.MetabrowserNavigationRoute.navigation;
+  const routes = context.MetabrowserPullRoute;
+  const told = [];
+  let pushed = 0;
+  const write = context.history.pushState;
+  context.history.pushState = (state, title, href) => {
+    pushed += 1;
+    write(state, title, href);
+  };
+  context.history.replaceState = write;
+  // The Commits panel's landing on a commit's address, as Back and a tab's switch run it.
+  context.MetabrowserGitPanel = {
+    async restoreCommitLanding() {
+      const commit = context.MetabrowserNavigationRoute.parseCommit(context.location.pathname);
+      if (commit !== null) {
+        told.push(`Commits: selects ${commit.revision.slice(0, 7)} and reveals its row`);
+      }
+    },
+  };
+  const address = () => `${context.location.pathname}${context.location.search}`;
+  /** @type {ReturnType<typeof context.MetabrowserMainTabs.create> | null} */
+  let mainTabs = null;
+
+  const steps = [];
+  const refused = [];
+  /** A plain click on a link to *href*: *reveals*, for one that names a pull request. */
+  const click = async (what, href, { reveals = null } = {}) => {
+    const before = {
+      address: address(),
+      hash: context.location.hash,
+      tab: mainTabs?.active() ?? "files",
+      pushed,
+    };
+    const opened = navigation.openRoute(href);
+    await settle();
+    // The Pulls view tells the reveal its own read of the list makes and the current row
+    // the host gives it, which nothing orders against each other (its controller starts
+    // unawaited, as pulls-panel.js mounts it), so its lines are kept together, sorted,
+    // after the shell's, which keep their order.
+    const said = told.splice(0);
+    const view = said.filter((line) => line.startsWith("Pulls: ")).sort();
+    said.splice(0, said.length, ...said.filter((line) => !line.startsWith("Pulls: ")), ...view);
+    const after = { address: address(), tab: mainTabs?.active() ?? "files" };
+    assert.equal(document.activeElement, reading, `${what}: focus stays where the reader reads`);
+    if (!opened) {
+      // The browser follows the link: nothing here moved, wrote, or was told.
+      assert.deepEqual(after, { address: before.address, tab: before.tab }, what);
+      assert.equal(pushed, before.pushed, what);
+      assert.deepEqual(said, [], what);
+      refused.push({ link: what, href });
+      return;
+    }
+    // One entry, the link's own address, as a click on any link pushes; a link to the
+    // address shown opens it again where it is, and pushes none, as `navigation.open` and
+    // a pull request's page push none for the address shown.
+    const again = `${before.address}${before.hash}` === href;
+    assert.equal(pushed - before.pushed, again ? 0 : 1, what);
+    assert.equal(`${after.address}${context.location.hash}`, href, what);
+    if (reveals !== null) {
+      assert.equal(
+        said.some((line) => line.endsWith(" revealed")),
+        reveals,
+        `${what}: ${reveals ? "the row is revealed" : "no row is revealed"} (${said.join("; ")})`,
+      );
+    }
+    steps.push({ step: what, href, address: after.address, tab: after.tab, told: said });
+  };
+
+  await click("the list, before the shell tools have loaded: no controller opens it", "/pulls");
+  mainTabs = context.MetabrowserMainTabs.create({
+    cancelPreview: () => told.push("the pane given up"),
+    filesShown() {},
+    filesHidden() {},
+    // app.js's flushPull: only a pull request's page holding the pane has a place to write.
+    flushPull() {
+      const page = routes.parsePull(context.location.pathname);
+      if (page !== null) {
+        told.push(`#${page.number}'s page writes its place into its entry`);
+      }
+    },
+    focusFilesRow: () => false,
+    isGitHistoryLanding: () => false,
+    isPullAddress: (pathname) => /^\/(pull|stack)\//.test(pathname) || pathname === "/pulls",
+    openHome: () => Promise.resolve(),
+    restore() {
+      told.push(`the pane shows ${address()}`);
+      return Promise.resolve();
+    },
+    async revealFile(how) {
+      told.push(`Files: reveal ${context.location.pathname}, scroll ${how.scroll}`);
+    },
+    scrollShadow() {},
+  });
+  pullsTab(context, document, mainTabs, treeContent, told);
+  await settle();
+  told.length = 0;
+  await click(
+    "a commit, before Git discovery has registered the Commits tab",
+    `/commit/${"b".repeat(40)}`,
+  );
+  mainTabs.register({ id: "git", label: "Commits", onFirstShow: null });
+  await settle();
+  told.length = 0;
+
+  await click(
+    "a Markdown file links a commit: Commits comes to the front and its panel selects it",
+    `/commit/${"b".repeat(40)}`,
+  );
+  await click(
+    "the commit's message links another commit: Commits stays, and its panel claims the pane",
+    `/commit/${"c".repeat(40)}`,
+  );
+  await click(
+    "the message links a pull request: Pulls comes to the front and reveals it",
+    "/pull/8",
+    { reveals: true },
+  );
+  await click(
+    "a document drawn in #8's Changes links #8's Changes: a step within it, nothing revealed",
+    "/pull/8/files",
+    { reveals: false },
+  );
+  await click("the same document links #7: its row is revealed", "/pull/7", { reveals: true });
+  await click(
+    "#7's description links a commit: its page writes its place, and Commits comes to the front",
+    `/commit/${"b".repeat(40)}#diff`,
+  );
+  await click(
+    "the commit's message links the list: Pulls comes to the front, and the pane shows it",
+    "/pulls",
+    { reveals: false },
+  );
+  await click("a link opens a stack's page", "/stack/3", { reveals: false });
+  // A link to the address shown, as a document in a page's own Changes links that page.
+  await click("a link to the stack's page shown opens it again, pushing nothing", "/stack/3");
+  await click("a link opens the list", "/pulls", { reveals: false });
+  await click("a link to the list shown opens it again, pushing nothing", "/pulls");
+  await click("a link opens a changed file of #8", "/pull/8/files/docs/a%20b.md");
+  await click(
+    "a link to the changed file shown opens it again, pushing nothing",
+    "/pull/8/files/docs/a%20b.md",
+  );
+
+  // Each leaves the browser to follow the link.
+  for (const [what, href] of [
+    ["a file's address, which navigation.open opens", "/view/docs/guide.md"],
+    ["the served root's", "/view/"],
+    ["an address on another origin", "https://example.com/pulls"],
+    ["a protocol-relative address, on another origin", "//example.com/pull/8"],
+    ["a backslash the URL parser reads as a second slash", "/\\example.com/pulls"],
+    ["GitHub's page that opens a pull request, which the routes do not read", "/pull/new/topic"],
+    ["a pull request numbered 0", "/pull/0"],
+    ["a tab a stack's page does not have", "/stack/3/checks"],
+    ["a commit's address with no revision", "/commit/"],
+    ["an address no tab holds", "/raw/notes.md"],
+    ["no URL at all", "http://["],
+  ]) {
+    await click(what, href);
+  }
+  return { opened: steps, "the browser follows": refused };
 }
 
 // ── The Files tree ────────────────────────────────────────────────
@@ -944,7 +1218,9 @@ function recordedLists() {
  * story reads them.
  */
 async function recordedPullsController(deps, options) {
-  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href);
+  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href).then(
+    withOperationalRequests,
+  );
   const lists = recordedLists();
   return panel.createPullsController(
     {
@@ -952,13 +1228,11 @@ async function recordedPullsController(deps, options) {
         if (method === "GET" && route.startsWith("/api/plugin/github/pulls?")) {
           const query = new URL(route, "http://x").searchParams;
           const state = query.get("state");
-          if (query.get("limit") === "1") {
-            // The catalog's indexed read, newest first from just above `after`, as
-            // pull_catalog.py's `catalog_window` answers it, over the recorded All list.
+          if (query.has("at")) {
             const all = [...lists.current.body.rows, ...lists.more_window.body.rows];
-            const after = query.has("after") ? Number(query.get("after")) : null;
-            const rows = all.filter((row) => after === null || row.number < after).slice(0, 1);
-            const body = { ...lists.current.body, rows, next_after: null };
+            const position = all.findIndex((row) => row.number === Number(query.get("at")));
+            const rows = position < 0 ? [] : [all[position]];
+            const body = { ...lists.current.body, rows, next_after: null, position };
             return Promise.resolve({ status: 200, etag: null, body });
           }
           const name = route.includes("&after=")
@@ -991,10 +1265,12 @@ async function recordedPullsController(deps, options) {
 }
 
 async function pullsStory() {
-  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href);
+  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href).then(
+    withOperationalRequests,
+  );
   const { createStackIndex } = await import(
     pathToFileURL(path.join(GITHUB, "pull-stacks.js")).href
-  );
+  ).then(withOperationalRequests);
   const stacks = require("../fixtures/github-stacks-responses.json");
   const told = [];
   let model = null;
@@ -1091,8 +1367,8 @@ const MAX_PULL_REQUEST_NUMBER = 9_999_999_999;
  * holds: how many of All's rows, newest first, as a catalog being read from GitHub holds
  * them, the newest number it has read (`newest`, for pull requests opened since, which
  * `publish` reads in), its `epoch`, whether it is complete, which reads fail (a list's
- * name, or `lookup` for the one-row indexed reads), and which are slow (`held`, the same
- * names, or `newest` for the read of the newest row alone): those wait for `release`, and
+ * name, or `lookup` for a PR's position), and which are slow (`held`, the same
+ * names): those wait for `release`, and
  * answer then, from the catalog as it stands, even when the panel has let them go, as an
  * answer already on its way does. A read the panel lets go before it answers is listed as
  * `let go`. Each list's generation moves as pull_catalog.py's `_commit` moves it: a pull
@@ -1103,7 +1379,9 @@ const MAX_PULL_REQUEST_NUMBER = 9_999_999_999;
  * next poll among them.
  */
 async function pullsDepthController(catalog, filter) {
-  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href);
+  const panel = await import(pathToFileURL(path.join(GITHUB, "pulls-panel.js")).href).then(
+    withOperationalRequests,
+  );
   const template = recordedLists().open_current.body;
   const range = (high, low) => Array.from({ length: high - low + 1 }, (_, at) => high - at);
   const every = [...range(3000, 1000)];
@@ -1134,13 +1412,10 @@ async function pullsDepthController(catalog, filter) {
         const name = query.get("state");
         const limit = Number(query.get("limit"));
         const after = query.has("after") ? Number(query.get("after")) : null;
-        const lookup = limit === 1;
-        const kind = lookup ? "lookup" : name;
-        const read = lookup
-          ? after === null
-            ? "lookup: the newest"
-            : `lookup: #${after - 1} or the next older`
-          : `${name}${after === null ? "" : ` after #${after}`}`;
+        const at = query.has("at") ? Number(query.get("at")) : null;
+        const kind = at === null ? name : "lookup";
+        const read =
+          at !== null ? `lookup: #${at}` : `${name}${after === null ? "" : ` after #${after}`}`;
         reads.push(read);
         let answered = false;
         options?.signal?.addEventListener("abort", () => answered || letGo.push(read), {
@@ -1148,13 +1423,9 @@ async function pullsDepthController(catalog, filter) {
         });
         const answer = () => {
           answered = true;
-          return answerOf(name, limit, after, kind);
+          return answerOf(name, limit, after, at, kind);
         };
-        const slow = catalog.held?.has(kind)
-          ? kind
-          : lookup && after === null && catalog.held?.has("newest")
-            ? "newest"
-            : null;
+        const slow = catalog.held?.has(kind) ? kind : null;
         if (slow !== null) {
           return new Promise((resolve) =>
             waiting.push({ kind: slow, answer: () => resolve(answer()) }),
@@ -1188,21 +1459,21 @@ async function pullsDepthController(catalog, filter) {
     { filter, current: null },
   );
   /** The route's answer, from the catalog as it stands when it answers. */
-  function answerOf(name, limit, after, kind) {
+  function answerOf(name, limit, after, at, kind) {
     if (catalog.down.has(kind)) {
       return { status: 500, etag: null, body: null };
     }
-    if (after !== null && after > MAX_PULL_REQUEST_NUMBER) {
-      // pull_list_route.py refuses an `after` past the largest pull request number.
+    if (at !== null && at > MAX_PULL_REQUEST_NUMBER) {
       return { status: 400, etag: null, body: { code: "invalid_request" } };
     }
     const cached = every
       .filter((number) => number <= (catalog.newest ?? Number.POSITIVE_INFINITY))
       .slice(0, catalog.cached);
     const all = cached.filter((number) => name === "all" || state(number) === name);
-    const from = after === null ? 0 : all.findIndex((number) => number < after);
-    const rows = from < 0 ? [] : all.slice(from, from + limit);
-    const last = from >= 0 && from + limit < all.length ? rows[rows.length - 1] : null;
+    const from = after === null ? 0 : all.indexOf(after) + 1;
+    const position = at === null ? -1 : all.indexOf(at);
+    const rows = at === null ? all.slice(from, from + limit) : position < 0 ? [] : [at];
+    const last = at === null && from + limit < all.length ? rows[rows.length - 1] : null;
     const body = {
       ...template,
       list: name,
@@ -1214,6 +1485,7 @@ async function pullsDepthController(catalog, filter) {
       filter_totals: { all: every.length, open: 101, closed: 1900 },
       rows: rows.map(row),
       next_after: last,
+      ...(at === null ? {} : { position: position < 0 ? null : Math.min(position, limit) }),
     };
     return { status: 200, etag: `"${name}:${cached.length}"`, body };
   }
@@ -1385,16 +1657,14 @@ async function pullsDepthStory() {
     complete: true,
     down: new Set(),
     newest: 2990,
-    held: new Set(["newest"]),
   };
   const race = await pullsDepthController(racing, "closed");
   await race.step(
-    "a link names open #2995 under Closed as the catalog reads it in: the lookup of #2995 answers before, and that of the newest row after, so the catalog as the first saw it lacks #2995, and the list says so",
+    "a link names open #2995 under Closed just before the catalog reads it in: the lookup lacks #2995, and the list says so",
     async () => {
       race.controller.setCurrent(2995);
       await settle();
       race.publish();
-      race.release("newest");
     },
   );
   await race.step(
@@ -1584,12 +1854,25 @@ async function main(part = process.argv[2] ?? null) {
     process.stdout.write(`${JSON.stringify(transcript, null, 2)}\n`);
     return;
   }
+  if (part === "links") {
+    const transcript = {
+      "a link's address": await linksStory(),
+      invariants: {
+        "an open pushes one entry, the link's own address, and none for the address shown": true,
+        "an address the shell cannot open in place moves, writes, and tells nothing": true,
+        "no link moves focus": true,
+      },
+    };
+    process.stdout.write(`${JSON.stringify(transcript, null, 2)}\n`);
+    return;
+  }
   if (part !== null) {
-    throw new Error(`Unknown part ${part}; the one part to name is pulls-depth`);
+    throw new Error(`Unknown part ${part}; the parts to name are pulls-depth and links`);
   }
   const transcript = {
     ...ruleStory(),
     tabs: await tabsStory(),
+    "tab landing": await landingStory(),
     "files tree": await filesStory(),
     "pulls list": await pullsStory(),
   };
@@ -1606,6 +1889,9 @@ async function main(part = process.argv[2] ?? null) {
     "a reveal never leaves another row selected": true,
     "a step within the pull request shown reveals no row, and Quick Search for it does": true,
   };
+  // `links` runs here too, after the rest, and prints only when named: the parity registry
+  // runs a session with no part, and its row for the shell's opener reads this run.
+  await linksStory();
   process.stdout.write(`${JSON.stringify(transcript, null, 2)}\n`);
 }
 

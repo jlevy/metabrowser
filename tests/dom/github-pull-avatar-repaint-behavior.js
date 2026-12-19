@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Each avatar's loading policy, by where the page places it (docs/design-system.md,
 // "A Repaint Keeps Its Images"), and which of the header's nodes each repaint keeps.
 //
@@ -126,7 +127,7 @@ const PARTS = {
   "ref menu triggers": "git-ref-action",
   "opened row": "github-pull-quiet",
   labels: "github-pull-label",
-  Refresh: "github-pull-refresh",
+  "Retry or Fetch": "github-pull-remedy",
 };
 
 async function run() {
@@ -175,7 +176,7 @@ async function run() {
   };
   const page = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   // authorLabel itself, which the Pulls list's rows share, is pinned in
   // github-pull-stack-mount-behavior.js; this is what the page's repaints create with it.
   const container = new Node("main");
@@ -198,7 +199,10 @@ async function run() {
         },
       }),
       ...require("./sdk-ref-fixture.js").refHelpers(document),
-      formatAge: () => ({ label: "now", className: "age" }),
+      ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+        label: "now",
+        className: "age",
+      })),
       formatTimestamp: () => "now",
       navigation: { href: () => "/view/" },
       sourceKind: () => "git_revision",

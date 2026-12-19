@@ -33,6 +33,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import timedelta
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +44,11 @@ from metabrowser import server
 from metabrowser.builtin_plugins.github import gh, pull_list, pull_list_refresh, pulls
 from metabrowser.builtin_plugins.github.gh_lists import utc_stamp
 from metabrowser.builtin_plugins.github.pull_catalog import CATALOG_PROJECTION
-from metabrowser.builtin_plugins.github.pull_list import ListedRepository, write_list_refresh
+from metabrowser.builtin_plugins.github.pull_list import (
+    ListedRepository,
+    read_list_refresh,
+    write_list_refresh,
+)
 from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
 from metabrowser.builtin_plugins.github.served_pull import ServedPulls
 from metabrowser.cache.acquire import acquire_source
@@ -61,8 +66,10 @@ from tests.github_pull_fixture import (
     DEFAULT_BRANCH,
     FETCHED_AT,
     Origin,
+    catalog_entries,
     generated_item,
     install_fake_gh,
+    list_page,
     logged_gh_calls,
     scenario,
     seed_catalog,
@@ -78,6 +85,7 @@ PREFIX_RECORDING = "github-pulls-catalog-prefix-responses.json"
 TRANSCRIPT = "cli-ui-github-pulls-panel.tryscript.md"
 _PULLS = "/api/plugin/github/pulls"
 _REFRESH = "/api/plugin/github/pulls-refresh"
+_STATUSES = "/api/plugin/github/pull-statuses"
 pytestmark = [
     needs_git,
     pytest.mark.skipif(os.name != "posix", reason="the fake gh is a POSIX script"),
@@ -147,6 +155,8 @@ def _record(
     )
     clock = [FETCHED_AT]
     monkeypatch.setattr(pull_list, "utc_now", lambda: clock[0])
+    elapsed = count(step=300_000_000)
+    monkeypatch.setattr(pull_list_refresh, "monotonic_ns", elapsed.__next__)
     monkeypatch.setattr(pulls, "utc_now", lambda: clock[0])
     online = scenario(origin)
 
@@ -209,10 +219,28 @@ def _record(
                     assert time.monotonic() < deadline, "the catalog job did not finish"
                     time.sleep(0.01)
 
+            def scan_ended() -> None:
+                """Wait for the scan of the open pull requests' statuses a list ask starts
+                beside the list's job, so the next recorded ask finds none running: whether it
+                answers ``joined`` or what the scan's schedule says is then the story's, and
+                not the race of that scan's end with the test thread (mb-3n21)."""
+
+                deadline = time.monotonic() + 50
+                while client.get(_STATUSES, params={"numbers": "1"}).json()["scanning"]:
+                    assert time.monotonic() < deadline, "the status scan did not finish"
+                    time.sleep(0.01)
+
+            def calls() -> list[str]:
+                """What gh was asked, once the scan a list ask starts has ended: its pages are
+                this step's."""
+
+                scan_ended()
+                return logged_gh_calls(tmp_path)
+
             repository = ListedRepository(home, published.slug, "octo", "demo")
             recorded["absent"] = read()
             recorded["landing_absent"] = read(limit="0")
-            provider_calls["cold cache reads"] = logged_gh_calls(tmp_path)
+            provider_calls["cold cache reads"] = calls()
             gate.clear()
             recorded["refresh_started"] = ask(state="all", target=500)
             recorded["pending"] = read()
@@ -220,7 +248,7 @@ def _record(
             gate.set()
             settled()
             recorded["current"] = read()
-            provider_calls["catalog backfill"] = logged_gh_calls(tmp_path)
+            provider_calls["catalog backfill"] = calls()
             recorded["more_done"] = read()
             recorded["more_window"] = read(after=str(recorded["current"]["body"]["next_after"]))
             recorded["open_current"] = read(state="open")
@@ -233,9 +261,7 @@ def _record(
             recorded["not_due"] = ask(state="all", target=500)
             assert ask(state="all", target=1000)["body"]["refresh"] == "not_due"
             assert read() == recorded["current"]
-            provider_calls["cached windows, filters, scrolling and reopen"] = logged_gh_calls(
-                tmp_path
-            )
+            provider_calls["cached windows, filters, scrolling and reopen"] = calls()
             recorded["pin_changed"] = _answer(
                 client.get(_PULLS, params={"state": "all"}, headers={PIN_HEADER: "0" * 40})
             )
@@ -247,16 +273,71 @@ def _record(
             gate.set()
             settled()
             recorded["refreshed"] = read()
-            provider_calls["due metadata refresh"] = logged_gh_calls(tmp_path)
+            provider_calls["due metadata refresh"] = calls()
             assert read() == recorded["refreshed"]
-            provider_calls["fresh cached revisit"] = logged_gh_calls(tmp_path)
+            provider_calls["fresh cached revisit"] = calls()
+
+            # The list probe, inside the window of that scan: an automatic ask that finds
+            # GitHub's newest pull request in the catalog starts nothing and moves
+            # `checked_at`, and one that finds a change starts the delta scan at once. The
+            # catalog, its stamp, and the clock are then put back for the stories that follow.
+            from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+
+            catalog_rel = f"sources/{published.slug}/pulls/catalog.sqlite3"
+            probed_catalog = home / catalog_rel
+            probe_snapshot = tmp_path / "before-probes.sqlite3"
+            LOCAL_SQLITE_POOL.export_snapshot(home, catalog_rel, probe_snapshot)
+
+            def restore_catalog(snapshot: Path) -> None:
+                LOCAL_SQLITE_POOL.close_database(home, catalog_rel)
+                for suffix in ("-wal", "-shm", "-journal"):
+                    Path(f"{probed_catalog}{suffix}").unlink(missing_ok=True)
+                probed_catalog.write_bytes(snapshot.read_bytes())
+                probed_catalog.chmod(0o600)
+
+            stamp_before = read_list_refresh(home, published.slug, "all")
+            assert stamp_before is not None
+            scanned_at = clock[0]
+            clock[0] = scanned_at + timedelta(seconds=10)
+            recorded["probe_unchanged"] = ask(state="all", target=500, background=True)
+            unchanged = recorded["probe_unchanged"]["body"]
+            assert (unchanged["refresh"], unchanged["pulls"]["checked_at"]) == (
+                "not_due",
+                utc_stamp(clock[0]),
+            )
+            clock[0] = scanned_at + timedelta(seconds=20)
+            listed = [
+                *online["api"][list_page("all")]["body"],
+                *online["api"][list_page("all", 2)]["body"],
+            ]
+            retitled = [
+                {**item, "title": "Retitled between scans", "updated_at": utc_stamp(clock[0])}
+                if item["number"] == 106
+                else item
+                for item in listed
+            ]
+            answering({**online, "api": {**online["api"], **catalog_entries(retitled)}})
+            recorded["probe_changed"] = ask(state="all", target=500, background=True)
+            assert recorded["probe_changed"]["body"]["refresh"] == "started"
+            settled()
+            recorded["probe_scanned"] = read()
+            recorded["probe_scanned_more"] = read(
+                after=str(recorded["probe_scanned"]["body"]["next_after"]), limit="2"
+            )
+            assert recorded["probe_scanned"]["body"]["rows"][0]["title"] == "Retitled between scans"
+            provider_calls["list probes"] = calls()
+            answering(online)
+            restore_catalog(probe_snapshot)
+            write_list_refresh(home, published.slug, "all", stamp_before)
+            clock[0] = scanned_at
 
             # Two refusals the real worker reaches before asking GitHub anything: a catalog a
             # newer release wrote, and one whose versions cannot be read. Each is asked for
             # through the refresh route, read back through the list route, and the catalog
             # put back as it was for the story that follows.
-            catalog = home / "sources" / published.slug / "pulls" / "catalog.sqlite3"
-            saved = catalog.read_bytes()
+            catalog = probed_catalog
+            saved_snapshot = tmp_path / "before-refusals.sqlite3"
+            LOCAL_SQLITE_POOL.export_snapshot(home, catalog_rel, saved_snapshot)
 
             def newer(db: sqlite3.Connection) -> None:
                 (value,) = db.execute("SELECT value FROM checkpoint").fetchone()
@@ -264,18 +345,21 @@ def _record(
                 db.execute("UPDATE checkpoint SET value=?", (json.dumps(declared),))
                 db.commit()
 
-            def write_ahead_log(db: sqlite3.Connection) -> None:
-                assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+            def unreadable_checkpoint(db: sqlite3.Connection) -> None:
+                db.execute("ALTER TABLE checkpoint RENAME TO kept")
+                db.execute("CREATE VIEW checkpoint AS SELECT id, value FROM kept")
+                db.commit()
 
-            for name, change in (("newer_cache", newer), ("unknown_cache", write_ahead_log)):
+            for name, change in (("newer_cache", newer), ("unknown_cache", unreadable_checkpoint)):
+                LOCAL_SQLITE_POOL.close_database(home, catalog_rel)
                 with contextlib.closing(sqlite3.connect(catalog)) as db:
                     change(db)
                 refused = ask(state="all", target=500, retry=True)
                 assert refused["status"] == 202, refused
                 settled()
                 recorded[f"failed {name}"] = read()
-                provider_calls[f"refused {name}"] = logged_gh_calls(tmp_path)
-                catalog.write_bytes(saved)
+                provider_calls[f"refused {name}"] = calls()
+                restore_catalog(saved_snapshot)
 
             # Actual persisted failure stamps, read through the production cache-only route.
             # Worker/network classification is covered by the catalog backend's own cases.
@@ -317,6 +401,8 @@ def _record(
                 write_list_refresh(home, published.slug, "all", stamp)
                 recorded[f"failed {name}"] = read()
             recorded["rate_limit_holds"] = ask(state="all", target=500, retry=True)
+            # The Refresh starts the scan, which the next recorded ask must not find running.
+            scan_ended()
 
             # The following account story is independent of the saved network hold.
             clock[0] = FETCHED_AT + timedelta(days=2)
@@ -387,6 +473,8 @@ def _record(
 
             gate.set()
             settled()
+            # The resumed job's ask may have started a scan; it ends before the next ask.
+            scan_ended()
             seed_catalog(repository, [], repository_id="R_empty", fetched_at=utc_stamp(clock[0]))
             write_list_refresh(
                 home,
@@ -557,7 +645,29 @@ def test_the_recording_holds_every_failure_the_plan_names() -> None:
 def test_pulls_landing_leaves_connection_status_to_the_sidebar() -> None:
     paint = run_session("github-pulls-panel-session.js", "--part", "all")["paint"]
     assert paint["landing"] == "Select a pull request."
-    assert paint["ready action"] == "Reload"
+    # The list lends the navigation's Refresh the page beside it and itself as it mounts, and
+    # its own part asks nothing while the list loads (static/refresh-plan.js).
+    assert paint["lent to the one Refresh"] == ["page", "pulls"]
+    assert paint["the list's part while the list loads"] == "asks nothing"
+
+
+def test_operational_status_keeps_one_scoped_owner_and_recovery_focus() -> None:
+    story = run_session("github-pulls-panel-session.js", "--part", "all")
+    assert all(story["operationalStatus"].values())
+    visibility = story["operationalVisibility"]
+    assert visibility["hiddenWhileAway"] and visibility["disposed"]
+    assert visibility["unchangedRead"] == 304
+    assert "Could not reach GitHub." in visibility["returned"]
+    recovery = story["paint"]["operational recovery"]
+    assert recovery["heldRows"] > 0
+    assert recovery["browserFailure"] == {
+        "action": "refresh",
+        "scope": "github.pulls",
+        "code": "invalid_response",
+    }
+    assert recovery["retryKeptFocus"] and recovery["retryWasInert"]
+    assert recovery["focusReturnedToList"] and recovery["statusCleared"]
+    assert recovery["contentAdvisorySeparate"]
 
 
 def test_catalog_windows_and_late_request_ownership() -> None:
@@ -620,23 +730,24 @@ def test_viewport_resize_and_distant_focus_keep_the_mounted_window_complete() ->
     assert result == {
         "case": "viewport-height-increase",
         "before": 43,
-        "after": 90,
+        "after": 78,
         "observedRoot": 1,
         "gapStartsAt": None,
         "viewportHeight": 3000,
         "oneVisibleFlash": True,
+        "changedRowFlash": True,
         "retainedReadingPlace": True,
         # The titles of an admitted core batch breathe, with no row busy, until a settled
         # receipt, a new window, or going offline ends it; `beat` is alignRefreshing's one
         # start time ("Refreshing Content" in docs/design-system.md; review A on #354).
         "titleBreathing": {
             "admitted": {
-                "asked": [438, 437, 436, 435],
-                "breathing": [438, 437, 436, 435],
+                "asked": [454, 453, 452, 451],
+                "breathing": [454, 453, 452, 451],
                 "busyRows": 0,
             },
             "settled": [],
-            "moved": {"asked": [372, 371, 370], "breathing": [372, 371, 370]},
+            "moved": {"asked": [404, 403, 402], "breathing": [404, 403, 402]},
             "offline": [],
             "beat": [100, 100, 50, 100],
         },
@@ -648,7 +759,7 @@ def test_setup_guidance_retains_cached_content_and_failure_distinctions() -> Non
         "setupStates": 3,
         "views": 3,
         "nullMessageFallbacks": True,
-        "backendTextPreserved": True,
+        "backendTextWithheld": True,
         "cachedRecordPreserved": True,
         "authUsesNormalizedGuidance": True,
         "otherFailureKindsPreserved": True,
@@ -680,6 +791,22 @@ def test_optional_native_stack_state_is_shared_and_owned() -> None:
         "disposal": True,
         "lateOwnerGuard": True,
         "initialFailureRetry": True,
+        "hiddenReadAhead": True,
+    }
+
+
+def test_a_pull_requests_absent_field_draws_neither_itself_nor_its_dot() -> None:
+    # stackMemberRow's two layouts (docs/design-system.md, "One Order for a Pull Request's
+    # Fields"), over members with and without a place and an author, drawn so or changed to
+    # so: the session asserts each invariant and says which it held.
+    session = run_session("github-stack-member-row-behavior.js")
+    assert session.pop("drawings") == 2 * session.pop("cases")
+    assert session == {
+        "dotsSitBetweenFields": True,
+        "absentFieldsDrawNothing": True,
+        "fieldsKeepTheOneOrder": True,
+        "changedRowsReadAsDrawn": True,
+        "layoutsAgree": True,
     }
 
 
@@ -695,6 +822,8 @@ def test_native_stack_navigation_and_cold_page_skeleton_preserve_cached_content(
         "fileCleared": True,
         "explicitReaderIntent": True,
         "disposedWorkReleased": True,
+        "memberStateTakenBack": True,
+        "recordNotedBack": True,
     }
 
 
@@ -774,6 +903,9 @@ def test_recording_optional_stack_metadata_answers_real_routes(
         refresh()
         present = read("current")
         assert present["stacks"][0]["pulls"] == [6, 7, 8]
+        assert present["stacks"][0]["updated_at"] == generated_item(8)["updated_at"]
+        assert present["stacks"][0]["leaders"]["open"]["number"] == 8
+        assert present["stacks"][0]["leaders"]["all"]["number"] == 8
         response = client.get(
             "/api/plugin/github/stacks",
             headers={
@@ -814,13 +946,29 @@ def test_recording_optional_stack_metadata_answers_real_routes(
         )
         seed_catalog(
             repository,
-            [generated_item(n) | {"title": f"Stack change {n}"} for n in range(6, 11)],
+            [generated_item(n) | {"title": f"Stack change {n}"} for n in (6, 7, 9)]
+            + [
+                generated_item(8) | {"title": "Stack change 8", "updated_at": utc_stamp(clock[0])},
+                generated_item(10)
+                | {
+                    "title": "Stack change 10",
+                    "state": "closed",
+                    "updated_at": utc_stamp(clock[0] + timedelta(seconds=1)),
+                },
+            ],
             fetched_at=utc_stamp(clock[0]),
         )
         install()
         refresh()
         shared = read("shared")
         assert [stack["pulls"] for stack in shared["stacks"]] == [[6, 7, 8], [8, 9, 10]]
+        earlier, newer = (stack["leaders"] for stack in shared["stacks"])
+        assert {name: row["number"] for name, row in earlier.items()} == {"open": 7, "all": 7}
+        assert {name: row["number"] for name, row in newer.items()} == {
+            "open": 8,
+            "closed": 10,
+            "all": 10,
+        }
     check_recording(
         "github-stacks-responses.json",
         _session_tags(recorded),
@@ -895,7 +1043,7 @@ def test_background_core_warming_covers_viewport_and_catalog_without_stranding_r
         "cachedPastPartialCohort": 24,
         "cachedAfterReconnect": 24,
         "completedBeforeDisconnect": 8,
-        "backgroundRequestsAfterCompletion": 17,
+        "backgroundRequestsAfterCompletion": 18,
         # A batch no answer ever comes for: each lane passes over it after two attempts,
         # 1 s apart, which once stalled at 8 of 24 rows. The walk returns to it after its
         # pass once its 30 s have passed: at 41 s, not at the visible lane's 34 s.
@@ -917,6 +1065,16 @@ def test_background_core_warming_covers_viewport_and_catalog_without_stranding_r
         ],
         # Failures per batch in five virtual minutes, none retried before its deadline.
         "staggeredFailures": [2, 11, 10],
+        # Two minutes of `held` answers back off to SLOW_POLL_MS whatever failure they name,
+        # a rate limit whose reset has passed too, which was waited for a second at a time,
+        # 119 asks (review B1 of #761). A reset still ahead is woken at once, then the same.
+        "heldBackoff": {
+            **{
+                failure: {"asks": 8, "gapsMs": [1000, 2000, 4000, 8000, 16000, 30000, 30000]}
+                for failure in ("none", "lapsedRateLimit", "staleNetworkError")
+            },
+            "rateLimitAhead": {"asks": 6, "gapsMs": [59000, 2000, 4000, 8000, 16000]},
+        },
     }
 
 
@@ -927,12 +1085,13 @@ def test_rows_likely_to_be_expanded_have_their_files_listed_behind_the_reader() 
     another; an unanswered ask holds up none of the reader's reads."""
 
     facts = run_session("github-pulls-files-prefetch-behavior.js")
-    assert facts["asksBeforeDwell"] == 0
+    # Rows landed on are asked for at once; rows scrolled to once they stay put.
+    assert facts["scrolled"] == {"asksBeforeDwell": 0, "asks": 1}
     # A drawn stack's members whose lists its change line waits for take the last places,
     # and each list the lane refreshes reaches the stack lines (review B of #484, B1, B2).
     assert facts["stackAsk"][-4:] == [9001, 9002, 9003, 9004]
     assert sorted(facts["listedForStacks"]) == sorted(facts["stackAsk"])
-    assert facts["visibleAsk"]["afterMs"] == 500
+    assert facts["visibleAsk"]["afterMs"] == 0
     assert len(facts["visibleAsk"]["files"]) == 16
     assert facts["restedAsk"] == {"afterMs": 0, "first": 89}
     assert all(entry.endswith(" by prefetch") for entry in facts["listed"])
@@ -948,6 +1107,13 @@ def test_rows_likely_to_be_expanded_have_their_files_listed_behind_the_reader() 
         "refreshAsks": 1,
         "githubReads": ["reader"],
     }
+    # A pick reads ahead the rows its reveal draws, REVEAL_ROWS each side, picked row first.
+    assert facts["revealAsk"] == {
+        "first": facts["revealAsk"]["first"],
+        "count": 25,
+        "aroundPicked": True,
+    }
+    assert facts["revealUnknown"] == []
     assert facts["belowFloor"] == {"asks": 1, "githubReads": 0}
     assert facts["afterFloor"] == {"asks": 1, "firstRead": 97}
     behind = facts["behindMetadata"]
@@ -982,11 +1148,27 @@ def test_background_freshness_asks_only_while_visible_and_names_one_fetch_age() 
         "GET /api/plugin/github/pull?number=7",
     ]
     assert facts["withinWindow"] == ["GET /api/plugin/github/pull?number=7"]
-    # One time, never two (mb-ne91): a record the catalog checked since still says its fetch.
-    assert facts["checked"] == "Fetched 3 h ago via GitHub CLI"
+    # Verification leaves the actual record fetch as the Refresh receipt.
+    assert facts["checked"] == {
+        "finished_at": "2026-09-17T09:00:00Z",
+        "label": "Last fetched",
+        "provider": "github_cli",
+    }
+    assert facts["checkedAfter304"] == facts["checked"]
     assert facts["pendingChecks"][-1] == "POST /api/plugin/github/pull-refresh"
-    assert facts["pendingFreshness"].startswith("Fetched ")
+    assert facts["pendingFreshness"] is None
     assert facts["headMoved"] == "New commits were pushed; updating."
     assert facts["headStill"] is None
-    assert facts["breathingWhileRead"] == [111] and facts["breathingAfter"] == []
+    assert facts["breathingWhileRead"] == [] and facts["breathingAfter"] == []
     assert facts["breathingOffline"] == []
+
+
+def test_a_warmed_pull_request_reads_its_guides_first_step() -> None:
+    """The Pulls tab's warmer reads the front page of a guided pull request (mb-8x43): once
+    for the document, and only for a record whose description carries a guide."""
+
+    facts = run_session("github-warm-guide-behavior.js")
+    assert facts["asked"] == [
+        "/api/plugin/github/guided-review?number=7&step=1",
+        "/api/plugin/github/pull-markdown?number=7&part=body",
+    ]

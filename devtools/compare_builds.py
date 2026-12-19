@@ -22,6 +22,11 @@ contradicted. They are guards rather than advice for that reason.
   one compares a computed answer against an uncomputed one and reads as a
   regression.
 
+* **Every pair checks its final responses.** Retain the final tally and the wall-clock
+  interval bracketing its request for each arm. A live-window cutoff can change a
+  tally even when the tree stays fixed. The timestamps leave evidence for diagnosing
+  a difference, and the difference still fails equivalence.
+
 * **The corpus is fingerprinted before and after.** A tree the measurement can
   write to is a variable: running over a working checkout writes ``__pycache__``
   between the two builds, and the diff fills with ``.pyc`` counts belonging to
@@ -75,6 +80,8 @@ from typing import Any, cast
 
 from strif import atomic_output_file
 
+from devtools.host_telemetry import diff_host_telemetry, sample_host_telemetry
+
 SETTLE_KEY = "tally_cache_status"
 SETTLE_VALUE = "done"
 
@@ -106,7 +113,7 @@ TALLY_OVERLAP_PROGRESS_BUDGET_MS = 200.0
 ROW_COMPARISON_FIELDS = ("root", "tree")
 REQUIRED_FIELDS = {
     "rows": ROW_COMPARISON_FIELDS,
-    "tallies": ("root", "summary", "tally_cache_status", "tree"),
+    "tallies": ("root", "summary", "tally_cache_status", "tree", "recency_tallies"),
 }
 
 
@@ -256,6 +263,7 @@ def run_once(command: list[str], tree: str, poll: float, deadline_s: float) -> d
             out["error"] = "server never accepted a connection"
             return out
         out["spawn_to_serving"] = round(serving - spawned, 3)
+        telemetry_before = sample_host_telemetry(process.pid)
 
         first = get(port, ROW_ENDPOINT)
         # A poll key that is not in the payload cannot fail -- it waits. Fail now.
@@ -287,7 +295,14 @@ def run_once(command: list[str], tree: str, poll: float, deadline_s: float) -> d
 
         out["peak_rss_mb"] = round(peak_rss_mb(process.pid, out["peak_rss_mb"]), 1)
         out.update(measure_tally_overlap(port))
-        out["final"] = {"rows": get(port, ROW_ENDPOINT), "tallies": get(port, TALLY_ENDPOINT)}
+        rows = get(port, ROW_ENDPOINT)
+        tally_started_ns = time.time_ns()
+        tallies = get(port, TALLY_ENDPOINT)
+        out["final_tally_wall_ns"] = [tally_started_ns, time.time_ns()]
+        out["final"] = {"rows": rows, "tallies": tallies}
+        out["host_telemetry"] = diff_host_telemetry(
+            telemetry_before, sample_host_telemetry(process.pid)
+        )
         err = b""
         if process.stderr is not None and process.poll() is not None:
             err = process.stderr.read() or b""
@@ -383,6 +398,32 @@ def stats(values: list[float]) -> dict[str, Any]:
     }
 
 
+def compare_pair(finals: dict[str, Any]) -> dict[str, Any]:
+    """Check every channel in one matched pair, including its time-dependent tallies."""
+    equivalence: dict[str, Any] = {}
+    for channel in REQUIRED_FIELDS:
+        left = finals.get("baseline", {}).get(channel)
+        right = finals.get("candidate", {}).get(channel)
+        missing = {
+            name: fields
+            for name, payload in (("baseline", left), ("candidate", right))
+            if (fields := missing_required_fields(channel, payload))
+        }
+        diffs: list[str] = []
+        differences(
+            normalise(comparison_payload(channel, left)),
+            normalise(comparison_payload(channel, right)),
+            channel,
+            diffs,
+        )
+        equivalence[channel] = {
+            "difference_count": len(diffs),
+            "differences": diffs,
+            "missing_fields": missing,
+        }
+    return equivalence
+
+
 def comparison_failures(report: dict[str, Any]) -> list[str]:
     """Return every condition that makes the printed timings inadmissible."""
     failures = [f"run failed: {error}" for error in report.get("errors", [])]
@@ -417,23 +458,33 @@ def comparison_failures(report: dict[str, Any]) -> list[str]:
                 )
     if report.get("corpus_unchanged") is not True:
         failures.append("corpus changed during comparison")
-    equivalence_raw = report.get("equivalence")
-    if not isinstance(equivalence_raw, dict):
-        return [*failures, "equivalence results are missing"]
-    equivalence = cast("dict[str, Any]", equivalence_raw)
-    for channel in REQUIRED_FIELDS:
-        result_raw = equivalence.get(channel)
-        if not isinstance(result_raw, dict):
-            failures.append(f"{channel} equivalence result is missing")
+    # Existing one-pair reports use `equivalence` directly. Additional pairs carry
+    # their own comparisons so a mismatch after the first pair still stops the gate.
+    equivalence = report.get("equivalence")
+    additional_raw: object = report.get("additional_pair_equivalence", [])
+    if not isinstance(additional_raw, list):
+        return [*failures, "additional pair equivalence results are malformed"]
+    additional_pairs = cast("list[object]", additional_raw)
+    for index, raw in enumerate([equivalence, *additional_pairs], start=1):
+        prefix = f"pair {index}: " if additional_pairs else ""
+        if not isinstance(raw, dict):
+            failures.append(f"{prefix}equivalence results are missing")
             continue
-        result = cast("dict[str, Any]", result_raw)
-        missing = result.get("missing_fields")
-        if missing:
-            failures.append(f"{channel} response is missing required fields: {missing}")
-        if result.get("difference_count") != 0:
-            failures.append(
-                f"{channel} responses differ ({result.get('difference_count', 'unknown')} found)"
-            )
+        pair = cast("dict[str, Any]", raw)
+        for channel in REQUIRED_FIELDS:
+            raw_result = pair.get(channel)
+            if not isinstance(raw_result, dict):
+                failures.append(f"{prefix}{channel} equivalence result is missing")
+                continue
+            result = cast("dict[str, Any]", raw_result)
+            missing = result.get("missing_fields")
+            if missing:
+                failures.append(f"{prefix}{channel} response is missing required fields: {missing}")
+            if result.get("difference_count") != 0:
+                failures.append(
+                    f"{prefix}{channel} responses differ "
+                    f"({result.get('difference_count', 'unknown')} found)"
+                )
     return failures
 
 
@@ -453,11 +504,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--deadline", type=float, default=300.0)
     p.add_argument("--corpus-name", default="")
     p.add_argument(
+        "--warmup",
+        action="store_true",
+        help="run one unmeasured warmup pass per build before pair 1 and exclude it from results",
+    )
+    p.add_argument(
         "--output",
         type=Path,
         help="write the complete validated report as JSON",
     )
     args = p.parse_args(argv)
+    if args.runs < 1:
+        p.error("--runs must be at least 1")
     tree = resolve_tree(args.tree)
 
     # Resolve to absolute paths before anything else. Under `uv run` a bare name
@@ -518,14 +576,45 @@ def main(argv: list[str] | None = None) -> int:
         flush=True,
     )
 
+    warmup_meta: dict[str, Any] = {
+        "enabled": bool(args.warmup),
+        "runs_per_build": 1 if args.warmup else 0,
+        "excluded_from_measurements": True,
+        "completed": {},
+    }
+    if args.warmup:
+        for name, command in builds.items():
+            warmup_started = time.monotonic()
+            warmup_run = run_once(command, str(tree), args.poll, args.deadline)
+            warmup_entry: dict[str, Any] = {
+                "ok": "error" not in warmup_run,
+                "elapsed_ms": round((time.monotonic() - warmup_started) * 1000.0, 1),
+                "spawn_to_serving": warmup_run.get("spawn_to_serving"),
+                "first_row": warmup_run.get("first_row"),
+                "index_done": warmup_run.get("index_done"),
+            }
+            if "error" in warmup_run:
+                warmup_entry["error"] = warmup_run["error"]
+            warmup_meta["completed"][name] = warmup_entry
+            print(
+                f"  warmup {name:9s} "
+                f"start={warmup_run.get('spawn_to_serving')}s "
+                f"first_row={warmup_run.get('first_row')}s "
+                f"index_done={warmup_run.get('index_done')}s "
+                "(excluded from measurements)",
+                flush=True,
+            )
+
     results: dict[str, list[dict[str, Any]]] = {"baseline": [], "candidate": []}
-    finals: dict[str, Any] = {}
+    pairs: list[dict[str, Any]] = []
     for index in range(args.runs):
+        finals: dict[str, Any] = {}
         for name, command in builds.items():
             run = run_once(command, str(tree), args.poll, args.deadline)
             final = run.pop("final", None)
-            if index == 0 and final is not None:
+            if final is not None:
                 finals[name] = final
+                run["final_tallies"] = final["tallies"]
             results[name].append(run)
             print(
                 f"  run {index + 1} {name:9s} "
@@ -536,6 +625,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"{' ERROR=' + run['error'] if 'error' in run else ''}",
                 flush=True,
             )
+        pairs.append(compare_pair(finals))
 
     after = fingerprint(tree)
     report: dict[str, Any] = {
@@ -545,6 +635,7 @@ def main(argv: list[str] | None = None) -> int:
         "resolved": resolved,
         "row_endpoint": ROW_ENDPOINT,
         "tally_endpoint": TALLY_ENDPOINT,
+        "warmup": warmup_meta,
         "runs": results,
         "corpus_before": before,
         "corpus_after": after,
@@ -566,36 +657,8 @@ def main(argv: list[str] | None = None) -> int:
             if values:
                 report["timings"].setdefault(metric, {})[name] = stats(values)
 
-    equivalence: dict[str, Any] = {}
-    if "baseline" in finals and "candidate" in finals:
-        for channel in ("rows", "tallies"):
-            diffs: list[str] = []
-            missing = {
-                name: fields
-                for name, fields in (
-                    (
-                        "baseline",
-                        missing_required_fields(channel, finals["baseline"][channel]),
-                    ),
-                    (
-                        "candidate",
-                        missing_required_fields(channel, finals["candidate"][channel]),
-                    ),
-                )
-                if fields
-            }
-            differences(
-                normalise(comparison_payload(channel, finals["baseline"][channel])),
-                normalise(comparison_payload(channel, finals["candidate"][channel])),
-                channel,
-                diffs,
-            )
-            equivalence[channel] = {
-                "difference_count": len(diffs),
-                "differences": diffs,
-                "missing_fields": missing,
-            }
-    report["equivalence"] = equivalence
+    report["equivalence"] = pairs[0]
+    report["additional_pair_equivalence"] = pairs[1:]
     report["validation_errors"] = comparison_failures(report)
     report["valid"] = not report["validation_errors"]
     if args.output is not None:

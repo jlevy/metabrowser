@@ -1,7 +1,10 @@
 # Changelog Fragments
 
-A change that a user or plugin author can observe writes its changelog entry in a file
-of its own here, and a release folds the files into [the changelog](../CHANGELOG.md).
+Each user-visible change shipped in the CLI package gets its own file here, including
+core browsing, the plugin framework, built-in plugins, and shipped Skill changes.
+A CLI release folds these files into [the changelog](../CHANGELOG.md).
+Changes shipped only in the macOS app go in its
+[native fragments](../apps/macos/changelog.d/README.md).
 
 Every pull request used to add its entry at the top of the changelog’s Unreleased
 section, so each merge to `main` made every other open pull request conflict there, and
@@ -35,8 +38,9 @@ is what `main` has that the last release lacks.
 
 The release-preparation pull request runs `... changelog assemble`, which writes every
 fragment’s bullets at the top of Unreleased, the most recently landed first, and deletes
-the fragments; the [Release Checklist](../docs/publishing.md#release-checklist) has the
-steps around it. `devtools/changelog.py` holds the details.
+the fragments; the [Release Checklist](../docs/dev-publishing.md#release-checklist) has
+the steps around it.
+`devtools/changelog.py` holds the details.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

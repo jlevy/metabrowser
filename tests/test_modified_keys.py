@@ -81,11 +81,20 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             via=("onKeyDown",),
             checks=("tests/dom/filter-controls-behavior.js", _SESSION),
         ),
+    ),
+    "static/structured-excerpt.js": (
         Listener(
-            "Escape closing an open menu",
-            'ev.key !== "Escape" || ev.altKey || ev.ctrlKey || ev.metaKey',
-            via=("onDocumentEscape",),
-            checks=(_SESSION,),
+            "the excerpt tabs' arrows, Home, and End",
+            "if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) { return; }",
+            checks=("tests/dom/markdown-frontmatter-views-session.js",),
+        ),
+    ),
+    "static/menus.js": (
+        Listener(
+            "Escape closing the menu opened last, every menu's",
+            "!(key.defaultPrevented || key.altKey || key.ctrlKey || key.metaKey)",
+            via=("onKey",),
+            checks=("tests/dom/menu-dismissal-session.js", _SESSION),
         ),
     ),
     "static/overlay-layer.js": (
@@ -98,13 +107,7 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
     ),
     "static/source-ref-selector.js": (
         Listener(
-            "the list chooser's arrows, Home, and End going no further than the chooser, "
-            "since the Files toolbar's own binding would take them for a filter's",
-            None,
-            cancels=False,
-        ),
-        Listener(
-            "the open list's Escape and Tab trap, which keeps Option-Tab",
+            "the open list's Tab trap, which keeps Option-Tab",
             'parts.panel.hidden || event.ctrlKey || event.metaKey || (event.altKey && event.key !== "Tab")',
             checks=("tests/dom/source-ref-selector-keys-session.js",),
         ),
@@ -115,21 +118,6 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
         ),
     ),
     "static/app.js": (
-        Listener(
-            "Escape closing the settings menu",
-            'e.key === "Escape" && !(e.altKey || e.ctrlKey || e.metaKey) && isOpen()',
-            cancels=False,
-            unmounted=(
-                "app.js is a legacy module no session loads whole, and this listener cancels "
-                "no key, which the test checks, so a chord always reaches the browser; the "
-                "guard only keeps Command-Escape from closing the menu"
-            ),
-        ),
-        Listener(
-            "Escape closing the root details disclosure",
-            _GUARD,
-            checks=("tests/dom/root-kind-mark-chrome.mjs",),
-        ),
         Listener(
             "the reader's key ending a tooltip's focus repair, which only notes it",
             None,
@@ -152,7 +140,7 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             unmounted="the gutter's own guard, which this PR did not change",
         ),
         Listener(
-            "the ref menu's navigation and Escape; Tab and Option-Tab leave it",
+            "the ref menu's navigation; Tab and Option-Tab leave it",
             _GUARD,
             checks=("tests/dom/checkout-ref-selector-chrome.mjs",),
         ),
@@ -167,7 +155,7 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             checks=("tests/dom/counterpart-session.js",),
         ),
         Listener(
-            "the View on GitHub menu's arrows, Home, End, and Escape, and Tab and Option-Tab "
+            "the View on GitHub menu's arrows, Home, and End, and Tab and Option-Tab "
             "closing it, which cancel nothing",
             _GUARD,
             checks=("tests/dom/counterpart-session.js",),
@@ -187,14 +175,16 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             unmounted="the row's own guard, which this PR did not change",
         ),
     ),
-    "builtin_plugins/folder/treemap.js": (
+    "builtin_plugins/folder/treemap-map.js": (
         Listener(
-            "the tree map's cells",
+            "the tree map's cells, in the Treemap view",
             "if (e.altKey || e.ctrlKey || e.metaKey) { return; }",
+            via=("onKeyDown",),
             checks=("tests/dom/folder-plugin-behavior.js",),
         ),
     ),
     "builtin_plugins/diff/diff-view.js": (
+        Listener("a Diff | Current choice's held row, released", None, via=("releaseHold",)),
         Listener("a file jump's pin release", None, via=("release",)),
     ),
     "builtin_plugins/diff/diff-summary.js": (
@@ -204,10 +194,9 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             checks=("tests/dom/diff-view-behavior.js",),
         ),
     ),
-    "builtin_plugins/github/pulls-panel.js": (Listener("the reader's last input time", None),),
     "builtin_plugins/table/table-view.js": (
         Listener(
-            "a table's rows and cells, a column menu's Escape, and Escape in a record",
+            "a table's rows and cells, and Escape in a record",
             _GUARD,
             via=("onKeyDown",),
             checks=("tests/dom/table-view-session.js",),
@@ -218,11 +207,6 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
         Listener(
             "the stack menu's trigger and rows",
             _GUARD,
-            checks=("tests/dom/github-pull-stack-mount-behavior.js",),
-        ),
-        Listener(
-            "Escape closing the open stack menu",
-            'root.open && event.key === "Escape" && !(event.altKey || event.ctrlKey || event.metaKey)',
             checks=("tests/dom/github-pull-stack-mount-behavior.js",),
         ),
         Listener("the files pane's scroll keeper, which only notes a key", None),
@@ -437,7 +421,7 @@ def test_the_keyboard_shortcuts_reference_documents_command_r() -> None:
     browser_keys = section[section.index("\n### Browser and App Keys\n") :]
     assert "Command-R always reloads, whatever has focus" in browser_keys
     assert "`tests/test_modified_keys.py`" in browser_keys
-    guide = (_REPO / "docs" / "keyboard-shortcuts.md").read_text(encoding="utf-8")
+    guide = (_REPO / "docs" / "reference-keyboard-shortcuts.md").read_text(encoding="utf-8")
     guide_keys = guide[guide.index("\n## Browser and App Keys\n") :]
     assert "Command-R (Control-R or F5 elsewhere) always reloads" in guide_keys
     app = (_REPO / "docs" / "project" / "architecture" / "arch-macos-app.md").read_text(

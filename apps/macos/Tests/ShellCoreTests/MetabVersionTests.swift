@@ -24,31 +24,29 @@ import Testing
         #expect(MetabVersion(printed) == nil)
     }
 
-    @Test func theMinimumIsTheFirstReleaseWithTheIdentityRoute() throws {
-        #expect(MetabRequirement.minimum == "0.13.0")
-        // 0.12.0, the release before the route, a patch of it, and anything older is refused.
-        #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.12.0"))))
-        #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.12.1"))))
+    @Test func theMinimumIsTheSelectedAlphaRuntime() throws {
+        #expect(MetabRequirement.minimum == "0.17.0")
+        #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.15.0"))))
+        #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.15.1"))))
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.12.0.post3"))))
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.9.9"))))
-        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.13.0"))))
-        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.13.1"))))
+        #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.16.0"))))
+        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.17.0"))))
+        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.17.1"))))
         #expect(MetabRequirement.accepts(try #require(MetabVersion("1"))))
     }
 
-    /// The contract is at the minor release (`docs/publishing.md`), so the minimum is
-    /// `X.Y.0`. `tests/test_macos_app_pins.py` checks this too, in every CI run, with the
-    /// bounds, the bump, and the cache keys this test cannot see.
-    @Test func theMinimumIsAMinorRelease() {
-        #expect(MetabRequirement.minimumRelease.count == 3)
-        #expect(MetabRequirement.minimumRelease.last == 0)
+    @Test func aRequirementCanSelectAPatchRelease() throws {
+        #expect(!(try #require(MetabVersion("0.15.0"))).hasRelease(atLeast: [0, 15, 1]))
+        #expect((try #require(MetabVersion("0.15.1"))).hasRelease(atLeast: [0, 15, 1]))
+        #expect((try #require(MetabVersion("0.16.0"))).hasRelease(atLeast: [0, 15, 1]))
     }
 
     /// A source checkout reports the next minor release with `.devN`, which PEP 440 orders
     /// before that release; it still runs, or no development build would.
     @Test func aDevelopmentBuildOfTheMinimumCountsAsIt() throws {
-        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.13.0.dev214+8b0603f7 (+214 commits, 8b0603f78)"))))
-        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.13.0rc1"))))
+        #expect(MetabRequirement.accepts(try #require(MetabVersion("\(MetabRequirement.minimum).dev1"))))
+        #expect(MetabRequirement.accepts(try #require(MetabVersion("\(MetabRequirement.minimum)rc1"))))
         // A checkout built before the minor bump reported the next patch, which is too old.
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.12.1.dev1833+69420ed8a"))))
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.12.0.post1.dev2"))))
@@ -59,10 +57,10 @@ import Testing
     /// `--recent`, so that is what the screens say about it.
     @Test func aTooOldBuildThatMeetsTheNumberLacksTheFlag() {
         #expect(MetabRequirement.requiredFlags == ["--exit-on-eof", "--present", "--recent"])
-        #expect(MetabRequirement.flagShortfall("0.13.0.dev38+5f0c2a1 (+38 commits, 5f0c2a1)")
+        #expect(MetabRequirement.flagShortfall("\(MetabRequirement.minimum).dev1")
             == "built before --recent")
-        #expect(MetabRequirement.flagShortfall("0.13.0") == "built before --recent")
-        #expect(MetabRequirement.flagShortfall("0.12.0") == nil)
+        #expect(MetabRequirement.flagShortfall(MetabRequirement.minimum) == "built before --recent")
+        #expect(MetabRequirement.flagShortfall("0.13.0") == nil)
         #expect(MetabRequirement.flagShortfall("0.12.1.dev38+5f0c2a1 (+38 commits, 5f0c2a1)") == nil)
         #expect(MetabRequirement.flagShortfall("0.12.0.post1.dev2") == nil)
         #expect(MetabRequirement.flagShortfall("soon") == nil)
@@ -78,7 +76,11 @@ import Testing
         }
         #expect(await validate("metab 0.12.0") == .tooOld(version: "0.12.0"))
         #expect(await validate("metab 0.12.1") == .tooOld(version: "0.12.1"))
-        #expect(await validate("metab 0.13.0") == .valid(version: "0.13.0"))
+        #expect(await validate("metab 0.13.0") == .tooOld(version: "0.13.0"))
+        #expect(await validate("metab 0.14.0") == .tooOld(version: "0.14.0"))
+        #expect(await validate("metab 0.15.0") == .tooOld(version: "0.15.0"))
+        #expect(await validate("metab 0.16.0") == .tooOld(version: "0.16.0"))
+        #expect(await validate("metab 0.17.0") == .valid(version: "0.17.0"))
         #expect(await validate("metab soon") == .rejected("--version printed a version this app cannot read: soon"))
     }
 

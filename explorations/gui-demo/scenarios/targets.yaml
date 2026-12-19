@@ -1,0 +1,206 @@
+# Metabrowser's target map: the names a scenario uses, and the selectors and readiness
+# signals behind them. A UI change is fixed here, in one file, and a name this map lacks
+# fails a scenario when it loads (vidtk's `src/scenario/gui.ts`), so `make demo-check`
+# finds it offline. `vidtk schema --targets` prints the map's schema.
+#
+# Every selector was checked against the page in headless Chrome 152 on 2026-11-30 and
+# against the source that writes it, named beside each group. `$1` is a reference's first
+# argument: `tree.row(docs)` fills `$1` with `docs`.
+
+# What `open` waits for before a take starts.
+opened: [preview.ready, tree.ready]
+
+targets:
+  # The navigation pane's tabs: files, pulls, git (server.py, `nav-tab-bar`; main-tabs.js).
+  nav.tab: '.nav-tab-bar .tab-btn[data-tab="$1"]'
+  # A row of the file tree, by its path from the served folder (app.js, `tree-item`).
+  tree.row: '#tab-files .tree-item[data-path="$1"]'
+  # A file's or folder's view tabs: rendered, source, overview, treemap (view-composition.js).
+  view.tab: '#preview-pane > .tab-bar > .tab-btn[data-tab="$1"]'
+  # Quick Search (search-palette.js).
+  palette.input: ".search-palette-overlay:not([hidden]) .search-palette-input"
+  palette.dialog: ".search-palette-overlay:not([hidden]) .search-palette-dialog"
+  # The nth pull request of the Pulls list, counting from 1 (github/pulls-panel.js). A row
+  # without `data-number` is a stack's heading or its Stack Overview, which opens no pull
+  # request. A press on the title opens the pull request; one on the row's change counts
+  # shows its files instead, so the point is in the first line.
+  pulls.row: { selector: ".github-pulls-row[data-number]", nth: "$1", at: [0.5, 0.2] }
+  # A pull request page's tab, by its label: Conversation, Docs, Changes, Checks
+  # (github/pull-page.js). The tabs carry a role and a label and no data attribute.
+  pull.tab: { role: tab, name: "$1", within: "#preview-pane > .pull-request-host" }
+  # A row of the Commits list, by its place from the newest, counting from 0 (git-panel.js,
+  # `git-graph-row`). The corpus is this checkout's HEAD, so place 0 is its newest commit.
+  commit.row: '#tab-git .git-graph-row[data-ordinal="$1"]'
+  # A file type in a folder overview's legend, by its family key: python, javascript,
+  # markdown (file-type-summary.js, `data-legend-key`). Its tooltip counts its files.
+  overview.type: '#preview-pane [data-active-view="true"] .file-type-summary-legend-item[data-legend-key="family:$1"]'
+  # A cell of a folder overview's treemap, by its label: `src/`, `tests/`
+  # (folder-treemap.js, `tm-cell-label`). The point is the label: a folder's middle is
+  # covered by the cells of what is in it. The treemap's viewport lies over every cell and
+  # finds the one under the pointer itself.
+  overview.cell:
+    selector: '#preview-pane [data-active-view="true"] .tm-cell-label'
+    text: "$1"
+    under: ".tm-viewport"
+  # The main pane, for a wheel gesture over what is shown.
+  preview.pane: "#preview-pane"
+  # Where the pointer rests while the keyboard works: the empty right of the main pane's
+  # path row, over no control and no row with a tooltip.
+  preview.rest: { selector: "#preview-pane", at: [0.62, 0.035] }
+
+waits:
+  # The main pane shows a view and no navigation is pending (app.js,
+  # `beginPreviewNavigation` and `clearPreviewNavigationState`).
+  preview.ready:
+    present: ['#preview-pane > [data-active-view="true"]']
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+  # The main pane shows the file or folder at a path; the served folder's is empty
+  # (app.js, `dataset.renderedPath`).
+  preview.shows:
+    present: ['#preview-pane[data-rendered-path="$1"] > [data-active-view="true"]']
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+  # The file tree has its rows (app.js, `aria-busy` on `#tab-files`).
+  tree.ready:
+    present: ["#tab-files .tree-item"]
+    absent: ['#tab-files[aria-busy="true"]']
+    absent_visible: ["#tab-files .mb-delayed-loading"]
+  # A folder's row is open and its entries are in the tree.
+  tree.open:
+    present: ['#tab-files .tree-item.tree-folder[data-path="$1"]:not(.collapsed)']
+    absent: ['#tab-files[aria-busy="true"]']
+    absent_visible: ["#tab-files .mb-delayed-loading"]
+  # The main pane shows this view of what is open: overview, treemap, source, and the
+  # rest of a view tab's `data-tab` (view-composition.js; the pane's `data-active-view`).
+  view.on:
+    present: ['#preview-pane[data-active-view="$1"] > [data-active-view="true"]']
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+  # The Commits list shows commits (git-panel.js, `git-graph-list`), and the main pane has
+  # settled on what showing it opened.
+  commits.listed:
+    present: ['.nav-tab-bar .tab-btn.active[data-tab="git"]', "#tab-git .git-graph-row[data-ordinal]"]
+    absent:
+      - '#tab-git .git-graph-list[aria-busy="true"]'
+      - "#preview-pane[aria-busy]"
+      - "#preview-pane[data-preview-pending-claim]"
+    absent_visible: ["#tab-git .mb-delayed-loading"]
+  # The main pane shows the commit at this place in the Commits list, header drawn.
+  commit.shows:
+    present:
+      - '#tab-git .git-graph-row.selected[data-ordinal="$1"]'
+      - '#preview-pane[data-preview-owner="git"] .git-commit-header'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+    absent_visible: ["#preview-pane .mb-delayed-loading", "#preview-pane .spinner"]
+  # A tooltip is up and says this (app.js, `custom-tooltip`).
+  tooltip.shows:
+    text:
+      - [".custom-tooltip.visible", "$1"]
+  # Quick Search is open with the caret in its field.
+  palette.open:
+    present: [".search-palette-overlay:not([hidden]) .search-palette-input:focus"]
+  # Quick Search is open and done loading what it lists before anything is typed: `#`
+  # opens it on recent pull requests, which it fetches behind a spinner.
+  palette.ready:
+    present: [".search-palette-overlay:not([hidden]) .search-palette-input:focus"]
+    absent_visible: [".search-palette-overlay .spinner"]
+  # Quick Search's selected result names this file.
+  palette.selected:
+    text:
+      - ['.search-palette-overlay:not([hidden]) [role="option"][aria-selected="true"]', "$1"]
+  # The same, once the search has finished: no "Searching…" line is left.
+  palette.searched:
+    text:
+      - ['.search-palette-overlay:not([hidden]) [role="option"][aria-selected="true"]', "$1"]
+    absent_visible: [".search-palette-overlay .spinner"]
+  # Quick Search is closed.
+  palette.closed:
+    absent: [".search-palette-overlay:not([hidden])"]
+  # The navigation pane is hidden, or shown (nav-collapse.js, `data-nav-collapsed`).
+  nav.hidden:
+    present: [".container[data-nav-collapsed]"]
+  nav.shown:
+    present: [".container:not([data-nav-collapsed])"]
+  # The Pulls list shows pull requests.
+  pulls.listed:
+    present: ['.nav-tab-bar .tab-btn.active[data-tab="pulls"]', ".github-pulls-row[data-number]"]
+  # A switch to Pulls lands on the top pull request (main-tabs.js, `openMainTab`): the list
+  # is drawn and that pull request's page has its header, with nothing still loading and
+  # no refresh it says it runs, which it says only for news (pull-page.js, `news`).
+  pulls.landed:
+    present:
+      - '.nav-tab-bar .tab-btn.active[data-tab="pulls"]'
+      - ".github-pulls-row[data-number]"
+      - "#preview-pane > .pull-request-host > .github-pull-header"
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
+  # This pull request's page has its header: its number, since the page a switch to Pulls
+  # lands on, the top pull request's, also has a header, and a wait for any header resolved
+  # on it before the page asked for replaced it.
+  # A refresh from GitHub, which opening a pull request starts, is waited out: its row
+  # says "Refreshing…" until it ends (source-freshness.js, `data-tone`).
+  pull.header:
+    present: ["#preview-pane > .pull-request-host > .github-pull-header"]
+    text:
+      - ["#preview-pane > .pull-request-host > .github-pull-header .github-pull-number", "#$1"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
+  # A pull request's page is on the tab with this label, with what the tab shows drawn.
+  pull.on:
+    text:
+      - ['#preview-pane > .pull-request-host [role="tab"][aria-selected="true"]', "$1"]
+    present: ["#preview-pane > .pull-request-host > .github-pull-body > *"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
+  # Home: Files in front, and the served folder's own view in the main pane.
+  home:
+    present:
+      - '.nav-tab-bar .tab-btn.active[data-tab="files"]'
+      - '#preview-pane[data-rendered-path=""] > [data-active-view="true"]'
+    absent: ["#preview-pane[aria-busy]", "#preview-pane[data-preview-pending-claim]"]
+
+# Regions whose boxes are read every frame: a wait resolves only while none of them moves.
+# The transitions recorder's set (explorations/performance-loop/transitions-recorder.mjs,
+# `REGIONS`), less its tree rows.
+regions:
+  navTabs: ".nav-tab-bar"
+  treeContent: "#tree-content"
+  previewPane: "#preview-pane"
+  viewTabs: "#preview-pane > .tab-bar"
+  activeView: '#preview-pane > [data-active-view="true"]'
+  prHeader: "#preview-pane > .pull-request-host > .github-pull-header"
+  prBody: "#preview-pane > .pull-request-host > .github-pull-body"
+  commits: "#tab-git .git-history-window"
+  paletteDialog: ".search-palette-overlay:not([hidden]) .search-palette-dialog"
+  paletteSelected: '.search-palette-overlay:not([hidden]) [role="option"][aria-selected="true"]'
+
+# What counts as a busy state when one is on screen: a hold must show none, anywhere a
+# person could see it, the Pulls list's change lines and tallies included. A tab is never
+# to be seen loading, so a placeholder still showing in a hold is the app's to fix, not
+# the take's to hide (gui-demo's loading audit widened the list to them, mb-8x43).
+busy:
+  # Anything that says it is loading, waiting, or refreshing, anywhere a person could see
+  # it: the shell's own states, and each placeholder a GitHub view draws while it reads.
+  - ".mb-delayed-loading"
+  - ".spinner"
+  - '[data-tone="refreshing"]'
+  - ".mb-refreshing"
+  - ".recent-loading"
+  - ".github-pull-summary-pending"
+  - ".tally-pending"
+  - ".github-pulls-change-pending"
+  - '[class*="skeleton"]'
+  # The one `aria-busy` a style keys on: a diff file view's progress cursor.
+  - '.metabrowser-diff-host .diff-file-view[aria-busy="true"]'
+
+# States that paint nothing but say the page is still reading: no other style keys on
+# `aria-busy`, so a hold may show it (a landed pull request's page keeps it on the pane
+# while its full view loads behind the page a viewer sees). Setup still waits for each to
+# clear, so the kept cache holds what those reads fetch.
+reading:
+  - '[aria-busy="true"]'

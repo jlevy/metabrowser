@@ -1,6 +1,6 @@
 // The navigation metadata line under each main tab, laid out by headless Chrome against a
-// live `metab` server: the Files totals, the Commits tally, and the Pulls count and
-// connection lines, in the states each one passes through.
+// live `metab` server: the Files totals, the Commits tally, the Pulls count, and the
+// separate bottom operation status, in the states each one passes through.
 //
 //   CHROME_BIN=... CHROME_PROFILES=<dir> GH_HOLD=<file> GH_SCENARIO=<file> GH_BIN=<file> \
 //     node tests/dom/nav-metadata-chrome.mjs <server base URL>
@@ -20,12 +20,14 @@
 // the first line sits the same distance under the rule above it on every tab, the last the
 // same distance over the rule under it, a pending tally sits where its figures will, and a
 // band is its lines and nothing else. At the wide width, where every state's text fits on
-// its lines, each tab's band is one height in every state; at the default width a Pulls
-// remedy and the Files split wrap, as they should. In a narrow pane the Pulls count is cut
+// its lines, each tab's band is one height in every state; the Files split wraps as it
+// should, and operation remedies wrap in their own bottom slot. In a narrow pane the Pulls count is cut
 // short on its one line. And in a pane too narrow for it, the Commits tally, which stands in
 // the toolbar slot, wraps between its phrases at its own line height, as the tab bar over
 // it wraps between its tabs (docs/design-system.md, "Navigation Toolbars Wrap"), held to
-// that rule by tests/dom/nav-toolbar-wrap.mjs at every width from the narrowest.
+// that rule by tests/dom/nav-toolbar-wrap.mjs at every width from the narrowest. Over all of
+// it the navigation's header holds still in every state on every tab: the navigation's
+// Refresh is there under every tab from the first paint.
 //
 // The states are the real ones where the running app can reach them, and otherwise the
 // markup the production code writes: the server's own Commits slot, read from the page it
@@ -51,7 +53,7 @@ const phase = (name) => process.stderr.write(`phase ${name} ${Date.now() - start
 // Text positions are fractional; under half a pixel is not a different place.
 const TOLERANCE_PX = 0.5;
 // Wide enough that every state's text, the longest remedy included, is one line; and
-// narrower than the stand-in's count, "102 PRs on octo/demo", which must keep to its line.
+// narrower than the stand-in's count, "102 pull requests · 100 open", which must keep to its line.
 const WIDE_PX = 720;
 const NARROW_PX = 120;
 // Each wait's bound: a paint, or a fake `gh` refresh of the stand-in's catalog, which takes
@@ -81,17 +83,21 @@ const SELECTION_NOTE = sourceString("app.js", /note\.className = "(tree-selectio
 const STALE_NOTE = sourceString("app.js", /note\.className = "(recent-stale-note[^"]*)";/);
 const STALE_TEXT = sourceString("app.js", /"(Recent files may be out of date; retrying…)"/);
 
-// In the page: the visible metadata lines of the tab in front, as one band, with the rule
-// above it (the tab bar's when the band stands in the toolbar slot, the toolbar's when it
-// stands under it) and the rule under its last line.
+// In the page: the visible metadata lines of the tab in front, as one band, with the edge
+// above it and the rule under its last line. The edge above is the toolbar's rule when the
+// band stands under it; in the toolbar slot it is the foot of what stands over the slot:
+// the revision row, which a checkout shows over Files and Commits alike, or else the tab
+// bar's rule.
 const BAND = `(() => {
   const visible = (el) => el.getClientRects().length > 0;
   const lines = [...document.querySelectorAll(".nav-metadata")].filter(visible);
   if (lines.length === 0) return null;
   const toolbar = [...document.querySelectorAll("[data-nav-toolbar]")].find(visible);
-  const tabBar = document.querySelector(".nav-tab-bar").getBoundingClientRect();
+  const over = [document.querySelector(".nav-tab-bar"), document.getElementById("nav-source-ref")]
+    .filter((el) => el && visible(el))
+    .at(-1);
   const inToolbar = lines[0].closest(".nav-toolbar") !== null;
-  const above = inToolbar ? tabBar.bottom : toolbar.getBoundingClientRect().bottom;
+  const above = (inToolbar ? over : toolbar).getBoundingClientRect().bottom;
   const pane = document.querySelector(".tree-pane").getBoundingClientRect();
   const px = (value) => parseFloat(value) || 0;
   const described = lines.map((el) => {
@@ -185,6 +191,23 @@ const RULES = `(() => {
 // fits, and one short enough that every tab's content overflows its scroller.
 const SHORT_PANE_PX = 220;
 
+// In the page: the navigation's header, which no tab and no state moves: each box in it, and
+// whether the navigation's Refresh shows.
+const HEADER = `(() => {
+  const round = (value) => Math.round(value * 100) / 100;
+  const at = (el) => {
+    const r = el.getBoundingClientRect();
+    return { left: round(r.left), top: round(r.top), width: round(r.width), height: round(r.height) };
+  };
+  const refresh = document.getElementById("nav-refresh");
+  return {
+    boxes: [...document.querySelector(".app-header").children]
+      .filter((el) => el.getClientRects().length > 0)
+      .map((el) => [el.id || el.className, at(el)]),
+    shown: refresh !== null && getComputedStyle(refresh).visibility === "visible",
+  };
+})()`;
+
 const chrome = await launchChrome(process.env.CHROME_BIN, {
   profiles: process.env.CHROME_PROFILES,
   width: 1280,
@@ -193,6 +216,8 @@ const chrome = await launchChrome(process.env.CHROME_BIN, {
 // Each state's band at the default pane width, and at the wide one.
 const bands = {};
 const wide = {};
+// Each state's header, at the default pane width.
+const headers = {};
 // Each state's rules, at the narrowest, default, and wide panes, at the window's height and
 // a short one.
 const rules = [];
@@ -214,11 +239,17 @@ try {
     })()`);
     await frames();
   };
-  const measure = async (name) => {
+  // `setup`, an expression, puts a state in place in the same task as each read, so a live
+  // repaint cannot land between them: the tree summary repaints itself when its counts or a
+  // tree reload arrive (`paintTreeSummary` in app.js), and on a slow runner one replaced a
+  // stubbed pending line before it was read (CI, 2026-11-23).
+  const measure = async (name, setup = null) => {
+    const read = setup === null ? BAND : `(${setup}, ${BAND})`;
     await paneWidth(null);
-    bands[name] = await evaluate(BAND);
+    bands[name] = await evaluate(read);
+    headers[name] = await evaluate(HEADER);
     await paneWidth(WIDE_PX);
-    wide[name] = await evaluate(BAND);
+    wide[name] = await evaluate(read);
     await paneWidth(null);
     check(`${name}: has a metadata line`, bands[name] !== null && wide[name] !== null);
     phase(name);
@@ -242,7 +273,50 @@ try {
     await paneWidth(null);
     phase(`${name} rules`);
   };
-  const connection = `document.querySelector(".github-pulls-connection")?.textContent ?? ""`;
+  const connection = `document.querySelector("#nav-operational-status:not([hidden]) .operational-status:not([hidden])")?.textContent ?? ""`;
+  const measureOperation = async (name) => {
+    const originalTheme = await evaluate("document.documentElement.dataset.theme");
+    for (const theme of ["light", "dark"]) {
+      await evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+      for (const width of [180, WIDE_PX]) {
+        await paneWidth(width);
+        const status = await evaluate(`(() => {
+          const host = document.getElementById("nav-operational-status");
+          const scroller = document.getElementById("tree-content");
+          const roots = [...host.children].filter((el) => !el.hidden);
+          const root = roots[0];
+          const box = host.getBoundingClientRect();
+          const content = scroller.getBoundingClientRect();
+          const before = box.top;
+          scroller.scrollTop = scroller.scrollHeight;
+          const result = {
+            count: roots.length,
+            separate: !scroller.contains(host),
+            below: box.top >= content.bottom - ${TOLERANCE_PX},
+            fixed: host.getBoundingClientRect().top === before,
+            fits: root.scrollWidth <= root.clientWidth && box.height > 0,
+            metadata: document.querySelectorAll("#nav-metadata-pulls .nav-metadata").length,
+            advisories: host.querySelectorAll(".notice").length,
+          };
+          scroller.scrollTop = 0;
+          return result;
+        })()`);
+        check(
+          `${name}: ${theme} ${width}px separate fixed status fits`,
+          status.count === 1 &&
+            status.separate &&
+            status.below &&
+            status.fixed &&
+            status.fits &&
+            status.metadata === 1 &&
+            status.advisories === 0,
+          JSON.stringify(status),
+        );
+      }
+    }
+    await evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(originalTheme)}`);
+    await paneWidth(null);
+  };
   const scenario = (failure) => {
     const answers = JSON.parse(fs.readFileSync(SCENARIO, "utf8"));
     answers.api_failure = failure;
@@ -274,14 +348,11 @@ try {
   await measureRules("files");
   // The line as the inline first paint draws it, before its counts arrive, and as it
   // reads while the index is still being counted: the same words in the same type.
-  await evaluate(
-    `document.querySelector(".tree-summary").outerHTML = treeSummaryHtml(null, null, null)`,
-  );
-  await measure("files pending");
-  await evaluate(
-    `document.querySelector(".tree-summary").outerHTML = treeSummaryHtml(null, 12797, 413800000)`,
-  );
-  await measure("files counting");
+  const stubSummary = (args) =>
+    `document.querySelector(".tree-summary").outerHTML = treeSummaryHtml(${args})`;
+  await measure("files pending", stubSummary("null, null, null"));
+  await evaluate(stubSummary("null, 12797, 413800000"));
+  await measure("files counting", stubSummary("null, 12797, 413800000"));
   // A filter's remarks: muted lines of the same band.
   await evaluate(
     `_renderFilteredTally({recency: "all", types: "md", size: "all", showIgnored: true}, 2)`,
@@ -451,15 +522,39 @@ try {
 
   // The fake gh holds every call while GH_HOLD exists, so the list has no rows yet.
   await click('.nav-tab-bar [data-tab="pulls"]');
-  await waitFor(`(${connection}).includes("Fetching pull requests")`);
+  await waitFor(`(() => {
+    const shape = document.querySelector(".github-pulls-foot > [role=status]");
+    return shape !== null && shape.getAttribute("aria-label") !== null &&
+      getComputedStyle(shape).visibility === "visible";
+  })()`);
+  check(
+    "the first Pulls read has no competing operational footer",
+    await evaluate("document.getElementById('nav-operational-status').hidden"),
+  );
   await measure("pulls loading");
   await measureRules("pulls loading");
   fs.rmSync(HOLD);
   await waitFor(
-    `document.querySelector(".github-pulls-item") !== null && (${connection}).startsWith("Updated")`,
+    "document.querySelector('.github-pulls-item') !== null && document.getElementById('nav-operational-status').hidden",
   );
   await measure("pulls updated");
   await measureRules("pulls updated");
+  await waitFor(`(() => {
+    const button = document.querySelector('#nav-refresh');
+    button.dispatchEvent(new Event('pointerover'));
+    const [title, stats] = button.dataset.tipText.split("\\n");
+    return title.startsWith('Refreshed ') && stats?.includes('request') &&
+      stats.includes('GitHub CLI');
+  })()`);
+  await evaluate(
+    `document.querySelector('#nav-refresh').dispatchEvent(new MouseEvent('mouseenter'))`,
+  );
+  await waitFor(`(() => {
+    const tip = document.querySelector('.custom-tooltip.visible');
+    const detail = tip?.querySelector('.tip-detail');
+    return detail?.textContent.includes('GitHub CLI') &&
+      detail.getBoundingClientRect().top > tip.getBoundingClientRect().top;
+  })()`);
   // As pulls-nav.js's showFailure puts it, first in the tab's panel.
   const pullsFailed = await givesWay(
     "nav-metadata-pulls",
@@ -476,40 +571,91 @@ try {
     `${pullsFailed}` === "true,false,true",
     pullsFailed,
   );
-  // In a pane narrower than the count, the count is cut short on its one line.
+  // The longest state word and grouped counts still leave the tally visible at 180px.
+  await paneWidth(180);
+  const minimum = await evaluate(`(() => {
+    const total = document.querySelector(".github-pulls-total-line");
+    const lead = total.querySelector(".github-pulls-total-lead");
+    const scope = total.querySelector(".github-pulls-total-scope");
+    const originalLead = lead.innerHTML;
+    const originalScope = scope.innerHTML;
+    lead.querySelector(".summary-number").textContent = "123,456";
+    scope.querySelector(".summary-number").textContent = "123,453";
+    scope.lastChild.textContent = " closed";
+    const result = {
+      leadClips: lead.scrollWidth > lead.clientWidth,
+      scopeFits: scope.scrollWidth <= scope.clientWidth &&
+        scope.getBoundingClientRect().right <= total.getBoundingClientRect().right + 0.5,
+    };
+    lead.innerHTML = originalLead;
+    scope.innerHTML = originalScope;
+    return result;
+  })()`);
+  check(
+    "pulls minimum: the state tally stays whole when the total clips",
+    minimum.leadClips && minimum.scopeFits,
+    JSON.stringify(minimum),
+  );
+
+  // In a pane narrower than the supported minimum, the heading still uses one line.
   await paneWidth(NARROW_PX);
   narrowCount = await evaluate(`(() => {
     const line = document.querySelector(".github-pulls-status");
-    const total = line.querySelector(".github-pulls-total-line");
+    const lead = line.querySelector(".github-pulls-total-lead");
     const cs = getComputedStyle(line);
     return {
       lines: Math.round(parseFloat(cs.height) / parseFloat(cs.lineHeight)),
-      cut: total.scrollWidth > total.clientWidth,
+      cut: lead.scrollWidth > lead.clientWidth,
     };
   })()`);
   await paneWidth(null);
   // A refresh that cannot reach GitHub, then one gh refuses until it is signed in, then no
-  // gh at all: the rows stay, and the connection line says why and what to do.
-  // Reload answers only while no refresh runs, as when the catalog's pages still arrive.
-  const reloadReady = `document.querySelector(".github-pulls-reload")?.getAttribute("aria-disabled") === "false"`;
+  // gh at all: the rows stay, and the bottom status says why and what to do.
+  // The list's part of Refresh asks only while no refresh of the list runs, as when the
+  // catalog's pages still arrive. The operational message or count says when it is busy.
+  const reloadReady = `!document.querySelector("#nav-refresh")?.hasAttribute("aria-disabled") &&
+    document.querySelector(".operational-status-message[aria-busy], .github-pulls-status[aria-busy]")?.getAttribute("aria-busy") !== "true"`;
   scenario({ stderr: "error connecting to api.github.com\n", exit: 1 });
   await waitFor(reloadReady);
-  await click(".github-pulls-reload");
-  await waitFor(`(${connection}).includes("could not be reached")`);
+  const spins = await evaluate(
+    "(() => { const button = document.querySelector('#nav-refresh'); button.click(); return getComputedStyle(button.querySelector('.nav-refresh-spinner')).display !== 'none'; })()",
+  );
+  check("Refresh shows a spinner on the button", spins === true);
+  await waitFor(`(${connection}).includes("Could not reach GitHub")`);
   await measure("pulls unreachable");
+  await measureOperation("pulls unreachable");
   scenario({ stderr: "To get started with GitHub CLI, please run:  gh auth login\n", exit: 4 });
   await waitFor(reloadReady);
-  await click(".github-pulls-reload");
+  await click("#nav-refresh");
   await waitFor(`(${connection}).includes("gh auth login")`);
   await measure("pulls signed out");
+  await measureOperation("pulls signed out");
   fs.chmodSync(GH_BIN, 0o644);
   await waitFor(reloadReady);
-  await click(".github-pulls-reload");
+  await click("#nav-refresh");
   await waitFor(`(${connection}).includes("Install GitHub CLI")`);
   await measure("pulls without gh");
+  await measureOperation("pulls without gh");
 } finally {
   await chrome.close();
   phase("closed");
+}
+
+// The header holds still on every tab and in every state: the navigation's Refresh is there
+// under every tab from the first paint, so nothing in the row moves when another tab comes
+// to the front.
+check(
+  "the header was read on every tab",
+  ["files", "commits", "pulls loading", "pulls updated"].every((name) => name in headers),
+  Object.keys(headers).join(", "),
+);
+for (const [name, header] of Object.entries(headers)) {
+  check(
+    `${name}: the header holds still`,
+    JSON.stringify(header.boxes) === JSON.stringify(headers.files.boxes),
+    `${JSON.stringify(header.boxes)} against ${JSON.stringify(headers.files.boxes)}`,
+  );
+  check(`${name}: the navigation's Refresh shows`, header.shown, String(header.shown));
 }
 
 // One type for every line on every tab, in every state, at both widths: the Files totals'
@@ -590,12 +736,15 @@ for (const [width, measured] of [
     remark?.innerText === remark?.text && remark?.text === "Filtered to 2 files.",
     JSON.stringify(remark?.innerText),
   );
-  // The Pulls count's number is bold, as every count summary's, and its words regular.
   const count = measured["pulls updated"]?.lines[0];
   check(
-    `pulls updated (${width}): the count's one number is bold`,
-    count?.numbers.length === 1 && count.numbers[0].weight === "700",
-    JSON.stringify(count?.numbers),
+    `pulls updated (${width}): both numbers are bold in one line`,
+    count?.numbers.length === 2 &&
+      count.numbers.every((number) => number.weight === "700") &&
+      count.lines === 1 &&
+      count.text.replace(" · ,", " · ") ===
+        `${count.numbers[0].text} pull requests · ${count.numbers[1].text} open`,
+    JSON.stringify(count),
   );
 }
 // The pending tallies of Files and Commits sit alike in their lines.
@@ -607,8 +756,8 @@ check(
       TOLERANCE_PX,
   `${shimmerOf("files pending")} / ${shimmerOf("commits pending")}`,
 );
-// Where every state's text fits, one height on each tab whatever the state: one line on
-// Files and Commits, two on Pulls.
+// Where each state's text fits, Files, Commits, and a settled Pulls list use one line.
+// Pulls operation status never adds a count metadata line.
 for (const name of [
   "files pending",
   "files counting",
@@ -619,13 +768,15 @@ for (const name of [
   check(`${name}: one line's height`, near(wide[name]?.height, wide.files?.height));
 }
 check("commits: the line fills the toolbar slot", bands.commits?.inToolbar === true);
-for (const name of ["pulls updated", "pulls unreachable", "pulls signed out", "pulls without gh"]) {
+check("settled pulls: one line", wide["pulls updated"]?.lines.length === 1);
+check("settled pulls: one line’s height", near(wide["pulls updated"]?.height, wide.files?.height));
+for (const name of ["pulls unreachable", "pulls signed out", "pulls without gh"]) {
   check(
     `${name}: the loading band's height`,
     near(wide[name]?.height, wide["pulls loading"]?.height),
   );
 }
-check("pulls: two lines", wide["pulls loading"]?.lines.length === 2);
+check("pulls: one count line while loading", wide["pulls loading"]?.lines.length === 1);
 check(
   "pulls: in a narrow pane the count is cut short on its one line",
   narrowCount?.lines === 1 && narrowCount?.cut === true,

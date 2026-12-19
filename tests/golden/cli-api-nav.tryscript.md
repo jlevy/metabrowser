@@ -23,10 +23,11 @@ None had a transcript.
 
 Mtimes are pinned so the recency window and rollup tallies are deterministic.
 
-`truncated` is reported here as `false`. The true case is not reachable from a golden
-fixture: `max_files` is a hard-coded 500,000, with no request parameter to lower it.
-`test_rollup_route_reports_a_truncated_index` in `tests/test_rollup_route.py` pins it
-in-process by lowering the discovery budget.
+This transcript uses the default discovery budget, so `truncated` is `false`. The budget
+comes from the global inventory setting.
+The rollup request has no parameter that changes it.
+`test_rollup_route_reports_a_truncated_index` in `tests/test_rollup_route.py` pins the
+truncated case by lowering the budget.
 
 ## Test: a folder rollup
 
@@ -104,8 +105,8 @@ status: 200
     "schema": "file-type-breakdown-v1",
     "registry": {
       "schema_version": 5,
-      "revision": 4,
-      "fingerprint": "0684a83a1e70e76215f7d65a2d49c0505c7135251e1e28fe26476a517e4e4a24"
+      "revision": 6,
+      "fingerprint": "543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3513c6"
     },
     "metrics": {
       "all": {
@@ -276,7 +277,7 @@ status: 200
   },
   "index_status": "done",
   "indexed_files": 3,
-  "max_files": 500000,
+  "max_files": 1000000,
   "truncated": false
 }
 ? 0
@@ -318,8 +319,8 @@ status: 200
     "schema": "file-type-breakdown-v1",
     "registry": {
       "schema_version": 5,
-      "revision": 4,
-      "fingerprint": "0684a83a1e70e76215f7d65a2d49c0505c7135251e1e28fe26476a517e4e4a24"
+      "revision": 6,
+      "fingerprint": "543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3513c6"
     },
     "metrics": {
       "all": {
@@ -446,7 +447,7 @@ status: 200
   },
   "index_status": "done",
   "indexed_files": 3,
-  "max_files": 500000,
+  "max_files": 1000000,
   "truncated": false
 }
 ? 0

@@ -1,4 +1,4 @@
-"""The ``f03`` home format: its record, history, migrations, and future-format refusal.
+"""The cache home format: its record, history, migrations, and future-format refusal.
 
 ``layout.yml`` names the directory semantics of the whole application home. This
 module owns the current format, the ordered history of formats a release has written,
@@ -16,13 +16,16 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
 from typing import Any, Final, Literal, cast
 
 from frontmatter_format import new_yaml
+from ruamel.yaml.error import YAMLError
 from softschema.validate import parse_yaml_text
 
 import metabrowser
@@ -30,23 +33,28 @@ from metabrowser.cache.atomic import (
     RecordError,
     parse_record,
     read_bytes_bounded,
+    serialize_record,
     write_record_atomic,
 )
 from metabrowser.cache.contracts import parse_application_config
 from metabrowser.cache.listing import ListingLimitError, list_private_directory
-from metabrowser.cache.locks import application_cache_lock
+from metabrowser.cache.locks import (
+    CACHE_USE_LOCK_PATH,
+    application_cache_lock,
+    require_same_cache_root,
+)
 from metabrowser.cache.paths import (
     CONFIG_MAX_BYTES,
     CONFIG_RECORD,
     LAYOUT_RECORD,
     REPOSITORY_STORES,
     SOURCES,
+    STAGING,
 )
 from metabrowser.cache.probe import ProbeReport, probe_application_cache
 from metabrowser.cache.reclaim import SweepReport, sweep_staging
 from metabrowser.cache.records import (
     CACHE_LAYOUT_CONTRACT_ID,
-    CONFIG_CONTRACT_ID,
     LAYOUT_FORMAT_PATTERN,
     ApplicationConfig,
     CacheLayout,
@@ -56,18 +64,25 @@ from metabrowser.cache.store_rename import (
     OlderReleaseBusyError,
     rename_legacy_names,
 )
+from metabrowser.config_file import CONFIG_FORMAT, CONFIG_METADATA, configuration_values
 from metabrowser.home import (
+    CACHEDIR_TAG_CONTENT,
+    CACHEDIR_TAG_PATH,
+    F01_DIRECTORIES,
     SharedEntryPolicy,
+    _open_file_entry,
+    _write_all,
     application_cache,
     configuration_directory,
     ensure_home,
+    ensure_private_directory,
     ensure_storage_root,
     validate_storage_separation,
     write_private_file_atomic,
 )
+from metabrowser.storage_lease import retain_cache_use
 
-LAYOUT_FORMAT: Final = "f03"
-CONFIG_FORMAT: Final = "f01"
+LAYOUT_FORMAT: Final = "f04"
 CONFIG_FORMAT_HISTORY: Final[tuple[str, ...]] = (CONFIG_FORMAT,)
 # Every format a released Metabrowser has written, oldest first, ending with the current
 # one. Adding a format appends it here and adds the migration from its predecessor.
@@ -75,24 +90,26 @@ CONFIG_FORMAT_HISTORY: Final[tuple[str, ...]] = (CONFIG_FORMAT,)
 # digest of its identity, and ``f03`` shortens that key, and a source's slug, to single-dash
 # words and a base-36 suffix where ``f02`` joined them with ``--`` and spelled the suffix
 # in hexadecimal, and moves the stores from ``repository-stores`` to ``repos``
-# (``store_rename``).
-FORMAT_HISTORY: Final[tuple[str, ...]] = ("f01", "f02", "f03")
+# (``store_rename``). ``f04`` requires a cache use lease before accessing any payload.
+FORMAT_HISTORY: Final[tuple[str, ...]] = ("f01", "f02", "f03", LAYOUT_FORMAT)
 
 type Migration = Callable[[Path], None]
+
+
 # The migration from each historical format to the next one in FORMAT_HISTORY.
 #
 # One function does both renames, because an entry named as ``f01`` or as ``f02`` is renamed
 # straight to its ``f03`` name. The step from ``f02`` of a home that was ``f01`` finds
 # nothing left to rename.
+def _lease_aware_layout(home: Path) -> None:
+    # Migration already holds the shared lease. This is a gate change with no renames.
+    retain_cache_use(home)
+
+
 MIGRATIONS: Final[Mapping[str, Migration]] = {
     "f01": rename_legacy_names,
     "f02": rename_legacy_names,
-}
-
-_CONFIG_METADATA: Final = {
-    "contract": CONFIG_CONTRACT_ID,
-    "envelope": "config",
-    "status": "permissive",
+    "f03": _lease_aware_layout,
 }
 
 
@@ -107,8 +124,11 @@ class FutureLayoutFormatError(Exception):
         )
         super().__init__(
             f"This Metabrowser {storage} directory uses format {found}, and this release reads "
-            f"formats up to {supported}. Upgrade Metabrowser, or set {override} to a "
-            "different directory."
+            f"formats up to {supported}. Upgrade Metabrowser. For an unpinned PyPI install "
+            "managed by uv, run 'uv tool upgrade metabrowser'. For a pinned install, repeat "
+            "the install command with a compatible version. If only a development build "
+            f"supports the newer format, use that build. To keep this CLI, set {override} to a "
+            "separate directory."
         )
         self.found: str = found
         self.supported: str = supported
@@ -203,7 +223,26 @@ def read_layout(
     damage. *shared* follows :func:`~metabrowser.cache.atomic.read_bytes_bounded`, so a
     read route can refuse a shared record instead of repairing it.
     """
+    payload = _read_layout_payload(home, history=history, shared=shared)
+    if payload is None:
+        return None
+    path = home / LAYOUT_RECORD
+    try:
+        layout = parse_record(payload, CACHE_LAYOUT_CONTRACT_ID, path)
+    except RecordError as error:
+        raise LayoutError(str(error), path) from error
+    assert isinstance(layout, CacheLayout)
+    return layout
 
+
+def check_layout_format(home: Path) -> None:
+    """Check for a newer cache format without changing permissions or loading schemas."""
+    _read_layout_payload(home, history=FORMAT_HISTORY, shared="keep")
+
+
+def _read_layout_payload(
+    home: Path, *, history: Sequence[str], shared: SharedEntryPolicy
+) -> bytes | None:
     path = home / LAYOUT_RECORD
     try:
         payload = read_bytes_bounded(home, LAYOUT_RECORD, shared=shared)
@@ -215,12 +254,7 @@ def read_layout(
     envelope = document.get("layout")
     if isinstance(envelope, dict):
         _refuse_future(cast(dict[str, object], envelope).get("format"), history)
-    try:
-        layout = parse_record(payload, CACHE_LAYOUT_CONTRACT_ID, path)
-    except RecordError as error:
-        raise LayoutError(str(error), path) from error
-    assert isinstance(layout, CacheLayout)
-    return layout
+    return payload
 
 
 def read_config(
@@ -229,7 +263,28 @@ def read_config(
     history: Sequence[str] = CONFIG_FORMAT_HISTORY,
     shared: SharedEntryPolicy = "repair",
 ) -> ApplicationConfig | None:
-    """Read ``config.yml``; ``None`` when there is none.
+    """Read and validate the complete user-owned config, without writing defaults."""
+    values = read_config_values(home, history=history, shared=shared)
+    if values is None:
+        return None
+    path = home / CONFIG_RECORD
+    try:
+        return parse_application_config(values)
+    except ValueError as error:
+        raise ConfigurationError(str(error), path) from error
+
+
+def read_config_values(
+    home: Path,
+    *,
+    history: Sequence[str] = CONFIG_FORMAT_HISTORY,
+    shared: SharedEntryPolicy = "repair",
+    repair_setting: str | None = None,
+) -> dict[str, Any] | None:
+    """Read a bounded config envelope and refuse future formats; None when absent.
+
+    A setting writer may repair its own value before parsing the complete record.
+    Every caller must validate values with ``parse_application_config`` before use.
 
     Keep validation and I/O failures distinct so a CLI can suggest a reset only for
     malformed data. A future format keeps its upgrade guidance. *shared* follows
@@ -245,6 +300,22 @@ def read_config(
         raise ConfigurationError(str(error), path) from error
     except OSError as error:
         raise ConfigurationIOError(error, path, operation="read") from error
+    if repair_setting is not None:
+        # A targeted repair may remove a value outside portable YAML's integer domain.
+        # Parse with duplicate-key and alias rejection, remove only that leaf, then hold
+        # the entire remaining document to the same portable envelope contract below.
+        try:
+            writer = new_yaml(typ="rt", allow_aliases=False, suppress_vals=None)
+            repairing = writer.load(payload.decode("utf-8").removeprefix("\ufeff"))
+            if isinstance(repairing, dict) and isinstance(repairing.get("config"), dict):
+                repairing["config"].pop(repair_setting, None)
+            stream = StringIO()
+            writer.dump(repairing, stream)
+            payload = stream.getvalue().encode("utf-8")
+        except (YAMLError, ValueError, RecursionError) as error:
+            raise ConfigurationError(
+                "config.yml cannot be parsed for a setting repair", path
+            ) from error
     try:
         document = _parse_yaml(payload, path, "config.yml")
     except LayoutError as error:
@@ -254,29 +325,18 @@ def read_config(
         _refuse_future(
             cast(dict[str, object], values).get("format"), history, storage="configuration"
         )
-    if set(document) != {"softschema", "config"}:
-        raise ConfigurationError(
-            "config.yml must contain only its softschema header and a config mapping",
-            path,
-        )
-    if document["softschema"] != _CONFIG_METADATA:
-        raise ConfigurationError(
-            f"config.yml must declare contract {CONFIG_CONTRACT_ID}, envelope config, and "
-            "status permissive, and must not name a schema",
-            path,
-        )
-    if not isinstance(values, dict):
-        raise ConfigurationError("config.yml config must be a mapping", path)
     try:
-        return parse_application_config(values)
+        return configuration_values(document)
     except ValueError as error:
-        raise ConfigurationError(str(error), path) from error
+        raise ConfigurationError(
+            "config.yml has an invalid softschema header or config mapping", path
+        ) from error
 
 
 def serialize_config(config: ApplicationConfig) -> bytes:
     """Serialize config with its header and every setting it carries."""
 
-    document = {"softschema": dict(_CONFIG_METADATA), "config": config.model_dump(mode="json")}
+    document = {"softschema": dict(CONFIG_METADATA), "config": config.model_dump(mode="json")}
     parse_application_config(document["config"])
     stream = StringIO()
     writer = new_yaml(typ="safe", allow_aliases=False, suppress_vals=None)
@@ -287,6 +347,35 @@ def serialize_config(config: ApplicationConfig) -> bytes:
     if parse_yaml_text(text) != document:
         raise ValueError("config.yml holds values that do not survive portable YAML")
     return text.encode()
+
+
+def serialize_config_setting(
+    home: Path, config: ApplicationConfig, name: str, value: int | None
+) -> bytes:
+    """Serialize one intentional setting edit, retaining the user's other YAML and comments.
+
+    The caller holds the configuration directory's lock and validates the full record
+    first. Only this setting changes; a missing file gets the standard envelope.
+    """
+    try:
+        previous = read_bytes_bounded(home, CONFIG_RECORD, max_bytes=CONFIG_MAX_BYTES)
+    except FileNotFoundError:
+        return serialize_config(config)
+    writer = new_yaml(typ="rt", allow_aliases=False, suppress_vals=None)
+    document = writer.load(previous.decode("utf-8").removeprefix("\ufeff"))
+    values = document["config"]
+    if value is None:
+        values.pop(name, None)
+    else:
+        values[name] = value
+    stream = StringIO()
+    writer.dump(document, stream)
+    payload = stream.getvalue().encode("utf-8")
+    parsed = _parse_yaml(payload, home / CONFIG_RECORD, "config.yml")
+    parse_application_config(parsed["config"])
+    if len(payload) > CONFIG_MAX_BYTES:
+        raise ConfigurationError("updated config.yml exceeds its size bound", home / CONFIG_RECORD)
+    return payload
 
 
 def ensure_configuration(*, version: str) -> ApplicationConfig:
@@ -353,7 +442,27 @@ def _refuse_unrecognized_entries(home: Path) -> None:
         )
 
 
-def preflight_layout(home: Path, *, history: Sequence[str] = FORMAT_HISTORY) -> None:
+def retain_cache_for_read(home: Path, *, layout: CacheLayout | None = None) -> bool:
+    """Retain a present lease without writing. An uninitialized or legacy home may lack one."""
+
+    if layout is None:
+        layout = read_layout(home, shared="keep")
+    if (layout is None or layout.format != LAYOUT_FORMAT) and not os.path.lexists(
+        home / CACHE_USE_LOCK_PATH
+    ):
+        return False
+    try:
+        retain_cache_use(home)
+    except FileNotFoundError as error:
+        if layout is not None and layout.format == LAYOUT_FORMAT:
+            raise LayoutError(
+                "the initialized cache is missing its use lock", home / CACHE_USE_LOCK_PATH
+            ) from error
+        return False
+    return True
+
+
+def preflight_layout(home: Path, *, history: Sequence[str] = FORMAT_HISTORY) -> CacheLayout | None:
     """Refuse unknown data before locks, skeleton creation, probes, or mode repairs.
 
     ``keep`` leaves a merely over-shared home to the ordinary repairing path, but a
@@ -367,12 +476,25 @@ def preflight_layout(home: Path, *, history: Sequence[str] = FORMAT_HISTORY) -> 
     layout = read_layout(home, history=history, shared="keep")
     read_config(configuration_directory(), shared="keep")
     if layout is None:
+        retain_cache_for_read(home, layout=layout)
         _refuse_unrecognized_entries(home)
     elif layout.format not in history:
         raise LayoutError(
             f"layout.yml names format {layout.format}, which no Metabrowser release wrote",
             home / LAYOUT_RECORD,
         )
+    return layout
+
+
+def _retain_for_open(home: Path, layout: CacheLayout | None) -> None:
+    ensure_storage_root(home)
+    # The enclosing lock directory may predate the lease. Its modes can be repaired
+    # without unlinking or modifying the stable lease inode inside it.
+    ensure_private_directory(home, "locks")
+    if layout is not None and layout.format == LAYOUT_FORMAT:
+        retain_cache_for_read(home, layout=layout)
+    else:
+        retain_cache_use(home, create=True)
 
 
 def migrate_layout(
@@ -393,7 +515,8 @@ def migrate_layout(
 
     version = metabrowser.__version__ if version is None else version
     current = history[-1]
-    preflight_layout(home, history=history)
+    previous_layout = preflight_layout(home, history=history)
+    _retain_for_open(home, previous_layout)
     config = ensure_configuration(version=version)
     with application_cache_lock(home):
         layout = read_layout(home, history=history)
@@ -437,13 +560,109 @@ def open_cache(home: Path | None = None, *, version: str | None = None) -> Cache
     """
 
     home = application_cache() if home is None else home
-    preflight_layout(home, history=FORMAT_HISTORY)
-    ensure_storage_root(home)
+    layout = preflight_layout(home)
+    _retain_for_open(home, layout)
     ensure_home(home)
     probe = probe_application_cache(home)
     outcome = migrate_layout(home, version=version)
     sweep = sweep_staging(home)
     return CacheHome(home, outcome.layout, outcome.config, probe, sweep)
+
+
+def write_admitted_layout(home: Path, *, previous: CacheLayout | None, root_fd: int) -> None:
+    """Publish the empty layout after offline maintenance detached all legacy payloads."""
+
+    from metabrowser.cache.maintenance_tree import CacheTree
+
+    require_same_cache_root(home, root_fd)
+    tree = CacheTree(home, root_fd)
+    for relative in F01_DIRECTORIES:
+        if relative:
+            tree.make_directory(tuple(relative.split("/")))
+    try:
+        tag = tree.read_prefix((CACHEDIR_TAG_PATH,), len(CACHEDIR_TAG_CONTENT) + 1)
+    except FileNotFoundError:
+        tag = None
+    version = metabrowser.__version__ if previous is None else previous.created_by
+    layout = serialize_record(
+        CacheLayout(format=LAYOUT_FORMAT, created_by=version), CACHE_LAYOUT_CONTRACT_ID
+    )
+    with tree.directory((STAGING,)) as staging_fd:
+        if tag != CACHEDIR_TAG_CONTENT:
+            _write_root_control(
+                home,
+                root_fd,
+                staging_fd,
+                CACHEDIR_TAG_PATH,
+                CACHEDIR_TAG_CONTENT,
+                replace=tag is not None,
+            )
+        _write_root_control(
+            home, root_fd, staging_fd, LAYOUT_RECORD, layout, replace=previous is not None
+        )
+    require_same_cache_root(home, root_fd)
+
+
+def _write_root_control(
+    home: Path, root_fd: int, staging_fd: int, name: str, data: bytes, *, replace: bool
+) -> None:
+    from metabrowser.cache.maintenance_tree import _rename
+
+    temporary = f".{name}.{secrets.token_hex(8)}.tmp"
+    fd = _open_file_entry(
+        staging_fd,
+        temporary,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+        home / STAGING / temporary,
+        shared="refuse",
+    )
+    try:
+        _write_all(fd, data)
+        os.fsync(fd)
+        require_same_cache_root(home, root_fd)
+        if replace:
+            os.replace(temporary, name, src_dir_fd=staging_fd, dst_dir_fd=root_fd)
+        else:
+            _rename(staging_fd, temporary, root_fd, name)
+        os.fsync(root_fd)
+        os.fsync(staging_fd)
+    finally:
+        os.close(fd)
+        with suppress(FileNotFoundError):
+            os.unlink(temporary, dir_fd=staging_fd)
+
+
+def open_plugin_cache(home: Path) -> None:
+    """Make the plugin cache usable without a Git probe, startup sweep, or configuration."""
+
+    validate_storage_separation(home)
+    layout = read_layout(home, shared="keep")
+    retained = retain_cache_for_read(home, layout=layout)
+    # A plugin can work with released cache layouts while a later repository open
+    # performs their store migration. A fresh plugin home gets the common ownership
+    # marker. Older unmarked plugin homes remain subject to offline admission checks.
+    if not retained:
+        _retain_for_open(home, layout)
+    if layout is not None:
+        return
+    with application_cache_lock(home):
+        if read_layout(home, shared="keep") is None and _can_mark_plugin_home(home):
+            ensure_home(home)
+            layout = CacheLayout(format=LAYOUT_FORMAT, created_by=metabrowser.__version__)
+            write_record_atomic(
+                home, LAYOUT_RECORD, layout, CACHE_LAYOUT_CONTRACT_ID, replace=False
+            )
+
+
+def _can_mark_plugin_home(home: Path) -> bool:
+    try:
+        names = list_private_directory(home, "", max_entries=1)
+        locks = list_private_directory(home, "locks", max_entries=2)
+    except ListingLimitError:
+        return False
+    # Do not claim a pre-existing unmarked directory by writing an ownership marker
+    # alongside data we have not verified. Concurrent SDK opens share the home lock.
+    return names == ("locks",) and locks == ("home.lock", "use.lock")
 
 
 __all__ = [
@@ -458,11 +677,15 @@ __all__ = [
     "LayoutError",
     "LayoutOutcome",
     "Migration",
+    "check_layout_format",
     "format_number",
     "migrate_layout",
     "open_cache",
+    "open_plugin_cache",
     "preflight_layout",
     "read_config",
     "read_layout",
+    "retain_cache_for_read",
     "serialize_config",
+    "write_admitted_layout",
 ]

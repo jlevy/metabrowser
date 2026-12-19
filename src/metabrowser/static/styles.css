@@ -18,7 +18,7 @@
      1. Hue encodes *family*. Tokens that share a hue are meant to
         read as related. Example — adapter and model chips both sit
         on ~sea-green; file-age grades keep every non-live age in a
-        yellow-to-neutral family while Live has one salmon state; chart
+        yellow-to-neutral family while Live has one amber state; chart
         threshold colors use the same info / warning / error hues
         as the status palette so dashboards and alerts speak the
         same language. To introduce a new token, pick the hue that
@@ -196,9 +196,8 @@
        highlighted source, code blocks, Markdown inline code, and raw
        log payloads.
 
-     Four deliberate exceptions, and no others:
+     Three deliberate exceptions, and no others:
        .compression-badge          a 7px glyph — iconography, not text
-       .metabrowser-kpress-error-detail   a verbatim error payload
        .log-event-header           structured log values (event type,
                                    timestamps) rather than prose or paths
        .git-commit-sha             a short commit ID, where every character
@@ -342,11 +341,9 @@
      One exception: .compression-badge draws a 7px glyph — iconography,
      not text, and not part of the ramp.
 
-     One relative size: --git-ref-font-size, a ref chip's, is
-     --git-ref-font-scale of the text it sits in, so a chip is slightly
-     smaller than that text wherever it appears (docs/design-system.md,
-     "Branch Chips"). A short commit ID is its line's size
-     (--font-sans-ex-height, "Short Commit IDs").
+     A ref chip has one size of its own, --git-ref-font-size, wherever it
+     appears (docs/design-system.md, "Branch Chips"). A short commit ID is
+     its line's size (--font-sans-ex-height, "Short Commit IDs").
 
      Document (rendered prose) sizes — ONE token, deliberately:
        --document-body-font-size         prose (one step above chrome body)
@@ -385,14 +382,21 @@
      the author's text, the title's held second line, and under a two-line one 4 px
      (measured 2026-11-18 in Chrome 152). */
   --page-title-gap: 12px;
-  /* A ref chip is slightly smaller than the text around it: one ratio, not
-     one size. Measured in Chrome, the text a chip sits in is 12px (a Pulls
-     row, the ref selector) to 14px (a pull request's header, a commit's
-     summary), so chips run 10.8px to 12.6px. The em resolves where the chip
-     uses it, against the size it inherits; the smallest, 10.8px bold, is
-     above the 10px micro marks, so the ratio needs no floor. */
+  /* A labelled button's vertical dimensions also set the page header's common
+     metadata envelope, below. Keep them shared so a control cannot outgrow its row. */
+  --btn-padding-y: 3px;
+  --btn-border-width: 1px;
+  /* A ref chip is one size everywhere: the size it has in the navigation
+     column, --git-ref-font-scale of that column's text, and no part of it
+     follows the text the chip sits in (mb-uokj). As a ratio of the
+     surrounding text it ran 10.8px to 12.6px against a box that stayed
+     --compact-chip-height, so the name sat differently in the box from one
+     page to the next: level in a history row, low in a commit's header and
+     a pull request's. The measurements are in
+     explorations/performance-loop/design-rule-measurements.md, "Branch
+     Chip Sizes". */
   --git-ref-font-scale: 0.9;
-  --git-ref-font-size: calc(var(--git-ref-font-scale) * 1em);
+  --git-ref-font-size: calc(var(--git-ref-font-scale) * var(--nav-font-size));
   --document-body-font-size: 15px;
   --kpress-host-font-size-base: var(--document-body-font-size);
   --mono-block-font-size: var(--ui-small-font-size);
@@ -485,8 +489,8 @@
      2px pads — and exactly --icon-btn-size, so a revealed icon button
      never stretches a row. */
   --ui-row-height: 24px;
-  /* One nesting step in the file tree. Rows keep a full-width box and add
-     this to their left padding per level, so depth reads in the text
+  /* One nesting step in trees and structured tables. Rows add this to
+     their starting padding per level, so depth reads in the text
      position while the hover and selection shapes stay constant. */
   --tree-indent: 16px;
   /* A tree row's leading slot: a folder's or a container's chevron, a file's
@@ -500,10 +504,14 @@
      Pulls title 44px, its slots two of them; at 14px, 20 and 40, a
      pull request's title 4px wider. It is --icon-glyph, so the two cannot part. */
   --tree-icon-slot: var(--icon-glyph);
-  /* A tree row's gap from its icon slot to its name (.tree-item), which the paging row's
-     inset and a category heading's icon (--category-icon-gap) also take, so a heading's
-     name and its rows' names stay on one column. */
+  /* How far a summary toggle pulls left of where it is placed, and pads back in, so its
+     words start where it is placed and its hover ground reaches a little past them
+     (`.summary-toggle`). */
+  --summary-toggle-pull: 4px;
+  /* A navigation row's gap from its icon slot to its name. Link cards, category
+     headings, and paging rows use it to align their text. */
   --tree-icon-gap: 6px;
+  --tree-inline-age-gap: 6px;
   /* The disclosure chevron's glyph (.toggle-chevron), 2px under --icon-glyph. A tree's
      folder and container toggles center it in the slot, half the slot's spare width each
      side, 1px. */
@@ -520,7 +528,8 @@
      literals at each site. */
   --panel-border: 1px solid var(--border);
   --panel-header-bg: var(--sidebar-bg);
-  --panel-cell-padding: 0.35rem 0.6rem;
+  --panel-cell-padding-inline: 0.6rem;
+  --panel-cell-padding: 0.35rem var(--panel-cell-padding-inline);
 
   /* Aggregate distributions — the marks that join a stacked bar to the rows
      below it. Text never sits on these colors.
@@ -546,6 +555,16 @@
      tests/test_design_vocabulary.py holds the 4.5:1 for every family; see
      "Aggregate Distributions" in docs/design-system.md. */
   --mb-distribution-ink-share: 60%;
+  /* Compact file glyphs deepen the shared family fill toward text ink on light
+     surfaces and lift it on dark ones. Headless Chrome on macOS, 2026-12-03:
+     every registered family's ink clears 3:1 on page, navigation (rest, hover,
+     selected), panel, tooltip, and normal tinted Treemap backgrounds. The lowest
+     is 3.07:1 in light (TypeScript's Treemap tint) and 4.44:1 in dark (Markdown's).
+     A 75% share left TypeScript at 2.90:1 on its light Treemap tint.
+     tests/test_overview_legend_hover_chrome.py holds the surface matrix and equal
+     navigation, inline-link and Details ink. Filtered Treemap hover fills need a
+     separate hover-ink treatment (mb-zzu1); their glyphs are on another layer. */
+  --mb-file-ink-share: 72%;
 
   /* Icons — one glyph size for every icon in the chrome, whether it is a
      button (gear, printer, copy), a file-type mark in a row, or a menu
@@ -561,13 +580,23 @@
   --icon-glyph: 14px;
   --icon-box: 16px;
   --icon-btn-size: 24px;
+  /* Centered text-adjacent marks sit optically above their slots. Translate the
+     SVG so the label, slot and hit target keep their geometry. */
+  --text-icon-offset-y: -1px;
+  /* Files navigation centers a fixed slot before text. On the live README at
+     13px, Source Sans 3's name ink centered about 0.55px above the file glyph.
+     An additional half-pixel lift brings the two together (Chrome, 2026-12-03). */
+  --nav-icon-lift: -0.5px;
+  /* Center heading glyphs on the capital band, above the full line-box center. */
+  --heading-icon-offset-y: var(--text-icon-offset-y);
   /* From a category's icon to its name in the heading (.category-icon): a tree row's
      gap from its file icon to its name, so the mark sits off the word as it does in a
      row, and a Group by heading's name lines up with its rows' names. */
   --category-icon-gap: var(--tree-icon-gap);
   /* A person's avatar box and the gap before the name (`.actor-identity`), on every page
      that names a person: a commit's author, a pull request's, a comment's; a Pulls row's
-     is a tenth smaller (`.github-pulls-by`, github/styles.css).
+     and a stack menu member's are a tenth smaller (`--github-pull-row-avatar-size`,
+     github/styles.css).
      The Conversation timeline's geometry is derived from both (github/styles.css). */
   --actor-avatar-size: 18px;
   --actor-identity-gap: 4px;
@@ -587,6 +616,9 @@
   --radius-circle: 50%;
   /* Space between independently bounded chips in a wrapping cluster. */
   --chip-cluster-gap: 4px;
+  /* Inline labels and references share an outer height, including any border. */
+  --compact-chip-height: 16px;
+  --compact-chip-padding-inline: 5px;
   /* A chip's box, in one place. The filter bar has to reserve a chip's height
      before any chip exists (see `.nav-filter-bar`), so the padding and border
      that make up that height cannot live only in `.chip` -- a reservation that
@@ -653,6 +685,7 @@
 
   /* Transitions */
   --transition-fast: 150ms ease;
+  --transition-disclosure: var(--transition-fast);
   /* Reveals: chrome that appears because the reader asked to see it, such as
      the Shift reveal's key badges and its strip, eases in on this one curve,
      a short decelerating fade (with a slight grow for a badge), so it settles
@@ -726,7 +759,8 @@
      a broad container such as .tree-pane. */
   --toggle-user-select: none;
 
-  /* Content spacing */
+  /* Content spacing: the main view's gutter and its block pad, here a narrow window's,
+     which wider windows step up (the rules after this block). */
   --content-padding-x: 24px;
   --content-padding-y: 16px;
   /* The room between a bordered box's edge and the prose in it, each side
@@ -832,6 +866,15 @@
   --header-text: oklch(32.1% 0 89.9);
   --sidebar-bg: oklch(98.44% 0.0015 247.84);
   --hover-bg: oklch(95.4% 0 89.9);
+  /* A clickable chip's hover ground (docs/design-system.md, "Clickable and Static Chips"):
+     one layer laid over the whole chip, its fill and its ink alike, so it reads over any
+     fill, a status tint, a label's color, or none, and darkens both together. Its alpha is
+     --hover-bg's step: black at 0.06 over --bg reads at 0.869 luminance, --hover-bg at
+     0.868. Laid over the ink too, it holds every clickable chip's ink at 4.5:1: the
+     lowest, the attention tone's readiness on --bg, reads 4.87 at rest and 4.71 under it
+     (laid under the ink, 4.26). tests/dom/chip-affordance-chrome.mjs reads each chip's
+     contrast where it is drawn. */
+  --chip-hover-overlay: oklch(0% 0 0 / 0.06);
   --link: oklch(54.14% 0.1337 246.71);
   --muted: oklch(56.1% 0.016 244.4);
   --dimmed-content-opacity: 0.45;
@@ -935,8 +978,8 @@
      ``fs.change`` op arrives on /api/events. */
   --tally-skeleton-bg: oklch(90.8% 0 89.9);
 
-  /* Live-update row flash. Files and Pulls use `.tree-item-flash-in` for
-     a newly created visible row. Files use `.tree-item-flash-out` for
+  /* Live-update flash. Files and Pulls use `.tree-item-flash-in` for
+     arrivals and meaningful visible updates. Files use `.tree-item-flash-out` for
      the animated removal of a deleted row.
      Pale yellow that fades to transparent — visible enough to
      draw the eye, calm enough not to flicker on a burst of
@@ -1296,18 +1339,25 @@
      something *just happen*?" — when runs write new files, the user's
      eye should land on them without scanning names. The text itself
      carries the hue, and weight boosts the very-recent tiers. Live is a
-     warm salmon activity state. Every elapsed age stays yellow and loses
+     warm amber activity state. Every elapsed age stays yellow and loses
      chroma and prominence as it gets older. */
   --file-age-weight: var(--weight-medium); /* base — 11px labels read */
   /* as light at normal 400, */
   /* so medium (500) is the */
   /* legibility floor */
-  --file-age-weight-recent: var(--weight-bold); /* live, seconds, minutes pop */
+  --file-age-weight-recent: var(--weight-bold); /* live, seconds, minutes, hours pop */
   /* Live remains a distinct activity state, but it and the under-one-
-     minute bucket share the freshest reddish-orange visual. Later ages
+     minute bucket share the freshest visual, a warm amber a step before
+     the minute tier's yellow. It was oklch(74% 0.22 55), an orange too
+     bright beside the yellow ramp and the orange of a merge conflict, the
+     shell's warning ink (docs/design-system.md, "File Age"), so it moved
+     to hue 72, 22 degrees past the warning ink's 50, with chroma 0.15, the
+     most sRGB holds at this lightness. Measured 2026-11-26 in OKLab: 0.115
+     from the minute tier, a step seen at a glance, and 0.182 from the
+     warning ink; it reads 2.64:1 on --bg, as the orange did. Later ages
      retain the approved swatch hues while using darker lightness and
      stronger chroma so the text stays vivid without a marker. */
-  --file-age-live: oklch(74% 0.22 55);
+  --file-age-live: oklch(71% 0.15 72);
   --file-age-sec: var(--file-age-live); /* < 1 minute */
   --file-age-min: oklch(72% 0.23 97.5); /* < 1 hour */
   --file-age-hr: oklch(64% 0.2 104); /* < 1 day */
@@ -1316,7 +1366,7 @@
   --file-age-old: oklch(48% 0.012 106.6); /* ≥ 1 month */
 
   /* Translucent surface variants for badges and area encodings. */
-  --file-age-fill-live: oklch(71% 0.151 55 / 0.22);
+  --file-age-fill-live: oklch(71% 0.15 72 / 0.22);
   --file-age-fill-sec: var(--file-age-fill-live);
   --file-age-fill-min: oklch(78.6% 0.159 97.5 / 0.28);
   --file-age-fill-hr: oklch(71.4% 0.138 104 / 0.24);
@@ -1473,6 +1523,42 @@
   --git-ref-bg: oklch(95% 0.005 240);
 }
 
+/* The main view's gutter and block pad step up with the window, so a wide window's page is
+   not cramped against the navigation and the window's edge, and a narrow one keeps the
+   tight 24 px. Measured 2026-11-22 in Chrome 152 before these steps: the gutter was 24 px
+   at every window, 1.9% of a 1280 px window and 0.9% of a 2560 px one. Each step holds it
+   near 2% on the 8 px grid, 32 px at 1440 (2.2%), 40 at 1920 (2.1%), and 48 at 2560
+   (1.9%), and the block pad two thirds of it, rounded down to 4 px.
+
+   The window, not the main view, decides, so hiding or showing the navigation pane, which
+   changes the main view's width, never moves the gutter mid-toggle; the chevron
+   (`.nav-collapse-toggle`) stays centered in it. Every token made from these follows, as
+   the view header's top pad and corner inset do. A view header's narrow container
+   condition (`width < 680px`) is computed from the narrow gutter; a main view that
+   narrow in a stepped window comes only from dragging the navigation pane past the
+   window's width less 680 px, and there a title's first line beside the corner is up to
+   twice the step shorter than `--view-header-title-room`. */
+@media (min-width: 1440px) {
+  :root {
+    --content-padding-x: 32px;
+    --content-padding-y: 20px;
+  }
+}
+
+@media (min-width: 1920px) {
+  :root {
+    --content-padding-x: 40px;
+    --content-padding-y: 24px;
+  }
+}
+
+@media (min-width: 2560px) {
+  :root {
+    --content-padding-x: 48px;
+    --content-padding-y: 32px;
+  }
+}
+
 [data-theme="dark"] {
   color-scheme: dark;
 
@@ -1486,6 +1572,10 @@
   --header-text: oklch(92.1% 0.009 247.9);
   --sidebar-bg: oklch(25.8% 0.019 266.8);
   --hover-bg: oklch(32.72% 0.0235 266.85);
+  /* White at 0.12 over --bg reads at 0.033 luminance, --hover-bg at 0.035; the lowest
+     clickable chip's ink under it, a remote ref on --git-ref-bg, reads 6.71 at rest and
+     5.15 under it. */
+  --chip-hover-overlay: oklch(100% 0 0 / 0.12);
   --link: oklch(75% 0.1241 246.71);
   --muted: oklch(74.1% 0.019 256.7);
   --code-bg: oklch(25% 0.017 264.2);
@@ -1508,8 +1598,11 @@
   --color-syntax-deletion-bg: oklch(27.8% 0.077 18.8);
 
   /* Dark surfaces keep the same semantics and hue families while
-     raising foreground lightness and fill alpha. */
-  --file-age-live: oklch(78% 0.109 55);
+     raising foreground lightness and fill alpha. The freshest tier, at the
+     light theme's hue: 0.092 from the minute tier in OKLab, 0.069 from the
+     dark warning ink (the orange it replaced was 0.042 from it), and
+     10.04:1 on --bg, 6.94:1 on --hover-bg (2026-11-26). */
+  --file-age-live: oklch(82% 0.135 72);
   --file-age-sec: var(--file-age-live);
   --file-age-min: oklch(89% 0.136 97.5);
   --file-age-hr: oklch(86% 0.121 104);
@@ -1517,7 +1610,7 @@
   --file-age-wk: oklch(74.1% 0.043 107.8);
   --file-age-old: oklch(69.7% 0.006 106.6);
 
-  --file-age-fill-live: oklch(75.1% 0.126 55 / 0.26);
+  --file-age-fill-live: oklch(75.1% 0.126 72 / 0.26);
   --file-age-fill-sec: var(--file-age-fill-live);
   --file-age-fill-min: oklch(85.9% 0.161 97.5 / 0.36);
   --file-age-fill-hr: oklch(81.4% 0.149 104 / 0.3);
@@ -1683,6 +1776,20 @@ body {
   color: var(--link);
 }
 
+/* The one focus ring for a button or summary no rule rings. Like the link base above it
+   has zero specificity, the pseudo-class inside `:where()` too, so every family's own
+   `:focus-visible` rule still wins, and it only replaces the user agent's ring, an outline
+   in the platform's accent color outside the box, which a diff file bar's label drew
+   (seen in Chrome on 2026-11-24, mb-2t80). Any rule that rings a control wins over it,
+   KPress's document sheet too, whose ring is 3px and outset on a `summary` inside
+   `article.kpress`, so a control the app draws inside a KPress article states its own
+   ring, as a rendered diff's run of unchanged blocks does. A link is not included: its
+   ring is its context's (docs/design-system.md, "Focus Ring"). */
+:where(button:focus-visible, summary:focus-visible) {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
 /* Global scrollbars — every scroll container in the app inherits
    the same minimal style. Containers that sit on a non-default
    surface override --scrollbar-bg locally (e.g. .tree-content sets
@@ -1755,10 +1862,8 @@ body {
    mixed-case, sans-serif at the tree-row size. It is Home: a click shows
    the folder's home view as a fresh load does (docs/design-system.md,
    "Home"). So it is a link in the navigation's vocabulary, a folder
-   crumb's: the hover surface under the name and the link-colored ring on
-   keyboard focus. The box is the name's own, never the row's, so the hover
-   and the tooltip under it belong to the name, and its inline padding is
-   given back by the margin, so the name starts where it always has. */
+   crumb's: the hover and focus surfaces wrap the mark and name. The
+   negative margins give the inline padding back to the row. */
 .header-path {
   font-weight: var(--weight-bold);
   letter-spacing: 0;
@@ -1769,10 +1874,14 @@ body {
   padding: 2px 4px;
   margin-inline: -4px;
   border-radius: var(--radius-chrome);
-  /* Truncates exactly as .file-header-path does, so both headers shorten
-     the same way when the panes are resized; it does not grow past the
-     name, and the menu keeps the far end. */
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex: 0 1 auto;
+  min-width: 0;
+}
+/* Shorten the name as the file heading does and keep the adjacent menu visible. */
+.header-home-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1786,11 +1895,8 @@ body {
    folder with Git's branch for a checkout, a folder with a dot for a plain folder
    (docs/design-system-icons.md, "Source Kinds"). The server writes its glyph into the
    markup (source_kind_marks.py), so it is there from the first paint with no script. It is a
-   glyph-only mark, not a control: its sentence is its tooltip and its accessible name, and
-   it sits outside the name's link, so the name's hover surface, focus ring, and tooltip
-   stay the name's own. The glyph size is --icon-glyph and its ink the muted one a folder's
-   header glyph takes, so the name stays the heading. The end margin takes 2px from the row's
-   gap, which the name's own padding adds to: the name starts 6px after the glyph. */
+   glyph-only mark within Home: its sentence is its tooltip and accessible name. It
+   uses the icon size and muted ink of a folder's header glyph. */
 .header-root-kind {
   flex: none;
   display: inline-flex;
@@ -1798,15 +1904,30 @@ body {
   justify-content: center;
   width: var(--icon-glyph);
   height: var(--icon-glyph);
-  margin-inline-end: -2px;
   color: var(--muted);
 }
 .header-root-kind > svg {
+  translate: 0 var(--heading-icon-offset-y);
   width: 100%;
   height: 100%;
 }
-.app-header > .settings-toggle {
+/* The row's end: the navigation's Refresh, then the Metabrowser menu, two icon buttons at
+   the row's gap, both on every page from the first paint (server.py). Refresh takes the auto
+   margin. */
+.app-header > .nav-refresh {
   margin-left: auto;
+}
+.nav-refresh:not([data-refreshing]) > .nav-refresh-spinner,
+.nav-refresh[data-refreshing] > svg {
+  display: none;
+}
+.app-header > .nav-refresh[data-refreshing] {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-refresh-spinner {
+    animation: none;
+  }
 }
 /* A pin with no mirror's heading: it has no name and no ref selector, so its ref
    stands in the name's place at the heading's weight, then its short commit, muted,
@@ -1822,35 +1943,45 @@ body {
 /* The commit is the identity and must stay visible, so on a narrow column the
    ref is what gives way. Its own rule: an engine without :has() drops a whole
    selector list, and then the heading simply truncates as before. */
-.header-path:has(> .header-revision) {
+.header-home-name:has(> .header-revision) {
   display: flex;
   align-items: baseline;
 }
-.header-path:has(> .header-revision) > .path {
+.header-home-name:has(> .header-revision) > .path {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 /* The root details menu sits beside Home and uses the shared menu rows. */
 .root-details {
+  display: flex;
   margin-inline-start: -4px;
   flex: none;
+  color: var(--text);
+  font-weight: var(--weight-normal);
+  letter-spacing: normal;
+  text-transform: none;
 }
-.root-details-trigger {
-  list-style: none;
+/* Center the button directly on the heading's flex axis, then align Info's ink
+   with the source mark. In the shared 24-unit SVG box, the folder's ink sits
+   half a unit up, Git's half a unit down, and the mirror's on the center. */
+.header-path:has(> [data-root-kind="folder"]) ~ .root-details {
+  --source-mark-ink-offset-y: calc(var(--icon-glyph) / -48);
 }
-.root-details[open] > .root-details-trigger {
+.header-path:has(> [data-root-kind="git"]) ~ .root-details {
+  --source-mark-ink-offset-y: calc(var(--icon-glyph) / 48);
+}
+.root-details-trigger[aria-expanded="true"] {
   background: var(--hover-bg);
   color: var(--text);
 }
-.root-details-trigger::-webkit-details-marker {
-  display: none;
+/* The button owns the hover target for the decorative glyph. */
+.root-details-trigger > span {
+  pointer-events: none;
 }
 .root-details-trigger svg {
-  width: var(--icon-glyph);
-  height: var(--icon-glyph);
   display: block;
-  rotate: 90deg;
+  translate: 0 calc(var(--heading-icon-offset-y) + var(--source-mark-ink-offset-y, 0px));
 }
 .root-details-panel {
   position: absolute;
@@ -1858,12 +1989,8 @@ body {
   inset-inline: 8px;
   max-height: min(60vh, 28rem);
   overflow: auto;
-  color: var(--text);
-  font-weight: var(--weight-normal);
-  letter-spacing: normal;
-  text-transform: none;
 }
-.root-details:not([open]) > .root-details-panel,
+.root-details-panel[hidden],
 .root-details-panel [hidden],
 .root-details-source:empty {
   display: none;
@@ -1888,18 +2015,18 @@ body {
 .root-details-links {
   border-top: 1px solid var(--border);
 }
-.app-header .root-details-panel a.menu-item {
+.app-header .root-details a.menu-item {
   color: var(--text);
 }
 /* ── Text buttons — shared labelled action primitive ─────────────
    A compact action with a persistent surface and border. Use-site
    classes position the control; they do not restyle it. */
 .btn {
-  border: 1px solid var(--border);
+  border: var(--btn-border-width) solid var(--border);
   background: var(--bg);
   color: var(--text);
   border-radius: var(--radius-chrome);
-  padding: 3px 8px;
+  padding: var(--btn-padding-y) 8px;
   font: inherit;
   font-size: var(--ui-small-font-size);
   cursor: pointer;
@@ -1952,6 +2079,7 @@ body {
 }
 
 .section-disclosure-trigger::after,
+.kpress .metabrowser-doc-meta > details > summary::after,
 .metabrowser-kpress-host .kpress details > summary::after {
   background-color: var(--section-disclosure-chevron-color);
   content: "";
@@ -1960,13 +2088,57 @@ body {
   mask:
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E")
     center / contain no-repeat;
-  transition: transform var(--transition-fast);
+  transition: transform var(--transition-disclosure);
   width: var(--section-disclosure-chevron-size);
 }
 
 .section-disclosure-trigger[aria-expanded="true"]::after,
+.kpress .metabrowser-doc-meta > details[open] > summary::after,
 .metabrowser-kpress-host .kpress details[open] > summary::after {
   transform: rotate(90deg);
+}
+/* Forced colors force every author background to Canvas, which would mask the chevron
+   out of sight, so it is drawn in the mode's text ink; a system color is not forced. */
+@media (forced-colors: active) {
+  .section-disclosure-trigger::after,
+  .kpress .metabrowser-doc-meta > details > summary::after,
+  .metabrowser-kpress-host .kpress details > summary::after {
+    background-color: CanvasText;
+  }
+}
+/* ── Summary toggles — a summary's header that opens it ──────────
+   Its words, a count summary's, then the registry's chevron in the tree's icon slot: the
+   Diff summary's header (diff-view.js) and the stack page's members toggle, "12 Pulls"
+   (stack-page.js), one rule, so the two cannot drift and their words and hover grounds
+   start at one edge (docs/design-system.md, "One Chevron, One Row Contract"). Its hover
+   and focus ring are the tree rows' under it (`.changed-file-row`): square, the ring drawn
+   inside the box, so the header and its rows hover and focus as one tree. Each surface
+   sets its own line: its display, gap, ink, and size. */
+.summary-toggle {
+  min-height: var(--summary-toggle-height, var(--ui-row-height));
+  margin: 0 0 0 calc(-1 * var(--summary-toggle-pull));
+  padding: 0 6px 0 var(--summary-toggle-pull);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.summary-toggle:hover {
+  background: var(--hover-bg);
+}
+.summary-toggle:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  background: var(--hover-bg);
+}
+.summary-toggle-chevron {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--tree-icon-slot);
 }
 /* ── Disclosure toggles — a toggle never selects text ────────────
    Every control that shows or hides content carries .disclosure-toggle: a tree row
@@ -2022,8 +2194,15 @@ summary {
   font-weight: var(--count-numeral-weight);
 }
 /* ── Fold expander — a run of content withheld until asked for ───
-   The tree's disclosure vocabulary on a full-width row: the registry's chevron, at row
-   height, hovering with the shared token like every other clickable row. */
+   A full-width row at row height, hovering with the shared token like every other
+   clickable row, that leads with the expand/contract pair KPress's table of contents
+   draws: Lucide chevrons-up-down while closed, chevrons-down-up while open
+   (docs/design-system.md, "Fold Expanders"). It is not the registry's chevron, which
+   turns for a row's disclosure: a fold opens lines in place, above and below its bar.
+   The primitive draws the glyph, so a fold's markup holds only its words; the state is
+   a button's aria-expanded or a native summary's details[open]. The glyph is the
+   chevron's size and weight, muted at rest and in the text's ink under the pointer or
+   the focus ring, and it swaps at once: only the group a fold opens travels. */
 .fold-expander {
   display: flex;
   align-items: center;
@@ -2041,12 +2220,37 @@ summary {
   text-align: left;
   cursor: pointer;
 }
+.fold-expander::before {
+  flex: none;
+  width: var(--toggle-chevron-size);
+  height: var(--toggle-chevron-size);
+  background-color: currentcolor;
+  content: "";
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5'/%3E%3Cpath d='m7 9 5-5 5 5'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.fold-expander[aria-expanded="true"]::before,
+details[open] > summary.fold-expander::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 20 5-5 5 5'/%3E%3Cpath d='m7 4 5 5 5-5'/%3E%3C/svg%3E");
+}
 .fold-expander:hover {
   background: var(--hover-bg);
+}
+.fold-expander:is(:hover, :focus-visible)::before {
+  background-color: var(--text);
 }
 .fold-expander:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
+}
+/* The glyph is a mask over its background, which forced colors force to Canvas, the
+   bar's own ground, so there it is drawn in the mode's text ink, which is not forced. */
+@media (forced-colors: active) {
+  .fold-expander::before,
+  .fold-expander:is(:hover, :focus-visible)::before {
+    background-color: CanvasText;
+  }
 }
 /* ── Icon buttons — shared icon-only control primitive ───────────
    Every icon-only control in the chrome reads the same: a
@@ -2129,6 +2333,20 @@ summary {
 .icon-btn-reveal:focus-visible {
   opacity: 1;
   pointer-events: auto;
+}
+/* An icon button that cannot act now keeps its place, dimmed as a waiting chip's label is,
+   and the pointer raises no surface over it, since a press does nothing. Up is `disabled` at
+   the served root. The navigation's Refresh waits while what is on screen refreshes:
+   `aria-disabled`, which leaves it its focus, its tooltip, and its number
+   (docs/design-system.md, "Refresh, Retry, and Reload Page"). */
+.icon-btn:is(:disabled, [aria-disabled="true"]) {
+  opacity: var(--dimmed-content-opacity);
+  cursor: default;
+}
+.icon-btn:is(:disabled, [aria-disabled="true"]):hover:not(:focus-visible) {
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
 }
 .icon-btn[hidden] {
   display: none;
@@ -2609,8 +2827,8 @@ html.theme-anim .menu {
 }
 
 /* Walker-truncation banner: shown only when /api/tree returns
-   tally_cache_status="truncated" (the BFS stopped at
-   INVENTORY_MAX_FILES). Finalized dirs still carry usable totals;
+   tally_cache_status="truncated" (discovery stopped at the effective
+   file limit). Finalized dirs still carry usable totals;
    this just tells the user the tree is partial. */
 .tree-truncation-note {
   margin: 4px var(--pane-header-padding-x) 8px;
@@ -2709,10 +2927,7 @@ html.theme-anim .menu {
      that from the anchor's inline end, which is the target's inline end:
      100% is the anchor's padding box, and no anchor has an inline border.
      So the badge covers the end of its own control, an icon or a crumb's
-     last letter, and none of the text after it. A crumb narrower than a
-     keycap, such as the root's /, lets the badge reach back over the text
-     before it: at the root, the end of the dimmed root name, the folder Up
-     opens.
+     last letter, and none of the text after it.
 
    The badge eases in on --motion-reveal, appears at once under reduced
    motion, and goes at once: the registry removes it when the reveal ends,
@@ -2755,7 +2970,7 @@ html.theme-anim .menu {
     scale: 0.85;
   }
 }
-@keyframes key-reveal-fade-in {
+@keyframes chrome-reveal-fade-in {
   from {
     opacity: 0;
   }
@@ -2790,6 +3005,14 @@ html.theme-anim .menu {
   background: var(--sidebar-bg);
   position: relative;
   z-index: var(--z-pane);
+}
+/* The navigation frame and Files list keep their first font for this page.
+   A late Source Sans response cannot reposition the tabs, folder menu, or filter bar. */
+html:not([data-app-font="system"]) .tree-pane
+  > :where(.app-header, .nav-tab-bar, .nav-source-ref, [data-nav-toolbar], .nav-metadata-band),
+html:not([data-app-font="system"]) .tree-pane #tab-files {
+  --font-sans: "Metabrowser Sidebar Sans", var(--app-sans-system);
+  font-family: var(--font-sans);
 }
 /* No top padding: the chrome over the scroller, a toolbar or the metadata band
    under it (`.nav-metadata-band`), ends in its own rule and spacing, and what
@@ -2909,7 +3132,7 @@ html.theme-anim .menu {
   border-top: 1px solid var(--kbd-badge-border);
   background: var(--key-reveal-bg);
   color: var(--text);
-  animation: key-reveal-fade-in var(--motion-reveal);
+  animation: chrome-reveal-fade-in var(--motion-reveal);
 }
 .nav-shortcut-reveal[hidden] {
   display: none;
@@ -2939,11 +3162,15 @@ html.theme-anim .menu {
   align-items: center;
   gap: 8px;
   min-height: 30px;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--nav-font-size);
+  line-height: 1.2;
+}
+#index-progress {
   padding: 6px 12px;
   border-top: 1px solid var(--border);
   background: var(--sidebar-bg);
-  color: var(--muted);
-  line-height: 1.2;
 }
 .index-progress-spinner {
   width: 12px;
@@ -2954,6 +3181,11 @@ html.theme-anim .menu {
   border-radius: var(--radius-circle);
   animation: spin 0.8s linear infinite;
 }
+@media (prefers-reduced-motion: reduce) {
+  .index-progress-spinner {
+    animation: none;
+  }
+}
 .index-progress-text {
   min-width: 0;
   overflow: hidden;
@@ -2961,43 +3193,82 @@ html.theme-anim .menu {
   white-space: nowrap;
 }
 
-/* The branch and tag chooser of a served mirror or checkout. It chooses what the Files
-   tab shows and nothing else, so it leads that tab's toolbar row, beside Group by
-   (server.py), as a `.chip-menu-trigger` like Group by's, and wraps with the row
-   (`.nav-toolbar-row`). Its list, a .menu, opens under the toolbar and across the pane
-   rather than under the button, since a ref's name, its commit, and the commit's age
-   need the room. A pin with a mirror has one, and so does a folder that is a
-   repository's root, whose list begins with its working tree. */
+/* The served revision sits above the Files filters and the Commits tally, the two tabs
+   that show it. Its button opens a menu as wide as the row so branch names,
+   commit IDs, and ages have room. */
+.nav-source-ref {
+  position: relative;
+  z-index: 3;
+  flex-shrink: 0;
+}
+.nav-source-ref[hidden],
+.nav-source-ref:has(> .source-ref-selector[hidden]),
 .source-ref-selector[hidden] {
   display: none;
 }
-/* Not positioned, so the list is placed on the toolbar (`.nav-filter-bar`). */
+/* The row is one line whatever it names, its button's label and caret, so nothing
+   in it moves when the page shows something else or the chooser opens. A checkout's row
+   on its files on disk says so before the branch (docs/design-system.md, "The Ref
+   Selector"): "Working tree" in the row's ink, a muted dot, then the ref, which is cut
+   short before the words are. */
 .source-ref-selector {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
+  padding: var(--nav-toolbar-gap) var(--pane-header-padding-x) 0;
 }
-/* Only what a long name needs is local. The button keeps its width, and Group by moves
-   to the next line instead; a name longer than the row shortens. Its span anchors the
-   ref chip's menu trigger (.git-ref-menu-host), so the list's containing
-   block stays the toolbar. */
+.source-ref-selector-view,
+.source-ref-selector-sep {
+  flex: none;
+  white-space: nowrap;
+}
+.source-ref-selector-sep {
+  color: var(--muted);
+}
 .source-ref-selector-button {
   display: inline-flex;
-  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
   max-width: 100%;
+  width: auto;
+  flex-shrink: 1;
+  /* The caret's centered box already supplies the trailing inset. */
+  padding-inline: var(--compact-chip-padding-inline) 0;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
 }
-.source-ref-selector-toggle {
-  flex: 0 0 auto;
-  min-width: 0;
-  max-width: 100%;
+.source-ref-selector-caret {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-btn-size);
+  color: var(--muted);
+}
+.source-ref-selector-caret > svg {
+  rotate: 90deg;
 }
 .source-ref-selector-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+.source-ref-selector-label > .git-ref {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.source-ref-selector-current {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px var(--menu-row-inset);
+  white-space: nowrap;
+}
+.source-ref-selector-current > .git-ref {
+  flex-shrink: 1;
+  min-width: 0;
 }
 .source-ref-selector-pull-number {
   font-weight: var(--pull-number-weight);
@@ -3018,6 +3289,11 @@ html.theme-anim .menu {
   padding-block: 3px;
   font: inherit;
 }
+/* The working tree's tab has its one entry in place of a filter and a list. */
+.source-ref-selector-filter[hidden],
+.source-ref-selector-list[hidden] {
+  display: none;
+}
 /* The list holds every ref and draws only the rows near its view
    (static/source-ref-selector.js, `drawWindow`): the sizer is as tall as every row, and
    each drawn row is placed over it by its index. */
@@ -3034,9 +3310,22 @@ html.theme-anim .menu {
   left: 0;
   right: 0;
 }
+/* The served choice, the working tree or one ref, is marked as a Pulls row and a stack's
+   member are marked current: the highlight's tint and its 2px bar inset at the left edge,
+   hovered or not, with the medium weight. The weight alone did not tell the two lists
+   apart in a screenshot (mb-cxpq). */
 .source-ref-selector-row[aria-current="true"],
 .source-ref-selector-working-tree[aria-current="true"] {
   font-weight: var(--weight-medium);
+  background: var(--highlight-bg);
+  box-shadow: inset 2px 0 0 var(--highlight-bar);
+}
+/* The highlight replaces the hover tint `.menu-item:focus-visible` shows focus with, so
+   focus on the current row draws the one ring instead, inside its box. */
+.source-ref-selector-row[aria-current="true"]:focus-visible,
+.source-ref-selector-working-tree[aria-current="true"]:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 /* A row is the ref's own line and, under it, the pull request its branch heads. The ref's line
    is a row with none, as tall as before; the list places each row by its own height
@@ -3053,10 +3342,12 @@ html.theme-anim .menu {
   min-width: 0;
 }
 /* The pull request's icon (the GitHub plugin's, drawn once it loads into a slot as wide as
-   itself), its number (--pull-number-weight), and its title: bold in normal ink, cut at
-   the line's end; a count of the branch's other pull requests follows, muted. The line is
-   one height whatever its title holds: a title's emoji or CJK fall back to a font whose
-   `normal` line is taller, which made the row 2 to 3 px taller than the list places it. */
+   itself), its title, bold in normal ink and cut short before what follows it, and its
+   number (--pull-number-weight), the order every row of a pull request's fields keeps
+   (docs/design-system.md, "One Order for a Pull Request's Fields"); a count of the
+   branch's other pull requests follows, muted. The line is one height whatever its title
+   holds: a title's emoji or CJK fall back to a font whose `normal` line is taller, which
+   made the row 2 to 3 px taller than the list places it. */
 .source-ref-selector-pull {
   display: flex;
   align-items: center;
@@ -3095,20 +3386,20 @@ html.theme-anim .menu {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The badge's border reaches into the row's padding rather than making its row taller:
-   every row is placed at one row's height (`drawWindow` in source-ref-selector.js), and
-   the badged row, measured first, was 2px taller than the rest, which left a gap under
-   every row. It is an outlined tag in the row's muted ink, not a status badge: it
-   shares .file-header-badge's radius, size and nowrap, but not its filled, bold,
-   two-pad box, whose block size would be that taller row (docs/design-system.md,
-   "Badges"). */
+/* The compact tag fits inside the ref chooser's measured row line. */
 .source-ref-selector-badge {
   flex: 0 0 auto;
-  margin-block: -1px;
-  padding: 0 4px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-chrome);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid var(--border);
+  border-radius: var(--radius-tag);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
   color: var(--muted);
+}
+/* Where the reader's own `origin/<branch>` is not where the origin's branch is: the same
+   outlined tag in a warning's ink, since it is a state to notice and not an error. */
+.source-ref-selector-own {
+  border-color: var(--status-warning-text);
+  color: var(--status-warning-text);
 }
 /* A ref's commit as every line names one: its short ID in the commit-ID face and gray
    (`.git-commit-sha`) beside the ref's name, then its age, whose tier sets its colour
@@ -3127,6 +3418,13 @@ html.theme-anim .menu {
   min-width: 2.8em;
   text-align: end;
 }
+.source-ref-selector-panel > .mb-loading-block > .recent-loading {
+  height: calc(var(--ui-row-height) * 3);
+  margin-inline: var(--nav-metadata-gap);
+}
+.source-ref-selector-panel > .mb-loading-mark {
+  margin-inline: var(--nav-metadata-gap);
+}
 .source-ref-selector-note,
 .source-ref-selector-error {
   margin: 0;
@@ -3136,22 +3434,26 @@ html.theme-anim .menu {
 .source-ref-selector-error {
   color: var(--status-error-text);
 }
-/* A checkout's working tree: a row like a ref's, above the lists and ruled off from
-   them, since it is the one choice that is not a ref. The folder's path stands where a
-   ref's commit does, muted, with its last part, the folder's own name, in the row's
-   colour. The path gives way before the name, and what is before the folder's name
+/* A checkout's working tree, the one entry of its tab: a row like a ref's, with the
+   branch its files are on where a ref's row has its name. The folder's path stands where
+   a ref's commit does, muted, with its last part, the folder's own name, in the row's
+   colour. The path gives way before the branch, and what is before the folder's name
    gives way before it, entirely: a share of the shortfall, however small, cut the
    folder's name too. */
 .source-ref-selector-working-tree {
   flex: 0 0 auto;
-  border-bottom: 1px solid var(--border);
-  border-radius: var(--radius-chrome) var(--radius-chrome) 0 0;
 }
 .source-ref-selector-working-tree-name {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .source-ref-selector-location {
   display: flex;
+  /* Against the branch's 1: the path takes all of a shortfall it can before the branch
+     is cut at all. */
+  flex: 0 9999 auto;
   min-width: 0;
   margin-left: auto;
   color: var(--muted);
@@ -3175,12 +3477,42 @@ html.theme-anim .menu {
 }
 
 /* A served mirror's freshness, at the foot of the navigation pane where a
-   folder shows crawl progress: when it was last fetched, and an offer when a
-   refresh moved the pinned ref. Quiet unless a refresh failed. A checkout's page
+   folder shows crawl progress: fetch status and offers when a revision moves.
+   A checkout's page
    offers its reload in the same row (.source-ref-selector-stale), so every tab
    shows it. */
 .source-freshness[hidden] {
   display: none;
+}
+
+/* Operational state belongs to fixed navigation chrome, not a content advisory box. */
+.nav-operational-status {
+  flex: 0 0 auto;
+  padding: var(--nav-metadata-padding-y) var(--pane-header-padding-x);
+  border-top: var(--nav-metadata-rule-width) solid var(--border);
+  background: var(--sidebar-bg);
+  font-size: var(--nav-font-size);
+}
+.nav-operational-status[hidden],
+.operational-status[hidden] {
+  display: none;
+}
+.operational-status [hidden] {
+  display: none;
+}
+.operational-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--nav-metadata-gap);
+}
+.operational-status-message {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nav-metadata-gap);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .source-freshness {
   flex: 0 0 auto;
@@ -3195,27 +3527,6 @@ html.theme-anim .menu {
   color: var(--muted);
   line-height: 1.2;
 }
-.source-freshness-label {
-  border: 0;
-  padding: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.source-freshness-label:hover,
-.source-freshness-label:focus-visible {
-  color: var(--link);
-}
-.source-freshness-label:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset-outset);
-  border-radius: var(--radius-chrome);
-}
-.source-freshness-label:disabled {
-  color: inherit;
-  cursor: default;
-}
 .source-freshness[data-tone="warning"] .source-freshness-label {
   color: var(--status-warning-text);
 }
@@ -3225,16 +3536,15 @@ html.theme-anim .menu {
   gap: 6px;
   color: var(--text);
 }
+/* The offer's sentence wraps and its button does not: Reload page, two words, broke
+   over two lines in the default pane while the sentence beside it kept its width
+   (seen in Chrome on 2026-11-24, mb-qkvr). */
+.source-freshness-offer > .btn {
+  flex: none;
+  white-space: nowrap;
+}
 .source-freshness-error {
   color: var(--status-error-text);
-}
-.source-freshness-pull {
-  color: var(--link);
-  text-decoration: none;
-}
-.source-freshness-pull:hover,
-.source-freshness-pull[aria-current="page"] {
-  text-decoration: underline;
 }
 
 /* ── Resize handle ───────────────────────────────────────────── */
@@ -3321,6 +3631,31 @@ html.theme-anim .menu {
   .nav-collapse-toggle svg {
     transition: none;
   }
+}
+/* A reading column, centered while the pane is hidden (docs/design-system.md, "Hiding the
+   Navigation Pane"). The frame then has the window, and a capped column at the gutter
+   left the rest of it empty at its end: a 1,031 px document and its table of contents
+   left 876 px at 1920 px and 1,516 px at 2560 (Chrome 152, 2026-11-22). A view whose body
+   is such a column says how wide it is, gutters excluded, as `--reading-unit` on the main
+   view's children (`.preview-pane > *`), where `@container kpress-doc` reaches; the
+   Markdown and folder plugins do, in the wide band. `--reading-inset` is then what puts
+   the unit in the middle of the pane's content box, the scrollbar's gutter outside it,
+   beyond the gutter every view keeps; the header's rows, the tab bar, and the body add it
+   to their start, so the title, the tabs, and the column keep one edge, and the header's
+   corner stays at the frame's end. A view with no unit, source and tables among them,
+   gets 0, and so does every view while the pane is in the layout.
+
+   It is a registered length: computed on the main view's children, where `cqi` is the
+   pane's, it is pixels from there down, so a document's wide table reads the same value,
+   and static/nav-collapse.js reads it back to glide the content by its change as the
+   frame slides, rather than let the content jump as the layout changes. */
+@property --reading-inset {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+.container[data-nav-collapsed] .preview-pane > * {
+  --reading-inset: max(0px, (100cqi - var(--reading-unit, 100cqi)) / 2 - var(--content-padding-x));
 }
 
 .resizing {
@@ -3585,8 +3920,27 @@ html[data-prose-font="sans"] .kpress-prose h2,
   color: var(--muted);
 }
 .file-identity-icon svg {
-  width: var(--icon-glyph);
+  width: auto;
   height: var(--icon-glyph);
+}
+/* Place the drawing inside its slot. Links resolve the offset from their font's
+   baseline below, while centered controls and plugin marks inherit the shell lift. */
+:is(
+    .file-identity-icon,
+    .menu-item-icon,
+    .search-palette-icon,
+    .counterpart-mark,
+    .link-destination-icon
+  )
+  > svg,
+svg.category-icon {
+  translate: 0 var(--text-icon-offset-y);
+}
+.tree-item-icon > svg {
+  translate: 0 var(--nav-icon-lift);
+}
+.tree-item-icon.file-identity-icon > svg {
+  translate: 0 calc(var(--text-icon-offset-y) + var(--nav-icon-lift));
 }
 /* In a tree row the file's icon is in the row's one slot, as a chevron is
    (--tree-icon-slot). */
@@ -3625,16 +3979,14 @@ html[data-prose-font="sans"] .kpress-prose h2,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The age's box: the age in it is the shared age builder's, whose freshness class
+   alone sets its ink and weight, so the box sets neither. */
 .tree-item-age-inline {
-  color: var(--muted);
-  /* The age primitive's medium weight (not the 400 default), at the row's
-     size; warm-tier age classes below bump to --file-age-weight-recent. */
-  font-weight: var(--file-age-weight);
   flex-shrink: 0;
   white-space: nowrap;
   display: flex;
   align-items: center;
-  margin-left: 6px;
+  margin-inline-start: var(--tree-inline-age-gap);
 }
 /* Positioning only — color / weight / tabular-nums come from the shared
    .size / .size-large rule (the sole source of truth), and the size from
@@ -3735,7 +4087,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
   font-weight: var(--file-age-weight);
   font-variant-numeric: var(--tabular-numerals);
 }
-:is(.age-live, .age-sec, .age-min) {
+:is(.age-live, .age-sec, .age-min, .age-hr) {
   font-weight: var(--file-age-weight-recent);
 }
 /* No margin: indentation is the rows' own left padding (see .tree-item),
@@ -3746,8 +4098,8 @@ html[data-prose-font="sans"] .kpress-prose h2,
   height: auto;
   overflow: hidden;
   transition:
-    height var(--transition-fast),
-    visibility var(--transition-fast) allow-discrete;
+    height var(--transition-disclosure),
+    visibility var(--transition-disclosure) allow-discrete;
 }
 .tree-folder .tree-item-icon {
   color: var(--text);
@@ -3826,17 +4178,6 @@ html[data-prose-font="sans"] .kpress-prose h2,
 .file-identity-icon.ft-csv {
   color: var(--ft-color);
 }
-/* A family's icon is painted in that family's own colour, so the glyph, the
-   bar beside it and the row all name the same family.
-
-   After the ft-* rules above deliberately: those colour a glyph from the old
-   sixteen-entry extension table, which does not know about registry families —
-   it is the second taxonomy mb-xrh8 is about. On a family row the registry is
-   the authority, so its colour wins. The fallback keeps a family the palette
-   has no colour for looking like every other muted glyph. */
-.file-identity-icon.file-identity-icon-family {
-  color: var(--mb-distribution-color, var(--muted));
-}
 /* `.icon-state` is a folder variant (logs/state dirs), not a file-type. */
 .tree-item-icon.icon-state {
   color: oklch(50.3% 0.189 294.7);
@@ -3862,7 +4203,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
   border-bottom: 1px solid var(--border);
   background: var(--sidebar-bg);
   flex-shrink: 0;
-  padding-left: var(--content-padding-x);
+  padding-left: calc(var(--content-padding-x) + var(--reading-inset, 0px));
 }
 .tab-btn {
   padding: var(--file-tab-padding-top) var(--file-tab-padding-x) var(--file-tab-padding-bottom);
@@ -3945,6 +4286,12 @@ a.tab-btn {
    Overview labels start ("Folder Overview Is a Panel Stack"). */
 :is(.preview-pane, .preview-file-stage) .tab-bar {
   background: var(--bg);
+  /* A pane too narrow for every tab wraps between tabs, as the nav tab bar does and for
+     its reasons, rather than scrolling the pane sideways. Measured in headless Chrome
+     on 2026-11-23: a pull request's four tabs (CONVERSATION, DOCS, CHANGES, CHECKS)
+     take 343 px with the bar's inset, past a 320 px pane. */
+  flex-wrap: wrap;
+  row-gap: 1px;
 }
 .tab-bar.nav-tab-bar.scrolled,
 .nav-filter-bar.scrolled,
@@ -4053,6 +4400,17 @@ a.tab-btn {
   color: var(--link);
   font-weight: var(--weight-medium);
 }
+/* A choice that cannot be made keeps its place, dimmed, and answers neither the pointer
+   nor a press. Its tooltip and its accessible name say why, so it is `aria-disabled`,
+   which leaves it the pointer and focus, and never `disabled`. A changed file's Rendered
+   is one, where only Source can be shown (builtin_plugins/diff/diff-markdown.js). */
+.chip-group > .chip[aria-disabled="true"],
+.chip-group > .chip[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--muted);
+  cursor: default;
+  opacity: var(--dimmed-content-opacity);
+}
 /* Multi-select: neutral fill plus its own inset frame, so a row of
    them reads as several independent switches rather than one
    exclusive choice. The frame is doing real work — --hover-bg alone
@@ -4123,7 +4481,7 @@ a.tab-btn {
    reader. */
 .filter-drawer-toggle svg {
   transform: rotate(90deg);
-  transition: transform var(--transition-fast);
+  transition: transform var(--transition-disclosure);
 }
 .filter-drawer-toggle[aria-pressed="true"] svg {
   transform: rotate(-90deg);
@@ -4278,7 +4636,7 @@ a.tab-btn {
   z-index: 2;
   transition:
     box-shadow var(--transition-fast),
-    row-gap var(--transition-fast);
+    row-gap var(--transition-disclosure);
 }
 /* The tree holds its first paint until the bar has its controls (mb-kiqm). The server
    ships the bar one line tall around the pending placeholder, and app.js fills it
@@ -4354,37 +4712,38 @@ a.tab-btn {
    In a pane too narrow for that, the row wraps between its controls, in order and as
    late as it can, so no control is cut, scrolled out of reach, or cut short: the
    leading controls stay first, and the trailing group, which takes the line's end
-   with an auto margin (Clear and the chevron on Files, Reload on Pulls), moves down
-   whole and stays right-aligned. A segmented group wider than a whole line takes the
-   cluster layout instead (`.chip-group[data-fit="wrap"]`).
+   with an auto margin (Clear and the chevron on Files), moves down whole and stays
+   right-aligned. A segmented group wider than a whole line takes the cluster layout
+   instead (`.chip-group[data-fit="wrap"]`).
 
    Lines are `--nav-toolbar-line-height` tall and `--nav-toolbar-gap` apart, the gap
    between controls and above the first line and below the last, so a toolbar grows
    by a line and a gap for each line it adds, and a wrapped toolbar reads as one. A
    control is one line tall: a shorter one is centred in a line's height rather than
    making its line shorter, as Show ignored's checkbox is in the Files drawer
-   (`.filter-drawer-row`), and a taller one, a `.btn` such as Reload (26 px at the
-   default size, two over a chip), is held to it rather than making its line, and so
-   the one-line toolbar, taller. A cluster's own lines are a row's apart.
+   (`.filter-drawer-row`), and a taller one, such as a `.btn` (26 px at the default
+   size, two over a chip), is held to it rather than making its line, and so the
+   one-line toolbar, taller. A cluster's own lines are a row's apart.
 
    Measured in headless Chrome on 2026-11-15, and the Files rows again on 2026-11-18
-   once Show ignored moved into the drawer (mb-ey0d), pane widths 179 px (the
-   narrowest, 180 less the pane's border) to 420 px, both font sets; the themes lay out
-   alike. The widths each row fits one line from, default set / system set, the Pulls
-   tallies "Open 100, Closed 2, All 102" unless four-digit:
+   once Show ignored moved into the drawer (mb-ey0d), and the Pulls rows again on
+   2026-11-25 once Refresh moved to the top of the navigation (mb-te3c), pane widths
+   179 px (the narrowest, 180 less the pane's border) to 420 px, both font sets; the
+   themes lay out alike. The widths each row fits one line from, default set / system
+   set, the Pulls tallies "Open 100, Closed 2, All 102" unless four-digit:
      Files, no filter set                             179 / 179 (the narrowest)
      Files, a filter set, "No grouping" (its widest)  204 / 216
-     Pulls, Show and Reload                           276 / 308
-     Pulls, Show and Reload, four-digit tallies       303 / 341
+     Pulls, Show                                      218 / 245
+     Pulls, Show, four-digit tallies                  244 / 278
    Before this rule, the Files row ran up to 17.69 px past the default pane in the
    system set and 118 px past the narrowest pane, and the Pulls toolbar 8.05 px past
    the default pane in the system set, scrolled out of sight (35.77 px in the default
-   set while it held a Stacks chip). The Pulls Show group alone is joined from
-   218 / 245 with three-digit tallies and 244 / 278 with four, and the cluster below.
-   At the narrowest pane, with a filter set, the Files row is two lines (67 px) and
-   the Pulls toolbar three or four. tests/test_files_tab_chrome.py and
-   tests/test_github_pulls_stacks_chrome.py sweep those widths and hold the wrap to
-   this rule (tests/dom/nav-toolbar-wrap.mjs). */
+   set while it held a Stacks chip). The Pulls toolbar holds the Show group alone, so
+   it is one line from the width the group is joined from and the cluster below it.
+   At the narrowest pane, with a filter set, the Files row is two lines (67 px), and
+   the Pulls toolbar two in the default set and three in the system set (67 / 97 px).
+   tests/test_files_tab_chrome.py and tests/test_github_pulls_stacks_chrome.py sweep
+   those widths and hold the wrap to this rule (tests/dom/nav-toolbar-wrap.mjs). */
 .nav-toolbar-row {
   display: flex;
   flex-wrap: wrap;
@@ -4409,8 +4768,8 @@ a.tab-btn {
 
 /* ── Navigation metadata line ─────────────────────────────────
    The tallies and freshness under each main tab's toolbar: the Files totals and
-   the filter's remarks under them, the Commits tally, and the Pulls count and
-   connection lines (docs/design-system.md, "Navigation Metadata Line"). Each stands
+   the filter's remarks under them, the Commits tally, and the Pulls count
+   (docs/design-system.md, "Navigation Metadata Line"). Each stands
    in the fixed chrome above its panel, never in the panel's scroller (the band,
    below). They were
    three recipes: 13px text 6px under the Files filters, 13px text centred in the
@@ -4576,7 +4935,7 @@ a.tab-btn {
   display: grid;
   grid-template-rows: 0fr;
   width: 100%;
-  transition: grid-template-rows var(--transition-fast);
+  transition: grid-template-rows var(--transition-disclosure);
 }
 .filter-drawer[data-open="true"] {
   grid-template-rows: 1fr;
@@ -4693,8 +5052,9 @@ a.tab-btn {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* By age, a section's name takes its band's age ink (docs/design-system.md, "Grouping
-   the Files Tree"): the ink every file age in the band reads in, and the one the
+/* By age, a section's name takes its band's age ink
+   (docs/project/architecture/arch-interface-files.md, "Grouping the Files Tree"):
+   the ink every file age in the band reads in, and the one the
    Modified within row for that window wears (FILTER_RECENCY_OPTIONS in app.js). Each
    band lies inside one tier of AGE_TIERS (formatters.js); Live is the activity state,
    as the Live badge and the Live row are. The band is the route's group id
@@ -4720,7 +5080,8 @@ a.tab-btn {
 .tree-section[data-tree-group="age:older"] .tree-section-label {
   color: var(--file-age-old);
 }
-/* Regrouping (docs/design-system.md, "Grouping the Files Tree", Waiting): while a
+/* Regrouping (docs/project/architecture/arch-interface-files.md,
+   "Grouping the Files Tree", Waiting): while a
    grouping's first sections are on their way, the tree on screen is the arrangement
    the reader left, so once the wait passes the quiet period it dims to
    --loading-dim-opacity, and the scan row below says what is coming. The metadata band,
@@ -4784,28 +5145,21 @@ a.tab-btn {
   gap: 6px;
   min-width: 0;
   height: var(--pane-header-row-height);
-  padding-inline: var(--content-padding-x);
+  padding-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px))
+    var(--content-padding-x);
   border-bottom: 1px solid var(--border);
   font-size: var(--nav-font-size);
 }
 /* Up is an icon button (`.icon-btn`): the arrow alone at rest, and the hover surface and
    its hairline only while hovered or focused, as the navigation's collapse chevron
    (`.nav-collapse-toggle`), at a box the eyebrow's row holds. At the served root it is
-   disabled in place, dimmed, and surfaces nothing. */
+   disabled in place, dimmed, and surfaces nothing, as any disabled icon button is
+   (`.icon-btn:disabled`). */
 .view-header-eyebrow > .folder-up {
   --icon-btn-size: var(--view-header-up-size);
 }
 .view-header-eyebrow > .folder-up > .parent-nav-arrow {
   color: inherit;
-}
-.view-header-eyebrow > .folder-up[disabled] {
-  cursor: default;
-  opacity: 0.4;
-}
-.view-header-eyebrow > .folder-up[disabled]:hover {
-  color: var(--muted);
-  background: transparent;
-  border-color: transparent;
 }
 .view-header-eyebrow > .file-header-path {
   font-weight: var(--weight-normal);
@@ -4829,6 +5183,7 @@ a.tab-btn {
   gap: 8px;
   min-width: 0;
   padding: var(--view-header-padding-top) var(--content-padding-x) 0;
+  padding-inline-start: calc(var(--content-padding-x) + var(--reading-inset, 0px));
 }
 /* The icon a navigation row draws for the item, at the title's size, as a pull
    request's state icon is in its title. */
@@ -5072,17 +5427,19 @@ a.tab-btn {
 /* Geometry, hover, and reveal come from the .icon-btn primitive; only
    the reveal trigger and the copied-confirmation tint live here. */
 
-/* The eyebrow's address (view-header.js, headerEyebrowAddressHtml): the served root
-   and the folders that hold the item. Its crumbs are real buttons for keyboard use. */
+/* The eyebrow's address (view-header.js, headerEyebrowAddressHtml): the served root's
+   address, one crumb to the root, then a crumb for each folder under it that holds the
+   item, each crumb followed by a slash that is text and not a link. Its crumbs are real
+   buttons for keyboard use. */
 .folder-breadcrumb {
   gap: 2px;
 }
 /* The address gives way in the order the reader can afford to lose it: the
-   dimmed root prefix first, then the directories, and the folder that holds the
+   root's address first, then the directories, and the folder that holds the
    item last, because it is the one the title is in. Each shrinking part carries
    its own ellipsis, so a squeezed address ends in a visible "…" instead of being
-   cut mid-word against the eyebrow's clip. The separators and the leading slash
-   hold their size — they are five to eight pixels of structure, not content.
+   cut mid-word against the eyebrow's clip. The separators hold their size —
+   they are five to eight pixels of structure, not content.
 
    The weights matter more than their absolute values: the root outshrinks a
    directory by enough that it is effectively gone before one narrows, and a
@@ -5100,7 +5457,6 @@ a.tab-btn {
 .folder-breadcrumb .folder-crumb:not(.folder-crumb-root):last-of-type {
   flex-shrink: 1;
 }
-.folder-breadcrumb .folder-crumb-root,
 .folder-breadcrumb .folder-crumb-sep {
   flex: 0 0 auto;
 }
@@ -5120,11 +5476,13 @@ a.tab-btn {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
-/* The served root, absolute, ahead of the first slash. Dimmed because it
-   is identical on every page of the app: context for the live part of the
-   address rather than part of it. It gives up its width first, so a long
-   root elides before a folder does — the shrink weight is what puts it
-   first, against the 4 and the 1 the crumbs above carry.
+/* The served root's address, absolute, ahead of the first slash: below the
+   root, the crumb that opens it (.folder-crumb-root), a link as the folders'
+   crumbs are; on the root's own page, the directory that holds the root
+   (.file-header-root), dimmed, because nothing above the served root is open.
+   It gives up its width first, so a long root elides before a folder does —
+   the shrink weight is what puts it first, against the 4 and the 1 the crumbs
+   above carry.
 
    The weight is enormous on purpose, because flex-shrink is proportional
    rather than sequential: every shrinkable item gives up something at every
@@ -5147,9 +5505,18 @@ a.tab-btn {
    5000 gave up cleanly at 13px, with room, and is still finite so the
    ordering below stays real. Once the root reaches zero flex freezes
    it and redistributes the rest, so the 4-to-1 ordering between the
-   directories and the filename applies from there down. */
+   directories and the filename applies from there down. The table was
+   measured while the root was a dimmed prefix beside a separate "/" crumb.
+   Rechecked with the root as its own crumb, the same overflowing box with
+   the crumbs' 2px pad, in Chrome 152 at the eyebrow's 13px: on 900px and
+   760px windows showing a 153-character root / docs / project / specs, the
+   root was cut by 684px and 824px, and each folder's crumb kept its whole
+   width to the thousandth of a pixel. */
 .file-header-root {
   color: var(--muted);
+}
+.file-header-root,
+.folder-breadcrumb .folder-crumb-root {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5169,13 +5536,15 @@ a.tab-btn {
   direction: rtl;
   text-align: left;
 }
-.file-header-root > bdi {
+.file-header-root > bdi,
+.folder-crumb-root > bdi {
   direction: ltr;
 }
 /* A served mirror's root is the repository's name, which is cut at its end as
    it is in the navigation heading: the start of a path is the same on every
    page, and the start of a name is the name. */
-.mirror-source .file-header-root {
+.mirror-source .file-header-root,
+.mirror-source .folder-crumb-root {
   direction: ltr;
 }
 /* Where a served mirror is kept, after the address. A mirror's root is the
@@ -5243,10 +5612,12 @@ a.tab-btn {
 .folder-crumb-sep {
   color: var(--muted);
 }
-.folder-header-count,
-.view-header-age {
+.folder-header-count {
   color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+}
+.view-header-age {
   white-space: nowrap;
 }
 .file-header:hover .file-header-copy {
@@ -5339,7 +5710,6 @@ a.tab-btn {
 .badge-frontmatter-error {
   background: var(--badge-failed-bg);
   color: var(--badge-failed-text);
-  cursor: help;
 }
 
 /* ── Content copy button ─────────────────────────────────────── */
@@ -5377,6 +5747,7 @@ a.tab-btn {
 .content-body {
   flex: 1;
   padding: var(--content-padding-y) var(--content-padding-x);
+  padding-inline-start: calc(var(--content-padding-x) + var(--reading-inset, 0px));
 }
 .metabrowser-kpress-host {
   background: var(--bg);
@@ -5426,6 +5797,14 @@ a.tab-btn {
     --kpress-doc-link: var(--link);
     --kpress-code-border: var(--code-border);
   }
+
+  /* Pygments emits a tag token for JSON keys and for YAML keys and directives.
+     YAML mapping colons immediately follow the key in the token stream. */
+  .kpress .kpress-code > code.language-json .kpress-token-nt,
+  .kpress .kpress-code > code.language-yaml .kpress-token-nt:has(+ .kpress-token-p) {
+    --kpress-syntax-tag: var(--text);
+    font-weight: var(--weight-normal);
+  }
 }
 
 /* Corner radius is a host decision, unlike the size ramp KPress owns.
@@ -5473,8 +5852,12 @@ a.tab-btn {
 }
 /* A page's header, a commit's summary and a pull request's (docs/design-system.md, "Page
    Headers"): its title, then its lines, the first `--page-title-gap` under the title, as a
-   view header's metadata line is after its title, and each after it 6 px under the one
-   before. The title is as tall as its lines: a commit's subject held two lines, so the
+   view header's metadata line is after its title. The remaining rows use the line gap.
+   Each metadata row centers its content in one envelope, tall enough for its controls.
+   Wrapped commit refs use that envelope and gap on each continuation; the title keeps its
+   own larger gap. Header summary controls fill the envelope so opening their bodies
+   leaves the controls in place.
+   The title is as tall as its lines: a commit's subject held two lines, so the
    diff under a one-line subject started where it starts under a two-line one, and the
    held line stood between the subject and its author, 34 px of space where a two-line
    subject had 4 (mb-wcbc). Every line under the title is a `.page-header-line` at the body
@@ -5483,18 +5866,56 @@ a.tab-btn {
    an age does everywhere. The one row that is not is a pull request's labels, a row of
    chips. A chip in a line keeps its own size (Branch Chips, Label Colors), and a revision
    takes the line's, as a short commit ID does everywhere (Short Commit IDs). */
+/* Resolve the font-relative envelope once on the common header. Without a typed
+   inherited length, each child re-evaluates lh in its own font, so a browser's minimum
+   font setting makes the stack button taller than its neighbours and changes ref strides.
+   Chrome 152 measured the default ages row at 26 px, plain rows at 21, labels at 16 and
+   summaries at 24 (2026-11-29, tests/dom/page-header-chrome.mjs). The same test reads the
+   real minimum-font preference: the button's used line box, padding and border win over
+   the body-line and summary minima, and every child inherits those resolved pixels. */
+@property --page-header-row-height {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
 .page-header {
   --page-header-line-gap: 6px;
+  --page-header-row-height: max(
+    calc(1lh + 2 * var(--btn-padding-y) + 2 * var(--btn-border-width)),
+    calc(1.5 * var(--body-font-size)),
+    var(--ui-row-height)
+  );
+  font-size: var(--ui-small-font-size);
+  --summary-toggle-height: var(--page-header-row-height);
+  --page-header-end-padding: var(--content-padding-y);
   display: flex;
   flex-direction: column;
   gap: var(--page-header-line-gap);
+}
+/* The small font above computes the envelope; content inherits body type. Zero
+   specificity preserves every explicit role, including titles, labels, and controls,
+   while Agent Session facts and family links and open Pull Details keep reading size. */
+:where(.page-header > *) {
+  font-size: var(--body-font-size);
 }
 .page-header > .page-heading {
   margin: 0 0 calc(var(--page-title-gap) - var(--page-header-line-gap));
 }
 .page-header-line {
-  min-height: 1lh;
+  min-height: var(--page-header-row-height);
+  align-content: center;
   font-size: var(--body-font-size);
+}
+/* Mixed text and chips share the labels' baseline, not the boxes' centers. A
+   nontext control or sizing strut opts out with `.inline-text-box`. Keep the
+   group's body line centered in a page header's larger row envelope; only that
+   anchor takes margins, so a badge enlarged by a minimum-font preference still
+   fits inside the envelope. */
+.inline-text-row > :not(.inline-text-box) {
+  align-self: baseline;
+}
+.page-header-line.inline-text-row > .inline-text-anchor {
+  margin-block: max(0px, calc((var(--page-header-row-height) - 1lh) / 2));
 }
 
 /* Reading width: the one bridge from --doc-measure (the app's resolved reading
@@ -5539,27 +5960,30 @@ a.tab-btn {
    — a label with content beneath it, not a titled box. The error alert keeps
    its box: that one has to stay conspicuous. Spacing between them comes from
    the flex gap, so each child's own vertical margin is cleared. */
-.metabrowser-kpress-host .metabrowser-doc-meta {
+.kpress .metabrowser-doc-meta {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.metabrowser-kpress-host .metabrowser-doc-meta > * {
+.kpress .metabrowser-doc-meta > * {
   margin: 0;
 }
-.metabrowser-kpress-host .metabrowser-doc-meta > details {
+.kpress .metabrowser-doc-meta > details {
   border: 0;
 }
-/* Preamble disclosures align their title with the prose edge. Their shared
+/* Document and diff disclosures align their title with the prose edge. Their shared
    trailing chevron follows the title instead of hanging in the card gutter. */
-.metabrowser-kpress-host .metabrowser-doc-meta > details > summary {
+.kpress .metabrowser-doc-meta > details > summary {
   padding-inline: 0;
 }
-.metabrowser-kpress-host .metabrowser-doc-meta > details[open] > summary {
+.kpress .metabrowser-doc-meta > details[open] > summary {
   border-bottom: 0;
 }
-.metabrowser-kpress-host .metabrowser-doc-meta > details > :not(summary) {
+.kpress .metabrowser-doc-meta > details > :not(summary) {
   padding: 0.25rem 0 0.5rem;
+}
+.metabrowser-kpress-host .metabrowser-doc-meta > .metabrowser-kpress-diagnostics > div {
+  padding-block-start: var(--chip-cluster-gap);
 }
 
 /* The title still needs air above it, but less than KPress's 2rem section
@@ -5568,16 +5992,60 @@ a.tab-btn {
   margin-block-start: 1rem;
 }
 
+/* The drawer's open state stays defined while its element serves as the rail.
+   Resizing to a closed drawer then paints it at zero opacity immediately,
+   while toggling the drawer in place can transition that state. */
+@property --toc-drawer-opacity {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.metabrowser-kpress-host .kpress-toc.kpress-mobile-visible {
+  --toc-drawer-opacity: 1;
+}
+
+.metabrowser-kpress-host :is(.kpress-toc, .kpress-toc-toggle, .kpress-toc-backdrop) {
+  --kpress-transition-fade: var(--transition-disclosure);
+}
+
+@container kpress-doc (width < 70rem) {
+  .metabrowser-kpress-host .kpress-doc-layout > .kpress-toc {
+    opacity: var(--toc-drawer-opacity, 0);
+    transition:
+      --toc-drawer-opacity var(--transition-disclosure),
+      transform var(--transition-disclosure),
+      visibility var(--transition-disclosure);
+  }
+}
+
+/* A toggle already in scroll range can return from display: none when the
+   pane switches to the drawer. Give it the same fade as a scroll reveal. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  @starting-style {
+    .metabrowser-kpress-host .kpress-toc-toggle.show-toggle {
+      opacity: 0;
+    }
+  }
+}
+
 /* The docked TOC is a quiet navigation rail beside the document, not another
    panel. Keep it scrollable without box chrome; KPress's narrow overlay drawer
    stays bordered and retains its scrollbar for definition. */
-@container kpress-doc (min-width: 75rem) {
+@container kpress-doc (width >= 70rem) {
   .metabrowser-kpress-host .kpress-toc {
     border: none;
     scrollbar-width: none;
+    transition-property: none;
   }
   .metabrowser-kpress-host .kpress-toc::-webkit-scrollbar {
     display: none;
+  }
+
+  @media screen and (prefers-reduced-motion: no-preference) {
+    .metabrowser-kpress-host .kpress-toc {
+      animation: chrome-reveal-fade-in var(--motion-reveal);
+    }
   }
 }
 
@@ -5594,6 +6062,7 @@ a.tab-btn {
 }
 
 /* Disclosure controls use the same label system as unselected tabs. */
+.kpress .metabrowser-doc-meta > details > summary,
 .metabrowser-kpress-host .kpress details > summary {
   color: var(--label-color);
   font-size: var(--label-font-size);
@@ -5607,10 +6076,12 @@ a.tab-btn {
 /* KPress supplies the same Lucide mark before its standalone summaries.
    Embedded documents use the host section-disclosure placement after the
    title while retaining native details/summary interaction. */
+.kpress .metabrowser-doc-meta > details > summary::before,
 .metabrowser-kpress-host .kpress details > summary::before {
   content: none;
   display: none;
 }
+.kpress .metabrowser-doc-meta > details > summary:hover,
 .metabrowser-kpress-host .kpress details > summary:hover {
   color: var(--text);
 }
@@ -5625,12 +6096,16 @@ a.tab-btn {
    a row of badges does, and it reads as a thing that is not there rather than as text:
    the glyph and the border. Where the image's address is known the page's tooltip shows
    it (`data-tip-text`). A chip never wraps its text; one wider than its line is cut
-   with an ellipsis, and the tooltip has the rest. */
+   with an ellipsis, and the tooltip has the rest. It is always a link's content, so it is
+   a clickable chip ("Clickable and Static Chips" below): its ink is a link's, and stays
+   so under the pointer, where a document's links take a lighter one (KPress's
+   `.kpress a:hover`, 2.65:1 on the hover ground in the light theme). */
 .mb-image-fallback {
   background: var(--viz-surface);
   border: var(--chip-border) solid var(--viz-border);
   border-radius: var(--radius-tag);
   box-sizing: border-box;
+  color: var(--link);
   display: inline-block;
   font-family: var(--font-sans);
   font-size: var(--ui-small-font-size);
@@ -5657,8 +6132,11 @@ a.tab-btn {
   vertical-align: -0.2em;
   width: 1.1em;
 }
-.kpress-prose a:hover > .mb-image-fallback {
-  background: var(--hover-bg);
+/* A mask over a background forced colors force to Canvas, as the fold's is (above). */
+@media (forced-colors: active) {
+  .mb-image-fallback::before {
+    background-color: CanvasText;
+  }
 }
 
 /* KPress gives every image `margin-block: 1rem`, which lifts a badge a rem above the chip
@@ -5820,20 +6298,20 @@ a.tab-btn {
   border-color: var(--status-error);
 }
 
-/* A KPress render failure: the document could not be rendered at all, so it
-   stacks its message above a detail block rather than sitting in a row. */
+/* A KPress render failure: the document could not be rendered at all. */
 .metabrowser-kpress-render-error {
   margin: 0 0 12px;
 }
 
-/* The partial-content notice, which pairs a statement with the control that
-   continues it — hence the row. */
-.partial-notice {
+/* Keep the action beside the message and let either wrap in a narrow pane. */
+.notice-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: var(--nav-toolbar-gap);
+}
+.notice-row[hidden] {
+  display: none;
 }
 
 /* It brackets the content, so its margin is the one thing that differs
@@ -5848,13 +6326,6 @@ a.tab-btn {
 
 .partial-notice-readout {
   font-variant-numeric: var(--tabular-numerals);
-}
-.metabrowser-kpress-error-detail {
-  margin: 8px 0 0;
-  white-space: pre-wrap;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: var(--mono-block-font-size);
 }
 /* ── Code blocks (highlight.js integration) ─────────────────── */
 
@@ -5916,6 +6387,13 @@ pre.code-block code.hljs {
 .hljs .hljs-variable {
   color: var(--color-syntax-key);
 }
+/* Mapping keys in Source, excerpts, and diffs share the Tree and Values paint.
+   The same Highlight.js token is an accent in other grammars, including HTML. */
+.tok-key,
+.hljs:is(.language-json, .language-yaml, .language-yml) .hljs-attr {
+  color: var(--text);
+  font-weight: var(--weight-normal);
+}
 .hljs .hljs-literal {
   color: var(--color-syntax-bool);
 }
@@ -5953,6 +6431,13 @@ pre.code-block code.hljs {
 }
 .hljs .hljs-bullet {
   color: var(--color-syntax-number);
+}
+/* Lean's grammar (syntax/lean.js) scopes `sorry` and `admit`, which leave a proof
+   unfinished and which the official Lean 4 grammar marks invalid, apart from keywords
+   so a reader can find them. */
+.hljs .hljs-sorry {
+  color: var(--status-warning-text);
+  font-weight: var(--weight-bold);
 }
 .hljs .hljs-emphasis {
   font-style: italic;
@@ -6044,6 +6529,36 @@ pre.code-block.metabrowser-source-lines > code {
 }
 .source-line-numbers:hover {
   color: var(--text);
+}
+
+/* An embedded excerpt has local line numbers and no file anchors. Keep each
+   number with its logical line when a narrow disclosure wraps the code. */
+pre.code-block.metabrowser-source-lines.source-excerpt {
+  display: block;
+  min-width: 0;
+}
+pre.metabrowser-source-lines.source-excerpt > code {
+  display: block;
+  white-space: normal;
+  overflow: visible;
+}
+.source-excerpt-line {
+  position: relative;
+  display: block;
+  min-height: 1lh;
+  padding-inline-start: calc(var(--mb-excerpt-digits) + 2ch);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.source-excerpt-line::before {
+  position: absolute;
+  inset-inline-start: 0;
+  width: var(--mb-excerpt-digits);
+  color: var(--muted);
+  text-align: end;
+  content: attr(data-line) / "";
+  -webkit-user-select: none;
+  user-select: none;
 }
 .source-line-numbers:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
@@ -6142,18 +6657,42 @@ pre.code-block.metabrowser-source-lines > code {
   max-width: var(--doc-measure);
   font-family: var(--kpress-host-font-prose, var(--kpress-font-prose));
 }
-/* The markdown plugin's container carries md-body (for prose-styling
-   compatibility) alongside metabrowser-kpress-host, so these legacy chrome
-   rules would otherwise reach inside an embedded KPress document and clamp
-   its code to the chrome mono token. Excluding the KPress host here — rather
-   than restating a size in a counter-rule — is what keeps KPress's own
-   cascade intact: a counter-rule on `.kpress code` outranks KPress's
-   context rules (`.kpress-table code` and friends), which silently flattened
-   the mono ramp back to one size everywhere. Inside an embedded document,
-   code styling belongs to KPress. */
+/* Inline monospace stays slightly smaller to compensate for its fixed-width glyphs.
+   WebKit and Chrome on macOS (2026-12-01) measured six representative inline
+   samples across the standard font sets. The reader chose this scale after
+   comparing the rendered heading, prose, and table samples. */
+:root {
+  --inline-code-scale: 0.92;
+  --inline-code-font-size: calc(1em * var(--inline-code-scale));
+}
+
+/* In font-size, ex reads the parent's x-height. The ratio converts the optical
+   target to a font size and adjusts the monospace face to the same target. */
+@supports (font-size-adjust: 0.5) {
+  :root {
+    --inline-code-x-height-ratio: 0.5;
+    --inline-code-font-size: calc(
+      1ex *
+      var(--inline-code-scale) /
+      var(--inline-code-x-height-ratio)
+    );
+  }
+}
+
+/* Documents, messages, rendered diffs, and fallback Markdown share the
+   inline role. Code under pre uses the code block's typography. */
+:is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) code:not(pre *) {
+  font-size: var(--inline-code-font-size, inherit);
+  font-size-adjust: var(--inline-code-x-height-ratio, none);
+  /* Keep the typographic baseline and center the background on the capital
+     letters. WebKit and Chrome showed the symmetric box about 1px low. */
+  padding-block: 0.15em 0.05em;
+}
+
+/* A KPress document carries md-body as well as the host class. Scope the
+   fallback away from those documents so KPress owns the code block styles. */
 .md-body:not(.metabrowser-kpress-host) code {
   font-family: var(--font-mono);
-  font-size: var(--mono-block-font-size);
   background: var(--code-bg);
   padding: 2px 4px;
   border-radius: var(--radius-document);
@@ -6167,6 +6706,7 @@ pre.code-block.metabrowser-source-lines > code {
   --scrollbar-bg: var(--code-bg);
 }
 .md-body:not(.metabrowser-kpress-host) pre code {
+  font-size: var(--mono-block-font-size);
   background: none;
   padding: 0;
 }
@@ -6259,6 +6799,216 @@ pre.code-block.metabrowser-source-lines > code {
 .data-grid tbody tr:hover {
   background: var(--hover-bg);
 }
+.data-grid tbody tr:is(:hover, :has(:focus-visible)) .data-grid-row-action .icon-btn-reveal,
+.data-grid-row-action .icon-btn-reveal.copied {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .data-grid-row-action .icon-btn-reveal {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.structured-excerpt-tabs {
+  padding-block-start: var(--chip-cluster-gap);
+  padding-inline: 0;
+}
+.structured-excerpt-panel {
+  /* Tree and Source use their own line height for the same visible line budget. */
+  --structured-excerpt-visible-lines: 32;
+  padding-block-start: var(--nav-toolbar-gap);
+}
+/* Source joins the same panel inset as Values and Tree. */
+.structured-excerpt-panel .content-copy-wrap > pre.code-block {
+  margin-block: 0;
+  padding-block: 0;
+}
+/* Front matter keeps Source compact like Tree, with local scrolling in either
+   direction. The code owns the cap so 1lh uses its actual line height, including
+   KPress typography. The copy control stays on the non-scrolling wrapper. */
+.kpress-frontmatter .structured-excerpt-panel .content-copy-wrap > pre.code-block.source-excerpt {
+  max-width: 100%;
+}
+.kpress-frontmatter .structured-excerpt-panel pre.source-excerpt > code {
+  max-block-size: calc(var(--structured-excerpt-visible-lines) * 1lh);
+  overflow: auto;
+}
+.kpress-frontmatter .structured-excerpt-panel .source-excerpt-line {
+  white-space: pre;
+}
+.structured-excerpt-panel :is(.tree-viewport, .source-excerpt > code)[role="region"]:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.structured-values-notice {
+  margin-block-end: var(--content-padding-y);
+}
+/* Shared value colors and weights for the structured Tree and Values views. */
+.tok-string,
+.tok-number,
+.tok-bool,
+.tok-null {
+  font-weight: var(--weight-bold);
+}
+.tok-string {
+  color: var(--color-syntax-string);
+}
+.tok-number {
+  color: var(--color-syntax-number);
+}
+.tok-bool {
+  color: var(--color-syntax-bool);
+}
+.tok-null {
+  color: var(--color-syntax-null);
+  font-style: italic;
+}
+.tok-punct {
+  color: var(--color-syntax-punct);
+}
+.tok-summary {
+  color: var(--color-syntax-summary);
+}
+.structured-node-grid {
+  /* Previews shrink with the pane and keep metadata and the chevron visible. */
+  table-layout: fixed;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.structured-node-grid:has(th[scope="row"]) thead th:first-child {
+  width: 33%;
+}
+.structured-node-grid tbody :is(th, td) {
+  padding: 0;
+}
+.structured-row-slide {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.structured-row-clip {
+  min-block-size: 0;
+  overflow: hidden;
+}
+.structured-row-content {
+  padding: var(--panel-cell-padding);
+}
+.structured-row-enter .structured-row-slide,
+.structured-row-closing .structured-row-slide {
+  transition: grid-template-rows var(--transition-disclosure);
+}
+.structured-row-enter > :is(th, td),
+.structured-row-closing > :is(th, td) {
+  transition: border-bottom-width var(--transition-disclosure);
+}
+.structured-row-closing .structured-row-slide {
+  grid-template-rows: 0fr;
+}
+.structured-row-closing > :is(th, td) {
+  border-bottom-width: 0;
+}
+@starting-style {
+  .structured-row-enter .structured-row-slide {
+    grid-template-rows: 0fr;
+  }
+  .structured-row-enter > :is(th, td) {
+    border-bottom-width: 0;
+  }
+}
+.structured-node-grid tbody th[scope="row"] {
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+}
+.structured-node-grid tbody tr:hover {
+  background: transparent;
+}
+.structured-node-grid .structured-node-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  /* Keep the icon's reserved padding within the field in rendered Markdown,
+     where KPress sets box-sizing by inheritance. */
+  box-sizing: border-box;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+.structured-node-text {
+  min-inline-size: 0;
+}
+.structured-node-cell:has(> .icon-btn) {
+  padding-inline-end: calc(var(--icon-btn-size) + var(--section-disclosure-chevron-gap));
+}
+.structured-node-grid .structured-node-cell > .icon-btn {
+  /* Stay beside the first line of a wrapped field without sizing the row. */
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  box-sizing: border-box;
+}
+.structured-node-cell:is(:hover, :focus-within) > .icon-btn-reveal,
+.structured-node-cell > .icon-btn-reveal.copied {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .structured-node-cell > .icon-btn-reveal {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.structured-branch-toggle,
+.structured-page-controls,
+.structured-page-continuation {
+  display: flex;
+  align-items: center;
+  gap: var(--section-disclosure-chevron-gap);
+}
+.structured-page-controls {
+  flex-wrap: wrap;
+}
+.structured-node-grid .structured-page-controls .btn {
+  flex-shrink: 0;
+  block-size: 1lh;
+  padding-block: 0;
+  font-size: var(--body-font-size);
+  line-height: inherit;
+  white-space: nowrap;
+}
+.structured-branch-toggle {
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.structured-branch-toggle:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.structured-branch-preview {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.structured-branch-count {
+  flex-shrink: 0;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.structured-branch-chevron {
+  display: flex;
+  flex-shrink: 0;
+}
+@media print {
+  .metabrowser-structured-fence + pre[hidden] {
+    display: block;
+  }
+}
 .data-grid .data-num,
 .data-num {
   text-align: right;
@@ -6298,7 +7048,7 @@ pre.code-block.metabrowser-source-lines > code {
 .frontmatter-block summary:hover {
   background: var(--hover-bg);
 }
-.frontmatter-block[open] .toggle-chevron {
+.frontmatter-block[open] > summary .toggle-chevron {
   transform: rotate(90deg);
 }
 .frontmatter-block pre {
@@ -6330,6 +7080,10 @@ pre.code-block.metabrowser-source-lines > code {
   font-size: var(--tooltip-font-size);
   line-height: 1.4;
   max-width: 360px;
+  /* A name (.tip-name) breaks anywhere; this holds every other line inside
+     the box too, since a long path or word has no space to break at and ran
+     past the tooltip's edge. */
+  overflow-wrap: anywhere;
   pointer-events: none;
   opacity: 0;
   transition: opacity var(--transition-fast);
@@ -6636,6 +7390,37 @@ pre.code-block.metabrowser-source-lines > code {
   color: var(--viz-text-muted);
   font-weight: var(--weight-normal);
 }
+/* A link card's first line (static/link-previews.js): the object's mark, then its words,
+   which wrap with the mark beside their first line, as a tree row's icon sits off its
+   name (--tree-icon-gap). The mark's box is a line tall, so its glyph centers on the first
+   line however many the words take (docs/design-system.md, "Tooltips on Links"). */
+.link-card-name {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--tree-icon-gap);
+}
+.link-card-name > span:last-child {
+  min-width: 0;
+}
+.link-card-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--tree-icon-slot);
+  height: 1lh;
+  color: var(--viz-text-muted);
+}
+.link-card-mark svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+/* A label in a tooltip, as a File Overview segment names its category: the label type
+   in the tooltip's muted ink. Measured in Chrome on 2026-11-23, light theme, on the
+   tooltip's ground: --label-color 4.43:1, below 4.5, and this ink 4.63:1. */
+.custom-tooltip .data-label {
+  color: var(--viz-text-muted);
+}
 /* Recent-files rows while the first query is in flight: known row
    geometry, so it is drawn rather than announced. See design-system.md,
    "Loading States Are Shapes, Not Sentences". */
@@ -6710,6 +7495,23 @@ pre.code-block.metabrowser-source-lines > code {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+.mb-loading-block,
+.mb-loading-block > .recent-loading {
+  display: block;
+}
+.mb-loading-block {
+  inline-size: var(--loading-block-inline-size, 100%);
+  min-inline-size: 0;
+}
+.mb-loading-mark {
+  display: inline-flex;
+  align-items: center;
+}
+.mb-loading-block[hidden],
+.mb-loading-mark[hidden] {
+  display: none;
 }
 
 .mb-delayed-loading {
@@ -6808,13 +7610,81 @@ pre.code-block.metabrowser-source-lines > code {
 }
 
 /* ── Disclosure motion — one travel for every toggle ─────────────
-   Expand/collapse bodies travel on the same var(--transition-fast)
+   Expand/collapse bodies travel on the same var(--transition-disclosure)
    their chevrons rotate with, via height auto<->0. interpolate-size is
    scoped to each animated body (Chromium animates keyword heights;
    elsewhere the swap is instant, which was the prior behavior).
    Collapsed bodies drop visibility so hidden rows leave the tab order
    and the accessibility tree. Same recipe in the diff and folder
    plugins' stylesheets; test_design_vocabulary.py pins all of it. */
+/* A retained disclosure with one content wrapper uses intrinsic grid tracks.
+   Keep spacing inside the wrapper so the closed track can shrink to zero. */
+.disclosure-slide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--transition-disclosure);
+}
+.disclosure-slide[inert] {
+  grid-template-rows: 0fr;
+}
+@starting-style {
+  .disclosure-slide-enter {
+    grid-template-rows: 0fr;
+  }
+}
+.disclosure-slide > .disclosure-slide-content,
+.disclosure-native > :not(summary) {
+  min-block-size: 0;
+  overflow: clip;
+}
+/* Host-owned details retain native keyboard activation and use the same
+   intrinsic track. Authored details and summaries that open menus keep
+   their own layout. */
+.disclosure-native::details-content,
+.kpress .metabrowser-doc-meta > details.disclosure-native::details-content,
+.metabrowser-kpress-host .kpress details.disclosure-native::details-content {
+  block-size: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 0fr;
+  overflow: clip;
+  transition:
+    grid-template-rows var(--transition-disclosure),
+    content-visibility var(--transition-disclosure) allow-discrete;
+}
+.disclosure-native[open]::details-content,
+.kpress .metabrowser-doc-meta > details.disclosure-native[open]::details-content,
+.metabrowser-kpress-host .kpress details.disclosure-native[open]::details-content {
+  grid-template-rows: 1fr;
+}
+/* Lazy native disclosures keep the native content slot visible during a
+   close. Animate the managed body itself so its completion can be observed
+   on an ordinary element, including engines that hide the pseudo-animation. */
+.disclosure-managed::details-content,
+.metabrowser-kpress-host .kpress details.disclosure-managed::details-content {
+  block-size: auto;
+  display: block;
+  transition: content-visibility var(--transition-disclosure) allow-discrete;
+}
+.disclosure-managed:not([open]) > .disclosure-slide {
+  grid-template-rows: 0fr;
+}
+/* Keep KPress's content inset inside the clip so it can close all the way. */
+.kpress details.disclosure-managed > .disclosure-slide,
+.metabrowser-kpress-host .metabrowser-doc-meta > details.disclosure-managed > .disclosure-slide {
+  padding: 0;
+}
+.kpress details.disclosure-managed .managed-disclosure-content {
+  padding: 0.25rem 0.75rem 0.5rem;
+}
+.metabrowser-kpress-host
+  .metabrowser-doc-meta
+  > details.disclosure-managed
+  .managed-disclosure-content {
+  padding: 0 0 0.5rem;
+}
+
 .tree-children-collapsed {
   height: 0;
   visibility: hidden;
@@ -6922,31 +7792,31 @@ pre.code-block.metabrowser-source-lines > code {
   margin-left: auto;
   font-variant-numeric: var(--tabular-numerals);
 }
-.changed-file-stats > .diff-stat-add {
-  color: var(--status-success-text);
-  font-weight: var(--weight-bold);
-}
-.changed-file-stats > .diff-stat-del {
-  color: var(--status-error-text);
-  font-weight: var(--weight-bold);
-}
 .changed-file-row > :is(.tree-container-badge, .changed-file-name, .changed-file-stats) {
   align-self: baseline;
 }
 
-/* Shared toggle chevron (used by tree folders and tally tree) */
+/* Rotate only the toggle's own glyph so a parent disclosure never turns a
+   collapsed child disclosure's chevron. */
 .toggle-chevron {
   width: var(--toggle-chevron-size);
   height: var(--toggle-chevron-size);
   flex-shrink: 0;
   color: var(--muted);
   stroke-width: 2.5;
-  transition: transform var(--transition-fast);
+  transition: transform var(--transition-disclosure);
 }
-.collapsed .toggle-chevron {
-  transform: rotate(0deg);
-}
-.expanded .toggle-chevron {
+:where(.disclosure-toggle:not([aria-haspopup], .nav-collapse-toggle, .filter-drawer-toggle)):is(
+    [aria-expanded="true"],
+    .expanded
+  )
+  > .toggle-chevron,
+:where(.disclosure-toggle:not([aria-haspopup], .nav-collapse-toggle, .filter-drawer-toggle)):is(
+    [aria-expanded="true"],
+    .expanded
+  )
+  > *
+  > .toggle-chevron {
   transform: rotate(90deg);
 }
 /* Left-align folder names with file names. A file row leads with its icon
@@ -7031,14 +7901,24 @@ pre.code-block.metabrowser-source-lines > code {
   padding: 8px 12px;
   font-family: var(--font-sans);
 }
-.tally-node {
-  cursor: pointer;
-  -webkit-user-select: var(--toggle-user-select);
-  user-select: var(--toggle-user-select);
-}
-.tally-node:hover {
-  background: var(--hover-bg);
+.tally-node.disclosure-toggle {
+  display: block;
+  inline-size: 100%;
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-chrome);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tally-node.disclosure-toggle:hover {
+  background: var(--hover-bg);
+}
+.tally-node.disclosure-toggle:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 .tally-toggle {
   display: inline-flex;
@@ -7057,11 +7937,8 @@ pre.code-block.metabrowser-source-lines > code {
   color: var(--text);
   font-variant-numeric: var(--tabular-numerals);
 }
-.tally-children {
-  padding-left: 16px;
-}
-.tally-children.collapsed {
-  display: none;
+.tally-children > .disclosure-slide-content {
+  padding-inline-start: var(--tree-indent);
 }
 .tally-metadata {
   font-size: var(--nav-font-size);
@@ -7186,7 +8063,7 @@ pre.code-block.metabrowser-source-lines > code {
   }
 }
 
-/* Files and Pulls flash the arriving row itself. Files also animate
+/* Files and Pulls flash the changed item itself. Files also animate
    the row and its child container together during removal. */
 .tree-item-flash-in {
   animation: tree-row-flash-in 900ms ease-out;
@@ -7236,23 +8113,8 @@ pre.code-block.metabrowser-source-lines > code {
     animation: none;
     opacity: 0.7;
   }
-  /* Drawers and disclosure chevrons still change state, just without
-     the travel. */
-  .filter-drawer,
-  .filter-drawer-toggle svg,
-  .section-disclosure-trigger::after,
-  .metabrowser-kpress-host .kpress details > summary::after,
-  .tree-children {
-    transition-duration: 1ms;
-  }
-  /* The bar's row-gap tracks the drawer, so it has to stop travelling
-     with it. Named individually rather than by transition-duration
-     because the same shorthand carries the scroll shadow, and a fade is
-     not motion — that one keeps its timing. */
-  .nav-filter-bar {
-    transition:
-      box-shadow var(--transition-fast),
-      row-gap 1ms;
+  :root {
+    --transition-disclosure: 1ms ease;
   }
 }
 
@@ -7565,7 +8427,8 @@ pre.code-block.metabrowser-source-lines > code {
   flex-shrink: 1000;
   /* A commit's subject is a title, bold as a title is wherever it appears, so a
      conventional-commit prefix that starts it reads regular against the rest
-     (docs/design-system.md, "Titles"). The row keeps its 22px and the subject its one
+     (docs/project/architecture/arch-plugin-github-interface.md, "Titles").
+     The row keeps its 22px and the subject its one
      line: the bolder face is only wider, so a long subject is cut short sooner. */
   font-weight: var(--weight-bold);
 }
@@ -7595,7 +8458,8 @@ pre.code-block.metabrowser-source-lines > code {
   flex-shrink: 0;
 }
 /* In a column too narrow for both, the author gives way and the age stays whole: "never
-   the age" (docs/design-system.md, "History Rows"), where the column's own clip cut the
+   the age" (docs/project/architecture/arch-interface-git-history.md, "History Rows"),
+   where the column's own clip cut the
    age's end at the narrowest pane. */
 .git-graph-meta > .actor-name {
   min-width: 0;
@@ -7613,8 +8477,21 @@ pre.code-block.metabrowser-source-lines > code {
   color: var(--status-error-text);
 }
 
+/* A notice in the history list is its sentence, then its control: Retry after a page that
+   failed. They share a line where both fit and wrap where they do not, a toolbar's one
+   spacing apart either way. As a plain block a failed page's Retry touched its sentence's
+   last word, both edges at 224.31 px in a 300 px column (measured in Chrome on 2026-11-24,
+   mb-qkvr). */
+.git-history-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nav-toolbar-gap);
+}
+
 /* Rides the .btn primitive; only the spacing is local. */
-.git-panel-refresh {
+.git-panel-refresh,
+.git-panel-retry {
   margin-top: 10px;
 }
 
@@ -7732,6 +8609,12 @@ pre.code-block.metabrowser-source-lines > code {
   font-weight: var(--weight-bold);
 }
 
+/* A line leaves out a total of zero, and says "0 lines" in their place for a change of no
+   lines: muted and at its line's weight, as there are no lines to ink (mb-efum, mb-ox6a). */
+.change-line-stats > .change-line-none {
+  color: var(--muted);
+}
+
 /* A commit's or pull request's title draws a conventional-commit prefix, "feat(ledger):",
    at regular weight, and the rest at the title's own: bold wherever a title is bold
    (docs/design-system.md, "Titles"; mb-z57p). formatters.js's titleNodes and titleHtml
@@ -7748,30 +8631,28 @@ pre.code-block.metabrowser-source-lines > code {
    size the name carries the meaning, so it is always bold, and the
    square corner separates "a ref" from "a filter" at a glance.
 
-   This rule sizes every chip by one ratio to the text it sits in, wherever
-   it appears: a Git history row, a commit's summary and tooltip, a pull
-   request's header, a Pulls row, the ref selector (docs/design-system.md,
-   "Branch Chips"). No context overrides its type or box, and the boxes a
-   chip sits in leave the text's size to inherit. The line is 4/3 of the
-   chip's size, 16px at 12px as before, so the box scales with the text: at
-   most 16.8px, and the 15.6px chip of a 13px history row keeps a HEAD ring
-   (1px out, 1px off) inside its 22px row. Padding and the tag's notch stay
-   in px. The menu chevron is an overlay within the chip. */
+   One size everywhere: the type is --git-ref-font-size, a length of its
+   own, and the line is the box's height, so the name sits in the box the
+   same way on every page and nothing about the chip follows the text it
+   sits in. No rule but this one sets a chip's type or box
+   (test_branch_chips_are_one_size_everywhere). The box shares the compact
+   chip height with labels, so a HEAD ring (1px out, 1px off) fits inside a
+   22px history row. The menu chevron overlays the label. */
 .git-ref {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  /* Wide enough for the branch names this project actually uses, and in
-     em so the bound keeps its meaning at whatever size the chip is. Measured in
+  /* Wide enough for the branch names this project actually uses, in em of
+     the chip's own fixed size, so it is one width everywhere. Measured in
      Chrome against this repository's 497 branches, remote branches, and
      tags, as copyable chips: at 10px, 220px clipped 63; at 12px, 220px
      clipped 150 and 22em (264px) clips 54, names like
      `codex/pr-comparison-body-admission-01a1a051`. Still bounded, since
      one very long ref must not own the row. */
   max-width: 22em;
-  padding: 0 5px;
+  padding: 0 var(--compact-chip-padding-inline);
   border-radius: var(--radius-tag);
-  line-height: 1.333;
+  line-height: var(--compact-chip-height);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -7825,7 +8706,8 @@ pre.code-block.metabrowser-source-lines > code {
 /* ── Merge direction ────────────────────────────────────────── */
 
 /* A merge is source → target, left to right, wherever it appears
-   (docs/design-system.md, "Merge Direction"); `mergeRefs` writes it.
+   (docs/project/architecture/arch-interface-git-history.md, "Merge Direction");
+   `mergeRefs` writes it.
    The group is `dir="ltr"`, so the arrow points from source to target
    in a right-to-left page too. In a narrow place the two names share
    the room equally — a name that fits in its half keeps all of it, and
@@ -7833,21 +8715,21 @@ pre.code-block.metabrowser-source-lines > code {
    grid's "maximize tracks" step grows both name tracks equally from
    zero and freezes each at its full width.
    The group never gets narrower than both chips' padding, an ellipsis
-   in each, and the arrow with its spaces (about 1.3em). Each chip
-   is --git-ref-font-scale of the surrounding text, so 3em covers the arrow at the group's
-   size and the two ellipses at the chips' smaller one.
+   in each, and the arrow with its spaces (about 1.3em). A chip's
+   type is never larger than the text of a line that holds a merge, so 3em covers the
+   arrow at the group's size and the two ellipses at the chips' own.
    The equal growth gives each name at least its chip's frame and an
    ellipsis, and what is left is the arrow's. A line too short for that floor moves the merge
-   to a line of its own (the Pulls tab's `.github-pulls-line`). */
+   to a line of its own. */
 .merge-refs {
   display: inline-grid;
   grid-template-columns: minmax(0, max-content) max-content minmax(0, max-content);
   align-items: center;
-  min-width: calc(2 * 5px + 3em);
+  min-width: calc(2 * var(--compact-chip-padding-inline) + 3em);
   max-width: 100%;
   vertical-align: middle;
   /* No size of its own: the arrow is the size of the text around the merge,
-     and each chip slightly smaller than it (`.git-ref`). */
+     and each chip its own one size (`.git-ref`). */
 }
 /* The spaces around the glyph are text, kept so a copied selection reads
    "wip → topic"; `pre` keeps them in their own grid cell. */
@@ -7893,8 +8775,9 @@ pre.code-block.metabrowser-source-lines > code {
   font-size: var(--body-font-size);
 }
 
-/* A short commit ID, wherever a line names a commit (docs/design-system.md, "Short
-   Commit IDs"): the one face and the one gray, whatever the line around it is in, so
+/* A short commit ID, wherever a line names a commit
+   (docs/project/architecture/arch-interface-git-history.md, "Short Commit IDs"):
+   the one face and the one gray, whatever the line around it is in, so
    every ID reads as the same kind of thing. Its text is `shortCommit`'s, a fixed length
    cut from the full ID. It sets no size, so it is its line's, and its face is scaled to
    the sans's x-height (--font-sans-ex-height); no context sizes it (mb-qq4e). Its line
@@ -7926,17 +8809,27 @@ pre.code-block.metabrowser-source-lines > code {
   --icon-btn-size: 20px;
 }
 
-/* The page's lines under its subject, each a page header's line at the body size
-   (`.page-header-line`), in a pull request's header's order (docs/design-system.md, "Page
-   Headers"): the author, as the shell's identity; the revision and its refs, where a pull
-   request has its branches, which wrap under it when there are many; and the age, muted,
-   "Committed 3d ago", where a pull request has its row of ages. */
+/* The author, revision and refs, and committed age each use the shared page-header
+   line at the body size (docs/design-system.md, "Page Headers"). */
 .git-commit-byline,
 .git-commit-revision-line,
 .git-commit-ages {
   display: flex;
   align-items: center;
   min-width: 0;
+}
+/* Wrapped revision groups keep the same row envelope as the compact metadata. A ref's
+   chip stays its own size, centered by equal margins inside each flex line. Scope this
+   to page headers so the compact hover summary keeps its own layout. */
+.page-header .git-commit-identity,
+.page-header .git-commit-refs {
+  row-gap: var(--page-header-line-gap);
+}
+.page-header .git-commit-revision {
+  min-height: var(--page-header-row-height);
+}
+.page-header .git-commit-refs > .git-ref {
+  margin-block: calc((var(--page-header-row-height) - var(--compact-chip-height)) / 2);
 }
 .git-commit-ages {
   gap: 0.3em;
@@ -7956,6 +8849,7 @@ pre.code-block.metabrowser-source-lines > code {
 .git-commit-diff-summary {
   display: flex;
   flex-direction: column;
+  justify-content: center;
   align-items: flex-start;
 }
 /* No diff, as when its comparison failed: the place takes no room. */
@@ -7968,7 +8862,8 @@ pre.code-block.metabrowser-source-lines > code {
 
 /* A commit's changes in its hover card, in the Diff summary's words and paint: "32 files
    changed · 4 A, 28 M · +1,921 −160" (git-panel.js, renderCommitChangeStats;
-   docs/design-system.md, "Git Commit Summary"). Its file count is the shell's bold
+   docs/project/architecture/arch-interface-git-history.md, "Git Commit Summary").
+   Its file count is the shell's bold
    `.summary-number` in the line's ink, its status counts `.summary-status-count`, number
    and letter bold in their status's ink, its commas and dots `.summary-punctuation`, and its
    line totals the inline change stats: its file count, then the brief change line
@@ -8150,7 +9045,7 @@ pre.code-block.metabrowser-source-lines > code {
   background: var(--hover-bg);
 }
 
-/* .git-panel-refresh is not listed here: it rides .btn, which carries the
+/* .git-panel-refresh and .git-panel-retry are not listed here: they ride .btn, which carries the
    family's focus ring. .git-commit-file is a bare native button and needs
    its own. */
 .git-commit-file:focus-visible {
@@ -8188,21 +9083,11 @@ pre.code-block.metabrowser-source-lines > code {
   white-space: nowrap;
 }
 
-.git-stat-add,
-.git-stat-del,
+/* A file's lines, the brief change line of its totals alone (formatters.js), or "binary". */
+.git-commit-file > .change-line,
 .git-stat-binary {
   flex-shrink: 0;
   font-variant-numeric: var(--tabular-numerals);
-}
-
-.git-stat-add {
-  color: var(--status-success-text);
-  font-weight: var(--weight-bold);
-}
-
-.git-stat-del {
-  color: var(--status-error-text);
-  font-weight: var(--weight-bold);
 }
 
 .git-stat-binary {
@@ -8212,25 +9097,27 @@ pre.code-block.metabrowser-source-lines > code {
 /* A file row's identity colour, taken from the rollup registry.
  *
  * The two custom properties arrive per row because the colour belongs to the
- * family, not to a fixed class: 56 families cannot be 56 hand-written rules,
+ * family, not to a fixed class: per-family rules would duplicate the registry,
  * and the server has already resolved each hue against both themes (sRGB
  * cannot hold the target chroma everywhere, and a browser handed an
  * out-of-gamut oklch() clips it — moving hue further than the separation the
  * palette is built on).
  *
- * The same colours paint the distribution bars, from the same source, which is
- * what makes a family look like itself wherever it appears. */
+ * Distribution bars and Treemap cells use these colours as fills. Compact file
+ * glyphs use --mb-file-ink-share to mix the same family colour toward --text,
+ * giving every filename and Details icon one stronger ink tone. */
 .file-identity-icon.file-identity-color {
-  color: var(--mb-file-color-light);
+  --mb-file-color: var(--mb-file-color-light);
+  color: color-mix(in oklab, var(--mb-file-color) var(--mb-file-ink-share), var(--text));
 }
 
 :root[data-theme="dark"] .file-identity-icon.file-identity-color {
-  color: var(--mb-file-color-dark);
+  --mb-file-color: var(--mb-file-color-dark);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .file-identity-icon.file-identity-color {
-    color: var(--mb-file-color-dark);
+    --mb-file-color: var(--mb-file-color-dark);
   }
 }
 
@@ -8289,10 +9176,18 @@ pre.code-block.metabrowser-source-lines > code {
   place-items: center;
   width: var(--icon-box);
   max-width: 100%;
-  background: var(--viz-surface-raised);
+  background: color-mix(in srgb, var(--viz-surface-raised) 86%, transparent);
   color: var(--muted);
   opacity: 0;
   pointer-events: none;
+  transition:
+    opacity var(--transition-fast),
+    color var(--transition-fast);
+}
+@media (prefers-reduced-motion: reduce) {
+  .git-ref-menu-caret {
+    transition: none;
+  }
 }
 .git-ref-menu-caret > svg {
   width: min(12px, 100%);
@@ -8348,25 +9243,108 @@ pre.code-block.metabrowser-source-lines > code {
   height: 22px;
 }
 
-/* Destination marks never make a long link an unbreakable inline-flex box. */
-.external-link-icon {
+/* ── Clickable and static chips ───────────────────────────────────
+   docs/design-system.md, "Clickable and Static Chips". A chip that is a control, or the
+   whole content of one, says it is clickable: the pointer, a ground of its own under the
+   pointer, the one focus ring, and never an underline. A static chip shows nothing under
+   the pointer. The rules below share one list of the shell's chip atoms, here and nowhere
+   else: a badge (`.file-header-badge`), a ref chip (`.git-ref`), and the chip that stands
+   for an image (`.mb-image-fallback`). A filter chip (`.chip`) is a control family of its
+   own, which answers the pointer with its family's `--hover-bg`; a history row's ref menu
+   lays its button over its chip, and the overlay with it (`.git-ref-menu-hit`, below).
+
+   A control that holds a chip is never underlined, whatever its context's rule for its
+   links says at whatever specificity: the readiness badge's link took the pull request
+   header's underline on hover, and an image's chip a document's. Important for that reason,
+   for this one property alone. */
+:where(a:any-link, button):where(
+  :has(> :is(.file-header-badge, .git-ref, .mb-image-fallback)),
+  :is(.file-header-badge, .git-ref, .mb-image-fallback)
+) {
+  /* biome-ignore lint/complexity/noImportantStyles: no context's link underline may reach a chip, at any specificity. */
+  text-decoration-line: none !important;
+}
+/* A clickable chip holds the layer its hover lays over it. */
+:where(a:any-link, button:enabled) > :is(.file-header-badge, .git-ref, .mb-image-fallback),
+:is(.file-header-badge, .git-ref, .mb-image-fallback):is(a:any-link, button:enabled) {
+  position: relative;
+  cursor: pointer;
+}
+/* The hover ground: `--chip-hover-overlay` over the whole chip, its fill and its ink, which
+   it darkens together, or in the dark theme lightens, so the ink keeps its contrast on any
+   fill (the token's comment has the figures). It fills the chip inside its border, within
+   the chip's corners (below), and a tag's `clip-path` clips it to the tag's notch. */
+:where(a:any-link, button:enabled):not([aria-disabled="true"]):hover
+  > :is(.file-header-badge, .git-ref, .mb-image-fallback)::after,
+:is(.file-header-badge, .git-ref, .mb-image-fallback):is(a:any-link, button:enabled):not(
+  [aria-disabled="true"]
+):hover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--chip-hover-overlay);
+  pointer-events: none;
+}
+/* A badge clips nothing, so its layer takes the badge's corners, square while
+   `--radius-chrome` is 0 and whatever they become; a ref chip and an image's chip clip
+   their own (`overflow: hidden`), and a tag its notch, which no rule here may reshape
+   ("One Size"). tests/dom/chip-affordance-chrome.mjs holds every hover layer inside its
+   chip's shape. */
+:where(a:any-link, button:enabled):hover > .file-header-badge::after,
+.file-header-badge:is(a:any-link, button:enabled):hover::after {
+  border-radius: inherit;
+}
+/* A control whose content is a chip draws its ring on the chip, whose box is what the
+   reader sees: an inline link's own box is its line's, not the chip's. The user agent's
+   ring on the control goes; a context that rings its links draws that ring on the same box
+   where the link is the chip's box, as the readiness badge's is. */
+:where(a:any-link, button):focus-visible > :is(.file-header-badge, .git-ref, .mb-image-fallback) {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+:where(
+  :is(a:any-link, button):has(> :is(.file-header-badge, .git-ref, .mb-image-fallback)):focus-visible
+) {
+  outline: none;
+}
+/* A history row's ref menu is a button laid over its chip, the chip's box, so it lays the
+   overlay over the chip, ink and all, as the rule above does from inside the chip. */
+.git-ref-menu-hit:hover {
+  background: var(--chip-hover-overlay);
+}
+
+/* The icon and the adjacent grapheme share one unbreakable inline span. The rest
+   of the label stays in the surrounding inline flow. */
+.link-icon-and-label {
+  white-space: nowrap;
+}
+.link-destination-icon {
+  --link-icon-size: var(--icon-glyph);
+  /* The inline-flex slot ends this far below the baseline. Center the drawing on
+     the font's capital band within that slot. On the live 15px PT Serif README,
+     the document glyph's bottom moved from −0.37px to +0.58px (Chrome, 2026-12-03). */
+  --link-icon-baseline-sink: 0.12em;
+  --text-icon-offset-y: calc((var(--link-icon-size) - 1cap) / 2 - var(--link-icon-baseline-sink));
   display: inline-flex;
-  width: var(--icon-glyph);
-  height: var(--icon-glyph);
-  margin-inline-start: 0.25em;
-  vertical-align: -0.12em;
+  flex: none;
+  width: auto;
+  height: auto;
+  line-height: 0;
+  vertical-align: calc(-1 * var(--link-icon-baseline-sink));
 }
-.external-link-icon-leading {
-  margin-inline-start: 0;
-  margin-inline-end: 0.25em;
+/* The space stays inside the hidden icon and follows the label's typography. */
+.link-destination-icon:not(.link-icon-leading)::before,
+.link-icon-leading::after {
+  content: "\2009";
 }
-.external-link-icon > svg,
-.external-link-icon > .github-pull-state-icon,
-.external-link-icon > .github-pull-state-icon > svg {
-  width: 100%;
-  height: 100%;
+.link-destination-icon > .github-pull-state-icon {
+  width: auto;
 }
-.kpress .external-link-icon {
-  width: 0.85em;
-  height: 0.85em;
+.link-destination-icon > svg,
+.link-destination-icon > .github-pull-state-icon > svg {
+  width: auto;
+  height: var(--link-icon-size);
+}
+.kpress .link-destination-icon:not(.file-identity-icon) {
+  --link-icon-size: 0.85em;
 }

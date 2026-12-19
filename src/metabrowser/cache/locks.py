@@ -1,4 +1,4 @@
-"""The fixed lock hierarchy and side locks of the ``f03`` cache.
+"""The fixed lock hierarchy, side locks, and use lease of the repository cache.
 
 Locks are BSD ``flock`` on lock files under ``locks/``, never POSIX record locks,
 which vanish when a process closes any descriptor for the file. Measured 2026-09-16
@@ -25,9 +25,8 @@ stays held for as long as any of them runs, even after the process that took it 
 died, and a second refresh that finds it busy reports that another refresh is running
 rather than waiting.
 
-No lock protects a reader. A published store is never changed in place: nothing runs
-``gc``, ``prune``, or ``repack`` on it, and a reader reaches it only through a source
-alias, so a reader pinned to a commit ID holds no lock.
+Cache users keep a shared use lease outside this order. It excludes offline cleanup
+for the lifetime of a reader or writer, without serializing them with one another.
 
 Which thread owns a lock follows from how long it is kept. A lock taken and released
 inside one synchronous section belongs to the thread running that section. A lock that
@@ -38,7 +37,7 @@ back, so it cannot carry one into the unrelated work it runs next. No lock block
 thread that is running an event loop: :func:`_acquire` refuses it, and blocking sections
 run in worker threads.
 
-Every acquisition is its own ``open()`` of the lock file and returns a
+Every writer-lock acquisition is its own ``open()`` of the lock file and returns a
 :class:`CacheLock` that owns that descriptor. Descriptors are never shared or
 duplicated, even within one process: ``flock`` state belongs to the open file
 description, so a second attempt through a duplicate would be granted the first
@@ -70,6 +69,10 @@ from metabrowser.home import (
     PrivateStorageError,
     PrivateStorageLocation,
     PrivateStorageViolation,
+    _descriptor_mount_identity,
+    _mount_identity,
+    _open_directory_entry,
+    _open_file_entry,
     open_private_file,
     write_private_file_atomic,
 )
@@ -81,6 +84,8 @@ except ImportError:  # Windows: open_private_file refuses first as unverifiable.
 
 LOCKS_DIRECTORY: Final = "locks"
 HOME_LOCK_PATH: Final = "locks/home.lock"
+_CACHE_USE_LOCK_NAME: Final = "use.lock"
+CACHE_USE_LOCK_PATH: Final = f"{LOCKS_DIRECTORY}/{_CACHE_USE_LOCK_NAME}"
 
 _ENTRY_NAME_RE: Final = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _IDENTITY_ATTEMPTS: Final = 8
@@ -341,6 +346,140 @@ def _flock(fd: int, operation: int, path: Path) -> bool:
             raise _unverifiable(path, _LOCKS_UNSUPPORTED) from error
         raise
     return True
+
+
+class CacheUseBusyError(PrivateStorageError):
+    """Cleanup or a participating cache user already holds the use lease."""
+
+    def __init__(self, path: Path, *, exclusive: bool) -> None:
+        detail = (
+            "the cache is in use. Close Metabrowser sessions and retry"
+            if exclusive
+            else "cache cleanup is running. Retry after it finishes"
+        )
+        super().__init__(
+            PrivateStorageViolation.UNVERIFIABLE, PrivateStorageLocation.ENTRY, path, detail=detail
+        )
+
+
+def require_same_cache_root(home: Path, root_fd: int) -> None:
+    """Verify that the home still names this descriptor's directory on the same mount."""
+
+    mount = _descriptor_mount_identity(root_fd)
+    if mount is None or not _same_inode(root_fd, home) or mount != _mount_identity(None, home):
+        raise _unverifiable(home, "the cache root could not be verified on its original mount")
+
+
+def _open_use_lock(home: Path, directory_fd: int, *, create: bool) -> int:
+    path = home / CACHE_USE_LOCK_PATH
+    flags = os.O_RDONLY | os.O_NONBLOCK
+    try:
+        return _open_file_entry(directory_fd, _CACHE_USE_LOCK_NAME, flags, path, shared="refuse")
+    except FileNotFoundError:
+        if not create:
+            raise
+    # The regular lock repair path can replace an over-shared inode. Any such inode
+    # must be refused here, because a reader or surviving child could already hold it.
+    try:
+        fd = _open_file_entry(
+            directory_fd,
+            _CACHE_USE_LOCK_NAME,
+            flags | os.O_CREAT | os.O_EXCL,
+            path,
+            shared="refuse",
+        )
+    except FileExistsError:
+        return _open_use_lock(home, directory_fd, create=False)
+    try:
+        os.fsync(directory_fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def open_cache_use_lease(home: Path, *, create: bool, exclusive: bool, root_fd: int) -> int:
+    """Independently open and try a verified lease; release it only by closing the fd."""
+
+    path = home / CACHE_USE_LOCK_PATH
+    if fcntl is None:
+        raise _unverifiable(path, _LOCKS_UNSUPPORTED)
+    require_same_cache_root(home, root_fd)
+    locks = home / LOCKS_DIRECTORY
+    directory_fd = _open_directory_entry(
+        root_fd, LOCKS_DIRECTORY, locks, create=create, shared="refuse"
+    )
+    try:
+        root_mount = _descriptor_mount_identity(root_fd)
+        locks_mount = _descriptor_mount_identity(directory_fd)
+        if (
+            root_mount is None
+            or locks_mount is None
+            or locks_mount[1] != root_mount[1]
+            or locks_mount != _mount_identity(root_fd, LOCKS_DIRECTORY)
+        ):
+            raise _unverifiable(
+                locks, "the cache lock directory is on an unexpected or unknown mount"
+            )
+        fd = _open_use_lock(home, directory_fd, create=create)
+        try:
+            _try_use_lease(
+                home, fd, directory_fd, root_fd, exclusive=exclusive, mount_id=root_mount[1]
+            )
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+    finally:
+        os.close(directory_fd)
+
+
+def _try_use_lease(
+    home: Path, fd: int, directory_fd: int, root_fd: int, *, exclusive: bool, mount_id: int
+) -> None:
+    assert fcntl is not None
+    path = home / CACHE_USE_LOCK_PATH
+    mount = _descriptor_mount_identity(fd)
+    if (
+        mount is None
+        or mount[1] != mount_id
+        or mount != _mount_identity(directory_fd, _CACHE_USE_LOCK_NAME)
+        or not _same_inode(fd, path)
+    ):
+        raise _unverifiable(path, "the cache use lock is on an unexpected or unknown mount")
+    operation = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+    if not _flock(fd, operation | fcntl.LOCK_NB, path):
+        raise CacheUseBusyError(path, exclusive=exclusive)
+    # Check the actual inode with a second independent open. The first lease would
+    # not exclude cleanup on a filesystem with ineffective or process-owned locks.
+    contender = _open_use_lock(home, directory_fd, create=False)
+    try:
+        if not _same_inode(contender, path) or not _same_inode(fd, path):
+            raise _unverifiable(path, _LOCK_CHANGED)
+        other = fcntl.LOCK_SH if exclusive else fcntl.LOCK_EX
+        if _flock(contender, other | fcntl.LOCK_NB, path):
+            raise _unverifiable(path, _LOCKS_UNSUPPORTED)
+    finally:
+        os.close(contender)
+    require_same_cache_root(home, root_fd)
+
+
+@contextmanager
+def exclusive_cache_lease(home: Path, *, create: bool = False, root_fd: int) -> Generator[None]:
+    """Hold the maintained cache idle, optionally creating the lease for legacy admission."""
+
+    from metabrowser.cache.probe import verify_lease_exclusion
+
+    fd = open_cache_use_lease(home, create=create, exclusive=True, root_fd=root_fd)
+    try:
+        path = home / CACHE_USE_LOCK_PATH
+        verify_lease_exclusion(path)
+        require_same_cache_root(home, root_fd)
+        if not _same_inode(fd, path):
+            raise _unverifiable(path, _LOCK_CHANGED)
+        yield
+    finally:
+        os.close(fd)
 
 
 def _replace_shared_lock_file(home: Path, relative_path: str) -> None:
@@ -653,24 +792,29 @@ def is_entry_name(value: str) -> bool:
 
 
 __all__ = [
+    "CACHE_USE_LOCK_PATH",
     "HIERARCHY_RANKS",
     "HOME_LOCK_PATH",
     "LOCKS_DIRECTORY",
     "WAIT_RETRY_FIRST_S",
     "WAIT_RETRY_MAX_S",
     "CacheLock",
+    "CacheUseBusyError",
     "HeldLock",
     "LockBusyError",
     "LockKind",
     "LockOrder",
     "LockOrderError",
     "application_cache_lock",
+    "exclusive_cache_lease",
     "held_locks",
     "is_entry_name",
     "legacy_store_fetch_busy",
     "lock_order",
+    "open_cache_use_lease",
     "repository_store_lock",
     "require_no_hierarchy_locks",
+    "require_same_cache_root",
     "source_acquisition_lock",
     "source_acquisition_lock_name",
     "source_alias_lock",

@@ -1,6 +1,6 @@
 """Gate for tests that need Node, Git, or jq on ``PATH``.
 
-All three are prerequisites of this repository (``docs/development.md``). The first test
+All three are prerequisites of this repository (``docs/dev-workflow.md``). The first test
 that needs one and finds it missing stops the session with one message. It used to
 skip, and a run without Node then passed having checked none of the browser contracts
 under ``tests/dom``.
@@ -40,7 +40,7 @@ def _require(tool: str) -> str:
         pytest.skip(f"{tool} is not on PATH, and {ALLOW_MISSING_TOOLS_ENV} allows that")
     message = (
         f"{tool} is not on PATH, and a selected test needs it. Install it "
-        f"(docs/development.md), or set {ALLOW_MISSING_TOOLS_ENV}={tool} to skip the "
+        f"(docs/dev-workflow.md), or set {ALLOW_MISSING_TOOLS_ENV}={tool} to skip the "
         "tests that need it."
     )
     if unknown := sorted(named - set(TOOLS)):
@@ -80,7 +80,7 @@ def require_chrome() -> str:
     """Return a Chrome for the tests that measure paint in a real browser, or skip.
 
     Chrome is not a prerequisite of the repository, so its absence skips, with the reason
-    ``docs/e2e-testing.md`` lists; strict mode turns that skip into a failure in CI, whose
+    ``docs/dev-e2e-testing.md`` lists; strict mode turns that skip into a failure in CI, whose
     runners have Chrome. ``CHROME_BIN`` names one explicitly.
 
     Every test that drives Chrome comes through here, so this is where the request is

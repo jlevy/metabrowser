@@ -1297,8 +1297,11 @@ def _backrefs(
     for incoming in spec.get("referenced_by") or []:
         to = [str(name) for name in incoming["to"]]
         values = [cells[name][2] if name in cells else None for name in to]
-        if any(value is None or _previewed(value) for value in values):
+        if any(value is None for value in values):
             out.append({"count": 0, "complete": True})
+            continue
+        if any(_previewed(value) for value in values):
+            out.append({"count": 0, "complete": False})
             continue
         fields = [str(name) for name in incoming["fields"]]
         match, params = _references(str(spec["table"]), to, fields, values)
@@ -1346,8 +1349,9 @@ def _read[T](
         library = sqlite_access.library_report()
         raise sqlite_access.SqliteAccessError(
             "unsupported",
-            f"Browsing tables and schema requires SQLite {library['minimum']} or later "
-            f"for bounded value reads. This reader uses SQLite {library['version']}.",
+            f"Browsing tables and schema needs SQLite {library['minimum']} or later.",
+            detail=f"Bounded value reads need SQLite {library['minimum']}; "
+            f"this reader uses SQLite {library['version']}.",
         )
     virtual_ok = bool(args.get("virtual_ok"))
 
@@ -1374,8 +1378,8 @@ def _read[T](
     if access.plan.state == "without_log":
         raise sqlite_access.SqliteAccessError(
             "without_log",
-            f"Cannot browse tables or schema {access.plan.reason}. "
-            "Open Info for the database's access details.",
+            "This database's tables cannot be read without its log. Open Info for details.",
+            detail=f"Cannot browse tables or schema {access.plan.reason}.",
         )
     if expected_generation is not None:
         _require_generation(path, str(expected_generation))

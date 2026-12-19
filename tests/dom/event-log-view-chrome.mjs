@@ -202,7 +202,9 @@ async function main() {
     await chrome.waitFor(`__v().q('[data-key="7007:23"]') !== null`);
     await chrome.evaluate(`__v().q('[data-key="7007:23"] .event-log-row-head').click()`);
     await chrome.waitFor(`__v().q('[data-key="7007:24"]') !== null`);
-    measured.nesting = await chrome.evaluate(`(() => {
+    measured.nesting = await chrome.evaluate(`(async () => {
+      const glyph = __v().q('[data-key="7007:22"] .event-log-chevron > svg');
+      await Promise.allSettled(glyph.getAnimations().map((item) => item.finished));
       const left = (key) => __v().q('[data-key="' + key + '"] .event-log-row-head').getBoundingClientRect().left;
       const indent = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--event-log-indent"));
       const nameLeft = (key) => __v().q('[data-key="' + key + '"] .event-log-name').getBoundingClientRect().left;
@@ -214,7 +216,7 @@ async function main() {
         expanded: ["7007:22", "7007:23"].map((key) =>
           __v().q('[data-key="' + key + '"] .event-log-row-head').getAttribute("aria-expanded")),
         detailShown: __v().q('[data-key="7007:22"] .event-log-detail') !== null,
-        chevronTurned: getComputedStyle(__v().q('[data-key="7007:22"] .event-log-chevron')).transform !== "none",
+        chevronTurned: getComputedStyle(__v().q('[data-key="7007:22"] .event-log-chevron > svg')).transform !== "none",
       };
     })()`);
     await chrome.evaluate(`__v().q('[data-key="7007:22"]').scrollIntoView({block: "start"})`);

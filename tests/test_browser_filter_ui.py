@@ -17,11 +17,11 @@ import asyncio
 import inspect
 import re
 from pathlib import Path
-from typing import Any, cast
 
 from metabrowser import server as proc_browser
 from metabrowser.file_type_filters import FILTER_TYPE_PRESETS
 from metabrowser.inventory_engine.tree_page_assembly import assemble_tree_pages
+from tests.shell_request import shell_request
 
 
 def _read(name: str) -> str:
@@ -31,17 +31,7 @@ def _read(name: str) -> str:
 def _render_index_html() -> str:
     """Render the / route once and return the HTML body."""
 
-    class _FakeQuery:
-        def get(self, key: str, default: str = "") -> str:
-            return default
-
-    class _FakeReq:
-        def __init__(self) -> None:
-            self.query_params = _FakeQuery()
-            self.headers: dict[str, str] = {}
-            self.cookies: dict[str, str] = {}
-
-    resp = asyncio.run(proc_browser.index(cast(Any, _FakeReq())))
+    resp = asyncio.run(proc_browser.index(shell_request()))
     return resp.body.decode() if isinstance(resp.body, (bytes, bytearray)) else str(resp.body)
 
 
@@ -187,28 +177,39 @@ def test_treemap_hover_never_promotes_a_container_over_nested_cells() -> None:
     assert "z-index: -1;" in sheen_block
     assert "animation: viz-hover-shimmer" in " ".join(sheen_block.split())
     flattened = " ".join(reduced.split())
-    assert ".tm-cell { transition: none; }" in flattened
+    assert ".tm-cell, .tm-marks { transition: none; }" in flattened
+    # The lift fades in and out on the design system's hover timing, as a bar's does: the
+    # marks canvases cross-fade by opacity, and only the shown one is opaque.
+    marks_start = moving.index(".tm-marks {")
+    marks_block = " ".join(moving[marks_start : moving.index("}", marks_start)].split())
+    assert "opacity: 0;" in marks_block
+    assert (
+        "transition: opacity var(--viz-hover-grow-duration) var(--viz-hover-grow-ease);"
+        in marks_block
+    )
+    assert ".tm-marks.tm-marks-shown { opacity: 1; }" in " ".join(moving.split())
     assert '.tm-cell[data-hovered="self"]::after { content: none; }' in flattened
     assert "filter" not in flattened, "reduced motion keeps the lift"
 
 
-def test_treemap_pointer_hit_testing_uses_the_full_actionable_cell() -> None:
-    """Nested ARIA buttons stay on labels, but pointer activation uses
-    the deepest visible cell rectangle rather than that label alone."""
+def test_treemap_pointer_activates_the_deepest_actionable_cell_under_it() -> None:
+    """The map paints its cells on a canvas, so the viewport takes the click and asks the
+    hit grid for the cell painted under the pointer, a label's or not, and activates it
+    only when it is actionable; the cursor says which. The grid's answer is held against a
+    scan in ``tests/dom/treemap-paint-hit-behavior.js``, and a click on a small unlabelled
+    file in Chrome in ``tests/test_treemap_containment_chrome.py``."""
 
     folder_root = proc_browser.STATIC_DIR.parent / "builtin_plugins" / "folder"
-    treemap = (folder_root / "treemap.js").read_text()
-    plugin_css = (folder_root / "styles.css").read_text()
-    click_start = treemap.index('viewport.addEventListener("click"')
-    click_block = treemap[click_start : treemap.index('viewport.addEventListener("mouseover"')]
-
-    assert 'cls.push("tm-actionable")' in treemap
-    assert "cellForElement" in click_block
+    treemap = (folder_root / "treemap-map.js").read_text()
+    assert 'viewport.addEventListener("click", /** @type {EventListener} */ (onClick))' in treemap
+    click_block = treemap[treemap.index("function onClick(") : treemap.index("// ---- Keyboard")]
+    assert "cellAtClient(e)" in click_block
+    lookup_block = treemap[
+        treemap.index("function cellAtClient(") : treemap.index("function pointerPosition(")
+    ]
+    assert "hitGrid.lookup(at.x, at.y)" in lookup_block
     assert "cellIsActionable(cell)" in click_block
-    assert "actionableCellForElement" not in click_block
-    assert ".tm-actionable {" in plugin_css
-    assert "cursor: pointer;" in plugin_css[plugin_css.index(".tm-actionable {") :]
-    assert ".tm-nested {\n  cursor: default;" not in plugin_css
+    assert 'viewport.style.cursor = cellIsActionable(cell) ? "pointer" : ""' in treemap
 
 
 def test_single_and_multi_select_use_different_fills() -> None:
@@ -368,12 +369,15 @@ def test_extension_tallies_come_from_the_index_not_the_catalog() -> None:
     while gitignored rows are visible."""
 
     js = _read("app.js")
-    start = js.index("function filterTypeOptions()")
-    block = js[start : start + 1500]
+    start = js.index("function filterTypeTally()")
+    block = js[start : start + 600]
     assert "_extensionTally" in block
     assert "knownFileCatalog" not in block
-    # Tracked and ignored stay apart so the count follows the setting.
-    assert "showIgnored ? row[1] + row[2] : row[1]" in block
+    # Tracked and ignored stay apart so the count follows the setting:
+    # filter-controls.js's typeMenu adds the ignored column only while it is shown
+    # (tests/dom/filter-controls-behavior.js).
+    options_start = js.index("function filterTypeMenuOptions()")
+    assert "showIgnored" in js[options_start : options_start + 300]
 
 
 def _rule(css: str, selector: str) -> str:
@@ -767,8 +771,9 @@ def test_type_presets_name_registry_display_groups() -> None:
     settings = (proc_browser.STATIC_DIR.parent / "settings.py").read_text()
     assert '"FILTER_TYPE_PRESETS": FILTER_TYPE_PRESETS' in settings
 
-    js = _read("app.js")
-    assert "var FILTER_TYPE_PRESETS = _METABROWSER_SETTINGS.FILTER_TYPE_PRESETS || [];" in js
+    # The menu reads the server's vocabulary, so the index counts the tokens it offers.
+    controls = _read("filter-controls.js")
+    assert "window.METABROWSER_SETTINGS?.FILTER_TYPE_PRESETS" in controls
 
     # The convention: leading dot is an extension, anything else a
     # whole filename. Docs reaches README and LICENSE only because of it.
@@ -990,30 +995,19 @@ def test_the_recency_cap_records_why_it_is_where_it_is() -> None:
     assert "RECENT_MAX_LIMIT = 5_000" in block
 
 
-def test_the_extension_list_is_hard_capped() -> None:
-    """Appending selected-but-unranked tokens let one preset add dozens
-    of rows — extensions the folder does not contain, and bare filename
-    tokens like "makefile" listed as if they were suffixes."""
-
-    js = _read("app.js")
-    assert "var FILTER_TYPE_MENU_MAX = 20;" in js
-    start = js.index("function filterTypeOptions()")
-    block = js[start : start + 1800]
-    assert "ranked.slice(0, FILTER_TYPE_MENU_MAX)" in block
-    # Nothing is pushed back in past the cap.
-    assert "kept.push(" not in block
-
-
 def test_type_presets_use_index_wide_tracked_and_ignored_tallies() -> None:
     """The aggregate rows must answer the same question as selecting
-    them, including extensionless filenames and Show ignored."""
+    them, including extensionless filenames and Show ignored.
+
+    The extension list's hard cap and the counts' Show ignored rule are
+    filter-controls.js's typeMenu, which tests/dom/filter-controls-behavior.js runs."""
 
     js = _read("app.js")
     assert "var _typePresetTally = [];" in js
-    start = js.index("function filterTypePresets()")
-    block = js[start : start + 1000]
-    assert "showIgnored ? row[1] + row[2] : row[1]" in block
-    assert "count:" in block
+    start = js.index("function filterTypeTally()")
+    block = js[start : start + 600]
+    assert "type_presets: _typePresetTally" in block
+    assert "type_families: _typeFamilyTally" in block
     tally_start = js.index("function updateFilterTallies(data)")
     tally_block = js[tally_start : tally_start + 1800]
     assert "registryMismatch" not in tally_block
@@ -1022,9 +1016,8 @@ def test_type_presets_use_index_wide_tracked_and_ignored_tallies() -> None:
     render_start = js.index("function renderNavFilterBar()")
     render_block = js[render_start : render_start + 2200]
     assert "presetSections: filterTypePresetSections()" in render_block
-    assert "function filterTypeFamilies(groupId)" in js
-    assert "window.MetabrowserFileTypeTaxonomy?.displayGroups" in js
-    assert "_typeFamilyTally" in js
+    # The display groups lead the families, in the order every surface lists them.
+    assert "taxonomy?.displayGroups" in _read("filter-controls.js")
 
 
 def test_age_options_use_index_wide_tracked_and_ignored_tallies() -> None:
@@ -1523,11 +1516,8 @@ def test_the_drawer_animates_open_and_stays_out_of_reach_when_closed() -> None:
     start = css.index(".filter-drawer {")
     block = css[start : css.index("}", start)]
     assert "grid-template-rows: 0fr;" in block
-    assert "transition: grid-template-rows var(--transition-fast);" in block
+    assert "transition: grid-template-rows var(--transition-disclosure);" in block
     assert '.filter-drawer[data-open="true"]' in css
-    # Reduced motion still changes state, just without the travel.
-    reduced = css[css.index("@media (prefers-reduced-motion: reduce)") :]
-    assert ".filter-drawer," in reduced
 
     js = _read("app.js")
     assert '" inert"' in js

@@ -61,7 +61,7 @@ The current merge should not be described as completing native-provider adoption
 
 The observable path contract change bumps the hard plugin SDK gate to **0.6**, together
 with every built-in manifest, fixtures, current authoring documentation, and CLI
-goldens. See [plugin path identity](../../plugins.md#path-identity).
+goldens. See [plugin path identity](../../plugin-sdk-reference.md#path-identity).
 
 ## Performance Evidence
 
@@ -114,7 +114,8 @@ Reproduce the candidate using `devtools/bench_serving.py` with `--corpus synthet
 `--corpus project`, a shared `--corpus-dir`, and `--clients 8`. Use `--files 60000` for
 the synthetic shape and `--projects 1` for the project shape.
 The harness accepts `--metab` to select an independently installed build.
-See [the performance model](../../engine-performance-model.md) for the measured phases.
+See [the performance model](../../arch-engine-performance-model.md) for the measured
+phases.
 
 ### September 8 Controlled Navigation Comparison
 
@@ -167,7 +168,7 @@ These residual costs stay visible in `mb-5no9`; they do not justify another stru
 layer before merging the shipped Python provider.
 Native adoption gates remain separate.
 Reproduce using the
-[CLI navigation comparison](../../development.md#comparing-file-navigation-without-a-browser),
+[CLI navigation comparison](../../dev-workflow.md#comparing-file-navigation-without-a-browser),
 then validate interaction and rendering in a real browser.
 
 The full September 8 gate subsequently reported five new HTTPX2/HTTPCore2 advisories.

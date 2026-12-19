@@ -29,7 +29,9 @@ arrives late, and a file the server refuses is said so in an alert.
 $ node tests/dom/event-log-view-session.js
 {
   "mounted, the answer not yet arrived": {
-    "body": "event-log-body preview-empty mb-delayed-loading",
+    "progress": "status",
+    "accessibleLabel": "Reading the event log",
+    "content": "",
     "filters": 0
   },
   "the timeline's first page": {
@@ -44,7 +46,7 @@ $ node tests/dom/event-log-view-session.js
       "From 2026-11-19 22:00:00 UTC"
     ],
     "notices": [
-      "warning: 2 lines were not read: a torn last line, a record of another schema version, a record with no usable time, or a line that is not a record. Raw JSON shows every line."
+      "warning: 2 lines were not read. Raw JSON shows every line."
     ],
     "filterGroups": [
       "event-log-kind",
@@ -88,6 +90,10 @@ $ node tests/dom/event-log-view-session.js
     ],
     "rows shown": 20,
     "the last line": "[Show more (24 left)]"
+  },
+  "while Show more reads": {
+    "action": "Show more (24 left)",
+    "busy": "true"
   },
   "Show more reads the next page": {
     "requests": [
@@ -515,7 +521,7 @@ $ node tests/dom/event-log-view-session.js
     "headings": [
       "Failures by cause · 5",
       "Last failed connectivity probe",
-      "Not ended in this segment · 2",
+      "Not ended in this file · 2",
       "What the pages reported · 1"
     ],
     "summary": [
@@ -526,7 +532,7 @@ $ node tests/dom/event-log-view-session.js
       "From 2026-11-19 22:00:00 UTC"
     ],
     "notices": [
-      "notice neutral: The server went on logging in a later segment, which may hold the end of this work."
+      "notice neutral: The log continues in a later file, which may hold the end of this work."
     ]
   },
   "a file the server refuses is said so, in an alert": {
@@ -534,7 +540,10 @@ $ node tests/dom/event-log-view-session.js
       "errors?path=absent.jsonl"
     ],
     "body": [
-      "notice error: Could not read the event log: Not found"
+      "notice error: This log file was not found."
+    ],
+    "logged": [
+      "metabrowser event log: the view could not be read · 404"
     ]
   },
   "a view replaced or disposed while its answer was out draws nothing": {
@@ -542,7 +551,7 @@ $ node tests/dom/event-log-view-session.js
       "kinds?outcome=failed&path=events-20261119T220000Z-p7007-000.jsonl",
       "slowest?outcome=failed&path=events-20261119T220000Z-p7007-000.jsonl"
     ],
-    "body": "event-log-body preview-empty mb-delayed-loading",
+    "keptPending": true,
     "rows": []
   },
   "a duration reads in the unit a person reads": {

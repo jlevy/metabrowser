@@ -24,9 +24,9 @@ import re
 import tomllib
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from metabrowser.content_sniff import SNIFF_PREFIX_BYTES
 from metabrowser.keymap import view_key_error
@@ -41,13 +41,23 @@ from metabrowser.keymap import view_key_error
 # Bump this only when the contract actually breaks, and update every
 # built-in manifest in the same commit. The host ships no shims for older
 # values: an external plugin is expected to update and declare it. See
-# docs/development.md "Compatibility and Legacy Code".
+# docs/dev-workflow.md "Compatibility and Legacy Code".
 PLUGIN_SDK_VERSION = "0.8"
 
 # Metabrowser 0.4.0 allowed manifests to omit sdk_version. Such a manifest
 # targets the only SDK that existed under that contract. Keep this value pinned
 # when PLUGIN_SDK_VERSION changes so omission fails the ordinary mismatch gate.
 _IMPLICIT_PLUGIN_SDK_VERSION = "0.1"
+
+# A Python distribution's name as PEP 508 allows one, without a version or extras.
+_DISTRIBUTION_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
+
+
+def normalize_distribution(name: str) -> str:
+    """A distribution name as PEP 503 compares them: lowercase, runs of ``-_.`` as ``-``."""
+
+    return re.sub(r"[-_.]+", "-", name).lower()
+
 
 # A plugin's name, which is also how another plugin's ``requires`` names it.
 _PLUGIN_NAME = re.compile(r"^[a-z][a-z0-9_-]*$")
@@ -176,7 +186,9 @@ class KindMatch(BaseModel):
         description=(
             "Match a file that would otherwise be `binary` whose bytes on disk hold these "
             "bytes at this offset, whatever its name. Only `ext` or `exts` may be set "
-            "beside it, and they decide only the tree's container chevron."
+            "beside it: they decide the tree's container chevron, and a file with one of "
+            "those extensions that sniffs as text is also matched when its leading bytes "
+            "hold these, as an ASCII PDF named `.pdf` is."
         ),
     )
 
@@ -297,14 +309,29 @@ class ViewSpec(BaseModel):
         default=None,
         pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$",
         description=(
-            "``module:function`` predicate, for a view of the ``folder`` kind only. The "
-            "function receives the folder's path and returns whether to offer the view "
-            "there; it runs for every folder page, off the event loop, so it reads no "
-            "more than a few directory entries. An offered view with ``default = true`` "
-            "is then the folder's only default. Python plugins only: an operator "
-            "directory's plugin never offers the view."
+            "``module:function`` predicate that returns whether to offer the view. For "
+            "the ``folder`` kind it receives the folder's path; it runs for every folder "
+            "page, off the event loop, so it reads no more than a few directory entries, "
+            "and an offered view with ``default = true`` is then the folder's only "
+            "default. For a kind served as text it receives the file's leading logical "
+            "bytes (at most ``CONTENT_PREDICATE_MAX_BYTES`` + 1) and its logical "
+            "extension, and runs for every response that lists a text file's views, so "
+            "it decides from those bytes alone; an image, binary, JSONL, or container "
+            "entry's kind reads no bytes for it and never offers the view. Python "
+            "plugins only: an operator directory's plugin never offers the view."
         ),
     )
+
+    directory_offer: str | None = Field(default=None, pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
+    before: str | None = Field(default=None, description="Place a folder view before this view ID.")
+
+    @model_validator(mode="after")
+    def _directory_offer_is_folder_only(self) -> Self:
+        if self.directory_offer is not None and (self.kind != "folder" or self.offer is not None):
+            raise ValueError("directory_offer applies only to folder views and replaces offer")
+        if self.before is not None and (self.kind != "folder" or self.before == self.id):
+            raise ValueError("before requires a different folder view ID")
+        return self
 
     @field_validator("key")
     @classmethod
@@ -391,7 +418,7 @@ class TableSourceSpec(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    kind: str = Field(..., description="A [[kind]].id this plugin declares.")
+    kind: str = Field(..., description="A [[kind]].id this plugin declares, or folder.")
     adapter: str = Field(
         ...,
         description=(
@@ -399,6 +426,12 @@ class TableSourceSpec(BaseModel):
             "returns a TableSource. Recorded as text and imported on first use."
         ),
     )
+    offer: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$",
+        description="For folder tables, a bounded predicate receiving the directory path.",
+    )
+    directory_offer: str | None = Field(default=None, pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
 
 
 # The plugin that owns the table routes; a plugin declaring a [[table_source]] requires it.
@@ -474,6 +507,18 @@ class PluginInfo(BaseModel):
         ),
     )
 
+    python_requires: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The third-party Python distributions this plugin's Python code imports, by "
+            "distribution name, such as ``pyyaml``, whether or not core imports them too. "
+            "The package's ``pyproject.toml`` pins their versions: a built-in plugin's "
+            "packages ship with Metabrowser. Declaring them says which packages a plugin "
+            "would need if it were moved out of the package; ``devtools/check_plugin_deps.py`` "
+            "holds every built-in plugin's list to its imports."
+        ),
+    )
+
     @field_validator("requires")
     @classmethod
     def _requires_names_plugins(cls, requires: list[str]) -> list[str]:
@@ -483,6 +528,17 @@ class PluginInfo(BaseModel):
         if len(set(requires)) != len(requires):
             raise ValueError(f"requires lists a plugin more than once: {requires}")
         return requires
+
+    @field_validator("python_requires")
+    @classmethod
+    def _python_requires_names_distributions(cls, names: list[str]) -> list[str]:
+        for name in names:
+            if not _DISTRIBUTION_NAME.fullmatch(name):
+                raise ValueError(f"python_requires entry {name!r} is not a distribution name")
+        normalized = [normalize_distribution(name) for name in names]
+        if len(set(normalized)) != len(normalized):
+            raise ValueError(f"python_requires lists a distribution more than once: {names}")
+        return names
 
 
 class PluginManifest(BaseModel):
@@ -540,7 +596,13 @@ class PluginManifest(BaseModel):
         local_kinds = {kr.id for kr in self.kind}
         source_kinds: set[str] = set()
         for spec in self.table_source:
-            if spec.kind not in local_kinds:
+            if spec.kind == "folder" and (spec.offer is None) == (spec.directory_offer is None):
+                problems.append("a folder table source requires exactly one offer")
+            elif spec.kind != "folder" and (
+                spec.offer is not None or spec.directory_offer is not None
+            ):
+                problems.append("only a folder table source can declare an offer")
+            if spec.kind not in local_kinds and spec.kind != "folder":
                 problems.append(
                     f"table_source kind '{spec.kind}' is not a [[kind]] this plugin declares"
                 )
@@ -572,15 +634,6 @@ class PluginManifest(BaseModel):
                 )
             if kr.binary and kr.container is not None:
                 problems.append(f"kind '{kr.id}' claims binary files and cannot be a container")
-
-        # An offer decides where a folder view appears; no other kind has a place to
-        # decide it from, since a file's kind already chose the file.
-        for view in self.view:
-            if view.offer is not None and view.kind != "folder":
-                problems.append(
-                    f"view '{view.id}' declares offer={view.offer!r}, but only a "
-                    "view of the folder kind can be offered"
-                )
 
         # Each kind needs a non-empty match predicate.
         for kr in self.kind:
@@ -620,7 +673,7 @@ class PluginManifest(BaseModel):
                 if beside:
                     problems.append(
                         f"kind '{kr.id}' sets match.magic with {', '.join(beside)}; a magic "
-                        "rule takes only ext or exts, which decide the tree's chevron"
+                        "rule takes only ext or exts"
                     )
             # yaml_value_prefix is only meaningful paired with yaml_has_key
             # (mirrors the json pair).

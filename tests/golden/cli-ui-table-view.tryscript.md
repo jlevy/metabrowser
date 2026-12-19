@@ -6,6 +6,79 @@ env:
 ---
 # Golden test: the table view
 
+## Test: a collection publishes a stable catalog
+
+```console
+$ node tests/dom/softschema-collection-session.js
+{
+  "cold index": "Indexing the collection",
+  "collection discovery": "512 paths checked",
+  "partial index": "Some records may be missing because the scan reached its total size limit and 2 paths could not be read.",
+  "bounded scan": "Some records may be missing because the scan reached its file and folder limit and 1 file was too large to read.",
+  "published table": {
+    "label": "Person",
+    "count": "577 records",
+    "href": "/view/people?table=person%2Fv2"
+  },
+  "background refresh": "the catalog stays visible during a quiet refresh",
+  "return before the renderer arrives": "the catalog keeps the same links",
+  "return from a mounted table": "/view/people?table="
+}
+? 0
+```
+
+## Test: open a keyed row, its source file, and its table catalog
+
+```console
+$ node tests/dom/table-view-session.js record-links
+{
+  "return to the folder's table catalog": {
+    "href": "/view/archive/people?table="
+  },
+  "open the linked name of a keyed row": {
+    "name": "Ada Lovelace",
+    "href": "/view/archive/people?record=r.ada&table=people&context=__record__",
+    "title": "Ada Lovelace"
+  },
+  "open the record's source file": {
+    "path": "archive/people/ada.json",
+    "href": "/view/archive/people/ada.json",
+    "opened": "archive/people/ada.json"
+  }
+}
+? 0
+```
+
+## Test: a direct relationship filter resolves its record after the schema
+
+```console
+$ node tests/dom/table-view-session.js relationships
+{
+  "during schema loading": {
+    "requests": [
+      "schema?path=market.db%2Forders"
+    ],
+    "hasRelatedLink": false
+  },
+  "after the schema resolves": {
+    "requests": [
+      "card?key=k.WzFd&path=market.db%2Fpeople",
+      "rows?limit=200&path=market.db%2Forders&ref=people%3Ak.WzFd&via=%5B%5B%22buyer%22%5D%2C%5B%22id%22%5D%5D"
+    ],
+    "label": "Referencing Ada Lovelace via Buyer",
+    "target": "market.db/people",
+    "description": "The person who bought it."
+  },
+  "removing the chip clears the scope": {
+    "requests": [
+      "rows?limit=200&path=market.db%2Forders"
+    ],
+    "query": ""
+  }
+}
+? 0
+```
+
 The table plugin draws one table of a tabular source.
 The server sorts, filters, searches, pages, and counts, and each of those is a route
 that `metab --api` reads (`cli-api-table.tryscript.md`); this session pins what the page
@@ -57,9 +130,11 @@ The structured kind’s Table view draws a JSON list of mappings through the sam
 A nested value is its JSON text in the grid, and in the record it is drawn by the
 renderer the source’s view hands the table, the structured plugin’s inline tree, which a
 stand-in takes the place of here; going back to the table releases each tree.
-A field whose values are of several types sorts numbers before text, and a document that
-is not a list of records says so in place of the table, with no toolbar and no way back
-to a table it does not have.
+A field whose values are of several types sorts numbers before text.
+The server offers the Table tab only on a file that starts as a list of records, so a
+mapping has none; a list one of whose items is not a mapping still has the tab, and it
+says the file is not a list of records in place of the table, with no toolbar and no way
+back to a table it does not have.
 
 ```console
 $ node tests/dom/table-view-session.js
@@ -1026,7 +1101,7 @@ $ node tests/dom/table-view-session.js
     "status": "At least 256 rows match",
     "chips": [],
     "notes": [
-      "The table stopped looking after 4,096 rows, at the time a request may take; these are the matches among them."
+      "These are the matches among the first 4,096 rows."
     ],
     "empty": null,
     "table": {
@@ -1058,7 +1133,7 @@ $ node tests/dom/table-view-session.js
     ],
     "status": "At least 256 rows match",
     "notes": [
-      "The table stopped looking after 4,096 rows, at the time a request may take; these are the matches among them."
+      "These are the matches among the first 4,096 rows."
     ],
     "rowcount": "-1"
   },
@@ -1071,7 +1146,7 @@ $ node tests/dom/table-view-session.js
     "status": "12,288 rows",
     "chips": [],
     "notes": [
-      "This table is too large to sort by “n” in the time a request may take. Show the table’s own order or try again."
+      "This table is too large to sort by “n”. Show the table’s own order."
     ],
     "empty": null,
     "table": "hidden",
@@ -1119,7 +1194,7 @@ $ node tests/dom/table-view-session.js
     "status": "2 rows",
     "chips": [],
     "notes": [
-      "Every row of this table was read, but some of their values were not; those are not shown."
+      "Some values in this table are too large to show."
     ],
     "empty": null,
     "table": {
@@ -1150,7 +1225,7 @@ $ node tests/dom/table-view-session.js
     "status": "At least 3 rows",
     "chips": [],
     "notes": [
-      "This table is larger than its source reads: rows, counts, sorts, and filters cover its leading part only."
+      "Only part of this table is shown, and counts, sorts, and filters cover that part."
     ],
     "empty": null,
     "table": {
@@ -1265,13 +1340,13 @@ $ node tests/dom/table-view-session.js
     "record": null,
     "focus": null
   },
-  "a JSON mapping: not a list of records, said in place of the table": {
+  "a JSON list with an item that is not a mapping: said in place of the table": {
     "requests": [
-      "schema?path=config.json"
+      "schema?path=mixed.json"
     ],
     "toolbar": "hidden",
     "notes": [
-      "This document is not a list of records: its top level is a mapping, not a list."
+      "This document is not a list of records: item 2 of its list is text, not a mapping."
     ],
     "table": "hidden",
     "links": 0
@@ -1294,8 +1369,8 @@ A row whose cells changed and a row that arrived flash once; a row that would la
 the reader’s place is offered rather than drawn, said once in the live region, and
 taking the offer draws it, goes to it, and puts the keyboard on it; the focus and the
 selection stay on their rows, by position where rows have no key, an open menu keeps
-what was typed in it, and a refresh whose rows read the same draws nothing.
-A watch refused says the table is not following its file.
+what was typed in it and the focus, and a refresh whose rows read the same draws
+nothing. A watch refused says the table is not following its file.
 A refresh asks the question again as `refresh()` does, from the first page as far as the
 reader reached, so a table drawn as a window keeps no rows above the window as last read
 (`tests/fixtures/table-view-live-window-responses.json`, sixty rows read in part in
@@ -1317,7 +1392,6 @@ $ node tests/dom/table-view-session.js live
       "watch live.csv at G1"
     ],
     "pill": "Live",
-    "offer": null,
     "flashing": [],
     "announced": "5 rows",
     "status": "5 rows",
@@ -1338,7 +1412,6 @@ $ node tests/dom/table-view-session.js live
       "rows?limit=200&path=live.csv"
     ],
     "pill": "Live",
-    "offer": null,
     "flashing": [
       "2",
       "6"
@@ -1355,7 +1428,12 @@ $ node tests/dom/table-view-session.js live
       "5 | e | 5 [num]",
       "6 | f | 6 [num]"
     ],
-    "focus": null,
+    "focus": {
+      "on": "input",
+      "row": null,
+      "text": "",
+      "tabStops": 1
+    },
     "menu open, its unsent filter kept": "4"
   },
   "live: the open record, named by position, read again: another row is there now": {
@@ -1381,7 +1459,6 @@ $ node tests/dom/table-view-session.js live
   "live: back to the table, which was read again behind the record": {
     "requests": [],
     "pill": "Live",
-    "offer": null,
     "flashing": [
       "1",
       "2",
@@ -1415,7 +1492,6 @@ $ node tests/dom/table-view-session.js live
     "scrollTop": 66,
     "requests": [],
     "pill": "Paused · 2 changes",
-    "offer": null,
     "flashing": [],
     "announced": "Paused",
     "status": "7 rows",
@@ -1437,48 +1513,17 @@ $ node tests/dom/table-view-session.js live
       "tabStops": 1
     }
   },
-  "live: resumed: the row that sorts above the reader's place offered, the one below drawn, the focus kept": {
-    "scrollTop": 66,
+  "live: resumed: rows above and below drawn automatically, scrollTop compensated, focus kept": {
+    "scrollTop": 98,
     "requests": [
       "rows?limit=200&order=desc&path=live.csv&sort=qty"
     ],
     "pill": "Live",
-    "offer": "1 new row",
     "flashing": [
+      "8",
       "9"
     ],
-    "announced": "1 new row",
-    "status": "9 rows",
-    "notes": [],
-    "address": "sort=qty&order=desc",
-    "rows": [
-      "3 | b | 20 [num]",
-      "1 | z | 9 [num]",
-      "7 | f | 6 [num]",
-      "6 | e | 5 [num]",
-      "5 | d | 4 [num]",
-      "4 | c | 3 [num]",
-      "2 | a | 1 [num]",
-      "9 | h | 0 [num]"
-    ],
-    "focus": {
-      "on": "tr",
-      "row": "3",
-      "text": "6e5",
-      "tabStops": 1
-    }
-  },
-  "live: the offer taken: the new row drawn, the view at it, and the keyboard on it": {
-    "scrollTop": 0,
-    "requests": [
-      "rows?limit=200&order=desc&path=live.csv&sort=qty"
-    ],
-    "pill": "Live",
-    "offer": null,
-    "flashing": [
-      "8"
-    ],
-    "announced": "1 new row",
+    "announced": "Live",
     "status": "9 rows",
     "notes": [],
     "address": "sort=qty&order=desc",
@@ -1495,8 +1540,8 @@ $ node tests/dom/table-view-session.js live
     ],
     "focus": {
       "on": "tr",
-      "row": "0",
-      "text": "8g100",
+      "row": "4",
+      "text": "6e5",
       "tabStops": 1
     }
   },
@@ -1505,7 +1550,8 @@ $ node tests/dom/table-view-session.js live
       "rows?limit=200&order=desc&path=live.csv&sort=qty"
     ],
     "flashing": [
-      "8"
+      "8",
+      "9"
     ],
     "focus": {
       "on": "tr",
@@ -1554,7 +1600,7 @@ $ node tests/dom/table-view-session.js live
   },
   "live: a watch refused says the table is not following its file, until it is live again": {
     "notes while refused": [
-      "This table is not following changes to its file now: this page watches as many files as it may."
+      "This table is not following changes to its file now."
     ],
     "notes once live": [],
     "pill": "Live"
@@ -1579,7 +1625,6 @@ $ node tests/dom/table-view-session.js live
       "rows?limit=200&path=live.csv"
     ],
     "pill": "Live",
-    "offer": null,
     "flashing": [],
     "announced": "9 rows",
     "status": "9 rows",
@@ -1608,7 +1653,6 @@ $ node tests/dom/table-view-session.js live
       "schema?path=live.csv"
     ],
     "pill": "Live",
-    "offer": null,
     "flashing": [],
     "announced": "This file is no longer there, so these are the rows last read.",
     "status": "9 rows",

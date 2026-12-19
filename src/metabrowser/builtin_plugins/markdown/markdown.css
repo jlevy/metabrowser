@@ -7,11 +7,6 @@
   background: var(--hover-bg);
 }
 
-.metabrowser-wiki-transclusion[data-metabrowser-transclusion-status="loading"] {
-  color: var(--muted);
-  font-family: var(--font-sans);
-}
-
 .metabrowser-transclusion-notice {
   margin-block: 1rem;
 }
@@ -35,7 +30,7 @@
 
   /* KPress's narrow drawer keeps its toggle in the trailing gutter so it
      leaves the first words clear at the shared reading edge. */
-  @container kpress-doc (max-width: 74.99rem) {
+  @container kpress-doc (width < 70rem) {
     .metabrowser-markdown-document > .kpress-doc:has(> .kpress-doc-layout > .kpress-toc) {
       --kpress-doc-gutter: var(--kpress-toc-toggle-clearance);
       padding-inline-start: 0;
@@ -49,7 +44,27 @@
 
   /* KPress's desktop TOC uses a 15rem rail and a 3rem gap. Swap the
      grid tracks and keep its sticky navigation and narrow drawer. */
-  @container kpress-doc (min-width: 75rem) {
+  @container kpress-doc (width >= 70rem) {
+    /* A rendered document is a reading column, which the shell centers while the
+       navigation pane is hidden (`--reading-unit`, static/styles.css): the card, its text
+       at the measure inside the band's 2.5rem inset, and with a table of contents the
+       rail's gap and track beside it, the grid below. Only in this band: narrower, the
+       card is all the pane has room for, and KPress's floating TOC toggle keeps the
+       trailing gutter. */
+    .preview-pane:has(> .metabrowser-markdown-document[data-active-view="true"]) > * {
+      --reading-unit: calc(var(--doc-measure) + 2 * 2.5rem);
+    }
+
+    .preview-pane:has(
+        > .metabrowser-markdown-document[data-active-view="true"]
+          > .kpress-doc
+          > .kpress-doc-layout
+          > .kpress-toc
+      )
+      > * {
+      --reading-unit: calc(var(--doc-measure) + 2 * 2.5rem + 3rem + 15rem);
+    }
+
     .metabrowser-markdown-document > .kpress-doc > .kpress-doc-layout:has(> .kpress-toc) {
       grid-template-areas: "prose toc";
       grid-template-columns:
@@ -77,27 +92,52 @@
       grid-area: thumbnail;
     }
 
-    /* A wide table can use the trailing space in a single-column document.
-       With a TOC it scrolls inside the card to leave the rail available. */
-    .metabrowser-markdown-document > .kpress-doc
-      .kpress-table-wrap[data-kpress-table-scale="wide"] {
+    /* A rendered table uses its intrinsic width up to the pane's remaining space.
+       Full Document views can do this even when KPress didn't mark a table wide. */
+    .metabrowser-markdown-document > .kpress-doc .kpress-table-wrap[data-kpress-table-scale="wide"],
+    .preview-pane
+      > .metabrowser-markdown-document
+      > .kpress-doc
+      > .kpress-doc-layout
+      > .kpress-long-text
+      > .kpress-table-wrap {
       left: 0;
       margin-inline: 0;
-      max-width: calc(100cqw - 2 * (var(--content-padding-x) + var(--kpress-column-inset)));
+      max-width: calc(
+        100cqw -
+        2 *
+        (var(--content-padding-x) + var(--kpress-column-inset)) -
+        var(--reading-inset, 0px) -
+        var(--markdown-table-toc-space, 0px)
+      );
       min-width: 100%;
       transform: none;
       width: max-content;
     }
 
-    .metabrowser-markdown-document
-      > .kpress-doc
-      > .kpress-doc-layout:has(> .kpress-toc)
+    /* Embedded and nested tables by a TOC keep the space inside their card. The
+       full Document's top-level table selector outranks this cap. */
+    .metabrowser-markdown-document > .kpress-doc
+      > .kpress-doc-layout:where(:has(> .kpress-toc))
       .kpress-table-wrap[data-kpress-table-scale="wide"],
     .folder-overview-panel-document
       > .metabrowser-markdown-document
       > .kpress-doc
       .kpress-table-wrap[data-kpress-table-scale="wide"] {
       max-width: 100%;
+    }
+
+    /* Place the sticky rail after the space available to a table. The prose
+       card still takes the same reading measure inside the expanded track. */
+    .preview-pane > .metabrowser-markdown-document
+      > .kpress-doc
+      > .kpress-doc-layout:has(> .kpress-toc):has(> .kpress-long-text > .kpress-table-wrap) {
+      --markdown-table-toc-space: 18rem;
+      grid-template-columns: minmax(0, 1fr) 15rem;
+
+      > .kpress-long-text {
+        max-width: min(100%, calc(var(--doc-measure) + 2 * var(--kpress-column-inset)));
+      }
     }
   }
 }

@@ -128,7 +128,7 @@ status: 200
     }
   ],
   "tally_cache_status": "done",
-  "tally_cache_max_files": 500000,
+  "tally_cache_max_files": 1000000,
   "ages": {
     "state": "ready",
     "files": 7,
@@ -210,7 +210,7 @@ status: 200
     }
   ],
   "tally_cache_status": "done",
-  "tally_cache_max_files": 500000,
+  "tally_cache_max_files": 1000000,
   "summary": {
     "files": 7,
     "size": 84,
@@ -381,7 +381,7 @@ status: 200
     }
   ],
   "tally_cache_status": "done",
-  "tally_cache_max_files": 500000,
+  "tally_cache_max_files": 1000000,
   "summary": {
     "files": 7,
     "size": 84,

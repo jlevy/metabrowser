@@ -48,6 +48,71 @@ else
   fail "quietly stopped without the command's output: $(cat "$work/out")"
 fi
 
+# swift-test.sh: a stand-in swift prints $SWIFT_STAND_IN_OUTPUT and exits with
+# $SWIFT_STAND_IN_STATUS, so each case is a test process's output and status.
+cat >"$work/swift" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$SWIFT_STAND_IN_OUTPUT"
+exit "$SWIFT_STAND_IN_STATUS"
+EOF
+chmod +x "$work/swift"
+swift_test_with() {
+  SWIFT="$work/swift" SWIFT_STAND_IN_OUTPUT="$1" SWIFT_STAND_IN_STATUS="$2" scripts/swift-test.sh --filter Suite \
+    >"$work/out" 2>&1
+}
+if swift_test_with $'◇ Test a() started.\n✔ Test run with 41 tests in 5 suites passed after 0.630 seconds.' 0 &&
+  grep -q '^◇ Test a() started.$' "$work/out"; then
+  pass "swift-test.sh passes a run that reports it passed, and shows its output"
+else
+  fail "swift-test.sh on a passed run: $(cat "$work/out")"
+fi
+if swift_test_with '✔ Test run with 1 test in 1 suite passed after 4.172 seconds.' 0; then
+  pass "swift-test.sh passes a run of one test"
+else
+  fail "swift-test.sh on a run of one test: $(cat "$work/out")"
+fi
+if swift_test_with $'◇ Suite SettingsWindowTests started.\n◇ Test a() started.' 0; then
+  fail "swift-test.sh passed a process that exited 0 before its tests finished"
+elif grep -q 'exited 0 without reporting a passed run' "$work/out"; then
+  pass "swift-test.sh fails a process that exits 0 before its tests finish"
+else
+  fail "swift-test.sh failed an unfinished run without saying why: $(cat "$work/out")"
+fi
+if swift_test_with '✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.' 0; then
+  fail "swift-test.sh passed a run of no tests"
+else
+  pass "swift-test.sh fails a run whose filters match nothing"
+fi
+swift_test_status=0
+swift_test_with '✘ Test run with 2 tests in 1 suite failed after 1.0 seconds with 1 issue.' 1 || swift_test_status=$?
+if [[ "$swift_test_status" == 1 ]]; then
+  pass "swift-test.sh keeps a failed run's status"
+else
+  fail "swift-test.sh exited $swift_test_status for a run that exited 1: $(cat "$work/out")"
+fi
+# A SWIFT of two words, as `make test SWIFT="xcrun swift"` gives one, runs the first with
+# the second as its argument: called directly, and as the line `make test` runs.
+cat >"$work/runner" <<'EOF'
+#!/usr/bin/env bash
+echo "runner got: $*"
+echo "✔ Test run with 1 test in 1 suite passed after 0.1 seconds."
+EOF
+chmod +x "$work/runner"
+if SWIFT="$work/runner swift" scripts/swift-test.sh --filter Suite >"$work/out" 2>&1 &&
+  grep -qx 'runner got: swift test --filter Suite' "$work/out"; then
+  pass "swift-test.sh runs a SWIFT of two words"
+else
+  fail "swift-test.sh with a SWIFT of two words: $(cat "$work/out")"
+fi
+make_line="$(env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL make --no-print-directory -n test SWIFT="$work/runner swift" |
+  grep -- '--filter ExitObservationStressTests' || true)"
+if bash -c "$make_line" >"$work/out" 2>&1 &&
+  grep -qx 'runner got: swift test --filter ExitObservationStressTests' "$work/out"; then
+  pass "make test hands a SWIFT of two words to swift-test.sh whole"
+else
+  fail "make test's line ($make_line) with a SWIFT of two words: $(cat "$work/out")"
+fi
+
 # require_no_entitlements:
 # A failed read, a clean signature, and a signature with entitlements, on copies of a
 # system binary.
@@ -183,6 +248,42 @@ elif grep -q "does not require macOS $minimum" "$work/out"; then
   pass "a cask that admits a macOS older than the app's minimum stops the release"
 else
   fail "a stale macOS requirement stopped write_cask for another reason: $(cat "$work/out")"
+fi
+
+# slices_of and require_slices, on what the real lipo prints for binaries compiled here:
+# the image's name is taken from it. lipo ends a list of several with a space
+# ("x86_64 arm64 "), which normalize_arches reads as it reads ARCHES.
+echo 'int main(void) { return 0; }' >"$work/main.c"
+if xcrun clang -arch arm64 -o "$work/thin" "$work/main.c" 2>"$work/out" &&
+  xcrun clang -arch x86_64 -arch arm64 -o "$work/fat" "$work/main.c" 2>>"$work/out"; then
+  if [[ "$(slices_of "$work/thin")" == "arm64" && "$(slices_of "$work/fat")" == "arm64 x86_64" &&
+    "$(arch_label_for "$(lipo -archs "$work/fat")")" == universal ]]; then
+    pass "slices_of reads lipo's list for an arm64 binary and a universal one, in the canonical order"
+  else
+    fail "slices_of read '$(slices_of "$work/thin")' and '$(slices_of "$work/fat")' from lipo's '$(lipo -archs "$work/thin")' and '$(lipo -archs "$work/fat")'"
+  fi
+  if stops require_slices "$work/thin" "arm64 " && stops require_slices "$work/fat" "x86_64 arm64"; then
+    pass "a binary with the slices asked for passes, however the request is written"
+  else
+    fail "require_slices refused the slices asked for: $(cat "$work/out")"
+  fi
+  if stops require_slices "$work/thin" "arm64 x86_64"; then
+    fail "an arm64 binary passed as the universal one asked for"
+  elif grep -q "has the slices 'arm64', but 'arm64 x86_64' was asked for" "$work/out"; then
+    pass "an arm64 binary where a universal one was asked for stops the build"
+  else
+    fail "an arm64 binary stopped require_slices for another reason: $(cat "$work/out")"
+  fi
+else
+  fail "clang could not compile the slice fixtures: $(cat "$work/out")"
+fi
+# A system binary's arm64e slice is one no release of the app has.
+if stops slices_of /usr/bin/true; then
+  fail "slices_of accepted /usr/bin/true's slices: $(cat "$work/out")"
+elif grep -q "which is not a supported architecture" "$work/out"; then
+  pass "a slice outside the supported architectures stops, by name"
+else
+  fail "/usr/bin/true stopped slices_of for another reason: $(cat "$work/out")"
 fi
 
 # build-icon.sh --check:
@@ -466,6 +567,64 @@ if [[ "${CI:-}" == true && -n "${RUNNER_TEMP:-}" ]]; then
     [[ -n "$entry" ]] && restore_list+=("$entry")
   done <<<"$search_list"
   quietly security list-keychains -d user -s ${restore_list[@]+"${restore_list[@]}"}
+
+  # Rehearse ci-keychain.sh with a throwaway self-signed code-signing identity (mb-3ey5):
+  # verify find-identity lists the identity, API key is mode 0600, cleanup deletes the
+  # keychain and restores the search list, and a forced import failure still cleans up.
+  ci_dir="$RUNNER_TEMP/ci-keychain-rehearsal"
+  rehearsal_before="$(security list-keychains -d user | parse_keychain_list)"
+  cat >"$work/cs.cnf" <<'EOF'
+[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+[dn]
+CN = Metabrowser CI Keychain Rehearsal
+[ext]
+basicConstraints = CA:FALSE
+keyUsage = digitalSignature
+extendedKeyUsage = codeSigning
+EOF
+  quietly openssl req -x509 -newkey rsa:2048 -nodes \
+    -keyout "$work/rehearsal.key" -out "$work/rehearsal.crt" \
+    -days 1 -config "$work/cs.cnf"
+  rehearsal_pass="$(openssl rand -hex 12)"
+  quietly openssl pkcs12 -export \
+    -out "$work/rehearsal.p12" -inkey "$work/rehearsal.key" -in "$work/rehearsal.crt" \
+    -passout "pass:$rehearsal_pass"
+  rehearsal_b64="$(base64 <"$work/rehearsal.p12" | tr -d '\n')"
+  rehearsal_env="$work/rehearsal.env"
+  : >"$rehearsal_env"
+  if CI_KEYCHAIN_DIR="$ci_dir" GITHUB_ENV="$rehearsal_env" scripts/ci-keychain.sh create >"$work/out" 2>&1 &&
+    CI_KEYCHAIN_DIR="$ci_dir" GITHUB_ENV="$rehearsal_env" \
+      MACOS_CERT_P12_BASE64="$rehearsal_b64" MACOS_CERT_P12_PASSWORD="$rehearsal_pass" \
+      APPLE_API_KEY_P8=$'-----BEGIN PRIVATE KEY-----\nthrowaway\n-----END PRIVATE KEY-----' \
+      scripts/ci-keychain.sh import >>"$work/out" 2>&1 &&
+    security find-identity -p codesigning "$ci_dir/release.keychain-db" | grep -q "Metabrowser CI Keychain Rehearsal" &&
+    [[ "$(stat -f %Lp "$ci_dir/AuthKey.p8")" == 600 ]]; then
+    pass "ci-keychain.sh creates an ephemeral keychain, imports a throwaway identity and G2 cert, and writes mode-600 API key"
+  else
+    fail "ci-keychain.sh rehearsal failed: $(cat "$work/out")"
+  fi
+  CI_KEYCHAIN_DIR="$ci_dir" scripts/ci-keychain.sh cleanup >"$work/out" 2>&1 || true
+  rehearsal_after="$(security list-keychains -d user | parse_keychain_list)"
+  if [[ ! -e "$ci_dir" && "$rehearsal_after" == "$rehearsal_before" ]]; then
+    pass "ci-keychain.sh cleanup removes the ephemeral keychain and key files and restores the search list"
+  else
+    fail "ci-keychain.sh cleanup left state or altered search list: before=[$rehearsal_before] after=[$rehearsal_after]"
+  fi
+  # Forced import failure (wrong password): verify import's EXIT trap removes identity.p12
+  # before cleanup runs, and cleanup still leaves nothing behind.
+  if CI_KEYCHAIN_DIR="$ci_dir" scripts/ci-keychain.sh create >"$work/out" 2>&1 &&
+    ! (CI_KEYCHAIN_DIR="$ci_dir" MACOS_CERT_P12_BASE64="$rehearsal_b64" MACOS_CERT_P12_PASSWORD="wrong-password" \
+      scripts/ci-keychain.sh import >>"$work/out" 2>&1) &&
+    [[ ! -e "$ci_dir/identity.p12" ]] &&
+    CI_KEYCHAIN_DIR="$ci_dir" scripts/ci-keychain.sh cleanup >>"$work/out" 2>&1 &&
+    [[ ! -e "$ci_dir" && "$(security list-keychains -d user | parse_keychain_list)" == "$rehearsal_before" ]]; then
+    pass "ci-keychain.sh removes identity.p12 on import failure and cleanup restores the search list"
+  else
+    fail "ci-keychain.sh forced-failure cleanup failed: $(cat "$work/out")"
+  fi
 else
   echo "note: the keychain reader's live checks run only on a CI runner (CI=true, RUNNER_TEMP set)"
 fi

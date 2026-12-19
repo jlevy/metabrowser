@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -24,6 +25,11 @@ from metabrowser.cache import acquire
 from metabrowser.cache.acquire import PublishedSource
 from metabrowser.cache.atomic import RecordError, read_record
 from metabrowser.cache.locks import LockBusyError, store_fetch_lock
+from metabrowser.cache.origin import (
+    REMOTE_PROBE_TIMEOUT_S,
+    ls_remote_branch_args,
+    parse_branch_tip,
+)
 from metabrowser.cache.paths import store_git_directory, store_record
 from metabrowser.cache.providers import repository_context_for
 from metabrowser.cache.records import (
@@ -31,27 +37,37 @@ from metabrowser.cache.records import (
     RepositoryStoreState,
     StoreLender,
 )
-from metabrowser.cache.repository_store import open_revision
+from metabrowser.cache.repository_store import open_revision, require_store_lease
 from metabrowser.cache.resolve import (
     ResolvedSelection,
     UnresolvedSelection,
     list_mirror_refs,
     ref_tip,
+    ref_tips,
     resolve_pin,
     resolve_selection,
 )
 from metabrowser.cache.update import update_store
 from metabrowser.cache.urls import GitSource, RepositorySelection
-from metabrowser.git.process import RepositoryStoreTarget, repository_store_target
+from metabrowser.git.process import (
+    ACQUISITION_POLICY,
+    GitError,
+    RepositoryStoreTarget,
+    repository_store_target,
+    run_git,
+)
 from metabrowser.git.tree_source import GitRevisionSubject
 from metabrowser.home import PrivateStorageError
 from metabrowser.invisible_chars import display_segment
 from metabrowser.mirror_refresh import (
+    PROBED_REF_PREFIX,
     MirrorDisplay,
     MirrorRef,
+    OriginProbeError,
     RecordedFreshness,
     RefKind,
     RefreshResult,
+    probes_origin,
 )
 from metabrowser.paths_safe import tilde_path
 from metabrowser.repository_context import RepositoryContext
@@ -186,6 +202,7 @@ class StoreMirror:
         return self.home / store_git_directory(self.store_key)
 
     def _target(self) -> RepositoryStoreTarget:
+        require_store_lease(self.home)
         return repository_store_target(git_dir=self._repository)
 
     @property
@@ -231,15 +248,39 @@ class StoreMirror:
         )
         return RefreshResult(outcome=update.outcome.value, at=update.at, swept=update.swept)
 
+    async def origin_tip(self, ref: str) -> str | None:
+        """The commit the origin's branch behind *ref* names now, asked of the origin.
+
+        One ``ls-remote`` of that branch, which takes no lock and writes nothing, so it
+        runs beside a fetch. The first-request deadline bounds it, on every transport:
+        nothing waits for a probe longer than that.
+        """
+
+        if not probes_origin(ref):
+            raise OriginProbeError(f"{ref} is not a branch of the origin")
+        branch = ref.removeprefix(PROBED_REF_PREFIX)
+        remote_url = acquire.remote_url_for(self.source)
+        try:
+            printed = await run_git(
+                ls_remote_branch_args(remote_url, branch),
+                target=self._target(),
+                policy=ACQUISITION_POLICY,
+                timeout_s=REMOTE_PROBE_TIMEOUT_S,
+            )
+        except GitError as exc:
+            raise OriginProbeError("the origin did not answer the probe") from exc
+        return parse_branch_tip(printed, branch)
+
     def _default_ref(self) -> str | None:
         try:
+            require_store_lease(self.home)
             state = read_record(
                 self.home,
                 store_record(self.store_key, "state.yml"),
                 REPOSITORY_STORE_STATE_CONTRACT_ID,
                 shared="keep",
             )
-        except (RecordError, PrivateStorageError, OSError):
+        except (GitError, RecordError, PrivateStorageError, OSError):
             return None
         return state.default_remote_ref if isinstance(state, RepositoryStoreState) else None
 
@@ -253,6 +294,7 @@ class StoreMirror:
             return False
 
     def _read_state(self) -> RecordedFreshness:
+        require_store_lease(self.home)
         # Stamped before the read: a rewrite between the two only makes the stamp older
         # than the content, which a later comparison still sees as a change.
         relative = store_record(self.store_key, "state.yml")
@@ -279,15 +321,14 @@ class StoreMirror:
             last_outcome_at=operation.at,
             record_stamp=stamp,
             shallow=self._has_boundary(),
+            default_ref=state.default_remote_ref,
         )
 
     async def ref_tip(self, ref: str) -> str | None:
         return await ref_tip(self._target(), ref)
 
-    async def default_tip(self) -> str | None:
-        # The store's record of the default branch, then one `for-each-ref` for it.
-        default_ref = await asyncio.to_thread(self._default_ref)
-        return None if default_ref is None else await ref_tip(self._target(), default_ref)
+    async def ref_tips(self, refs: Sequence[str]) -> dict[str, str]:
+        return await ref_tips(self._target(), refs)
 
     async def default_ref(self) -> str | None:
         return await asyncio.to_thread(self._default_ref)
@@ -334,6 +375,7 @@ class StoreMirror:
         # Taken and dropped at once: a refresh that starts in that instant elsewhere
         # reports this process as refreshing, which is harmless and rare.
         try:
+            require_store_lease(self.home)
             with store_fetch_lock(self.home, self.store_key):
                 return False
         except LockBusyError:

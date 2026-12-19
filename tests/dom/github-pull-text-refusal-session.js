@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: a pull request text the server would not render stays plain, and says why.
 //
 // The Markdown route renders each text in the server's Markdown child under a deadline
@@ -52,7 +53,7 @@ async function settle() {
 }
 
 async function main() {
-  const runtime = await import(pathToFileURL(pagePath).href);
+  const runtime = await import(pathToFileURL(pagePath).href).then(withOperationalRequests);
   const record = recorded.current.body.record;
   const comment = record.issue_comments[0].id;
   const markdown = new Map([

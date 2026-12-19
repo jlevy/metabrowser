@@ -14,19 +14,22 @@ from starlette.testclient import TestClient
 from metabrowser.builtin_plugins.diff import sidekick as diff
 from metabrowser.builtin_plugins.diff.comparison_cache import ComparisonCache
 from metabrowser.builtin_plugins.github import pulls
-from metabrowser.builtin_plugins.github.pull_record import PullRecord, write_pull_record
+from metabrowser.builtin_plugins.github.pull_record import (
+    PULL_RECORD_BLOB_KIND,
+    PullRecord,
+    write_pull_record,
+)
 from metabrowser.builtin_plugins.github.pull_route import PullHost, RefreshRequest, start_refresh
 from metabrowser.builtin_plugins.github.served_pull import (
     MAX_ISSUED_COMPARISONS,
     ServedPull,
     ServedPulls,
 )
-from metabrowser.cache.paths import source_pull_record
 from metabrowser.git.object_failures import observed_object_failures
 from metabrowser.git.process import repository_store_target
 from tests.diff_fixture_repo import git
 from tests.git_pin_harness import git_env
-from tests.github_pull_fixture import ok, scenario
+from tests.github_pull_fixture import delete_blob_entry, ok, scenario
 from tests.golden_harness import JSON_BODY, settle
 from tests.test_github_pulls import _Stand
 from tests.test_github_pulls import pinned_pull as pinned_pull
@@ -47,7 +50,7 @@ def test_explicit_retry_joining_active_metadata_job_is_consumed(
         held = ServedPull(stand.published, 7)
         held.note_comparison(pair, displayed=True)
         kept = ServedPulls(stand.published, _kept=OrderedDict({7: held}))
-        host = PullHost(kept, lambda _number: held.refreshing, lambda _number: "started")
+        host = PullHost(kept, lambda _number: held.refreshing, lambda _number, _ask: "started")
 
         async def refresh(_published: Any, _number: int, **kwargs: Any) -> PullRecord:
             calls.append(kwargs)
@@ -59,7 +62,7 @@ def test_explicit_retry_joining_active_metadata_job_is_consumed(
             return record
 
         monkeypatch.setattr(pulls, "refresh_pull_request", refresh)
-        task = asyncio.create_task(held.refresh())
+        task = asyncio.create_task(held.refresh({"record"}))
         await entered.wait()
         assert await start_refresh(host, RefreshRequest(7, True, recovery=pair)) == "joined"
         assert await start_refresh(host, RefreshRequest(7, True, recovery=pair)) == "joined"
@@ -170,7 +173,7 @@ def test_displayed_missing_blob_repairs_after_record_and_head_advance(
     stand.answer(answers)
     stand.calls()
     if record_disappears:
-        (stand.published.home / source_pull_record(stand.published.slug, 7)).unlink()
+        delete_blob_entry(stand.published.home, stand.published.slug, PULL_RECORD_BLOB_KIND, "7")
     started = client.post(
         "/api/plugin/github/pull-refresh",
         headers=JSON_BODY,
@@ -282,7 +285,7 @@ def test_refused_job_cannot_leave_repair_for_a_later_automatic_refresh(stand: _S
         pair = ("a" * 40, "b" * 40)
         held.note_comparison(pair)
         kept = ServedPulls(stand.published, _kept=OrderedDict({7: held}))
-        host = PullHost(kept, lambda _number: False, lambda _number: "too_many")
+        host = PullHost(kept, lambda _number: False, lambda _number, _ask: "too_many")
         assert await start_refresh(host, RefreshRequest(7, True, recovery=pair)) == "too_many"
         assert not held._recoveries
 

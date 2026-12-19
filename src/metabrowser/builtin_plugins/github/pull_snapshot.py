@@ -6,11 +6,18 @@ Nothing else is ever read: no fetch starts, the served pin and checkout stay as 
 ``GET github/pull-rendered-diff`` (:mod:`.pull_rendered_diff`) and the image route here
 both admit their pair this way.
 
-``GET github/pull-image`` serves one image at the head of an admitted pair, for the
+An address may name ``stack=<n>`` in place of ``number``: a native stack's page asks for
+its combined comparison's rendered documents and their images so. It opens the stack's
+current pair, computed as the ``stack`` route computes it (:mod:`.pull_stack`), from its
+members' records and their ancestry, and an earlier pair that route answered while it is
+kept (:mod:`.pull_stack_retained`), since a stack's page keeps the comparison it drew.
+
+``GET github/pull-image`` serves one image at either side of an admitted pair, for the
 rendered Markdown of Changes: the pull envelope's ``image_route`` names the pair
-(:func:`.pull_route.image_route`), and the rendered diff adds ``path``. A document link in
-that Markdown is not this route's: it names the file's ``/view/`` address on the head,
-which the page keeps only while it shows that head (:meth:`Snapshot.reference`).
+(:func:`.pull_route.image_route`), and the rendered diff adds ``side`` and ``path``.
+A document link in that Markdown is not this route's: it names the file's ``/view/``
+address on the head, which the page keeps only while it shows that head
+(:meth:`Snapshot.reference`).
 
 Outcomes, each a JSON answer with a stable ``code``:
 
@@ -29,27 +36,35 @@ Outcomes, each a JSON answer with a stable ``code``:
 from __future__ import annotations
 
 import asyncio
-import os
 import threading
 from collections import OrderedDict
+from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
-from typing import Final, Literal
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING, Final, Literal
 from urllib.parse import quote, unquote_to_bytes, urlencode, urlsplit
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from metabrowser.builtin_plugins.github.pull_record import PullRecord, read_pull_record
+from metabrowser.builtin_plugins.github.pull_record import (
+    PullRecord,
+    pull_record_stamp,
+    read_pull_record,
+)
 from metabrowser.builtin_plugins.github.pull_route import (
+    IMAGE_ROUTE,
+    NUMBER_REQUIRED,
     PullRequestError,
     image_route,
     pull_host,
     requested_number,
 )
-from metabrowser.builtin_plugins.github.pull_snapshot_cache import read_snapshot_bindings
+from metabrowser.builtin_plugins.github.pull_snapshot_cache import (
+    read_snapshot_bindings,
+    read_snapshot_bindings_stamp,
+)
 from metabrowser.cache.acquire import PublishedSource
-from metabrowser.cache.paths import source_pull_record, source_pull_snapshots
 from metabrowser.cache.repository_store import open_revision
 from metabrowser.git.process import GitError, repository_store_target
 from metabrowser.git.tree_source import (
@@ -61,7 +76,12 @@ from metabrowser.git.wire import is_full_revision
 from metabrowser.http_caching import store_tag
 from metabrowser.inert_html import fragment_link
 from metabrowser.invisible_chars import display_segment
+from metabrowser.user_settings import inventory_max_files
 from metabrowser.view_routes import VIEW_ROUTE_PREFIX
+
+if TYPE_CHECKING:
+    from metabrowser.builtin_plugins.github.pull_stack import StackPair
+    from metabrowser.diff.markdown_projection import ReferenceSide
 
 # What an `<img>` in rendered Markdown shows. The formats the browser decodes as pictures
 # only: an SVG is a document, so a reference to one is dropped.
@@ -85,29 +105,35 @@ type Admission = Literal["current", "retained", "refused", "unknown"]
 
 @dataclass(frozen=True, slots=True)
 class Snapshot:
-    """One revision pair of a pull request, as a store's token names it."""
+    """One revision pair of a pull request, or of a native stack, as a store's token names it."""
 
     number: int
     base: str
     head: str
     store: str
+    scope: Literal["pull", "stack"] = "pull"
 
-    def image_href(self, path: GitPath) -> str:
-        """The image route's address of *path* at the head."""
+    def image_href(self, path: GitPath, side: ReferenceSide) -> str:
+        """The image route's address of *path* at one side of the admitted pair."""
 
-        query = urlencode({"path": path.to_wire()})
+        query = urlencode({"side": side, "path": path.to_wire()})
+        if self.scope == "stack":
+            names = {"stack": self.number, "left": self.base, "right": self.head}
+            return f"{IMAGE_ROUTE}?{urlencode({**names, 'store': self.store})}&{query}"
         return f"{image_route(self.number, self.base, self.head, store=self.store)}&{query}"
 
-    def reference(self, source: GitPath, href: str, image: bool) -> str | None:
-        """Rewrite an already sanitized, local reference of *source* into the head's tree.
+    def reference(self, source: GitPath, href: str, image: bool, side: ReferenceSide) -> str | None:
+        """Rewrite a sanitized reference from the document path on its own side.
 
-        An image becomes its address on the image route. A link becomes the file's
-        ``/view/`` address on the head, which is the same for every page: the page keeps it
-        only while it shows the head, where that address opens this file, and makes it
+        An image becomes its address on that side's image route. A new-side link becomes
+        the file's ``/view/`` address on the head, which is the same for every page: the
+        page keeps it only while it shows the head, where that address opens this file, and makes it
         plain text otherwise. ``None`` drops it: a reference that leaves the tree, a
         folder's (written with a trailing ``/``), or an image in a format
         :data:`_IMAGE_TYPES` does not name.
         """
+        if not image and side == "old":
+            return None
         try:
             url = urlsplit(href)
         except ValueError:
@@ -137,7 +163,7 @@ class Snapshot:
             return None
         path = GitPath(tuple(segments))
         if image:
-            return self.image_href(path) if _extension(path) in _IMAGE_TYPES else None
+            return self.image_href(path, side) if _extension(path) in _IMAGE_TYPES else None
         target = VIEW_ROUTE_PREFIX + path.to_wire()
         if url.fragment:
             target += fragment_link("#" + quote(url.fragment, safe="-%._~"))
@@ -151,21 +177,18 @@ def _extension(path: GitPath) -> str:
 # ── Admission ───────────────────────────────────────────────────
 
 
-def _file_stamp(path: Path) -> tuple[int, int, int] | None:
-    try:
-        status = os.lstat(path)
-    except FileNotFoundError:
-        return None
-    return status.st_ino, status.st_mtime_ns, status.st_size
-
-
-# Decisions for the files they were read from: both are replaced atomically, so an
-# unchanged inode, time, and size is an unchanged file. A rendered file's images each ask
-# again, and this answers them from two `lstat` calls instead of a record read and
-# validation.
+# Decisions for the record and snapshot-history versions they were read from: a rendered
+# file's images each ask again, and this answers them from two indexed SQLite lookups
+# (``blob_meta`` and ``pull_ops.version``) instead of reading and validating the record.
 _ADMITTED: OrderedDict[tuple[object, ...], Admission] = OrderedDict()
 _ADMITTED_LOCK: Final = threading.Lock()
 _MAX_ADMITTED: Final = 256
+
+
+def _clear_admitted_for_source(home: str, slug: str) -> None:
+    with _ADMITTED_LOCK:
+        for key in [k for k in _ADMITTED if k[0] == home and k[1] == slug]:
+            _ADMITTED.pop(key, None)
 
 
 def _admission(
@@ -176,13 +199,10 @@ def _admission(
     ``unknown`` when the record or the history cannot be read now. Blocking.
     """
     home, slug, number = published.home, published.slug, snapshot.number
-    try:
-        stamps = (
-            _file_stamp(home / source_pull_record(slug, number)),
-            _file_stamp(home / source_pull_snapshots(slug, number)),
-        )
-    except OSError:
-        stamps = None
+    stamps = (
+        pull_record_stamp(home, slug, number),
+        read_snapshot_bindings_stamp(home, slug, number),
+    )
     key = (
         str(home),
         slug,
@@ -194,14 +214,14 @@ def _admission(
         snapshot.head,
         stamps,
     )
-    if stamps is not None:
+    if stamps[0] is not None:
         with _ADMITTED_LOCK:
             known = _ADMITTED.get(key)
             if known is not None:
                 _ADMITTED.move_to_end(key)
                 return known
     verdict = _decide(published, snapshot, observed_reader)
-    if stamps is not None and verdict != "unknown":
+    if stamps[0] is not None and verdict != "unknown":
         with _ADMITTED_LOCK:
             _ADMITTED[key] = verdict
             while len(_ADMITTED) > _MAX_ADMITTED:
@@ -238,10 +258,55 @@ def _decide(
     return "retained" if retained else "refused"
 
 
+def requested_snapshot(params: Mapping[str, str]) -> tuple[int, Literal["pull", "stack"]]:
+    """The pull request a ``GET`` names by ``number``, or the stack by ``stack``: exactly one
+    of the two, or :class:`PullRequestError`."""
+
+    if "stack" in params:
+        if "number" in params:
+            raise PullRequestError(NUMBER_REQUIRED)
+        return requested_number({"number": params["stack"]}), "stack"
+    return requested_number(params), "pull"
+
+
+async def _stack_admission(
+    request: Request, published: PublishedSource, snapshot: Snapshot, reader: str | None
+) -> tuple[Admission, StackPair | None]:
+    from metabrowser.builtin_plugins.github.pull_list_route import served_repository
+    from metabrowser.builtin_plugins.github.pull_stack import read_stack
+    from metabrowser.builtin_plugins.github.pull_stack_retained import retained_stack_pair
+
+    read = await read_stack(served_repository(request.app), published, snapshot.number, reader)
+    if read.reason == "commits_unavailable":
+        return "unknown", None
+    pair = read.pair
+    if pair is not None and (pair.base, pair.head) == (snapshot.base, snapshot.head):
+        return "current", pair
+    # A pair the stack has moved from stays admitted while the stack route keeps it, so a
+    # page keeps drawing the comparison it drew (pull_stack_retained.py).
+    retained = await asyncio.to_thread(
+        retained_stack_pair, published, snapshot.number, reader, snapshot.base, snapshot.head, None
+    )
+    if retained == "unknown":
+        return "unknown", None
+    return ("retained", retained) if retained is not None else ("refused", None)
+
+
 async def admitted_snapshot(
     request: Request, snapshot: Snapshot
 ) -> tuple[PublishedSource | None, Admission]:
     """Find the current source and authorize this exact pair without starting a fetch."""
+
+    published, admission, _ = await admitted_pair(request, snapshot)
+    return published, admission
+
+
+async def admitted_pair(
+    request: Request, snapshot: Snapshot
+) -> tuple[PublishedSource | None, Admission, StackPair | None]:
+    """:func:`admitted_snapshot`, and for a stack's snapshot the pair that admitted it: the
+    stack's current pair or the retained one, so a route that draws it reads the stack once
+    (mb-3dkn). ``None`` for a pull request's snapshot or a refusal."""
     from metabrowser.builtin_plugins.github.checkout import ensure_resolved
 
     await ensure_resolved(request.app)
@@ -252,15 +317,19 @@ async def admitted_snapshot(
         or not isinstance(published, PublishedSource)
         or snapshot.store != store_tag(published.git_dir)
     ):
-        return None, "refused"
+        return None, "refused", None
     reader = host.pulls.observed_reader
-    allowed = await asyncio.to_thread(_admission, published, snapshot, reader)
+    pair = None
+    if snapshot.scope == "stack":
+        allowed, pair = await _stack_admission(request, published, snapshot, reader)
+    else:
+        allowed = await asyncio.to_thread(_admission, published, snapshot, reader)
     # The source and reader the decision was made for must still be the server's.
     if host.pulls.published is not published or host.pulls.observed_reader != reader:
-        return None, "refused"
+        return None, "refused", None
     if allowed in ("refused", "unknown"):
-        return None, allowed
-    return published, allowed
+        return None, allowed, None
+    return published, allowed, pair
 
 
 # ── Revisions ───────────────────────────────────────────────────
@@ -278,7 +347,9 @@ async def _open_tree(published: PublishedSource, commit: str) -> GitTreeSource:
     if tree is not None:
         _TREES.move_to_end(key)
         return GitTreeSource(
-            target=repository_store_target(git_dir=published.git_dir), root_tree_oid=tree
+            target=repository_store_target(git_dir=published.git_dir),
+            root_tree_oid=tree,
+            max_files=await asyncio.to_thread(inventory_max_files),
         )
     subject = await open_revision(
         home=published.home,
@@ -300,7 +371,7 @@ def _error(code: str, message: str, status: int) -> JSONResponse:
 
 
 async def pull_image_handler(request: Request) -> Response:
-    """One image at the head of an admitted pair.
+    """One image at the selected side of an admitted pair.
 
     Every response leaves through here, so each carries :data:`_HEADERS` and no later
     return can forget them.
@@ -313,11 +384,15 @@ async def pull_image_handler(request: Request) -> Response:
 async def _respond(request: Request) -> Response:
     params = request.query_params
     try:
-        number = requested_number(params)
+        number, scope = requested_snapshot(params)
         base, head = params.get("left", ""), params.get("right", "")
+        side = params.get("side", "")
         if (
             not is_full_revision(base)
             or not is_full_revision(head)
+            or side not in {"old", "new"}
+            or len(params.getlist("side")) != 1
+            or len(params.getlist("path")) != 1
             or len(params.get("path", "")) > 8192
         ):
             raise ValueError
@@ -326,7 +401,7 @@ async def _respond(request: Request) -> Response:
             raise ValueError
     except (PullRequestError, ValueError):
         return _error("invalid_image", "This image address is invalid.", 400)
-    snapshot = Snapshot(number, base, head, params.get("store", ""))
+    snapshot = Snapshot(number, base, head, params.get("store", ""), scope)
     published, admission = await admitted_snapshot(request, snapshot)
     if admission == "unknown":
         return _error(
@@ -341,7 +416,7 @@ async def _respond(request: Request) -> Response:
             410,
         )
     try:
-        tree = await _open_tree(published, snapshot.head)
+        tree = await _open_tree(published, snapshot.base if side == "old" else snapshot.head)
         try:
             return await _image(tree, path)
         finally:
@@ -350,7 +425,8 @@ async def _respond(request: Request) -> Response:
         if admission == "retained":
             return _error(
                 "snapshot_objects_expired",
-                "This earlier PR revision is no longer cached. Open Changes for the current comparison.",
+                "This earlier revision of the pull request is no longer available. Open Changes for "
+                "the current comparison.",
                 410,
             )
         return _error(

@@ -23,6 +23,7 @@
  *   q: string,
  *   filters: ReadonlyArray<TableFilter>,
  *   ref: string | null,
+ *   via?: string,
  *   cols: ReadonlyArray<string> | null,
  *   record: string | null,
  *   other: ReadonlyArray<readonly [string, string]>,
@@ -34,6 +35,7 @@
  * @typedef {Readonly<{
  *   name: string,
  *   title?: string | null,
+ *   description?: string,
  *   type: string,
  *   declared_type?: string | null,
  *   key?: boolean,
@@ -96,7 +98,7 @@ export const FILTER_OP_LABELS = Object.freeze({
   notnull: "is not null",
 });
 /** The view's own parameters, in the order the address writes them. */
-const OWNED = new Set(["sort", "order", "q", "ref", "cols", "record"]);
+const OWNED = new Set(["sort", "order", "q", "ref", "via", "cols", "record"]);
 
 /** The state of a table with nothing chosen: the source's order, every default column. */
 export const EMPTY_STATE = Object.freeze(
@@ -167,6 +169,7 @@ export function parseState(query) {
     q: owned.q ?? "",
     filters: Object.freeze([...filters.values()]),
     ref: owned.ref || null,
+    ...(owned.via !== undefined ? { via: owned.via } : {}),
     cols: cols.length ? Object.freeze(cols) : null,
     record: owned.record || null,
     other: Object.freeze(other),
@@ -196,6 +199,9 @@ export function stateQuery(state) {
   }
   if (state.ref) {
     params.set("ref", state.ref);
+  }
+  if (state.via !== undefined) {
+    params.set("via", state.via);
   }
   for (const name of state.cols ?? []) {
     params.append("cols", name);
@@ -242,6 +248,9 @@ export function rowsParams(state, page) {
   }
   if (state.ref) {
     params.ref = state.ref;
+  }
+  if (state.via !== undefined) {
+    params.via = state.via;
   }
   if (state.cols) {
     params.cols = [...state.cols];
@@ -369,10 +378,11 @@ export function withRecord(state, key) {
  *
  * @param {TableState} state
  * @param {string | null} ref
+ * @param {string} [via] The two field lists of a declared relationship, as JSON.
  * @returns {TableState}
  */
-export function withRef(state, ref) {
-  return Object.freeze({ ...state, ref });
+export function withRef(state, ref, via) {
+  return Object.freeze({ ...state, ref, via: ref ? via : undefined });
 }
 
 /**
@@ -755,26 +765,20 @@ export function pageNotes(page) {
   const notes = [];
   if (page.truncated || page.reason === "source_truncated") {
     if (page.count_complete) {
-      notes.push(
-        "Every row of this table was read, but some of their values were not; those are not shown.",
-      );
-    } else if (page.reason === "budget") {
-      notes.push(
-        "This table is larger than its source reads: rows, counts, sorts, and filters cover the part it read.",
-      );
+      notes.push("Some values in this table are too large to show.");
     } else {
+      // Where the read stopped, and why, are the page's (`reason`, `examined`), for an
+      // agent (docs/design-system-messages.md).
       notes.push(
-        "This table is larger than its source reads: rows, counts, sorts, and filters cover its leading part only.",
+        "Only part of this table is shown, and counts, sorts, and filters cover that part.",
       );
     }
   }
   if (page.reason === "budget") {
     const examined = typeof page.examined === "number" ? formatCount(page.examined) : "some";
-    notes.push(
-      `The table stopped looking after ${examined} rows, at the time a request may take; these are the matches among them.`,
-    );
+    notes.push(`These are the matches among the first ${examined} rows.`);
   } else if (page.reason === "cursor_expired") {
-    notes.push("This table changed while it was being read; reload it to continue.");
+    notes.push("This table changed while it was being read; reload the page to continue.");
   }
   if (page.skipped) {
     notes.push(
@@ -1099,8 +1103,9 @@ export function rowPosition(key) {
 // ── Live ──────────────────────────────────────────────────────
 //
 // When its file changes, the view reads the rows it holds again with the same question
-// and merges the answer here: what changed, what arrived, what left, and which rows stay
-// out of the drawing because they would land above the reader's place.
+// and merges the answer here: what changed, what arrived, what left, and which surviving
+// row anchors the viewport so rows arriving above it adjust `scrollTop` automatically
+// ("Automatic Live Updates" in docs/design-system.md).
 
 /**
  * A row's cells as one comparable string.
@@ -1116,26 +1121,24 @@ function cellsOf(row) {
  *
  * *before* is the rows held over the range read again, *after* the rows the read
  * answered over it, and *anchor* the index in *before* of the first row on screen, or
- * null when the reader is at the top, where nothing is above them. A row is the same row
- * when its key is: a source's key, or a keyless row's position in the file.
+ * null when the reader is at the top. A row is the same row when its key is: a source's
+ * key, or a keyless row's position in the file.
  *
- * New rows that would land above the anchor are offered, not drawn, so the rows under the
- * reader stay where they are (docs/design-system.md, "Live Row Arrivals"); `accept`
- * draws them. Every other new row is drawn and flashes, as does each row whose cells
- * changed.
+ * Every new and changed row is drawn automatically and flashes; `anchorKey` names the
+ * anchor row (or the first surviving row after it) so the view keeps the reader's place
+ * stationary via `anchoredScrollTop` when rows insert or leave above it.
  *
  * @param {{
  *   before: ReadonlyArray<TableRow>,
  *   after: ReadonlyArray<TableRow>,
  *   anchor: number | null,
- *   accept?: boolean,
  * }} input
  * @returns {{
  *   rows: TableRow[],
  *   changed: string[],
  *   arrived: string[],
- *   offered: number,
  *   removed: number,
+ *   anchorKey: string | null,
  * }}
  */
 export function liveMerge(input) {
@@ -1143,9 +1146,10 @@ export function liveMerge(input) {
   /** @type {Map<string, TableRow>} */
   const held = new Map(before.map((row) => [row.key, row]));
   const read = new Set(after.map((row) => row.key));
-  // The anchor row, or the first row after it still there, places "above".
+  // The anchor row, or the first row after it still present, keeps the viewport steady.
+  /** @type {string | null} */
   let anchorKey = null;
-  if (anchor !== null) {
+  if (anchor !== null && Number.isInteger(anchor) && anchor >= 0) {
     for (let index = anchor; index < before.length; index++) {
       if (read.has(before[index].key)) {
         anchorKey = before[index].key;
@@ -1153,23 +1157,13 @@ export function liveMerge(input) {
       }
     }
   }
-  const anchorAt = anchorKey === null ? (anchor === null ? 0 : after.length) : -1;
   /** @type {TableRow[]} */
   const rows = [];
   const changed = [];
   const arrived = [];
-  let offered = 0;
-  let above = anchor !== null;
-  for (const [index, row] of after.entries()) {
-    if (row.key === anchorKey || (anchorAt >= 0 && index >= anchorAt)) {
-      above = false;
-    }
+  for (const row of after) {
     const old = held.get(row.key);
     if (old === undefined) {
-      if (above && !input.accept) {
-        offered += 1;
-        continue;
-      }
       arrived.push(row.key);
     } else if (cellsOf(old) !== cellsOf(row)) {
       changed.push(row.key);
@@ -1177,7 +1171,7 @@ export function liveMerge(input) {
     rows.push(row);
   }
   const removed = before.filter((row) => !read.has(row.key)).length;
-  return { rows, changed, arrived, offered, removed };
+  return { rows, changed, arrived, removed, anchorKey };
 }
 
 /**
@@ -1201,7 +1195,7 @@ export function livePillText(paused, held) {
  */
 export function liveFailure(code) {
   if (code === "busy") {
-    return "The file’s writer is busy, so these are the rows last read; the table refreshes once it can.";
+    return "The file is busy, so these are the rows last read; the table refreshes once it can.";
   }
   if (code === "not_found") {
     return "This file is no longer there, so these are the rows last read.";

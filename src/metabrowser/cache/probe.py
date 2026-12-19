@@ -151,6 +151,22 @@ def _probe_locks(home: Path, relative_path: str) -> None:
             os.unlink(path)
 
 
+def verify_lease_exclusion(path: Path) -> None:
+    """Check a held use lease against a second process, without writing to the cache."""
+
+    try:
+        with _Child(path) as child:
+            if child.ask("try") != "busy":
+                raise _ProbeFailed("a second process took the cache use lock while it was held")
+    except _ProbeFailed as failure:
+        raise PrivateStorageError(
+            PrivateStorageViolation.UNVERIFIABLE,
+            PrivateStorageLocation.ENTRY,
+            path,
+            detail=f"{failure}. {_REMEDY}",
+        ) from failure
+
+
 def _probe_separate_open(home: Path, relative_path: str) -> None:
     """An attempt through its own ``open()`` must contend with a lock this process holds.
 
@@ -260,4 +276,4 @@ class _Child:
             process.stdout.close()
 
 
-__all__ = ["ProbeReport", "probe_application_cache"]
+__all__ = ["ProbeReport", "probe_application_cache", "verify_lease_exclusion"]

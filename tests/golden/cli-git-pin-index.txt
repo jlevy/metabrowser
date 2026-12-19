@@ -6,7 +6,7 @@ status: 200
 {
   "status": "done",
   "indexed_files": 16,
-  "max_files": 500000,
+  "max_files": 1000000,
   "truncated": false,
   "complete": true,
   "provider": "git",
@@ -22,7 +22,7 @@ status: 200
 {
   "status": "done",
   "indexed_files": 16,
-  "max_files": 500000,
+  "max_files": 1000000,
   "truncated": false,
   "complete": true,
   "provider": "git",
@@ -81,7 +81,7 @@ status: 200
   "index": {
     "complete": true,
     "indexed_files": 16,
-    "max_files": 500000,
+    "max_files": 1000000,
     "truncated": false,
     "provider": "git",
     "contract": "git-revision"
@@ -128,7 +128,9 @@ status: 200
     "at": "2026-09-17T12:00:00Z"
   },
   "refreshing": false,
+  "refresh_quiet": false,
   "stale": false,
+  "probe_every_s": 5.0,
   "pull_request": null,
   "selection_state": null,
   "selection_href": null

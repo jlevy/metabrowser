@@ -1,0 +1,178 @@
+{
+  "kind": "gui-demo.exp2",
+  "at": "2026-11-30T19:00:13.720Z",
+  "scenario": "explorations/gui-demo/scenarios/transitions.yaml",
+  "latency": {
+    "rule": "median ratio of screencast to no camera at most 1.1",
+    "pairs": [
+      {
+        "pair": 1,
+        "order": ["none", "jpeg"],
+        "none_ms": {
+          "hide": 39.6,
+          "show": 207.9,
+          "palette": 27.2,
+          "key Escape": 27.4
+        },
+        "screencast_ms": {
+          "hide": 31.3,
+          "show": 208.3,
+          "palette": 21.5,
+          "key Escape": 27.7
+        }
+      },
+      {
+        "pair": 2,
+        "order": ["jpeg", "none"],
+        "none_ms": {
+          "hide": 32,
+          "show": 209,
+          "palette": 26.2,
+          "key Escape": 25.8
+        },
+        "screencast_ms": {
+          "hide": 32.3,
+          "show": 206.3,
+          "palette": 24.8,
+          "key Escape": 26.8
+        }
+      },
+      {
+        "pair": 3,
+        "order": ["none", "jpeg"],
+        "none_ms": {
+          "hide": 28.1,
+          "show": 205.4,
+          "palette": 37.6,
+          "key Escape": 23.9
+        },
+        "screencast_ms": {
+          "hide": 34.5,
+          "show": 208.6,
+          "palette": 25.2,
+          "key Escape": 17.7
+        }
+      }
+    ],
+    "median_ratio": 1.002,
+    "pass": true
+  },
+  "cadence": {
+    "rule": "at most 1 missed frame at 60 a second in any half second of a slide",
+    "window_ms": 213.333,
+    "slides": [
+      {
+        "pair": 1,
+        "step": "hide",
+        "frames": 8,
+        "fps": 37.5,
+        "largest_gap_ms": 57.292,
+        "missed_frames": 5
+      },
+      {
+        "pair": 1,
+        "step": "show",
+        "frames": 9,
+        "fps": 42.188,
+        "largest_gap_ms": 47.142,
+        "missed_frames": 5
+      },
+      {
+        "pair": 2,
+        "step": "hide",
+        "frames": 8,
+        "fps": 37.5,
+        "largest_gap_ms": 83.841,
+        "missed_frames": 5
+      },
+      {
+        "pair": 2,
+        "step": "show",
+        "frames": 8,
+        "fps": 37.5,
+        "largest_gap_ms": 49.866,
+        "missed_frames": 4
+      },
+      {
+        "pair": 3,
+        "step": "hide",
+        "frames": 9,
+        "fps": 42.188,
+        "largest_gap_ms": 37.525,
+        "missed_frames": 3
+      },
+      {
+        "pair": 3,
+        "step": "show",
+        "frames": 9,
+        "fps": 42.188,
+        "largest_gap_ms": 35.173,
+        "missed_frames": 3
+      }
+    ],
+    "worst_missed": 5,
+    "pass": false
+  },
+  "stepped": {
+    "runs": 3,
+    "frames_per_run": [155, 155, 155],
+    "repeat": [
+      {
+        "frames": 155,
+        "equal_to_first": 154,
+        "of": 155
+      },
+      {
+        "frames": 155,
+        "equal_to_first": 151,
+        "of": 155
+      }
+    ],
+    "identical": false,
+    "camera": [
+      {
+        "name": "stepped-main-thread",
+        "real_time": false,
+        "frames": 155,
+        "width": 2400,
+        "height": 1640,
+        "steps": 155,
+        "grant_ms_per_step": 1.2,
+        "screenshot_ms_per_step": 134.8,
+        "wall_seconds": 21.314,
+        "virtual_seconds": 2.583,
+        "page_clock_drift_ms": -0.133
+      },
+      {
+        "name": "stepped-main-thread",
+        "real_time": false,
+        "frames": 155,
+        "width": 2400,
+        "height": 1640,
+        "steps": 155,
+        "grant_ms_per_step": 1.1,
+        "screenshot_ms_per_step": 127.4,
+        "wall_seconds": 20.132,
+        "virtual_seconds": 2.583,
+        "page_clock_drift_ms": 19.867
+      },
+      {
+        "name": "stepped-main-thread",
+        "real_time": false,
+        "frames": 155,
+        "width": 2400,
+        "height": 1640,
+        "steps": 155,
+        "grant_ms_per_step": 1,
+        "screenshot_ms_per_step": 132,
+        "wall_seconds": 20.901,
+        "virtual_seconds": 2.583,
+        "page_clock_drift_ms": -0.133
+      }
+    ]
+  },
+  "machine": {
+    "cpus": 10,
+    "loadavg": [15.503, 14.145, 14.372]
+  }
+}

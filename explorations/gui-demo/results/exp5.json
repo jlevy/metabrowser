@@ -1,0 +1,237 @@
+{
+  "kind": "gui-demo.exp5",
+  "at": "2026-11-30T20:13:21.953Z",
+  "scenario": "explorations/gui-demo/scenarios/quick.yaml",
+  "engine": "WKWebView 21624.2.5.11.8 on macOS 26.5.2",
+  "input": {
+    "rule": "every take completes, and every event the page saw is trusted",
+    "takes": [
+      {
+        "take": "pair1-none",
+        "sent": 142,
+        "seen": 105,
+        "moves_seen": 53,
+        "moves_sent": 92,
+        "untrusted": 0,
+        "app_active": true,
+        "real_events_dropped": 164
+      },
+      {
+        "take": "pair1-snapshot",
+        "sent": 142,
+        "seen": 102,
+        "moves_seen": 50,
+        "moves_sent": 92,
+        "untrusted": 0,
+        "app_active": false,
+        "real_events_dropped": 645
+      },
+      {
+        "take": "pair2-snapshot",
+        "sent": 142,
+        "seen": 105,
+        "moves_seen": 53,
+        "moves_sent": 92,
+        "untrusted": 0,
+        "app_active": false,
+        "real_events_dropped": 15
+      },
+      {
+        "take": "pair2-none",
+        "sent": 142,
+        "seen": 104,
+        "moves_seen": 52,
+        "moves_sent": 92,
+        "untrusted": 0,
+        "app_active": false,
+        "real_events_dropped": 257
+      },
+      {
+        "take": "pair3-none",
+        "sent": 142,
+        "seen": 105,
+        "moves_seen": 53,
+        "moves_sent": 92,
+        "untrusted": 0,
+        "app_active": false,
+        "real_events_dropped": 0
+      },
+      {
+        "take": "pair3-snapshot",
+        "sent": 142,
+        "seen": 102,
+        "moves_seen": 50,
+        "moves_sent": 92,
+        "untrusted": 0,
+        "app_active": false,
+        "real_events_dropped": 0
+      }
+    ],
+    "pass": true
+  },
+  "repeat": {
+    "rule": "every take runs the same steps on the same target rectangles",
+    "identical": true
+  },
+  "latency": {
+    "rule": "median ratio of the snapshot camera to no camera at most 1.1",
+    "pairs": [
+      {
+        "pair": 1,
+        "order": ["none", "snapshot"],
+        "none_ms": {
+          "2 click tree.row(docs)": 63,
+          "3 click tree.row(docs/keyboard-shortcuts.md)": 367,
+          "5 key T": 20,
+          "6 type browsing-hist": 30,
+          "7 key Enter": 299,
+          "8 key P": 36,
+          "9 key #": 208,
+          "10 type 974": 165,
+          "11 key Enter": 1319,
+          "12 key G": 193,
+          "13 key 0": 329
+        },
+        "snapshot_ms": {
+          "2 click tree.row(docs)": 81,
+          "3 click tree.row(docs/keyboard-shortcuts.md)": 649,
+          "5 key T": 35,
+          "6 type browsing-hist": 500,
+          "7 key Enter": 501,
+          "8 key P": 86,
+          "9 key #": 398,
+          "10 type 974": 317,
+          "11 key Enter": 1023,
+          "12 key G": 319,
+          "13 key 0": 339
+        }
+      },
+      {
+        "pair": 2,
+        "order": ["snapshot", "none"],
+        "none_ms": {
+          "2 click tree.row(docs)": 47,
+          "3 click tree.row(docs/keyboard-shortcuts.md)": 395,
+          "5 key T": 19,
+          "6 type browsing-hist": 30,
+          "7 key Enter": 172,
+          "8 key P": 35,
+          "9 key #": 195,
+          "10 type 974": 150,
+          "11 key Enter": 596,
+          "12 key G": 157,
+          "13 key 0": 184
+        },
+        "snapshot_ms": {
+          "2 click tree.row(docs)": 59,
+          "3 click tree.row(docs/keyboard-shortcuts.md)": 395,
+          "5 key T": 40,
+          "6 type browsing-hist": 590,
+          "7 key Enter": 590,
+          "8 key P": 75,
+          "9 key #": 185,
+          "10 type 974": 287,
+          "11 key Enter": 1347,
+          "12 key G": 249,
+          "13 key 0": 458
+        }
+      },
+      {
+        "pair": 3,
+        "order": ["none", "snapshot"],
+        "none_ms": {
+          "2 click tree.row(docs)": 37,
+          "3 click tree.row(docs/keyboard-shortcuts.md)": 317,
+          "5 key T": 19,
+          "6 type browsing-hist": 28,
+          "7 key Enter": 282,
+          "8 key P": 33,
+          "9 key #": 190,
+          "10 type 974": 182,
+          "11 key Enter": 1194,
+          "12 key G": 188,
+          "13 key 0": 245
+        },
+        "snapshot_ms": {
+          "2 click tree.row(docs)": 85,
+          "3 click tree.row(docs/keyboard-shortcuts.md)": 703,
+          "5 key T": 71,
+          "6 type browsing-hist": 519,
+          "7 key Enter": 451,
+          "8 key P": 82,
+          "9 key #": 248,
+          "10 type 974": 371,
+          "11 key Enter": 1275,
+          "12 key G": 285,
+          "13 key 0": 442
+        }
+      }
+    ],
+    "median_ratio": 1.913,
+    "pass": false
+  },
+  "camera": [
+    {
+      "name": "snapshot-jpeg-q90",
+      "real_time": true,
+      "frames": 205,
+      "width": 2400,
+      "height": 1640,
+      "snapshots": 1062,
+      "snapshot_ms_min": 14.9,
+      "snapshot_ms_median": 21.8,
+      "snapshot_ms_max": 115.5,
+      "largest_gap_ms": 3336.6
+    },
+    {
+      "name": "snapshot-jpeg-q90",
+      "real_time": true,
+      "frames": 172,
+      "width": 2400,
+      "height": 1640,
+      "snapshots": 1028,
+      "snapshot_ms_min": 15.3,
+      "snapshot_ms_median": 21.5,
+      "snapshot_ms_max": 125.7,
+      "largest_gap_ms": 3382.6
+    },
+    {
+      "name": "snapshot-jpeg-q90",
+      "real_time": true,
+      "frames": 193,
+      "width": 2400,
+      "height": 1640,
+      "snapshots": 1029,
+      "snapshot_ms_min": 15.9,
+      "snapshot_ms_median": 22.7,
+      "snapshot_ms_max": 81.4,
+      "largest_gap_ms": 3439.8
+    }
+  ],
+  "cadence": {
+    "rule": "at most 1 missed frame at 60 a second in a slide",
+    "window_ms": 213.333,
+    "slides": [
+      {
+        "step": "hide",
+        "frames": 2,
+        "fps": 9.375,
+        "largest_gap_ms": 85.699,
+        "missed_frames": 10
+      },
+      {
+        "step": "show",
+        "frames": 1,
+        "fps": 4.688,
+        "largest_gap_ms": 145.242,
+        "missed_frames": 11
+      }
+    ],
+    "worst_missed": 11,
+    "pass": false
+  },
+  "machine": {
+    "cpus": 10,
+    "loadavg": [86.687, 55.99, 49.826]
+  }
+}

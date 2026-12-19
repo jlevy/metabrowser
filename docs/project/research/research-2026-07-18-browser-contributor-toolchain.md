@@ -289,7 +289,7 @@ that a particular bundler grows a community.
 - [Import maps in worker environments](https://github.com/whatwg/html/issues/8173)
 - [npm `min-release-age`](https://docs.npmjs.com/cli/v11/using-npm/config#min-release-age)
 - [Supply-chain security](../../../SUPPLY-CHAIN-SECURITY.md)
-- [Development](../../development.md)
+- [Development](../../dev-workflow.md)
 - [Historical Diff View Spike Results](archive/research-2026-07-18-diff-view-spike-results.md)
 
 <!-- This document follows common-doc-guidelines.md.

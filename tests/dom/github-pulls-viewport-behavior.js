@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Production mount with deterministic geometry; viewport growth must fill the newly visible area.
 const assert = require("node:assert/strict");
 const { pathToFileURL } = require("node:url");
@@ -34,6 +35,9 @@ let readyCore = false,
   finishAdmission;
 const windowEvents = new Map();
 let catalogTop = 500;
+let rowRevision = 0;
+let editedTitle = retitled;
+let editedAt = "2026-11-03T00:01:00Z";
 const created = new Map();
 const answer = (body, status = 200) => ({
   status,
@@ -58,8 +62,12 @@ const perf = {
     return value;
   },
 };
-// About two and a half rows of 61 px, so three rows touch the view, as at the panel's scale.
-let viewHeight = 150;
+// A closed row's height, the panel's `ROW_ESTIMATE_PX` once its module is read: a run of three
+// lines and its last line, the height an unmeasured row is placed at.
+let rowHeight = 0;
+// About two and a half rows of 80.5 px, so three rows touch the view, as at the panel's scale.
+const VIEW_HEIGHT = 200;
+let viewHeight = VIEW_HEIGHT;
 const body = new FakeElement("body"),
   scroll = new FakeElement("div"),
   container = new FakeElement("div");
@@ -84,9 +92,9 @@ function height(node) {
   if (node.classList?.contains("github-pulls-spacer")) {
     return Number.parseFloat(node.style.height) || 0;
   }
-  // A closed row: its link's two lines and its change line (`ROW_ESTIMATE_PX`).
+  // A closed row (`ROW_ESTIMATE_PX`).
   if (node.classList?.contains("github-pulls-item")) {
-    return 61;
+    return rowHeight;
   }
   if (node.classList?.contains("github-pulls-list")) {
     return node.childNodes.reduce((n, c) => n + height(c), 0);
@@ -94,15 +102,14 @@ function height(node) {
   return 0;
 }
 FakeElement.prototype.getBoundingClientRect = function () {
-  // A pull request's three lines, the link's two and its change line, are its item's top
-  // (`.github-pulls-entry`, mb-1z7j); its link is their first 41 px.
-  if (this.classList.contains("github-pulls-entry")) {
+  // A pull request's zone, its link, is its item's top (`.github-pulls-entry`, mb-1z7j,
+  // mb-pw8t): the run and its last line.
+  if (
+    this.classList.contains("github-pulls-entry") ||
+    this.classList.contains("github-pulls-row")
+  ) {
     const { top, left, right, width } = this.parentNode.getBoundingClientRect();
-    return { top, bottom: top + 61, height: 61, left, right, width };
-  }
-  if (this.classList.contains("github-pulls-row")) {
-    const { top, left, right, width } = this.parentNode.getBoundingClientRect();
-    return { top, bottom: top + 41, height: 41, left, right, width };
+    return { top, bottom: top + rowHeight, height: rowHeight, left, right, width };
   }
   let h = height(this),
     top = 0;
@@ -121,8 +128,15 @@ FakeElement.prototype.getBoundingClientRect = function () {
   }
   return { top, bottom: top + h, height: h, left: 0, right: 800, width: 800 };
 };
-/** A list item's pull request row: the link, first in its three lines' zone (mb-1z7j). */
+/** A list item's pull request row: the link, first in its zone (mb-1z7j). */
 const rowOfItem = (item) => item?.firstElementChild.firstElementChild;
+// A row's link holds its title's flow: the state icon, a stack member's place, and the title
+// (pulls-panel.js, `buildRow`).
+const headingOf = (row) => row.childNodes[0];
+const titleIn = (row) =>
+  headingOf(row)
+    .childNodes.find((node) => node.classList?.contains("github-pull-row-copy"))
+    .childNodes.find((node) => node.classList?.contains("github-pulls-title"));
 const frames = new Map(),
   timers = new Map(),
   observers = [];
@@ -248,7 +262,7 @@ Object.assign(globalThis, {
         total: catalogTop,
         repository_total: catalogTop,
         catalog_fetched: catalogTop,
-        generation: `epoch:${catalogTop}`,
+        generation: `epoch:${catalogTop + rowRevision}`,
         complete: true,
         truncated: false,
         limit,
@@ -258,13 +272,13 @@ Object.assign(globalThis, {
           const edited = number === 500 && catalogTop > 500;
           return {
             number,
-            title: edited ? retitled : `PR ${number}`,
+            title: edited ? editedTitle : `PR ${number}`,
             state: "open",
             draft: edited,
             merged_at: null,
             author: "reader",
             created_at: created.get(number) ?? observedAt,
-            updated_at: edited ? "2026-11-03T00:01:00Z" : observedAt,
+            updated_at: edited ? editedAt : observedAt,
             base_ref: "main",
             head_ref: "branch",
             head_repository: "octo/demo",
@@ -287,7 +301,9 @@ async function paint() {
 (async () => {
   const panel = await import(
     pathToFileURL(`${root}/src/metabrowser/builtin_plugins/github/pulls-panel.js`)
-  );
+  ).then(withOperationalRequests);
+  rowHeight = panel.ROW_ESTIMATE_PX;
+  const refs = require("./sdk-ref-fixture.js").refHelpers(document);
   const handle = panel.mountPullsPanel(
     container,
     {
@@ -311,8 +327,11 @@ async function paint() {
     {
       perf,
       filterControls: { groupHtml: () => "", bind: () => () => {} },
-      ...require("./sdk-ref-fixture.js").refHelpers(document),
-      formatAge: () => ({ label: "now", className: "" }),
+      ...refs,
+      ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+        label: "now",
+        className: "",
+      })),
       formatTimestamp: () => "",
     },
   );
@@ -405,7 +424,7 @@ async function paint() {
     Number(focused.getAttribute("aria-posinset")) > 1,
     "ARIA position remains absolute in the catalog",
   );
-  viewHeight = 150;
+  viewHeight = VIEW_HEIGHT;
   document.activeElement = body;
   scroll.scrollTop = 0;
   scroll.listeners.get("scroll")();
@@ -421,7 +440,7 @@ async function paint() {
   assert.equal(opened[0].reader.initial.body.core_preview.observed_at, observedAt);
   const page = await import(
     pathToFileURL(`${root}/src/metabrowser/builtin_plugins/github/pull-page.js`)
-  );
+  ).then(withOperationalRequests);
   assert(page.isEnvelope(opened[0].reader.initial.body));
   const model = page.describePull(opened[0].reader.initial.body, {
     number: 500,
@@ -430,7 +449,7 @@ async function paint() {
   });
   assert.equal(model.canRefresh, true, "a prepared-only direct visit still offers Fetch");
   assert.equal(model.refreshing, false);
-  assert.equal(model.freshness, "Description fetched 2 min ago via GitHub CLI");
+  assert.equal(model.freshness, null, "a cached description needs no routine header note");
   assert.equal(model.changesPending, false);
 
   const existingTimers = new Set(timers.keys());
@@ -538,17 +557,37 @@ async function paint() {
   assert.equal(scroll.scrollTop, 0, "a new leading PR stays visible when at the top");
   assert.equal(rowFor(500), retained);
   assert.equal(document.activeElement, retained);
-  assert.equal(retained.childNodes[1].textContent, retitled);
-  assert.equal(retained.childNodes[0].dataset.state, "draft");
+  assert.equal(titleIn(retained).textContent, retitled);
+  assert.equal(headingOf(retained).childNodes[0].dataset.state, "draft");
   const flash = "tree-item-flash-in";
-  assert.equal(retained.classList.contains(flash), false);
+  assert.equal(retained.classList.contains(flash), true, "retained visible data changes flash");
+  refs.clearChangeHighlight(retained);
   const arriving = rowFor(501);
   assert.equal(arriving.classList.contains(flash), true, "uses Files' arrival flash");
-  list.listeners.get("animationend")({
-    animationName: "tree-row-flash-in",
-    target: arriving,
-  });
+  refs.clearChangeHighlight(arriving);
   assert.equal(arriving.classList.contains(flash), false);
+  const refreshRows = async () => {
+    rowRevision += 1;
+    windowEvents.get("focus")();
+    await settle();
+    await paint();
+  };
+  await refreshRows();
+  assert.equal(
+    retained.classList.contains(flash),
+    false,
+    "a new generation with identical visible data is quiet",
+  );
+  editedAt = "2026-11-03T00:02:00Z";
+  await refreshRows();
+  assert.equal(retained.classList.contains(flash), false, "an age-only refresh is quiet");
+  editedTitle += " again";
+  await refreshRows();
+  assert.equal(retained.classList.contains(flash), true, "a later real edit flashes again");
+  assert.equal(rowFor(500), retained, "an update retains the selected link");
+  assert.equal(document.activeElement, retained);
+  assert.equal(scroll.scrollTop, 0);
+  refs.clearChangeHighlight(retained);
   await scrollTo(10_000);
   const reading = items().find((item) => item.getBoundingClientRect().bottom > 0);
   const offset = reading.getBoundingClientRect().top;
@@ -578,9 +617,14 @@ async function paint() {
   assert.equal(preview.tab, "");
   handle.setCurrent(preview.number);
   await settle();
-  // The row's files open from its change line, which an arrow and a route leave closed.
-  const changeFor = (number) =>
-    items().find((item) => item.dataset.number === String(number))?.firstElementChild.childNodes[1];
+  // The row's files open from its toggle, which an arrow and a route leave closed.
+  const changeFor = (number) => {
+    const found = (node) =>
+      node.classList?.contains("github-pulls-change")
+        ? node
+        : (node.childNodes ?? []).reduce((hit, child) => hit ?? found(child), null);
+    return found(rowOfItem(items().find((item) => item.dataset.number === String(number))));
+  };
   assert.ok(changeFor(preview.number).classList.contains("collapsed"));
   assert.deepEqual(fileReads, [], "arrow and route selection read no changed-file metadata");
 
@@ -589,7 +633,7 @@ async function paint() {
   // receipt ends it, a replaced window moves it, and so does losing the network (A1 of review
   // A on #354: offline cancelled the retry but left the titles breathing). Titles are paint
   // only: no row is marked busy. A title drawn into a breathing window joins its beat.
-  const titleOf = (item) => rowOfItem(item).childNodes[1];
+  const titleOf = (item) => titleIn(rowOfItem(item));
   const breathingTitles = () =>
     items()
       .filter((item) => titleOf(item).classList.contains("mb-refreshing"))
@@ -665,6 +709,7 @@ async function paint() {
     JSON.stringify({
       ...result,
       oneVisibleFlash: true,
+      changedRowFlash: true,
       retainedReadingPlace: true,
       titleBreathing,
     }),

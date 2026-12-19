@@ -1,0 +1,1846 @@
+{
+  "schema": "cli-browser-attribution-summary/v1",
+  "diagnosticOnly": true,
+  "arms": [
+    {
+      "arm": 1,
+      "pair": 1,
+      "mode": "ab",
+      "condition": "control",
+      "captures": [
+        {
+          "regime": "startup",
+          "ttfb": {
+            "navigationMs": 19.5,
+            "requestStartMs": 2.5,
+            "asgiMs": 14.483,
+            "assetMs": 0.038,
+            "metadata": {
+              "queueMs": 1.597,
+              "wallMs": 8.215,
+              "cpuMs": 0.659,
+              "resumeMs": 0.143
+            },
+            "inventoryReadMs": 0.616,
+            "inventoryThread": {
+              "queueMs": 0.054,
+              "wallMs": 0.204,
+              "cpuMs": 0.2,
+              "resumeMs": 0.196
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 23745,
+            "completeCoverage": false
+          },
+          "input": {
+            "trustedCount": 71,
+            "observerCount": 67,
+            "reportedP95Ms": 16,
+            "fixedNativeP95Ms": 15.844,
+            "fixedPopulation": 24,
+            "allNativeP95Ms": 17.206,
+            "allNativeP50Ms": 14.833,
+            "observerNativeP95": {
+              "ordinal": 11,
+              "startMs": 2938.53,
+              "durationMs": 17.206,
+              "inputDelayMs": 0.15,
+              "handlingMs": 0.04,
+              "afterHandlingMs": 17.016,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 0.439
+            },
+            "lastRootTotals": {
+              "requestStartMs": 17533.7,
+              "responseEndMs": 18415.8
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 60,
+                "startMs": 16004.345,
+                "durationMs": 15.057
+              },
+              {
+                "ordinal": 61,
+                "startMs": 16271.132,
+                "durationMs": 14.589
+              },
+              {
+                "ordinal": 62,
+                "startMs": 16537.436,
+                "durationMs": 15.356
+              },
+              {
+                "ordinal": 63,
+                "startMs": 16804.33,
+                "durationMs": 15.149
+              },
+              {
+                "ordinal": 64,
+                "startMs": 17069.963,
+                "durationMs": 16.251
+              },
+              {
+                "ordinal": 65,
+                "startMs": 17336.982,
+                "durationMs": 15.227
+              },
+              {
+                "ordinal": 66,
+                "startMs": 17604.064,
+                "durationMs": 15.205
+              },
+              {
+                "ordinal": 67,
+                "startMs": 17872.175,
+                "durationMs": 15.264
+              },
+              {
+                "ordinal": 68,
+                "startMs": 18137.382,
+                "durationMs": 31.076
+              },
+              {
+                "ordinal": 69,
+                "startMs": 18403.924,
+                "durationMs": 15.331
+              },
+              {
+                "ordinal": 70,
+                "startMs": 18669.899,
+                "durationMs": 16.846
+              },
+              {
+                "ordinal": 71,
+                "startMs": 18936.831,
+                "durationMs": 15.566
+              }
+            ]
+          }
+        },
+        {
+          "regime": "settled",
+          "ttfb": {
+            "navigationMs": 6.4,
+            "requestStartMs": 1.7,
+            "asgiMs": 4.211,
+            "assetMs": 0.029,
+            "metadata": {
+              "queueMs": 0.074,
+              "wallMs": 0.588,
+              "cpuMs": 0.435,
+              "resumeMs": 0.076
+            },
+            "inventoryReadMs": 0.448,
+            "inventoryThread": {
+              "queueMs": 0.042,
+              "wallMs": 0.187,
+              "cpuMs": 0.185,
+              "resumeMs": 0.086
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 279881,
+            "completeCoverage": true
+          },
+          "input": {
+            "trustedCount": 22,
+            "observerCount": 21,
+            "reportedP95Ms": 16,
+            "fixedNativeP95Ms": 33.102,
+            "fixedPopulation": 16,
+            "allNativeP95Ms": 18.299,
+            "allNativeP50Ms": 15.473,
+            "observerNativeP95": {
+              "ordinal": 1,
+              "startMs": 130.981,
+              "durationMs": 18.299,
+              "inputDelayMs": 0.877,
+              "handlingMs": 0.108,
+              "afterHandlingMs": 17.314,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 0.179
+            },
+            "lastRootTotals": {
+              "requestStartMs": 596,
+              "responseEndMs": 602.4
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 11,
+                "startMs": 2798.283,
+                "durationMs": 15.261
+              },
+              {
+                "ordinal": 12,
+                "startMs": 3065.018,
+                "durationMs": 15.115
+              },
+              {
+                "ordinal": 13,
+                "startMs": 3330.932,
+                "durationMs": 16.324
+              },
+              {
+                "ordinal": 14,
+                "startMs": 3598.74,
+                "durationMs": 15.217
+              },
+              {
+                "ordinal": 15,
+                "startMs": 3864.44,
+                "durationMs": 15.711
+              },
+              {
+                "ordinal": 16,
+                "startMs": 4131.599,
+                "durationMs": 15.473
+              },
+              {
+                "ordinal": 17,
+                "startMs": 4397.735,
+                "durationMs": 15.475
+              },
+              {
+                "ordinal": 18,
+                "startMs": 4665.146,
+                "durationMs": 15.151
+              },
+              {
+                "ordinal": 19,
+                "startMs": 4930.983,
+                "durationMs": 15.511
+              },
+              {
+                "ordinal": 20,
+                "startMs": 5197.65,
+                "durationMs": 15.312
+              },
+              {
+                "ordinal": 21,
+                "startMs": 5464.663,
+                "durationMs": 15.032
+              },
+              {
+                "ordinal": 22,
+                "startMs": 5731.257,
+                "durationMs": 15.838
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "arm": 2,
+      "pair": 1,
+      "mode": "ab",
+      "condition": "candidate",
+      "captures": [
+        {
+          "regime": "startup",
+          "ttfb": {
+            "navigationMs": 9.8,
+            "requestStartMs": 2.1,
+            "asgiMs": 5.89,
+            "assetMs": 0.219,
+            "metadata": {
+              "queueMs": 0.06,
+              "wallMs": 1.406,
+              "cpuMs": 0.484,
+              "resumeMs": 0.083
+            },
+            "inventoryReadMs": 0.427,
+            "inventoryThread": {
+              "queueMs": 0.041,
+              "wallMs": 0.168,
+              "cpuMs": 0.166,
+              "resumeMs": 0.081
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 24388,
+            "completeCoverage": false
+          },
+          "input": {
+            "trustedCount": 69,
+            "observerCount": 68,
+            "reportedP95Ms": 24,
+            "fixedNativeP95Ms": 16.181,
+            "fixedPopulation": 24,
+            "allNativeP95Ms": 25.021,
+            "allNativeP50Ms": 15.15,
+            "observerNativeP95": {
+              "ordinal": 66,
+              "startMs": 17593.728,
+              "durationMs": 25.021,
+              "inputDelayMs": 0.175,
+              "handlingMs": 0.031,
+              "afterHandlingMs": 24.815,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 0.075
+            },
+            "lastRootTotals": {
+              "requestStartMs": 17222.6,
+              "responseEndMs": 18064.5
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 58,
+                "startMs": 15437.939,
+                "durationMs": 15.035
+              },
+              {
+                "ordinal": 59,
+                "startMs": 15703.951,
+                "durationMs": 15.76
+              },
+              {
+                "ordinal": 60,
+                "startMs": 15970.976,
+                "durationMs": 15.248
+              },
+              {
+                "ordinal": 61,
+                "startMs": 16238.716,
+                "durationMs": 13.932
+              },
+              {
+                "ordinal": 62,
+                "startMs": 16504.615,
+                "durationMs": 15.231
+              },
+              {
+                "ordinal": 63,
+                "startMs": 16770.673,
+                "durationMs": 15.094
+              },
+              {
+                "ordinal": 64,
+                "startMs": 17037.389,
+                "durationMs": 15.315
+              },
+              {
+                "ordinal": 65,
+                "startMs": 17303.943,
+                "durationMs": 15.16
+              },
+              {
+                "ordinal": 66,
+                "startMs": 17593.728,
+                "durationMs": 25.021
+              },
+              {
+                "ordinal": 67,
+                "startMs": 17853.93,
+                "durationMs": 31.245
+              },
+              {
+                "ordinal": 68,
+                "startMs": 18120.256,
+                "durationMs": 32.12
+              },
+              {
+                "ordinal": 69,
+                "startMs": 18388.006,
+                "durationMs": 14.652
+              }
+            ]
+          }
+        },
+        {
+          "regime": "settled",
+          "ttfb": {
+            "navigationMs": 7.1,
+            "requestStartMs": 1.9,
+            "asgiMs": 4.663,
+            "assetMs": 0.177,
+            "metadata": {
+              "queueMs": 0.12,
+              "wallMs": 0.488,
+              "cpuMs": 0.36,
+              "resumeMs": 0.073
+            },
+            "inventoryReadMs": 0.451,
+            "inventoryThread": {
+              "queueMs": 0.039,
+              "wallMs": 0.189,
+              "cpuMs": 0.187,
+              "resumeMs": 0.074
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 279881,
+            "completeCoverage": true
+          },
+          "input": {
+            "trustedCount": 21,
+            "observerCount": 21,
+            "reportedP95Ms": 16,
+            "fixedNativeP95Ms": 16.882,
+            "fixedPopulation": 16,
+            "allNativeP95Ms": 16.882,
+            "allNativeP50Ms": 15.377,
+            "observerNativeP95": {
+              "ordinal": 19,
+              "startMs": 5037.031,
+              "durationMs": 16.882,
+              "inputDelayMs": 0.083,
+              "handlingMs": 0.023,
+              "afterHandlingMs": 16.776,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 0.173
+            },
+            "lastRootTotals": {
+              "requestStartMs": 597.8,
+              "responseEndMs": 858.3
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 10,
+                "startMs": 2639.841,
+                "durationMs": 12.9
+              },
+              {
+                "ordinal": 11,
+                "startMs": 2905.071,
+                "durationMs": 15.377
+              },
+              {
+                "ordinal": 12,
+                "startMs": 3171.341,
+                "durationMs": 15.487
+              },
+              {
+                "ordinal": 13,
+                "startMs": 3438.084,
+                "durationMs": 14.422
+              },
+              {
+                "ordinal": 14,
+                "startMs": 3703.872,
+                "durationMs": 15.982
+              },
+              {
+                "ordinal": 15,
+                "startMs": 3970.895,
+                "durationMs": 14.998
+              },
+              {
+                "ordinal": 16,
+                "startMs": 4238.254,
+                "durationMs": 14.195
+              },
+              {
+                "ordinal": 17,
+                "startMs": 4504.908,
+                "durationMs": 15.201
+              },
+              {
+                "ordinal": 18,
+                "startMs": 4771.02,
+                "durationMs": 15.478
+              },
+              {
+                "ordinal": 19,
+                "startMs": 5037.031,
+                "durationMs": 16.882
+              },
+              {
+                "ordinal": 20,
+                "startMs": 5304.619,
+                "durationMs": 15.021
+              },
+              {
+                "ordinal": 21,
+                "startMs": 5570.584,
+                "durationMs": 15.352
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "arm": 3,
+      "pair": 1,
+      "mode": "aa",
+      "condition": "candidate-a",
+      "captures": [
+        {
+          "regime": "startup",
+          "ttfb": {
+            "navigationMs": 19.1,
+            "requestStartMs": 2.3,
+            "asgiMs": 14.474,
+            "assetMs": 0.14,
+            "metadata": {
+              "queueMs": 1.584,
+              "wallMs": 0.405,
+              "cpuMs": 0.402,
+              "resumeMs": 0.09
+            },
+            "inventoryReadMs": 9.319,
+            "inventoryThread": {
+              "queueMs": 6.544,
+              "wallMs": 0.258,
+              "cpuMs": 0.252,
+              "resumeMs": 0.875
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 23745,
+            "completeCoverage": false
+          },
+          "input": {
+            "trustedCount": 78,
+            "observerCount": 75,
+            "reportedP95Ms": 32,
+            "fixedNativeP95Ms": 28.478,
+            "fixedPopulation": 24,
+            "allNativeP95Ms": 28.478,
+            "allNativeP50Ms": 14.372,
+            "observerNativeP95": {
+              "ordinal": 3,
+              "startMs": 809.348,
+              "durationMs": 28.478,
+              "inputDelayMs": 0.968,
+              "handlingMs": 0.057,
+              "afterHandlingMs": 27.453,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 0.57
+            },
+            "lastRootTotals": {
+              "requestStartMs": 19280.2,
+              "responseEndMs": 20370
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 67,
+                "startMs": 17870.866,
+                "durationMs": 14.358
+              },
+              {
+                "ordinal": 68,
+                "startMs": 18137.099,
+                "durationMs": 14.449
+              },
+              {
+                "ordinal": 69,
+                "startMs": 18406.425,
+                "durationMs": 11.814
+              },
+              {
+                "ordinal": 70,
+                "startMs": 18671.291,
+                "durationMs": 14.247
+              },
+              {
+                "ordinal": 71,
+                "startMs": 18937.66,
+                "durationMs": 14.335
+              },
+              {
+                "ordinal": 72,
+                "startMs": 19203.916,
+                "durationMs": 14.194
+              },
+              {
+                "ordinal": 73,
+                "startMs": 19469.529,
+                "durationMs": 15.076
+              },
+              {
+                "ordinal": 74,
+                "startMs": 19737.814,
+                "durationMs": 29.787
+              },
+              {
+                "ordinal": 75,
+                "startMs": 20003.054,
+                "durationMs": 30.506
+              },
+              {
+                "ordinal": 76,
+                "startMs": 20269.542,
+                "durationMs": 15.724
+              },
+              {
+                "ordinal": 77,
+                "startMs": 20536.315,
+                "durationMs": 15.923
+              },
+              {
+                "ordinal": 78,
+                "startMs": 20803.366,
+                "durationMs": 15.059
+              }
+            ]
+          }
+        },
+        {
+          "regime": "settled",
+          "ttfb": {
+            "navigationMs": 6.8,
+            "requestStartMs": 1.8,
+            "asgiMs": 4.268,
+            "assetMs": 0.186,
+            "metadata": {
+              "queueMs": 0.072,
+              "wallMs": 0.44,
+              "cpuMs": 0.275,
+              "resumeMs": 0.195
+            },
+            "inventoryReadMs": 0.531,
+            "inventoryThread": {
+              "queueMs": 0.067,
+              "wallMs": 0.214,
+              "cpuMs": 0.211,
+              "resumeMs": 0.088
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 279881,
+            "completeCoverage": true
+          },
+          "input": {
+            "trustedCount": 22,
+            "observerCount": 21,
+            "reportedP95Ms": 16,
+            "fixedNativeP95Ms": 15.895,
+            "fixedPopulation": 16,
+            "allNativeP95Ms": 15.79,
+            "allNativeP50Ms": 15.358,
+            "observerNativeP95": {
+              "ordinal": 19,
+              "startMs": 4963.119,
+              "durationMs": 15.79,
+              "inputDelayMs": 0.072,
+              "handlingMs": 0.017,
+              "afterHandlingMs": 15.701,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 0.221
+            },
+            "lastRootTotals": {
+              "requestStartMs": 621.2,
+              "responseEndMs": 625.6
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 11,
+                "startMs": 2830.573,
+                "durationMs": 15.358
+              },
+              {
+                "ordinal": 12,
+                "startMs": 3097.095,
+                "durationMs": 15.667
+              },
+              {
+                "ordinal": 13,
+                "startMs": 3364.075,
+                "durationMs": 15.007
+              },
+              {
+                "ordinal": 14,
+                "startMs": 3630.39,
+                "durationMs": 15.002
+              },
+              {
+                "ordinal": 15,
+                "startMs": 3896.81,
+                "durationMs": 15.895
+              },
+              {
+                "ordinal": 16,
+                "startMs": 4162.896,
+                "durationMs": 15.562
+              },
+              {
+                "ordinal": 17,
+                "startMs": 4429.568,
+                "durationMs": 15.712
+              },
+              {
+                "ordinal": 18,
+                "startMs": 4696.332,
+                "durationMs": 15.631
+              },
+              {
+                "ordinal": 19,
+                "startMs": 4963.119,
+                "durationMs": 15.79
+              },
+              {
+                "ordinal": 20,
+                "startMs": 5230.7,
+                "durationMs": 14.381
+              },
+              {
+                "ordinal": 21,
+                "startMs": 5496.68,
+                "durationMs": 15.331
+              },
+              {
+                "ordinal": 22,
+                "startMs": 5763.941,
+                "durationMs": 14.723
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "arm": 4,
+      "pair": 1,
+      "mode": "aa",
+      "condition": "candidate-b",
+      "captures": [
+        {
+          "regime": "startup",
+          "ttfb": {
+            "navigationMs": 7.7,
+            "requestStartMs": 2.7,
+            "asgiMs": 3.854,
+            "assetMs": 0.171,
+            "metadata": {
+              "queueMs": 0.075,
+              "wallMs": 0.374,
+              "cpuMs": 0.371,
+              "resumeMs": 0.22
+            },
+            "inventoryReadMs": 0.391,
+            "inventoryThread": {
+              "queueMs": 0.045,
+              "wallMs": 0.163,
+              "cpuMs": 0.162,
+              "resumeMs": 0.064
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 23745,
+            "completeCoverage": false
+          },
+          "input": {
+            "trustedCount": 72,
+            "observerCount": 66,
+            "reportedP95Ms": 32,
+            "fixedNativeP95Ms": 15.808,
+            "fixedPopulation": 24,
+            "allNativeP95Ms": 31.385,
+            "allNativeP50Ms": 14.607,
+            "observerNativeP95": {
+              "ordinal": 66,
+              "startMs": 17629.965,
+              "durationMs": 31.385,
+              "inputDelayMs": 0.133,
+              "handlingMs": 0.03,
+              "afterHandlingMs": 31.222,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 0.24
+            },
+            "lastRootTotals": {
+              "requestStartMs": 18117.8,
+              "responseEndMs": 18801.3
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 61,
+                "startMs": 16280.053,
+                "durationMs": 14.831
+              },
+              {
+                "ordinal": 62,
+                "startMs": 16547.69,
+                "durationMs": 13.195
+              },
+              {
+                "ordinal": 63,
+                "startMs": 16812.415,
+                "durationMs": 15.691
+              },
+              {
+                "ordinal": 64,
+                "startMs": 17086.475,
+                "durationMs": 8.414
+              },
+              {
+                "ordinal": 65,
+                "startMs": 17363.181,
+                "durationMs": 14.042
+              },
+              {
+                "ordinal": 66,
+                "startMs": 17629.965,
+                "durationMs": 31.385
+              },
+              {
+                "ordinal": 67,
+                "startMs": 17896.385,
+                "durationMs": 14.307
+              },
+              {
+                "ordinal": 68,
+                "startMs": 18162.728,
+                "durationMs": 32.479
+              },
+              {
+                "ordinal": 69,
+                "startMs": 18429.041,
+                "durationMs": 31.263
+              },
+              {
+                "ordinal": 70,
+                "startMs": 18695.739,
+                "durationMs": 30.755
+              },
+              {
+                "ordinal": 71,
+                "startMs": 18962.181,
+                "durationMs": 31.639
+              },
+              {
+                "ordinal": 72,
+                "startMs": 19233.644,
+                "durationMs": 10.476
+              }
+            ]
+          }
+        },
+        {
+          "regime": "settled",
+          "ttfb": {
+            "navigationMs": 6.3,
+            "requestStartMs": 1.8,
+            "asgiMs": 3.771,
+            "assetMs": 0.146,
+            "metadata": {
+              "queueMs": 0.072,
+              "wallMs": 0.43,
+              "cpuMs": 0.298,
+              "resumeMs": 0.066
+            },
+            "inventoryReadMs": 0.411,
+            "inventoryThread": {
+              "queueMs": 0.035,
+              "wallMs": 0.196,
+              "cpuMs": 0.195,
+              "resumeMs": 0.065
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 279881,
+            "completeCoverage": true
+          },
+          "input": {
+            "trustedCount": 22,
+            "observerCount": 21,
+            "reportedP95Ms": 16,
+            "fixedNativeP95Ms": 16.442,
+            "fixedPopulation": 16,
+            "allNativeP95Ms": 17.023,
+            "allNativeP50Ms": 15.516,
+            "observerNativeP95": {
+              "ordinal": 1,
+              "startMs": 140.788,
+              "durationMs": 17.023,
+              "inputDelayMs": 1.065,
+              "handlingMs": 0.117,
+              "afterHandlingMs": 15.841,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 0.192
+            },
+            "lastRootTotals": {
+              "requestStartMs": 607.5,
+              "responseEndMs": 611.3
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 11,
+                "startMs": 2841.517,
+                "durationMs": 15.318
+              },
+              {
+                "ordinal": 12,
+                "startMs": 3107.778,
+                "durationMs": 15.607
+              },
+              {
+                "ordinal": 13,
+                "startMs": 3374.268,
+                "durationMs": 15.738
+              },
+              {
+                "ordinal": 14,
+                "startMs": 3641.3,
+                "durationMs": 15.905
+              },
+              {
+                "ordinal": 15,
+                "startMs": 3908.03,
+                "durationMs": 15.672
+              },
+              {
+                "ordinal": 16,
+                "startMs": 4174.095,
+                "durationMs": 15.636
+              },
+              {
+                "ordinal": 17,
+                "startMs": 4441.805,
+                "durationMs": 15.269
+              },
+              {
+                "ordinal": 18,
+                "startMs": 4707.797,
+                "durationMs": 15.497
+              },
+              {
+                "ordinal": 19,
+                "startMs": 4974.148,
+                "durationMs": 16.442
+              },
+              {
+                "ordinal": 20,
+                "startMs": 5240.943,
+                "durationMs": 15.516
+              },
+              {
+                "ordinal": 21,
+                "startMs": 5507.606,
+                "durationMs": 15.194
+              },
+              {
+                "ordinal": 22,
+                "startMs": 5774.175,
+                "durationMs": 15.609
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "arm": 5,
+      "pair": 2,
+      "mode": "aa",
+      "condition": "candidate-b",
+      "captures": [
+        {
+          "regime": "startup",
+          "ttfb": {
+            "navigationMs": 29.9,
+            "requestStartMs": 2.3,
+            "asgiMs": 25.917,
+            "assetMs": 0.182,
+            "metadata": {
+              "queueMs": 20.886,
+              "wallMs": 0.873,
+              "cpuMs": 0.797,
+              "resumeMs": 0.228
+            },
+            "inventoryReadMs": 0.652,
+            "inventoryThread": {
+              "queueMs": 0.095,
+              "wallMs": 0.229,
+              "cpuMs": 0.226,
+              "resumeMs": 0.12
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 22837,
+            "completeCoverage": false
+          },
+          "input": {
+            "trustedCount": 71,
+            "observerCount": 66,
+            "reportedP95Ms": 24,
+            "fixedNativeP95Ms": 34.658,
+            "fixedPopulation": 24,
+            "allNativeP95Ms": 27.679,
+            "allNativeP50Ms": 14.834,
+            "observerNativeP95": {
+              "ordinal": 64,
+              "startMs": 17096.579,
+              "durationMs": 27.679,
+              "inputDelayMs": 0.631,
+              "handlingMs": 0.042,
+              "afterHandlingMs": 27.006,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 0.348
+            },
+            "lastRootTotals": {
+              "requestStartMs": 17592.7,
+              "responseEndMs": 18538.6
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 60,
+                "startMs": 16024.67,
+                "durationMs": 15.895
+              },
+              {
+                "ordinal": 61,
+                "startMs": 16292.956,
+                "durationMs": 13.432
+              },
+              {
+                "ordinal": 62,
+                "startMs": 16559.25,
+                "durationMs": 15.052
+              },
+              {
+                "ordinal": 63,
+                "startMs": 16829.838,
+                "durationMs": 10.292
+              },
+              {
+                "ordinal": 64,
+                "startMs": 17096.579,
+                "durationMs": 27.679
+              },
+              {
+                "ordinal": 65,
+                "startMs": 17357.912,
+                "durationMs": 15.452
+              },
+              {
+                "ordinal": 66,
+                "startMs": 17625.336,
+                "durationMs": 15.293
+              },
+              {
+                "ordinal": 67,
+                "startMs": 17892.205,
+                "durationMs": 15.107
+              },
+              {
+                "ordinal": 68,
+                "startMs": 18159.129,
+                "durationMs": 30.355
+              },
+              {
+                "ordinal": 69,
+                "startMs": 18424.832,
+                "durationMs": 16.008
+              },
+              {
+                "ordinal": 70,
+                "startMs": 18691.733,
+                "durationMs": 15.085
+              },
+              {
+                "ordinal": 71,
+                "startMs": 18958.995,
+                "durationMs": 15.049
+              }
+            ]
+          }
+        },
+        {
+          "regime": "settled",
+          "ttfb": {
+            "navigationMs": 7.7,
+            "requestStartMs": 2.4,
+            "asgiMs": 4.509,
+            "assetMs": 0.203,
+            "metadata": {
+              "queueMs": 0.127,
+              "wallMs": 0.649,
+              "cpuMs": 0.462,
+              "resumeMs": 0.09
+            },
+            "inventoryReadMs": 0.59,
+            "inventoryThread": {
+              "queueMs": 0.073,
+              "wallMs": 0.264,
+              "cpuMs": 0.262,
+              "resumeMs": 0.092
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 279881,
+            "completeCoverage": true
+          },
+          "input": {
+            "trustedCount": 22,
+            "observerCount": 20,
+            "reportedP95Ms": 32,
+            "fixedNativeP95Ms": 30.443,
+            "fixedPopulation": 16,
+            "allNativeP95Ms": 21.146,
+            "allNativeP50Ms": 15.668,
+            "observerNativeP95": {
+              "ordinal": 5,
+              "startMs": 1231.092,
+              "durationMs": 30.443,
+              "inputDelayMs": 18.446,
+              "handlingMs": 0.133,
+              "afterHandlingMs": 11.864,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 0.301
+            },
+            "lastRootTotals": {
+              "requestStartMs": 679,
+              "responseEndMs": 683
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 11,
+                "startMs": 2846.438,
+                "durationMs": 14.668
+              },
+              {
+                "ordinal": 12,
+                "startMs": 3113.279,
+                "durationMs": 14.416
+              },
+              {
+                "ordinal": 13,
+                "startMs": 3378.699,
+                "durationMs": 15.875
+              },
+              {
+                "ordinal": 14,
+                "startMs": 3652.019,
+                "durationMs": 9.162
+              },
+              {
+                "ordinal": 15,
+                "startMs": 3912.632,
+                "durationMs": 15.68
+              },
+              {
+                "ordinal": 16,
+                "startMs": 4179.634,
+                "durationMs": 15.054
+              },
+              {
+                "ordinal": 17,
+                "startMs": 4445.357,
+                "durationMs": 15.673
+              },
+              {
+                "ordinal": 18,
+                "startMs": 4712.562,
+                "durationMs": 15.857
+              },
+              {
+                "ordinal": 19,
+                "startMs": 4979.714,
+                "durationMs": 14.815
+              },
+              {
+                "ordinal": 20,
+                "startMs": 5245.743,
+                "durationMs": 15.754
+              },
+              {
+                "ordinal": 21,
+                "startMs": 5512.613,
+                "durationMs": 15.705
+              },
+              {
+                "ordinal": 22,
+                "startMs": 5778.894,
+                "durationMs": 16.088
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "arm": 6,
+      "pair": 2,
+      "mode": "aa",
+      "condition": "candidate-a",
+      "captures": [
+        {
+          "regime": "startup",
+          "ttfb": {
+            "navigationMs": 18.5,
+            "requestStartMs": 2.1,
+            "asgiMs": 13.3,
+            "assetMs": 0.185,
+            "metadata": {
+              "queueMs": 0.083,
+              "wallMs": 9.007,
+              "cpuMs": 0.678,
+              "resumeMs": 0.083
+            },
+            "inventoryReadMs": 0.534,
+            "inventoryThread": {
+              "queueMs": 0.071,
+              "wallMs": 0.161,
+              "cpuMs": 0.157,
+              "resumeMs": 0.125
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 24388,
+            "completeCoverage": false
+          },
+          "input": {
+            "trustedCount": 70,
+            "observerCount": 69,
+            "reportedP95Ms": 32,
+            "fixedNativeP95Ms": 31.612,
+            "fixedPopulation": 24,
+            "allNativeP95Ms": 29.509,
+            "allNativeP50Ms": 14.758,
+            "observerNativeP95": {
+              "ordinal": 67,
+              "startMs": 17854.83,
+              "durationMs": 29.509,
+              "inputDelayMs": 0.127,
+              "handlingMs": 0.036,
+              "afterHandlingMs": 29.346,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 0.207
+            },
+            "lastRootTotals": {
+              "requestStartMs": 17342.7,
+              "responseEndMs": 18262.1
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 59,
+                "startMs": 15721.324,
+                "durationMs": 14.419
+              },
+              {
+                "ordinal": 60,
+                "startMs": 15987.531,
+                "durationMs": 14.636
+              },
+              {
+                "ordinal": 61,
+                "startMs": 16255.688,
+                "durationMs": 13.815
+              },
+              {
+                "ordinal": 62,
+                "startMs": 16521.054,
+                "durationMs": 15.225
+              },
+              {
+                "ordinal": 63,
+                "startMs": 16789.804,
+                "durationMs": 11.998
+              },
+              {
+                "ordinal": 64,
+                "startMs": 17053.849,
+                "durationMs": 15.128
+              },
+              {
+                "ordinal": 65,
+                "startMs": 17319.923,
+                "durationMs": 15.456
+              },
+              {
+                "ordinal": 66,
+                "startMs": 17586.062,
+                "durationMs": 15.469
+              },
+              {
+                "ordinal": 67,
+                "startMs": 17854.83,
+                "durationMs": 29.509
+              },
+              {
+                "ordinal": 68,
+                "startMs": 18120.646,
+                "durationMs": 29.943
+              },
+              {
+                "ordinal": 69,
+                "startMs": 18386.039,
+                "durationMs": 15.956
+              },
+              {
+                "ordinal": 70,
+                "startMs": 18653.695,
+                "durationMs": 16.056
+              }
+            ]
+          }
+        },
+        {
+          "regime": "settled",
+          "ttfb": {
+            "navigationMs": 7.7,
+            "requestStartMs": 1.9,
+            "asgiMs": 5.035,
+            "assetMs": 0.245,
+            "metadata": {
+              "queueMs": 0.124,
+              "wallMs": 0.464,
+              "cpuMs": 0.283,
+              "resumeMs": 0.062
+            },
+            "inventoryReadMs": 1.206,
+            "inventoryThread": {
+              "queueMs": 0.735,
+              "wallMs": 0.237,
+              "cpuMs": 0.231,
+              "resumeMs": 0.099
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 279881,
+            "completeCoverage": true
+          },
+          "input": {
+            "trustedCount": 22,
+            "observerCount": 21,
+            "reportedP95Ms": 24,
+            "fixedNativeP95Ms": 16.114,
+            "fixedPopulation": 16,
+            "allNativeP95Ms": 22.392,
+            "allNativeP50Ms": 15.479,
+            "observerNativeP95": {
+              "ordinal": 1,
+              "startMs": 135.799,
+              "durationMs": 22.392,
+              "inputDelayMs": 6.675,
+              "handlingMs": 0.265,
+              "afterHandlingMs": 15.452,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 0.455
+            },
+            "lastRootTotals": {
+              "requestStartMs": 644.6,
+              "responseEndMs": 650.7
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 11,
+                "startMs": 2803.043,
+                "durationMs": 14.677
+              },
+              {
+                "ordinal": 12,
+                "startMs": 3068.556,
+                "durationMs": 15.479
+              },
+              {
+                "ordinal": 13,
+                "startMs": 3335.927,
+                "durationMs": 15.557
+              },
+              {
+                "ordinal": 14,
+                "startMs": 3607.643,
+                "durationMs": 9.581
+              },
+              {
+                "ordinal": 15,
+                "startMs": 3868.842,
+                "durationMs": 15.773
+              },
+              {
+                "ordinal": 16,
+                "startMs": 4135.647,
+                "durationMs": 14.991
+              },
+              {
+                "ordinal": 17,
+                "startMs": 4402.635,
+                "durationMs": 15.875
+              },
+              {
+                "ordinal": 18,
+                "startMs": 4669.414,
+                "durationMs": 15.628
+              },
+              {
+                "ordinal": 19,
+                "startMs": 4936.255,
+                "durationMs": 15.418
+              },
+              {
+                "ordinal": 20,
+                "startMs": 5203.008,
+                "durationMs": 14.662
+              },
+              {
+                "ordinal": 21,
+                "startMs": 5469.59,
+                "durationMs": 15.254
+              },
+              {
+                "ordinal": 22,
+                "startMs": 5736.396,
+                "durationMs": 14.786
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "arm": 7,
+      "pair": 2,
+      "mode": "ab",
+      "condition": "candidate",
+      "captures": [
+        {
+          "regime": "startup",
+          "ttfb": {
+            "navigationMs": 20.2,
+            "requestStartMs": 2.2,
+            "asgiMs": 15.278,
+            "assetMs": 0.216,
+            "metadata": {
+              "queueMs": 0.075,
+              "wallMs": 10.764,
+              "cpuMs": 0.605,
+              "resumeMs": 0.13
+            },
+            "inventoryReadMs": 0.63,
+            "inventoryThread": {
+              "queueMs": 0.049,
+              "wallMs": 0.236,
+              "cpuMs": 0.234,
+              "resumeMs": 0.152
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 21551,
+            "completeCoverage": false
+          },
+          "input": {
+            "trustedCount": 75,
+            "observerCount": 70,
+            "reportedP95Ms": 32,
+            "fixedNativeP95Ms": 15.79,
+            "fixedPopulation": 24,
+            "allNativeP95Ms": 31.224,
+            "allNativeP50Ms": 14.486,
+            "observerNativeP95": {
+              "ordinal": 75,
+              "startMs": 20015.364,
+              "durationMs": 31.224,
+              "inputDelayMs": 0.077,
+              "handlingMs": 0.017,
+              "afterHandlingMs": 31.13,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 0.137
+            },
+            "lastRootTotals": {
+              "requestStartMs": 18942.1,
+              "responseEndMs": 19629.3
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 64,
+                "startMs": 17098.8,
+                "durationMs": 15.255
+              },
+              {
+                "ordinal": 65,
+                "startMs": 17351.246,
+                "durationMs": 29.91
+              },
+              {
+                "ordinal": 66,
+                "startMs": 17615.673,
+                "durationMs": 15.53
+              },
+              {
+                "ordinal": 67,
+                "startMs": 17882.502,
+                "durationMs": 14.516
+              },
+              {
+                "ordinal": 68,
+                "startMs": 18148.876,
+                "durationMs": 15.42
+              },
+              {
+                "ordinal": 69,
+                "startMs": 18417.845,
+                "durationMs": 12.612
+              },
+              {
+                "ordinal": 70,
+                "startMs": 18681.711,
+                "durationMs": 15.091
+              },
+              {
+                "ordinal": 71,
+                "startMs": 18950.055,
+                "durationMs": 31.425
+              },
+              {
+                "ordinal": 72,
+                "startMs": 19215.58,
+                "durationMs": 30.712
+              },
+              {
+                "ordinal": 73,
+                "startMs": 19481.837,
+                "durationMs": 31.233
+              },
+              {
+                "ordinal": 74,
+                "startMs": 19748.988,
+                "durationMs": 30.623
+              },
+              {
+                "ordinal": 75,
+                "startMs": 20015.364,
+                "durationMs": 31.224
+              }
+            ]
+          }
+        },
+        {
+          "regime": "settled",
+          "ttfb": {
+            "navigationMs": 6.3,
+            "requestStartMs": 1.6,
+            "asgiMs": 3.87,
+            "assetMs": 0.203,
+            "metadata": {
+              "queueMs": 0.242,
+              "wallMs": 0.223,
+              "cpuMs": 0.22,
+              "resumeMs": 0.061
+            },
+            "inventoryReadMs": 0.545,
+            "inventoryThread": {
+              "queueMs": 0.065,
+              "wallMs": 0.237,
+              "cpuMs": 0.231,
+              "resumeMs": 0.092
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 279881,
+            "completeCoverage": true
+          },
+          "input": {
+            "trustedCount": 21,
+            "observerCount": 21,
+            "reportedP95Ms": 16,
+            "fixedNativeP95Ms": 16.193,
+            "fixedPopulation": 16,
+            "allNativeP95Ms": 16.193,
+            "allNativeP50Ms": 15.637,
+            "observerNativeP95": {
+              "ordinal": 7,
+              "startMs": 1812.803,
+              "durationMs": 16.193,
+              "inputDelayMs": 0.097,
+              "handlingMs": 0.017,
+              "afterHandlingMs": 16.079,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 0.21
+            },
+            "lastRootTotals": {
+              "requestStartMs": 601.8,
+              "responseEndMs": 619.4
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 10,
+                "startMs": 2613.826,
+                "durationMs": 14.906
+              },
+              {
+                "ordinal": 11,
+                "startMs": 2879.376,
+                "durationMs": 15.321
+              },
+              {
+                "ordinal": 12,
+                "startMs": 3146.582,
+                "durationMs": 15.595
+              },
+              {
+                "ordinal": 13,
+                "startMs": 3413.183,
+                "durationMs": 15.762
+              },
+              {
+                "ordinal": 14,
+                "startMs": 3679.348,
+                "durationMs": 15.637
+              },
+              {
+                "ordinal": 15,
+                "startMs": 3946.362,
+                "durationMs": 15.65
+              },
+              {
+                "ordinal": 16,
+                "startMs": 4212.908,
+                "durationMs": 15.851
+              },
+              {
+                "ordinal": 17,
+                "startMs": 4479.832,
+                "durationMs": 15.593
+              },
+              {
+                "ordinal": 18,
+                "startMs": 4745.971,
+                "durationMs": 15.757
+              },
+              {
+                "ordinal": 19,
+                "startMs": 5013.018,
+                "durationMs": 15.932
+              },
+              {
+                "ordinal": 20,
+                "startMs": 5279.619,
+                "durationMs": 15.509
+              },
+              {
+                "ordinal": 21,
+                "startMs": 5546.331,
+                "durationMs": 15.716
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "arm": 8,
+      "pair": 2,
+      "mode": "ab",
+      "condition": "control",
+      "captures": [
+        {
+          "regime": "startup",
+          "ttfb": {
+            "navigationMs": 13,
+            "requestStartMs": 1.8,
+            "asgiMs": 10.72,
+            "assetMs": 0.037,
+            "metadata": {
+              "queueMs": 0.044,
+              "wallMs": 1.004,
+              "cpuMs": 0.707,
+              "resumeMs": 0.105
+            },
+            "inventoryReadMs": 5.831,
+            "inventoryThread": {
+              "queueMs": 0.597,
+              "wallMs": 0.187,
+              "cpuMs": 0.185,
+              "resumeMs": 2.017
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 24388,
+            "completeCoverage": false
+          },
+          "input": {
+            "trustedCount": 72,
+            "observerCount": 65,
+            "reportedP95Ms": 16,
+            "fixedNativeP95Ms": 15.398,
+            "fixedPopulation": 24,
+            "allNativeP95Ms": 16.909,
+            "allNativeP50Ms": 14.346,
+            "observerNativeP95": {
+              "ordinal": 43,
+              "startMs": 11473.79,
+              "durationMs": 16.909,
+              "inputDelayMs": 0.13,
+              "handlingMs": 0.03,
+              "afterHandlingMs": 16.749,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 1.648
+            },
+            "lastRootTotals": {
+              "requestStartMs": 17858.1,
+              "responseEndMs": 18751.8
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 61,
+                "startMs": 16274.275,
+                "durationMs": 14.152
+              },
+              {
+                "ordinal": 62,
+                "startMs": 16540.45,
+                "durationMs": 14.828
+              },
+              {
+                "ordinal": 63,
+                "startMs": 16807.277,
+                "durationMs": 14.535
+              },
+              {
+                "ordinal": 64,
+                "startMs": 17073.355,
+                "durationMs": 14.366
+              },
+              {
+                "ordinal": 65,
+                "startMs": 17340.938,
+                "durationMs": 13.663
+              },
+              {
+                "ordinal": 66,
+                "startMs": 17606.043,
+                "durationMs": 15.958
+              },
+              {
+                "ordinal": 67,
+                "startMs": 17872.659,
+                "durationMs": 15.685
+              },
+              {
+                "ordinal": 68,
+                "startMs": 18140.144,
+                "durationMs": 14.553
+              },
+              {
+                "ordinal": 69,
+                "startMs": 18406.415,
+                "durationMs": 30.4
+              },
+              {
+                "ordinal": 70,
+                "startMs": 18672.697,
+                "durationMs": 30.894
+              },
+              {
+                "ordinal": 71,
+                "startMs": 18939.421,
+                "durationMs": 30.936
+              },
+              {
+                "ordinal": 72,
+                "startMs": 19209.365,
+                "durationMs": 11.23
+              }
+            ]
+          }
+        },
+        {
+          "regime": "settled",
+          "ttfb": {
+            "navigationMs": 7,
+            "requestStartMs": 1.8,
+            "asgiMs": 4.497,
+            "assetMs": 0.038,
+            "metadata": {
+              "queueMs": 0.134,
+              "wallMs": 0.529,
+              "cpuMs": 0.394,
+              "resumeMs": 0.125
+            },
+            "inventoryReadMs": 0.456,
+            "inventoryThread": {
+              "queueMs": 0.048,
+              "wallMs": 0.149,
+              "cpuMs": 0.148,
+              "resumeMs": 0.099
+            },
+            "rowsVisited": 11,
+            "entriesObserved": 279881,
+            "completeCoverage": true
+          },
+          "input": {
+            "trustedCount": 22,
+            "observerCount": 21,
+            "reportedP95Ms": 16,
+            "fixedNativeP95Ms": 16.349,
+            "fixedPopulation": 16,
+            "allNativeP95Ms": 16.349,
+            "allNativeP50Ms": 15.534,
+            "observerNativeP95": {
+              "ordinal": 5,
+              "startMs": 1204.038,
+              "durationMs": 16.349,
+              "inputDelayMs": 0.114,
+              "handlingMs": 0.028,
+              "afterHandlingMs": 16.207,
+              "endpoint": "presentation-feedback",
+              "coincidentPresentation": true,
+              "largestRecordedPostHandlingOverlapMs": 0.215
+            },
+            "lastRootTotals": {
+              "requestStartMs": 620.4,
+              "responseEndMs": 623.1
+            },
+            "finalTwelve": [
+              {
+                "ordinal": 11,
+                "startMs": 2804.582,
+                "durationMs": 15.731
+              },
+              {
+                "ordinal": 12,
+                "startMs": 3071.885,
+                "durationMs": 15.534
+              },
+              {
+                "ordinal": 13,
+                "startMs": 3338.294,
+                "durationMs": 15.521
+              },
+              {
+                "ordinal": 14,
+                "startMs": 3605.17,
+                "durationMs": 15.698
+              },
+              {
+                "ordinal": 15,
+                "startMs": 3872.489,
+                "durationMs": 14.649
+              },
+              {
+                "ordinal": 16,
+                "startMs": 4138.958,
+                "durationMs": 14.78
+              },
+              {
+                "ordinal": 17,
+                "startMs": 4404.761,
+                "durationMs": 16.001
+              },
+              {
+                "ordinal": 18,
+                "startMs": 4671.899,
+                "durationMs": 15.446
+              },
+              {
+                "ordinal": 19,
+                "startMs": 4938.592,
+                "durationMs": 14.724
+              },
+              {
+                "ordinal": 20,
+                "startMs": 5204.94,
+                "durationMs": 15.873
+              },
+              {
+                "ordinal": 21,
+                "startMs": 5472.523,
+                "durationMs": 14.479
+              },
+              {
+                "ordinal": 22,
+                "startMs": 5738.865,
+                "durationMs": 14.678
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

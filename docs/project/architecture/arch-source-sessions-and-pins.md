@@ -121,6 +121,15 @@ subject kind.
   `tests/test_plugin_content_reader.py` pins them against
   `git_content_failure_response`.
 
+A `DirectoryRef` adds a bounded shallow listing and root-contained relative resolution
+to this contract. Both providers supply exact names and canonical identities, including
+escaped Git names. Directory-derived reads stay on the captured `SourceSession`. A lease
+check on result and failure prevents a plugin request from publishing a response after
+its source has been replaced.
+Git enforces the raw tree-object bound and limits the decoded listing prefix.
+Directory-relative filesystem opens verify the captured root, avoid following links, and
+verify file fingerprints before and after the read.
+
 `resolve_path`, `resolve_directory`, `served_root`, and `open_content` are
 filesystem-only and raise `UnsupportedSourceCapabilityError` on a subject with no
 filesystem root. These calls add to the Python helper surface and leave the browser SDK
@@ -292,7 +301,7 @@ The functional rows `source.stale-pin-guard` and `source.history-landing` in the
 
 **View file and View on branch.** A diff’s file bar opens the file the change makes, its
 new side, in the main UI: **View file** on a commit’s diff, and **View on branch** on a
-pull request’s Changes while the diff shows the pull request’s head.
+pull request’s Changes and Docs while the diff shows the pull request’s head.
 The comparison document says which commit that side is at, so on a pin’s page the
 control is a link to its `/view/` address when the page shows that commit, and otherwise
 a button that switches the pin with `POST /api/source/pin`, naming the address so the
@@ -315,9 +324,11 @@ repository’s commit and a symbolic link’s would open its target.
 The pin is server-wide, so a switch from one tab moves every tab’s; a tab learns it when
 a data request is refused (`metabrowser:pin-changed`). A mounted diff then turns each
 link into the button that switches back, since the same `/view/` address now opens the
-other pin, and its rendered Markdown’s links to files of the head into plain text.
-A switch and the navigation after it are two steps, because a `/view/` address names no
-revision; that is a limit of this design, not something View on branch adds.
+other pin; its rendered Markdown’s links to files of the head open those files at the
+head on github.com instead, and each GitHub link it opened in place is the link the text
+wrote again (`closeHeadLinks` in `builtin_plugins/diff/diff-markdown.js`). A switch and
+the navigation after it are two steps, because a `/view/` address names no revision;
+that is a limit of this design, not something View on branch adds.
 `builtin_plugins/diff/diff-view-file.js` holds the rules in its header, and the parity
 rows `diff.view-file` and `diff.view-file-sides` pin them.
 
@@ -363,18 +374,35 @@ Which modes exist, what each shows, and why is [Open Modes](arch-open-modes.md).
   `RefNamespaces` in `cache/resolve.py` says where each kind is kept: a mirror’s
   branches are its origin’s under `refs/remotes/origin/`, a checkout’s are
   `refs/heads/`, and its remote-tracking branches are a third list, `kind=remote`.
-  `kinds` names the lists a subject has, `working_tree` is null for a mirror and
-  otherwise says whether the working tree is served, which branch `HEAD` is on, and the
-  folder’s `name` and `location`, as the page names the folder, and a row’s
-  `checked_out` marks that branch, which lists first.
-  Every ref is listed, the rest newest first by the committer date each row shows, then
-  by name, as a mirror’s are, and the answer is kept, within the same limits, under the
-  checkout’s ref state and the branch `HEAD` is on, as a mirror’s is under its store’s.
-  Each row has its commit and `committed_at`, the committer date a row’s age is read
-  from: a tag’s is its commit’s, by `for-each-ref`’s `*committerdate`, in the same one
-  process. The page shortens the commit as every line names one (`shortCommit` in
+  `kinds` names the lists a subject has, in the order of the chooser’s tabs: a
+  checkout’s begin with `working_tree`, which lists no ref.
+  `working_tree` is null for a mirror and otherwise says whether the working tree is
+  served, which branch `HEAD` is on and which commit it is at, and the folder’s `name`
+  and `location`, as the page names the folder, and a row’s `checked_out` marks that
+  branch. `repo_info_for_refs` uses Git’s repository identity for the ref version the
+  listing captures, including `HEAD` as Git resolves it.
+  The chooser’s lightweight Working Tree tab uses `kind=working_tree`, which reads
+  `HEAD` directly without running Git.
+  The page makes that same read when `HEAD_WATCH_PATH` says `HEAD` moved
+  ([File Watches](arch-live-delivery.md#file-watches)). The listing groups primary and
+  known default branches first and sorts each group by committer date, newest first,
+  then by name. Tags use the same date and name ordering.
+  Each row has its commit and `committed_at`. For a tag, `for-each-ref` reads the
+  committer date of the commit it names.
+  The page shortens the commit as every line names one (`shortCommit` in
   `static/formatters.js`), and keeps the folder’s `name` whole at the end of its
   `location`.
+- **Consistent ref reads.** `observed_answer` in `git/route_memo.py` admits a listing to
+  the memo only after the read validates the same observation on both sides.
+  Checkout and mirror listings use that boundary to keep the rows, checked-out commit,
+  recorded default branch and fetch state together.
+  The Git ref fingerprints and the store record stamp identify changes independently of
+  the displayed fetch time.
+  A repository whose refs cannot be fingerprinted can still answer without a memo entry.
+  If the read crosses a change after the bounded retry, the route returns
+  `source_refs_moved` with a retry hint.
+  The chooser keeps its previous rows and age and issues another GET under the current
+  request owner.
 - **Showing one.** `POST /api/source/pin` resolves a selection in the checkout’s refs
   with the mirror’s resolver, a branch, then a tag, then a remote-tracking branch, then
   a commit ID, never revision syntax, and `replace_owned_subject` attaches a
@@ -383,19 +411,20 @@ Which modes exist, what each shows, and why is [Open Modes](arch-open-modes.md).
   Nothing is fetched for a selection the checkout lacks.
   The folder’s inventory and watcher are not closed, so they are current when the
   working tree is served again.
-- **The Commits tab is the checkout’s.** The chooser is the Files tab’s, so while a
-  revision is served, the history routes, `/api/git/repo`, `/api/git/refs`,
-  `/api/git/summary`, and `/api/git/log`, read the folder as its working tree’s page
-  does (`history_git_location` in `git/routes.py`): `HEAD`, its upstream, and the trunk
-  refs, or every ref with `scope=all`. Those commands diff nothing, so no driver can
-  run, and each sets `log.showSignature=false`. A commit’s page and its diffs stay at
-  the revision’s store target (`session_git_location`), under the policies below.
-  Since none of these answers depends on the revision served, the guard answers a
-  checkout’s `/api/git/` routes whatever revision a page names, so a switch made in
-  another tab never stops a Commits tab.
-  A mirror’s Commits tab is independent of its pin in the same way: it walks the
-  origin’s default branch as the mirror holds it (`ServedMirror.default_tip`), and the
-  pin only when the mirror has recorded no default branch or no longer holds it.
+- **The Commits tab shows the revision.** The chooser heads the Files and Commits tabs
+  alike, and the history routes, `/api/git/repo`, `/api/git/refs`, `/api/git/summary`,
+  and `/api/git/log`, read the revision’s store target as a commit’s page and its diffs
+  do (`session_git_location` in `git/routes.py`), under the policies below: its commit’s
+  ancestry, or with `scope=all` every ref of the Git directory the revision is read
+  from, and a detached `HEAD` at the commit.
+  That directory is the checkout’s, except for an origin branch or tag read from the
+  origin’s store (`read_from` `origin`, set in `CheckoutRevisions.switch_pin`, as
+  [Open Modes](arch-open-modes.md) says when one is), whose `scope=all` lists only the
+  store’s refs: the origin’s branches and tags, without the checkout’s own branches.
+  A mirror’s Commits tab walks its pin the same way.
+  Since every one of these answers depends on the revision served, the guard refuses a
+  page’s `/api/git/` requests that name a revision no longer served, as it refuses its
+  tree’s, and the page offers to reload.
 - **Returning.** `{"working_tree": true}` on the same route calls
   `restore_filesystem_subject`, which attaches the folder under a new generation and
   then closes the revision’s batch readers.
@@ -472,9 +501,72 @@ Which modes exist, what each shows, and why is [Open Modes](arch-open-modes.md).
   one of its own at the foot of the pane, where every tab shows it: the Pulls tab’s
   requests and a comparison’s are refused as the Files tab’s are, and the selector is in
   the Files toolbar, which the other tabs hide.
-- **Not yet.** A revision of a checkout has no Pulls tab, and its branch list shows no
-  pull requests; a branch that moves while it is shown is not followed; and a revision
-  is read in place, never through a store that borrows the checkout’s objects.
+- **The origin’s branches and tags** are the exception to reading in place: they are
+  listed and served from the store Metabrowser keeps beside the checkout, which borrows
+  the checkout’s objects, and such a pin is fetched and followed as a mirror’s is
+  ([Origin Branches in a Repository Folder](arch-open-modes.md#origin-branches-in-a-repository-folder)).
+  `CheckoutRevisions.serves` answers for a revision of either, so the page of one is
+  still the folder’s. The refs envelope’s `origin` also describes a mirror’s store.
+  Its refresh state is part of the refs memo key, so a chooser observes a fetch starting
+  and finishing even when no ref moves.
+  The listing uses the same observation for the recorded default branch and last
+  successful fetch. A read that crosses a change follows the retry contract above.
+  Entering either origin-backed list requests a background fetch with
+  `POST /api/source/refresh` and `{"for": "refs"}`; the controller shares a pending
+  request and explicitly joins running work on a later visit, promoting quiet work.
+  Its later polls read only.
+  Local checkout lists do not fetch.
+  See [The Ref Selector](../../design-system.md#the-ref-selector).
+- **Revision reads.** The checkout serves a pinned commit of its own directly from its
+  own Git objects.
+- **Following a branch.** A revision served under one of the checkout’s own branches,
+  remote-tracking branches, or tags (`FOLLOWED_CHECKOUT_REFS` in
+  `checkout_revisions.py`) reads that ref, not one commit of it, as a mirror’s pin does
+  ([Following a Branch](arch-mirror-acquisition-and-refresh.md#following-a-branch)), so
+  it moves when the reader’s commit or the reader’s own fetch moves the ref.
+  Only a selection that names the ref, as `ref` or as `under`, follows it.
+  A commit opened by its ID alone stays: it is served under no ref, or under the ref
+  last served while it is that ref’s tip, so that the selector names the ref, and then
+  too `follows` is false.
+  Asking for the revision already served the other way changes only that.
+  The working tree is no revision.
+  - **The move is read, never fetched.** A visible page makes its own ask,
+    `POST /api/source/refresh` with `{"for": "page"}`, as often as its status says in
+    `probe_every_s` (`CHECKOUT_REFS_POLL_S`), and `CheckoutRevisions.observe` answers
+    it: it names the checkout’s
+    [ref state](arch-git.md#answers-kept-under-the-refs-state), one `stat` per ref file
+    and no Git process, and reads the ref with Git only when that state is not the one
+    it was last read under.
+    The ask names the state before it takes the locks a switch is made under, and takes
+    them only when the state changed; an ask within `CHECKOUT_REFS_FLOOR_S` of the last
+    reading, another visible page’s, is answered from memory.
+    The measurements of what an ask costs, and the reasoning that chose a poll by the
+    page over a watch of the Git directory, are beside the constant.
+  - **The server follows** with the mirror’s own step, `follow_served_ref` in
+    `mirror_refresh.py`: under the locks a switch is made under, it opens the ref’s new
+    commit and serves it under a new generation.
+    It records the new revision as the checkout’s before attaching it, as a switch does.
+    A ref the reader deleted keeps its last commit served, and `latest` is then null,
+    which the page’s row says: the branch no longer exists in the checkout, and the page
+    shows its last commit.
+  - **The page follows** as a mirror’s does: `static/source-freshness.js` sees the ref
+    it was drawn for served at another commit, asks the pin route for that ref with its
+    own `/view/` address, and goes where `view_href` says, the same file or folder when
+    the new commit has it, or the root.
+    A hidden page asks nothing, so a branch nobody is looking at is read again when its
+    page is shown.
+  - **The status** of such a revision has `follows` true and `latest`, the ref’s commit
+    as last read in the checkout, whether or not the folder keeps a store; `refreshable`
+    and the fetch fields are still the store’s alone, since nothing is fetched into a
+    checkout. A folder that keeps no store answers the ask with `200` and `probed` while
+    such a revision is served, and `409` otherwise, as before.
+    Where it keeps one, the same ask is also the store’s, which fetches a store older
+    than `FRESHNESS_WINDOW_S`, quietly.
+  - **Never written.** `tests/test_checkout_revisions.py` compares every entry under the
+    checkout, `.git` included, across an ask, a follow, and the new commit’s files.
+- **Pull requests.** A GitHub checkout’s Pulls tab and branch list use the same
+  repository catalog on the working tree and its pinned revisions.
+  Opening a pull request leaves the Files pin in place.
 
 ## How a Mirror’s Page Names Itself
 

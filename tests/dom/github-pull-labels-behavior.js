@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Browserless session: a pull request's page whose record names its labels alone, as one
 // cached before label colors does, while the repository's label set is read (`mb-varu`).
 //
@@ -153,7 +154,7 @@ function layout(model) {
 async function run() {
   const runtime = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   const steps = [];
 
   // The first read shows the labels named alone, with nothing cached: the page asks for the

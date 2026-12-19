@@ -13,7 +13,7 @@
 // It registers them over index.js's stubs, so a view looked up once they are here is the
 // renderer itself. Its exports, which index.js's `loadLogRenderers` answers, are what the
 // unknown-jsonl and event-log plugins draw with and what the shell's live tail appends
-// events with ("Declared Dependencies" in docs/plugins.md).
+// events with ("Declared Dependencies" in docs/plugin-sdk-reference.md).
 //
 // Helpers private to this file:
 //   renderLogEvent / renderFilterBar / renderSummary / logStat / fmtDuration
@@ -184,9 +184,10 @@ function renderLogEventHtml(evt, idx, state) {
     renderSummary(evt) +
     "</span>" +
     "</div>" +
+    '<div class="disclosure-slide" inert><div class="disclosure-slide-content">' +
     '<div class="log-event-raw" data-raw-idx="' +
     idx +
-    '"></div>' +
+    '"></div></div></div>' +
     "</div>"
   );
 }
@@ -333,8 +334,14 @@ function toggleKindFilter(kind, root, state) {
   });
 }
 
+// The filter bar's own element is bound, not the log around it (docs/plugin-sdk-reference.md, "Menus");
+// a log with one kind of event draws no bar.
 function bindFilterBar(container, state) {
-  return fc.bind(container, {
+  const bar = container.querySelector(".agent-log-filter-bar");
+  if (bar === null) {
+    return () => {};
+  }
+  return fc.bind(bar, {
     onChange(key, value, select) {
       if (key !== "agent-event-kind" || select !== "many") {
         return;

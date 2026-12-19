@@ -9,7 +9,7 @@ slow-request warning covers only requests; the work a page waits on after its re
 has returned, such as a pull request's refresh or a comparison's listing, is recorded
 only here. The specification is
 ``docs/project/specs/active/plan-2026-11-19-structured-event-log.md``, and
-``docs/realtime-debugging.md`` says how to read it.
+``docs/dev-realtime-debugging.md`` says how to read it.
 
 **Spans.** Each unit of work is a span with an integer ``span`` ID, unique within its
 process, and the ``parent`` span that was current where it started: a job started by a
@@ -164,7 +164,9 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 # GitHub's token prefixes (ghp_, gho_, ghu_, ghs_, ghr_) and fine-grained tokens.
 _TOKEN = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})\b")
-_URL_CREDENTIALS = re.compile(r"\b([a-z][a-z0-9+.-]*://)[^/\s@]+@", re.IGNORECASE)
+# To the last ``@`` before the host, as ``cache.lender.redact_userinfo`` reads a userinfo:
+# in ``https://me@example.com:token@host/`` the token is the userinfo's.
+_URL_CREDENTIALS = re.compile(r"\b([a-z][a-z0-9+.-]*://)[^/\s]+@", re.IGNORECASE)
 # A header's whole value; a scheme's credential; a named secret's value after : or =.
 _AUTH_HEADER = re.compile(r"(?i)\b((?:proxy-)?authorization)(\s*[:=]\s*)[^\r\n,;]*")
 _SCHEME_CREDENTIAL = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{4,}")
@@ -222,6 +224,7 @@ class Span:
     __slots__ = (
         "_ended",
         "_next_open_ms",
+        "_stopped",
         "attrs",
         "client",
         "id",
@@ -254,6 +257,7 @@ class Span:
         self.started = time.perf_counter()
         self.started_wall = time.time()
         self._next_open_ms = OPEN_AFTER_MS
+        self._stopped: float | None = None
         self._ended = False
 
     @property
@@ -261,7 +265,20 @@ class Span:
         return self._ended
 
     def age_ms(self, now: float | None = None) -> float:
+        if self._stopped is not None:
+            return (self._stopped - self.started) * 1000
         return ((time.perf_counter() if now is None else now) - self.started) * 1000
+
+    def stop(self) -> None:
+        """Stop the span's clock: its duration ends here, however much later it ends.
+
+        Work that reads what the span's work returned, to add it to the span's record,
+        stops the clock first, so the reading is not counted as the work's time: a ``gh``
+        span reads GitHub's answer after gh exits (``builtin_plugins/github/gh.py``).
+        """
+
+        if self._stopped is None:
+            self._stopped = time.perf_counter()
 
     def set(self, **attrs: Any) -> None:
         """Add *attrs* to what the span's end record carries."""
@@ -302,6 +319,9 @@ class _NullSpan(Span):
         return None
 
     def note_failure(self, state: str, message: str | None = None) -> None:
+        return None
+
+    def stop(self) -> None:
         return None
 
     def end(self, outcome: Outcome = "ok", **attrs: Any) -> None:

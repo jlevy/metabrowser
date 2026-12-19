@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // The conversation's description is final at its first paint: the exact production page
 // holds that paint for the Markdown it asked for, within its bound, and a revisit, or a
 // refreshed record with the same text, paints the render an earlier page kept. Layout is
@@ -7,7 +8,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { Element, recorded, root, settle, perf } = require("./github-pull-page-mount-behavior.js");
-const { refHelpers } = require("./sdk-ref-fixture.js");
+const { agesFrom, refHelpers } = require("./sdk-ref-fixture.js");
 
 const pagePath = path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js");
 
@@ -132,7 +133,7 @@ function host() {
           ensureAsset: async () => {},
           loadKpressAssets: async () => {},
           ...refHelpers(document),
-          formatAge: how.formatAge ?? (() => ({ label: "now", className: "age" })),
+          ...agesFrom(document, how.formatAge ?? (() => ({ label: "now", className: "age" }))),
           formatTimestamp: () => "now",
           navigation: { href: () => "/view/" },
           sourceKind: () => "git_revision",
@@ -332,7 +333,7 @@ async function heldTabKeys(page) {
       ensureKindAssets: async () => {},
       loadKpressAssets: async () => {},
       ...refHelpers(globalThis.document),
-      formatAge: () => ({ label: "now", className: "age" }),
+      ...agesFrom(globalThis.document, () => ({ label: "now", className: "age" })),
       formatTimestamp: () => "now",
       navigation: { href: () => "/view/" },
       sourceKind: () => "git_revision",
@@ -374,8 +375,8 @@ async function heldTabKeys(page) {
       strip = stackKeys();
     }
   });
-  // The stack menus at the end of the header's author row, past the strut that holds its
-  // height.
+  // The stack menus at the end of the header's row of ages, before Refresh's slot, past the
+  // strut that holds its height.
   const stackMenus = () =>
     container
       .querySelector(".github-pull-stacks")
@@ -412,7 +413,7 @@ async function heldTabKeys(page) {
       : `opened the ${route?.tab || "conversation"} route`;
   };
   const live = () =>
-    ["conversation", "files", "checks"].filter((id) =>
+    ["conversation", "docs", "files", "checks"].filter((id) =>
       registry.isLive(`plugin.github.pull.tab.${id}`),
     );
   // Where the tab column is: out of the page, in it but inert, or in it and live.
@@ -464,7 +465,11 @@ async function heldTabKeys(page) {
   };
   assert.equal(whileHeld.holding, true, "the landing's first paint is held");
   assert.equal(whileHeld.tabColumn, "live", "the header does not wait for the body");
-  assert.deepEqual(whileHeld.live, ["conversation", "files", "checks"], "all three while held");
+  assert.deepEqual(
+    whileHeld.live,
+    ["conversation", "docs", "files", "checks"],
+    "all four while held",
+  );
   assert.equal(whileHeld.stackMenus, 1, "the header paints its stack menu while the body waits");
   assert.notEqual(whileHeld.stackKeys, "none", "Control-N and Control-P are live while held");
   while (markdown.length > 0) {
@@ -488,7 +493,11 @@ async function heldTabKeys(page) {
     "control-n": press("n", { ctrlKey: true }),
     "control-p": press("p", { ctrlKey: true }),
   };
-  assert.deepEqual(released.live, ["conversation", "files", "checks"], "all three at release");
+  assert.deepEqual(
+    released.live,
+    ["conversation", "docs", "files", "checks"],
+    "all four at release",
+  );
   assert.equal(released.stackMenus, 1, "the stack menu stays at release");
   assert.equal(
     released.strip,
@@ -506,7 +515,7 @@ async function heldTabKeys(page) {
 }
 
 async function run() {
-  const page = await import(pathToFileURL(pagePath).href);
+  const page = await import(pathToFileURL(pagePath).href).then(withOperationalRequests);
   const facts = {};
   const first = envelope("a".repeat(64), "first text");
   const session = host();
@@ -1083,7 +1092,7 @@ async function run() {
   // list saw a later update; an older list leaves the record's own.
   const states = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-state.js")).href
-  );
+  ).then(withOperationalRequests);
   const badge = async (listedAt) => {
     const cached = envelope("d".repeat(64), "first text");
     cached.state = "stale";
@@ -1093,7 +1102,9 @@ async function run() {
       draft: false,
       updated_at: "2026-09-17T12:00:00Z",
     });
-    states.noteListed(cached.source, [{ number: 7, state: "merged", updatedAt: listedAt }]);
+    states.noteListed(cached.source, "closed", [
+      { number: 7, state: "merged", updatedAt: listedAt },
+    ]);
     session.current = cached;
     const opened = session.mount(page, cached);
     // Read in the mount's own task: the first paint of the header.
@@ -1106,10 +1117,11 @@ async function run() {
     opened.handle.dispose();
     return text;
   };
-  facts.listedState = {
-    newerList: await badge("2026-09-18T00:00:00Z"),
-    olderList: await badge("2026-09-16T00:00:00Z"),
-  };
+  // The older list first: a list's answer older than what is noted of a row replaces nothing
+  // (`noteListed`), so the newer one, second, is still news.
+  const olderList = await badge("2026-09-16T00:00:00Z");
+  const newerList = await badge("2026-09-18T00:00:00Z");
+  facts.listedState = { newerList, olderList };
 
   // Changes with rendered Markdown stays out of sight until its first screen settles, or
   // its bound passes, and is ready only then.
@@ -1168,7 +1180,7 @@ async function run() {
         }),
         loadKpressAssets: async () => {},
         ...refHelpers(document),
-        formatAge: () => ({ label: "now", className: "age" }),
+        ...agesFrom(document, () => ({ label: "now", className: "age" })),
         formatTimestamp: () => "now",
         navigation: { href: () => "/view/" },
         sourceKind: () => "git_revision",
@@ -1219,7 +1231,9 @@ async function run() {
 
   // The kept renders are bounded by count and by characters, the oldest dropped first, and
   // descriptions apart from the other parts, so a long conversation keeps them.
-  const bounds = await import(`${pathToFileURL(pagePath).href}?bounds`);
+  const bounds = await import(`${pathToFileURL(pagePath).href}?bounds`).then(
+    withOperationalRequests,
+  );
   bounds.rememberRendered("s", 1, "body", "a description", { html: "d", assets: { kept: 1 } });
   for (let index = 0; index < bounds.RENDERED_PARTS + 10; index += 1) {
     bounds.rememberRendered("s", 1, `issue_comment/${index}`, `text ${index}`, { html: "x" });

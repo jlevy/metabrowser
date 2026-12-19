@@ -13,7 +13,11 @@ its own. The second is the cascade, which only a browser resolves:
 headless Chrome and reads the computed weight, face, size, and ink of a prefix and of the
 rest of its title, and of a title with no prefix, on each.
 
-Without Chrome the second skips (``require_chrome`` in ``tests/required_tools.py``).
+The same production Quick Search fixture also holds one pull response while its real
+in-memory catalog gains files. Native input, hit testing, focus, and Enter prove those
+new rows are visible and open the selected file before that response settles.
+
+Without Chrome the browser test skips (``require_chrome`` in ``tests/required_tools.py``).
 """
 
 from __future__ import annotations
@@ -46,24 +50,21 @@ pytestmark = pytest.mark.timeout(LIFECYCLE_S + 10)
 # Each surface that shows a commit's or a pull request's title, and how its source draws
 # the title: through the SDK's titleNodes, the shell's titleNodes, or titleHtml.
 SURFACES = (
-    # A Pulls row, drawn and patched.
+    # A Pulls row, drawn and patched by the member row's builder (stack-member-row.js, below).
     (
         PLUGINS / "github" / "pulls-panel.js",
-        'h("span", { class: "github-pulls-title" }, mb.titleNodes(row.title))',
+        "stackMemberRow(heading, mb.titleNodes, rowAuthor, PULLS_RUN)",
     ),
-    (
-        PLUGINS / "github" / "pulls-panel.js",
-        "entry.title.replaceChildren(...mb.titleNodes(row.title));",
-    ),
-    # The pull request page's title, the record's or, cold, its Pulls row's; its stack menu's
-    # members; and its Conversation's commits.
+    # The pull request page's title, the record's or, cold, its Pulls row's; the member row of
+    # its stack menu and of a stack's page (stack-member-row.js); and its Conversation's
+    # commits.
     (
         PLUGINS / "github" / "pull-page.js",
-        'h("span", { class: "github-pull-title-text" }, mb.titleNodes(title))',
+        "titleHeading(pullStateIcon(state, { named: false }), mb.titleNodes(title), number)",
     ),
     (
-        PLUGINS / "github" / "pull-page.js",
-        "row.title.replaceChildren(\n          ...deps.titleNodes(",
+        PLUGINS / "github" / "stack-member-row.js",
+        "title.replaceChildren(...titleNodes(words));",
     ),
     (PLUGINS / "github" / "pull-page.js", "titleNodes: mb.titleNodes,"),
     (

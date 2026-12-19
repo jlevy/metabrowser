@@ -155,6 +155,46 @@ import Testing
         #expect(gitHub.decideNewWindow(url("file:///etc/hosts")) == .cancel)
         #expect(gitHub.decideNewWindow(nil) == .cancel)
     }
+
+    @Test func anOrdinaryPreviewNeverHandsPageRequestsToAnotherApplication() throws {
+        let page = try #require(WebSite.preview("https://example.org/docs"))
+        let preview = WebViewPolicy(site: page.site)
+        let next = url("https://example.org/next")
+        #expect(preview.decide(next, isMainFrame: true, byUser: false) == .allow)
+        #expect(preview.decideNewWindow(next) == .allow)
+        // A script-submitted form can arrive with byUser=true. Neither classification,
+        // popup handling, Command-click, nor a download may dispatch to another app.
+        for destination in [next, url("https://elsewhere.example/docs"), url("mailto:help@example.org")] {
+            for byUser in [false, true] {
+                for isMainFrame in [false, true] {
+                    for shouldDownload in [false, true] {
+                        for wantsNewWindow in [false, true] {
+                            let decision = preview.decide(
+                                destination, isMainFrame: isMainFrame, byUser: byUser,
+                                shouldDownload: shouldDownload, wantsNewWindow: wantsNewWindow)
+                            #expect(decision != .openExternally(destination))
+                        }
+                    }
+                }
+            }
+            #expect(preview.decideNewWindow(destination) != .openExternally(destination))
+            #expect(preview.decideResponse(destination, .download) == .cancel)
+        }
+        #expect(preview.decide(url("https://elsewhere.example/docs"), isMainFrame: true, byUser: true) == .cancel)
+    }
+
+    @Test func anOrdinaryPreviewRequiresAWebOriginForItsMainFrame() throws {
+        let page = try #require(WebSite.preview("https://example.org/docs"))
+        let preview = WebViewPolicy(site: page.site)
+        for address in ["about:blank", "blob:https://example.org/id", "data:text/html,<p>Replacement</p>"] {
+            let document = url(address)
+            for byUser in [false, true] {
+                #expect(preview.decide(document, isMainFrame: true, byUser: byUser) == .cancel)
+                #expect(preview.decide(document, isMainFrame: false, byUser: byUser) == .allow)
+            }
+            #expect(gitHub.decide(document, isMainFrame: true, byUser: false) == .allow)
+        }
+    }
 }
 
 @Suite struct WebPaneStateTests {
@@ -361,6 +401,26 @@ import Testing
         #expect(request.page.url.absoluteString == href)
         #expect(request.link == CGRect(x: 880.5, y: 12, width: 100, height: 24))
         #expect(request.viewportWidth == 1000)
+    }
+
+    @Test func anExternalPreviewKeepsTheOriginalURLAndStaysOnItsOrigin() throws {
+        let href = "https://example.org:8443/docs?q=1#anchor"
+        let request = try #require(WebViewRequests.Request([
+            "href": href, "external": true, "rect": [10, 20, 30, 40], "viewportWidth": 600,
+        ] as [String: Any]))
+        let original = try #require(URL(string: href))
+        let policy = WebViewPolicy(site: request.page.site)
+        #expect(request.page.url == original)
+        #expect(policy.staysInView(original))
+        #expect(policy.staysInView(try #require(URL(string: "https://example.org:8443/another-page"))))
+        for address in [
+            "https://example.org/guide", "http://example.org:8443/guide", "https://docs.example.org:8443/guide",
+        ] {
+            #expect(!policy.staysInView(try #require(URL(string: address))))
+        }
+        #expect(policy.decideResponse(original, .download) == .cancel)
+        #expect(WebSite.preview("mailto:someone@example.org") == nil)
+        #expect(WebSite.preview("https://user@example.org") == nil)
     }
 
     @Test func aMessageOfAnotherShapeIsDropped() {

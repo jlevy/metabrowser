@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 const repoRoot = path.resolve(process.argv[2]);
 const failures = [];
@@ -117,6 +118,55 @@ for (const name of [
     "styles share freshness",
     age(now / 1000 - 7200).className === age(now / 1000 - 7200, { style: "relative" }).className,
   );
+  // The one age builder: whatever a call site asks, the drawn age carries the primitive's
+  // own class beside the call site's, and telling it again swaps that class alone. Telling
+  // an age again is the SDK views' (plugin-sdk-views.js), run here on the same clock.
+  const { ageLabel, ageLabelHtml } = sandbox.MetabrowserFormatters;
+  const sdk = createSdkSandbox();
+  sdk.Date = sandbox.Date;
+  const { retellAge } = sdk.metabrowser;
+  const element = () => {
+    const attributes = new Map();
+    return {
+      textContent: "",
+      getAttribute: (name) => attributes.get(name) ?? null,
+      setAttribute: (name, value) => attributes.set(name, String(value)),
+    };
+  };
+  const doc = { createElement: element };
+  const hourAgo = now / 1000 - 7200;
+  const drawn = ageLabel(doc, hourAgo, { className: "row-age", tip: "exact" });
+  check(
+    "a drawn age carries the primitive's class after the call site's",
+    drawn.getAttribute("class") === `row-age ${age(hourAgo).className}` &&
+      drawn.textContent === age(hourAgo).label &&
+      drawn.getAttribute("data-tip-text") === "exact",
+    drawn.getAttribute("class"),
+  );
+  const told = retellAge(drawn, now / 1000 - 30 * 86400);
+  check(
+    "telling an age again swaps its class and keeps the call site's",
+    told === age(now / 1000 - 30 * 86400).label &&
+      drawn.getAttribute("class") === `row-age ${age(now / 1000 - 30 * 86400).className}`,
+    drawn.getAttribute("class"),
+  );
+  retellAge(drawn, null);
+  check(
+    "an age with no time is empty and has no freshness class",
+    drawn.textContent === "" && drawn.getAttribute("class") === "row-age",
+    drawn.getAttribute("class"),
+  );
+  check(
+    "the markup and the element agree",
+    ageLabelHtml(hourAgo, { className: "row-age", tip: '<"x">' }) ===
+      `<span class="row-age ${age(hourAgo).className}" data-tip-text="&lt;&quot;x&quot;&gt;">${age(hourAgo).label}</span>` &&
+      ageLabelHtml(0, { className: "row-age" }) === "",
+  );
+  check(
+    "an age is told as of the time it is given",
+    age(hourAgo + 7200 - 600, { now: (now + 0) / 1000 }).label === "10m" &&
+      age(1000, { now: 1000 + 3 * 86400, style: "relative" }).label === "3d ago",
+  );
   sandbox.Date = Date;
   const retryable = sandbox.MetabrowserRequestErrors.classifyRequestError(
     new sandbox.MetabrowserRequestErrors.RequestError("safe", { status: 503 }),
@@ -151,6 +201,75 @@ for (const name of [
   watchResolvers[1]({ revision: 2 });
   await new Promise((resolve) => setImmediate(resolve));
   watch.dispose();
+
+  // An explicit reread during a background fetch waits for the next cycle it requested.
+  const requestedReads = [];
+  const updates = [];
+  const errors = [];
+  const requestedWatch = sandbox.MetabrowserInventoryScope.createInventoryWatch(
+    "src",
+    {
+      fetch: (signal) =>
+        new Promise((resolve, reject) => requestedReads.push({ resolve, reject, signal })),
+      onError: (error) => errors.push(error.message),
+    },
+    (value) => updates.push(value.revision),
+  );
+  let explicitSettled = false;
+  const requested = requestedWatch.refresh();
+  const sameRequest = requestedWatch.refresh() === requested;
+  void requested.then(() => {
+    explicitSettled = true;
+  });
+  dispatch("metabrowser:inventory-change", { paths: ["src/a.py"] });
+  const automatic = timers;
+  timers = [];
+  for (const callback of automatic) {
+    callback();
+  }
+  requestedReads[0].resolve({ revision: 1 });
+  await new Promise((resolve) => setImmediate(resolve));
+  check(
+    "explicit rereads share the queued cycle and wait for its result",
+    sameRequest && !explicitSettled && requestedReads.length === 2,
+  );
+  requestedReads[1]?.resolve({ revision: 2 });
+  await new Promise((resolve) => setImmediate(resolve));
+  check(
+    "the queued result settles the request and covers prior automatic changes",
+    explicitSettled && updates.join(",") === "1,2" && requestedReads.length === 2,
+  );
+
+  let failureSettled = false;
+  void requestedWatch.refresh().then(() => {
+    failureSettled = true;
+  });
+  requestedReads[2]?.reject(new Error("inventory read failed"));
+  await new Promise((resolve) => setImmediate(resolve));
+  check(
+    "a failed explicit cycle reports its error and settles",
+    failureSettled && errors.join(",") === "inventory read failed",
+  );
+
+  let disposalSettled = 0;
+  void requestedWatch.refresh().then(() => {
+    disposalSettled += 1;
+  });
+  void requestedWatch.refresh().then(() => {
+    disposalSettled += 1;
+  });
+  requestedWatch.dispose();
+  await new Promise((resolve) => setImmediate(resolve));
+  check(
+    "disposal settles running and queued explicit reads without waiting for fetch",
+    disposalSettled === 2 && requestedReads[3]?.signal.aborted === true,
+  );
+  requestedReads[3]?.resolve({ revision: 3 });
+  await new Promise((resolve) => setImmediate(resolve));
+  check(
+    "a disposed watcher neither publishes its late result nor starts the queued read",
+    updates.join(",") === "1,2" && requestedReads.length === 4,
+  );
 
   // A crawl emits inventory changes continuously. A debounce that restarted
   // on every one would never fire until the stream paused, freezing a
@@ -254,6 +373,356 @@ for (const name of [
   unsubscribeActive();
   unsubscribeActive();
   store.dispose();
+
+  // Live-update SDK primitives: comparison resolution, transition state machine, mount claim,
+  // virtualized scroll anchor, and DOM scroll anchor.
+  const {
+    createMountClaim,
+    resolveLiveComparison,
+    transitionLiveComparison,
+    anchoredScrollTop,
+    preserveScrollAnchor,
+  } = require("./sdk-sandbox.js").createSdkSandbox().metabrowser;
+  check(
+    "live comparison waits with neither drawn nor next",
+    resolveLiveComparison({ drawnKey: null, nextKey: null }) === "wait",
+  );
+  check(
+    "live comparison shows first arrival",
+    resolveLiveComparison({ drawnKey: null, nextKey: "a" }) === "show",
+  );
+  check(
+    "live comparison keeps drawn when next absent or unchanged",
+    resolveLiveComparison({ drawnKey: "a", nextKey: null }) === "keep" &&
+      resolveLiveComparison({ drawnKey: "a", nextKey: "a" }) === "keep",
+  );
+  check(
+    "live comparison keeps equivalent pair when retained and follows when evicted",
+    resolveLiveComparison({ drawnKey: "a", nextKey: "b", equivalent: true, kept: true }) ===
+      "keep" &&
+      resolveLiveComparison({ drawnKey: "a", nextKey: "b", equivalent: true, kept: false }) ===
+        "follow",
+  );
+  check(
+    "live comparison holds only while pending and retained, and follows when settled or evicted",
+    resolveLiveComparison({ drawnKey: "a", nextKey: "b", pending: true, kept: true }) === "hold" &&
+      resolveLiveComparison({ drawnKey: "a", nextKey: "b", pending: true, kept: false }) ===
+        "follow" &&
+      resolveLiveComparison({ drawnKey: "a", nextKey: "b", pending: false, kept: true }) ===
+        "follow",
+  );
+  check(
+    "live comparison offers strictly when explicitly pinned",
+    resolveLiveComparison({ drawnKey: "a", nextKey: "b", pinned: true }) === "offer" &&
+      resolveLiveComparison({ drawnKey: "a", nextKey: "b", pinned: false }) === "follow",
+  );
+  // createMountClaim: stale completions dispose immediately; replacement & invalidate dispose once.
+  {
+    const disposed = [];
+    const makeHandle = (id) => ({
+      id,
+      dispose() {
+        disposed.push(id);
+      },
+    });
+    const mount = createMountClaim();
+    const tA1 = mount.claim();
+    const tB = mount.claim();
+    check(
+      "createMountClaim invalidates superseded token",
+      !mount.isCurrent(tA1) && mount.isCurrent(tB),
+    );
+    const hB = makeHandle("B");
+    check(
+      "createMountClaim commits active token",
+      mount.commit(tB, hB) === true && mount.currentHandle() === hB,
+    );
+    const tA2 = mount.claim();
+    const hA2 = makeHandle("A2");
+    check("createMountClaim replaces previous active handle once", mount.commit(tA2, hA2) === true);
+    check(
+      "createMountClaim disposed replaced handle B once",
+      disposed.join(",") === "B",
+      disposed.join(","),
+    );
+    const hA1 = makeHandle("A1");
+    check(
+      "createMountClaim rejects stale A1 and disposes it centrally",
+      mount.commit(tA1, hA1) === false,
+    );
+    check(
+      "createMountClaim kept A2 active and disposed stale A1",
+      mount.currentHandle() === hA2 && disposed.join(",") === "B,A1",
+      disposed.join(","),
+    );
+    mount.invalidate();
+    mount.invalidate();
+    check(
+      "createMountClaim invalidate disposes active A2 exactly once",
+      mount.currentHandle() === null && disposed.join(",") === "B,A1,A2",
+      disposed.join(","),
+    );
+
+    // B3: commit() is re-entrancy-safe under invalidate(), claim()+commit(), and throwing dispose().
+    const m1 = createMountClaim();
+    const log1 = [];
+    const r1 = m1.claim();
+    m1.commit(r1, {
+      dispose() {
+        log1.push("H1");
+        m1.invalidate();
+      },
+    });
+    const r2 = m1.claim();
+    const ok1 = m1.commit(r2, {
+      dispose() {
+        log1.push("H2");
+      },
+    });
+    check(
+      "createMountClaim commit handles re-entrant invalidate without double-dispose or stale install",
+      ok1 === false && m1.currentHandle() === null && log1.join(",") === "H1,H2",
+      `${ok1} ${log1.join(",")}`,
+    );
+
+    const m2 = createMountClaim();
+    const log2 = [];
+    const h3 = {
+      id: "H3",
+      dispose() {
+        log2.push("H3");
+      },
+    };
+    const s1 = m2.claim();
+    m2.commit(s1, {
+      dispose() {
+        log2.push("H1");
+        const s3 = m2.claim();
+        m2.commit(s3, h3);
+      },
+    });
+    const s2 = m2.claim();
+    const ok2 = m2.commit(s2, {
+      dispose() {
+        log2.push("H2");
+      },
+    });
+    check(
+      "createMountClaim commit handles re-entrant claim+commit without leaking H3",
+      ok2 === false && m2.currentHandle() === h3 && log2.join(",") === "H1,H2",
+      `${ok2} ${m2.currentHandle()?.id} ${log2.join(",")}`,
+    );
+
+    const m3 = createMountClaim();
+    const log3 = [];
+    const e1 = m3.claim();
+    m3.commit(e1, {
+      dispose() {
+        log3.push("H1");
+        throw new Error("boom");
+      },
+    });
+    const e2 = m3.claim();
+    let threw = false;
+    try {
+      m3.commit(e2, {
+        dispose() {
+          log3.push("H2");
+        },
+      });
+    } catch {
+      threw = true;
+    }
+    check(
+      "createMountClaim commit clears active and disposes incoming handle when previous dispose throws",
+      threw && m3.currentHandle() === null && log3.join(",") === "H1,H2",
+      `${threw} ${log3.join(",")}`,
+    );
+  }
+  // transitionLiveComparison: unified view/history/offer invariants (D6, D8).
+  {
+    const A = { key: "A" };
+    const B = { key: "B" };
+    const C = { key: "C" };
+    let st = { drawn: null, pinned: false, followed: null, offer: null };
+    st = transitionLiveComparison(st, { type: "answer", next: A });
+    check(
+      "transitionLiveComparison shows first comparison unpinned without offer",
+      st.action === "show" &&
+        st.drawn === A &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: B });
+    check(
+      "transitionLiveComparison auto-follows B and records earlier A without offer",
+      st.action === "follow" &&
+        st.drawn === B &&
+        !st.pinned &&
+        st.followed === A &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "goBack" });
+    check(
+      "transitionLiveComparison goBack is the sole creator of pinned state and offers B",
+      st.action === "goBack" &&
+        st.drawn === A &&
+        st.pinned &&
+        st.followed === null &&
+        st.offer === B,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: C });
+    check(
+      "transitionLiveComparison offer always targets latest comparison C while pinned at A",
+      st.action === "offer" && st.drawn === A && st.pinned && st.offer === C,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: A });
+    check(
+      "transitionLiveComparison clears pin and obsolete offer when upstream reverts to A",
+      st.action === "keep" &&
+        st.drawn === A &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "answer", next: C });
+    check(
+      "transitionLiveComparison auto-follows next push C after reversion cleared pin",
+      st.action === "follow" &&
+        st.drawn === C &&
+        !st.pinned &&
+        st.followed === A &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "retireEarlier" });
+    check(
+      "transitionLiveComparison retireEarlier clears dead earlier link while keeping drawn C",
+      st.action === "retireEarlier" &&
+        st.drawn === C &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "goBack", target: A, offer: C });
+    st = transitionLiveComparison(st, { type: "takeLatest" });
+    check(
+      "transitionLiveComparison takeLatest adopts latest C and clears pin and offer",
+      st.action === "takeLatest" &&
+        st.drawn === C &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    st = transitionLiveComparison(st, { type: "reset" });
+    check(
+      "transitionLiveComparison reset clears all state",
+      st.action === "reset" &&
+        st.drawn === null &&
+        !st.pinned &&
+        st.followed === null &&
+        st.offer === null,
+    );
+    // B4: goBack with candidateOffer matching earlier while drawn differs returns "follow", never "keep".
+    const revertedGoBack = transitionLiveComparison(
+      { drawn: B, pinned: false, followed: A, offer: null },
+      { type: "goBack", offer: A },
+    );
+    check(
+      "transitionLiveComparison goBack returns follow when offer already reverted to earlier",
+      revertedGoBack.action === "follow" &&
+        revertedGoBack.drawn === A &&
+        !revertedGoBack.pinned &&
+        revertedGoBack.followed === null &&
+        revertedGoBack.offer === null,
+      JSON.stringify(revertedGoBack),
+    );
+  }
+  check(
+    "anchoredScrollTop preserves virtual row offset and clamps at 0",
+    anchoredScrollTop({ anchorIndex: 12, rowHeight: 24, offset: 6, fallbackTop: 50 }) === 294 &&
+      anchoredScrollTop({ anchorIndex: -1, rowHeight: 24, offset: 6, fallbackTop: 50 }) === 50 &&
+      anchoredScrollTop({ anchorIndex: 0, rowHeight: 24, offset: -10, fallbackTop: 50 }) === 0,
+  );
+  check(
+    "anchoredScrollTop rejects non-finite inputs with a finite fallback",
+    anchoredScrollTop({ anchorIndex: Number.NaN, rowHeight: 24, offset: 0, fallbackTop: 50 }) ===
+      50 &&
+      anchoredScrollTop({
+        anchorIndex: 2,
+        rowHeight: Number.POSITIVE_INFINITY,
+        offset: 0,
+        fallbackTop: 50,
+      }) === 50 &&
+      anchoredScrollTop({ anchorIndex: 2, rowHeight: 24, offset: Number.NaN, fallbackTop: 50 }) ===
+        50 &&
+      anchoredScrollTop({ anchorIndex: -1, rowHeight: 24, offset: 0, fallbackTop: Number.NaN }) ===
+        0 &&
+      anchoredScrollTop({
+        anchorIndex: -1,
+        rowHeight: 24,
+        offset: 0,
+        fallbackTop: Number.POSITIVE_INFINITY,
+      }) === 0 &&
+      anchoredScrollTop({ anchorIndex: 1e308, rowHeight: 10, offset: 0, fallbackTop: 40 }) === 40,
+  );
+  let anchorTop = 100;
+  const scroller = {
+    scrollTop: 240,
+    getBoundingClientRect: () => ({ top: 20 }),
+  };
+  const anchorNode = {
+    isConnected: true,
+    getBoundingClientRect: () => ({ top: anchorTop }),
+  };
+  preserveScrollAnchor(
+    scroller,
+    () => anchorNode,
+    () => {
+      anchorTop += 72;
+    },
+  );
+  check(
+    "preserveScrollAnchor compensates scrollTop when content inserts above anchor",
+    scroller.scrollTop === 312,
+    String(scroller.scrollTop),
+  );
+  const topScroller = {
+    scrollTop: 0,
+    getBoundingClientRect: () => ({ top: 20 }),
+  };
+  preserveScrollAnchor(
+    topScroller,
+    () => anchorNode,
+    () => {
+      anchorTop += 48;
+    },
+  );
+  check(
+    "preserveScrollAnchor leaves scrollTop at 0 when reader is already at top",
+    topScroller.scrollTop === 0,
+    String(topScroller.scrollTop),
+  );
+  const detachedScroller = {
+    scrollTop: 200,
+    getBoundingClientRect: () => ({ top: 0 }),
+  };
+  let detachedMutated = false;
+  preserveScrollAnchor(
+    detachedScroller,
+    () => ({
+      element: { isConnected: false, getBoundingClientRect: () => ({ top: 0 }) },
+      resolve: () => ({ isConnected: true, getBoundingClientRect: () => ({ top: 320 }) }),
+    }),
+    () => {
+      detachedMutated = true;
+    },
+  );
+  check(
+    "preserveScrollAnchor skips scroll adjustment when before anchor is disconnected",
+    detachedMutated && detachedScroller.scrollTop === 200,
+    String(detachedScroller.scrollTop),
+  );
 
   if (failures.length) {
     console.error(`browser primitives FAILURES:\n- ${failures.join("\n- ")}`);

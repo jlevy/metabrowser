@@ -10,7 +10,7 @@
 // hands to a memo states it directly.
 //
 // The session counts those code units and the catalog reads that back them, so
-// a bound holds on any machine (see docs/large-content-rendering.md).
+// a bound holds on any machine (see docs/arch-large-content-rendering.md).
 
 const assert = require("node:assert");
 

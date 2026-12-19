@@ -261,8 +261,10 @@ def test_recording_is_what_the_servers_answer(
     assert recorded["page_at_parent"] == {"pin": ids["first"], "ref": None}
     head = recorded["switch_head"]
     assert (head["status"], head["body"]["view_href"]) == (200, recorded["views"]["new_name"])
-    # Back on the branch's tip by its ID, the server serves the branch again.
+    # Back on the branch's tip by its ID, the server serves the branch again, and the commit
+    # asked for by its ID stays put when the branch moves (mb-cww9).
     assert head["body"]["status"]["ref"] == "refs/remotes/origin/trunk"
+    assert head["body"]["status"]["follows"] is False
     assert recorded["switch_readme"]["body"]["view_href"] == recorded["views"]["readme"]
     # Named under the pull request's head, the same commit is the pull request's.
     on_branch = recorded["switch_on_branch"]
@@ -287,7 +289,7 @@ def test_recording_is_what_the_servers_answer(
 def test_only_a_pinned_page_asks_for_the_view_file_module() -> None:
     """A served folder's diff requests what it did on v0.11.0; a pin's first diff adds one.
 
-    ``docs/development.md`` records the tier: a static import of ``diff-view-file.js``
+    ``docs/dev-workflow.md`` records the tier: a static import of ``diff-view-file.js``
     made every folder's first diff wait for a module it never calls.
     """
 
@@ -295,6 +297,8 @@ def test_only_a_pinned_page_asks_for_the_view_file_module() -> None:
     folder, asked, pinned = steps[0], steps[1], steps[2]
     assert folder["step"] == "a served folder's page has no controls"
     assert folder["modules"] == [
+        # The diff's fold bar, which rendered Markdown's folds share (diff-fold.js).
+        "diff-fold.js",
         "diff-intraline.js",
         "diff-model.js",
         "diff-render-model.js",
@@ -324,7 +328,7 @@ def test_a_module_that_does_not_load_is_said_and_logged() -> None:
     steps = {step["step"]: step for step in run_session(SESSION)["steps"]}
     failed = steps["a page whose module does not load says so, and logs the request"]
     assert failed["bars"] == {}
-    assert failed["failure"] == ["Could not load this diff. Refresh the page to try again."]
+    assert failed["failure"] == ["Could not load this diff. Reload the page to try again."]
     assert failed["logged"] == [
         "metabrowser diff: view load failed · diff/view-file"
         " · Failed to fetch dynamically imported module"

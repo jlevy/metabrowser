@@ -58,8 +58,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:someone-else",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -136,8 +138,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "all",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:someone-else",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -154,7 +158,7 @@ status: 200
   },
   "count_at": "2026-09-17T12:00:00Z",
   "catalog_fetched": 102,
-  "generation": "00000000000000000000000000000001:1",
+  "generation": "00000000000000000000000000000001:2",
   "fetched": 102,
   "complete": true,
   "truncated": false,
@@ -219,8 +223,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:someone-else",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -244,6 +250,42 @@ status: 200
   "limit": 4,
   "next_after": null,
   "rows": [
+    {
+      "number": 6,
+      "title": "Work item 6",
+      "state": "open",
+      "draft": false,
+      "merged_at": null,
+      "author": "contributor",
+      "author_avatar_url": null,
+      "created_at": "2026-09-17T08:06:00Z",
+      "updated_at": "2026-09-17T08:06:00Z",
+      "closed_at": null,
+      "base_ref": "topic",
+      "head_ref": "work-6",
+      "head_repository": "octo/demo",
+      "labels": [],
+      "head_oid": "0000000000000000000000000000000000000000",
+      "merged": false
+    },
+    {
+      "number": 5,
+      "title": "Work item 5",
+      "state": "open",
+      "draft": false,
+      "merged_at": null,
+      "author": "contributor",
+      "author_avatar_url": null,
+      "created_at": "2026-09-17T08:05:00Z",
+      "updated_at": "2026-09-17T08:05:00Z",
+      "closed_at": null,
+      "base_ref": "topic",
+      "head_ref": "work-5",
+      "head_repository": "octo/demo",
+      "labels": [],
+      "head_oid": "0000000000000000000000000000000000000000",
+      "merged": false
+    },
     {
       "number": 10,
       "title": "WIP: draft the next page",
@@ -281,7 +323,94 @@ status: 200
       ],
       "head_oid": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a",
       "merged": false
-    },
+    }
+  ]
+}
+? 0
+```
+
+## Test: `limit=0` answers the envelope alone
+
+```console
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=0'
+api: /api/plugin/github/pulls?limit=0
+status: 200
+{
+  "state": "stale",
+  "reason": null,
+  "source": "https://github.com/octo/demo",
+  "list": "open",
+  "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
+  "reader": "gh:someone-else",
+  "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
+  "refreshing": false,
+  "last_refresh": {
+    "outcome": "succeeded",
+    "message": null,
+    "reset_at": null,
+    "at": "2026-09-17T12:00:00Z"
+  },
+  "total": 100,
+  "repository_total": 102,
+  "filter_totals": {
+    "all": 102,
+    "open": 100,
+    "closed": 2
+  },
+  "count_at": "2026-09-17T12:00:00Z",
+  "catalog_fetched": 102,
+  "generation": "00000000000000000000000000000001:0",
+  "fetched": 100,
+  "complete": true,
+  "truncated": false,
+  "limit": 0,
+  "next_after": null,
+  "rows": []
+}
+? 0
+```
+
+## Test: a list another account fetched is shown as it is, labelled with its reader
+
+```console
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=open&after=11&limit=2'
+api: /api/plugin/github/pulls?state=open&after=11&limit=2
+status: 200
+{
+  "state": "stale",
+  "reason": null,
+  "source": "https://github.com/octo/demo",
+  "list": "open",
+  "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
+  "reader": "gh:someone-else",
+  "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
+  "refreshing": false,
+  "last_refresh": {
+    "outcome": "succeeded",
+    "message": null,
+    "reset_at": null,
+    "at": "2026-09-17T12:00:00Z"
+  },
+  "total": 100,
+  "repository_total": 102,
+  "filter_totals": {
+    "all": 102,
+    "open": 100,
+    "closed": 2
+  },
+  "count_at": "2026-09-17T12:00:00Z",
+  "catalog_fetched": 102,
+  "generation": "00000000000000000000000000000001:0",
+  "fetched": 100,
+  "complete": true,
+  "truncated": false,
+  "limit": 2,
+  "next_after": 5,
+  "rows": [
     {
       "number": 6,
       "title": "Work item 6",
@@ -323,127 +452,6 @@ status: 200
 ? 0
 ```
 
-## Test: `limit=0` answers the envelope alone
-
-```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=0'
-api: /api/plugin/github/pulls?limit=0
-status: 200
-{
-  "state": "stale",
-  "reason": null,
-  "source": "https://github.com/octo/demo",
-  "list": "open",
-  "fetched_at": "2026-09-17T12:00:00Z",
-  "reader": "gh:someone-else",
-  "fresh_for_s": 60.0,
-  "refreshing": false,
-  "last_refresh": {
-    "outcome": "succeeded",
-    "message": null,
-    "reset_at": null,
-    "at": "2026-09-17T12:00:00Z"
-  },
-  "total": 100,
-  "repository_total": 102,
-  "filter_totals": {
-    "all": 102,
-    "open": 100,
-    "closed": 2
-  },
-  "count_at": "2026-09-17T12:00:00Z",
-  "catalog_fetched": 102,
-  "generation": "00000000000000000000000000000001:0",
-  "fetched": 100,
-  "complete": true,
-  "truncated": false,
-  "limit": 0,
-  "next_after": null,
-  "rows": []
-}
-? 0
-```
-
-## Test: a list another account fetched is shown as it is, labelled with its reader
-
-```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=open&after=11&limit=2'
-api: /api/plugin/github/pulls?state=open&after=11&limit=2
-status: 200
-{
-  "state": "stale",
-  "reason": null,
-  "source": "https://github.com/octo/demo",
-  "list": "open",
-  "fetched_at": "2026-09-17T12:00:00Z",
-  "reader": "gh:someone-else",
-  "fresh_for_s": 60.0,
-  "refreshing": false,
-  "last_refresh": {
-    "outcome": "succeeded",
-    "message": null,
-    "reset_at": null,
-    "at": "2026-09-17T12:00:00Z"
-  },
-  "total": 100,
-  "repository_total": 102,
-  "filter_totals": {
-    "all": 102,
-    "open": 100,
-    "closed": 2
-  },
-  "count_at": "2026-09-17T12:00:00Z",
-  "catalog_fetched": 102,
-  "generation": "00000000000000000000000000000001:0",
-  "fetched": 100,
-  "complete": true,
-  "truncated": false,
-  "limit": 2,
-  "next_after": 7,
-  "rows": [
-    {
-      "number": 10,
-      "title": "WIP: draft the next page",
-      "state": "open",
-      "draft": true,
-      "merged_at": null,
-      "author": "maintainer",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
-      "updated_at": "2026-09-16T17:39:01Z",
-      "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "wip",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "7a7d6596e515735d244dc1d942463c95851e139c",
-      "merged": false
-    },
-    {
-      "number": 7,
-      "title": "Count to two in the app",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "forker",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
-      "updated_at": "2026-09-16T17:39:01Z",
-      "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "count-to-two",
-      "head_repository": "forker/demo",
-      "labels": [
-        "enhancement"
-      ],
-      "head_oid": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a",
-      "merged": false
-    }
-  ]
-}
-? 0
-```
-
 ## Test: Closed rows come from the shared catalog without fetching
 
 ```console
@@ -456,8 +464,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "closed",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:someone-else",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -576,8 +586,10 @@ status: 200
   "source": null,
   "list": "open",
   "fetched_at": null,
+  "checked_at": null,
   "reader": null,
   "fresh_for_s": 60.0,
+  "probe_every_s": null,
   "refreshing": false,
   "last_refresh": null,
   "total": null,
@@ -633,6 +645,19 @@ status: 200
     "tag"
   ],
   "working_tree": null,
+  "origin": {
+    "state": "ready",
+    "reason": null,
+    "detail": null,
+    "address": null,
+    "last_fetch_at": "[TIMESTAMP]",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "[TIMESTAMP]"
+    },
+    "refreshing": false
+  },
   "pull_requests": {
     "state": "ready",
     "complete": true,
@@ -688,6 +713,19 @@ status: 200
     "tag"
   ],
   "working_tree": null,
+  "origin": {
+    "state": "ready",
+    "reason": null,
+    "detail": null,
+    "address": null,
+    "last_fetch_at": "[TIMESTAMP]",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "[TIMESTAMP]"
+    },
+    "refreshing": false
+  },
   "pull_requests": {
     "state": "ready",
     "complete": true,
@@ -730,6 +768,19 @@ status: 200
     "tag"
   ],
   "working_tree": null,
+  "origin": {
+    "state": "ready",
+    "reason": null,
+    "detail": null,
+    "address": null,
+    "last_fetch_at": "[TIMESTAMP]",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "[TIMESTAMP]"
+    },
+    "refreshing": false
+  },
   "pull_requests": {
     "state": "ready",
     "complete": true,
@@ -775,6 +826,19 @@ status: 200
     "tag"
   ],
   "working_tree": null,
+  "origin": {
+    "state": "ready",
+    "reason": null,
+    "detail": null,
+    "address": null,
+    "last_fetch_at": "[TIMESTAMP]",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "[TIMESTAMP]"
+    },
+    "refreshing": false
+  },
   "pull_requests": {
     "state": "ready",
     "complete": true,
@@ -801,6 +865,19 @@ status: 200
     "tag"
   ],
   "working_tree": null,
+  "origin": {
+    "state": "ready",
+    "reason": null,
+    "detail": null,
+    "address": null,
+    "last_fetch_at": "[TIMESTAMP]",
+    "last_outcome": {
+      "operation": "acquire",
+      "outcome": "succeeded",
+      "at": "[TIMESTAMP]"
+    },
+    "refreshing": false
+  },
   "pull_requests": null,
   "refs": []
 }
@@ -871,8 +948,10 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": "2026-09-17T12:00:00Z",
+    "checked_at": null,
     "reader": "gh:someone-else",
     "fresh_for_s": 60.0,
+    "probe_every_s": 10.0,
     "refreshing": true,
     "last_refresh": {
       "outcome": "succeeded",
@@ -897,7 +976,9 @@ status: 202
     "next_after": null,
     "rows": []
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "started",
+  "status_scan_at": null
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -907,8 +988,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:someone-else",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "gh_failed",
@@ -954,8 +1037,10 @@ status: 200
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": "2026-09-17T12:00:00Z",
+    "checked_at": null,
     "reader": "gh:someone-else",
     "fresh_for_s": 60.0,
+    "probe_every_s": 10.0,
     "refreshing": false,
     "last_refresh": {
       "outcome": "gh_failed",
@@ -980,7 +1065,9 @@ status: 200
     "next_after": null,
     "rows": []
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "not_due",
+  "status_scan_at": "[TIMESTAMP]"
 }
 ? 0
 ```

@@ -39,7 +39,8 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
     }
 
     @Test func readsTheReportMetabPrints() throws {
-        let report = try report(transcript("metab --doctor --json"))
+        let output = try transcript("metab --doctor --json")
+        let report = try report(output)
         #expect(report.ok)
         #expect(report.hasChecks)
         #expect(
@@ -50,13 +51,21 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
         let eventLog = try #require(report.rows.first { $0.id == "event_log" })
         #expect(eventLog.title == "Event log")
         #expect(eventLog.details.map(\.name).prefix(2) == ["directory", "source"])
-        #expect(report.rows[0].summary == "16 plugins and the packaged cache record contracts check out")
+        let json = try JSONSerialization.jsonObject(with: Data(output.joined(separator: "\n").utf8))
+        let payload = try #require(json as? [String: Any])
+        let checks = try #require(payload["checks"] as? [[String: Any]])
+        let plugins = try #require(checks.first { $0["id"] as? String == "plugins" })
+        #expect(report.rows[0].summary == plugins["summary"] as? String)
         #expect(report.rows[1].title == "Opening from a terminal")
         let git = try #require(report.rows.first { $0.id == "git" })
         #expect(git.title == "Git")
         #expect(git.summary == "git version 2.56.1, which meets every floor")
-        #expect(git.details.map(\.name) == ["executable", "version", "file ages"])
-        #expect(git.details.last?.value == "available")
+        let gitCheck = try #require(checks.first { $0["id"] as? String == "git" })
+        let gitDetails = try #require(gitCheck["details"] as? [[String: String]])
+        #expect(git.details == (try gitDetails.map {
+            DoctorReport.Detail(name: try #require($0["name"]), value: try #require($0["value"]))
+        }))
+        #expect(git.details.first { $0.name == "file ages" }?.value == "available")
         let github = try #require(report.rows.last)
         #expect(github.details.first?.value == "[FAKE_GH] (version 2.98.0; needs 2.81.0 or later)")
         #expect(github.remedy == nil)
@@ -236,6 +245,29 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
             """)
     }
 
+    /// A copied diagnosis identifies the exact selected executable and the app context,
+    /// without copying unrelated inherited values such as authenticated proxy URLs.
+    @Test func copiedContextNamesTheActualCommandAndOnlyDiagnosticEnvironment() {
+        let setup = RuntimeSetup(
+            runtime: Runtime(executable: "/Volumes/Tools/Pat's metab", version: "0.13.0", source: .chosen),
+            tools: ToolPaths(git: "/opt/git/bin/git"))
+        let spec = DoctorRun.spec(
+            setup: setup,
+            inherited: [
+                "HOME": "/Volumes/Home", "HTTP_PROXY": "https://private:secret@proxy.invalid",
+                "METABROWSER_CONFIG_DIR": "/Volumes/Home/Config", "GH_TOKEN": "do-not-copy",
+            ],
+            appBundle: "/Applications/Metabrowser Dev.app")
+        let context = DoctorRun.context(spec: spec).joined(separator: "\n")
+        #expect(context.contains(#"command: '/Volumes/Tools/Pat'\''s metab' --doctor --json"#))
+        #expect(context.contains("PATH: /opt/git/bin:/usr/bin:/bin:/usr/sbin:/sbin"))
+        #expect(context.contains("METABROWSER_DOCTOR_APP: /Applications/Metabrowser Dev.app"))
+        #expect(context.contains("METABROWSER_CONFIG_DIR: /Volumes/Home/Config"))
+        #expect(context.contains("terminal"), "a terminal rerun may have another environment")
+        #expect(!context.contains("private:secret"))
+        #expect(!context.contains("do-not-copy"))
+    }
+
     @Test func theRunIsTheDoctorsJSONWithTheAppsTools() {
         let setup = RuntimeSetup(
             runtime: Runtime(executable: "/opt/metab", version: "0.13.0", source: .chosen),
@@ -248,5 +280,27 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
         #expect(spec.arguments == ["--doctor", "--json"])
         #expect(spec.environment["PATH"]?.hasPrefix("/opt/homebrew/bin") == true)
         #expect(spec.environment[DoctorRun.appVariable] == "/Applications/Metabrowser.app", "this app, never an inherited one")
+    }
+
+    @Test(arguments: ["\n", "\t", "\u{001B}", "\u{0085}", "\u{202E}", "\u{200B}", "\u{3164}", "\u{2800}", "\u{00A0}", "\u{2028}"])
+    func invisiblePathsAreShownSafelyAndNeverOfferedAsShellCommands(_ invisible: String) {
+        let path = "/opt/\(invisible)metab"
+        let setup = RuntimeSetup(
+            runtime: Runtime(executable: path, version: MetabRequirement.minimum, source: .chosen), tools: ToolPaths())
+        let spec = DoctorRun.spec(setup: setup, inherited: ["HOME": "/Volumes/Home/\(invisible)user"], appBundle: "/Applications/Metabrowser.app")
+        #expect(DoctorRun.copyableCommand(spec: spec) == nil)
+        let context = DoctorRun.context(spec: spec).joined(separator: "\n")
+        #expect(context.contains("command: unavailable"))
+        #expect(!context.contains(path))
+        #expect(context.contains("HOME: /Volumes/Home/\u{FFFD}user"))
+        let app = AppIdentity(infoDictionary: ["CFBundleName": "Metabrowser"])
+        #expect(DoctorRun.header(app: app, setup: setup).last?.contains(path) == false)
+    }
+
+    @Test(arguments: ["/opt/Pat's metab", "/opt/日本語/metab", "/opt/❤️/metab", "/opt/1️⃣/metab"])
+    func visiblePathsKeepTheirExactQuotedCommand(_ path: String) {
+        let spec = LaunchSpec(executable: path, arguments: DoctorRun.arguments, environment: [:])
+        #expect(DoctorRun.copyableCommand(spec: spec) == spec.commandLine)
+        #expect(DoctorRun.display(path) == path)
     }
 }

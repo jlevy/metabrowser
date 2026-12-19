@@ -38,6 +38,11 @@
   // rows is enough that the page usually lands before the user reaches
   // the end.
   const PAGE_AHEAD_PX = 240;
+  // Consecutive `history_stale` answers automatically retried in place before
+  // surfacing a retryable page failure, so a repo mutating faster than a walk
+  // can complete never loops unboundedly ("Automatic Live Updates" in
+  // docs/design-system.md).
+  const MAX_STALE_AUTO_REFRESHES = 2;
 
   /**
    * The panel's whole mutable state. Kept in one object so a reload can
@@ -55,7 +60,7 @@
    * @property {number | null} failedPage Logical page whose request failed.
    * @property {string | null} retryCursor Cursor retained for an in-place retry.
    * @property {boolean} retryInitial Whether the failed request starts a session.
-   * @property {boolean} stale The server answered that this walk's refs moved.
+   * @property {boolean} retryStaleRefresh Whether Retry should start a fresh in-place walk.
    * @property {boolean} endReached Git reported the real end of this session.
    * @property {string | null} headRevision
    * @property {string | null} headRef
@@ -89,7 +94,7 @@
       failedPage: null,
       retryCursor: null,
       retryInitial: false,
-      stale: false,
+      retryStaleRefresh: false,
       endReached: false,
       headRevision: null,
       headRef: null,
@@ -200,6 +205,8 @@
    * @property {Promise<unknown> | undefined} comparison
    * @property {AbortController | null} controller
    * @property {boolean} speculative
+   * @property {boolean} settled Its detail, assets, and comparison have each settled, so
+   *   replacing it aborts no request (`prefetchCommit`).
    */
   /** @type {RevisionPreparation | null} */
   let preparationSlot = null;
@@ -215,6 +222,9 @@
   /** @type {Promise<boolean> | null} */
   let viewHelpersPending = null;
   let refreshing = false;
+  // While a reader's Refresh reads the history again, the rows on screen stay as they are
+  // until the new walk reaches them (refreshHistory, `inPlace`): nothing paints the panel.
+  let paintHeld = false;
   // How many of ensureHistory's HEAD reads are on their way, by the history generation
   // each began in. While one of the current generation is, its walk may be about to be
   // replaced, so a waiting newest landing is not answered from it (selectNewestWhenReady).
@@ -223,6 +233,9 @@
   /** @type {Map<number, number>} */
   const headReads = new Map();
   let recoveringSession = false;
+  let staleAutoRefreshes = 0;
+  /** @type {{shown: boolean, ordinal: number, offsetPx: number, through: number} | null} */
+  let staleRecoveryPlace = null;
   /** @type {{start: number, end: number} | null} */
   let wantedRange = null;
   /** @type {Promise<void> | null} */
@@ -452,11 +465,10 @@
    * out-of-root files, and bounds remain siblings because they describe the
    * rendered change rather than the commit's identity and message.
    *
-   * The page's summary is a page header, as a pull request's is, in the same order and
-   * type (docs/design-system.md, "Page Headers"): the subject, then one line each for the
-   * author, the revision and its refs, where a pull request has its branches, and the age,
-   * where a pull request has its row of ages, then the Diff summary; every line under the
-   * subject is at the body size. The hover card keeps its one line of metadata.
+   * The detail uses the shared page-header type and spacing (docs/design-system.md,
+   * "Page Headers"). Its subject is followed by the author, the revision and its refs,
+   * the committed age, the size line, and the Diff summary. The hover card keeps its
+   * one line of metadata.
    *
    * @param {MetabrowserGitCommitDetail} detail
    * @param {{compact?: boolean, size?: MetabrowserGitChangeSize | null}} [options] *size* is
@@ -508,10 +520,11 @@
     }
     revisionGroup += "</span>";
     const author = commit.author?.name || "";
-    const age =
-      `<span class="git-commit-age ${escapeHtml(ageClass(commit.committed_at))}"` +
-      (compact ? "" : ` data-tip-text="${escapeHtml(exactTime(commit.committed_at))}"`) +
-      `>${escapeHtml(relativeAge(commit.committed_at, { style: "relative" }))}</span>`;
+    const age = ageHtml(commit.committed_at, {
+      style: "relative",
+      className: "git-commit-age",
+      ...(compact ? {} : { tip: exactTime(commit.committed_at) }),
+    });
     if (compact) {
       html += `<div class="git-commit-meta">${revisionGroup}`;
       html += `<span class="actor-name git-commit-author">${escapeHtml(author)}</span>${age}</div>`;
@@ -537,7 +550,7 @@
       // and the size when `placeCommitSize` has it. None where the detail has no count.
       if (commitTotals(stats) !== null) {
         const kept = sizeCache.get(commit.id) ?? null;
-        html += `<div class="git-commit-size page-header-line">${commitSizeLineHtml(stats, kept)}</div>`;
+        html += `<div class="git-commit-size page-header-line page-header-size">${commitSizeLineHtml(stats, kept)}</div>`;
       }
       html += `<div class="git-commit-diff-summary metabrowser-diff-host page-header-line">${renderCommitTotals(stats)}</div>`;
     }
@@ -565,26 +578,16 @@
   }
 
   /**
-   * Compact relative age, matching the tree's convention.
+   * A commit's age as markup, from the shell's one age builder, so it reads and is inked
+   * exactly as a file's: same abbreviations, same freshness class (docs/design-system.md,
+   * "Age"). `options.className` places it; "" where the time is not known.
    *
    * @param {number} epochSeconds
-   * @param {{style?: "compact" | "relative"}} [options]
+   * @param {{style?: "compact" | "relative", className?: string, tip?: string}} [options]
    * @returns {string}
    */
-  function relativeAge(epochSeconds, options) {
-    // The shared age primitive, so a commit's age reads exactly like a
-    // file's: same abbreviations, same freshness tiers.
-    return window.MetabrowserFormatters?.age(epochSeconds, options)?.label ?? "";
-  }
-
-  /**
-   * The age's freshness class, so the colour convention holds here too.
-   *
-   * @param {number} epochSeconds
-   * @returns {string}
-   */
-  function ageClass(epochSeconds) {
-    return window.MetabrowserFormatters?.ageClass(epochSeconds) ?? "";
+  function ageHtml(epochSeconds, options) {
+    return window.MetabrowserFormatters?.ageLabelHtml(epochSeconds, options) ?? "";
   }
 
   /**
@@ -796,10 +799,12 @@
     state.loadingPage = expectedPage;
     state.failed = false;
     state.failedPage = null;
+    state.retryStaleRefresh = false;
     renderPanel();
     const requestGeneration = historyGeneration;
     const requestState = state;
     let recoverSession = false;
+    let staleRefresh = false;
     let loaded = false;
     try {
       /** @type {Record<string, string>} */
@@ -824,10 +829,15 @@
         }
         recoverSession = failure === "recover";
         if (failure === "stale") {
-          state.stale = true;
           // The refs moved, and a replace ref or a graft among them changes a commit's
           // first parent, so a kept comparison may no longer be the answer.
           clearComparisonCache();
+          if (!refreshing && staleAutoRefreshes < MAX_STALE_AUTO_REFRESHES) {
+            staleRefresh = true;
+            staleAutoRefreshes += 1;
+          } else {
+            state.retryStaleRefresh = true;
+          }
         }
         throw new Error(`HTTP ${response.status}`);
       }
@@ -858,13 +868,18 @@
       }
       state.retryCursor = null;
       state.retryInitial = false;
+      state.retryStaleRefresh = false;
+      if (!refreshing && (!options.initial || state.endReached)) {
+        staleAutoRefreshes = 0;
+        staleRecoveryPlace = null;
+      }
       loaded = true;
     } catch {
       if (
         requestGeneration === historyGeneration &&
         state === requestState &&
         !recoverSession &&
-        !state.stale
+        !staleRefresh
       ) {
         state.failed = true;
         state.failedPage = expectedPage;
@@ -875,12 +890,21 @@
       if (requestGeneration === historyGeneration && state === requestState) {
         state.loading = false;
         state.loadingPage = null;
-        renderPanel();
-        selectNewestWhenReady();
+        if (!recoverSession && !staleRefresh) {
+          renderPanel();
+          selectNewestWhenReady();
+        }
       }
     }
     if (recoverSession && requestGeneration === historyGeneration && state === requestState) {
       await recoverHistorySession();
+    } else if (staleRefresh && requestGeneration === historyGeneration && state === requestState) {
+      await refreshHistory({
+        inPlace: true,
+        selectedId: state.selectedId,
+        supersede: true,
+        _stale: true,
+      });
     }
     return loaded;
   }
@@ -974,7 +998,7 @@
           return;
         }
         renderVirtualRows(true);
-        if (state.failed || state.stale) {
+        if (state.failed) {
           wantedRange = null;
         }
       }
@@ -1249,6 +1273,84 @@
     }
   }
 
+  // ── A commit as another surface names it ───────────────────
+  //
+  // A link to a commit elsewhere on the page, in a rendered document or a pull request's
+  // text, shows a card of the commit when the pointer rests on it
+  // (static/link-preview-providers.js). The card reads the commit here, from the panel's own
+  // detail cache and missing set, so a rest on the link, a hover on the commit's row, and a
+  // click on either share one request, and a commit the repository lacks is asked for once.
+
+  /** What `commitSummary` answers for a commit the server said the repository lacks. */
+  const MISSING_COMMIT = Object.freeze({
+    subject: null,
+    author: null,
+    committedAt: null,
+    missing: true,
+  });
+
+  /**
+   * A commit's subject, author, and commit time, or that the repository lacks it.
+   *
+   * It answers from the detail cache, from a read already on its way, or with one
+   * `GET /api/git/commit/<id>`, which the panel then keeps for the commit's row and page. A
+   * kept detail from an earlier history session serves too: only its refs can have moved,
+   * and the summary names none. A commit the server answered `commit_not_found` for answers
+   * missing with no request, until the panel's Refresh or a fetch clears that answer. Only a
+   * full commit ID is read, as it names the same commit later; any other revision, a read
+   * that fails, and a root that is not a repository answer null, and a read that fails is
+   * read again the next time. Nothing here fetches from origin: offering that is a commit
+   * page's (`openMissingCommit`), never a card's.
+   *
+   * @param {string} revision
+   * @returns {Promise<MetabrowserGitCommitSummary | null>}
+   */
+  async function commitSummary(revision) {
+    const kept = keptCommitSummary(revision);
+    if (kept !== null || !FULL_COMMIT_ID.test(revision)) {
+      return kept;
+    }
+    const detail = await fetchCommitDetail(revision);
+    if (detail === null) {
+      return missingRevisions.has(revision) ? MISSING_COMMIT : null;
+    }
+    return summaryOf(detail);
+  }
+
+  /**
+   * What `commitSummary` answers for *revision* from what the panel holds now, with no read:
+   * its kept detail, or that the server said the repository lacks it, and null otherwise.
+   * A card shows it as the pointer arrives (static/link-preview-providers.js), so what the
+   * panel keeps, and clears, is what the card says.
+   *
+   * @param {string} revision
+   * @returns {MetabrowserGitCommitSummary | null}
+   */
+  function keptCommitSummary(revision) {
+    if (!FULL_COMMIT_ID.test(revision)) {
+      return null;
+    }
+    if (missingRevisions.has(revision)) {
+      return MISSING_COMMIT;
+    }
+    const detail = detailCache.get(revision);
+    return detail === undefined ? null : summaryOf(detail);
+  }
+
+  /**
+   * @param {MetabrowserGitCommitDetail} detail
+   * @returns {MetabrowserGitCommitSummary}
+   */
+  function summaryOf(detail) {
+    const { subject, author, committed_at: committedAt } = detail.commit;
+    return {
+      subject,
+      author: author?.name || null,
+      committedAt: Number.isFinite(committedAt) && committedAt > 0 ? committedAt : null,
+      missing: false,
+    };
+  }
+
   // ── Commit bodies as Markdown ──────────────────────────────
 
   /**
@@ -1256,10 +1358,13 @@
    * (src/metabrowser/git/message.py), as a pull request's description takes it from its own
    * route: KPress's render, reduced to the inert allowlist on the server, and here again by
    * static/inert-html.js, which builds the nodes the page inserts; the trailers as written,
-   * a block of their own lines; and the base the body's links resolve against. Or the
-   * message stays as written, with the sentence that says why when one is owed.
+   * a block of their own lines; the base the body's links resolve against; and what its
+   * links into the served repository open, the resolver `metabrowser.loadRepositoryLinks()`
+   * answered while the body was prepared, or null. Or the message stays as written, with the
+   * sentence that says why when one is owed.
    *
-   * @typedef {{kind: "rendered", html: string, trailers: string, linkBase: string}
+   * @typedef {{kind: "rendered", html: string, trailers: string, linkBase: string,
+   *   links: MetabrowserRepositoryLinksRuntime | null}
    *   | {kind: "plain", note: string | null}} CommitBodyOutcome
    */
 
@@ -1355,28 +1460,19 @@
    * @returns {string | null}
    */
   function commitBodyNote(body) {
+    // The bound and the deadline are the answer's (`max_bytes`, `deadline_ms`), for an
+    // agent; the note says what the reader sees (docs/design-system-messages.md).
     switch (typeof body?.code === "string" ? body.code : null) {
-      case "body_too_large": {
-        const kib = typeof body?.max_bytes === "number" ? Math.floor(body.max_bytes / 1024) : null;
-        const bound = kib === null ? "too long" : `longer than ${kib} KiB`;
-        return `This message is ${bound}, so it is shown as written rather than as Markdown.`;
-      }
-      case "render_deadline": {
-        const seconds = typeof body?.deadline_ms === "number" ? body.deadline_ms / 1000 : null;
-        const took =
-          seconds === null
-            ? "too long"
-            : `longer than ${seconds} second${seconds === 1 ? "" : "s"}`;
-        return `This message took ${took} to render, so it is shown as written.`;
-      }
+      case "body_too_large":
+        return "This message is too long to render, so it is shown as written.";
+      case "render_deadline":
+        return "This message took too long to render, so it is shown as written.";
       case "renderer_exited":
-        return "The renderer stopped while rendering this message, so it is shown as written.";
-      case "renderer_unavailable":
-        return "The renderer could not start, so this message is shown as written. Reload to try again.";
-      case "renderer_busy":
-        return "The renderer is busy with other texts, so this message is shown as written. Reload to try again.";
       case "render_failed":
         return "This message could not be rendered, so it is shown as written.";
+      case "renderer_unavailable":
+      case "renderer_busy":
+        return "This message could not be rendered, so it is shown as written. Reload the page to try again.";
       default:
         return null;
     }
@@ -1461,8 +1557,16 @@
    */
   async function insertableBody(body) {
     const pluginSdk = sdk();
+    /** @type {MetabrowserRepositoryLinksRuntime | null} */
+    let links = null;
     try {
-      await pluginSdk.ensureAsset("inert-html");
+      [, links] = await Promise.all([
+        pluginSdk.ensureAsset("inert-html"),
+        // What the body's links open (static/repository-links.js); without it they stay the
+        // github.com links they are. A page with no repository identity asks for no
+        // resolver, which it would answer with none.
+        pluginSdk.repository ? pluginSdk.loadRepositoryLinks() : null,
+      ]);
       if (body.html !== "") {
         bodyStyles ??= pluginSdk.loadKpressAssets(body.assets);
         await bodyStyles.catch((/** @type {unknown} */ error) => {
@@ -1482,6 +1586,7 @@
       html: body.html,
       trailers: typeof body.trailers === "string" ? body.trailers : "",
       linkBase: typeof body.link_base === "string" ? body.link_base : "about:blank",
+      links,
     };
   }
 
@@ -1529,7 +1634,7 @@
     const parts = [];
     if (outcome.kind === "rendered" && inert) {
       if (outcome.html !== "") {
-        parts.push(commitKpressHost(inert, outcome.html, outcome.linkBase));
+        parts.push(commitKpressHost(inert, outcome.html, outcome.linkBase, outcome.links));
       }
       if (outcome.trailers !== "") {
         const trailers = document.createElement("div");
@@ -1557,27 +1662,98 @@
   /**
    * A body's sanitized nodes in a KPress article, as a pull request's page builds one for a
    * description: the page's own article and classes, KPress's stylesheets setting the type,
-   * and each kept link decorated as an outside link.
+   * each link into the served repository opening its page here (static/repository-links.js),
+   * and each other kept link decorated as an outside link. A relative reference has no
+   * address, as on github.com, where a commit's message is not Markdown.
    *
    * @param {MetabrowserInertHtmlRuntime} inert
    * @param {string} html The route's hardened HTML.
    * @param {string} linkBase What the server resolved the body's links against.
+   * @param {MetabrowserRepositoryLinksRuntime | null} links What its links open, or null.
    * @returns {HTMLElement}
    */
-  function commitKpressHost(inert, html, linkBase) {
+  function commitKpressHost(inert, html, linkBase, links) {
     const article = document.createElement("article");
     article.className = "kpress kpress-inert";
     article.append(inert.kpressProse(inert.sanitizeHtml(html, linkBase), document));
-    for (const anchor of article.querySelectorAll("a[href]")) {
-      if (anchor instanceof HTMLElement) {
-        sdk()?.decorateExternalLink?.(anchor);
-      }
-    }
+    linkCommitProse(article, links, !window.MetabrowserSourcePinGuard?.hasChanged());
     const host = document.createElement("div");
     host.className = "metabrowser-kpress-host";
     host.append(article);
     return host;
   }
+
+  /**
+   * The commit bodies whose links have link cards (`linkCommitProse`), until their page goes.
+   *
+   * @type {Set<Element>}
+   */
+  const linkedBodies = new Set();
+
+  /**
+   * Put away the link cards of every commit body but those in *keep*, and the one up on any
+   * of their links, as the page that shows them goes: to another commit's, which is *keep*,
+   * or to another owner of the pane.
+   *
+   * @param {Element | null} [keep]
+   */
+  function unlinkCommitBodies(keep = null) {
+    for (const article of linkedBodies) {
+      if (keep === null || !keep.contains(article)) {
+        sdk()?.disposePreviews(article);
+        linkedBodies.delete(article);
+      }
+    }
+  }
+
+  /**
+   * Make *article*'s links open what *links* says they open, give each its link card,
+   * registered with the article, which its page puts away with it (`unlinkCommitBodies`),
+   * and mark each outside link. Without a resolver, as on a repository with no GitHub
+   * identity, every link is the one the message wrote, and each to another site has the
+   * card that says where it goes; one into the repository on github.com is such a link.
+   *
+   * @param {Element} article
+   * @param {MetabrowserRepositoryLinksRuntime | null} links
+   * @param {boolean} views
+   */
+  function linkCommitProse(article, links, views) {
+    const pluginSdk = sdk();
+    if (pluginSdk && links) {
+      links.enhance(article, pluginSdk, { views });
+    } else if (pluginSdk) {
+      for (const anchor of article.querySelectorAll("a[href]")) {
+        pluginSdk.previewLink(article, anchor, {
+          kind: "external",
+          url: anchor.getAttribute("href") ?? "",
+        });
+      }
+    }
+    if (pluginSdk) {
+      linkedBodies.add(article);
+    }
+    for (const anchor of article.querySelectorAll("a[href]")) {
+      if (anchor instanceof HTMLElement) {
+        pluginSdk?.decorateExternalLink?.(anchor);
+      }
+    }
+  }
+
+  window.addEventListener?.(
+    "metabrowser:pin-changed",
+    () => {
+      void sdk()
+        ?.loadRepositoryLinks?.()
+        .then((links) => {
+          if (links) {
+            for (const article of document.querySelectorAll(".git-commit-body .kpress-inert")) {
+              linkCommitProse(article, links, false);
+            }
+          }
+        });
+    },
+    { once: true },
+  );
 
   /**
    * The key a comparison request is kept under, or null when its answer can change.
@@ -1748,15 +1924,31 @@
         void fetchCommitBody(revision, speculative);
       }
     });
-    preparationSlot = {
+    /** @type {RevisionPreparation} */
+    const preparation = {
       revision,
       detail,
       assets: diff.assets,
       comparison: diff.comparison,
       controller,
       speculative,
+      settled: false,
     };
-    return preparationSlot;
+    void preparationSettled(preparation).then(() => {
+      preparation.settled = true;
+    });
+    preparationSlot = preparation;
+    return preparation;
+  }
+
+  /**
+   * When each of *preparation*'s reads has settled, whether answered, failed, or aborted.
+   *
+   * @param {RevisionPreparation} preparation
+   * @returns {Promise<void>}
+   */
+  async function preparationSettled(preparation) {
+    await Promise.allSettled([preparation.detail, preparation.assets, preparation.comparison]);
   }
 
   /** @param {RevisionPreparation | null} preparation */
@@ -1780,6 +1972,37 @@
     preparationSlot = null;
   }
 
+  /**
+   * Prepare *revision* as a rest on its row does, `prepareRevision(…, true)`: its detail,
+   * the diff plugin's assets, its first-parent comparison, and its body's Markdown when it
+   * has one, so the commit's page shows them at once. For a rest on a link to the commit
+   * elsewhere on the page (static/link-preview-providers.js).
+   *
+   * It reads the detail first, as `commitSummary` does and sharing that read, and prepares
+   * nothing more for a commit the repository lacks: a link to one asks for its detail once
+   * and never for its comparison. It leaves the slot to work still on its way, a selected
+   * commit's or another hover's, so a rest on a link aborts no request; the panel's own hover
+   * and selection replace what it prepared as they replace any speculative preparation.
+   * Settles once the preparation has, or at once when there is nothing to prepare.
+   *
+   * @param {string} revision
+   * @returns {Promise<void>}
+   */
+  async function prefetchCommit(revision) {
+    if (!FULL_COMMIT_ID.test(revision) || missingRevisions.has(revision)) {
+      return;
+    }
+    const detail = await fetchCommitDetail(revision);
+    const slot = preparationSlot;
+    if (detail === null || (slot !== null && slot.revision !== revision && !slot.settled)) {
+      return;
+    }
+    const preparation = prepareRevision(revision, true);
+    if (preparation !== null) {
+      await preparationSettled(preparation);
+    }
+  }
+
   // ── Panel rendering ────────────────────────────────────────
 
   function panelElement() {
@@ -1798,24 +2021,28 @@
   }
 
   /**
+   * The panel's one line and the walk again: Retry after a read that failed, Refresh where
+   * nothing failed (docs/design-system.md, "Refresh, Retry, and Reload Page").
+   *
    * @param {HTMLElement} panel
    * @param {string} message
+   * @param {"Refresh" | "Retry"} action
    */
-  function renderRefreshState(panel, message) {
+  function renderRefreshState(panel, message, action) {
     const empty = document.createElement("div");
     empty.className = "git-panel-empty";
     const label = document.createElement("div");
     label.textContent = message;
     empty.appendChild(label);
 
-    const refresh = document.createElement("button");
-    refresh.type = "button";
-    refresh.className = "btn git-panel-refresh";
-    refresh.textContent = "Refresh";
-    refresh.addEventListener("click", () => {
+    const again = document.createElement("button");
+    again.type = "button";
+    again.className = action === "Retry" ? "btn git-panel-retry" : "btn git-panel-refresh";
+    again.textContent = action;
+    again.addEventListener("click", () => {
       void refreshHistory();
     });
-    empty.appendChild(refresh);
+    empty.appendChild(again);
     panel.replaceChildren(empty);
   }
 
@@ -1944,17 +2171,8 @@
       placeholder.className = "git-history-page-placeholder";
       placeholder.style.height = `${(ordinal - missingStart) * graphModule().SWIMLANE_HEIGHT}px`;
       placeholder.setAttribute("role", "status");
-      if (state.stale) {
-        placeholder.appendChild(staleHistoryNotice());
-      } else if (state.failed && state.failedPage !== null) {
-        const retry = document.createElement("button");
-        retry.type = "button";
-        retry.className = "btn git-history-retry";
-        retry.textContent = "Retry loading history";
-        retry.addEventListener("click", () => {
-          void retryFailedPage();
-        });
-        placeholder.appendChild(retry);
+      if (state.failed && state.failedPage !== null) {
+        placeholder.appendChild(failedPageNotice());
       } else {
         // A pending page shows the shape of the rows it is holding space
         // for, not the word "loading". See design-system.md, "Loading
@@ -2107,7 +2325,7 @@
   function renderVirtualRows(force = false) {
     const list = panelElement()?.querySelector(".git-graph-list");
     const scroller = historyScroller();
-    if (!(list instanceof HTMLElement) || !scroller) {
+    if (!(list instanceof HTMLElement) || !scroller || paintHeld) {
       return;
     }
     const origin = historyOrigin();
@@ -2174,12 +2392,7 @@
       scroller.focus({ preventScroll: true });
       state.focusSuspended = true;
     }
-    if (
-      mounted.length < range.end - range.start &&
-      !state.loading &&
-      !state.failed &&
-      !state.stale
-    ) {
+    if (mounted.length < range.end - range.start && !state.loading && !state.failed) {
       scheduleRangeLoad(range);
     }
     if (
@@ -2322,7 +2535,7 @@
 
   function renderPanel() {
     const panel = panelElement();
-    if (!panel) {
+    if (!panel || paintHeld) {
       return;
     }
 
@@ -2347,15 +2560,16 @@
       renderRefreshState(
         panel,
         viewHelpersFailed
-          ? "Could not load Git view controls. Refresh to try again."
+          ? "Could not load Git view controls."
           : "Could not read repository history.",
+        "Retry",
       );
       return;
     }
     if (state.rowCount === 0) {
       // A repository with no commits yet. Distinct from a failure, and
       // it should read that way.
-      renderRefreshState(panel, "No commits yet.");
+      renderRefreshState(panel, "No commits yet.", "Refresh");
       return;
     }
 
@@ -2424,21 +2638,19 @@
       ]),
     );
     const firstCommitAt = state.summary.firstCommitAt;
-    const firstAge = firstCommitAt === null ? "" : relativeAge(firstCommitAt);
-    if (!firstAge || firstCommitAt === null) {
+    // "begun 3mo ago" — the age is the shell's one age builder's, inked as commit rows'
+    // are; the words around it stay ordinary row text.
+    const ageSpan = window.MetabrowserFormatters.ageLabel(document, firstCommitAt, {
+      className: "git-history-summary-age",
+    });
+    if (ageSpan.textContent === "") {
       row.replaceChildren(countSpan);
       return;
     }
-    // "begun 3mo ago" — the age value carries the shared age primitive
-    // (tier hue, weight, tabular numerals) exactly as commit rows do;
-    // the words around it stay ordinary row text.
     const firstSpan = document.createElement("span");
     firstSpan.className = "git-history-summary-first";
     const begun = document.createElement("span");
     begun.textContent = "begun";
-    const ageSpan = document.createElement("span");
-    ageSpan.className = `git-history-summary-age ${ageClass(firstCommitAt)}`;
-    ageSpan.textContent = firstAge;
     const ago = document.createElement("span");
     ago.textContent = "ago";
     firstSpan.replaceChildren(begun, ageSpan, ago);
@@ -2484,32 +2696,42 @@
   }
 
   /**
-   * The typed stale state: the refs this walk was fingerprinted by moved, so the
-   * rows above are history as it was when the list loaded. Reloading starts a new
-   * walk over the refs as they are now.
+   * A page of history that did not load, where its rows go or at the list's end: what
+   * failed, and Retry, which asks for that page again (`retryFailedPage`).
    *
    * @returns {HTMLElement}
    */
-  function staleHistoryNotice() {
+  function failedPageNotice() {
     const notice = document.createElement("div");
-    notice.className = "git-graph-more git-graph-more-failed git-history-stale";
-    notice.setAttribute("role", "status");
+    notice.className = "git-graph-more git-graph-more-failed git-history-failed";
     const text = document.createElement("span");
-    text.textContent = "History changed since this list loaded.";
-    const reload = document.createElement("button");
-    reload.type = "button";
-    reload.className = "btn git-history-reload";
-    reload.textContent = "Reload history";
-    reload.addEventListener("click", () => {
-      void refreshHistory();
+    text.textContent = "Could not load these commits.";
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "btn git-history-retry";
+    retry.textContent = "Retry";
+    retry.addEventListener("click", () => {
+      void retryFailedPage();
     });
-    notice.append(text, reload);
+    notice.append(text, retry);
     return notice;
   }
 
-  /** Retry the exact failed append or replay request. */
+  /** Retry the exact failed append or replay request (or restart a stale walk). */
   async function retryFailedPage() {
     if (!state.failed || state.failedPage === null) {
+      return;
+    }
+    if (state.retryStaleRefresh) {
+      const savedPlace = staleRecoveryPlace;
+      staleRecoveryPlace = null;
+      staleAutoRefreshes = 0;
+      await refreshHistory({
+        inPlace: true,
+        selectedId: state.selectedId,
+        supersede: true,
+        ...(savedPlace !== null ? { _place: savedPlace } : {}),
+      });
       return;
     }
     await loadPage(state.retryCursor, state.failedPage, { initial: state.retryInitial });
@@ -2535,19 +2757,8 @@
       trailing.style.setProperty("--git-skeleton-row-height", `${graphModule().SWIMLANE_HEIGHT}px`);
       trailing.style.height = `${graphModule().SWIMLANE_HEIGHT * 2}px`;
       trailing.setAttribute("aria-label", "Loading more history");
-    } else if (state.stale) {
-      trailing = staleHistoryNotice();
     } else if (state.failed && state.failedPage === state.nextPageNumber) {
-      trailing = document.createElement("div");
-      trailing.className = "git-graph-more git-graph-more-failed";
-      const retry = document.createElement("button");
-      retry.type = "button";
-      retry.className = "btn git-history-retry";
-      retry.textContent = "Retry loading history";
-      retry.addEventListener("click", () => {
-        void retryFailedPage();
-      });
-      trailing.appendChild(retry);
+      trailing = failedPageNotice();
     }
     if (trailing) {
       list.appendChild(trailing);
@@ -2593,8 +2804,7 @@
       (refs ? `<span class="git-graph-refs">${refs}</span>` : "") +
       `<span class="git-graph-subject">${subjectHtml(commit.subject)}</span>` +
       `<span class="git-graph-meta"><span class="actor-name">${escapeHtml(commit.author?.name || "")}</span>` +
-      `<span class="git-graph-age ${escapeHtml(ageClass(commit.committed_at))}">` +
-      `${escapeHtml(relativeAge(commit.committed_at))}</span></span>`;
+      `${ageHtml(commit.committed_at, { className: "git-graph-age" })}</span>`;
     element.appendChild(body);
 
     element.addEventListener("click", () => selectCommit(commit.id, { rowElement: element }));
@@ -2732,6 +2942,7 @@
     const relinquished = commitDiffHandle;
     commitDiffHandle = null;
     releaseMountedSummary();
+    unlinkCommitBodies();
     relinquished?.cancelPending?.();
     return relinquished ? () => relinquished.dispose?.() : null;
   }
@@ -2746,13 +2957,34 @@
     });
   }
 
+  /** A GitHub commit URL for a missing local object, from the served repository identity.
+   * @param {string} revision
+   */
+  function missingCommitGitHubUrl(revision) {
+    const repository = sdk()?.repository;
+    if (repository?.host !== "github.com" || !FULL_COMMIT_ID.test(revision)) {
+      return null;
+    }
+    const { owner, name } = repository;
+    if (
+      !/^[A-Za-z0-9-]{1,39}$/.test(owner) ||
+      !/^[A-Za-z0-9._-]{1,100}$/.test(name) ||
+      name === "." ||
+      name === ".."
+    ) {
+      return null;
+    }
+    return `https://github.com/${owner}/${name}/commit/${revision}`;
+  }
+
   /**
    * The preview for a commit the repository does not have, or could not be asked about.
    *
    * @param {MetabrowserMissingCommitModel} model
    * @param {(() => void) | null} retry
+   * @param {string | null} [githubUrl]
    */
-  function missingCommitNode(model, retry) {
+  function missingCommitNode(model, retry, githubUrl = null) {
     const node = document.createElement("div");
     node.className = "preview-empty preview-error git-commit-missing";
     node.dataset.state = model.state;
@@ -2774,6 +3006,15 @@
       button.textContent = "Retry";
       button.addEventListener("click", retry);
       node.appendChild(button);
+    }
+    if (githubUrl !== null) {
+      const link = document.createElement("a");
+      link.textContent = "View on GitHub";
+      link.setAttribute("href", githubUrl);
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
+      sdk()?.decorateExternalLink?.(link);
+      node.appendChild(link);
     }
     return node;
   }
@@ -2807,11 +3048,12 @@
     const firstPaint = new Promise((resolve) => {
       painted = resolve;
     });
+    const githubUrl = missingCommitGitHubUrl(revision);
     /** @param {MetabrowserMissingCommitModel} model */
     const paint = (model) => {
       if (current()) {
         const retry = () => void showMissingCommit(revision, previewClaim, { retry: true });
-        bridge.renderPreviewNode(missingCommitNode(model, retry), previewClaim);
+        bridge.renderPreviewNode(missingCommitNode(model, retry, githubUrl), previewClaim);
       }
       painted();
     };
@@ -2829,7 +3071,7 @@
     if (controller === null || !freshness) {
       paint({
         state: "not_found",
-        title: "Commit not found",
+        title: "This commit was not found.",
         detail: "This commit is not in the repository.",
         retry: false,
       });
@@ -2874,16 +3116,15 @@
    * Say what an address with a short commit ID or a ref name needs, instead of that the
    * commit could not be loaded.
    *
-   * @param {string} revision
    * @param {MetabrowserPreviewClaim} previewClaim
    */
-  function showRevisionNotFull(revision, previewClaim) {
+  function showRevisionNotFull(previewClaim) {
     shell()?.renderPreviewNode(
       missingCommitNode(
         {
           state: "not_full",
-          title: "Full commit ID needed",
-          detail: `A commit’s address uses its full 40- or 64-character lowercase ID, not “${revision}”.`,
+          title: "This address needs the full commit ID.",
+          detail: "Use the commit’s full lowercase ID in the address, or open it from its row.",
           retry: false,
         },
         null,
@@ -3030,7 +3271,7 @@
             // one; a mirror's fetch from the origin continues after it.
             await showMissingCommit(revision, previewClaim);
           } else if (refusedRevision === revision) {
-            showRevisionNotFull(revision, previewClaim);
+            showRevisionNotFull(previewClaim);
           } else {
             bridge.renderPreviewHtml(
               '<div class="preview-empty">Could not load this commit.</div>',
@@ -3118,7 +3359,7 @@
       // one, which is the worse failure.
       html += `<div class="git-commit-file git-commit-file-note">This commit changes ${
         stats.files_changed || files.length
-      } files; the diff below is bounded.</div>`;
+      } files; only some of them are shown below.</div>`;
     }
     // The commit's diff is rendered by the diff plugin's own view over
     // this commit's first-parent comparison — the history view composes
@@ -3172,6 +3413,7 @@
       const previousHandle = commitDiffHandle;
       commitDiffHandle = nextHandle || null;
       previousHandle?.dispose?.();
+      unlinkCommitBodies(stage);
       mountCommitCounterpart(stage, commit.id);
       const identity = stage.querySelector(".git-commit-identity");
       // A detail the cache did not hand out is the caller's, which vouches for it.
@@ -3298,6 +3540,7 @@
     commitDiffHandle?.dispose?.();
     commitDiffHandle = null;
     releaseMountedSummary();
+    unlinkCommitBodies();
   }
 
   /**
@@ -3316,14 +3559,17 @@
     const tag = navigable ? "button" : "div";
     const attrs = navigable ? ` type="button" data-path="${escapeHtml(file.path)}"` : "";
 
-    let counts = "";
-    if (file.binary) {
-      counts = '<span class="git-stat-binary">binary</span>';
-    } else {
-      counts =
-        `<span class="git-stat-add">+${file.additions ?? 0}</span>` +
-        `<span class="git-stat-del">−${file.deletions ?? 0}</span>`;
-    }
+    // A binary file says so; any other its lines as every lines summary says them, through
+    // the shell's one component (formatters.js, `changeLine`; mb-ox6a).
+    const formatters = window.MetabrowserFormatters;
+    const counts = file.binary
+      ? '<span class="git-stat-binary">binary</span>'
+      : formatters.changeLineHtml(
+          formatters.changeLine(
+            { statuses: [], additions: file.additions ?? 0, deletions: file.deletions ?? 0 },
+            formatters.formatInteger,
+          ),
+        );
 
     let name = escapeHtml(file.path);
     if (file.old_path) {
@@ -3347,7 +3593,7 @@
       return;
     }
     renderVirtualRows();
-    if (state.loading || state.failed || state.stale || !state.cursor) {
+    if (state.loading || state.failed || !state.cursor) {
       return;
     }
     const remaining = content.scrollHeight - content.scrollTop - content.clientHeight;
@@ -3496,11 +3742,65 @@
   }
 
   /**
+   * Where the reader has scrolled the list, for a Refresh in place to come back to: the row
+   * at the top of the view and how far into it, and how many rows the new walk must read to
+   * fill the view again. Bounded as recovery's replay is (recoverHistorySession). A list
+   * behind another tab has no offset of its own, since the scroller is shared: the tab
+   * puts its saved offset back when it shows, so the walk need only read that far.
+   *
+   * @returns {{shown: boolean, ordinal: number, offsetPx: number, through: number}}
+   */
+  function placeOnScreen() {
+    const bound = PAGE_CACHE_PAGES * LOG_LIMIT;
+    const range = state.mountedRange;
+    const scroller = historyScroller();
+    const rowHeight = graphModule().SWIMLANE_HEIGHT;
+    const shown = panelInFront() && scroller !== null && range !== null;
+    const logicalPx =
+      shown && range
+        ? range.segmentStart * rowHeight + Math.max(0, (scroller?.scrollTop || 0) - historyOrigin())
+        : 0;
+    const top = Math.floor(logicalPx / rowHeight);
+    const ordinal = Math.min(top, bound - 1);
+    return {
+      shown,
+      ordinal,
+      offsetPx: ordinal === top ? logicalPx - top * rowHeight : 0,
+      through: Math.min(range?.visibleEnd ?? 0, bound),
+    };
+  }
+
+  /**
+   * Draw the new walk where the old one was (`placeOnScreen`), in one paint. A walk that
+   * something else replaced meanwhile is drawn where it is: the place was the old walk's.
+   *
+   * @param {{shown: boolean, ordinal: number, offsetPx: number}} place
+   * @param {boolean} current Whether the walk read for the place is still the panel's.
+   */
+  function returnToPlace(place, current) {
+    const scroller = historyScroller();
+    if (current && place.shown && panelInFront() && scroller && state.rowCount > 0) {
+      const ordinal = Math.min(place.ordinal, state.rowCount - 1);
+      scroller.scrollTop =
+        historyOrigin() +
+        state.virtualWindow.rebaseToOrdinal(ordinal, viewportHeight(scroller), "start") +
+        (ordinal === place.ordinal ? place.offsetPx : 0);
+    }
+    state.mountedRange = null;
+    renderPanel();
+  }
+
+  /**
    * `supersede` replaces the walk even while a page of it is on its way: HEAD moved, so
    * that page is obsolete, and the reset below aborts it. Without it a page on its way
    * defers the refresh to whoever reads HEAD next.
    *
-   * @param {{preserveDetail?: boolean, selectedId?: string | null, supersede?: boolean}} [options]
+   * `inPlace` is a reader's Refresh of a list on screen: the rows stay, with the scroll
+   * position and the selected row, until the new walk has read as far as the reader had
+   * scrolled, and then the new rows replace them where they were, with no skeleton between
+   * (docs/design-system.md, "Refresh, Retry, and Reload Page").
+   *
+   * @param {{inPlace?: boolean, preserveDetail?: boolean, selectedId?: string | null, supersede?: boolean, _stale?: boolean, _place?: {shown: boolean, ordinal: number, offsetPx: number, through: number} | null}} [options]
    * @returns {Promise<void>}
    */
   async function refreshHistory(options = {}) {
@@ -3514,7 +3814,18 @@
     }
 
     refreshing = true;
+    if (!options._stale) {
+      staleAutoRefreshes = 0;
+      staleRecoveryPlace = null;
+    }
+    const place =
+      options._place !== undefined
+        ? options._place
+        : options.inPlace === true && state.rowCount > 0
+          ? placeOnScreen()
+          : null;
     resetHistoryRequests();
+    const walk = historyGeneration;
     // A selection's busy state is obsolete once its walk is replaced. A waiting newest
     // landing's is not: the new walk is what it waits for, and the pane stays busy until
     // the landing selects, says why it cannot, or loses the pane.
@@ -3556,7 +3867,9 @@
       clearComparisonCache();
     }
     state.loading = true;
+    paintHeld = place !== null;
     renderPanel();
+    let retryStale = false;
     try {
       const read = await fetchRepoInfo();
       if (read.status !== "repo") {
@@ -3574,13 +3887,65 @@
       await loadRefColors();
       state.loading = false;
       await loadNextPage(true);
+      let replayed = false;
+      while (
+        place !== null &&
+        walk === historyGeneration &&
+        state.rowCount < place.through &&
+        state.cursor &&
+        !state.failed &&
+        !state.endReached
+      ) {
+        if (!(await loadNextPage(false))) {
+          break;
+        }
+        replayed = true;
+      }
+      if (
+        walk === historyGeneration &&
+        !state.failed &&
+        (state.endReached ||
+          !state.cursor ||
+          (replayed && place !== null && state.rowCount >= place.through))
+      ) {
+        staleAutoRefreshes = 0;
+        staleRecoveryPlace = null;
+      }
+      retryStale =
+        walk === historyGeneration &&
+        state.failed &&
+        state.retryStaleRefresh &&
+        staleAutoRefreshes < MAX_STALE_AUTO_REFRESHES;
+      if (!retryStale && walk === historyGeneration && state.failed && state.retryStaleRefresh) {
+        staleRecoveryPlace = place;
+      }
       // Fired, not awaited: the tally walks the whole graph server-side
       // and must never hold up the first page of history.
-      void loadHistorySummary();
+      if (!retryStale) {
+        void loadHistorySummary();
+      }
     } finally {
+      if (place !== null && !retryStale) {
+        paintHeld = false;
+        returnToPlace(place, walk === historyGeneration);
+      }
       refreshing = false;
-      // The first page landed while the refresh still held the panel.
-      selectNewestWhenReady();
+      if (!retryStale) {
+        // The first page landed while the refresh still held the panel.
+        selectNewestWhenReady();
+      }
+    }
+    if (retryStale) {
+      staleAutoRefreshes += 1;
+      await refreshHistory({
+        ...options,
+        inPlace: true,
+        selectedId: state.selectedId,
+        supersede: true,
+        _stale: true,
+        _place: place,
+      });
+      return;
     }
     // Recovery confirms the summary after its replay; a full refresh does it here, for a
     // summary whose commit the first page does not hold.
@@ -3590,6 +3955,20 @@
     if (restoreLanding) {
       await restoreCommitLanding();
     }
+  }
+
+  /**
+   * Navigation Refresh (static/refresh-plan.js): re-read history keeping selection.
+   *
+   * @returns {Promise<void>}
+   */
+  async function refresh() {
+    if (!started || (state.rowCount === 0 && !state.endReached && !state.failed)) {
+      return;
+    }
+    staleAutoRefreshes = 0;
+    staleRecoveryPlace = null;
+    await refreshHistory({ inPlace: true, selectedId: state.selectedId });
   }
 
   /** @returns {Promise<void>} */
@@ -4077,7 +4456,11 @@
   window.MetabrowserGitPanel = Object.freeze({
     init,
     cancelPending,
+    refresh,
     restoreCommitLanding,
+    commitSummary,
+    keptCommitSummary,
+    prefetchCommit,
     // Exposed for tests, which drive the panel without a network.
     _internals: {
       appendPage,
@@ -4093,8 +4476,7 @@
       ensurePageLoaded,
       emptyState,
       focusCommitRow,
-      ageClass,
-      relativeAge,
+      ageHtml,
       renderCommitSummary,
       renderCommitTooltip,
       renderCommitDetail,
@@ -4121,6 +4503,8 @@
         if (state.pageCache !== next.pageCache) {
           disposeHistoryState(state);
         }
+        staleAutoRefreshes = 0;
+        staleRecoveryPlace = null;
         state = next;
       },
       stateForTests: () => {

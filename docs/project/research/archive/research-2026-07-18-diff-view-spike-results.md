@@ -195,8 +195,8 @@ or virtualization, and choosing a reproducible ESM vendor-build mechanism.
 - [Web Diff Viewer Architecture and Intermediate Representations](research-2026-07-17-web-diff-viewer-architecture.md)
 - [Browser Contributor Toolchain and Distribution](../research-2026-07-18-browser-contributor-toolchain.md)
 - [General Diff Rendering](../../specs/active/plan-2026-08-17-general-diff-rendering.md)
-- [Web Performance Framework](../../../web-performance-framework.md)
-- [Rendering Large Content](../../../large-content-rendering.md)
+- [Web Performance Framework](../../../arch-web-performance.md)
+- [Rendering Large Content](../../../arch-large-content-rendering.md)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

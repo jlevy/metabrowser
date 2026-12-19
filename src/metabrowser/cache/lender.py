@@ -54,14 +54,17 @@ from metabrowser.git.wire import is_full_revision
 from metabrowser.invisible_chars import display_segment
 from metabrowser.paths_safe import tilde_path
 from metabrowser.repository_context import (
-    MAX_GIT_CONFIG_BYTES,
     MAX_GIT_POINTER_BYTES,
     MAX_PACKED_REFS_BYTES,
+    REMOTE_SECTION,
+    checkout_common_dir,
+    checkout_remote_urls,
+    checkout_root_for_common_dir,
     find_git_root,
     read_bounded_text,
+    read_checkout_config,
+    read_checkout_origin_url,
     read_regular_file_head,
-    resolve_common_dir,
-    resolve_git_dir,
 )
 
 log = logging.getLogger(__name__)
@@ -87,13 +90,13 @@ _MAX_PACK_ENTRIES: Final = 65_536
 # Remotes a refusal lists; a checkout with more has a reader who knows them.
 _MAX_REMOTES_NAMED: Final = 8
 # The userinfo of a URL with a scheme (``ssh://user:token@host/…``), and of the scp form
-# (``user:token@host:path``), whose host is followed by a colon before any slash.
-_SCHEME_USERINFO: Final = re.compile(r"^([a-z][a-z0-9+.-]*://)[^/@]*@", re.IGNORECASE)
-_SCP_USERINFO: Final = re.compile(r"^[^/@]*@(?=[^/]*:)")
+# (``user:token@host:path``), whose host is followed by a colon before any slash. Each
+# runs to the last ``@`` before the host, through any ``?``, ``#``, or ``@`` a token
+# holds raw: ``http://a@b@host/x.git`` keeps no ``b`` (review C1 on #740).
+_SCHEME_USERINFO: Final = re.compile(r"^([a-z][a-z0-9+.-]*://)[^/]*@", re.IGNORECASE)
+_SCP_USERINFO: Final = re.compile(r"^[^/]*@(?=[^/@]*:)")
 _SCHEME: Final = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 _SCP_FORM: Final = re.compile(r"^[^/]+:")
-_REMOTE_SECTION: Final = re.compile(r'^remote\s+"(.*)"$', re.IGNORECASE | re.DOTALL)
-_REMOTE_NAME: Final = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,254}$")
 
 type LenderRefusalCode = Literal[
     "partial_clone",
@@ -174,63 +177,6 @@ def checkout_command(source_url: str, checkout: Path | str) -> str:
     return f"metab {shlex.quote(source_url)} --checkout {_shell_word(show_path(checkout))}"
 
 
-def _common_dir_of(root: Path) -> Path | None:
-    """The directory holding the objects of the checkout at *root*, or ``None``.
-
-    A checkout has ``.git``, a directory or for a linked worktree a file naming one, and
-    that directory's ``commondir`` file names where its objects are. A path that is itself
-    a Git directory, such as a bare clone, is taken as it is.
-    """
-
-    try:
-        if os.path.lexists(root / ".git"):
-            git_dir = resolve_git_dir(root)
-        elif read_bounded_text(root / "HEAD", MAX_GIT_POINTER_BYTES) is not None:
-            git_dir = root
-        else:
-            return None
-        return None if git_dir is None else resolve_common_dir(git_dir)
-    except (OSError, RuntimeError):
-        # A symbolic link that loops, as a planted ``.git`` can be.
-        return None
-
-
-def _read_config(common_dir: Path) -> configparser.ConfigParser | None:
-    """The checkout's own configuration file, as data; never Git's reading of it.
-
-    Lines are stripped first, because the parser reads a more indented line as a
-    continuation of the key above it, which would hide a setting. ``[include]`` is not
-    followed: what decides anything here is also on disk, as a ``.promisor`` pack.
-    """
-
-    source = read_bounded_text(common_dir / "config", MAX_GIT_CONFIG_BYTES)
-    if source is None:
-        return None
-    parser = configparser.ConfigParser(
-        interpolation=None, strict=False, allow_no_value=True, delimiters=("=",)
-    )
-    try:
-        parser.read_string("\n".join(line.strip() for line in source.splitlines()))
-    except (configparser.Error, ValueError):
-        return None
-    return parser
-
-
-def _remotes(parser: configparser.ConfigParser) -> list[tuple[str, str]]:
-    """Each ``remote.<name>.url`` with a name usable as a ref path, ``origin`` first."""
-
-    found: list[tuple[str, str]] = []
-    for section in parser.sections():
-        matched = _REMOTE_SECTION.match(section)
-        if matched is None:
-            continue
-        url = parser.get(section, "url", fallback=None)
-        name = matched.group(1)
-        if url and _REMOTE_NAME.fullmatch(name) and ".." not in name:
-            found.append((name, url.strip().strip('"')))
-    return sorted(found, key=lambda pair: (pair[0] != "origin", pair[0]))
-
-
 def redact_userinfo(url: str, *, keep_user: bool = False) -> str:
     """*url* without its userinfo, whatever its scheme, the scp form included.
 
@@ -264,7 +210,7 @@ def _as_file_url(url: str, base: Path) -> str | None:
     return f"file://{candidate}" if os.path.isabs(candidate) else None
 
 
-def _identity(url: str, base: Path) -> GitSource | None:
+def checkout_remote_source(url: str, base: Path) -> GitSource | None:
     """The source a remote's URL names in the same grammar as the command line's.
 
     So every spelling a provider claims, ``git@github.com:o/r.git`` among them, is one
@@ -295,7 +241,7 @@ def _same_repository(remote: GitSource, source: GitSource) -> bool:
 
 def _matching_remote(remotes: list[tuple[str, str]], source: GitSource, base: Path) -> str | None:
     for name, url in remotes:
-        identity = _identity(url, base)
+        identity = checkout_remote_source(url, base)
         if identity is not None and _same_repository(identity, source):
             return name
     return None
@@ -304,28 +250,18 @@ def _matching_remote(remotes: list[tuple[str, str]], source: GitSource, base: Pa
 def _describe_remotes(remotes: list[tuple[str, str]], base: Path) -> str:
     shown: list[str] = []
     for name, url in remotes[:_MAX_REMOTES_NAMED]:
-        identity = _identity(url, base)
+        identity = checkout_remote_source(url, base)
         # An scp spelling's normalized form keeps its user, which can be a token too.
         address = redact_userinfo(identity.normalized if identity is not None else url)
         shown.append(f"{name} is {display_segment(address.encode('utf-8', 'surrogateescape'))}")
     return "; ".join(shown) if shown else "it has no remote"
 
 
-def _checkout_root(common_dir: Path) -> Path:
-    """What every worktree of the repository shares, and where a relative remote resolves.
-
-    A linked worktree can be removed while the objects stay, so the name shown should
-    outlast it; a bare clone's root is its Git directory.
-    """
-
-    return common_dir.parent if common_dir.name == ".git" else common_dir
-
-
 def _partial_clone(parser: configparser.ConfigParser, common_dir: Path) -> bool:
     if parser.get("extensions", "partialclone", fallback=None):
         return True
     for section in parser.sections():
-        if _REMOTE_SECTION.match(section) and (
+        if REMOTE_SECTION.match(section) and (
             (parser.get(section, "promisor", fallback="") or "").strip().lower()
             in {"true", "yes", "on", "1"}
         ):
@@ -407,19 +343,19 @@ def check_lender(named: Path, source: GitSource) -> Lender | LenderRefusal:
     except (OSError, RuntimeError) as exc:
         raise CheckoutRefusedError(f"--checkout {show_path(named)} cannot be read") from exc
     shown = show_path(root)
-    common_dir = _common_dir_of(root)
+    common_dir = checkout_common_dir(root)
     if common_dir is None:
         raise CheckoutRefusedError(
             f"--checkout {shown} is not a Git checkout: it has no .git and is no Git directory"
         )
-    parser = _read_config(common_dir)
+    parser = read_checkout_config(common_dir)
     if parser is None:
         raise CheckoutRefusedError(
             f"--checkout {shown}: its Git configuration could not be read, so which repository "
             "it holds is unknown"
         )
-    remotes = _remotes(parser)
-    base = _checkout_root(common_dir)
+    remotes = checkout_remote_urls(parser)
+    base = checkout_root_for_common_dir(common_dir)
     remote = _matching_remote(remotes, source, base)
     if remote is None:
         raise CheckoutRefusedError(
@@ -488,13 +424,47 @@ def suggested_checkout(source: GitSource, working_directory: Path) -> Path | Non
         return None
     if root is None:
         return None
-    common_dir = _common_dir_of(root)
-    parser = None if common_dir is None else _read_config(common_dir)
+    common_dir = checkout_common_dir(root)
+    parser = None if common_dir is None else read_checkout_config(common_dir)
     if common_dir is None or parser is None:
         return None
-    if _matching_remote(_remotes(parser), source, _checkout_root(common_dir)) is None:
+    if (
+        _matching_remote(
+            checkout_remote_urls(parser), source, checkout_root_for_common_dir(common_dir)
+        )
+        is None
+    ):
         return None
     return root
+
+
+def checkout_origin(root: Path) -> GitSource | None:
+    """The source the ``origin`` remote of the checkout at *root* names, or ``None``.
+
+    Read as :func:`check_lender` reads a checkout's remotes, from its configuration file
+    and in the command line's grammar, so the store a folder keeps beside its checkout is
+    the one ``metab <URL> --checkout <root>`` would make, and :func:`check_lender` then
+    finds that remote for it. ``None`` for a path that is no checkout, one with no remote
+    named ``origin``, and an address the grammar refuses. Blocking and bounded; run it
+    off the event loop.
+    """
+
+    spelled = read_checkout_origin_url(root)
+    return None if spelled is None else checkout_remote_source(*spelled)
+
+
+def unfetched_origin_address(url: str) -> str | None:
+    """Display address for an origin rejected by checkout_remote_source, if remote."""
+
+    scheme = _SCHEME.match(url)
+    # An ``https`` address the grammar refuses is misspelled, not reached another way.
+    if scheme is None or scheme.group().lower() in ("file://", "https://"):
+        return None
+    # The grammar never vetted this address, and a token can ride in its query string
+    # as well as in its userinfo, so it is shown only up to the first ``?`` or ``#``.
+    # The userinfo goes first: one holding a raw ``?`` or ``#`` would otherwise be cut
+    # there and shown, for want of the ``@`` that ends it (review C1 on #740).
+    return re.split(r"[?#]", redact_userinfo(url), maxsplit=1)[0]
 
 
 def _write_atomic(path: Path, text: str) -> None:
@@ -943,15 +913,46 @@ async def negotiation_tip_args(
     return _tip_args(lent, held)
 
 
+# What every fetch into an overlay runs under, before ``fetch``: the pack it receives is
+# kept as a pack, however few objects it holds. Below ``fetch.unpackLimit`` (100 unless
+# set) Git hands the pack to ``unpack-objects``, which does not write an object the store
+# can already read: it marks it written again, with ``utime`` on the loose file or the
+# pack that holds it, and it reads through ``objects/info/alternates``, so the file it
+# touches is the lending checkout's. The origin sends such an object whenever the
+# checkout holds it and offered no tip for it: one fetched by address, left by a reset,
+# or past :data:`MAX_NEGOTIATION_TIPS`. ``index-pack`` writes the new pack and touches
+# nothing else. Measured 2026-11-22 with Git 2.56.1: a three-object fetch into an overlay
+# moved the modification time of three loose objects under the checkout's ``.git``, and
+# of a pack there in plain Git, and with this none
+# (``test_a_small_fetch_leaves_objects_the_checkout_already_holds_as_they_were``).
+# Passed with each fetch and not written to the store's configuration, so a store made
+# before this is covered too. Nothing else Metabrowser runs in a store writes an object:
+# its other writers are ``update-ref`` and ``remote prune``, and maintenance and
+# collection are off (``_STORE_CONFIG`` in ``acquire.py``).
+#
+# So kept packs accumulate: every fetch that brings anything leaves one, and nothing
+# consolidates them. Without this the same fetches left loose objects, which also only
+# grew. Measured 2026-11-23 by review B of the pull request that added this, with Git
+# 2.56.1 at a load average near 350, on two overlays fed the same 616 one-commit
+# fetches, 616 packs against 1,842 loose objects: ``log`` of all 619 commits took 0.16 to
+# 0.21 s against 0.08 to 0.17 s, and a lookup of an absent object 0.07 to 0.10 s against
+# 0.02 to 0.04 s. Consolidation was looked at and left: nothing there needs a bound yet.
+OVERLAY_FETCH_CONFIG: Final = ("-c", "fetch.unpackLimit=1")
+
+
 @dataclass(frozen=True, slots=True)
 class OverlayFetch:
-    """What a fetch into an overlay passes, and the refs the sweep before it deleted."""
+    """What a fetch into an overlay passes, and the refs the sweep before it deleted.
+
+    ``config`` goes before ``fetch`` (:data:`OVERLAY_FETCH_CONFIG`), ``tips`` after it.
+    """
 
     tips: tuple[str, ...]
     swept: tuple[str, ...]
+    config: tuple[str, ...] = OVERLAY_FETCH_CONFIG
 
 
-_FULL_STORE_FETCH: Final = OverlayFetch((), ())
+_FULL_STORE_FETCH: Final = OverlayFetch((), (), ())
 
 
 async def prepare_overlay_fetch(
@@ -1019,6 +1020,7 @@ async def overlay_fetch_arguments(
 
 __all__ = [
     "LenderGoneError",
+    "OVERLAY_FETCH_CONFIG",
     "OverlayFetch",
     "Sweep",
     "collection_doubt",
@@ -1039,6 +1041,9 @@ __all__ = [
     "LenderRefusalCode",
     "attach_lender",
     "check_lender",
+    "checkout_origin",
+    "checkout_remote_source",
+    "unfetched_origin_address",
     "checkout_command",
     "lender_boundary_path",
     "negotiation_tips",

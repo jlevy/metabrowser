@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -63,6 +64,8 @@ _INDIRECT_MODES: dict[str, tuple[str, ...]] = {
 _MODEL_MODES: dict[str, str] = {
     "--present": "cli/present.py",
     "--doctor": "cli/doctor.py",
+    # Operator configuration exists before any server; a request must not raise its budget.
+    "--settings": "cli/settings_cli.py",
 }
 
 
@@ -183,7 +186,7 @@ def _command_exercises(command: str, surface: str, cli: str) -> bool:
             return True
         if surface == "/api/plugin/diff/comparison" and _route_token_matches(show_value, "/commit"):
             return True
-        if surface in {"/view", "/commit", "/pull", "/pulls"} and _route_token_matches(
+        if surface in {"/view", "/commit", "/pull", "/pulls", "/stack"} and _route_token_matches(
             show_value, surface
         ):
             return True
@@ -238,11 +241,13 @@ def registered_surfaces() -> set[str]:
         # The path may sit on the line after `Route(` when the registration is
         # wrapped, which a pattern anchored to `Route("` misses entirely.
         for route in re.findall(r'Route\(\s*"([^"]+)"', path.read_text(encoding="utf-8")):
-            # Browser routes are surfaces too: `/view/<path>`, `/commit/<rev>`, and `/pull/<n>`
-            # are the addresses a reader lands on, and the four-layer model this
-            # check enforces starts at the route. Enumerating only `/api/` left
-            # them ungoverned even after --show learned to resolve them.
-            if route.startswith(("/api/", "/view", "/commit", "/pull", "/raw", "/_debug")):
+            # Browser routes are surfaces too: `/view/<path>`, `/commit/<rev>`, `/pull/<n>`, and
+            # `/stack/<n>` are the addresses a reader lands on, and the four-layer model this
+            # check enforces starts at the route. Enumerating only `/api/` left them
+            # ungoverned even after --show learned to resolve them.
+            if route.startswith(
+                ("/api/", "/view", "/commit", "/pull", "/stack", "/raw", "/_debug")
+            ):
                 # Route patterns carry placeholders; the table documents the shape.
                 surfaces.add(route.split("{", 1)[0].rstrip("/"))
     for manifest_path in sorted(BUILTIN_PLUGINS.glob("*/manifest.toml")):
@@ -505,6 +510,35 @@ def _read_coverage_owners(coverage_dir: Path) -> InteractionSessionContract:
 # while two verifies overlapped with unrelated work. A deadlock never finishes, so a
 # generous bound loses nothing.
 _SESSION_DEADLOCK_TIMEOUT_S = 300
+# Concurrent Node DOM session workers in _check_functional_parity.
+_INTERACTION_SESSION_WORKERS: Final = 4
+
+
+def _interaction_session_path(command_parts: list[str]) -> tuple[Path | None, str | None]:
+    """Validate an interaction command shape and resolve its session script path."""
+
+    session_name = command_parts[1] if len(command_parts) == 2 else ""
+    session_root = (REPO_ROOT / "tests/dom").resolve()
+    session_path = (REPO_ROOT / session_name).resolve() if session_name else None
+    session_is_contained = False
+    if session_path is not None:
+        try:
+            session_path.relative_to(session_root)
+            session_is_contained = True
+        except ValueError:
+            pass
+    if (
+        len(command_parts) != 2
+        or command_parts[0] != "node"
+        or not session_name.endswith(".js")
+        or session_path is None
+        or not session_is_contained
+        or session_name != session_path.relative_to(REPO_ROOT.resolve()).as_posix()
+    ):
+        return None, "interaction command must be exactly 'node tests/dom/<session>.js'"
+    if not session_path.is_file():
+        return None, f"interaction session {session_name!r} does not exist"
+    return session_path, None
 
 
 def _interaction_session_contract(command_parts: list[str]) -> InteractionSessionContract:
@@ -547,7 +581,30 @@ def _check_functional_parity(doc: str) -> list[str]:
     seen: set[str] = set()
     registered = registered_surfaces()
     route_rows = {row.surface: row for row in parity_rows(doc)}
+    unique_sessions: dict[str, list[str]] = {}
+    for row in rows:
+        if row.tier != "interaction" or not row.command or row.command == "—":
+            continue
+        if row.command in unique_sessions:
+            continue
+        command_parts = _command_parts(row.command)
+        session_path, session_problem = _interaction_session_path(command_parts)
+        if session_path is not None and session_problem is None:
+            unique_sessions[row.command] = command_parts
+
     session_contracts: dict[str, InteractionSessionContract] = {}
+    if len(unique_sessions) == 1:
+        ((command, parts),) = unique_sessions.items()
+        session_contracts[command] = _interaction_session_contract(parts)
+    elif unique_sessions:
+        workers = min(_INTERACTION_SESSION_WORKERS, len(unique_sessions))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {
+                command: pool.submit(_interaction_session_contract, parts)
+                for command, parts in unique_sessions.items()
+            }
+            for command, future in futures.items():
+                session_contracts[command] = future.result()
     # The modules of `_MODEL_MODES` that an `owned-model` data row names.
     modelled: set[str] = set()
     for row in rows:
@@ -700,71 +757,43 @@ def _check_functional_parity(doc: str) -> list[str]:
                         f"{row.aspect}: data command does not name route owner {owner!r}"
                     )
         if row.tier == "interaction":
-            session_name = command_parts[1] if len(command_parts) == 2 else ""
-            session_root = (REPO_ROOT / "tests/dom").resolve()
-            session_path = (REPO_ROOT / session_name).resolve() if session_name else None
-            session_is_contained = False
-            if session_path is not None:
-                try:
-                    session_path.relative_to(session_root)
-                    session_is_contained = True
-                except ValueError:
-                    pass
-            if (
-                len(command_parts) != 2
-                or command_parts[0] != "node"
-                or not session_name.endswith(".js")
-                or session_path is None
-                or not session_is_contained
-                or session_name != session_path.relative_to(REPO_ROOT.resolve()).as_posix()
-            ):
-                problems.append(
-                    f"{row.aspect}: interaction command must be exactly "
-                    "'node tests/dom/<session>.js'"
-                )
+            session_path, session_problem = _interaction_session_path(command_parts)
+            if session_problem is not None or session_path is None:
+                problems.append(f"{row.aspect}: {session_problem}")
             else:
-                if not session_path.is_file():
+                contract = session_contracts[row.command]
+                if contract.problem:
                     problems.append(
-                        f"{row.aspect}: interaction session {session_name!r} does not exist"
+                        f"{row.aspect}: interaction session contract invalid: {contract.problem}"
                     )
-                else:
-                    contract = session_contracts.get(row.command)
-                    if contract is None:
-                        contract = _interaction_session_contract(command_parts)
-                        session_contracts[row.command] = contract
-                    if contract.problem:
+                for owner, symbol in canonical_source_owners:
+                    if owner not in contract.loaded_owners:
                         problems.append(
-                            f"{row.aspect}: interaction session contract invalid: "
-                            f"{contract.problem}"
+                            f"{row.aspect}: interaction session did not execute owner {owner!r}"
                         )
-                    for owner, symbol in canonical_source_owners:
-                        if owner not in contract.loaded_owners:
-                            problems.append(
-                                f"{row.aspect}: interaction session did not execute owner {owner!r}"
-                            )
-                            continue
-                        matches = [
-                            function
-                            for function in contract.functions
-                            if function.owner == owner and function.symbol == symbol
-                        ]
-                        reference = f"{owner}#{symbol}"
-                        if not matches:
-                            problems.append(
-                                f"{row.aspect}: interaction owner function {reference!r} "
-                                "does not appear in V8 coverage"
-                            )
-                        elif len(matches) > 1:
-                            problems.append(
-                                f"{row.aspect}: interaction owner function {reference!r} "
-                                f"is ambiguous across {len(matches)} source ranges; name a unique "
-                                "production function"
-                            )
-                        elif not matches[0].executed:
-                            problems.append(
-                                f"{row.aspect}: interaction session did not execute owner function "
-                                f"{reference!r}"
-                            )
+                        continue
+                    matches = [
+                        function
+                        for function in contract.functions
+                        if function.owner == owner and function.symbol == symbol
+                    ]
+                    reference = f"{owner}#{symbol}"
+                    if not matches:
+                        problems.append(
+                            f"{row.aspect}: interaction owner function {reference!r} "
+                            "does not appear in V8 coverage"
+                        )
+                    elif len(matches) > 1:
+                        problems.append(
+                            f"{row.aspect}: interaction owner function {reference!r} "
+                            f"is ambiguous across {len(matches)} source ranges; name a unique "
+                            "production function"
+                        )
+                    elif not matches[0].executed:
+                        problems.append(
+                            f"{row.aspect}: interaction session did not execute owner function "
+                            f"{reference!r}"
+                        )
         goldens = [name.strip().strip("`") for name in row.evidence.split(",") if name.strip()]
         if not goldens:
             problems.append(f"{row.aspect}: covered behavior needs golden evidence")

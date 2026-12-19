@@ -56,8 +56,8 @@ What differs from the app's own runs, and why:
   state is the one the block chose and not the host's. The app it is told it runs for is
   a bundle holding only an ``Info.plist`` whose minimum ``metab`` no release meets, so
   the ``metab`` check's warning does not move with this checkout's version. Its
-  free-space floor follows ``METABROWSER_MAX_FIRST_CLONE_KB``, set to 1 here, so the
-  disk the tests run on never makes the cache a problem.
+  free-space floor is the reserve ``METABROWSER_CACHE_RESERVE_MB`` sets, 0 here, so the
+  disk the tests run on never makes the cache a warning.
 """
 
 from __future__ import annotations
@@ -285,15 +285,15 @@ class _Sandbox:
         self.root = tmp_path
         self.monkeypatch = monkeypatch
         # Values the transcript writes as a label: a cursor is whatever the cache made it.
-        self.labels: dict[str, str] = {}
+        self.labels: dict[str, str] = {
+            str(Path(metabrowser.__file__).resolve().parent / "builtin_plugins"): "<BUILTIN>"
+        }
         # The whole answer of the last command that printed JSON.
         self.answer: object = None
         self.served = tmp_path / "served"
         (self.served / "sub dir").mkdir(parents=True)
         (self.served / "README.md").write_text("# Served\n", encoding="utf-8")
         (self.served / ESCAPED_FILE).write_text("# Notes\n", encoding="utf-8")
-        self.other = tmp_path / "other"
-        self.other.mkdir()
         self.support = tmp_path / "support"
         self.support.mkdir()
         # Where a mirror is cloned, and two caches the sources route is asked about.
@@ -455,15 +455,14 @@ def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         run("version"),
         run("unknown-option", status=2),
         run("plugins"),
-        # File > Open Recent, around the servers that fill it.
+        # File > Open Recent. Every server the app starts is told not to record
+        # (`RecentTargets.serverRecords`), and the list is still empty after one.
+        run("serve/folder", folder, env={recent_targets.RECORD_ENV: "0"}),
         run("recent-list/empty"),
-        run("serve/folder", folder),
+        # The app records each open itself, as it shows it (`RecentTargetsMenu.shown`),
+        # naming the folder by its URL's path, which ends in a slash.
+        run("recent-add/folder", {"target": f"{served}/"}),
         run("recent-list/after-an-open"),
-        run(
-            "serve/not-an-open",
-            {"root": str(sandbox.other), "port": FOLDER_PORT},
-            env={recent_targets.RECORD_ENV: "0"},
-        ),
         run("recent-add/repository", {"target": "https://github.com/Octo/Demo/pull/12"}),
         # A checkout is recorded as one, so a menu can draw its mark without a look at it.
         run("recent-add/checkout", {"target": str(sandbox.checkout)}),
@@ -559,9 +558,11 @@ def _doctor(sandbox: _Sandbox) -> list[str]:
 
     The second names the app's bundle as the app does, which holds a minimum no
     ``metab`` meets; asks a ``gh`` that no account signed in to; and finds the cache at a
-    relative path, which is a problem. The ``git`` is the stand-in's, and the Git
-    executable ``metab`` keeps for its lifetime is found again before and after, so
-    neither the host's ``git`` reaches these blocks nor the stand-in a later test.
+    relative path, which is a problem. Its ``METABROWSER_CONFIG_DIR``, the sandbox's, is
+    one the app was launched with and passes on, so its configuration check is ok. The
+    ``git`` is the stand-in's, and the Git executable ``metab`` keeps for its lifetime is
+    found again before and after, so neither the host's ``git`` reaches these blocks nor
+    the stand-in a later test.
     """
 
     bundle = sandbox.root / "Metabrowser.app"
@@ -573,7 +574,7 @@ def _doctor(sandbox: _Sandbox) -> list[str]:
     )
     with sandbox.monkeypatch.context() as patched:
         patched.setenv("PATH", f"{GIT_STAND_IN}{os.pathsep}{os.environ['PATH']}")
-        patched.setenv("METABROWSER_MAX_FIRST_CLONE_KB", "1")
+        patched.setenv("METABROWSER_CACHE_RESERVE_MB", "0")
         # The suite starts every test on a pretend Git 2.50.1 for file ages
         # (tests/file_ages_git.py); the doctor's Git check reads the stand-in as a whole.
         patched.setattr(file_ages, "git_executable", git_process.git_executable)

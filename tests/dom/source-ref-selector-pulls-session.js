@@ -99,6 +99,9 @@ async function run() {
   await page.fireTimer();
   await page.answer(recorded.filling_by_title);
   steps.push(page.observe("the filter finds what is cached, and the list says it may find more"));
+  await page.fireTimer(selectorRuntime.PULLS_POLL_MS);
+  await page.fail();
+  steps.push(page.observe("a failed observation stops progress and retains the matches"));
   selector.setQuery("zzz");
   await page.fireTimer();
   await page.answer(recorded.filling_nothing);

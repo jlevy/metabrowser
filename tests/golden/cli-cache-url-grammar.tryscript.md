@@ -134,7 +134,7 @@ status: 200
   ],
   "filtered": null,
   "tally_cache_status": "done",
-  "tally_cache_max_files": 500000,
+  "tally_cache_max_files": 1000000,
   "summary": null,
   "file_type_registry": null,
   "extensions": null,
@@ -170,7 +170,9 @@ status: 200
   "last_fetch_at": null,
   "last_outcome": null,
   "refreshing": false,
+  "refresh_quiet": false,
   "stale": false,
+  "probe_every_s": null,
   "pull_request": null,
   "selection_state": null,
   "selection_href": null

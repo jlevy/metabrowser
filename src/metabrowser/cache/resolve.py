@@ -37,19 +37,21 @@ import asyncio
 import bisect
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
 from metabrowser.cache.origin import BRANCH_MIRROR_PREFIX, TAG_PREFIX
 from metabrowser.cache.repository_store import object_type
 from metabrowser.cache.urls import RepositorySelection
+from metabrowser.git.log import TRUNK_BRANCH_NAMES
 from metabrowser.git.process import (
     STORE_READ_POLICY,
     GitCommandError,
     RepositoryStoreTarget,
     run_git,
 )
+from metabrowser.git.ref_names import is_valid_ref_name
 from metabrowser.git.wire import is_full_revision
 from metabrowser.invisible_chars import display_segment
 from metabrowser.mirror_refresh import (
@@ -70,15 +72,12 @@ MAX_REF_CANDIDATES: Final[int] = 12
 # An abbreviated ID that names more objects than this is reported as ambiguous
 # without checking each one's type, one ``cat-file -t`` spawn at a time.
 MAX_DISAMBIGUATION_OBJECTS: Final[int] = 16
-# Git's own bound on a ref name is the file system's; this is the record bound for one.
-_REF_NAME_MAX_BYTES: Final = 1024
 
 _REF_FORMAT: Final = "%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)"
 # Seven hexadecimal digits is the shortest commit ID Git abbreviates to by default and
 # the shortest a GitHub URL shows; anything shorter matches too much to mean one commit.
 # Always ``fullmatch``: ``$`` also matches before a trailing newline.
 _COMMIT_ID = re.compile(r"[0-9a-f]{7,64}")
-_REF_FORBIDDEN = frozenset(" ~^:?*[\\\x7f")
 # The one ref a mirror holds beyond its origin's branches and tags, fetched with a pull
 # request, whose number follows the GitHub URL grammar.
 _PULL_REFS: Final = "refs/pull/"
@@ -133,10 +132,12 @@ MIRROR_REFS: Final = RefNamespaces(
         "and pull-request heads (refs/pull/<n>/head) can be pinned"
     ),
 )
+_REMOTE_REF_PREFIX: Final = "refs/remotes/"
+
 CHECKOUT_REFS: Final = RefNamespaces(
     branch="refs/heads/",
     tag=TAG_PREFIX,
-    remote="refs/remotes/",
+    remote=_REMOTE_REF_PREFIX,
     pull_heads=False,
     where="the checkout",
     no_head="the checkout is on no branch",
@@ -183,32 +184,6 @@ class UnresolvedSelection:
 
 
 type SelectionResolution = ResolvedSelection | UnresolvedSelection
-
-
-def is_valid_ref_name(name: str) -> bool:
-    """Git's ``check-ref-format`` rules, for a short name or a full one under ``refs/``.
-
-    No empty component, none that begins with ``.`` or ends with ``.lock``; no ``..``,
-    ``@{``, control character, space, ``~ ^ : ? * [ \\``; not ``@`` alone; no ``.`` or
-    ``/`` at the end; encodable as UTF-8 and at most 1024 bytes. Checked here rather
-    than by running Git, so a name is refused before any process sees it.
-    """
-
-    try:
-        encoded = name.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    if len(encoded) > _REF_NAME_MAX_BYTES:
-        return False
-    if not name or name == "@" or name.endswith((".", "/")) or name.startswith("/"):
-        return False
-    if ".." in name or "@{" in name:
-        return False
-    if any(ord(ch) < 0x20 or ch in _REF_FORBIDDEN for ch in name):
-        return False
-    return all(
-        part and not part.startswith(".") and not part.endswith(".lock") for part in name.split("/")
-    )
 
 
 def is_pinnable_ref(ref: str, namespaces: RefNamespaces = MIRROR_REFS) -> bool:
@@ -427,7 +402,7 @@ _LIST_FIELDS: Final = 8
 
 
 def _newest_first(entry: MirrorRef) -> tuple[bool, bool, float, str]:
-    """A listing's order: the default branch, then newest first, then by name.
+    """Notable branches first, then newest first within each group, then by name.
 
     Every list, branches, tags, and remote-tracking branches alike, reads by the committer
     date of the commit each ref names, ``committed_at``, which is the date its row shows
@@ -441,7 +416,13 @@ def _newest_first(entry: MirrorRef) -> tuple[bool, bool, float, str]:
     """
 
     dated = entry.committed_at is not None
-    return (not entry.default, not dated, -(entry.committed_at or 0.0), entry.name)
+    return (not entry.notable, not dated, -(entry.committed_at or 0.0), entry.name)
+
+
+def in_listing_order(entries: tuple[MirrorRef, ...]) -> tuple[MirrorRef, ...]:
+    """*entries* in a listing's order (:func:`_newest_first`), for a list read from two places."""
+
+    return tuple(sorted(entries, key=_newest_first))
 
 
 async def list_mirror_refs(
@@ -450,6 +431,7 @@ async def list_mirror_refs(
     *,
     default_ref: str | None = None,
     namespaces: RefNamespaces = MIRROR_REFS,
+    origin_default_ref: str | None = None,
 ) -> tuple[MirrorRef, ...]:
     """Every branch, or every tag, the store holds that names a commit, in one ``for-each-ref``.
 
@@ -457,9 +439,11 @@ async def list_mirror_refs(
     mirror has no remote-tracking branches, lists nothing. A remote-tracking ref that is
     symbolic, ``origin/HEAD``, is left out: it names another row of the same list.
 
-    Every ref is listed, in :func:`_newest_first`'s order: the default branch,
-    *default_ref*, first and marked, then newest first by the date each row shows, then
-    by name. Git sorts nothing; ordering 10,001 refs here took a median 1.8 ms of nine
+    Notable branches list first, then each group reads newest first by the date each row
+    shows, then by name. Main, master, and any known remote default are notable. A
+    mirror's *default_ref* marks its default and a checkout's marks its checked-out branch.
+    *origin_default_ref* is the checkout's origin default as recorded in its mirror,
+    when available. Git sorts nothing; ordering 10,001 refs here took a median 1.8 ms of nine
     runs (measured 2026-11-19 on an M1 Pro at a load average of 18). A ref is listed when
     it names a commit, or names an annotated tag whose own target is a commit. A tag of
     a tree, a blob, or another tag is left out rather than peeled one process at a
@@ -475,28 +459,67 @@ async def list_mirror_refs(
     prefix = namespaces.prefix(kind)
     if prefix is None:
         return ()
-    out = await _git(target, ["for-each-ref", f"--format={_LIST_FORMAT}", "--", prefix])
+    checkout_branches = kind == "branch" and namespaces == CHECKOUT_REFS
+    patterns = [prefix]
+    if checkout_branches:
+        patterns.append(f"{_REMOTE_REF_PREFIX}**/HEAD")
+    out = await _git(target, ["for-each-ref", f"--format={_LIST_FORMAT}", "--", *patterns])
     return await asyncio.to_thread(
-        _listed_refs, out, kind=kind, prefix=prefix, default_ref=default_ref
+        _listed_refs,
+        out,
+        kind=kind,
+        prefix=prefix,
+        default_ref=default_ref,
+        checkout_branches=checkout_branches,
+        origin_default_ref=origin_default_ref,
     )
 
 
 def _listed_refs(
-    out: bytes, *, kind: RefKind, prefix: str, default_ref: str | None
+    out: bytes,
+    *,
+    kind: RefKind,
+    prefix: str,
+    default_ref: str | None,
+    checkout_branches: bool,
+    origin_default_ref: str | None,
 ) -> tuple[MirrorRef, ...]:
     """The rows of :func:`list_mirror_refs`'s ``for-each-ref`` output, in their order."""
 
-    listed: list[MirrorRef] = []
+    notable_refs = {prefix + name for name in TRUNK_BRANCH_NAMES} if kind == "branch" else set()
+    origin_default_name = None
+    if origin_default_ref is not None and origin_default_ref.startswith(BRANCH_MIRROR_PREFIX):
+        origin_default_name = origin_default_ref.removeprefix(BRANCH_MIRROR_PREFIX)
+    if checkout_branches and origin_default_name is not None:
+        notable_refs.add(prefix + origin_default_name)
+    elif kind == "branch" and not checkout_branches and default_ref is not None:
+        notable_refs.add(default_ref)
+    listed: list[tuple[str, str, float | None]] = []
     for line in out.split(b"\n"):
         try:
             fields = line.decode("utf-8").split("\0")
         except UnicodeDecodeError:
             continue
-        if len(fields) != _LIST_FIELDS or not fields[0].startswith(prefix):
+        if len(fields) != _LIST_FIELDS:
             continue
         ref, oid, object_kind, target_oid, target_kind, symbolic = fields[:6]
         own_date, tagged_date = fields[6:]
-        if kind == "remote" and symbolic:
+        if (checkout_branches or kind == "remote") and ref.startswith(_REMOTE_REF_PREFIX):
+            if symbolic:
+                if ref.endswith("/HEAD"):
+                    remote_prefix = ref.removesuffix("HEAD")
+                    default = symbolic.removeprefix(remote_prefix)
+                    if default != symbolic and default:
+                        if kind == "remote":
+                            notable_refs.add(symbolic)
+                            notable_refs.update(remote_prefix + name for name in TRUNK_BRANCH_NAMES)
+                        elif remote_prefix != BRANCH_MIRROR_PREFIX or origin_default_name is None:
+                            notable_refs.add(prefix + default)
+                continue
+            name = ref.removeprefix(_REMOTE_REF_PREFIX)
+            if kind == "remote" and name.partition("/")[2] in TRUNK_BRANCH_NAMES:
+                notable_refs.add(ref)
+        if not ref.startswith(prefix):
             continue
         if object_kind == "commit":
             commit, date = oid, own_date
@@ -506,18 +529,20 @@ def _listed_refs(
             continue
         if not is_full_revision(commit) or not is_valid_ref_name(ref):
             continue
-        name = ref.removeprefix(prefix)
-        listed.append(
+        listed.append((ref, commit, float(date) if date.isdigit() else None))
+    return in_listing_order(
+        tuple(
             MirrorRef(
-                name=name,
+                name=ref.removeprefix(prefix),
                 ref=ref,
                 commit=commit,
                 default=ref == default_ref,
-                committed_at=float(date) if date.isdigit() else None,
+                committed_at=date,
+                notable=ref in notable_refs,
             )
+            for ref, commit, date in listed
         )
-    listed.sort(key=_newest_first)
-    return tuple(listed)
+    )
 
 
 async def _peeled_commit(target: RepositoryStoreTarget, ref: _RefObject) -> str | None:
@@ -580,6 +605,23 @@ async def ref_tip(target: RepositoryStoreTarget, ref: str) -> str | None:
         return None
     found = (await _exact_refs(target, [ref])).get(ref)
     return None if found is None else await _peeled_commit(target, found)
+
+
+async def ref_tips(target: RepositoryStoreTarget, refs: Sequence[str]) -> dict[str, str]:
+    """The commit each of the full refs *refs* names, for those that name one, in one read.
+
+    :func:`ref_tip` for several refs with one ``for-each-ref``: a ref that does not exist
+    under exactly that name, or names no commit, is left out. Only a tag of a tag costs
+    a further process, to peel it.
+    """
+
+    wanted = [ref for ref in refs if ref.startswith("refs/") and is_valid_ref_name(ref)]
+    tips: dict[str, str] = {}
+    for ref, found in (await _exact_refs(target, wanted)).items():
+        commit = await _peeled_commit(target, found)
+        if commit is not None:
+            tips[ref] = commit
+    return tips
 
 
 @dataclass(frozen=True, slots=True)
@@ -656,7 +698,8 @@ async def resolve_pin(
     pinned by ID has no ref, unless it is the tip of one of *keep_refs* in the mirror
     now: the refs a server was serving, which a reader who went to another commit and
     came back by ID is still on. The first such ref is kept, so the selector names it
-    and freshness keeps following it. A request names its own first such ref, as View on
+    and freshness says when it moves on; the commit itself stays put
+    (``MirrorSession._by_id``). A request names its own first such ref, as View on
     branch names the pull request's head. Otherwise it is served under a pull request's
     head when it is the tip of one the mirror holds. ``HEAD`` is the default branch,
     *default_ref*, as in a URL.
@@ -815,6 +858,7 @@ __all__ = [
     "MAX_DISAMBIGUATION_OBJECTS",
     "MAX_REF_CANDIDATES",
     "MIRROR_REFS",
+    "in_listing_order",
     "RefCandidate",
     "RefNamespaces",
     "ResolvedPin",
@@ -830,6 +874,7 @@ __all__ = [
     "mirror_refs",
     "ref_candidates",
     "ref_tip",
+    "ref_tips",
     "resolve_commit_id",
     "resolve_pin",
     "resolve_ref_and_path",

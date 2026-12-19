@@ -7,6 +7,8 @@
 **Status:** Draft. A brainstorm that lays out options and their trade-offs.
 No decision is taken here.
 
+**Update 2026-12-19:** the format is built;
+[Collection Format](../architecture/arch-collection-format.md) describes it.
 **Update 2026-11-23:** the owner chose a format, Collection/v1, with Guided PR as its
 first use;
 [Annotated Collections](research-2026-11-22-annotated-collections-and-guided-pr.md)
@@ -138,10 +140,13 @@ syntax and sources. Its findings in brief:
 ## Findings: What Metabrowser Has
 
 From the plans on this branch and the code.
-Object Model citations refer to its revision in
-[pull request 570](https://github.com/jlevy/metabrowser/pull/570); `main`’s copy is
-older. Code claims were rechecked against `main` on 2026-11-22, after the table view,
-file watches, and declared plugin dependencies landed.
+Object Model citations refer to its draft revision in
+[pull request 570](https://github.com/jlevy/metabrowser/pull/570), which closed on
+2026-12-19 when the revised
+[Object Data Model and Views](../specs/active/plan-2026-11-14-object-data-model-and-views.md)
+replaced it; its decision numbers are that draft’s. Code claims were rechecked against
+`main` on 2026-11-22, after the table view, file watches, and declared plugin
+dependencies landed.
 The [technical review](../reviews/review-2026-11-20-collection-documents-technical.md)
 has the evidence for each.
 
@@ -735,21 +740,21 @@ For the design, whichever way those go:
   the evidence behind the constraints above
 - [Object Data Model and Views](../specs/active/plan-2026-11-14-object-data-model-and-views.md):
   references, collections, shapes, and Decisions 11, 12, 17, and 18
-- [Plugin Authoring](../specs/active/plan-2026-11-18-plugin-authoring-objects-views.md):
+- [Plugin Authoring](../specs/active/plan-2026-11-14-object-data-model-and-views.md#plugin-authoring-surface):
   manifest blocks and the list host’s options
-- [View Model and View State](../specs/active/plan-2026-11-18-view-model-and-view-state.md):
+- [View Model and View State](../specs/active/plan-2026-11-14-object-data-model-and-views.md#view-state-and-agent-control):
   the list facet and the limits on intents
-- [The Recent Tab](../specs/active/plan-2026-11-18-recent-tab-updates-and-events.md):
+- [The Recent Tab](../specs/active/plan-2026-11-14-object-data-model-and-views.md#unified-activity-composition):
   the `update` type and the `card` frame’s first use
-- [Tabular Data and Live SQLite](../specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md):
+- [Tabular Data and Live SQLite](../specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md):
   the table source, now built
-- [Markdown Navigation Extensions](../specs/active/plan-2026-08-13-markdown-navigation-extensions.md):
+- [Markdown Navigation Extensions](../specs/paused/plan-2026-08-13-markdown-navigation-extensions.md):
   explicit activation, bounded transclusion, and frontmatter alias lookup
-- [Trusted Local File Editing](../specs/active/plan-2026-07-16-trusted-local-file-editing.md)
+- [Trusted Local File Editing](../specs/paused/plan-2026-07-16-trusted-local-file-editing.md)
   and the
-  [editor plugin contract](../specs/active/plan-2026-07-17-editor-plugin-editing-contract.md):
+  [editor plugin contract](../specs/paused/plan-2026-07-17-editor-plugin-editing-contract.md):
   what can and cannot be written
-- [Plugin Authoring guide](../../plugins.md) and
+- [Plugin Authoring guide](../../plugin-sdk-reference.md) and
   [Plugin System](../architecture/arch-plugin-system.md)
 
 <!-- This document follows common-doc-guidelines.md.

@@ -305,14 +305,17 @@
    * (builtin_plugins/github/urls.py). Null leaves the choice to the file's views.
    *
    * @param {Target | null | undefined} target
-   * @returns {"source" | null}
+   * @returns {"source" | "table" | null}
    */
   function preferredView(target) {
     if (!target) {
       return null;
     }
     const plain = (target.query || "").split("&").includes("plain=1");
-    return plain || parse(target.fragment) ? "source" : null;
+    if (plain || parse(target.fragment)) {
+      return "source";
+    }
+    return new URLSearchParams(target.query).has("table") ? "table" : null;
   }
 
   /**
@@ -335,9 +338,14 @@
    * read, because the code already has the lines; `mount` sets its value.
    *
    * @param {string} text
+   * @param {number} [lineStart] The excerpt's first line in its host document.
    */
-  function gutterHtml(text) {
+  function gutterHtml(text, lineStart) {
     const lines = countLines(text);
+    if (lineStart !== undefined) {
+      const numbers = Array.from({ length: lines }, (_unused, index) => lineStart + index);
+      return `<span class="source-line-numbers" aria-hidden="true">${numbers.join("\n")}</span>`;
+    }
     return (
       '<span class="source-line-numbers" role="slider" tabindex="0" aria-label="Line numbers" ' +
       `aria-orientation="vertical" aria-valuemin="1" aria-valuemax="${Math.max(1, lines)}" ` +
@@ -802,7 +810,7 @@
    * @typedef {{
    *   label?: string, kind?: string, trunk?: boolean, head?: boolean,
    *   menu?: "inline" | "sibling" | false, copy?: "inline" | "sibling" | false,
-   *   ref?: string, repository?: string | null, snapshot?: string,
+   *   ref?: string, repository?: string | null, snapshot?: string, current?: boolean,
    * }} RefChipOptions
    */
 
@@ -833,6 +841,7 @@
             ref: options.ref,
             repository: options.repository,
             snapshot: options.snapshot,
+            current: options.current,
           })
         : null,
     };
@@ -896,7 +905,8 @@
 
   /**
    * A merge, in the one notation every surface uses: the source branch, an arrow, then the
-   * target branch, left to right (docs/design-system.md, "Merge Direction"). For a pull
+   * target branch, left to right (docs/project/architecture/arch-interface-git-history.md,
+   * "Merge Direction"). For a pull
    * request the source is its head and the target its base. Each side is a `refChip`, and
    * `options` applies to both.
    *
@@ -931,6 +941,9 @@
     return group;
   }
 
+  /** @type {WeakMap<HTMLButtonElement, Element>} */
+  const refMenuSourceChips = new WeakMap();
+
   /** Overlay full-chip menu buttons as siblings of clickable rows and picker buttons.
    * Read geometry on entry and remove its listeners when the controls are hidden or recycled.
    * @param {HTMLElement} primary
@@ -951,6 +964,7 @@
       const label = chip.getAttribute("data-tip-text") ?? "";
       configureRefTrigger(button, label);
       button.setAttribute("data-ref-menu", chip.getAttribute("data-ref-menu") ?? "");
+      refMenuSourceChips.set(button, chip);
       button.innerHTML = refCaret();
       layer.append(button);
       return button;
@@ -1077,7 +1091,7 @@
   }
 
   /** @typedef {{name: string, label: string, kind: string, ref?: string,
-   * repository?: string | null, snapshot?: string}} RefMenuData */
+   * repository?: string | null, snapshot?: string, current?: boolean}} RefMenuData */
   /** @type {{ trigger: HTMLButtonElement, menu: HTMLElement, close(focus: boolean): void } | null} */
   let activeRefMenu = null;
   let refMenuIsSwitching = false;
@@ -1150,7 +1164,7 @@
     if (held === false) {
       decided(false);
       refMenuIsSwitching = false;
-      status.textContent = "A ref switch is already in progress.";
+      status.textContent = "Another switch is already in progress.";
       return;
     }
     try {
@@ -1165,16 +1179,15 @@
         global.location.assign("/view/");
         leaving = true;
       } else {
-        const answer = await response.json().catch(() => null);
+        // The answer's words and code are an agent's (`metab --api`); the menu says what
+        // the reader can do (docs/design-system-messages.md).
         status.textContent =
           response.status === 202
-            ? "Fetching this ref. Try again when the fetch ends."
-            : typeof answer?.error === "string"
-              ? answer.error
-              : "Could not open this ref.";
+            ? "This branch or tag is still being fetched. Try again shortly."
+            : "Could not open this branch or tag.";
       }
     } catch {
-      status.textContent = "Could not open this ref.";
+      status.textContent = "Could not open this branch or tag.";
     } finally {
       decided(leaving);
       if (!leaving) {
@@ -1238,13 +1251,13 @@
     });
     /** @type {HTMLElement[]} */
     const items = [copy];
-    if (data.ref && viewable) {
+    if (data.ref && viewable && !data.current) {
       const view = doc.createElement("button");
       view.type = "button";
       renderLinkMenuItem(
         view,
         data.snapshot ? "View PR Head in Metabrowser" : tag ? "View This Tag" : "View This Branch",
-        global.MetabrowserIcons?.toggle || "",
+        destinationGlyphs.arrowRight,
       );
       view.addEventListener("click", () => void visitRef(data, status));
       items.push(view);
@@ -1268,7 +1281,12 @@
     if (url) {
       menu.insertBefore(destination, items.at(-1) ?? status);
     }
-    doc.body.append(menu);
+    // A nested menu stays inside its native disclosure's focus boundary but outside
+    // the scrolling panel, so it can still be positioned and read at the viewport.
+    const disclosure = /** @type {HTMLDetailsElement | null} */ (
+      trigger.closest("details[data-ref-menu-container]")
+    );
+    (disclosure ?? doc.body).append(menu);
 
     const controller = new AbortController();
     const signal = controller.signal;
@@ -1279,18 +1297,40 @@
     });
     observer.observe(doc.body, { childList: true, subtree: true });
 
+    const sourceChip = refMenuSourceChips.get(trigger);
+    // A chooser can close beneath these actions, leaving its visible button as the owner.
+    const owner = doc.getElementById(trigger.dataset.returnFocus ?? "") ?? trigger;
+    // It closes as every menu does (docs/design-system.md, "Every Menu Closes Alike"); a
+    // press on the source chip beneath its overlay is the trigger's.
+    const dismissal = global.metabrowser.menus?.dismissible({
+      name: "git-ref-menu",
+      trigger: owner,
+      inside: (node) => menu.contains(node) || Boolean(sourceChip?.contains(node)),
+      isOpen: () => menu.isConnected,
+      close: () => close(false),
+    });
     /** @param {boolean} focus */
     function close(focus) {
       controller.abort();
       observer.disconnect();
+      dismissal?.dispose();
       activeRefMenu = null;
       menu.remove();
       trigger.setAttribute("aria-expanded", "false");
-      if (focus && trigger.isConnected) {
-        trigger.focus({ preventScroll: true });
+      if (focus && owner.isConnected) {
+        owner.focus({ preventScroll: true });
       }
     }
     activeRefMenu = { trigger, menu, close };
+    disclosure?.addEventListener(
+      "toggle",
+      () => {
+        if (!disclosure.open) {
+          close(false);
+        }
+      },
+      { signal },
+    );
     trigger.setAttribute("aria-expanded", "true");
     const rect = trigger.getBoundingClientRect();
     const viewport = doc.documentElement;
@@ -1304,18 +1344,19 @@
         ? rect.bottom + margin
         : rect.top - menu.offsetHeight - margin,
     )}px`;
+    dismissal?.opened();
     items[last ? items.length - 1 : 0].focus({ preventScroll: true });
-    const outside = (/** @type {PointerEvent | FocusEvent} */ event) => {
-      if (
-        event.target instanceof Node &&
-        !menu.contains(event.target) &&
-        !trigger.contains(event.target)
-      ) {
-        close(false);
-      }
-    };
-    doc.addEventListener("pointerdown", outside, { capture: true, signal });
-    doc.addEventListener("focusin", outside, { signal });
+    // A press can land on the source chip beneath its overlay. Keep focus from moving to
+    // the underlying row before it forwards the click.
+    doc.addEventListener(
+      "pointerdown",
+      (event) => {
+        if (event.target instanceof Node && sourceChip?.contains(event.target)) {
+          event.preventDefault();
+        }
+      },
+      { capture: true, signal },
+    );
     doc.addEventListener(
       "scroll",
       (event) => {
@@ -1345,16 +1386,13 @@
               : event.key === "End"
                 ? items.length - 1
                 : null;
-      if (event.key !== "Escape" && next === null) {
+      // Escape is the shared closing's, which gives focus back to the trigger.
+      if (next === null) {
         return;
       }
       event.preventDefault();
       event.stopPropagation();
-      if (next === null) {
-        close(true);
-      } else {
-        items[next].focus({ preventScroll: true });
-      }
+      items[next].focus({ preventScroll: true });
     });
   }
 
@@ -1504,63 +1542,74 @@
     );
   }
 
-  // Age buckets shared with the shell's tree column. The thresholds
-  // mirror app.js formatAge exactly (sec <1m, min <1h, hr <1d, day
-  // <7d, wk <30d, old beyond); keep the two lists in sync so a
-  // treemap fill and a tree row never disagree about freshness.
-  /** @type {Array<[string, number]>} */
-  const AGE_BUCKET_STEPS = [
-    ["sec", 60 * 1000],
-    ["min", 60 * 60 * 1000],
-    ["hr", 24 * 60 * 60 * 1000],
-    ["day", 7 * 24 * 60 * 60 * 1000],
-    ["wk", 30 * 24 * 60 * 60 * 1000],
-  ];
+  // A drawn age, the shell's one builder (`MetabrowserFormatters.ageLabel` in formatters.js):
+  // its label in its freshness class, which alone sets its ink, after the call site's own
+  // class, which places it (docs/design-system.md, "Age"). A plugin draws every age it shows
+  // with these, so none can be drawn without its ink.
 
-  /** @param {unknown} mtimeSeconds */
-  function ageBucket(mtimeSeconds) {
-    if (typeof mtimeSeconds !== "number" || !Number.isFinite(mtimeSeconds) || mtimeSeconds <= 0) {
-      return null;
-    }
-    const absMs = Math.abs(Date.now() - mtimeSeconds * 1000);
-    for (const [bucket, limitMs] of AGE_BUCKET_STEPS) {
-      if (absMs < limitMs) {
-        return bucket;
-      }
-    }
-    return "old";
+  /**
+   * An age as an element, empty where the time is not known.
+   * @param {number | null | undefined} secondsSinceEpoch
+   * @param {MetabrowserAgeLabelOptions} [options]
+   * @returns {HTMLSpanElement}
+   */
+  function ageLabel(secondsSinceEpoch, options) {
+    return global.MetabrowserFormatters.ageLabel(global.document, secondsSinceEpoch, options);
   }
 
-  // Compact age text mirrors app.js formatAge ("3h", "2d", "<1m", …)
-  // so a plugin label and a tree row read identically.
-  /** @type {Array<[string, number]>} */
-  const AGE_LABEL_STEPS = [
-    ["y", 365 * 24 * 60 * 60 * 1000],
-    ["mo", 30 * 24 * 60 * 60 * 1000],
-    ["w", 7 * 24 * 60 * 60 * 1000],
-    ["d", 24 * 60 * 60 * 1000],
-    ["h", 60 * 60 * 1000],
-    ["m", 60 * 1000],
-  ];
+  /**
+   * An age as markup, or "" where the time is not known.
+   * @param {number | null | undefined} secondsSinceEpoch
+   * @param {MetabrowserAgeLabelOptions} [options]
+   * @returns {string}
+   */
+  function ageLabelHtml(secondsSinceEpoch, options) {
+    return global.MetabrowserFormatters.ageLabelHtml(secondsSinceEpoch, options);
+  }
 
-  /** @param {unknown} mtimeSeconds */
-  function ageLabelHtml(mtimeSeconds) {
-    // The colored age chip the shell shows in tree rows and headers:
-    // `<span class="age-<bucket>">3h</span>` on the shared freshness
-    // tokens, or "" when there is no meaningful mtime.
-    const bucket = ageBucket(mtimeSeconds);
-    if (bucket === null) {
-      return "";
+  // A freshness class is one of the stylesheet's age-* classes, and a call site's own class
+  // ends in "-age" instead; tests/test_age_single_source.py holds both, so telling an age again
+  // can swap its freshness class and keep every other. Not a startup script's: only a view
+  // that keeps its ages tells them again, and the startup scripts' budget had no room for it.
+  const FRESHNESS_CLASS = /^age-/;
+
+  /**
+   * Tell a drawn age as of now, as a ticking or kept view does: its label, and its freshness
+   * class in place of the one it had, its other classes kept. Returns its label.
+   * @param {Element} element
+   * @param {number | null | undefined} secondsSinceEpoch
+   * @param {MetabrowserAgeOptions} [options]
+   * @returns {string}
+   */
+  function retellAge(element, secondsSinceEpoch, options) {
+    const { label, className } = global.MetabrowserFormatters.age(
+      Number(secondsSinceEpoch) || 0,
+      options,
+    );
+    if (element.textContent !== label) {
+      element.textContent = label;
     }
-    const absMs = Math.abs(Date.now() - /** @type {number} */ (mtimeSeconds) * 1000);
-    let text = "<1m";
-    for (const [suffix, stepMs] of AGE_LABEL_STEPS) {
-      if (absMs >= stepMs) {
-        text = `${Math.round(absMs / stepMs)}${suffix}`;
-        break;
-      }
+    const had = element.getAttribute("class") ?? "";
+    const kept = had.split(/\s+/).filter((name) => name !== "" && !FRESHNESS_CLASS.test(name));
+    const wanted = [...kept, className].filter(Boolean).join(" ");
+    if (had !== wanted) {
+      element.setAttribute("class", wanted);
     }
-    return `<span class="age-${bucket}">${escapeHtml(text)}</span>`;
+    return label;
+  }
+
+  /**
+   * An age's freshness tier, "sec" … "old", as a treemap's fill reads it, or null where the
+   * time is not known: the drawn age's own tier, so a fill and a label never disagree.
+   * @param {unknown} mtimeSeconds
+   * @returns {MetabrowserAgeBucket | null}
+   */
+  function ageBucket(mtimeSeconds) {
+    if (typeof mtimeSeconds !== "number") {
+      return null;
+    }
+    const { className } = global.MetabrowserFormatters.age(mtimeSeconds);
+    return className === "" ? null : /** @type {MetabrowserAgeBucket} */ (className.slice(4));
   }
 
   const HIGHLIGHT_TOKEN_CLASS_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
@@ -1574,9 +1623,84 @@
   });
   /** @type {TextEncoder | null} */
   let syntaxTextEncoder = null;
-  // Whether the prefetched optional assets have all settled. The event says so once;
-  // this module loads with the first view, which can be after it, so the shell's
-  // prefetch chain also leaves METABROWSER_OPTIONAL_ASSETS_SETTLED behind it.
+  /** @param {boolean} flow */
+  function yamlKeyVariants(flow) {
+    const flowPunctuation = flow ? String.raw`,\[\]{}` : "";
+    const separation = String.raw`[ \t${flowPunctuation}]|$`;
+    const nonSeparator = String.raw`[^\s${flowPunctuation}]`;
+    const plainFirst = String.raw`[^\s,\[\]{}#&*!|>'"%@\x60?:-]`;
+    const plainPart = String.raw`[^\s:#${flowPunctuation}]`;
+    const plainStart = `(?:${plainFirst}|[?:-](?=${nonSeparator}))`;
+    const plain = String.raw`${plainStart}(?:[ \t]*(?:${plainPart}|:(?=${nonSeparator}))|(?<![ \t])#)*`;
+
+    // A flow entry can follow comments or an explicit-key marker, and a
+    // key can carry a tag and an anchor in either order.
+    const flowGap = String.raw`(?:\s|#[^\r\n]*[\r\n])*`;
+    const flowProperty = String.raw`(?:!<[^>\r\n]+>|!(?!<)[^\s${flowPunctuation}]*|&[^\s${flowPunctuation}]+)(?=\s)`;
+    const entry = flow
+      ? String.raw`(?<=[{[,]${flowGap}(?:\?(?=\s)${flowGap})?(?:${flowProperty}${flowGap}){0,2})`
+      : String.raw`(?<=^\uFEFF?[ \t]*(?:(?:[?-]|[!&]\S+)[ \t]+)*)`;
+
+    // Check the key's first character before looking back at indentation.
+    // A quoted flow key can touch its value. Plain keys still need a
+    // separator so a scalar such as foo:true keeps its meaning.
+    const quotedSeparator = flow ? "" : `(?=${separation})`;
+    return [
+      { begin: String.raw`(?=${plainStart})${entry}${plain}[ \t]*:(?=${separation})` },
+      { begin: String.raw`(?=")${entry}"(?:\\[^\r\n]|[^"\\\r\n])*"[ \t]*:${quotedSeparator}` },
+      { begin: String.raw`(?=')${entry}'(?:''|[^'\r\n])*'[ \t]*:${quotedSeparator}` },
+    ];
+  }
+
+  // Highlight.js 11.9 shares its ASCII key mode between block and flow
+  // collections. Extend the two contexts separately before they compile.
+  function registerYamlKeys() {
+    const highlighter = global.hljs;
+    if (
+      typeof highlighter?.getLanguage !== "function" ||
+      typeof highlighter.registerLanguage !== "function"
+    ) {
+      return;
+    }
+    /** @typedef {{
+     *   className?: string, scope?: string, variants?: Array<{begin: string}>, contains?: YamlMode[]
+     * }} YamlMode */
+    /** @typedef {Record<string, unknown> & {contains: YamlMode[]}} YamlGrammar */
+    const yaml = /** @type {{rawDefinition?: () => YamlGrammar} | undefined} */ (
+      highlighter.getLanguage("yaml")
+    );
+    if (typeof yaml?.rawDefinition !== "function") {
+      return;
+    }
+    // Autodetection may have compiled the previous definition already.
+    const yamlDefinition = yaml.rawDefinition;
+    highlighter.registerLanguage("yaml", () => {
+      const grammar = yamlDefinition();
+      const block = grammar.contains.find(
+        (mode) => mode.className === "attr" || mode.scope === "attr",
+      );
+      if (block) {
+        const flow = { ...block, variants: yamlKeyVariants(true) };
+        // The two flow collections use one entry mode. Swap its key mode
+        // without changing the surrounding quoting and value rules.
+        for (const collection of grammar.contains) {
+          for (const entry of collection.contains ?? []) {
+            const index = entry.contains?.indexOf(block) ?? -1;
+            if (entry.contains && index >= 0) {
+              entry.contains[index] = flow;
+            }
+          }
+        }
+        block.variants = yamlKeyVariants(false);
+      }
+      return grammar;
+    });
+    global.removeEventListener?.("metabrowser:optional-asset-loaded", registerYamlKeys);
+  }
+  global.addEventListener?.("metabrowser:optional-asset-loaded", registerYamlKeys);
+  registerYamlKeys();
+
+  // The shell leaves the terminal flag behind for view helpers that arrive later.
   let syntaxAssetsSettled = global.METABROWSER_OPTIONAL_ASSETS_SETTLED === true;
   if (typeof global.addEventListener === "function") {
     global.addEventListener("metabrowser:optional-assets-loaded", () => {
@@ -1884,15 +2008,15 @@
    * Every surface that says "this is only part of the file" is this box, in
    * core and in plugins alike — see docs/design-system.md, "Continuing partial
    * content". A use-site class rides along for querying and positioning, but
-   * `partial-notice` is what carries the fill, border, and type, so the two
-   * ends of a file and the two views cannot drift apart.
+   * the message and its buttons move together when the view hides or replaces
+   * the row. Only the message is inside the bordered notice.
    *
    * `showControl: false` states the condition without offering to continue —
    * for content that is partial and will stay partial, such as a file larger
    * than a view is willing to load. That is still a partial-content notice; a
    * reader who cannot see the whole file needs telling either way.
    *
-   * @param {{loaded: string, total: string}} progress
+   * @param {{loaded: string, total: string} | {readout: string}} progress
    * @param {"top" | "bottom"} position
    * @param {{useSiteClass?: string, action?: string | null, hidden?: boolean,
    *          label?: string, showControl?: boolean}} [options]
@@ -1902,22 +2026,16 @@
     const useSiteClass = options?.useSiteClass ? ` ${options.useSiteClass}` : "";
     const hidden = options?.hidden ? " hidden" : "";
     const label = options?.label ?? "Partial file.";
+    const readout =
+      "readout" in progress ? progress.readout : `Showing ${progress.loaded} of ${progress.total}.`;
     const control =
       options?.showControl === false ? "" : loadMoreButtonHtml(position, options?.action);
     return (
-      `<div class="notice partial-notice${useSiteClass}" data-severity="warning"` +
-      ` data-position="${position}" role="status"${hidden}>` +
+      `<div class="notice-row partial-notice${useSiteClass}" data-position="${position}"${hidden}>` +
       // The progress figures live in their own element so a view that updates
       // in place can rewrite them without taking the label with them.
-      `<span><strong class="partial-notice-label">${escapeHtml(label)}</strong> ` +
-      '<span class="partial-notice-readout">Showing ' +
-      escapeHtml(progress.loaded) +
-      " of " +
-      escapeHtml(progress.total) +
-      ".</span></span>" +
-      // The notice carries its own button. It used to say "Select Load more to
-      // continue" and point at a control in the pane header, which puts the
-      // explanation and the remedy in different places.
+      `<div class="notice" data-severity="warning" role="status"><strong class="partial-notice-label">${escapeHtml(label)}</strong> ` +
+      `<span class="partial-notice-readout">${escapeHtml(readout)}</span></div>` +
       control +
       "</div>"
     );
@@ -2011,6 +2129,48 @@
   }
 
   /**
+   * Highlight an embedded Source block after it is mounted. The Markdown
+   * compositor leaves KPress's server-highlighted code alone, so excerpts use
+   * the same token service as diffs here.
+   * @param {Element} code
+   * @param {string} language
+   * @param {AbortSignal | undefined} signal
+   */
+  async function highlightSourceExcerpt(code, language, signal) {
+    try {
+      const lines = await highlightSyntax(code.textContent ?? "", language, { signal });
+      if (!lines || signal?.aborted || !code.isConnected || code.classList.contains("hljs")) {
+        return;
+      }
+      const doc = code.ownerDocument;
+      const rows = code.children;
+      for (const [index, runs] of lines.entries()) {
+        const row = rows[index];
+        if (!row || !runs.some((run) => run.classes.length)) {
+          continue;
+        }
+        const fragment = doc.createDocumentFragment();
+        for (const run of runs) {
+          if (run.classes.length === 0) {
+            fragment.append(run.text);
+          } else {
+            const token = doc.createElement("span");
+            token.className = run.classes.join(" ");
+            token.textContent = run.text;
+            fragment.append(token);
+          }
+        }
+        row.replaceChildren(fragment);
+      }
+      code.classList.add("hljs");
+    } catch (error) {
+      if (!signal?.aborted) {
+        console.warn("Could not highlight Source excerpt", error);
+      }
+    }
+  }
+
+  /**
    * Render the shared bounded Source surface used by generic text-like views.
    *
    * `options.parts` shows the text in consecutive code blocks under one gutter, each
@@ -2022,7 +2182,7 @@
    *
    * @param {HTMLElement} container
    * @param {Record<string, unknown> & {content?: string, ext?: string}} data
-   * @param {{parts?: ReadonlyArray<Readonly<{text: string, language: string}>>}} [options]
+   * @param {{parts?: ReadonlyArray<Readonly<{text: string, language: string}>>, lineStart?: number, signal?: AbortSignal}} [options]
    */
   function renderSourceView(container, data, options = {}) {
     const truncationWarning = renderTextTruncationWarning(data);
@@ -2058,10 +2218,29 @@
               : "plaintext",
           }))
         : [{ text: content, languageClass }];
+    const lineStart =
+      options.lineStart !== undefined &&
+      Number.isSafeInteger(options.lineStart) &&
+      options.lineStart > 0
+        ? options.lineStart
+        : undefined;
+    let nextLine = lineStart ?? 1;
     const codes = parts
-      .map(
-        (part) => `<code class="${part.languageClass}">${escapeHtml(normalize(part.text))}</code>`,
-      )
+      .map((part) => {
+        const plain = normalize(part.text);
+        const body =
+          lineStart === undefined
+            ? escapeHtml(plain)
+            : plain
+                .split("\n")
+                .map((line, index, lines) =>
+                  !line && index === lines.length - 1
+                    ? ""
+                    : `<span class="source-excerpt-line" data-line="${nextLine++}">${escapeHtml(line)}</span>`,
+                )
+                .join("\n");
+        return `<code class="${part.languageClass}">${body}</code>`;
+      })
       .join("");
     // Copy takes the first code element in the wrap, so several parts copy one payload.
     const payload =
@@ -2069,10 +2248,26 @@
         ? `<code data-mb-copy-payload class="no-highlight" hidden>${escapeHtml(text)}</code>`
         : "";
     const code =
-      `${payload}<pre class="code-block metabrowser-source-lines">${lineAnchors.gutterHtml(text)}` +
-      `${codes}</pre>`;
+      lineStart === undefined
+        ? `${payload}<pre class="code-block metabrowser-source-lines">${lineAnchors.gutterHtml(text)}${codes}</pre>`
+        : `<pre class="code-block metabrowser-source-lines source-excerpt" style="--mb-excerpt-digits:${String(nextLine - 1).length}ch">${codes}</pre>`;
     container.classList.add("metabrowser-source-host");
     container.innerHTML = truncationWarning + wrapWithCopy(code) + loadMoreFooter;
+    if (lineStart !== undefined) {
+      const exact = container.ownerDocument.createElement("code");
+      exact.hidden = true;
+      exact.setAttribute("data-mb-copy-payload", "");
+      exact.textContent = content;
+      container.querySelector(".content-copy-wrap")?.prepend(exact);
+      const excerpt = container.querySelectorAll(".metabrowser-source-lines > code");
+      for (const [index, block] of excerpt.entries()) {
+        const syntax = parts[index]?.languageClass;
+        if (syntax?.startsWith("language-")) {
+          void highlightSourceExcerpt(block, syntax.slice("language-".length), options.signal);
+        }
+      }
+      return;
+    }
     // The shell's navigation takes the `replace` option the gutter passes; its
     // declared option type is the plugin-facing one, which does not name it.
     const navigation = /** @type {Parameters<typeof lineAnchors.mount>[1]["navigation"]} */ (
@@ -2104,7 +2299,7 @@
     }
     let url;
     try {
-      url = new URL(href, global.location.origin);
+      url = new URL(href, global.location?.origin);
     } catch {
       return null;
     }
@@ -2154,7 +2349,7 @@
       '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>',
     /* Lucide 1.17.0: circle-dot.svg and git-pull-request.svg, neutral entity marks, and
      * circle-user-round.svg, the person in an actor identity's box.
-     * arrow-up-right.svg marks the Open in Browser menu action.
+     * arrow-right.svg and arrow-up-right.svg mark menu navigation.
      * https://github.com/lucide-icons/lucide/tree/896aba0d195a4fec38ad7c4a90d00cb3389ebfea/icons
      * ISC License
      * Copyright (c) 2026 Lucide Icons and Contributors
@@ -2172,17 +2367,23 @@
     issue:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/></svg>',
     pull: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" x2="6" y1="9" y2="21"/></svg>',
+    arrowRight: // Lucide `arrow-right`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>',
     arrowUpRight:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>',
   };
-  /** @type {WeakMap<HTMLElement, {node: HTMLElement, kind: string, supplied: Element | undefined}>} */
+  /** @typedef {"github" | "issue" | "pull" | "file"} LinkMarkKind */
+  /** @typedef {{node: HTMLElement, pair?: HTMLSpanElement, leading?: boolean, kind?: LinkMarkKind, svg?: string, supplied?: Element, href?: string | null}} LinkMark */
+  /** @type {WeakMap<HTMLElement, LinkMark>} */
   const linkMarks = new WeakMap();
+  /** @type {Intl.Segmenter | undefined} */
+  let linkLabelSegments;
   /** The class of the span an image the page does not load becomes (inert_html.py). */
   const IMAGE_FALLBACK_CLASS = "mb-image-fallback";
 
   /**
    * Whether *anchor*'s whole content is images: a badge, or the fallback an image the page
-   * does not load becomes, with no text of its own to put a mark after. github.com draws no
+   * does not load becomes, with no label for a mark to accompany. github.com draws no
    * mark on one, and here it landed on a line of its own under the badges. The *mark* the
    * decorator put in it is not content.
    *
@@ -2210,7 +2411,116 @@
     return images > 0;
   }
 
-  /** Decorate a final external destination without changing authored content or navigation.
+  /** Unwrap the owned box, leaving its original label text in place. @param {LinkMark} mark */
+  function removeLinkMark(mark) {
+    mark.node.remove();
+    if (mark.pair) {
+      mark.pair.replaceWith(...mark.pair.childNodes);
+      mark.pair = undefined;
+    }
+  }
+
+  /** Bind an icon to the adjacent grapheme in an inline box. The label keeps its styling
+   * and can break at its usual places, including in long URLs in narrow panes.
+   * @param {HTMLElement} anchor @param {LinkMark} mark @param {boolean} leading
+   */
+  function placeLinkMark(anchor, mark, leading) {
+    if (mark.leading === leading && anchor.contains?.(mark.node)) {
+      return;
+    }
+    removeLinkMark(mark);
+    mark.leading = leading;
+    const document = anchor.ownerDocument;
+    const walker = document.createTreeWalker?.(anchor, NodeFilter.SHOW_TEXT);
+    let label = null;
+    for (let node = walker?.nextNode(); node; node = walker?.nextNode()) {
+      if (node.nodeValue?.trim()) {
+        label = node;
+        if (leading) {
+          break;
+        }
+      }
+    }
+    if (label) {
+      const text = label.nodeValue ?? "";
+      linkLabelSegments ??= new Intl.Segmenter();
+      const edge = linkLabelSegments
+        .segment(text)
+        .containing(leading ? text.search(/\S/u) : text.trimEnd().length - 1);
+      if (edge) {
+        const pair = document.createElement("span");
+        pair.className = "link-icon-and-label";
+        const range = document.createRange();
+        range.setStart(label, leading ? 0 : edge.index);
+        range.setEnd(label, leading ? edge.index + edge.segment.length : text.length);
+        range.surroundContents(pair);
+        if (leading) {
+          pair.prepend(mark.node);
+        } else {
+          pair.append(mark.node);
+        }
+        mark.pair = pair;
+        return;
+      }
+    }
+    if (leading) {
+      anchor.insertBefore(mark.node, anchor.firstChild);
+    } else {
+      anchor.append(mark.node);
+    }
+  }
+
+  /** @param {HTMLElement} anchor @param {LinkMarkKind | null} kind
+   * @param {{svg?: string, className?: string, style?: string, supplied?: Element, leading?: boolean}} [options]
+   */
+  function drawLinkMark(
+    anchor,
+    kind,
+    { svg, className = "", style, supplied, leading = true } = {},
+  ) {
+    let mark = linkMarks.get(anchor);
+    if (kind === null || holdsImagesOnly(anchor, mark?.node)) {
+      if (mark) {
+        removeLinkMark(mark);
+      }
+      linkMarks.delete(anchor);
+      return;
+    }
+    if (!mark) {
+      const node = anchor.ownerDocument.createElement("span");
+      node.setAttribute("aria-hidden", "true");
+      mark = { node };
+      linkMarks.set(anchor, mark);
+    }
+    if (mark.kind !== kind || mark.svg !== svg || mark.supplied !== supplied) {
+      if (supplied) {
+        mark.node.replaceChildren(supplied);
+      } else {
+        mark.node.innerHTML = kind === "file" ? (svg ?? "") : destinationGlyphs[kind];
+      }
+      if (kind === "file") {
+        mark.node.removeAttribute("data-external-kind");
+      } else {
+        mark.node.setAttribute("data-external-kind", kind);
+      }
+      mark.kind = kind;
+      mark.svg = svg;
+      mark.supplied = supplied;
+    }
+    mark.href = anchor.getAttribute("href");
+    const type = kind === "file" ? "file-identity-icon" : "external-link-icon";
+    mark.node.className = ["link-destination-icon", type, leading && "link-icon-leading", className]
+      .filter(Boolean)
+      .join(" ");
+    if (style) {
+      mark.node.setAttribute("style", style);
+    } else if (mark.node.getAttribute("style") !== null) {
+      mark.node.removeAttribute("style");
+    }
+    placeLinkMark(anchor, mark, leading);
+  }
+
+  /** Decorate a final external destination without changing the link's label or navigation.
    * Only the calling view may supply a state icon; document attributes are never read.
    * @template {HTMLElement} T
    * @param {T} anchor
@@ -2218,43 +2528,15 @@
    * @returns {T}
    */
   function decorateExternalLink(anchor, options = {}) {
-    const destination =
-      anchor.tagName === "A" ? githubDestination(anchor.getAttribute("href")) : null;
-    const kind = destination === null ? null : options.icon === "github" ? "github" : destination;
-    let mark = linkMarks.get(anchor);
-    if (kind === null || holdsImagesOnly(anchor, mark?.node)) {
-      mark?.node.remove();
-      linkMarks.delete(anchor);
+    const href = anchor.getAttribute("href");
+    const existing = linkMarks.get(anchor);
+    if (existing?.kind === "file" && existing.href === href) {
       return anchor;
     }
+    const destination = anchor.tagName === "A" ? githubDestination(href) : null;
+    const kind = destination === null ? null : options.icon === "github" ? "github" : destination;
     const supplied = kind === "github" || options.icon === "github" ? undefined : options.icon;
-    if (!mark || mark.node.parentNode !== anchor) {
-      const node = anchor.ownerDocument.createElement("span");
-      node.className = "external-link-icon";
-      node.setAttribute("aria-hidden", "true");
-      mark = { node, kind: "", supplied: undefined };
-      linkMarks.set(anchor, mark);
-      anchor.append(node);
-    }
-    if (mark.kind !== kind || mark.supplied !== supplied) {
-      if (supplied) {
-        mark.node.replaceChildren(supplied);
-      } else {
-        mark.node.innerHTML = destinationGlyphs[kind];
-      }
-      mark.node.setAttribute("data-external-kind", kind);
-      mark.kind = kind;
-      mark.supplied = supplied;
-    }
-    const leading = options.position === "before";
-    mark.node.className = leading
-      ? "external-link-icon external-link-icon-leading"
-      : "external-link-icon";
-    if (leading && anchor.firstChild !== mark.node) {
-      anchor.insertBefore(mark.node, anchor.firstChild);
-    } else if (!leading && anchor.lastChild !== mark.node) {
-      anchor.append(mark.node);
-    }
+    drawLinkMark(anchor, kind, { supplied, leading: options.position !== "after" });
     return anchor;
   }
 
@@ -2344,9 +2626,9 @@
    * the menu hid would leave it nowhere (WebKit does not focus a clicked button). Tab or a
    * press outside closes it and leaves focus to the key or the press. A chord held with
    * Command, Control, or Option is left to the browser, but for Option-Tab, which closes
-   * it as Tab does. Its one listener outside the button, for that press, is held only
-   * while the menu is open. Focus that leaves the button for another element, such as a
-   * framed preview a click went into, which sends this document no press, closes it too.
+   * it as Tab does. A press, focus, or the window leaving it closes it too, through the
+   * shared closing every menu has (`metabrowser.menus.dismissible`), whose listeners are
+   * held only while a menu is open.
    *
    * Copy Link's result, "Link copied" or "Copy failed", shows under the button for
    * `COUNTERPART_COPIED_MS` in a status line, a polite live region a screen reader
@@ -2370,7 +2652,7 @@
     open.setAttribute("href", counterpart.url);
     open.setAttribute("target", "_blank");
     open.setAttribute("rel", "noopener");
-    open.dataset.tipText = counterpart.url.replace(/^https:\/\//, "");
+    open.dataset.tipText = outsideUrlLabel(counterpart.url) ?? counterpart.url;
     const mark = doc.createElement("span");
     mark.className = "counterpart-mark";
     mark.setAttribute("aria-hidden", "true");
@@ -2437,48 +2719,35 @@
 
     /** @type {HTMLElement[]} */
     const items = [copy, external];
-    /** @type {((event: Event) => void) | null} */
-    let outside = null;
     /** @param {boolean} refocus whether focus goes back to the chevron */
     function close(refocus) {
       if (!menu.hidden) {
         menu.hidden = true;
         more.setAttribute("aria-expanded", "false");
       }
-      if (outside !== null) {
-        doc.removeEventListener("pointerdown", outside, true);
-        outside = null;
-      }
+      dismissal?.closed();
       if (refocus) {
         more.focus();
       }
     }
+    // It closes as every menu does (docs/design-system.md, "Every Menu Closes Alike").
+    const dismissal = global.metabrowser.menus?.dismissible({
+      name: "counterpart-menu",
+      trigger: more,
+      inside: (node) => menu.contains(node),
+      isOpen: () => !menu.hidden,
+      close: () => close(false),
+    });
     /** @param {number} at the item to focus, from the end when negative */
     function show(at) {
       if (menu.hidden) {
         menu.hidden = false;
         more.setAttribute("aria-expanded", "true");
-        outside = (event) => {
-          const target = /** @type {Node | null} */ (event.target);
-          if (!root.isConnected || target === null || !root.contains(target)) {
-            close(false);
-          }
-        };
-        doc.addEventListener("pointerdown", outside, true);
+        dismissal?.opened();
       }
       items[((at % items.length) + items.length) % items.length].focus();
     }
     more.addEventListener("click", () => (menu.hidden ? show(0) : close(true)));
-    // Focus has moved by the time a later task runs: to an element outside the button, a
-    // frame among them, the menu closes; to nothing, a press outside has closed it already.
-    root.addEventListener("focusout", () => {
-      global.setTimeout(() => {
-        const now = doc.activeElement;
-        if (!menu.hidden && now && now !== doc.body && !root.contains(now)) {
-          close(false);
-        }
-      }, 0);
-    });
     // A chord is the browser's and the app's, Command-Up among them (mb-i1wy).
     more.addEventListener("keydown", (event) => {
       if (event.altKey || event.ctrlKey || event.metaKey) {
@@ -2501,13 +2770,10 @@
       }
       const at = items.indexOf(/** @type {HTMLElement} */ (doc.activeElement));
       const moves = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 };
+      // Escape is the shared closing's, which gives focus back to the chevron.
       if (event.key in moves) {
         event.preventDefault();
         show(moves[/** @type {keyof typeof moves} */ (event.key)]);
-      } else if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        close(true);
       }
     });
     return root;
@@ -2588,9 +2854,10 @@
    * arrive with it: the shell calls this as a file's or a folder's page starts loading.
    * `mountCounterpart` then waits for this request rather than making another.
    * @param {string} page
+   * @returns {Promise<void>} Resolves when the counterpart request finishes.
    */
-  function prefetchCounterpart(page) {
-    void askCounterpart(page);
+  async function prefetchCounterpart(page) {
+    await askCounterpart(page);
   }
 
   /**
@@ -2799,6 +3066,576 @@
     );
   }
 
+  // Limit how long a view waits to localize links before rendering. In nine cold loads
+  // of a checkout's README from 127.0.0.1 in headless Chromium 152 on 2026-11-26, the asset
+  // took 4 to 25 ms and always arrived before the Markdown request started. On 2026-11-27,
+  // with the link card in a bundle of its own, 40 cold loads of a checkout's Markdown file
+  // in headless Chrome 158 waited medians of 23.1 and 24.7 ms, at most 31.6 (server.py,
+  // `repository-links`, has the measurement). The limit lets every surface render if that
+  // optional request stalls.
+  const REPOSITORY_LINKS_WAIT_MS = 250;
+
+  /** @type {Promise<MetabrowserRepositoryLinksRuntime | null> | null} */
+  let repositoryLinksWait = null;
+
+  /**
+   * The link resolver for a page with a GitHub repository's identity. All views join one
+   * load and stop waiting at the same deadline. A stalled request stays in flight, so a
+   * later view can use the resolver once installed. A failed request can be retried.
+   *
+   * @returns {Promise<MetabrowserRepositoryLinksRuntime | null>}
+   */
+  function loadRepositoryLinks() {
+    if (!mb.repository) {
+      return Promise.resolve(null);
+    }
+    if (global.MetabrowserRepositoryLinks) {
+      return Promise.resolve(global.MetabrowserRepositoryLinks);
+    }
+    repositoryLinksWait ??= new Promise((resolve) => {
+      const deadline = setTimeout(() => resolve(null), REPOSITORY_LINKS_WAIT_MS);
+      void Promise.resolve()
+        .then(() => mb.ensureAsset("repository-links"))
+        .then(
+          () => resolve(global.MetabrowserRepositoryLinks ?? null),
+          (error) => {
+            repositoryLinksWait = null;
+            console.warn("metabrowser: repository links are unavailable", error);
+            resolve(null);
+          },
+        )
+        .finally(() => clearTimeout(deadline));
+    });
+    return repositoryLinksWait;
+  }
+
+  // ── Link cards, until their bundle loads ──────────────────────
+  //
+  // Every link in authored text has its link card on every page, whatever repository it
+  // serves (docs/design-system.md, "Tooltips on Links"). The card, its registry, and its
+  // providers are the `link-previews` bundle, code that runs only once a pointer rests on a
+  // registered link, so the page loads it at the first such rest (server.py has the
+  // measurement). Until then a surface's links are kept here by identity, with one
+  // delegated listener per root, and only while the page keeps the root, since a page read
+  // by touch or keyboard never loads it. The first `pointerover` of one, not from a touch,
+  // loads the bundle, whose registry then takes every link and the rest that load began, as
+  // old as the load took (`rest` in static/link-previews.js), so that rest shows its card; a
+  // press or a focus meanwhile ends it. From then on each call goes straight to the
+  // registry. A bundle that does not load leaves every link as it was, its author's title
+  // given back, with one warning. tests/dom/link-preview-loader-session.js runs this file
+  // whole.
+
+  const LINK_PREVIEWS_BUNDLE = "link-previews";
+  /** Bounds URL parsing work for one link, as the resolver's `MAX_URL_LENGTH` does. */
+  const MAX_OUTSIDE_URL_LENGTH = 16 * 1024;
+
+  /**
+   * @typedef {{target: MetabrowserLinkPreviewTarget, options: {authorTitle?: string | null}}} PendingLink
+   * @typedef {{links: Map<Element, PendingLink>, over: (event: Event) => void, out: (event: Event) => void, ref: WeakRef<Element>}} PendingRoot
+   * @typedef {{root: Element, anchor: Element, since: number, ended: boolean}} PendingRest
+   */
+
+  /** @type {"waiting" | "loading" | "loaded" | "failed"} */
+  let linkCards = "waiting";
+  /** Each root's links, and its listeners, until the bundle loads. @type {WeakMap<Element, PendingRoot>} */
+  const pendingRoots = new WeakMap();
+  /** Those roots, to hand over. @type {Set<WeakRef<Element>>} */
+  const pendingRootRefs = new Set();
+  const collectedRoots = new FinalizationRegistry((/** @type {WeakRef<Element>} */ ref) =>
+    pendingRootRefs.delete(ref),
+  );
+  /** @type {WeakMap<Element, Element>} */
+  const pendingRootOf = new WeakMap();
+  /** The pointer's rest on a registered link while the bundle loads. @type {PendingRest | null} */
+  let pendingRest = null;
+
+  function linkCardRegistry() {
+    return linkCards === "loaded" ? (global.MetabrowserLinkPreviews ?? null) : null;
+  }
+
+  /**
+   * Give *anchor*, a link of *root* that opens *target*, its link card, in place of any it
+   * had: a page here (a `view` or `route` answer, or a rendered diff's `view-head` link), or
+   * one on another site (`{kind: "external", url}`). *root* is the element whose cards its
+   * surface puts away together (`disposePreviews`). The surface takes *authorTitle*, its
+   * author's title, off the link when this answers that the link has a card: before the
+   * bundle loads, whether the target is one a card is about (`namesLinkCard`). A link the
+   * registry then turns down, or every link when it cannot load, gets that title back.
+   *
+   * @param {Element} root
+   * @param {Element} anchor
+   * @param {MetabrowserLinkPreviewTarget} target
+   * @param {{authorTitle?: string | null}} [options]
+   * @returns {boolean}
+   */
+  function previewLink(root, anchor, target, options = {}) {
+    if (anchor.tagName === "A") {
+      const link = /** @type {HTMLAnchorElement} */ (anchor);
+      const head = target?.kind === "view-head";
+      const path =
+        target?.kind === "view"
+          ? target.target?.path
+          : head && target.href.startsWith("/view/")
+            ? target.href.slice("/view/".length).split("#", 1)[0]
+            : "";
+      /** @type {ReturnType<MetabrowserPublicSdk["fileTypeIcon"]> | undefined} */
+      let file;
+      if (
+        typeof path === "string" &&
+        path &&
+        !path.endsWith("/") &&
+        anchor.getAttribute("download") === null
+      ) {
+        const displayPath =
+          head || mb.sourceKind?.() === "git_revision"
+            ? global.MetabrowserGitPath?.text(path)
+            : path.replaceAll("%25", "%");
+        file = displayPath ? mb.fileTypeIcon?.(displayPath) : undefined;
+      }
+      if (file?.svg) {
+        drawLinkMark(link, "file", file);
+      } else if (linkMarks.get(link)?.kind === "file") {
+        drawLinkMark(link, null);
+      }
+    }
+    const registry = linkCardRegistry();
+    if (registry !== null) {
+      return registry.register(root, anchor, target, mb, options);
+    }
+    if (linkCards === "failed" || !namesLinkCard(target)) {
+      forgetPreview(anchor);
+      return false;
+    }
+    const previous = pendingRootOf.get(anchor);
+    if (previous !== undefined && previous !== root) {
+      pendingRoots.get(previous)?.links.delete(anchor);
+      if (pendingRest?.anchor === anchor) {
+        pendingRest.root = root;
+      }
+    }
+    pendingRootOf.set(anchor, root);
+    listenBeforeCards(root).links.set(anchor, { target, options });
+    return true;
+  }
+
+  /** *anchor* has no card any more. @param {Element} anchor */
+  function forgetPreview(anchor) {
+    const registry = linkCardRegistry();
+    if (registry !== null) {
+      registry.forget(anchor);
+      return;
+    }
+    const root = pendingRootOf.get(anchor);
+    if (root === undefined) {
+      return;
+    }
+    pendingRootOf.delete(anchor);
+    pendingRoots.get(root)?.links.delete(anchor);
+    giveAuthorTitlesBack(anchor);
+    if (pendingRest?.anchor === anchor) {
+      pendingRest = null;
+    }
+  }
+
+  /**
+   * Forget the cards of *root*'s links, and put away the one it shows and no other
+   * surface's, as a surface does with a text it replaces or disposes.
+   *
+   * @param {Element} root
+   */
+  function disposePreviews(root) {
+    const registry = linkCardRegistry();
+    if (registry !== null) {
+      registry.dispose(root);
+      return;
+    }
+    const state = pendingRoots.get(root);
+    if (state === undefined) {
+      return;
+    }
+    pendingRoots.delete(root);
+    pendingRootRefs.delete(state.ref);
+    root.removeEventListener("pointerover", state.over);
+    root.removeEventListener("pointerout", state.out);
+    for (const anchor of state.links.keys()) {
+      pendingRootOf.delete(anchor);
+      giveAuthorTitlesBack(anchor);
+    }
+    if (pendingRest?.root === root) {
+      pendingRest = null;
+    }
+  }
+
+  /**
+   * Whether a card is about *target*, as far as the registry's reading (`subject` in
+   * static/link-previews.js) can be told without it: an in-app answer, or an address on
+   * another site (`outsideAddress`), so a mail link has none.
+   *
+   * @param {unknown} target
+   */
+  function namesLinkCard(target) {
+    if (!target || typeof target !== "object") {
+      return false;
+    }
+    const { kind, url } = /** @type {{kind?: unknown, url?: unknown}} */ (target);
+    if (kind === "view" || kind === "view-head" || kind === "route") {
+      return true;
+    }
+    return kind === "external" && outsideAddress(url) !== null;
+  }
+
+  /**
+   * Where a link to another site goes, as the browser follows it: *url* read against the
+   * page's address, if that is an `http` or `https` address off the page's origin, so a
+   * mail link, and `http:x.md` on an `http` page, have none. The card reads it too
+   * (`outsideSubject` in static/link-previews.js), so the two cannot disagree.
+   *
+   * @param {unknown} url
+   * @returns {URL | null}
+   */
+  function outsideAddress(url) {
+    if (typeof url !== "string" || url.length > MAX_OUTSIDE_URL_LENGTH) {
+      return null;
+    }
+    try {
+      const page = new URL(global.document.baseURI);
+      const address = new URL(url, page);
+      return /^https?:$/.test(address.protocol) && address.origin !== page.origin ? address : null;
+    } catch (_error) {
+      return null;
+    }
+  }
+  /**
+   * A compact URL for a tooltip. Keep the host, optional port, and ends of a long
+   * destination. Decode readable escapes while keeping URL delimiters and unsafe
+   * Unicode characters escaped.
+   * @param {string} url The absolute destination.
+   * @returns {string | null}
+   */
+  function outsideUrlLabel(url) {
+    const address = outsideAddress(url);
+    if (!address) {
+      return null;
+    }
+    const path = address.pathname === "/" ? "" : address.pathname;
+    const suffix = path + address.search + address.hash;
+    let readable = suffix;
+    try {
+      const decoded = decodeURI(suffix);
+      if (!/\p{C}/u.test(decoded)) {
+        readable = decoded;
+      }
+    } catch (_error) {
+      // A URL may contain a percent escape that is not valid UTF-8.
+    }
+    const characters = Array.from(readable);
+    const compact =
+      characters.length > 100
+        ? `${characters.slice(0, 64).join("")}…${characters.slice(-35).join("")}`
+        : readable;
+    return address.host + compact;
+  }
+  /** @param {string} url @param {Element} [anchor] */
+  function outsideLinkGlyph(url, anchor) {
+    const mark = anchor && linkMarks.get(/** @type {HTMLElement} */ (anchor));
+    const kind = mark?.kind;
+    if (kind && kind !== "file") {
+      return mark.supplied?.outerHTML ?? destinationGlyphs[kind];
+    }
+    return destinationGlyphs[githubDestination(url) ?? "arrowUpRight"];
+  }
+  global.MetabrowserOutsideLinks = Object.freeze({
+    address: outsideAddress,
+    label: outsideUrlLabel,
+    glyph: outsideLinkGlyph,
+  });
+
+  /** @param {Element} root @returns {PendingRoot} */
+  function listenBeforeCards(root) {
+    let state = pendingRoots.get(root);
+    if (state === undefined) {
+      state = {
+        links: new Map(),
+        over: (event) => pointerOverBeforeCards(root, event),
+        out: (event) => pointerOutBeforeCards(root, event),
+        ref: new WeakRef(root),
+      };
+      pendingRoots.set(root, state);
+      pendingRootRefs.add(state.ref);
+      collectedRoots.register(root, state.ref);
+      root.addEventListener("pointerover", state.over);
+      root.addEventListener("pointerout", state.out);
+    }
+    return state;
+  }
+
+  /**
+   * The registered link of *root* at or above *node*, or null.
+   * @param {Element} root
+   * @param {EventTarget | null} node
+   * @returns {Element | null}
+   */
+  function pendingAnchorOf(root, node) {
+    const links = pendingRoots.get(root)?.links;
+    for (let at = /** @type {Node | null} */ (node); links && at && at !== root; ) {
+      if (links.has(/** @type {Element} */ (at))) {
+        return /** @type {Element} */ (at);
+      }
+      at = at.parentNode;
+    }
+    return null;
+  }
+
+  /**
+   * A rest begins on the registered link the pointer moved onto, and loads the bundle; a
+   * touch is a tap that opens the link.
+   * @param {Element} root
+   * @param {Event} event
+   */
+  function pointerOverBeforeCards(root, event) {
+    if (/** @type {PointerEvent} */ (event).pointerType === "touch") {
+      return;
+    }
+    const anchor = pendingAnchorOf(root, event.target);
+    if (anchor === null || pendingRest?.anchor === anchor) {
+      return;
+    }
+    pendingRest = { root, anchor, since: global.performance.now(), ended: false };
+    loadLinkCards();
+  }
+
+  /**
+   * The rest ends when the pointer leaves its link for anything outside it.
+   * @param {Element} root
+   * @param {Event} event
+   */
+  function pointerOutBeforeCards(root, event) {
+    const rest = pendingRest;
+    if (rest === null || rest.root !== root) {
+      return;
+    }
+    const related = /** @type {PointerEvent} */ (event).relatedTarget;
+    if (related !== null && rest.anchor.contains(/** @type {Node} */ (related))) {
+      return;
+    }
+    if (pendingAnchorOf(root, event.target) === rest.anchor) {
+      pendingRest = null;
+    }
+  }
+
+  /** A press or a focus while the bundle loads: that rest shows no card. */
+  function endRestBeforeCards() {
+    if (pendingRest !== null) {
+      pendingRest.ended = true;
+    }
+  }
+
+  /** Load the bundle, once, and hand it every link registered here. */
+  function loadLinkCards() {
+    if (linkCards !== "waiting") {
+      return;
+    }
+    linkCards = "loading";
+    const page = global.document;
+    page.addEventListener("pointerdown", endRestBeforeCards, true);
+    page.addEventListener("focusin", endRestBeforeCards, true);
+    const listened = () => {
+      page.removeEventListener("pointerdown", endRestBeforeCards, true);
+      page.removeEventListener("focusin", endRestBeforeCards, true);
+    };
+    void Promise.resolve()
+      .then(() => mb.ensureAsset(LINK_PREVIEWS_BUNDLE))
+      .then(() => {
+        const registry = global.MetabrowserLinkPreviews;
+        if (registry === undefined) {
+          throw new Error(`the ${LINK_PREVIEWS_BUNDLE} bundle installed no registry`);
+        }
+        return registry;
+      })
+      .then(
+        (registry) => {
+          listened();
+          handOverLinkCards(registry);
+        },
+        (error) => {
+          listened();
+          console.warn("metabrowser: link cards are unavailable", error);
+          handOverLinkCards(null);
+        },
+      );
+  }
+
+  /**
+   * Hand every link of a root the page still keeps to *registry*, or, with none, since the
+   * bundle did not load, give each back the titles its surface handed its card, as a link
+   * the registry turns down gets them (`giveAuthorTitlesBack`).
+   * @param {MetabrowserLinkPreviewsRuntime | null} registry
+   */
+  function handOverLinkCards(registry) {
+    const rest = pendingRest;
+    const refs = Array.from(pendingRootRefs);
+    pendingRest = null;
+    pendingRootRefs.clear();
+    linkCards = registry ? "loaded" : "failed";
+    for (const ref of refs) {
+      const root = ref.deref();
+      const state = root && pendingRoots.get(root);
+      if (!root || !state) {
+        continue;
+      }
+      pendingRoots.delete(root);
+      root.removeEventListener("pointerover", state.over);
+      root.removeEventListener("pointerout", state.out);
+      for (const [anchor, link] of state.links) {
+        pendingRootOf.delete(anchor);
+        if (!registry?.register(root, anchor, link.target, mb, link.options)) {
+          giveAuthorTitlesBack(anchor);
+        }
+      }
+    }
+    if (registry && rest !== null) {
+      registry.rest(rest.anchor, {
+        elapsed: global.performance.now() - rest.since,
+        ended: rest.ended,
+      });
+    }
+  }
+
+  // ── An author's title, which a link's card says ───────────────
+  //
+  // A native `title` is a second tooltip over a link's card, so a surface that hands its
+  // link's title to the card takes every title off the link and what it holds
+  // (docs/design-system.md, "Tooltips on Links"). A title is also what assistive technology
+  // reads of a link: its name where nothing else names it, else its description. So the
+  // titles leave through `takeAuthorTitles` alone, which keeps the one the card says for
+  // assistive technology, and `giveAuthorTitlesBack` gives back exactly what it took and
+  // added wherever the link's card ends: here, and in the card's registry
+  // (`forget` and `dispose` in static/link-previews.js). A link without a card then reads
+  // as its author wrote it. tests/dom/link-preview-loader-session.js holds both on what
+  // Chrome's accessibility tree reads of the same markup.
+
+  /**
+   * What `takeAuthorTitles` took off the link and its descendants and what it added.
+   *
+   * @typedef {{titles: ReadonlyArray<readonly [Element, string]>, added: ReadonlyArray<readonly [Element, string, string]>}} HeldTitles
+   * @type {WeakMap<Element, HeldTitles>}
+   */
+  const heldTitles = new WeakMap();
+
+  /**
+   * Take every title off *anchor*, a link whose card now says *authorTitle*, and off each
+   * element inside it, as a surface does once `previewLink` answers that the link has a
+   * card, and keep *authorTitle* for assistive technology, which read it there: as the
+   * link's `aria-label` where nothing else names the link, and otherwise as its
+   * `aria-description`, unless it says the link's name again. Neither replaces one the link
+   * already has. A title that names an image stays with the image as its aria-label.
+   * A later call for the same link gives back what the last one took first.
+   *
+   * @param {Element} anchor
+   * @param {string | null | undefined} authorTitle
+   */
+  function takeAuthorTitles(anchor, authorTitle) {
+    giveAuthorTitlesBack(anchor);
+    const anchorTitle = anchor.getAttribute("title");
+    /** @type {Array<readonly [Element, string]>} */
+    const titles = [];
+    /** @type {Array<readonly [Element, string, string]>} */
+    const added = [];
+    for (const element of [anchor, ...Array.from(anchor.querySelectorAll("[title]"))]) {
+      const title = element.getAttribute("title");
+      if (title !== null) {
+        titles.push([element, title]);
+        element.removeAttribute("title");
+        if (
+          element.tagName === "IMG" &&
+          !element.hasAttribute("alt") &&
+          !element.hasAttribute("aria-label") &&
+          !element.hasAttribute("aria-labelledby") &&
+          collapsedWords(title) !== ""
+        ) {
+          element.setAttribute("aria-label", title);
+          added.push([element, "aria-label", title]);
+        }
+      }
+    }
+    const said = collapsedWords(authorTitle);
+    const titleNamesImage =
+      anchorTitle === null && added.some(([, , value]) => collapsedWords(value) === said);
+    if (said !== "" && !titleNamesImage) {
+      const name = nameWithoutTitles(anchor);
+      const named = name !== "" || anchor.hasAttribute("aria-labelledby");
+      const attribute = named ? "aria-description" : "aria-label";
+      const described = anchor.hasAttribute("aria-describedby");
+      if (!anchor.hasAttribute(attribute) && !(named && (described || said === name))) {
+        anchor.setAttribute(attribute, said);
+        added.push([anchor, attribute, said]);
+      }
+    }
+    if (titles.length > 0 || added.length > 0) {
+      heldTitles.set(anchor, Object.freeze({ titles, added }));
+    }
+  }
+
+  /**
+   * Give *anchor*, a link with no card any more, back each title `takeAuthorTitles` took off
+   * it and what it holds, and take off it what that added, unless something has changed it
+   * since. Release a file mark too when the link no longer opens that destination.
+   *
+   * @param {Element} anchor
+   */
+  function giveAuthorTitlesBack(anchor) {
+    // Both pending and loaded cards release links here. A pin change can remove
+    // or replace a diff link's href before disposal, leaving its old file mark.
+    const link = /** @type {HTMLElement} */ (anchor);
+    const mark = linkMarks.get(link);
+    if (mark?.kind === "file" && mark.href !== anchor.getAttribute("href")) {
+      drawLinkMark(link, null);
+    }
+    const held = heldTitles.get(anchor);
+    if (held === undefined) {
+      return;
+    }
+    heldTitles.delete(anchor);
+    for (const [element, attribute, value] of held.added) {
+      if (element.getAttribute(attribute) === value) {
+        element.removeAttribute(attribute);
+      }
+    }
+    for (const [element, title] of held.titles) {
+      if (!element.hasAttribute("title")) {
+        element.setAttribute("title", title);
+      }
+    }
+  }
+
+  /**
+   * The words that name *anchor* apart from any title, as assistive technology reads a link:
+   * its `aria-label`, else its text, else the names of its images; "" for none.
+   *
+   * @param {Element} anchor
+   */
+  function nameWithoutTitles(anchor) {
+    const label = collapsedWords(anchor.getAttribute("aria-label"));
+    if (label !== "") {
+      return label;
+    }
+    const text = collapsedWords(anchor.textContent);
+    if (text !== "") {
+      return text;
+    }
+    return collapsedWords(
+      Array.from(
+        anchor.querySelectorAll("img"),
+        (image) => image.getAttribute("aria-label") || image.getAttribute("alt"),
+      ).join(" "),
+    );
+  }
+
+  /** @param {unknown} words */
+  function collapsedWords(words) {
+    return typeof words === "string" ? words.replace(/\s+/g, " ").trim() : "";
+  }
+
   function loadChangedFilesTree() {
     return mb.ensureAsset("changed-files-tree").then(() => {
       const tree = global.MetabrowserChangedFilesTree;
@@ -2829,7 +3666,492 @@
     return url ? new URL(url, global.location.href).href : null;
   }
 
+  /** @param {Document} document */
+  function indexProgressGlyph(document) {
+    const glyph = document.createElement("span");
+    glyph.className = "index-progress-spinner";
+    glyph.setAttribute("aria-hidden", "true");
+    return glyph;
+  }
+
+  /** @type {MetabrowserPublicSdk["createLoadingProgress"]} */
+  function createLoadingProgress(kind, label, document = global.document) {
+    const element = document.createElement("span");
+    element.classList.add(
+      "mb-delayed-loading",
+      kind === "missing" ? "mb-loading-block" : "mb-loading-mark",
+    );
+    element.setAttribute("role", "status");
+    element.setAttribute("aria-label", label);
+    const shape =
+      kind === "missing" ? document.createElement("span") : indexProgressGlyph(document);
+    if (kind === "missing") {
+      shape.className = "recent-loading";
+      shape.setAttribute("aria-hidden", "true");
+    }
+    element.append(shape);
+    return element;
+  }
+
+  /**
+   * Paint an inline index status with the same spinner and typography as the Files scan.
+   * Repeated calls keep the nodes and change the live text only when needed.
+   * A dedicated count slot can opt into the quiet period when it first mounts.
+   * @param {HTMLElement} container
+   * @param {string} message
+   * @param {{ delayed?: boolean }} [options]
+   */
+  function renderIndexProgress(container, message, options) {
+    container.classList.add("index-progress");
+    if (options?.delayed) {
+      container.classList.add("mb-delayed-loading");
+    }
+    const previous = container.querySelector(".index-progress-text");
+    if (previous) {
+      if (previous.textContent !== message) {
+        previous.textContent = message;
+      }
+      return;
+    }
+    container.setAttribute("role", "status");
+    container.setAttribute("aria-live", "polite");
+    const spinner = indexProgressGlyph(container.ownerDocument);
+    const text = container.ownerDocument.createElement("span");
+    text.className = "index-progress-text";
+    text.textContent = message;
+    container.replaceChildren(spinner, text);
+  }
+
+  /** @type {WeakMap<HTMLElement, Map<string, HTMLElement>>} */
+  const operationalOwners = new WeakMap();
+
+  /**
+   * A scoped operational status, separate from notices about the content. A detached
+   * host stages the same component before a lazy view joins the shell.
+   * @type {MetabrowserPublicSdk["mountOperationalStatus"]}
+   */
+  function mountOperationalStatus(host, options) {
+    const document = global.document;
+    const element = document.createElement("div");
+    element.className = "operational-status";
+    element.dataset.scope = options.scope;
+    element.hidden = true;
+    const message = document.createElement("span");
+    message.className = "operational-status-message";
+    const spinner = document.createElement("span");
+    spinner.className = "mb-loading-mark";
+    spinner.append(indexProgressGlyph(document));
+    spinner.setAttribute("aria-hidden", "true");
+    const text = document.createElement("span");
+    text.className = "mb-refreshing-muted";
+    message.append(spinner, text);
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "btn";
+    const link = document.createElement("a");
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const pending = createLoadingProgress("updating", "");
+    element.append(message, retry, link, pending);
+    let disposed = false;
+    /** @type {MetabrowserOperationalStatus | null} */
+    let current = null;
+    if (host !== null) {
+      const owners = operationalOwners.get(host) ?? new Map();
+      owners.get(options.scope)?.remove();
+      owners.set(options.scope, element);
+      operationalOwners.set(host, owners);
+      host.append(element);
+    }
+    retry.addEventListener("click", () => {
+      if (!disposed && current?.action?.disabled === false && !current.action.href) {
+        options.activate();
+      }
+    });
+    /** @param {MetabrowserOperationalStatus | null} model */
+    function update(model) {
+      const owners = host === null ? null : operationalOwners.get(host);
+      if (disposed || (host !== null && owners?.get(options.scope) !== element)) {
+        return;
+      }
+      const focused = document.activeElement;
+      current = model;
+      element.hidden = model === null;
+      if (host !== null) {
+        if (model !== null) {
+          for (const other of owners?.values() ?? []) {
+            if (other !== element) {
+              other.hidden = true;
+            }
+          }
+        }
+        host.hidden = ![...(owners?.values() ?? [])].some((owner) => !owner.hidden);
+      }
+      const busy = model?.busy === true;
+      const working = model?.state === "working";
+      pending.hidden = !working;
+      message.hidden = working;
+      text.classList.toggle("mb-refreshing", busy && !working);
+      if (working && pending.getAttribute("aria-label") !== model.text) {
+        pending.setAttribute("aria-label", model.text);
+      }
+      spinner.classList.toggle("mb-delayed-loading", model?.retrying === true);
+      spinner.hidden = model?.retrying !== true;
+      const role = model?.state === "failed" ? "alert" : "status";
+      if (message.getAttribute("role") !== role) {
+        message.setAttribute("role", role);
+      }
+      if (busy) {
+        message.setAttribute("aria-busy", "true");
+      } else {
+        message.removeAttribute("aria-busy");
+      }
+      const copy = working ? "" : (model?.text ?? "");
+      if (text.textContent !== copy) {
+        text.textContent = copy;
+      }
+      const action = model?.action;
+      retry.hidden = action == null || !!action.href;
+      link.hidden = action?.href === undefined;
+      if (retry.textContent !== (action?.label ?? "")) {
+        retry.textContent = action?.label ?? "";
+      }
+      retry.setAttribute("aria-disabled", String(action?.disabled !== false));
+      if (link.textContent !== (action?.label ?? "")) {
+        link.textContent = action?.label ?? "";
+      }
+      if (action?.href) {
+        link.href = action.href;
+      } else {
+        link.removeAttribute("href");
+      }
+      if ((focused === retry && retry.hidden) || (focused === link && link.hidden)) {
+        options.restoreFocus();
+      }
+    }
+    update(null);
+    return {
+      element,
+      update,
+      dispose() {
+        update(null);
+        disposed = true;
+        if (host !== null) {
+          const owners = operationalOwners.get(host);
+          if (owners?.get(options.scope) === element) {
+            owners.delete(options.scope);
+          }
+        }
+        element.remove();
+      },
+    };
+  }
+
+  /**
+   * Decide what a live comparison surface does when a newer comparison answer arrives.
+   *
+   * Every live surface follows new data automatically by default ("Automatic Live Updates"
+   * in docs/design-system.md). `"offer"` is structurally unreachable unless `pinned === true`
+   * (the reader explicitly navigated back to or pinned an earlier comparison).
+   *
+   * @type {Window["metabrowser"]["resolveLiveComparison"]}
+   */
+  const resolveLiveComparison = (input) => {
+    if (input.nextKey === null) {
+      return input.drawnKey === null ? "wait" : "keep";
+    }
+    if (input.drawnKey === null) {
+      return "show";
+    }
+    if (input.nextKey === input.drawnKey) {
+      return "keep";
+    }
+    if (input.equivalent === true) {
+      return input.kept === false ? "follow" : "keep";
+    }
+    if (input.pinned === true) {
+      return "offer";
+    }
+    if (input.pending === true && input.kept !== false) {
+      return "hold";
+    }
+    return "follow";
+  };
+
+  /**
+   * Track ownership across async view replacements and centrally dispose obsolete handles.
+   *
+   * @type {Window["metabrowser"]["createMountClaim"]}
+   */
+  const createMountClaim = () => {
+    let current = 0;
+    /** @type {{ dispose?: () => void } | null} */
+    let active = null;
+    /** @type {((handle: any) => void) | null} */
+    let activeDispose = null;
+    /** @param {any} handle @param {((handle: any) => void) | undefined} disposeHandle */
+    const disposeOf = (handle, disposeHandle) => {
+      if (handle == null) {
+        return;
+      }
+      if (typeof disposeHandle === "function") {
+        disposeHandle(handle);
+      } else if (typeof handle.dispose === "function") {
+        handle.dispose();
+      }
+    };
+    return {
+      claim() {
+        current += 1;
+        return current;
+      },
+      isCurrent(token) {
+        return token === current && current > 0;
+      },
+      commit(token, handle, disposeHandle) {
+        if (token !== current || current === 0) {
+          disposeOf(handle, disposeHandle);
+          return false;
+        }
+        if (active !== null && active !== handle) {
+          const previous = active;
+          const previousDispose = activeDispose;
+          active = null;
+          activeDispose = null;
+          try {
+            disposeOf(previous, previousDispose ?? undefined);
+          } catch (error) {
+            disposeOf(handle, disposeHandle);
+            throw error;
+          }
+          if (token !== current) {
+            disposeOf(handle, disposeHandle);
+            return false;
+          }
+        }
+        active = handle ?? null;
+        activeDispose = typeof disposeHandle === "function" ? disposeHandle : null;
+        return true;
+      },
+      invalidate() {
+        current += 1;
+        if (active !== null) {
+          const previous = active;
+          const previousDispose = activeDispose;
+          active = null;
+          activeDispose = null;
+          disposeOf(previous, previousDispose ?? undefined);
+        }
+      },
+      currentHandle() {
+        return active;
+      },
+    };
+  };
+
+  /**
+   * Apply a live-comparison event (`answer`, `goBack`, `takeLatest`, `retireEarlier`,
+   * `reset`) on top of `resolveLiveComparison`, returning one unified state for the view,
+   * history, and controls. Only `goBack` can create `pinned: true`; `offer` is only non-null
+   * when `pinned === true`, differs from `drawn`, and targets the latest comparison; and an
+   * upstream answer matching `drawn` clears `pinned` and `offer` automatically.
+   *
+   * @type {Window["metabrowser"]["transitionLiveComparison"]}
+   */
+  const transitionLiveComparison = (state, event) => {
+    const drawn = state.drawn ?? null;
+    const pinned = state.pinned === true;
+    const followed = state.followed ?? null;
+    const currentOffer =
+      pinned && state.offer != null && drawn !== null && state.offer.key !== drawn.key
+        ? state.offer
+        : null;
+    if (event.type === "reset") {
+      return { action: "reset", drawn: null, pinned: false, followed: null, offer: null };
+    }
+    if (event.type === "retireEarlier") {
+      return { action: "retireEarlier", drawn, pinned, followed: null, offer: currentOffer };
+    }
+    if (event.type === "takeLatest") {
+      const latest = event.target !== undefined ? event.target : currentOffer;
+      if (latest === null) {
+        return { action: "keep", drawn, pinned, followed, offer: currentOffer };
+      }
+      if (drawn !== null && latest.key === drawn.key) {
+        return { action: "keep", drawn, pinned: false, followed, offer: null };
+      }
+      return {
+        action: "takeLatest",
+        drawn: latest,
+        pinned: false,
+        followed: event.keepEarlier === true && drawn !== null ? drawn : null,
+        offer: null,
+      };
+    }
+    if (event.type === "goBack") {
+      const earlier = event.target !== undefined ? event.target : followed;
+      if (earlier === null) {
+        return { action: "keep", drawn, pinned, followed, offer: currentOffer };
+      }
+      const candidateOffer = event.offer !== undefined ? event.offer : drawn;
+      if (candidateOffer !== null && candidateOffer.key === earlier.key) {
+        return {
+          action: drawn === null ? "show" : drawn.key === earlier.key ? "keep" : "follow",
+          drawn: earlier,
+          pinned: false,
+          followed: null,
+          offer: null,
+        };
+      }
+      if (drawn !== null && earlier.key === drawn.key) {
+        return { action: "keep", drawn, pinned, followed, offer: currentOffer };
+      }
+      const offer =
+        candidateOffer !== null && candidateOffer.key !== earlier.key ? candidateOffer : null;
+      return { action: "goBack", drawn: earlier, pinned: true, followed: null, offer };
+    }
+    const next = event.next ?? null;
+    const action = resolveLiveComparison({
+      drawnKey: drawn?.key ?? null,
+      nextKey: next?.key ?? null,
+      equivalent: event.equivalent,
+      pending: event.pending,
+      pinned,
+      kept: event.kept,
+    });
+    if (action === "wait") {
+      return { action, drawn: null, pinned: false, followed: null, offer: null };
+    }
+    if (action === "show") {
+      return { action, drawn: next, pinned: false, followed: null, offer: null };
+    }
+    if (action === "follow") {
+      const nextFollowed =
+        event.keepEarlier === false || next === null
+          ? null
+          : event.equivalent === true
+            ? followed !== null && followed.key !== next.key
+              ? followed
+              : null
+            : drawn !== null && drawn.key !== next.key
+              ? drawn
+              : null;
+      return { action, drawn: next, pinned: false, followed: nextFollowed, offer: null };
+    }
+    if (action === "offer") {
+      return { action, drawn, pinned: true, followed: null, offer: next };
+    }
+    if (action === "hold") {
+      return {
+        action,
+        drawn,
+        pinned: false,
+        followed: event.keepEarlier === false ? null : followed,
+        offer: null,
+      };
+    }
+    const reverted =
+      next !== null && drawn !== null && (next.key === drawn.key || event.equivalent === true);
+    const nextPinned = reverted ? false : pinned;
+    const nextFollowed =
+      nextPinned || event.keepEarlier === false
+        ? null
+        : followed !== null && drawn !== null && followed.key !== drawn.key
+          ? followed
+          : null;
+    return { action: "keep", drawn, pinned: nextPinned, followed: nextFollowed, offer: null };
+  };
+
+  /**
+   * The `scrollTop` that keeps an anchored row at its previous viewport offset in a
+   * virtualized fixed-row-height list when rows are inserted or removed above it.
+   *
+   * @type {Window["metabrowser"]["anchoredScrollTop"]}
+   */
+  const anchoredScrollTop = (input) => {
+    const fallback = Number.isFinite(input.fallbackTop) ? Math.max(0, input.fallbackTop) : 0;
+    if (
+      !Number.isFinite(input.anchorIndex) ||
+      input.anchorIndex < 0 ||
+      !Number.isFinite(input.rowHeight) ||
+      !(input.rowHeight > 0) ||
+      !Number.isFinite(input.offset)
+    ) {
+      return fallback;
+    }
+    const target = input.anchorIndex * input.rowHeight + input.offset;
+    return Number.isFinite(target) ? Math.max(0, target) : fallback;
+  };
+
+  /**
+   * Run *mutate* while keeping an anchored element stationary inside *scroller* when
+   * content above it grows or shrinks. Leaves `scrollTop` untouched at the top of the
+   * scroller (`scrollTop <= 0`) or when the anchor element is absent before or after.
+   *
+   * @type {Window["metabrowser"]["preserveScrollAnchor"]}
+   */
+  const preserveScrollAnchor = (scroller, readAnchor, mutate) => {
+    if (scroller === null || scroller.scrollTop <= 0) {
+      mutate();
+      return;
+    }
+    const captured = readAnchor();
+    if (captured === null) {
+      mutate();
+      return;
+    }
+    const before = "element" in captured ? captured.element : captured;
+    const resolve = "element" in captured ? captured.resolve : undefined;
+    if (
+      !before.isConnected ||
+      typeof before.getBoundingClientRect !== "function" ||
+      typeof scroller.getBoundingClientRect !== "function"
+    ) {
+      mutate();
+      return;
+    }
+    const beforeOffset = before.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    mutate();
+    const after = before.isConnected ? before : (resolve?.() ?? null);
+    if (after === null || !after.isConnected || typeof after.getBoundingClientRect !== "function") {
+      return;
+    }
+    const afterOffset = after.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    const delta = afterOffset - beforeOffset;
+    if (Number.isFinite(delta) && Math.abs(delta) > 0.5) {
+      scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
+    }
+  };
+
+  /** @type {Window["metabrowser"]["mountStructuredNodeTable"]} */
+  const mountStructuredNodeTable = async (host, readPage, options) => {
+    const { mountNodeTable } = await import("./structured-node-table.js");
+    return mountNodeTable(host, readPage, { partialNotice: partialNoticeHtml, ...options });
+  };
+
+  /** @type {Window["metabrowser"]["createStructuredPageReader"]} */
+  const createStructuredPageReader = async (path, options) => {
+    const { createStructuredPageReader: create } = await import("./structured-page-reader.js");
+    return create(mb.fetchPluginData, path, options);
+  };
+  /** @type {Window["metabrowser"]["mountStructuredExcerpt"]} */
+  const mountStructuredExcerpt = async (host, options) => {
+    const { mountStructuredExcerpt: mount } = await import("./structured-excerpt.js");
+    return mount(host, mb, options);
+  };
+
   Object.assign(mb, {
+    anchoredScrollTop,
+    createLoadingProgress,
+    createMountClaim,
+    mountOperationalStatus,
+    mountStructuredNodeTable,
+    createStructuredPageReader,
+    mountStructuredExcerpt,
+    preserveScrollAnchor,
+    resolveLiveComparison,
+    transitionLiveComparison,
+
     actorIdentity,
     actorIdentityHtml,
     changeSizeLine,
@@ -2837,22 +4159,31 @@
     changeSizeLineNodes,
     counterpartButton,
     decorateExternalLink,
+    disposePreviews,
     externalLinkMenuItems,
+    forgetPreview,
+    giveAuthorTitlesBack,
     loadChangedFilesTree,
+    loadRepositoryLinks,
     mountCounterpart,
     prefetchCounterpart,
+    previewLink,
     refChipHtml,
     refChip,
     mergeRefs,
     mountRefMenus,
     mountRefCopies: mountRefMenus,
     ageBucket,
+    ageLabel,
     ageLabelHtml,
+    retellAge,
+    takeAuthorTitles,
     highlightSyntax: highlightSyntax,
     isLargeTextPreview: isLargeTextPreview,
     langForExtension: langForExtension,
     langForPath: langForPath,
     partialNoticeHtml: partialNoticeHtml,
+    renderIndexProgress,
     renderSourceView: renderSourceView,
     renderTextLoadMoreFooter: renderTextLoadMoreFooter,
     renderTextTruncationWarning: renderTextTruncationWarning,

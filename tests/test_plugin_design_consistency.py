@@ -1,9 +1,11 @@
-"""Source checks that the built-in plugin views use the shell's primitives.
+"""Source checks that the built-in plugin views, and the shell, use the shell's primitives.
 
 Each check is a scan of builtin_plugins/**/*.js (and charts.py) for a pattern the design
 system (docs/design-system.md) already forbids, so a plugin cannot quietly redraw what the
 shell owns: a button without a control-family class, a hand-formatted number, a failure alert
-outside a .notice, or a log kind whose colour differs between the Log and its chart.
+outside a .notice, or a log kind whose colour differs between the Log and its chart. The
+button scan reads the shell's own modules and the server's markup too, since a shell control
+that skips the families is as far from them as a plugin's.
 
 Each scan is a heuristic over source text, so every allowlist names its reason.
 """
@@ -16,6 +18,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PLUGINS_DIR = REPO_ROOT / "src" / "metabrowser" / "builtin_plugins"
 PLUGIN_JS = tuple(sorted(PLUGINS_DIR.glob("**/*.js")))
+STATIC_DIR = REPO_ROOT / "src" / "metabrowser" / "static"
+# The shell's modules, not the vendored libraries in static/vendor/, and the server's markup.
+SHELL_SOURCES = (*sorted(STATIC_DIR.glob("*.js")), REPO_ROOT / "src" / "metabrowser" / "server.py")
 
 # -- Buttons -------------------------------------------------------------------------------
 
@@ -26,6 +31,8 @@ BUTTON_PRIMITIVES = frozenset(
         "btn",
         "icon-btn",
         "chip",
+        # "Filter Controls": the chip family's quiet reset, a variant of the chip.
+        "chip-clear",
         "tab-btn",
         "menu-item",
         "menu-seg",
@@ -44,10 +51,22 @@ BUTTON_CLASS_ALLOWLIST = {
     "agents-sort": "the session table's sortable column headers",
     # The file bar is itself the .disclosure-toggle row; this button is its labelled hit area.
     "diff-file-toggle": "the label of a diff file bar, which carries .disclosure-toggle",
+    "diff-file-view": "the diff file’s quiet text action, also used as a link",
     # A table's header: its label sorts, and its ▾ opens the column's menu, in the header's
     # label type (docs/design-system.md, "Data Tables").
     "table-sort": "a sortable column's header label, which sorts it",
     "table-head-menu": "a column header's menu trigger",
+    # A guide's step list is a table of contents of its steps, in the description's text
+    # size; `.menu-item` is a menu's row at the controls' size (docs/design-system.md,
+    # "Guided Review").
+    "github-pull-guide-steps-link": "a Guided Review step list row, which goes to its step",
+}
+
+# A shell button whose class is not a primitive, and why that is right. Each is a control of
+# its own surface, documented at its rule in docs/design-system.md, and none redraws a family.
+SHELL_BUTTON_CLASS_ALLOWLIST = {
+    # "View Headers": a crumb of the eyebrow's path is a step of a path, not a button's box.
+    "folder-crumb": "a view header's folder crumb",
 }
 
 _QUOTED = re.compile(r"""(["'\x60])((?:\\.|(?!\1).)*)\1""", re.DOTALL)
@@ -64,6 +83,11 @@ def _tokens(text: str) -> set[str]:
     return found
 
 
+# A helper that gives the element it is handed its family's class, by what it sets: the SDK's
+# menu rows (`renderLinkMenuItem` in static/plugin-sdk-views.js sets `menu-item`).
+_CLASS_HELPERS = {"renderLinkMenuItem": frozenset({"menu-item"})}
+
+
 def _assigned_class(variable: str, window: str) -> set[str]:
     """The class words a created element is given in the statements after its creation."""
     pattern = (
@@ -71,13 +95,20 @@ def _assigned_class(variable: str, window: str) -> set[str]:
         r"([^;]*);"
     )
     assigned = re.search(pattern, window)
-    return _tokens(assigned.group(1)) if assigned else set()
+    if assigned:
+        return _tokens(assigned.group(1))
+    for helper, words in _CLASS_HELPERS.items():
+        if re.search(rf"\b{helper}\(\s*{variable}\s*,", window):
+            return set(words)
+    return set()
 
 
-def _button_class_tokens() -> list[tuple[str, int, set[str]]]:
-    """(file, line, class words) for each button a plugin builds."""
+def _button_class_tokens(
+    paths: tuple[Path, ...] = PLUGIN_JS,
+) -> list[tuple[str, int, set[str]]]:
+    """(file, line, class words) for each button the sources build."""
     out: list[tuple[str, int, set[str]]] = []
-    for path in PLUGIN_JS:
+    for path in paths:
         source = path.read_text()
         where = str(path.relative_to(REPO_ROOT))
 
@@ -88,7 +119,9 @@ def _button_class_tokens() -> list[tuple[str, int, set[str]]]:
         for match in re.finditer(r"<button\b", source):
             tag = source[match.start() : source.find(">", match.start())]
             klass = _TAG_CLASS.search(tag)
-            words = set(klass.group(1).split()) if klass else set()
+            # Words, not whitespace runs: the server's f-string markup puts a `{...}` inside
+            # the attribute, as `class="tab-btn{active}"` does.
+            words = set(re.findall(r"[A-Za-z][\w-]*", klass.group(1))) if klass else set()
             out.append((where, line_of(match.start()), words))
         # h("button", {class: "..."}) and el("button", "...").
         for match in _FACTORY_BUTTON.finditer(source):
@@ -114,6 +147,32 @@ def test_every_plugin_button_carries_a_control_family_class() -> None:
         "a plugin button must carry a control-family primitive (docs/design-system.md, "
         "'Control Families'):\n  " + "\n  ".join(offenders)
     )
+
+
+def test_every_shell_button_carries_a_control_family_class() -> None:
+    """The plugins' rule, for the shell's own modules and the server's markup.
+
+    The scan reads the three forms `_button_class_tokens` knows. A button whose tag is chosen
+    at run time, as the shortcut strip's hint and a commit's changed-file row are, is not
+    read, and so is not listed.
+    """
+
+    buttons = _button_class_tokens(SHELL_SOURCES)
+    assert len(buttons) >= 25, "the scan found too few buttons; its patterns no longer match"
+    allowed = BUTTON_PRIMITIVES | set(SHELL_BUTTON_CLASS_ALLOWLIST)
+    offenders = [
+        f"{where}:{line} builds a button with classes {sorted(words) or 'none'}"
+        for where, line, words in buttons
+        if not words & allowed
+    ]
+    assert not offenders, (
+        "a shell button must carry a control-family primitive (docs/design-system.md, "
+        "'Control Families'), or be named with its reason in SHELL_BUTTON_CLASS_ALLOWLIST:"
+        "\n  " + "\n  ".join(offenders)
+    )
+    # An allowance nothing uses any more is a stale reason: take it out.
+    used = set().union(*(words for _, _, words in buttons))
+    assert not set(SHELL_BUTTON_CLASS_ALLOWLIST) - used, set(SHELL_BUTTON_CLASS_ALLOWLIST) - used
 
 
 # -- Numbers -------------------------------------------------------------------------------
@@ -161,11 +220,11 @@ def test_plugins_format_numbers_with_the_sdk() -> None:
 ALERT_ROLE = re.compile(
     r"""role=["']alert["']|["']role["']\s*,\s*["']alert["']|role:\s*["']alert["']"""
 )
-# A class assignment, as markup, `className =`, or `setAttribute("class", ...)`, whose value has
+# A class assignment, as markup, an attribute object, `className =`, or `setAttribute`, with
 # the `notice` word, or `setStatusNotice(el, ...)`, which sets it: a variable or a comment
 # named `notice` does not count.
 NOTICE_CLASS = re.compile(
-    r"""setStatusNotice\(|(?:class(?:Name)?\s*=\s*|setAttribute\(\s*["']class["']\s*,\s*)\\?["'\x60][^"'\x60]*"""
+    r"""setStatusNotice\(|(?:class(?:Name)?\s*(?:=|:)\s*|setAttribute\(\s*["']class["']\s*,\s*)\\?["'\x60][^"'\x60]*"""
     r"""(?<![\w-])notice(?![\w-])"""
 )
 ERROR_SEVERITY = re.compile(

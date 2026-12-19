@@ -17,7 +17,7 @@ The override changes only what the page's navigator names. The key events are th
 Chrome's, and what the browser itself does with a chord is out of this check's reach:
 protocol input reaches the page without the browser's accelerators, so Chrome taking
 Ctrl+N and Ctrl+P on Windows and Linux, and macOS moving a field's caret with Control-N,
-are stated in the design system and the manual checks of ``docs/e2e-testing.md``, not
+are stated in the design system and the manual checks of ``docs/dev-e2e-testing.md``, not
 measured here.
 
 Without Chrome this skips (``require_chrome`` in ``tests/required_tools.py``).

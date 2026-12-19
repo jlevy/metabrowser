@@ -14,7 +14,7 @@
 //
 //   plugins.load(name)                   — a required plugin's index.js exports
 //
-//   View lifecycle ("Registration and Lifecycle" in docs/plugins.md):
+//   View lifecycle ("Registration and Lifecycle" in docs/plugin-sdk-reference.md):
 //     render(container, ctx)             — own container; may return a Promise, or a
 //                                          handle with ready and dispose()
 //     dispose(container)                 — the pane was replaced, never on a tab switch:
@@ -49,6 +49,8 @@
 //   Navigation:
 //     navigation.href(target)            — canonical /view/ href for a target
 //     navigation.open(target, {viewId?}) — open a target, optionally preferring a view
+//     navigation.openRoute(href)         — open a /pull/, /stack/, /pulls, or /commit/
+//                                          page in place; false leaves it to the browser
 //     navigation.current()               — current path/query/fragment target or null
 //     fileCatalog.snapshot()              — immutable known-file inventory snapshot
 //     fileCatalog.subscribe(listener)     — invalidate when inventory coverage changes
@@ -68,9 +70,7 @@
 //                                          commit prefix in span.title-prefix, then the rest
 //     shortCommit(commit)                — a commit ID as every line names one, for an
 //                                          element of class git-commit-sha
-//     countPartsNodes(parts)             — a count summary's nodes, its numbers bold, its
-//                                          marks muted, and its status counts, "21 A",
-//                                          bold in their statuses' ink: the shell's one
+//     countPartsNodes(parts)             — a count summary's nodes: the shell's one
 //                                          painter of them
 //     changeLine(change)                 — a brief change line, "10 A, 5 D, 4 M · +1,234
 //                                          −567", from statuses and line totals
@@ -97,12 +97,14 @@
 //     counterpartButton(counterpart)      — the button, from the server's answer
 //     filterControls                      — shared filter markup and interaction
 //                                          helpers, installed before plugins load
+//     filterControls.typeMenu             — File type menu rows from a tally
+//                                          for the Files tab and diffs
 //     class="disclosure-toggle"           — on any control that shows or hides
 //                                          content: the host stylesheet keeps it from
 //                                          selecting text, even on a double or triple
 //                                          click
 //
-//   Keyboard ("Keyboard Shortcuts" in docs/plugins.md):
+//   Keyboard ("Keyboard Shortcuts" in docs/plugin-sdk-reference.md):
 //     shortcuts.attach(element, spec)     — a letter key and badge for a view's control,
 //                                          or with `numbered: true` a positional
 //                                          number; returns {retarget, detach}
@@ -116,7 +118,7 @@
 // The helpers that build a view's markup -- renderSourceView, wrapWithCopy,
 // partialNoticeHtml, refChip/refChipHtml/mergeRefs/mountRefMenus,
 // actorIdentity/actorIdentityHtml, counterpartButton/mountCounterpart,
-// ageBucket/ageLabelHtml,
+// ageBucket/ageLabel/ageLabelHtml/retellAge,
 // renderTextTruncationWarning, renderTextLoadMoreFooter, langForPath
 // and langForExtension -- and the syntax service, highlightSyntax and
 // isLargeTextPreview, are defined in plugin-sdk-views.js, which is not a startup
@@ -401,7 +403,7 @@
     }
   }
 
-  // "Declared Dependencies" in docs/plugins.md.
+  // "Declared Dependencies" in docs/plugin-sdk-reference.md.
   async function loadPluginExports(name) {
     const descriptor = _plugins.get(name);
     if (!descriptor) {
@@ -604,15 +606,16 @@
         : await decode();
     if (data && data.type === "plugin_error") {
       /** @type {Error & {status?: number, payload?: unknown}} */
-      const err = new Error(
-        (data.error || "Plugin data hook failed") + (data.detail ? `: ${data.detail}` : ""),
-      );
+      const err = new Error(data.error || PLUGIN_DATA_FAILED);
       err.status = resp.status;
       err.payload = data;
       throw err;
     }
     return data;
   }
+
+  const PLUGIN_DATA_FAILED = "Could not load this view's data.";
+  const KPRESS_RENDER_FAILED = "This document could not be rendered.";
 
   async function fetchJsonl(path, opts) {
     // Plugins fetch JSONL content through the same /api/file endpoint the
@@ -879,9 +882,8 @@
 
   async function fetchRollup(path, opts) {
     // Core rollup endpoint for directory subtrees (see /api/rollup).
-    // ``path`` may be "" for the served root. Optional opts:
-    // depth / top / ext_top / filename_top / remaining_top query overrides
-    // plus ``signal``.
+    // ``path`` may be "" for the served root; opts may set the keys below,
+    // over the settings' defaults, and ``signal``.
     if (typeof path !== "string") {
       throw new Error("fetchRollup: path must be a string");
     }
@@ -889,7 +891,8 @@
     const options = opts && typeof opts === "object" ? opts : {};
     const url = new URL("/api/rollup", global.location.origin);
     url.searchParams.set("path", path);
-    for (const key of ["depth", "top", "ext_top", "filename_top", "remaining_top", "ext_rank"]) {
+    const keys = "depth top nodes ext_top filename_top remaining_top ext_rank ignored encoding";
+    for (const key of keys.split(" ")) {
       const value = options[key] !== undefined ? options[key] : defaults[key];
       if (value !== undefined && value !== null) {
         url.searchParams.set(key, String(value));
@@ -1057,29 +1060,17 @@
   }
 
   function fileTypeIcon(path) {
-    if (global.MetabrowserFileTypes && typeof global.MetabrowserFileTypes.iconFor === "function") {
-      const icon = global.MetabrowserFileTypes.iconFor(path);
-      if (icon && typeof icon === "object") {
-        return {
-          svg: typeof icon.svg === "string" ? icon.svg : "",
-          className: typeof icon.cls === "string" ? icon.cls : "",
-        };
-      }
-    }
-    return {
-      svg:
-        global.MetabrowserIcons && typeof global.MetabrowserIcons.file === "string"
-          ? global.MetabrowserIcons.file
-          : "",
-      className: "",
+    const icon = global.MetabrowserFileTypes?.iconFor(path) ?? {
+      svg: global.MetabrowserIcons?.file ?? "",
+      cls: "",
+      style: "",
     };
+    return { svg: icon.svg, className: icon.cls, style: icon.style };
   }
 
-  function formatKpressError(payload, status) {
+  function formatKpressError(payload) {
     const body = payload && typeof payload === "object" ? payload : {};
-    const base = body.error || "KPress render failed";
-    const detail = body.detail || "";
-    return `${base + (detail ? `: ${detail}` : "")} (HTTP ${status})`;
+    return typeof body.error === "string" && body.error ? body.error : KPRESS_RENDER_FAILED;
   }
 
   function _headOrBody() {
@@ -1522,11 +1513,11 @@
     try {
       payload = await resp.json();
     } catch (_e) {
-      payload = { error: "KPress render returned non-JSON response" };
+      payload = { error: KPRESS_RENDER_FAILED };
     }
     if (!resp.ok) {
       /** @type {Error & {status?: number, payload?: unknown}} */
-      const err = new Error(formatKpressError(payload, resp.status));
+      const err = new Error(formatKpressError(payload));
       err.status = resp.status;
       err.payload = payload;
       throw err;
@@ -1560,7 +1551,7 @@
 
   // The one age primitive (docs/design-system.md, "Age"): the abbreviation and the
   // freshness class that owns its hue, weight, size, and numerals.
-  /** @param {number} secondsSinceEpoch @param {{style?: "compact" | "relative"}} [options] */
+  /** @param {number} secondsSinceEpoch @param {MetabrowserAgeOptions} [options] */
   function formatAge(secondsSinceEpoch, options) {
     return global.MetabrowserFormatters.age(Number(secondsSinceEpoch) || 0, options);
   }
@@ -1589,7 +1580,7 @@
     return global.MetabrowserFormatters.countPartsNodes(global.document, parts);
   }
 
-  /** @param {MetabrowserChangeLineInput} change @returns {MetabrowserChangeLine} */
+  /** @param {MetabrowserChangeLineInput} change */
   function changeLine(change) {
     const formatters = global.MetabrowserFormatters;
     return formatters.changeLine(change, formatters.formatInteger);
@@ -1668,27 +1659,18 @@
     },
   });
 
-  // Delegated click handler for copyable content and explicit identifiers.
-  // Fully SDK-owned: no reference to shell globals, so paths, revisions,
-  // and wrapWithCopy surfaces share one clipboard and feedback contract.
-  /** @param {Element & {classList?: DOMTokenList, dataset?: DOMStringMap}} btn */
+  /** @param {HTMLElement} btn */
   function _handleCopyClick(btn) {
-    var mode = btn.dataset?.mbCopy || "";
-    var restingTip = btn.dataset?.mbCopyLabel || "Copy content";
+    var mode = btn.dataset.mbCopy || "";
     var text = "";
-    var wrap = null;
-    var code = null;
     if (mode === "text") {
-      text = btn.dataset?.mbCopyText || "";
+      text = btn.dataset.mbCopyText || "";
     } else if (mode === "wrap") {
-      wrap = typeof btn.closest === "function" ? btn.closest(".content-copy-wrap") : null;
+      const wrap = btn.closest(".content-copy-wrap");
       if (!wrap) {
         return;
       }
-      code =
-        typeof wrap.querySelector === "function"
-          ? wrap.querySelector("[data-mb-copy-payload]") || wrap.querySelector("code")
-          : null;
+      const code = wrap.querySelector("[data-mb-copy-payload]") || wrap.querySelector("code");
       text = code ? code.textContent || "" : "";
       if (!text) {
         // No <code> child: copy the wrap's text minus the button's label.
@@ -1706,25 +1688,25 @@
     if (!clipboard || typeof clipboard.writeText !== "function") {
       return;
     }
+    showCopyResult(btn, clipboard.writeText(text));
+  }
+
+  /** @param {HTMLElement} btn @param {Promise<void>} writing */
+  function showCopyResult(btn, writing) {
+    const restingTip = btn.dataset.mbCopyLabel || "Copy content";
     /** @param {string} tip @param {boolean} copied */
     function feedback(tip, copied) {
-      if (copied && btn.classList) {
+      if (copied) {
         btn.classList.add("copied");
       }
-      if (btn.dataset) {
-        btn.dataset.tipText = tip;
-      }
+      btn.dataset.tipText = tip;
       setTimeout(() => {
-        if (btn.classList) {
-          btn.classList.remove("copied");
-        }
-        if (btn.dataset) {
-          btn.dataset.tipText = restingTip;
-        }
+        btn.classList.remove("copied");
+        btn.dataset.tipText = restingTip;
       }, 1500);
     }
-    clipboard.writeText(text).then(
-      () => feedback("Copied!", true),
+    writing.then(
+      () => feedback("Copied", true),
       () => feedback("Copy failed", false),
     );
   }
@@ -1743,7 +1725,7 @@
         var btn = target.closest("[data-mb-copy]");
         if (btn) {
           if (isOwnedDelegate(btn)) {
-            _handleCopyClick(btn);
+            _handleCopyClick(/** @type {HTMLElement} */ (btn));
           }
           return;
         }
@@ -1785,8 +1767,59 @@
     subscribeActive: global.MetabrowserViewState.subscribeActive,
   });
 
+  const changeHighlights = new WeakMap();
+
+  /** Tint live changes. */
+  function highlightChange(element, options = {}) {
+    if (options.signal?.aborted) {
+      return;
+    }
+    element.classList.add("tree-item-flash-in");
+    const animation = element
+      .getAnimations?.()
+      .find((item) => item.animationName === "tree-row-flash-in");
+    if (!animation) {
+      clearChangeHighlight(element);
+      return;
+    }
+    animation.currentTime = 0;
+    changeHighlights.set(element, animation);
+    const clear = () => {
+      if (changeHighlights.get(element) === animation) {
+        clearChangeHighlight(element);
+      }
+      options.signal?.removeEventListener("abort", clear);
+    };
+    animation.finished.then(clear, clear);
+    options.signal?.addEventListener("abort", clear, { once: true });
+  }
+
+  function clearChangeHighlight(element) {
+    changeHighlights.delete(element);
+    element.classList.remove("tree-item-flash-in");
+  }
+
   global.metabrowser = {
+    highlightChange,
+    clearChangeHighlight,
     plugins: Object.freeze({ load: loadPluginExports }),
+    async loadStructuredTree() {
+      const [, , expansion] = await Promise.all([
+        ensureAsset("structured-tree"),
+        _loadStylesheet("/static/structured-tree.css"),
+        import("./structured-expansion.js"),
+      ]);
+      const preview = global.__structuredPreview;
+      const tree = global.__structuredTree;
+      if (!preview || !tree) {
+        throw new Error("Structured Tree unavailable");
+      }
+      return {
+        ...preview,
+        ...tree,
+        renderInlineTree: expansion.createTreeRenderer(tree.renderInlineTree),
+      };
+    },
     registerView: registerView,
     getRegisteredView: getRegisteredView,
     listViewsForKind: listViewsForKind,
@@ -1840,6 +1873,7 @@
     sizeHtml: sizeHtml,
     delegateOwnerAttribute: delegateOwnerAttribute,
     ownDelegate: ownDelegate,
+    showCopyResult,
     icons: icons,
     perf: perf,
     prefs: prefs,

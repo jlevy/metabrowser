@@ -1,10 +1,9 @@
 """File Overview's bars start at one place, a label column wide, and its legend wraps whole.
 
 The bars stand to the right of a label column, in the totals rows (Files, Ignored, Total)
-and in Details alike, and the column was 24% of the table, 184 px of the default pane's
-767 px, to hold labels that are 129 px at the widest: the Documentation heading and the
-Markdown, No extension, and Other types rows. ``--file-type-summary-label-width`` in ``file_type_summary.css`` is now that
-width, measured in this browser's two font sets and recorded beside the constant. Where
+and in Details alike. ``--file-type-summary-label-width`` in ``file_type_summary.css``
+keeps a compact column sized from common unindented labels measured in this browser's
+two font sets and recorded beside the constant. Nesting uses room inside it. Where
 the bars start is layout, and which labels fit it is the font's, so this needs a browser:
 ``tests/dom/overview-label-column-chrome.mjs`` serves a folder of eleven file-type
 families, opens its Overview at window widths that put the section's host in each regime
@@ -17,9 +16,10 @@ of the rule, and reads each row's label column and bar. This holds that:
   the bars sit 56 px left of where 24% put them in the default pane, and below it a share
   of the table, 24%, or 28% in the narrow pane, which no width makes wider than it was;
 - the bar starts the metric cell's padding, value, and gap after the column;
-- in the default font set the Documentation heading and the Markdown, No extension, and
-  Other types rows, the labels the width is sized for, each fit the column on one line, and
-  in either set they stay inside it;
+- category, family, and extension labels nest by their first drawn text in every pane;
+- in the default font set the Documentation heading and Markdown row fit the column on
+  one line; labels, including the indented No extension and Other types rows, stay inside
+  it in either font set;
 - a label longer than the column, words that wrap at a space and one word wider than the
   column, wraps inside the column: no bar moves and the table does not overflow;
 - the legend names nine families and Other, and its entries wrap whole: each entry's dot
@@ -209,6 +209,13 @@ def test_the_overview_bars_start_at_one_place_and_the_legend_wraps_whole_in_chro
                 at = reading[state_name]
                 _check_columns(width, font, state_name, at)
                 _check_legend(width, font, state_name, at)
+                if state_name.endswith("open"):
+                    hierarchy = at["hierarchy"]
+                    assert any(row["child"] for row in hierarchy), (width, font, state_name)
+                    for row in hierarchy:
+                        where = (width, font, state_name, row)
+                        assert row["inside"], where
+                        assert row["textLeft"] > row["parentLeft"] + _TOLERANCE_PX, where
                 starts.update(round(row["barLeft"], 1) for row in at["rows"])
             # Every row, in every state of both toggles, starts its bar at one place.
             assert len(starts) == 1 or max(starts) - min(starts) <= _TOLERANCE_PX, (
@@ -229,16 +236,20 @@ def test_the_overview_bars_start_at_one_place_and_the_legend_wraps_whole_in_chro
             tops = {entry["top"] for entry in at["legend"]["entries"]}
             assert len(tops) <= 2, (font, sorted(tops))
 
-    # The labels the width is sized for fit on one line in the default font set, the bundled
-    # face, from the host width the label width applies at. The system set's face is the
-    # platform's, so there they are held inside the column and no more.
+    # The category heading and a common family fit on one line in the bundled face, from
+    # the host width the fixed label column applies at. Other labels can wrap within the
+    # space their nesting leaves, including in the platform's system face.
     for width, fonts in measured.items():
         for font, reading in fonts.items():
             at = reading["Files open"]
             for name in ("documentation", "markdown", "noExtension", "otherTypes"):
                 label = at[name]
                 assert label is not None and label["inside"], (width, font, name, label)
-                if font == "clean" and at["host"] - 2 * _HOST_PADDING >= _ONE_WIDTH_FROM:
+                if (
+                    font == "clean"
+                    and name in ("documentation", "markdown")
+                    and at["host"] - 2 * _HOST_PADDING >= _ONE_WIDTH_FROM
+                ):
                     assert label["lines"] == 1, (width, font, name, label)
                     assert label["contentRight"] <= at["labelWidthToken"] + 0.5, (
                         width,

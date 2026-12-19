@@ -20,6 +20,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { FakeElement } = require("./pulls-test-dom.js");
+const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const plugins = path.join(repoRoot, "src/metabrowser/builtin_plugins");
@@ -28,8 +29,12 @@ const { answers } = JSON.parse(
 );
 
 globalThis.document = { createElement: (tag) => new FakeElement(tag) };
+const sandbox = createSdkSandbox();
+sandbox.document = globalThis.document;
+const { createLoadingProgress } = sandbox.metabrowser;
 
 const formatInteger = (value) => value.toLocaleString("en-US");
+let renderTableCatalog;
 
 /** Every element under *node*, in document order. */
 function* walk(node) {
@@ -72,6 +77,7 @@ function page() {
     loaded,
     release: () => release(),
     sdk: {
+      createLoadingProgress,
       formatInteger,
       navigation: {
         href: (target) => `/view/${target.path}`,
@@ -84,6 +90,7 @@ function page() {
         load: (name) => {
           loaded.push(name);
           return Promise.resolve({
+            renderTableCatalog,
             mountTable: (container, ctx) => {
               container.replaceChildren(new FakeElement("table-view"));
               return { ready: Promise.resolve(), dispose() {}, path: ctx.path };
@@ -117,7 +124,7 @@ function shownOverview(container) {
         .filter((node) => node.localName === "tr")
         .map((row) => {
           const link = [...walk(row)].find((node) => node.localName === "a");
-          const note = [...walk(row)].find((node) => node.classes.has("sqlite-overview-note"));
+          const note = [...walk(row)].find((node) => node.classes.has("table-catalog-note"));
           const estimate = [...walk(row)].find((node) => node.localName === "td");
           return [
             `${link.textContent} → ${link.getAttribute("href")}`,
@@ -130,9 +137,6 @@ function shownOverview(container) {
     }
     if (element.classes.has("sqlite-empty") || element.classes.has("sqlite-error")) {
       out.said = element.textContent;
-    }
-    if (element.classes.has("sqlite-loading")) {
-      out.loading = element.textContent;
     }
   }
   return out;
@@ -178,6 +182,9 @@ function presented(presentCell, rows, schema) {
 
 async function main() {
   const sqlite = path.join(plugins, "sqlite");
+  ({ renderTableCatalog } = await import(
+    pathToFileURL(path.join(plugins, "table/table-catalog.js")).href
+  ));
   const { mountOverview, mountSchema, mountTableView } = await import(
     pathToFileURL(path.join(sqlite, "tables-view.js")).href
   );
@@ -191,9 +198,13 @@ async function main() {
     const host = page();
     const container = new FakeElement("div");
     const view = mountOverview(container, { path: database }, host.sdk);
-    assert.equal(shownOverview(container).loading, "Reading this database…");
+    const progress = container.firstChild.firstChild;
+    assert.equal(progress.getAttribute("role"), "status");
+    assert.ok(progress.getAttribute("aria-label"));
+    assert.equal(container.textContent, "", "the initial wait adds no visible copy");
     host.release();
     await view.ready;
+    assert.equal(container.contains(progress), false, "the answer replaces the placeholder");
     assert.deepEqual(host.asked, [
       { pluginName: "table", route: "tables", params: { path: database }, signal: true },
     ]);
@@ -229,8 +240,13 @@ async function main() {
     const host = page();
     const container = new FakeElement("div");
     const view = mountSchema(container, { path: address }, host.sdk);
+    const progress = container.firstChild.firstChild;
+    assert.equal(progress.getAttribute("role"), "status");
+    assert.ok(progress.getAttribute("aria-label"));
+    assert.equal(container.textContent, "", "the initial wait adds no visible copy");
     host.release();
     await view.ready;
+    assert.equal(container.contains(progress), false, "the answer replaces the placeholder");
     assert.deepEqual(host.asked, [
       { pluginName: "sqlite", route: "schema", params: { path: address }, signal: true },
     ]);
@@ -271,11 +287,13 @@ async function main() {
   const late = page();
   const lateHost = new FakeElement("div");
   const lateView = mountSchema(lateHost, { path: "app.db" }, late.sdk);
+  const lateProgress = lateHost.firstChild.firstChild;
   lateView.dispose();
   late.release();
   await lateView.ready;
   const lateShown = shownSchema(lateHost);
   assert.deepEqual(lateShown, {}, "a disposed view draws nothing from its answer");
+  assert.equal(lateHost.contains(lateProgress), false, "disposal removes the placeholder");
   transcript["a view disposed before its answer"] = lateShown;
 
   process.stdout.write(`${JSON.stringify(transcript, null, 2)}\n`);

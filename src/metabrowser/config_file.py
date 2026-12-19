@@ -1,18 +1,34 @@
 """``config.yml``, the user-owned configuration: its name and the bound on its size.
 
-Two readers share these. ``cache/layout.py`` reads the whole record through its contract
-(``ApplicationConfig`` in ``cache/records.py``), and :mod:`metabrowser.open_in` reads the
-one setting ``metab --present`` needs, without loading the cache package, which a
-folder's server and a client mode never import beyond its route table
+The full reader in ``cache/layout.py`` validates the record through its contract
+(``ApplicationConfig`` in ``cache/records.py``). ``configured_value`` reads a bounded
+leaf for :mod:`metabrowser.open_in` and :mod:`metabrowser.user_settings`, without
+loading the cache package, which a folder's server and a client mode never import
+beyond its route table
 (``tests/test_plugin_public_api.py``). ``cache/paths.py`` names them with the rest of the
 layout. The file lives in ``configuration_directory()`` (``metabrowser.home``).
 """
 
 from __future__ import annotations
 
-from typing import Final
+import math
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Final, cast
+
+from metabrowser.errors import CLIError
+from metabrowser.invisible_chars import display_segment
 
 CONFIG_RECORD: Final = "config.yml"
+CONFIG_FORMAT: Final = "f01"
+CONFIG_CONTRACT_ID: Final = "metabrowser.config:ApplicationConfig/v1"
+CONFIG_METADATA: Final = {
+    "contract": CONFIG_CONTRACT_ID,
+    "envelope": "config",
+    "status": "permissive",
+}
 # Every /api/cache/layout request reads and validates the whole config on a shared
 # thread, so this bound is a claim about that cost. Measured on macOS arm64 and Python
 # 3.14 by filling config.yml to each candidate bound and timing the route, five rounds
@@ -33,4 +49,473 @@ CONFIG_RECORD: Final = "config.yml"
 # reads its one setting, `open_in`, within the same bound (`metabrowser.open_in`).
 CONFIG_MAX_BYTES: Final = 16 * 1024
 
-__all__ = ["CONFIG_MAX_BYTES", "CONFIG_RECORD"]
+
+# Bounds shared with softschema's portable YAML subset (softschema._portable). Any
+# document outside this verified subset falls back to softschema.validate.parse_yaml_text,
+# so the fast path can never accept what the full reader rejects or disagree on a value.
+_PORTABLE_MAX_SAFE_INTEGER: Final = 9_007_199_254_740_991
+_PORTABLE_MAX_DEPTH: Final = 64
+# Half of YAML's 1,024-UTF-16-unit implicit-key limit: every code point is at most two
+# UTF-16 code units, so <= 512 code points can never exceed the limit.
+_PORTABLE_MAX_KEY_CODE_POINTS: Final = 512
+# Any 53-bit decimal, octal, or hexadecimal integer fits well within 64 characters; longer
+# integer spellings (including inputs near CPython's int_max_str_digits cap) fall back.
+_PORTABLE_MAX_INT_CHARS: Final = 64
+_FALLBACK: Final[object] = object()
+
+# Rejects everything softschema._portable._NON_PORTABLE_CHARACTER rejects, plus raw tabs
+# and embedded BOMs (where libyaml and pure ruamel diverge).
+_FAST_REJECT_CHAR: Final = re.compile(
+    "[^\n\r\x20-\x7e\xa0-\u2027\u202a-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]|\r(?!\n)|\ufeff"
+)
+_DIRECTIVE_LINE: Final = re.compile(r"(?:\A|[\r\n])%")
+_DOCUMENT_END: Final = re.compile(r"\.\.\.(?=[ \r\n]|\Z)(?<![^\r\n]\.\.\.)")
+_FLOW_VALUE_COLON: Final = re.compile(r":(?<=[ \r\n\"']:)(?![ \r\n])")
+_SURROGATE_RE: Final = re.compile("[\ud800-\udfff]")
+_NUMBER_START: Final = frozenset("-+.0123456789")
+# Mirrors softschema._portable._RUAMEL_NUMBER and _CORE_NUMBER so any plain scalar one
+# YAML engine reads as a number and the other as a string falls back to softschema.
+_RUAMEL_NUMBER: Final = re.compile(
+    r"""
+     [-+]?[0-9][0-9_]*\.[0-9_]*(?:[eE][-+]?[0-9]+)?
+    |[-+]?[0-9][0-9_]*[eE][-+]?[0-9]+
+    |[-+]?\.[0-9_]+(?:[eE][-+][0-9]+)?
+    |[-+]?\.(?:inf|Inf|INF)
+    |\.(?:nan|NaN|NAN)
+    |[-+]?0b[0-1_]+
+    |[-+]?0o?[0-7_]+
+    |[-+][0-9_]+
+    |[0-9][0-9_]*
+    |[-+]?0x[0-9a-fA-F_]+
+    """,
+    re.X,
+)
+_CORE_NUMBER: Final = re.compile(
+    r"""
+     [-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?
+    |[-+]?\.(?:inf|Inf|INF)
+    |\.(?:nan|NaN|NAN)
+    |0o[0-7]+
+    |0x[0-9a-fA-F]+
+    """,
+    re.X,
+)
+_DECIMAL_INT: Final = re.compile(r"[-+]?[0-9]+")
+_NEGATIVE_ZERO_INT: Final = re.compile(r"-0+")
+_OCTAL_INT: Final = re.compile(r"0o[0-7]+")
+_HEX_INT: Final = re.compile(r"0x[0-9a-fA-F]+")
+_NULL_LITERALS: Final = frozenset(("", "null", "Null", "NULL", "~"))
+_TRUE_LITERALS: Final = frozenset(("true", "True", "TRUE"))
+_FALSE_LITERALS: Final = frozenset(("false", "False", "FALSE"))
+
+
+@dataclass(slots=True)
+class _ParseFrame:
+    container: dict[str, Any] | list[Any]
+    is_map: bool
+    flow: bool
+    start_line: int
+    start_col: int
+    pending_key: str | None = None
+
+
+def _resolve_portable_plain_scalar(raw: str) -> object:
+    """Resolve a plain scalar under YAML 1.2 core + softschema portability rules.
+
+    Returns :data:`_FALLBACK` when *raw* is outside the portable value domain or would be
+    rejected by softschema, letting ``parse_yaml_text`` report the canonical error.
+    """
+    if raw == "<<":
+        return _FALLBACK
+    if raw in _NULL_LITERALS:
+        return None
+    if raw in _TRUE_LITERALS:
+        return True
+    if raw in _FALSE_LITERALS:
+        return False
+    if raw[0] in _NUMBER_START:
+        is_core = _CORE_NUMBER.fullmatch(raw) is not None
+        is_ruamel = _RUAMEL_NUMBER.fullmatch(raw) is not None
+        if is_core != is_ruamel:
+            return _FALLBACK
+        if is_core:
+            if _DECIMAL_INT.fullmatch(raw) is not None:
+                if (
+                    _NEGATIVE_ZERO_INT.fullmatch(raw) is not None
+                    or len(raw) > _PORTABLE_MAX_INT_CHARS
+                ):
+                    return _FALLBACK
+                number = int(raw, 10)
+                return _FALLBACK if abs(number) > _PORTABLE_MAX_SAFE_INTEGER else number
+            if _OCTAL_INT.fullmatch(raw) is not None:
+                if len(raw) > _PORTABLE_MAX_INT_CHARS:
+                    return _FALLBACK
+                number = int(raw[2:], 8)
+                return _FALLBACK if number > _PORTABLE_MAX_SAFE_INTEGER else number
+            if _HEX_INT.fullmatch(raw) is not None:
+                if len(raw) > _PORTABLE_MAX_INT_CHARS:
+                    return _FALLBACK
+                number = int(raw[2:], 16)
+                return _FALLBACK if number > _PORTABLE_MAX_SAFE_INTEGER else number
+            try:
+                floating = float(raw)
+            except ValueError:
+                return _FALLBACK
+            if not math.isfinite(floating) or floating.hex() == "-0x0.0p+0":
+                return _FALLBACK
+            return floating
+    return raw
+
+
+def _parse_portable_yaml_fast(text: str, loader: Any) -> object:
+    """Decode a verified portable YAML mapping via PyYAML's event stream, else ``_FALLBACK``.
+
+    Uses PyYAML's C event parser (already imported for key-presence detection) with
+    YAML 1.2 core scalar resolution rather than PyYAML's YAML 1.1 constructor. Any feature
+    outside the strictly verified subset (directives, anchors/aliases, explicit tags,
+    tabs, block or multi-line scalars, multi-line flow collections, duplicate or
+    non-string keys, merge keys, non-portable numbers, glued comments, or errors) returns
+    :data:`_FALLBACK` so the caller delegates to ``softschema.validate.parse_yaml_text``.
+    """
+    import yaml
+
+    if not text:
+        return _FALLBACK
+    if _FAST_REJECT_CHAR.search(text) is not None:
+        return _FALLBACK
+    if "%" in text and _DIRECTIVE_LINE.search(text) is not None:
+        return _FALLBACK
+    if "..." in text and _DOCUMENT_END.search(text) is not None:
+        return _FALLBACK
+    if _FLOW_VALUE_COLON.search(text) is not None:
+        return _FALLBACK
+    if not text.endswith("\n"):
+        text += "\n"
+
+    text_lines: list[str] | None = None
+    has_hash = "#" in text
+
+    def get_lines() -> list[str]:
+        nonlocal text_lines
+        if text_lines is None:
+            text_lines = text.split("\n")
+        return text_lines
+
+    doc_count = 0
+    root: object = _FALLBACK
+    stack: list[_ParseFrame] = []
+    flow_depth = 0
+
+    def attach(value: object) -> None:
+        nonlocal root
+        if not stack:
+            root = value
+            return
+        parent = stack[-1]
+        if parent.is_map:
+            assert parent.pending_key is not None
+            cast(dict[str, Any], parent.container)[parent.pending_key] = value
+            parent.pending_key = None
+        else:
+            cast(list[Any], parent.container).append(value)
+
+    try:
+        for event in yaml.parse(text, Loader=loader):
+            if isinstance(event, (yaml.StreamStartEvent, yaml.StreamEndEvent)):
+                continue
+            if isinstance(event, yaml.DocumentStartEvent):
+                doc_count += 1
+                if (
+                    doc_count > 1
+                    or event.explicit
+                    or event.version is not None
+                    or event.tags is not None
+                ):
+                    return _FALLBACK
+                continue
+            if isinstance(event, yaml.DocumentEndEvent):
+                if event.explicit:
+                    return _FALLBACK
+                continue
+            if isinstance(event, yaml.AliasEvent):
+                return _FALLBACK
+            if (
+                getattr(event, "anchor", None) is not None
+                or getattr(event, "tag", None) is not None
+            ):
+                return _FALLBACK
+
+            if isinstance(event, yaml.MappingStartEvent):
+                if stack and stack[-1].is_map and stack[-1].pending_key is None:
+                    return _FALLBACK
+                if len(stack) + 1 > _PORTABLE_MAX_DEPTH:
+                    return _FALLBACK
+                is_flow = bool(event.flow_style)
+                start = event.start_mark
+                if is_flow:
+                    if get_lines()[start.line][start.column : start.column + 1] != "{":
+                        return _FALLBACK
+                    flow_depth += 1
+                mapping: dict[str, Any] = {}
+                attach(mapping)
+                stack.append(_ParseFrame(mapping, True, is_flow, start.line, start.column))
+                continue
+
+            if isinstance(event, yaml.SequenceStartEvent):
+                if not stack:
+                    return _FALLBACK
+                if stack[-1].is_map and stack[-1].pending_key is None:
+                    return _FALLBACK
+                if len(stack) + 1 > _PORTABLE_MAX_DEPTH:
+                    return _FALLBACK
+                is_flow = bool(event.flow_style)
+                start = event.start_mark
+                if is_flow:
+                    if get_lines()[start.line][start.column : start.column + 1] != "[":
+                        return _FALLBACK
+                    flow_depth += 1
+                sequence: list[Any] = []
+                attach(sequence)
+                stack.append(_ParseFrame(sequence, False, is_flow, start.line, start.column))
+                continue
+
+            if isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+                if not stack:
+                    return _FALLBACK
+                frame = stack.pop()
+                if frame.is_map and frame.pending_key is not None:
+                    return _FALLBACK
+                if frame.flow:
+                    flow_depth -= 1
+                    end = event.end_mark
+                    if end.line != frame.start_line:
+                        return _FALLBACK
+                    if has_hash:
+                        line = get_lines()[end.line]
+                        if line[end.column : end.column + 1] == "#":
+                            return _FALLBACK
+                        if flow_depth == 0 and "#" in line[frame.start_col : end.column]:
+                            return _FALLBACK
+                continue
+
+            if isinstance(event, yaml.ScalarEvent):
+                if not stack:
+                    return _FALLBACK
+                style = event.style or ""
+                if style in ("|", ">"):
+                    return _FALLBACK
+                start, end = event.start_mark, event.end_mark
+                if start.line != end.line:
+                    return _FALLBACK
+                parent = stack[-1]
+                expecting_key = parent.is_map and parent.pending_key is None
+                if flow_depth > 0:
+                    if not style and (
+                        event.value == ""
+                        or event.value == "-"
+                        or event.value.endswith(":")
+                        or (parent.is_map and event.value.startswith(":"))
+                    ):
+                        return _FALLBACK
+                    line = get_lines()[start.line]
+                    if start.column > 0 and line[start.column - 1] == "?":
+                        return _FALLBACK
+                if expecting_key:
+                    if event.value == "<<":
+                        return _FALLBACK
+                    line = get_lines()[start.line]
+                    rest = line[end.column :].lstrip(" ")
+                    if not rest.startswith(":") or rest[1:2] not in ("", " ", "\r"):
+                        return _FALLBACK
+                    colon_col = len(line) - len(rest)
+                    if colon_col - start.column > _PORTABLE_MAX_KEY_CODE_POINTS:
+                        return _FALLBACK
+                if style in ('"', "'"):
+                    if _SURROGATE_RE.search(event.value) is not None:
+                        return _FALLBACK
+                    if has_hash and get_lines()[end.line][end.column : end.column + 1] == "#":
+                        return _FALLBACK
+                    decoded: object = event.value
+                else:
+                    decoded = _resolve_portable_plain_scalar(event.value)
+                    if decoded is _FALLBACK:
+                        return _FALLBACK
+                if expecting_key:
+                    if type(decoded) is not str:
+                        return _FALLBACK
+                    if decoded in cast(dict[str, Any], parent.container):
+                        return _FALLBACK
+                    parent.pending_key = decoded
+                else:
+                    attach(decoded)
+                continue
+
+            return _FALLBACK
+    except (yaml.YAMLError, RecursionError):
+        return _FALLBACK
+
+    if doc_count != 1 or stack or not isinstance(root, dict):
+        return _FALLBACK
+    return root
+
+
+class ConfigSettingError(CLIError):
+    """A user-owned config setting cannot be read safely."""
+
+
+class ConfigStorageError(ConfigSettingError):
+    """Operator storage is unavailable or unsafe; no setting value was read."""
+
+
+def configuration_values(document: object) -> dict[str, Any]:
+    """Validate the shared config envelope, leaving field validation to each consumer."""
+    if not isinstance(document, dict) or set(document) != {"softschema", "config"}:
+        raise ValueError("config.yml must contain only its softschema header and a config mapping")
+    typed = cast(dict[str, Any], document)
+    if typed["softschema"] != CONFIG_METADATA:
+        raise ValueError(
+            f"config.yml must declare contract {CONFIG_CONTRACT_ID}, envelope config, and "
+            "status permissive, and must not name a schema"
+        )
+    if not isinstance(typed["config"], dict):
+        raise ValueError("config.yml config must be a mapping")
+    return cast(dict[str, Any], typed["config"])
+
+
+def configured_value(
+    setting: str, fix: str, otherwise: str, directory: Path | None, *, portable: bool = False
+) -> tuple[Path, object]:
+    """``config.yml``'s path and the value of *setting* in its ``config`` mapping.
+
+    *directory* is the configuration directory, ``configuration_directory()`` when
+    ``None``. No directory, no file, and a file without the setting all give ``None`` for
+    the value. Raises :class:`ConfigSettingError` when the file cannot be read or is not YAML
+    with a ``config`` mapping: one about the file ends with *fix*, and one about where
+    it is kept with the sentence *otherwise*. Storage failures raise the narrower
+    :class:`ConfigStorageError`, so an optional runtime setting can use its default
+    while explicit settings inspection still reports the remedy. With *portable*,
+    shared entries are refused without reading or repairing them, only key presence is
+    checked cheaply, and a present key is decoded under portable YAML 1.2 rules (via the
+    already-imported PyYAML event parser for the verified portable subset, falling back
+    to ``softschema.validate.parse_yaml_text`` for anything outside it) with its envelope
+    validated before any value is returned.
+    """
+
+    # Imported here: only a setting that neither the flag nor the environment gives reads
+    # the file, and the owner-only helpers are nothing else in `--present` needs.
+    import yaml
+
+    from metabrowser.home import (
+        PrivateFileTooLargeError,
+        PrivateStorageError,
+        StorageDirectoryError,
+        configuration_directory,
+        read_private_file_bounded,
+    )
+
+    try:
+        home = directory if directory is not None else configuration_directory()
+    except StorageDirectoryError as exc:
+        raise ConfigStorageError(f"{exc} {otherwise}") from exc
+    path = home / CONFIG_RECORD
+    try:
+        payload = read_private_file_bounded(
+            home, CONFIG_RECORD, max_bytes=CONFIG_MAX_BYTES, shared="refuse" if portable else "keep"
+        )
+    except FileNotFoundError:
+        return path, None
+    except PrivateFileTooLargeError as exc:
+        raise ConfigSettingError(
+            f"{display_segment(os.fsencode(path))} is larger than {CONFIG_MAX_BYTES} bytes, so it is not read; {fix}"
+        ) from exc
+    except PrivateStorageError as exc:
+        raise ConfigStorageError(f"{exc} {otherwise}") from exc
+    except OSError as exc:
+        why = exc.strerror or "it cannot be read"
+        raise ConfigStorageError(
+            f"{display_segment(os.fsencode(path))} cannot be read ({why}); {fix}"
+        ) from exc
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    document: object = None
+    try:
+        if portable:
+            # Compose nodes for presence alone: quoted/escaped string keys are decoded,
+            # duplicate config mappings remain visible, and no numeric value is built.
+            node = yaml.compose(payload, Loader=loader)
+            if not isinstance(node, yaml.MappingNode):
+                raise ValueError("the document is not a mapping")
+            configs = [
+                value
+                for key, value in node.value
+                if isinstance(key, yaml.ScalarNode) and key.value == "config"
+            ]
+            if not configs or any(not isinstance(value, yaml.MappingNode) for value in configs):
+                raise ValueError("there is no config mapping")
+            present = any(
+                isinstance(key, yaml.ScalarNode) and key.value == setting
+                for values in configs
+                if isinstance(values, yaml.MappingNode)
+                for key, _value in values.value
+            )
+            if not present:
+                # No value from this pass can select a budget. An absent key follows
+                # the code default and keeps unrelated preferences off the portable
+                # parser import path. Scan all config mappings so a duplicate cannot
+                # hide an override from the portable decoder's ambiguity check.
+                return path, None
+        else:
+            document = yaml.load(payload, Loader=loader)
+    except Exception as exc:
+        # Preserve the delivery reader's behavior for parser failures, including deeply
+        # nested documents. This pass only tests key presence for portable settings.
+        raise ConfigSettingError(
+            f"{display_segment(os.fsencode(path))} is not YAML; {fix}"
+        ) from exc
+    if not portable:
+        values = (
+            cast(dict[object, object], document).get("config")
+            if isinstance(document, dict)
+            else None
+        )
+        if not isinstance(values, dict):
+            raise ConfigSettingError(
+                f"{display_segment(os.fsencode(path))} has no config mapping; {fix}"
+            )
+        return path, cast(dict[object, object], values).get(setting)
+
+    # Decode a present override under portable YAML 1.2 rules without importing
+    # softschema for standard configs. Measured on macOS arm64 / Python 3.14 (2026-12-06,
+    # 5 fresh subprocesses each): default_inventory_config() inside server lifespan dropped
+    # from 273.6 ms median (softschema loaded) to 30.8 ms median (softschema unloaded), and
+    # cold inventory_max_files() dropped from 788.5 ms to 327.5 ms (~0.8 ms in-process).
+    # Any construct outside the verified subset falls back to softschema.validate so
+    # portable-YAML rejections and error messages stay exact.
+    try:
+        text = payload.decode("utf-8").removeprefix("\ufeff")
+        document = _parse_portable_yaml_fast(text, loader)
+        if document is _FALLBACK:
+            from softschema.validate import parse_yaml_text
+
+            document = parse_yaml_text(text)
+        typed_values = configuration_values(document)
+    except (ValueError, RecursionError) as exc:
+        raise ConfigSettingError(f"{display_segment(os.fsencode(path))}: {exc}; {fix}") from exc
+    if typed_values.get("format") != CONFIG_FORMAT:
+        raise ConfigSettingError(
+            f"{display_segment(os.fsencode(path))} has an unsupported configuration format; "
+            "upgrade Metabrowser or repair its config format"
+        )
+    return path, typed_values.get(setting)
+
+
+__all__ = [
+    "CONFIG_CONTRACT_ID",
+    "CONFIG_FORMAT",
+    "CONFIG_METADATA",
+    "configuration_values",
+    "CONFIG_MAX_BYTES",
+    "CONFIG_RECORD",
+    "ConfigSettingError",
+    "ConfigStorageError",
+    "configured_value",
+]

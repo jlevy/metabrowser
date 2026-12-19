@@ -301,8 +301,8 @@ The facade should expose immutable category/family descriptors plus `matchExtens
 `canonicalExtension`, and `distributionKeyForExtension`. Keep `fileTypeIcon(path)`
 unchanged.
 
-Update `src/metabrowser/static/types.d.ts`, `docs/plugins.md`, the asset loading order,
-and plugin SDK contract tests.
+Update `src/metabrowser/static/types.d.ts`, `docs/plugin-sdk-reference.md`, the asset
+loading order, and plugin SDK contract tests.
 The Python catalog remains the only declaration of membership; JavaScript implements
 only the matching algorithm over injected data.
 
@@ -604,10 +604,10 @@ documented rollup contract.
 - `docs/design-system.md`
   - document semantic families, nested table disclosures, aggregate icon rules, and
     family color identity.
-- `docs/architecture.md`
+- `docs/metabrowser-architecture.md`
   - document taxonomy ownership, one-pass aggregation, wire compatibility, and palette
     mapping.
-- `docs/plugins.md`
+- `docs/plugin-sdk-reference.md`
   - document `mb.fileTypes`, additive rollup fields, and `type_top`.
 - `docs/project/specs/done/plan-2026-08-09-nav-filter-controls.md`
   - add an implementation addendum for the hierarchical type chooser.
@@ -729,8 +729,8 @@ examples above as the minimum and ambiguous extensions excluded by default.
 - [GitHub Linguist language catalog](https://github.com/github-linguist/linguist/blob/main/lib/linguist/languages.yml)
 - [Filter controls and fine-grained navigation filtering](plan-2026-08-09-nav-filter-controls.md)
 - [Design system](../../../design-system.md)
-- [Architecture](../../../architecture.md)
-- [Plugin API](../../../plugins.md)
+- [Architecture](../../../metabrowser-architecture.md)
+- [Plugin API](../../../plugin-sdk-reference.md)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

@@ -12,6 +12,29 @@ Quit any other copy of Metabrowser first, a release included: another developmen
 has the same bundle identifier, and every copy writes the same logs folder and saved
 session.
 
+**Keep the checks out of your own recent targets.** The app records every folder and
+repository it opens, and the Recents check clears the list.
+So run every check against a scratch configuration directory: export it in the shell, so
+that a `metab` run there reads and writes its list, and launch the app with it, which
+passes it on to every `metab` the app runs (`ChildEnvironment`):
+
+```shell
+export METABROWSER_CONFIG_DIR="$(mktemp -d)/config"
+dev_open() { open --env METABROWSER_CONFIG_DIR="$METABROWSER_CONFIG_DIR" "$@"; }
+```
+
+`dev_open` is `open` that gives a launched app that directory; `open` gives one the
+environment LaunchServices has, not the shell’s. The checks below open the app and send
+it links with it, since a link may launch the app, and `--env` changes nothing for a
+copy already running.
+Wherever one quits the app and launches it again, launch the development build with
+`dev_open`, never from the Dock or Finder: a copy launched any other way reads and
+writes your own list and `config.yml`. `make macos-run` starts the app with
+`METABROWSER_RECORD_RECENT=0`, which records nothing, so the Recents and Switching
+Folders checks cannot pass under it.
+Note what `env -u METABROWSER_CONFIG_DIR metab --recent` lists, your own list, which the
+checks leave as it was.
+
 ## Servers and the Runtime
 
 ```shell
@@ -20,21 +43,21 @@ logs="$HOME/Library/Logs/Metabrowser"
 folder="$(mktemp -d)"
 ```
 
-1. **Which build.** `open -a "$app" "$folder"`, then Metabrowser > About Metabrowser.
-   Below the version is “Development build · VERSION (BUILD) · COMMIT”, the commit with
-   `-dirty` for uncommitted changes.
-   The Dock shows the canary icon, and Help > Reveal Logs Folder opens `$logs`.
+1. **Which build.** `dev_open -a "$app" "$folder"`, then Metabrowser > About
+   Metabrowser. The version line reads “Version VERSION-dev (BUILD · COMMIT)” once, with
+   `-dirty` on the commit for uncommitted changes (release builds omit `-dev`). The Dock
+   shows the canary icon, and Help > Open Logs Folder opens `$logs`.
 2. **Health check.** With the folder open, find its server (`pgrep -f -- "--no-open"`)
    and stop it without ending it: `kill -STOP PID`. Bring the folder back (Command-click
    a link in it, or open the folder again).
    Within `SupervisorPolicy.healthDeadline` and then `shutdownGrace` (a stopped process
    holds SIGTERM until SIGKILL ends it), the window says “The server stopped answering”
    and offers Retry, and Retry serves the folder again.
-   Done with a Command-click, the new tab shows the clicked page after Retry, not the
+   Done with a Command-click, the new window shows the clicked page after Retry, not the
    folder’s first page.
    With the server answering,
    `printf 'a\n' > "$folder/a.md"; printf 'b\n' > "$folder/b.md"` and
-   `open -a "$app" "$folder/a.md" "$folder/b.md"` end on `b.md`.
+   `dev_open -a "$app" "$folder/a.md" "$folder/b.md"` end on `b.md`.
 3. **stdout and stderr in the log.** `tail "$logs"/*.log` shows the server’s `Serving`
    and `Plugins:` lines, which came through stdout.
    A server serving without trouble writes nothing to stderr.
@@ -48,83 +71,100 @@ folder="$(mktemp -d)"
 6. **A `metab` the app does not run.** Quit, forget the saved runtime
    (`defaults delete io.github.jlevy.metabrowser.dev`),
    `printf '#!/bin/sh\necho metab 9.9.9\n' > /tmp/metab; chmod +x /tmp/metab`, and
-   `open --env METABROWSER_METAB=/tmp/metab -a "$app"`. Settings > Places looked lists
-   `/tmp/metab` as not run because `/private/tmp` can be changed by every account, the
-   log says “not running /tmp/metab”, and the runtime is not 9.9.9. Choose metab… and
-   `/tmp/metab` then uses it, saying it runs because you chose it.
+   `dev_open --env METABROWSER_METAB=/tmp/metab -a "$app"`. Settings > Setup > Places
+   looked lists `/tmp/metab` as not run because `/private/tmp` can be changed by every
+   account, the log says “not running /tmp/metab”, and the runtime is not 9.9.9. Choose
+   metab… and `/tmp/metab` then uses it, saying it runs because you chose it.
    `rm /tmp/metab` and forget the saved runtime again afterward.
 
-## Files, Tabs, Recents, and Restore
+## Files, Windows, Recents, and Restore
 
 Set `APP` to the development build and make some folders:
 
 ```shell
 APP="$PWD/apps/macos/build/dev/Metabrowser.app"
 LOGS="$HOME/Library/Logs/Metabrowser"
-mkdir -p /tmp/mb-check/{a/sub,b,c,d,e,f,g,.hidden} "$HOME/Documents/mb-check"
+mkdir -p /tmp/mb-check/{a/sub,b,c,d,e,f,g,h,.hidden} "$HOME/Documents/mb-check"
 echo '# notes' > /tmp/mb-check/a/notes.md; echo '# deep' > /tmp/mb-check/a/sub/deep.md
 log stream --predicate 'subsystem == "io.github.jlevy.metabrowser.dev"' &  # the app log
 ```
 
-1. **A file.** `open -a "$APP" /tmp/mb-check/a/notes.md` opens a window for `a` showing
-   `notes.md`. `open -a "$APP" /tmp/mb-check/a/sub/deep.md` shows `deep.md` in that same
-   window, and `pgrep -fl 'metab /private/tmp/mb-check'` still lists one server.
-   `open -a "$APP" /dev/null` shows an alert.
+1. **A file.** `dev_open -a "$APP" /tmp/mb-check/a/notes.md` opens a window for `a`
+   showing `notes.md`. `dev_open -a "$APP" /tmp/mb-check/a/sub/deep.md` shows `deep.md`
+   in that same window, and `pgrep -fl 'metab /private/tmp/mb-check'` still lists one
+   server. `dev_open -a "$APP" /dev/null` shows an alert.
    File > Open Folder… chooses a file too.
 2. **Recents.** After opening `b`, File > Open Recent and the Dock icon’s menu list `b`
-   above `a`, and `metab --recent`, run with the `metab` the app uses, lists the same
-   two. After `metab /tmp/mb-check/c --no-open` in Terminal, stopped with Control-C, and
-   a switch back to the app, File > Open Recent lists `c` first.
+   above `a`, and `metab --recent`, run in this shell with the `metab` the app uses,
+   lists the same two. After `metab /tmp/mb-check/h --no-open` in this shell, stopped
+   with Control-C, and a switch back to the app, File > Open Recent lists `h` first.
    Opening `a` again, while its window is open, moves it to the top.
    **One list in the Dock:** drop `f` on the Dock icon, run
-   `open -a "$APP" /tmp/mb-check/g`, which opens it as Finder’s Open With does, and
+   `dev_open -a "$APP" /tmp/mb-check/g`, which opens it as Finder’s Open With does, and
    choose `b` with File > Open Folder…. The Dock icon’s menu then lists each folder
    exactly once, in the order File > Open Recent shows, with nothing but separators
    between that list and the app’s own items, and choosing `g` in it brings `g`’s window
    forward. A folder listed twice, or a second group of folders, is macOS’s own
    recent-documents list beside the app’s, and fails the check: the app clears macOS’s
    list only once, at launch, and would have to clear it after each open.
-   Close the windows of `f` and `g`, and look at the Dock menu again after the quit and
-   relaunch below. After `rm -r /tmp/mb-check/c`, choosing `c` shows the alert and
-   removes it. Clear Menu empties both menus and `metab --recent`. After a quit and a
-   relaunch that restores `a` and `b`, both menus and `metab --recent` list them in the
-   order they had before the quit.
+   Close the windows of `f` and `g`. After `rm -r /tmp/mb-check/h`, choosing `h` shows
+   the alert and removes it.
+   **Not opens:** quit, and relaunch with `dev_open -a "$APP"`, which restores `a` and
+   `b`: both menus and `metab --recent` list what they did before the quit, in the same
+   order, and the Dock menu lists no folder twice.
+   Click `a`’s window, minimize every window, and click the Dock icon: `a`’s window
+   comes forward, and the order is still the same, `b` above `a`. Clear Menu then
+   empties both menus and `metab --recent`, and your own list,
+   `env -u METABROWSER_CONFIG_DIR metab --recent`, is as it was before the checks.
    `defaults read io.github.jlevy.metabrowser.dev` shows no `recentFolders` key.
-3. **Tabs.** With Settings > Open folders in set to Tabs, opening `c` and `d` adds them
-   as tabs of the front window; set to Windows, opening `e` gives it a window, and
-   Window > Merge All Windows then merges every folder into one window.
-   With the setting on System Settings and Desktop & Dock > “Prefer tabs when opening
-   documents” at Always, a new folder opens as a tab.
-4. **Discarded pages.** With `a` to `e` as tabs of one window, select each in turn: once
-   more tabs are in the background than `TabDiscardPolicy.defaultLiveBackgroundTabs`,
-   the app log says “discarding the page of background tab” for the tab shown longest
-   ago, and `ps -axo pid,command | grep -c '[W]ebContent'` drops by one.
-   Selecting that tab reloads its page, with no “Starting” text, at the top of the page
-   and with no Back or Forward history, since a discarded tab keeps only its address.
-5. **Restore.** Make one window with tabs `a` and `b`, `b` selected, and a second window
-   with `c`, and quit. `session.json` in `~/Library/Application Support/Metabrowser/` now
-   lists them; the next launch logs “restoring 2 window(s): 3 server(s) to start”, the
-   windows and tabs come back, and `grep -h 'started pid' "$LOGS"/{a,b,c}-*.log` with
-   its timestamps shows `b` started first, then `c`, then `a`, each after the one before
-   it was ready.
-6. **Protected locations.** Add `~/Documents/mb-check` as a background tab, quit, and
-   launch again: that tab says Metabrowser opens it when you select it, and
-   `pgrep -fl 'Documents/mb-check'` finds no server until you select the tab.
+3. **A window per folder.** Opening `c` and `d` gives each a window of its own.
+   With System Settings > Desktop & Dock > “Prefer tabs when opening documents” at
+   Always, opening `e` gives it a window of its own too.
+   The Window menu has no Merge All Windows, Show All Tabs, or Move Tab to New Window,
+   the View menu no Show Tab Bar, and Settings > Setup no Open folders in.
+   After `defaults write io.github.jlevy.metabrowser.dev newFolderPlacement tabs`, as an
+   earlier build saved it, a relaunch and opening `f` still give `f` a window of its
+   own. Run `defaults delete io.github.jlevy.metabrowser.dev newFolderPlacement`
+   afterward.
+4. **Discarded pages.** In `a`’s window, use the Switch Folder panel to choose `b`, `c`,
+   `d`, and `e` in turn, so the folders left behind stay open in the background: once
+   more folders are in the background than
+   `PageDiscardPolicy.defaultLiveBackgroundPages`, the app log says “discarding the
+   background page of” the folder shown longest ago, and
+   `ps -axo pid,command | grep -c '[W]ebContent'` drops by one.
+   Switching back to that folder reloads its page, with no “Starting” text, at the top
+   of the page and with no Back or Forward history, since a discarded page keeps only
+   its address. A minimized window keeps its page however many folders are in the
+   background.
+5. **Restore.** With windows for `a`, `b`, and `c`, `b`’s in front and `a`’s at the
+   back, quit. `session.json` in `~/Library/Application Support/Metabrowser/` now lists
+   them; the next launch logs “restoring 3 window(s)” with 3 servers to start, the
+   windows come back, and `grep -h 'started pid' "$LOGS"/{a,b,c}-*.log` with its
+   timestamps shows `b` started first, then `c`, then `a`, each after the one before it
+   was ready. **From an earlier build:** quit, then replace the file with one window of
+   tabs, as an earlier build saved it:
+   `printf '{"windows":[{"tabs":[{"root":"/private/tmp/mb-check/a"},{"root":"/private/tmp/mb-check/b"}],"selected":1}]}' > "$HOME/Library/Application Support/Metabrowser/session.json"`.
+   The next launch opens a window for `a` and one for `b`, `b`’s in front with its page
+   loaded, and `a`’s page loads when its window is brought forward.
+6. **Protected locations.** Open `~/Documents/mb-check` in a window behind the others,
+   quit, and launch again: its window says “Metabrowser opens mb-check when you bring it
+   forward.”, and `pgrep -fl 'Documents/mb-check'` finds no server until you do.
    Once Documents access is granted, no prompt appears either way.
    To see that the restore raises none, the person at the Mac first resets that grant
    (`tccutil reset SystemPolicyDocumentsFolder io.github.jlevy.metabrowser.dev`) and
-   then checks that the prompt waits for the tab’s selection: the waiting tab still
-   shows the folder’s name and icon, and whether reading those can prompt is untested.
-7. **A folder replaced by a link.** With `d` as a background tab of `a`’s window and `e`
-   not open, quit, then
+   then checks that the prompt waits until the window is brought forward: the waiting
+   window still shows the folder’s name and icon, and whether reading those can prompt
+   is untested.
+7. **A folder replaced by a link.** With `d` in a window behind `a`’s and `e` not open,
+   quit, then
    `mv /tmp/mb-check/d /tmp/mb-check/d-old; ln -s /tmp/mb-check/e /tmp/mb-check/d`, and
-   launch: `d`’s tab says Metabrowser opens it when you select it.
-   Select it: the app log says it “now leads to /private/tmp/mb-check/e”, the tab shows
-   `e`, and `open -a "$APP" /tmp/mb-check/e` and `open -a "$APP" /tmp/mb-check/d` bring
-   that tab forward, while `pgrep -fl 'metab /private/tmp/mb-check/[de]'` lists one
-   server, for `e`. Put `d` back with
-   `rm /tmp/mb-check/d; mv /tmp/mb-check/d-old /tmp/mb-check/d`.
-8. **Off, and empty.** With Settings > “Reopen the last session’s folders when
+   launch: `d`’s window says “Metabrowser opens d when you bring it forward.”
+   Bring it forward: the app log says it “now leads to /private/tmp/mb-check/e”, the
+   window shows `e`, and `dev_open -a "$APP" /tmp/mb-check/e` and
+   `dev_open -a "$APP" /tmp/mb-check/d` bring that window forward, while
+   `pgrep -fl 'metab /private/tmp/mb-check/[de]'` lists one server, for `e`. Put `d`
+   back with `rm /tmp/mb-check/d; mv /tmp/mb-check/d-old /tmp/mb-check/d`.
+8. **Off, and empty.** With Settings > Setup > “Reopen the last session’s folders when
    Metabrowser opens” off, a launch restores nothing.
    With it on, closing every window before quitting restores nothing.
    After each quit, `pgrep -fl 'metab /private/tmp/mb-check'` finds nothing.
@@ -170,65 +210,64 @@ REPO=https://github.com/jlevy/metabrowser
 LOG="$HOME/Library/Logs/Metabrowser/metabrowser-$(printf %s "$REPO" | shasum -a 256 | cut -c1-8).log"
 ```
 
-1. **A pull request.** `open -b "$APP_ID" "$REPO/pull/517"` opens a window at the pull
-   request’s page, titled for the repository until the server answers and then as
+1. **A pull request.** `dev_open -b "$APP_ID" "$REPO/pull/517"` opens a window at the
+   pull request’s page, titled for the repository until the server answers and then as
    `metab` names the pull request.
    If the cache did not hold the repository, a confirmation named
    `github.com/jlevy/metabrowser` came first.
    `pgrep -fl -- "metab $REPO/pull/517"` lists one server, on a port from
    `CLIServeLaunch.repositoryBasePort` up, and `"$LOG"` holds its clone or cache line.
-2. **Another revision of an open repository.** `open -b "$APP_ID" "$REPO/tree/main"`
+2. **Another revision of an open repository.** `dev_open -b "$APP_ID" "$REPO/tree/main"`
    brings that window forward, which says it is starting and then shows `main`’s tree,
    not the pull request’s head: `pgrep` lists one server, now started on the tree link,
    and the ref selector names `main`.
 3. **A ref with a `/`.**
-   `open -b "$APP_ID" "$REPO/blob/claude/app-open-urls/docs/macos-app.md"` (any branch
-   whose name holds a `/` that GitHub still has) shows that file on that branch, not a
-   missing page.
+   `dev_open -b "$APP_ID" "$REPO/blob/claude/app-open-urls/docs/guide-macos-app.md"`
+   (any branch whose name holds a `/` that GitHub still has) shows that file on that
+   branch, not a missing page.
 4. **Asked before a clone.** With a small public repository you have never opened, which
-   the cache does not hold, `open -b "$APP_ID" URL` shows one confirmation naming it,
-   whose default button, which Return presses, is Cancel; Cancel opens nothing and
+   the cache does not hold, `dev_open -b "$APP_ID" URL` shows one confirmation naming
+   it, whose default button, which Return presses, is Cancel; Cancel opens nothing and
    starts no `metab` serving it, and sending it again asks again.
    A repository the cache holds, as in check 2, opens with no question.
-5. **Refusals.** `open -b "$APP_ID" "$REPO/issues/1"` shows `metab`’s message about
-   issues pages; `open -b "$APP_ID" https://example.com/` and
-   `open -b "$APP_ID" "https://user:secret@github.com/jlevy/metabrowser"` show the app’s
-   own, which leaves out `user:secret@`. None opens a window, and
+5. **Refusals.** `dev_open -b "$APP_ID" "$REPO/issues/1"` shows `metab`’s message about
+   issues pages; `dev_open -b "$APP_ID" https://example.com/` and
+   `dev_open -b "$APP_ID" "https://user:secret@github.com/jlevy/metabrowser"` show the
+   app’s own, which leaves out `user:secret@`. None opens a window, and
    `log show --last 2m --predicate "subsystem == '$APP_ID'"` prints none of those links
    in full.
 6. **A burst.**
-   `open -b "$APP_ID" $(for n in $(seq 1 30); do echo "$REPO/issues/$n"; done)` sends
-   thirty links at once, and one alert says that 30 links could not be opened, and that
-   those past one being resolved and `LinkQueue.limit` waiting were never read, rather
-   than thirty alerts.
+   `dev_open -b "$APP_ID" $(for n in $(seq 1 30); do echo "$REPO/issues/$n"; done)`
+   sends thirty links at once, and one alert says that 30 links could not be opened, and
+   that those past one being resolved and `LinkQueue.limit` waiting were never read,
+   rather than thirty alerts.
 7. **A first clone.** A link to a public repository that is not cached and takes longer
    than `SupervisorPolicy.startupTimeout` to clone keeps its window starting while the
    log grows, then opens.
-   While it clones, `open -a "$APP" "$(mktemp -d)"` opens a folder at once, and a link
-   to a second repository opens a window that says it waits for another repository’s
-   start.
+   While it clones, `dev_open -a "$APP" "$(mktemp -d)"` opens a folder at once, and a
+   link to a second repository opens a window that says it waits for another
+   repository’s start.
 8. **Retry after a quiet start.** Start a clone of the same uncached repository with
    `metab URL --no-serve` in Terminal, then send its link: after
    `SupervisorPolicy.startupTimeout` the window says the server wrote nothing; once the
    Terminal clone ends, Retry opens it from the cache.
-9. **Launched by a link.** Quit the app, then `open -b "$APP_ID" "$REPO"`: the app
+9. **Launched by a link.** Quit the app, then `dev_open -b "$APP_ID" "$REPO"`: the app
    starts and opens the repository’s window, and no Open panel appears over it.
-10. **No runtime yet.** In Settings, choose a file that is not a `metab`, then send a
-    link: Settings says no `metab` is usable and no window opens; choose this checkout’s
-    `.venv/bin/metab`, and the link opens.
+10. **No runtime yet.** In Settings > Setup, choose a file that is not a `metab`, then
+    send a link: Settings says no `metab` is usable and no window opens; choose this
+    checkout’s `.venv/bin/metab`, and the link opens.
 11. **A `metab` without `--present`.** Choose a `metab` built before `--present`, such
     as one from a checkout of `main` before #540: Settings calls it too old, “built
     before --recent”, the newest flag the app needs, before any link is sent.
-12. **Not restored.** Merge a folder window and the repository’s window into one tab
-    group with the repository’s tab shown, quit, and launch: the group comes back in its
-    place among the windows, showing the folder’s tab, without the repository’s.
+12. **Not restored.** With a folder window and the repository’s window open, quit and
+    launch: the folder’s window comes back, without the repository’s.
 13. **The same link twice during a first clone.** Send the link of a repository the
     cache does not hold, choose Clone and Open, and send the same link again while it
     clones: no second question, and once the clone ends the window shows the link, and
     the repository’s log has one `started pid` line since the first.
 14. **A link into an open repository during another’s clone.** With `$REPO`’s window
     ready, start a first clone of another repository as in check 7, then send
-    `$REPO/pull/517`: `$REPO`’s other tabs keep working, the window the link brought
+    `$REPO/pull/517`: `$REPO`’s other windows keep working, the window the link brought
     forward says it waits for another repository’s start, and once the clone ends it
     starts again and shows the pull request.
 15. **A branch the copy lacks.** Push a new branch to a repository you own whose window
@@ -244,7 +283,7 @@ LOG="$HOME/Library/Logs/Metabrowser/metabrowser-$(printf %s "$REPO" | shasum -a 
 17. **Restart Server during another’s clone.** With `$REPO`’s window opened from
     `$REPO/pull/517` and moved on to one of its files, start a first clone of another
     repository as in check 7, then choose File > Restart Server in that window: it says
-    it waits for another repository’s start, and `$REPO`’s other tabs keep working.
+    it waits for another repository’s start, and `$REPO`’s other windows keep working.
     Send `$REPO/pull/517` again: the window still says it waits, and once the clone ends
     it shows the pull request, not the file.
     Then, during a third repository’s first clone, choose Restart Server again and send
@@ -287,15 +326,15 @@ LOG="$HOME/Library/Logs/Metabrowser/metabrowser-$(printf %s "$REPO" | shasum -a 
     `log show --last 5m --predicate "subsystem == '$APP_ID'" | grep "on activation"`
     lists one start again after `not_found_or_private`.
 22. **No GitHub CLI.** Move `gh` aside
-    (`mv "$(command -v gh)" "$(command -v gh).aside"`), choose Find Again in Settings,
-    whose gh row then says not found, and send the link of a private repository the
-    cache does not hold.
+    (`mv "$(command -v gh)" "$(command -v gh).aside"`), choose Refresh in Settings >
+    Setup, whose gh row then says not found, and send the link of a private repository
+    the cache does not hold.
     The window says “Not found, or private, and Metabrowser did not find GitHub CLI”,
     tells you to check the link or, for a private repository, to install GitHub CLI and
-    then choose Find Again, and offers `gh auth login --hostname github.com`; it does
-    not say that switching back tries again, and switching to another app and back
-    leaves the failure as it is.
-    Move `gh` back, choose Find Again, and press Retry: the repository opens.
+    then choose Refresh, and offers `gh auth login --hostname github.com`; it does not
+    say that switching back tries again, and switching to another app and back leaves
+    the failure as it is.
+    Move `gh` back, choose Refresh, and press Retry: the repository opens.
 23. **No connection.** Turn Wi-Fi off and send the link of a public repository the cache
     does not hold. The window says “The connection to GitHub failed”, with `metab`’s
     message, which names `network_unreachable`, and
@@ -360,8 +399,8 @@ What the panel decides is unit-tested in `OpenURLPanelTests`, and against the re
 8. **A repository the cache does not hold.** A small public repository you have never
    opened: the panel closes, and the confirmation of GitHub Links check 4 appears.
 9. **No runtime yet.** As in GitHub Links check 10, choose a file that is not a `metab`
-   in Settings, then Open URL… `$REPO`: the panel closes and no window opens; choose
-   this checkout’s `.venv/bin/metab`, and the repository opens.
+   in Settings > Setup, then Open URL… `$REPO`: the panel closes and no window opens;
+   choose this checkout’s `.venv/bin/metab`, and the repository opens.
 10. **Editing.** Command-V and Edit > Paste paste into the field, and Command-A selects
     its text.
 11. **A space in the path.** `$REPO/blob/main/docs/a b.md` closes the panel and brings
@@ -399,8 +438,8 @@ Start signed out: choose Metabrowser > Clear Website Data…, All Websites, and 
    than `keptAfterClosing`, and open it: the comment is still there.
 3. **The header and the menus.** With the popover open, Command-[ and Command-] go back
    and forward in it, Command-R reloads it, and Command-+ zooms it; Command-0 returns it
-   to actual size. The page behind keeps its own zoom, and a new tab opens at the page’s
-   remembered zoom, not the popover’s. File > Print and Edit > Find are dimmed.
+   to actual size. The page behind keeps its own zoom, and a new window opens at the
+   page’s remembered zoom, not the popover’s. File > Print and Edit > Find are dimmed.
    The header’s Copy Link puts the shown github.com address on the clipboard; Open in
    Browser opens it in the default browser and closes the popover.
 4. **Links, downloads, and drops.** In the popover, a link in the README to another site
@@ -415,21 +454,19 @@ Start signed out: choose Metabrowser > Clear Website Data…, All Websites, and 
    Edit one of your own comments, change it, and click Cancel: GitHub asks whether to
    discard the change, over the popover, and Cancel there keeps the edit.
 5. **Only the button.** With the popover open,
-   `open -b "$APP_ID" "$REPO/blob/main/README.md"` brings the window forward at that
+   `dev_open -b "$APP_ID" "$REPO/blob/main/README.md"` brings the window forward at that
    page, and the popover closes.
    A github.com link in a Markdown page, which is not the button, opens in the default
    browser.
 6. **Sign in once.** In the popover, sign in to github.com with a password and the
-   two-factor code. Open a second folder of a repository on github.com as a tab, and a
-   third in a window of its own (Settings > Open folders in), and click View on GitHub
-   in each: both are signed in.
+   two-factor code. Open a second folder of a repository on github.com, and click View on
+   GitHub in its window: it is signed in.
    Quit Metabrowser, open it again, open `README.md`, and click View on GitHub: still
    signed in. The default browser’s own sign-in did not change.
    Note whether a passkey or a security key is offered and works, and what an
    organization’s single sign-on does; neither is checked yet.
-7. **Switching and closing folders.** With Settings > Open folders in set to Windows,
-   open a second checkout of a repository on github.com, so two such folders are open,
-   and show the first in a window.
+7. **Switching and closing folders.** Open a second checkout of a repository on
+   github.com, so two such folders are open, and show the first in a window.
    With the popover open, press Shift-Command-O and choose the second folder: the window
    shows it, and no popover is left over it.
    Click View on GitHub there, go to a pull request in the popover, and type a comment
@@ -458,11 +495,11 @@ LONG=/tmp/mb-check/projects/2026/clients/northwind/archive/quarterly-reports
 mkdir -p "$LONG"
 ```
 
-Set Settings > Open folders in to Windows and close every window.
-Open `$LONG` and close its window, then `c` and close its window, then `d` and close its
-window, so all three are recent and none is open.
-Then open `a`, then `b`, each with `open -a "$APP" /tmp/mb-check/NAME`, so each has a
-window of its own. Each step starts where the one before it ends.
+Close every window. Open `$LONG` and close its window, then `c` and close its window,
+then `d` and close its window, so all three are recent and none is open.
+Then open `a`, then `b`, each with `dev_open -a "$APP" /tmp/mb-check/NAME`, so each has
+a window of its own.
+Each step starts where the one before it ends.
 
 1. **The title.** Each title reads its folder with a small chevron after it, dim at rest
    and darker under the pointer, where a rounded fill appears behind the title and
@@ -493,42 +530,40 @@ window of its own. Each step starts where the one before it ends.
    `quarterly-reports`, after `c`, shows its path on one line, cut in the middle with an
    ellipsis, its mark still on the name’s line, and resting the pointer on the row shows
    the whole path in a tooltip.
-   Holding Option turns each row into “Open … in New Window”, its mark still on the
-   name’s line and its subtitle the same.
    Escape closes it.
 4. **A folder another window shows.** Choosing `b` in `a`’s chooser brings `b`’s window
-   forward and changes nothing in `a`’s.
-5. **A recent folder, in place.** In `a`’s window choose `c`: the same window, at the
-   same frame and in the same Space, shows `c`, its server starts, and the log says `a`
-   stays open in the background.
-6. **Back, instantly.** Choose `a` from the chooser: its page shows at once, where you
-   left it, with no reload and no new server (`pgrep -f -- "--no-open"` counts three).
-   `c` is now in the background.
-7. **Option.** Option-choosing `c`, in the background, moves its page into a new window.
-   In `a`’s window, Option-choosing `a` opens a second window on it; Command-W closes
-   that second window, and `a` stays open in its first.
-8. **Close Background Folders.** In `c`’s window choose `d`, so `c` is in the
-   background. The chooser’s Close Background Folders is now enabled, and choosing it
-   stops `c`’s server (`pgrep -fl 'metab /private/tmp/mb-check/c'` lists nothing) and
-   removes `c` from Open.
+   forward and keeps `a` in its window.
+   Choosing `b` again leaves one window for `b`.
+5. **A recent folder.** Choose `c` in `a`’s chooser.
+   A separate window opens on `c`, and `a` keeps its window.
+6. **A background folder.** In `c`’s window, open the Switch Folder panel and choose
+   `d`, so `c` is open in the background.
+   Choose `c` in `d`’s title menu.
+   A separate window shows `c`’s page where you left it, with the same server.
+   The original window still shows `d`.
+7. **Option-Return.** In `a`’s window, select `a` in the Switch Folder panel and press
+   Option-Return. Command-W closes the second window, and `a` stays open in its first.
+8. **Close Background Folders.** In `c`’s window use the Switch Folder panel to choose
+   `quarterly-reports`, leaving `c` in the background.
+   Choose Close Background Folders in the title menu.
+   It stops `c`’s server and removes it from Open.
+   Reopen `c` from Recent.
 9. **Close Folder.** In `d`’s window, with no folder in the background, File > Close
    Folder closes the window and stops `d`’s server.
-   In `b`’s window choose `c`, so `b` is in the background: File > Close Folder there
-   shows `b` in that window again and stops `c`’s server.
-10. **Close Folder across windows and tabs.** Set Settings > Open folders in to Tabs,
-    Option-choose `a` in `b`’s window, which adds a tab of `a` to it, and select `b`’s
-    tab again, so `a`’s tab is hidden; set the setting back to Windows, and
-    Option-choose `a` in `a`’s window for a second window on it.
-    With no folder in the background, File > Close Folder in `a`’s first window closes
-    both of `a`’s windows and its hidden tab, leaves `b`’s window with only `b`’s tab,
-    and stops `a`’s server.
-    Open `a` again and give it a second window and a hidden tab the same way, then open
-    `c` and choose `d` in its window, so `c` is in the background.
-    File > Close Folder in `a`’s first window now shows `c` in one of the windows that
-    showed `a`, closes the others and the hidden tab, and stops `a`’s server; no window
-    shows `a`. Then close every window but `b`’s, and open `a` again.
-11. **Switch Folder…, there and back.** Click `a`’s window and choose `c` from its
-    chooser, so `a` is in the background.
+   In `b`’s window, use the Switch Folder panel to reopen `d`. File > Close Folder then
+   restores `b` in that window and stops `d`’s server.
+10. **Close Folder across windows.** Choose `a` with Option-Return in the Switch Folder
+    panel over `a`’s window for a second window on it, and a third the same way, then
+    minimize the third. With no folder in the background, File > Close Folder in `a`’s
+    first window closes all three of `a`’s windows, leaves `b`’s window showing `b`, and
+    stops `a`’s server. Open `a` again and give it a second window and a minimized third
+    the same way, then open `c` and use the panel to choose `d`, so `c` is in the
+    background. File > Close Folder in `a`’s first window now shows `c` in one of the
+    windows that showed `a`, a window on screen before the minimized one, closes the
+    others, and stops `a`’s server; no window shows `a`. Then close every window but
+    `b`’s, and open `a` again.
+11. **Switch Folder…, there and back.** In `a`’s window, choose `c` from the Switch
+    Folder panel, so `a` is in the background.
     Shift-Command-O opens the panel over the window, centered a little below its title,
     with an empty field that has the focus.
     It lists `a` first and selected, then `b` subtitled “In another window”, then the
@@ -536,8 +571,8 @@ window of its own. Each step starts where the one before it ends.
     Each row shows the page’s folder glyph on the line of its name, as the chooser does,
     the selected row is drawn in the accent color, and the check mark sits at the row’s
     trailing edge, centered on the row.
-    Return shows `a` in the window at once, as in step 6; Shift-Command-O, then Return,
-    shows `c` again.
+    Return shows `a` in the same window.
+    Shift-Command-O, then Return, shows `c` again.
 12. **The panel’s keys.** In `c`’s window press Shift-Command-O, then:
     - Down twice, then Up, selects `b`, the first recent folder, then `b` again; Up on
       the first row and Down on the last stay put.
@@ -555,29 +590,30 @@ window of its own. Each step starts where the one before it ends.
       Shift-Command-O, then a click in `b`’s window: the panel closes.
 13. **A new window from the panel.** In `c`’s window press Shift-Command-O, and
     Option-Return with `a` selected: `a`, which was in the background, moves its page
-    into a new window, as in step 7.
+    into a new window.
 14. **Closing from the panel.** In `b`’s window press Shift-Command-O. With the field
     empty and no folder in the background, Command-Delete on the selected first row,
     `a`, closes `a`’s window and stops its server, and the panel stays open, no longer
     listing `a` as open.
     Click `b`’s own row, last and checked, and press Command-Delete: `b`’s window
     closes, and the panel with it.
-    In `c`’s window choose `d`, so `c` is in the background, and press Shift-Command-O;
-    click `d`’s own row, last and checked, and press Command-Delete: the window shows
-    `c`, `d`’s server stops, and the panel stays, listing `c` checked.
-15. **Folders closed under the panel.** In `c`’s window choose `d`, so `c` is in the
-    background, and press Shift-Command-O. With the panel open, choose File > Close
-    Folder in the menu bar: the window shows `c`, and the panel stays, listing `c`
-    checked and `d` no longer open.
+    In `c`’s window use the Switch Folder panel to choose `d`, so `c` is in the
+    background, and press Shift-Command-O; click `d`’s own row, last and checked, and
+    press Command-Delete: the window shows `c`, `d`’s server stops, and the panel stays,
+    listing `c` checked.
+15. **Folders closed under the panel.** In `c`’s window use the Switch Folder panel to
+    choose `d`, so `c` is in the background, and press Shift-Command-O. With the panel
+    open, choose File > Close Folder in the menu bar: the window shows `c`, and the
+    panel stays, listing `c` checked and `d` no longer open.
     File > Close Folder again closes the window, and the panel with it.
 16. **Sheets, full screen, and the screen’s edges.** Open `a`. With File > Print…’s
     sheet open over its page, View > Switch Folder… and File > Close Folder are
     disabled, and Shift-Command-O beeps and opens no panel; if a click on the title
-    still opens the chooser, choosing a recent folder in it beeps and opens that folder
-    in a window of its own, since this window cannot switch while the sheet is open.
-    Cancel the sheet, Option-choose `a` for a second window on it, and open the print
-    sheet in that window: File > Close Folder in `a`’s first window beeps and changes
-    nothing. Cancel the sheet and close the second window.
+    still opens the chooser, choosing a recent folder opens that folder in a separate
+    window. Cancel the sheet, choose `a` with Option-Return in the panel for a second
+    window on it, and open the print sheet in that window: File > Close Folder in `a`’s
+    first window beeps and changes nothing.
+    Cancel the sheet and close the second window.
     With the window in full screen (View > Enter Full Screen), Shift-Command-O opens the
     panel over it, in its Space.
     Leave full screen, make the window about 300 points tall, and drag it to the bottom
@@ -640,9 +676,9 @@ responder.
 What each action does is unit-tested (`PageReloadTests`), but not which object
 AppKit sends it to: asking AppKit (`NSApp.target(forAction:to:from:)`) needs a key
 window, which a test process gets only by taking the focus from whoever is using the
-Mac. Nor is when AppKit releases a window’s controller, since no test target builds the
-app’s windows. With the folders and the app log from Files, Tabs, Recents, and Restore,
-after its check 1, so that `a`’s window shows `deep.md`, opened after `notes.md`:
+Mac. Nor is when AppKit releases a window’s controller, which no test watches.
+With the folders and the app log from Files, Windows, Recents, and Restore, after its
+check 1, so that `a`’s window shows `deep.md`, opened after `notes.md`:
 
 1. **Back, Forward, and Reload.** View > Back
    (Command-[) shows `notes.md`, View > Forward (Command-]) shows `deep.md` again, and
@@ -651,20 +687,20 @@ after its check 1, so that `a`’s window shows `deep.md`, opened after `notes.m
    highlights it, and Command-G moves to the next match.
    Zoom In (Command-=) and Zoom Out (Command-Minus) zoom the page, and Actual Size
    (Command-0) restores it.
-3. **The server’s items.** File > Reveal Server Log shows `a`’s log in Finder, File >
+3. **The server’s items.** File > Open Server Log shows `a`’s log in Metabrowser, File >
    Open in Default Browser opens the page in the default browser, and File > Restart
    Server (Option-Command-R) starts `a`’s server again, after which the window shows
    `deep.md`.
 4. **The window as first responder.** Stop `a`’s server without ending it (`kill -STOP`
    the pid `pgrep -f 'metab /private/tmp/mb-check/a'` prints), then Command-click a link
-   in the page. The new tab, whose page never loads, so its window stays first responder,
-   says “The server stopped answering” within `SupervisorPolicy.healthDeadline` and then
+   in the page. The new window, whose page never loads, so it stays first responder, says
+   “The server stopped answering” within `SupervisorPolicy.healthDeadline` and then
    `shutdownGrace`. View > Reload Page is enabled there, and Command-R does what Retry
-   does: the server starts again, and the tab shows the clicked page.
-5. **Closing.** Close the new tab (Command-W):
+   does: the server starts again, and the window shows the clicked page.
+5. **Closing.** Close the new window (Command-W):
    `pgrep -fl 'metab /private/tmp/mb-check/a'` still lists `a`’s server, which the other
-   tab shows. Close that tab too, and within `SupervisorPolicy.shutdownGrace` it lists
-   none. Restore, check 5, covers what a quit saves.
+   window shows. Close that window too, and within `SupervisorPolicy.shutdownGrace` it
+   lists none. Restore, check 5, covers what a quit saves.
 
 ## Presenting From metab
 
@@ -682,7 +718,10 @@ for a developer; `make macos-run` launches the app with `open -a` and runs no
 `--present`, so it needs no such setting.
 `present` also passes `--open-in app`, so a target no app takes is refused, as these
 checks expect, instead of opening in a browser on a server started for it, as the
-default `auto` does; checks 11 and 12 cover `auto`.
+default `auto` does; checks 11 and 12 cover `auto`. Launch the build with
+`dev_open -b "$APP_ID"` first: `--present` hands a target to the copy that runs, and
+launches one with `open -b`, which passes no environment, so a copy it launches gets the
+scratch directory only as check 1’s cold start gives it.
 
 ```shell
 APP_ID=io.github.jlevy.metabrowser.dev
@@ -696,7 +735,15 @@ present() {
 1. **A folder.** `present "$folder"` exits 0 with `delivered_to: app` and `bundle_path`
    naming the development build, and a window opens on the folder.
    Note the `real` time with the app running and again after a quit (a cold start),
-   beside `OPEN_TIMEOUT_S` in `cli/present.py`.
+   beside `OPEN_TIMEOUT_S` in `cli/present.py`. The cold start must not reach your own
+   list, where an open of a full list drops its oldest entry for good, so give the
+   scratch directory to every app launchd starts for the length of it:
+   `launchctl setenv METABROWSER_CONFIG_DIR "$METABROWSER_CONFIG_DIR"`, then the timed
+   `present "$folder"`, then `launchctl unsetenv METABROWSER_CONFIG_DIR` as soon as the
+   window opens, before you launch anything else.
+   The app keeps the directory it started with,
+   `launchctl getenv METABROWSER_CONFIG_DIR` prints nothing, and
+   `env -u METABROWSER_CONFIG_DIR metab --recent` is still your own list as it was.
 2. **A file, its root not open.** Close the folder’s windows, then
    `present "$folder" --path docs/guide.md`: one window opens, rooted at `$folder` (its
    title is the folder’s name, not `docs`), showing `guide.md`.
@@ -718,7 +765,7 @@ present() {
    does `present "$folder"`; nothing opens.
 7. **A GitHub URL.** With a build that declares the marker,
    `present https://github.com/jlevy/metabrowser/pull/517` opens the pull request’s
-   page, as the GitHub Links checks do with `open -b`.
+   page, as the GitHub Links checks do with `dev_open -b`.
 8. **Inside an agent’s sandbox.** From an agent session whose sandbox is on,
    `metab "$folder" --present` exits 5 with `lookup_failed` or `open_failed`, never
    `app_not_found`, under the default `auto` too, which starts no server then.
@@ -738,17 +785,20 @@ present() {
     `fallback.code: app_not_installed`; a browser tab opens on the folder at the
     report’s `url`. `kill` with the report’s `pid` stops the server, and the page then
     fails to load.
-12. **Browser delivery turned off.** With `present_browser: false` in `config.yml`’s
-    `config` mapping, the command of check 11 exits 4 with `browser_off`, and so does
+12. **Browser delivery turned off.** With `present_browser: false` in the `config`
+    mapping of the scratch `$METABROWSER_CONFIG_DIR/config.yml`, the command of check 11
+    exits 4 with `browser_off`, and so does
     `metab "$folder" --present --open-in browser --format json`; nothing opens and no
     server starts (`pgrep -f metabrowser.cli.main` finds none).
     Remove the line after.
 
-## Help > Check Setup…
+## Settings and Help > Check Setup…
 
 How the app reads `metab --doctor --json` is unit tested (`DoctorReportTests`, which
-reads the doctor’s transcript, and `LiveMetabTests` against a real `metab`); these check
-the window. Choose the checkout’s `.venv/bin/metab` in Settings first.
+reads the doctor’s transcript, and `LiveMetabTests` against a real `metab`), and
+`SettingsWindowTests` presses the tabs through accessibility and copies part of the
+report; these check the window as a person uses it, in light and dark appearance.
+Choose the checkout’s `.venv/bin/metab` in Settings > Setup first.
 
 ```shell
 real="$PWD/.venv/bin/metab"
@@ -756,40 +806,71 @@ stand_in="$HOME/.metab-check-setup"
 mkdir -p "$stand_in"
 ```
 
-1. **A clean report.** Help > Check Setup…. Within seconds the window names the
-   development build, the oldest `metab` it runs, and the checkout’s `metab`, then rows
-   for Plugins, Opening from a terminal, metab, Git, Configuration, Cache, Event log,
-   and GitHub CLI, each marked ok.
-   The metab row’s app detail names this development build and the `metab` it runs, even
-   with a release app installed too.
-   Copy Report, then `pbpaste` prints the same rows as text under the two header lines.
-   Settings > Check Setup… brings the same window forward.
+1. **The tabs.** Metabrowser > Settings… opens at Setup, with Setup, Plugins, and Check
+   Setup along the toolbar.
+   Setup includes runtime discovery and the session restore preference.
+   Resize both dimensions, then click each: the chosen frame stays still, and each pane
+   scrolls when necessary.
+   Check the smallest permitted size and a larger window: explanations wrap, path values
+   keep one line and gain visible space as the window widens, and the run, copy, and
+   help actions remain usable.
+   A path shortened in the middle retains its filename; selecting it and using Edit >
+   Copy copies the full path, which its help tag and VoiceOver also expose.
+   With Full Keyboard Access on, Tab reaches the tabs and controls in order and Space
+   presses them. Close the window and choose Settings… again: it keeps its size and last
+   tab. Run Doctor and toggle Raw Report: the frame stays still, there is one body
+   scroller, and Copy Command remains available for visible executable paths.
+   A path with an invisible character shows safely and offers no Copy Command in either
+   report mode. Without a runtime, Open Setup remains available.
 
-2. **A problem with its row.** Choose a stand-in that points the cache somewhere `metab`
-   refuses:
+2. **The plugins.** Click Plugins: within seconds it lists each plugin of
+   `.venv/bin/metab --plugins` with its name, ID, version, source, and what it requires,
+   and counts them below.
+   Switch tabs and back: the list shows at once, without discovering again.
+   Refresh discovers them again.
+   **Open Built-in Plugins Folder** opens the installed folder for the selected runtime
+   in Metabrowser.
+
+3. **A clean report.** Help > Check Setup…. Settings comes forward at Check Setup, and
+   within seconds it shows the selected executable, version, and copyable command.
+   The report has labeled status rows for `plugins`, `open_in`, `metab`, `git`,
+   `config`, `cache`, `event_log`, and `github`, each `ok`, with nothing overlapping at
+   any window width. The `metab` check’s app detail names this development build and the
+   `metab` it runs, even with a release app installed too.
+   **Copy Command** gives the selected executable and `--doctor --json`. **Raw Report**
+   gives selectable text.
+   **Copy Report** includes the invocation and the visible diagnostics for an agent.
+   **Run Doctor Again** refreshes the result.
+
+4. **A problem with its check.** Choose a stand-in that points the cache somewhere
+   `metab` refuses:
 
    ```shell
    printf '#!/bin/sh\nMETABROWSER_CACHE_DIR=relative exec "%s" "$@"\n' "$real" > "$stand_in/metab"
    chmod 755 "$stand_in/metab"
    ```
 
-   then Settings > Choose metab… and `$stand_in/metab`. Check Again: the heading says
-   `metab` found problems, Cache is marked as a problem with the override’s message, and
-   Plugins stays ok.
+   then Settings > Setup > Choose metab… and `$stand_in/metab`. Settings > Check Setup:
+   the heading says `metab` found problems, `cache` is a problem with the override’s
+   message, and `plugins` stays ok.
 
-3. **No report.** Replace the stand-in with one whose doctor fails:
+5. **No report.** Replace the stand-in with one whose doctor fails:
 
    ```shell
    printf '#!/bin/sh\ncase "$*" in\n*--doctor*) echo boom; exit 3;;\nesac\nexec "%s" "$@"\n' "$real" > "$stand_in/metab"
    ```
 
-   and Check Again. The window says `metab --doctor --json` printed no answer (exit
-   status 3) and shows `boom`; Copy Report includes both.
+   and run Doctor again.
+   The tab reports the command’s exit status and shows `boom`. **Copy Report** includes
+   both.
 
-4. **No metab, then one.** In Settings, forget the chosen `metab` so none is selected,
-   and Check Again: the window says none is selected, and Check Again stays enabled.
-   Choose `$real` in Settings, then Check Again in the open window: it shows the clean
-   report without reopening it from the Help menu.
+6. **No metab, then one.** In Settings > Setup, forget the chosen `metab` so none is
+   selected, and run Doctor again in Check Setup.
+   The tab says none is selected, the action stays enabled, and Plugins says no plugins
+   are listed. **Folders**’s **Logs** (**Open**) button offers Setup and Finder when no
+   runtime can serve logs.
+   Choose `$real` in Settings > Setup, then Check Setup: it shows the clean report
+   without the Help menu.
    Then `rm -r "$stand_in"`.
 
 ## Help > Open Event Log
@@ -806,7 +887,7 @@ segment() { ls -t "$state"/events-*.jsonl | head -1; }
 ```
 
 1. **The log opens on its own folder.** Open the home folder, an ancestor of the state
-   directory, `open -a "$APP" "$HOME"`, and click through a few files so its server
+   directory, `dev_open -a "$APP" "$HOME"`, and click through a few files so its server
    answers requests. Help > Open Event Log opens a window whose folder is `events`, at
    the newest segment’s Timeline, and not a page inside the home folder’s window, which
    still shows the home folder.
@@ -823,17 +904,18 @@ segment() { ls -t "$state"/events-*.jsonl | head -1; }
    and `grep -c 'plugin/event-log' "$(segment)"`: the count does not change between two
    reads of the segment, while a request for another file adds a `request` record.
 5. **No log yet.** Quit, and
-   `open --env METABROWSER_STATE_DIR="$(mktemp -d)" -a "$APP"`. With no folder open,
+   `dev_open --env METABROWSER_STATE_DIR="$(mktemp -d)" -a "$APP"`. With no folder open,
    Help > Open Event Log says there is no event log yet and names the directory.
 6. **A `metab` that cannot say.** Choose a stand-in that fails for `--api`
    (`printf '#!/bin/sh\ncase "$*" in\n*--api*) echo boom; exit 3;;\nesac\nexec "%s" "$@"\n' "$PWD/.venv/bin/metab" > /tmp/metab-stand-in; chmod 755 /tmp/metab-stand-in`,
-   then Settings > Choose metab…): Help > Open Event Log says it could not open the log,
-   shows `boom`, and points to Check Setup…. Choose the checkout’s `metab` again and
-   `rm /tmp/metab-stand-in`.
-7. **Turned off.** Quit, then `open --env METABROWSER_EVENT_LOG=0 -a "$APP" "$HOME"`.
-   Help > Check Setup… marks Event log as a warning that names the variable, and a late
-   wait’s Details on a pull request page say the log is off and why, where with the log
-   on they name Help > Open Event Log and not the `metab --event-log` command.
+   then Settings > Setup > Choose metab…): Help > Open Event Log says it could not open
+   the log, shows `boom`, and points to Check Setup…. Choose the checkout’s `metab`
+   again and `rm /tmp/metab-stand-in`.
+7. **Turned off.** Quit, then
+   `dev_open --env METABROWSER_EVENT_LOG=0 -a "$APP" "$HOME"`. Help > Check Setup… marks
+   Event log as a warning that names the variable, and a late wait’s Details on a pull
+   request page say the log is off and why, where with the log on they name Help > Open
+   Event Log and not the `metab --event-log` command.
 
 ## Setup Flows
 
@@ -868,14 +950,14 @@ exits nonzero. `scripts/test-scripts.sh` checks that accounting on stand-in proc
 
 | Case | What it checks |
 | --- | --- |
-| `no-metab` | Settings shows the minimum and links to the README’s installation guide. Check its uv instructions for a released minimum and its developer preview instructions when the minimum is pending. With only uv installed, Find Again still reports no usable runtime. Once `metab` appears, the waiting folder opens by itself |
+| `no-metab` | Settings shows the minimum and links to the README’s installation guide. Check its uv instructions for a released minimum and its developer preview instructions when the minimum is pending. Folders (Cache and Logs Open buttons) stay visible near the top, and Places looked lists the places searched, scrolling within the Setup tab when it is long. With only uv installed, Refresh still reports no usable runtime. Once `metab` appears, the waiting folder opens by itself |
 | `old-metab` | Settings explains why the stand-in (`scripts/setup-check/metab-0.12.0`) is incompatible. The script checks that no server starts. Replacing the stand-in opens the waiting folder by itself. A wrapper reporting a newer version under the running server brings the restart offer, and Restart Servers reloads the window on a new port |
 | `disk-image` | The copy on a read-only image of its own shows “Move Metabrowser to Applications”, naming the image |
 
 A choice rejected during the first search is checked by hand within `no-metab`, whose
-search waits on the login shell: as soon as the copy opens, Settings > Choose metab… and
-`/bin/ls`. Settings names the rejection and goes on looking, then shows the minimum, and
-the waiting folder still opens by itself once `metab` appears.
+search waits on the login shell: as soon as the copy opens, Settings > Setup > Choose
+metab… and `/bin/ls`. Settings names the rejection and goes on looking, then shows the
+minimum, and the waiting folder still opens by itself once `metab` appears.
 
 Not covered: a translocated launch, which needs a quarantined copy that Gatekeeper
 accepts, and so a Developer ID build; its detection is tested on the path

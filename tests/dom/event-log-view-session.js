@@ -22,6 +22,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { FakeElement } = require("./pulls-test-dom.js");
+const { refHelpers } = require("./sdk-ref-fixture.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const plugin = path.join(repoRoot, "src/metabrowser/builtin_plugins/event_log");
@@ -72,6 +73,7 @@ function createSdk(behavior = {}) {
   const shown = new Set();
   const shell = new Map();
   const sdk = {
+    createLoadingProgress: refHelpers(document).createLoadingProgress,
     formatInteger: (value) => String(value),
     icons: { toggle: "<svg data-icon='toggle'></svg>" },
     viewState: {
@@ -218,6 +220,12 @@ function rowFor(container, key) {
   return found;
 }
 
+/** The detail inside the row's disclosure track. */
+function detailOf(row) {
+  const track = row.childNodes.find((child) => child.classes?.has("event-log-detail-disclosure"));
+  return track?.childNodes[0].childNodes.find((child) => child.classes?.has("event-log-detail"));
+}
+
 /** A click on a row's header, by a person whose keyboard is on it. */
 const click = (element) => {
   element.childNodes[0].focus();
@@ -290,8 +298,11 @@ async function main() {
     const { sdk, bound, chips } = createSdk();
     const container = newContainer();
     views.mountEventLogView(container, { path: LOG }, sdk, "timeline");
+    const pending = container.childNodes[2].childNodes[0];
     story["mounted, the answer not yet arrived"] = {
-      body: container.childNodes[2].className,
+      progress: pending.getAttribute("role"),
+      accessibleLabel: pending.getAttribute("aria-label"),
+      content: pending.textContent,
       filters: container.childNodes[1].childNodes.length,
     };
     await settle();
@@ -312,6 +323,13 @@ async function main() {
 
     // The next pages tile the first: each asks for the rows after those held, as long.
     clickMore(container);
+    const busyMore = container.childNodes[2].childNodes.find((line) =>
+      line.classes?.has("event-log-more"),
+    );
+    story["while Show more reads"] = {
+      action: busyMore.textContent,
+      busy: busyMore.getAttribute("aria-busy"),
+    };
     await settle();
     const second = outline(container);
     story["Show more reads the next page"] = {
@@ -352,12 +370,13 @@ async function main() {
     // The detail a row opens to.
     click(rowFor(container, "7007:1"));
     const leaf = rowFor(container, "7007:1");
+    const detail = detailOf(leaf);
     story["a row with nothing below opens to its detail"] = {
       requests: taken(),
       expanded: leaf.childNodes[0].getAttribute("aria-expanded"),
-      detail: leaf.childNodes[1]?.className,
-      facts: leaf.childNodes[1]?.childNodes[0].textContent,
-      attributes: leaf.childNodes[1]?.childNodes[1]?.textContent.replace(/\s+/g, " "),
+      detail: detail?.className,
+      facts: detail?.childNodes[0].textContent,
+      attributes: detail?.childNodes[1]?.textContent.replace(/\s+/g, " "),
     };
     click(leaf);
 
@@ -544,7 +563,7 @@ async function main() {
     story["a slow row opens to where it ran"] = {
       requests: taken(),
       path: rowFor(container, "7007:46").childNodes[1].textContent,
-      facts: rowFor(container, "7007:46").childNodes[2].childNodes[0].textContent,
+      facts: detailOf(rowFor(container, "7007:46"))?.childNodes[0].textContent,
     };
     bound.get(container.childNodes[1]).onChange("event-log-kind", "subprocess", "many");
     await settle();
@@ -623,11 +642,21 @@ async function main() {
   {
     const { sdk } = createSdk();
     const container = newContainer();
-    views.mountEventLogView(container, { path: "absent.jsonl" }, sdk, "errors");
-    await settle();
+    // The failure's detail goes to the console, not the notice
+    // (docs/design-system-messages.md): record that it did.
+    const logged = [];
+    const consoleError = console.error;
+    console.error = (message, error) => logged.push(`${message} · ${error.status}`);
+    try {
+      views.mountEventLogView(container, { path: "absent.jsonl" }, sdk, "errors");
+      await settle();
+    } finally {
+      console.error = consoleError;
+    }
     story["a file the server refuses is said so, in an alert"] = {
       requests: taken(),
       body: outline(container),
+      logged,
     };
   }
   {
@@ -637,13 +666,14 @@ async function main() {
     hold = { promise: new Promise((resolve) => (release = resolve)) };
     views.mountEventLogView(container, { path: LOG }, sdk, "kinds");
     views.mountEventLogView(container, { path: LOG }, sdk, "latency");
+    const pending = container.childNodes[2].childNodes[0];
     views.disposeEventLogView(container);
     release();
     hold = null;
     await settle();
     story["a view replaced or disposed while its answer was out draws nothing"] = {
       requests: taken(),
-      body: container.childNodes[2]?.className,
+      keptPending: container.childNodes[2].childNodes[0] === pending,
       rows: outline(container),
     };
   }

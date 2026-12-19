@@ -1,0 +1,19 @@
+{
+  "schema": "cli-0170-qualification-identity-stage/v1",
+  "experiment_id": "cli-0170-statistical-qualification-001",
+  "status": "awaiting-final-candidate",
+  "launch_ready": false,
+  "roles": {
+    "published": {
+      "commit": "86902f246ac4d6b2ca93155d17d38fd1f3d42bb6",
+      "tree": "4faa154bcbc76fad9500293494a40c873113c59b",
+      "wheel_sha256": "4187401ec5a87f78d3727206bfedc311e39b09a247420e79fa15facccff99795"
+    },
+    "earlier": {
+      "commit": "3de43c92c72bdee07e7ae52a1a3a46b286cb5790",
+      "tree": "3091e973926b465dd6f6b09b8ce3e7b114750c06",
+      "wheel_sha256": "8d976c21f3c9d7bd26b3343c5380c4fd643e3103d6a5482f283a03f244226ba6"
+    },
+    "held": null
+  }
+}

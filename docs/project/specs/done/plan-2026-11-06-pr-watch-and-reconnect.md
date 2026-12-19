@@ -122,9 +122,10 @@ The Pulls status row owns repository catalog errors and recovery instructions.
 The minimum rate-limit hold follows the
 [GitHub GraphQL rate-limit guidance](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api#exceeding-the-rate-limit).
 
-The [installation guide](../../../installation.md#git-and-github-setup) is the reference
-for setup. If installing a binary changes the terminal’s `PATH`, restart a server that
-inherited the earlier path.
+The [installation guide](../../../guide-installation.md#git-and-github-setup) is the
+reference for setup.
+If installing a binary changes the terminal’s `PATH`, restart a server that inherited
+the earlier path.
 
 ## Acceptance and Evidence
 
@@ -156,7 +157,7 @@ inherited the earlier path.
   Confirm cached Files, Commits, and PR details remain usable.
   Check that initial Files readiness precedes idle metadata preparation and that hiding
   Pulls suspends recurring watch work while the visible browser may finish its one pass.
-  Record the run in the [end-to-end playbook](../../../e2e-testing.md).
+  Record the run in the [end-to-end playbook](../../../dev-e2e-testing.md).
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

@@ -11,7 +11,10 @@
 //
 // `createFileTreeController` is one pull request's tree in its row: reading and asking for the
 // list, the folders a reader opens, the row that takes Tab, the keys, and the jump of the diff
-// to a file; `createRowExpansion` says which rows are open and why. pull-files-view.js is the
+// to a file; `createRowExpansion` says which rows are open and why. Where the list is read
+// and asked for is the tree's `FileListSource`: a pull request's own (`pullFileList`), these
+// routes, or a native stack's combined files under its Stack Overview row (stack-files.js),
+// which answers in the same envelope, so one controller and one paint draw both. pull-files-view.js is the
 // paint, and tests/dom/github-pull-files-tree-session.js runs the rest from the command line
 // on what the server answered.
 //
@@ -24,7 +27,14 @@
 // shared model. Which folders start expanded is a file count the panel measures in a real
 // browser and passes in.
 
-import { OUTCOME_FALLBACK, rateLimitText, refreshRefusedText, unavailableText } from "./copy.js";
+import {
+  rateLimitText,
+  refreshFailureText,
+  refreshRefusedText,
+  setupHelp,
+  unavailableText,
+} from "./copy.js";
+import { browserRequests } from "./operational-requests.js";
 
 /**
  * One row of the route's answer, as the shared tree takes it.
@@ -271,30 +281,19 @@ export const FILE_WALK_SETTLE_MS = 120;
 // click (median 23, p90 42, n 17), none at this bound. OPEN_WAIT_MS's 100 would have been
 // within 6 ms of that maximum on a machine at load average 5.
 export const FILES_OPEN_HOLD_MS = 150;
-// A change to rows already drawn that arrives this long after the reader's last press or key,
-// or after the tree opened, is offered rather than drawn, so a drawn list a GitHub job extends
-// or replaces never moves under the reader without input. A tree with no rows drawn has
-// nothing to move: it draws its first rows whenever they come, and its loading line stands
-// until then. The bound separates two measured cases by more than five times each way: a
-// cached list answered within 94 ms of the click (FILES_OPEN_HOLD_MS's runs), and a list GitHub
-// fills took 2 to 5 s (the 2026-11-11 research). It is also the window in which Chrome's
-// layout-shift entry counts a shift as the input's; WebKit has no such entry, and growth
-// inside it still moves the rows below, as the reader's own click.
-export const LATE_ROWS_MS = 500;
 
-/** What a failed listing says to a reader, in what they can do about it. */
-/** @type {Readonly<Record<string, string>>} */
+/**
+ * What a failed listing says to a reader where the tree words it itself, beside copy.js's
+ * shared words, and for any other outcome: one sentence each, beside the notice's Retry.
+ * @type {Readonly<Record<string, string>>}
+ */
 const FILE_FAILURES = Object.freeze({
-  gh_missing:
-    "Metabrowser could not find GitHub CLI (gh). Install it from https://cli.github.com/, then run gh auth login --hostname github.com.",
-  gh_too_old:
-    "This GitHub CLI cannot report the active account. Update gh from https://cli.github.com/, then run gh auth status --hostname github.com.",
-  not_logged_in:
-    "GitHub CLI is not signed in to github.com. Run gh auth login --hostname github.com, then retry.",
-  network_error: "Offline, or GitHub could not be reached. The files are as they were last listed.",
   not_found_or_private:
     "The pull request was not found, or the signed-in account cannot read its files.",
+  // A native stack's list, under its Stack Overview row (stack-files.js).
+  stack_not_one_comparison: "This stack cannot be shown as one comparison.",
 });
+const LISTING_FAILED = "Could not list the changed files.";
 
 export const LISTING_FILES = "Listing changed files…";
 
@@ -319,22 +318,11 @@ export function fileListFailure(envelope, formatTime, formatCount) {
       retry: false,
     };
   }
-  // What the job recorded is a clause; here it stands as a sentence of its own.
-  const setup = ["gh_missing", "gh_too_old", "not_logged_in"].includes(last.outcome);
-  const said = setup
-    ? (last.message ?? FILE_FAILURES[last.outcome])
-    : (FILE_FAILURES[last.outcome] ?? last.message ?? OUTCOME_FALLBACK);
-  const sentence = `${said.charAt(0).toUpperCase()}${said.slice(1)}`;
-  const help =
-    last.outcome === "gh_missing"
-      ? "install"
-      : last.outcome === "gh_too_old"
-        ? "update"
-        : undefined;
-  const message = sentence.endsWith(".") ? sentence : `${sentence}.`;
+  // The job's own message stays in the envelope's `last_refresh` for agents; the tree says
+  // the outcome's fixed sentence.
+  const help = setupHelp(last.outcome);
   return {
-    text:
-      message + (setup ? " You can still browse local files and any cached pull requests." : ""),
+    text: refreshFailureText(last.outcome, FILE_FAILURES, LISTING_FAILED),
     retry: true,
     ...(help === undefined ? {} : { help }),
   };
@@ -354,18 +342,15 @@ export function fileListFailure(envelope, formatTime, formatCount) {
  * stale list says nothing of being stale: it is being refreshed, or its notice says why not.
  *
  * `opening` is an expanded tree still waiting, briefly, for its first read, which the paint
- * keeps closed; `offer` stands in for a change to rows already drawn that came with no recent
- * input (`LATE_ROWS_MS`), a list's further pages or a refresh that replaces it, which the tree
- * offers instead of drawing. It is on the line when the line is already shown, and
- * `offerFloats` over the tree's top when it is not, so offering moves nothing either. A tree
- * with no rows drawn never has an offer: it shows its loading line, or a notice, until its
- * first rows come, and draws them however late.
+ * keeps closed. Once open, every arriving page or refreshed file list updates the rows
+ * automatically in place ("Automatic Live Updates" in docs/design-system.md).
  *
  * @typedef {{
  *   number: number,
  *   expanded: boolean,
  *   rows: TreeRow[],
  *   rowsVersion: number,
+ *   listVersion: number,
  *   label: string,
  *   line: string | null,
  *   notice: {severity: "warning" | "error" | null, text: string, action: "retry" | null, help?: "install" | "update"} | null,
@@ -373,100 +358,44 @@ export function fileListFailure(envelope, formatTime, formatCount) {
  *   refreshing: boolean,
  *   live: string,
  *   opening: boolean,
- *   offer: string | null,
- *   offerFloats: boolean,
  * }} FileTreeModel
  */
 
 /**
- * `withheld` is how many files the rows held and not drawn list, and `drawn` how many the
- * drawn tree lists. An offer stands in only for a change to drawn rows, so it needs `drawn`:
- * the controller never holds rows from a tree with none drawn. `withheld` is 0, not absent,
- * when what is held is a list of no files, or no list at all, which are offered too;
- * `listed` is false for no list at all. The offer says what is held, not what the latest
- * answer says: a refresh's answer carries no rows, so the offer stands until rows are read.
+ * Describe the tree's model for what it draws.
  *
  * @param {FilesEnvelope | null} envelope
  * @param {{
  *   number: number,
+ *   label?: string,
  *   expanded: boolean,
  *   rows: TreeRow[],
  *   rowsVersion: number,
+ *   listVersion?: number,
  *   asking: boolean,
  *   recentMissing?: boolean,
  *   error: string | null,
  *   formatTime: (iso: string) => string,
  *   formatCount: (count: number) => string,
  *   opening?: boolean,
- *   withheld?: number,
- *   listed?: boolean,
- *   drawn?: number,
- *   floats?: boolean,
  * }} held
  * @returns {FileTreeModel}
  */
 export function describeFileTree(envelope, held) {
-  const model = describeDrawnTree(envelope, held);
-  const withheld = held.withheld ?? 0;
-  const drawn = held.drawn ?? 0;
-  // With no rows held, what is held is either a list of no files or no list at all, as an
-  // answer said; either replaces every drawn row as well.
-  const none = held.withheld === 0 && drawn > 0 && envelope !== null;
-  if (none && held.listed === false) {
-    // The rows drawn stay as the files last listed, while the list is listed again or its
-    // notice says why not; they breathe rather than sit under the loading line, as rows
-    // drawn always do, and the offer tells the reader they are no longer the list.
-    if (model.loading) {
-      model.loading = false;
-      model.refreshing = true;
-    }
-    model.offer = "Show the updated list (not listed)";
-    model.offerFloats = held.floats === true;
-  } else if (none) {
-    // The rows drawn stay until the reader asks for the empty list, so the line does not say
-    // there are none while they show; it says so once they are gone.
-    if (listsNoFiles(envelope)) {
-      model.line = null;
-    }
-    model.offer = "Show the updated list (no files)";
-    model.offerFloats = held.floats === true;
-    model.live = model.notice?.text ?? "No files listed";
-  } else if (withheld > 0 && drawn > 0) {
-    // What is drawn keeps its line and notices; the offer only joins them.
-    const more = withheld - drawn;
-    model.offer =
-      more > 0
-        ? `Show ${plural(more, "more file", held.formatCount)}`
-        : `Show the updated list of ${plural(withheld, "file", held.formatCount)}`;
-    model.offerFloats = held.floats === true;
-    model.live = model.notice?.text ?? `${plural(withheld, "file", held.formatCount)} listed`;
-  }
-  return model;
-}
-
-/**
- * The tree's model for what it draws, without an offer.
- *
- * @param {FilesEnvelope | null} envelope
- * @param {Parameters<typeof describeFileTree>[1]} held
- * @returns {FileTreeModel}
- */
-function describeDrawnTree(envelope, held) {
   /** @type {FileTreeModel} */
   const model = {
     number: held.number,
     expanded: held.expanded,
     rows: held.rows,
     rowsVersion: held.rowsVersion,
-    label: `Changed files of #${held.number}`,
+    listVersion: held.listVersion ?? 0,
+    label: held.label ?? pullFilesLabel(held.number),
     line: null,
     notice: null,
     loading: false,
     refreshing: false,
     live: "",
     opening: held.opening === true,
-    offer: null,
-    offerFloats: false,
   };
   if (envelope === null) {
     model.loading = held.error === null;
@@ -562,11 +491,59 @@ function describeDrawnTree(envelope, held) {
   return model;
 }
 
+/** What a pull request's tree is called, before its count. @param {number} number */
+function pullFilesLabel(number) {
+  return `Changed files of #${number}`;
+}
+
+/**
+ * Where a tree's list is read and asked for, in the routes' own answers, so the controller
+ * takes a pull request's list and a stack's alike. `label` is what the tree is called,
+ * before its count; `read` answers a window of the list, *query* the one `holdFileList`
+ * asks for, with a `FilesEnvelope` as its body on a 200; `refresh` asks for the list to be
+ * listed again, a reader's Retry when *retry*, and answers `{files: FilesEnvelope}` with no
+ * rows on a 200 or a 202, and `{code}` when it was refused. Its signal belongs to the
+ * open tree and stops refresh requests that have not yet been sent. A source can supply
+ * `refreshDue` when its own admission rule replaces the list freshness window.
+ *
+ * @typedef {{
+ *   label: string,
+ *   read(query: string, signal: AbortSignal): Promise<{status: number, body: unknown}>,
+ *   refresh(retry: boolean, signal: AbortSignal): Promise<{status: number, body: unknown}>,
+ *   refreshDue?(): boolean,
+ * }} FileListSource
+ */
+
+/**
+ * A pull request's own list: the `pull-files` route's windows, and `pull-files-refresh`.
+ *
+ * @param {FileTreeDependencies["request"]} request
+ * @param {number} number
+ * @param {import("./operational-requests.js").OperationalRequests} [requests]
+ * @returns {FileListSource}
+ */
+export function pullFileList(request, number, requests = browserRequests) {
+  return {
+    label: pullFilesLabel(number),
+    read: (query, owner) =>
+      requests.readMetadata(
+        (signal) => request("GET", `${FILES_ROUTE}?${query}`, { signal }),
+        owner,
+      ),
+    refresh(retry, owner) {
+      owner.throwIfAborted();
+      return requests.acknowledge((signal) =>
+        request("POST", FILES_REFRESH_ROUTE, { body: { number, retry }, signal }),
+      );
+    },
+  };
+}
+
 /**
  * @param {unknown} value
  * @returns {value is FilesEnvelope}
  */
-function isFilesEnvelope(value) {
+export function isFilesEnvelope(value) {
   if (value === null || typeof value !== "object") {
     return false;
   }
@@ -592,6 +569,7 @@ function isFilesEnvelope(value) {
 
 /**
  * @typedef {{
+ *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request(
  *     method: "GET" | "POST",
  *     route: string,
@@ -611,8 +589,7 @@ function isFilesEnvelope(value) {
  *   open(route: {file: string, replace: boolean, jumped: boolean}): void,
  *   routable?(path: string): boolean,
  *   leave(): void,
- *   lastInput?(): number | null,
- *   held?(hold: "opening" | "lateRows", heldMs: number, outcome: "met" | "failed" | "bound" | "reader" | "closed" | "withdrawn"): void,
+ *   held?(hold: "opening", heldMs: number, outcome: "met" | "failed" | "bound" | "closed"): void,
  *   tree: MetabrowserChangedFilesTree | (() => PromiseLike<MetabrowserChangedFilesTree>),
  * }} FileTreeDependencies
  */
@@ -639,11 +616,15 @@ function isFilesEnvelope(value) {
  * stops for a held key. A click or Enter opens the file's address and pushes it. A folder
  * row opens nothing.
  *
+ * *options.number* is the tree's key among its panel's trees and the pull request whose list
+ * it reads; *options.list* reads another list in its place, a stack's (stack-files.js).
+ *
  * @param {FileTreeDependencies} deps
- * @param {{number: number, autoExpandFiles: number, current?: string | null, shown?: boolean}} options
+ * @param {{number: number, autoExpandFiles: number, current?: string | null, shown?: boolean, list?: FileListSource}} options
  */
 export function createFileTreeController(deps, options) {
   const number = options.number;
+  const source = options.list ?? pullFileList(deps.request, number, deps.requests);
   const holder = holdFileList(number);
   /** The shared tree, once `deps.tree` has given it. @type {MetabrowserChangedFilesTree | null} */
   let shared = null;
@@ -658,6 +639,7 @@ export function createFileTreeController(deps, options) {
   /** @type {Map<string, number>} */
   let index = new Map();
   let version = 0;
+  let listVersion = 0;
   let expanded = false;
   let shown = options.shown !== false;
   let disposed = false;
@@ -669,15 +651,20 @@ export function createFileTreeController(deps, options) {
   let timer = null;
   /** @type {AbortController | null} */
   let inflight = null;
+  /** @type {AbortController | null} */
+  let refreshRequest = null;
   let polling = false;
-  let generation = 0;
   /** When this asked for a refresh of its own, a reader's or one a window. */
   /** @type {number | null} */
   let askedAt = null;
-  let asking = false;
   // An owned POST that started nothing ends the recent-attempt grace period.
   let missingSettled = false;
-  /** @type {string | null} */
+  // Monotonic accepted-read revision per visit: a delayed POST acknowledgment captured
+  // before a newer GET committed cannot replace the newer snapshot or its read error.
+  let readRevision = 0;
+  /** Retry repeats the operation that failed, not a refresh in place of a failed read.
+   * @type {{operation: "read" | "refresh", message: string} | null}
+   */
   let error = null;
   /** @type {string | null} */
   let painted = null;
@@ -692,17 +679,8 @@ export function createFileTreeController(deps, options) {
   let opening = false;
   /** @type {unknown} */
   let openTimer = null;
-  /** Rows held and offered, not drawn: a change to rows drawn that came with no recent input. */
-  let withheld = false;
-  /** The held rows' offer floats over a drawn tree whose line was not shown. */
-  let offerFloats = false;
-  /** Whether the last paint showed the tree's line. */
-  let lineShown = false;
-  /** When the tree last opened, by `now()`: lateness counts from it before any input. */
-  /** @type {number | null} */
+  /** When the tree last opened, by `now()`. @type {number | null} */
   let openedAt = null;
-  /** When the held rows were first held, for the hold's span. @type {number | null} */
-  let heldSince = null;
 
   function live() {
     return expanded && shown && !disposed && deps.isVisible();
@@ -711,23 +689,17 @@ export function createFileTreeController(deps, options) {
   function model() {
     return describeFileTree(envelope, {
       number,
+      label: source.label,
       expanded,
       rows,
       rowsVersion: version,
-      asking,
+      listVersion,
+      asking: refreshRequest !== null,
       recentMissing: recentMissing(),
-      error,
+      error: error?.message ?? null,
       formatTime: deps.formatTime,
       formatCount: deps.formatCount,
       opening,
-      ...(withheld
-        ? {
-            withheld: holder.rows().length,
-            listed: holder.listed(),
-            drawn: tree?.files ?? 0,
-            floats: offerFloats,
-          }
-        : {}),
     });
   }
 
@@ -747,54 +719,12 @@ export function createFileTreeController(deps, options) {
     }
   }
 
-  /**
-   * Whether rows arriving now came without a recent press or key. The tree's own opening is a
-   * reference too, so on a landing, where the address opened it with no input yet, a change to
-   * drawn rows that takes longer than `LATE_ROWS_MS` is offered as well. A host that reports
-   * no input at all (`lastInput` absent) draws every row as it comes.
-   */
-  function late() {
-    if (deps.lastInput === undefined) {
-      return false;
-    }
-    const last = deps.lastInput();
-    const reference =
-      last === null ? openedAt : openedAt === null ? last : Math.max(last, openedAt);
-    return reference !== null && deps.now() - reference > LATE_ROWS_MS;
-  }
-
-  /**
-   * End an offer's wait once, saying how long the rows were offered and why that ended: the
-   * reader asked for them, the tree closed with them still offered, or a later answer brought
-   * back the rows drawn.
-   *
-   * @param {"reader" | "closed" | "withdrawn"} why
-   */
-  function endOffer(why) {
-    if (withheld && heldSince !== null) {
-      deps.held?.("lateRows", deps.now() - heldSince, why);
-    }
-    heldSince = null;
-  }
-
-  /** Draw the rows the tree offered: the reader asked for them. */
-  function reveal() {
-    if (withheld) {
-      endOffer("reader");
-      withheld = false;
-      offerFloats = false;
-      rebuild();
-      render();
-    }
-  }
-
   // Compared without its rows, which their version stands for.
   function render() {
     if (disposed) {
       return;
     }
     const next = model();
-    lineShown = next.line !== null || next.loading || (next.offer !== null && !next.offerFloats);
     const key = JSON.stringify({ ...next, rows: null });
     if (key !== painted) {
       painted = key;
@@ -846,21 +776,9 @@ export function createFileTreeController(deps, options) {
     settleAnchor();
   }
 
-  /**
-   * Whether the rows held would draw the rows drawn now, the same rows in the same order, as a
-   * refresh that changes nothing does: drawing such a change moves nothing.
-   */
-  function drawsSameRows() {
-    const held = holder.rows();
-    if (rows.length === 0 || held.length === 0 || expansion === null || shared === null) {
-      return false;
-    }
-    const next = shared.visibleRows(shared.buildFileTree(held), expansion);
-    return next.length === rows.length && next.every((row, at) => row.id === rows[at]?.id);
-  }
-
   /** The tree again, from the rows held: the first rows decide which folders start open. */
   function rebuild() {
+    listVersion += 1;
     const held = shared === null ? [] : holder.rows();
     if (shared !== null && expansion === null && held.length > 0 && envelope !== null) {
       expansion = initialExpansion(envelope, options.autoExpandFiles);
@@ -882,11 +800,12 @@ export function createFileTreeController(deps, options) {
   // Replies belong to one visible visit. Cancellation releases the GET immediately even
   // when its transport takes time to abort; an old finally cannot release a newer read.
   function cancelRequests() {
-    generation += 1;
+    readRevision += 1;
     inflight?.abort();
     inflight = null;
+    refreshRequest?.abort();
+    refreshRequest = null;
     polling = false;
-    asking = false;
   }
 
   // A previous visible visit may still be awaiting its POST response. Its reply
@@ -946,28 +865,14 @@ export function createFileTreeController(deps, options) {
   }
 
   /**
-   * A change to the rows held, drawn or held for the reader. A late change to rows already
-   * drawn waits for the reader: a list's further pages and a refresh that replaces it. A tree
-   * with no rows drawn has nothing to move, so its first rows are drawn whenever they come, as
-   * the reader who expanded it expects.
+   * Apply any change to the rows held immediately so the drawn tree always reflects the
+   * latest file list without requiring a manual reveal action.
    *
    * @param {boolean} changed
    * @returns {boolean} *changed*
    */
   function take(changed) {
-    if (changed && withheld && drawsSameRows()) {
-      // A later answer brought back the rows drawn: the offer has nothing to show.
-      endOffer("withdrawn");
-      withheld = false;
-      offerFloats = false;
-      rebuild();
-    } else if (changed && rows.length > 0 && (withheld || (late() && !drawsSameRows()))) {
-      if (!withheld) {
-        offerFloats = !lineShown;
-        heldSince = deps.now();
-      }
-      withheld = true;
-    } else if (changed) {
+    if (changed) {
       rebuild();
     }
     return changed;
@@ -993,12 +898,11 @@ export function createFileTreeController(deps, options) {
           return;
         }
       }
-      const response = await deps.request("GET", `${FILES_ROUTE}?${holder.query()}`, {
-        signal: controller.signal,
-      });
+      const response = await source.read(holder.query(), controller.signal);
       if (inflight !== controller || controller.signal.aborted || !live()) {
         return;
       }
+      readRevision += 1;
       if (response.status === 200 && isFilesEnvelope(response.body)) {
         envelope = response.body;
         error = null;
@@ -1008,14 +912,18 @@ export function createFileTreeController(deps, options) {
           again = true;
         }
       } else {
-        error = unavailableText("The list of files");
+        error = { operation: "read", message: unavailableText("The list of files") };
       }
     } catch {
       if (inflight !== controller || controller.signal.aborted || !live()) {
         return;
       }
-      error =
-        shared === null ? "The changed files could not be drawn." : "The server did not answer.";
+      readRevision += 1;
+      error = {
+        operation: "read",
+        message:
+          shared === null ? "The changed files could not be drawn." : "The server did not answer.",
+      };
     } finally {
       if (inflight === controller) {
         inflight = null;
@@ -1037,61 +945,77 @@ export function createFileTreeController(deps, options) {
    * @param {boolean} retry A press of Retry, which the server's window does not hold.
    */
   async function ask(retry) {
-    if (!live() || asking) {
+    if (!live() || refreshRequest !== null) {
       return;
     }
-    const mine = generation;
-    asking = true;
+    const controller = new AbortController();
+    const askedRevision = readRevision;
+    refreshRequest = controller;
     missingSettled = false;
     askedAt = deps.now();
     render();
+    let applied = false;
     try {
-      const response = await deps.request("POST", FILES_REFRESH_ROUTE, {
-        body: { number, retry },
-      });
-      if (mine !== generation || !live()) {
+      const response = await source.refresh(retry, controller.signal);
+      if (controller.signal.aborted || !live()) {
         return;
       }
-      const answer = /** @type {{files?: unknown, error?: unknown} | null} */ (response.body);
-      if (
-        (response.status === 202 || response.status === 200) &&
-        answer !== null &&
-        isFilesEnvelope(answer.files)
-      ) {
-        // Its envelope has no rows: it says how the list stands, and the rows held stay,
-        // unless it says there is no list, as an absent read does, or lists no files at all,
-        // which no read could add a row to. Either is taken as a read's answer would be.
-        envelope = { ...answer.files, rows: [] };
-        if (envelope.listed_from === null || listsNoFiles(envelope)) {
-          take(holder.accept(whole(envelope)));
+      if (readRevision === askedRevision) {
+        applied = true;
+        const answer = /** @type {{files?: unknown, code?: unknown} | null} */ (response.body);
+        if (
+          (response.status === 202 || response.status === 200) &&
+          answer !== null &&
+          isFilesEnvelope(answer.files)
+        ) {
+          // Its envelope has no rows: it says how the list stands, and the rows held stay,
+          // unless it says there is no list, as an absent read does, or lists no files at all,
+          // which no read could add a row to. Either is taken as a read's answer would be.
+          envelope = { ...answer.files, rows: [] };
+          if (envelope.listed_from === null || listsNoFiles(envelope)) {
+            take(holder.accept(whole(envelope)));
+          }
+          missingSettled =
+            envelope.listed_from === null && !envelope.refreshing && envelope.state !== "pending";
+          // An acknowledgement carries no rows and cannot resolve a comparison read that
+          // failed while this request was in flight. Its Retry still belongs to that read.
+          if (error?.operation !== "read") {
+            error = null;
+          }
+        } else {
+          const code = answer !== null && typeof answer.code === "string" ? answer.code : null;
+          error = {
+            operation: "refresh",
+            message: refreshRefusedText("The refresh of the list of files", code),
+          };
         }
-        missingSettled =
-          envelope.listed_from === null && !envelope.refreshing && envelope.state !== "pending";
-        error = null;
-      } else {
-        const said = answer !== null && typeof answer.error === "string" ? answer.error : null;
-        error = refreshRefusedText("The refresh of the list of files", said);
       }
     } catch {
-      if (mine !== generation || !live()) {
+      if (controller.signal.aborted || !live()) {
         return;
       }
-      error = "The request to list the files failed.";
+      if (readRevision === askedRevision) {
+        applied = true;
+        error = { operation: "refresh", message: "The request to list the files failed." };
+      }
     } finally {
-      if (mine === generation) {
-        asking = false;
+      if (refreshRequest === controller) {
+        refreshRequest = null;
       }
     }
     render();
-    // An answer that says the list holds files the tree has none of is read at once.
-    scheduleNext(rowsDue());
+    if (applied) {
+      // An answer that says the list holds files the tree has none of is read at once.
+      scheduleNext(rowsDue());
+    }
   }
 
   /**
-   * Expansion reads the cache first, then asks once a window for a missing or stale list.
+   * Expansion reads the cache first. A plain list refreshes once per freshness window.
+   * A stack owns admission for the individual member jobs its list still needs.
    */
   function askIfDue() {
-    if (!live() || error !== null || envelope === null || envelope.refreshing) {
+    if (!live() || error !== null || envelope === null) {
       return;
     }
     if (envelope.reason === "not_github") {
@@ -1101,10 +1025,12 @@ export function createFileTreeController(deps, options) {
       return;
     }
     const windowMs = envelope.fresh_for_s * 1000;
-    if (askedAt !== null && deps.now() - askedAt < windowMs) {
-      return;
+    const due =
+      source.refreshDue?.() ??
+      (!envelope.refreshing && (askedAt === null || deps.now() - askedAt >= windowMs));
+    if (due) {
+      void ask(false);
     }
-    void ask(false);
   }
 
   /**
@@ -1268,8 +1194,6 @@ export function createFileTreeController(deps, options) {
         }
         render();
       }
-      // Opening is the reader's own: rows the line offered are drawn.
-      reveal();
       if (opens || envelope === null) {
         void poll();
       } else {
@@ -1277,14 +1201,12 @@ export function createFileTreeController(deps, options) {
         scheduleNext();
       }
     },
-    reveal,
     collapse() {
       if (disposed || !expanded) {
         return;
       }
       expanded = false;
       stopOpening("closed");
-      endOffer("closed");
       clearTimer();
       cancelRequests();
       clearWalk();
@@ -1448,7 +1370,6 @@ export function createFileTreeController(deps, options) {
     },
     /** Focus the row that takes Tab, as Right from the pull request's row does. */
     enter() {
-      reveal();
       if (disposed || !expanded || anchor === null) {
         return false;
       }
@@ -1460,8 +1381,9 @@ export function createFileTreeController(deps, options) {
       if (disposed) {
         return Promise.resolve();
       }
+      const readAgain = envelope === null || error?.operation === "read";
       error = null;
-      if (envelope === null) {
+      if (readAgain) {
         render();
         return poll();
       }
@@ -1476,7 +1398,6 @@ export function createFileTreeController(deps, options) {
     dispose() {
       disposed = true;
       stopOpening("closed");
-      endOffer("closed");
       clearTimer();
       clearWalk();
       cancelRequests();
@@ -1484,7 +1405,6 @@ export function createFileTreeController(deps, options) {
     snapshot: () => ({
       expanded,
       opening,
-      withheld,
       rows: rows.length,
       held: holder.rows().length,
       anchor,

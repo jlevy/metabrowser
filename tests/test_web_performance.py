@@ -5,10 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from devtools.web_performance import (
     blocking_issues,
     budget_issues,
     load_performance_config,
+    nearest_rank_percentile,
+    series_budget_issues,
     validity_issues,
 )
 
@@ -318,3 +322,168 @@ def test_incomplete_deferred_file_catalog_fails() -> None:
     issues = budget_issues(_valid_run(file_catalog_incomplete=1), config)
 
     assert {issue.metric for issue in blocking_issues(issues)} == {"file_catalog_incomplete"}
+
+
+def test_first_row_series_tail_gate_passes_isolated_vm_outlier_and_fails_real_regressions() -> None:
+    config = load_performance_config(BUDGETS)
+
+    # Single-run budget_issues emits a non-blocking series-tail-exceedance for first_row_ms.
+    single = budget_issues(_valid_run(first_row_ms=598), config)
+    assert [issue.code for issue in single] == ["series-tail-exceedance"]
+    assert blocking_issues(single) == []
+
+    # Shared-VM campaign shape matching exp-153: median 158 vs 165 ms, p95 271 vs 285 ms,
+    # and 1 isolated 598 ms host-stall outlier out of 20 runs passes the prospective gate.
+    control_runs = [_valid_run(first_row_ms=165) for _ in range(18)] + [
+        _valid_run(first_row_ms=285),
+        _valid_run(first_row_ms=310),
+    ]
+    candidate_runs = [_valid_run(first_row_ms=158) for _ in range(18)] + [
+        _valid_run(first_row_ms=271),
+        _valid_run(first_row_ms=598),
+    ]
+    issues = series_budget_issues(candidate_runs, config, control_runs=control_runs)
+    assert blocking_issues(issues) == []
+    assert nearest_rank_percentile([float(r["first_row_ms"]) for r in candidate_runs], 95.0) == 271
+
+    # Multiple arms breaching 350 ms (2/20 = 10% -> p95 > 350 ms) still fails.
+    two_breaches = [
+        *candidate_runs[:-2],
+        _valid_run(first_row_ms=410),
+        _valid_run(first_row_ms=598),
+    ]
+    p95_issues = series_budget_issues(two_breaches, config, control_runs=control_runs)
+    assert {issue.code for issue in blocking_issues(p95_issues)} == {"series-p95-exceeded"}
+
+    # Median regression above 350 ms fails both median and p95.
+    slow_median = [_valid_run(first_row_ms=360) for _ in range(20)]
+    med_issues = series_budget_issues(slow_median, config, control_runs=control_runs)
+    assert {"series-median-exceeded", "series-p95-exceeded", "series-paired-ratio-exceeded"} <= {
+        issue.code for issue in blocking_issues(med_issues)
+    }
+
+    # Paired regression above 1.3x fails even while staying below 350 ms absolute.
+    regressed_paired = [_valid_run(first_row_ms=240) for _ in range(20)]
+    paired_issues = series_budget_issues(regressed_paired, config, control_runs=control_runs)
+    assert {issue.code for issue in blocking_issues(paired_issues)} == {
+        "series-paired-ratio-exceeded"
+    }
+
+    # On small local runs (n = 3), nearest-rank p95 equals max, so 1/3 at 598 ms fails.
+    small_control = [_valid_run(first_row_ms=165) for _ in range(3)]
+    small_candidate = [
+        _valid_run(first_row_ms=158),
+        _valid_run(first_row_ms=160),
+        _valid_run(first_row_ms=598),
+    ]
+    small_issues = series_budget_issues(small_candidate, config, control_runs=small_control)
+    assert {issue.code for issue in blocking_issues(small_issues)} == {"series-p95-exceeded"}
+
+
+def test_series_tail_edge_cases_and_config_validation(tmp_path: Path) -> None:
+    config = load_performance_config(BUDGETS)
+
+    # Empty candidate list produces no crash and no issues; nearest_rank_percentile rejects empty.
+    assert series_budget_issues([], config, control_runs=[_valid_run(first_row_ms=160)]) == []
+    with pytest.raises(ValueError, match="at least one value"):
+        nearest_rank_percentile([], 95.0)
+
+    # n=1 works cleanly.
+    assert (
+        blocking_issues(
+            series_budget_issues(
+                [_valid_run(first_row_ms=180)],
+                config,
+                control_runs=[_valid_run(first_row_ms=160)],
+            )
+        )
+        == []
+    )
+    assert {
+        issue.code
+        for issue in blocking_issues(
+            series_budget_issues(
+                [_valid_run(first_row_ms=400)],
+                config,
+                control_runs=[_valid_run(first_row_ms=160)],
+            )
+        )
+    } == {"series-median-exceeded", "series-p95-exceeded", "series-paired-ratio-exceeded"}
+
+    # Zero control values and zero control median never divide by zero.
+    zero_controls = [_valid_run(first_row_ms=0) for _ in range(3)]
+    assert (
+        blocking_issues(
+            series_budget_issues(
+                [_valid_run(first_row_ms=200) for _ in range(3)],
+                config,
+                control_runs=zero_controls,
+            )
+        )
+        == []
+    )
+    mixed_zero_controls = [
+        _valid_run(first_row_ms=0),
+        _valid_run(first_row_ms=100),
+        _valid_run(first_row_ms=100),
+    ]
+    mixed_issues = series_budget_issues(
+        [_valid_run(first_row_ms=200) for _ in range(3)],
+        config,
+        control_runs=mixed_zero_controls,
+    )
+    assert {issue.code for issue in blocking_issues(mixed_issues)} == {
+        "series-paired-ratio-exceeded"
+    }
+    assert any("condition median ratio" in issue.message for issue in mixed_issues)
+
+    # Unequal condition lengths use condition median ratio cleanly.
+    unequal_issues = series_budget_issues(
+        [_valid_run(first_row_ms=220) for _ in range(4)],
+        config,
+        control_runs=[_valid_run(first_row_ms=150) for _ in range(3)],
+    )
+    assert {issue.code for issue in blocking_issues(unequal_issues)} == {
+        "series-paired-ratio-exceeded"
+    }
+    assert any("condition median ratio" in issue.message for issue in unequal_issues)
+
+    # Differing missing indices in same-length lists must NOT misalign elementwise pairs.
+    cand_missing = [
+        _valid_run(first_row_ms=None),
+        _valid_run(first_row_ms=100),
+        _valid_run(first_row_ms=200),
+    ]
+    ctrl_missing = [
+        _valid_run(first_row_ms=200),
+        _valid_run(first_row_ms=100),
+        _valid_run(first_row_ms=None),
+    ]
+    # Elementwise zip of non-nulls would pair (100/200=0.5, 200/100=2.0) -> median 1.25;
+    # condition median ratio is 150/150 = 1.0 (never silently misaligned).
+    misaligned = series_budget_issues(cand_missing, config, control_runs=ctrl_missing)
+    assert [issue.code for issue in misaligned] == ["metric-missing"]
+
+    # Reject p95_maximum and paired_ratio_maximum when aggregation is every_run.
+    base_toml = BUDGETS.read_text(encoding="utf-8")
+    bad_p95 = tmp_path / "bad-p95.toml"
+    bad_p95.write_text(
+        base_toml.replace(
+            "[metrics.long_task_max_ms]\n",
+            "[metrics.long_task_max_ms]\np95_maximum = 200\n",
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="p95_maximum is only valid when aggregation"):
+        load_performance_config(bad_p95)
+
+    bad_ratio = tmp_path / "bad-ratio.toml"
+    bad_ratio.write_text(
+        base_toml.replace(
+            "[metrics.long_task_max_ms]\n",
+            "[metrics.long_task_max_ms]\npaired_ratio_maximum = 1.3\n",
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="paired_ratio_maximum is only valid when aggregation"):
+        load_performance_config(bad_ratio)

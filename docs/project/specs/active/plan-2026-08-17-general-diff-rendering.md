@@ -20,6 +20,9 @@ Older module names, routes, and core-placement discussion below record the origi
 design. Working-tree and index comparisons and their staleness are the
 [Git-status plan](plan-2026-08-26-git-status-and-working-tree-diffs.md) (`mb-097x`).
 Broader presets, `/compare/`, and patch anchoring remain outside this delivered subset.
+A stack’s combined comparison, two commits restricted to the files the stack’s layers
+change, is planned in
+[Whole-Stack Review](../done/plan-2026-11-24-stack-review.md#the-combined-comparison).
 
 ## Overview
 
@@ -257,7 +260,8 @@ emitted shape and `validate_manifest`, `validate_file_patch`,
 The [repository-library plan](plan-2026-08-11-open-repo-from-git-url.md) owns durable
 Git objects, publication, and worktree materialization; its `mb-jlon` extraction owns
 provider jobs and selected-ref fetching.
-The [GitHub provider plan](../done/plan-2026-08-27-github-provider-and-pull-requests.md)
+The
+[GitHub provider plan](../archive/plan-2026-08-27-github-provider-and-pull-requests.md)
 owns PR metadata, the bounded PR index, and selected-PR bundles.
 The diff service consumes resolved object IDs and remains independent of how those
 objects arrived.
@@ -458,20 +462,18 @@ sessions (#349): `GET github/pull-rendered-diff`, `diff/markdown_projection.py`,
 The rendered answer keeps the server’s current subject in place: its images load from
 the admitted pair’s image route, and its links to files of the head are their `/view/`
 addresses, which the page keeps only while it shows the head
-([View on branch](plan-2026-11-17-view-on-branch.md)). Each side is parsed once by
-KPress’s own MarkdownIt core, and every top-level block is rendered from its own tokens,
-so a block’s source range is the token map that rendered it; a test checks the joined
-blocks against KPress’s `parse_markdown`. One changed list item or quoted paragraph is
-shown on its own, and changed words are marked by a bounded word diff whose span must
-occur exactly once in the changed source lines.
-These remain readable only in Source:
-
-- raw HTML, including inline tags such as `<br>` (HTML comments are allowed),
-- task lists, whose checkbox the inert render drops,
-- footnotes, and
-- documents past the projection’s budgets: 48 KiB of Markdown across both sides, 256 `[`
-  per side, 2,000 tokens per side, 2,400 rendered nodes, and nesting 32 deep, each
-  measured beside its constant in `diff/markdown_projection.py`.
+([View on branch](../done/plan-2026-11-17-view-on-branch.md)). Each side is parsed once
+by KPress’s own MarkdownIt core, and every top-level block is rendered from its own
+tokens, so a block’s source range is the token map that rendered it; a test checks the
+joined blocks against KPress’s `parse_markdown`. One changed list item or quoted
+paragraph is shown on its own, and changed words are marked by a bounded word diff whose
+span must occur exactly once in the changed source lines.
+Documents past the projection’s budgets, each measured beside its constant in
+`diff/markdown_projection.py`, remain readable only in Source.
+A footnote’s note renders where its definition is written, numbered as the Document view
+numbers it.
+Each side reads as the Document view reads it, so bytes that are not UTF-8, a
+NUL, and lines that end at a carriage return alone render too.
 
 Math (`$…$`) and Mermaid sources render as literal text, because the projection renders
 with math and diagrams off, and code blocks are not highlighted, because the inert
@@ -585,7 +587,7 @@ markers.
 #### Full File at the Reviewed Revision
 
 **Status:** Superseded on 2026-11-17 by
-[View on branch](plan-2026-11-17-view-on-branch.md).
+[View on branch](../done/plan-2026-11-17-view-on-branch.md).
 The standalone revision page this section specified (`GET github/pull-snapshot`) is
 deleted: a changed file opens at the pull request’s head in the main UI, and the old
 side, a merge base on no branch, has no control.
@@ -620,7 +622,7 @@ flag. The scoped viewer must take its trust policy from the admitted snapshot.
 If the original snapshot is unavailable, show that state instead of resolving a branch
 or reading the live file.
 Read full blobs from the
-[shared Git cache](plan-2026-11-02-pr-review-mirror-and-checkout.md#shared-loading-contract-for-pr-review).
+[shared Git cache](../done/plan-2026-11-02-pr-review-mirror-and-checkout.md#shared-loading-contract-for-pr-review).
 Do not fetch diff patches from GitHub or cache a duplicate copy of the repository.
 
 #### Acceptance
@@ -775,7 +777,9 @@ No Git involvement.
 - [x] `src/metabrowser/builtin_plugins/diff/diff-model.js` and
   `src/metabrowser/builtin_plugins/diff/diff-view.js`: unified rendering, sticky file
   headers, every availability state (`mb-snkb`, `mb-ao1d`)
-- [ ] Hunk context expansion (`mb-hhmb`)
+- [x] Hunk context expansion: a hunk’s separator opens the unchanged lines between hunks
+  ([Context Between Hunks](../../architecture/arch-diff-pipeline.md#context-between-hunks),
+  `mb-zz81`)
 - [x] Golden fixtures: a corpus of patches including pathological and malformed cases
   (`tests/test_diff_patch_file.py`)
 
@@ -850,9 +854,9 @@ Those results retain the shared byte bound and do not justify an aggregate cap o
 worker. `@pierre/diffs` and `@git-diff-view/core` still offer material advantages for
 virtualization and worker tokenization, not for this completed slice.
 Phase 4 now uses a focused VS Code algorithm port for intraline refinement.
-Context expansion, whitespace controls, and virtualization remain on this plan and
-`mb-hhmb`; they can trigger another measured dependency review if their implementation
-cost justifies one.
+Whitespace controls and virtualization remain on this plan and `mb-hhmb`, and context
+expansion has landed (`mb-zz81`); they can trigger another measured dependency review if
+their implementation cost justifies one.
 
 [Historical Diff View Spike Results](../../research/archive/research-2026-07-18-diff-view-spike-results.md)
 preserves an earlier prototype comparison of both libraries, server-rendered HTML, and
@@ -1251,7 +1255,7 @@ Git-status plan specifies.
 - [Historical Diff View Spike Results](../../research/archive/research-2026-07-18-diff-view-spike-results.md)
 - [Browser Contributor Toolchain and Distribution](../../research/research-2026-07-18-browser-contributor-toolchain.md)
 - [Git graph nav panel and read-only Git API](../done/plan-2026-08-06-git-graph-view.md)
-- [Rendering large content](../../../large-content-rendering.md)
+- [Rendering large content](../../../arch-large-content-rendering.md)
 - [File Patch Formats](../../research/archive/research-2026-08-19-file-patch-formats.md)
 - [Git `diff-highlight`](https://github.com/git/git/tree/master/contrib/diff-highlight)
 - [VS Code default diff computer at the reviewed revision](https://github.com/microsoft/vscode/tree/77f86f3d3a05cf5d6f765705e816341c918b7dae/src/vs/editor/common/diff/defaultLinesDiffComputer)

@@ -213,10 +213,10 @@ function skippedNotice(log, mb) {
   if (skipped === 0) {
     return null;
   }
+  // Why each was skipped is the route's (`skipped`), for an agent.
   return notice(
-    `${mb.formatInteger(skipped)} ${skipped === 1 ? "line was" : "lines were"} not read: ` +
-      "a torn last line, a record of another schema version, a record with no usable time, " +
-      "or a line that is not a record. Raw JSON shows every line.",
+    `${mb.formatInteger(skipped)} ${skipped === 1 ? "line was" : "lines were"} not read. ` +
+      "Raw JSON shows every line.",
   );
 }
 
@@ -329,7 +329,7 @@ function detail(row) {
     fact("Open records", String(row.opens ?? 0));
   }
   if (row.orphan === true) {
-    fact("Started", "before this file: the span above it is in an earlier segment");
+    fact("Started", "before this file: the span above it is in an earlier file");
   }
   const body = make("div", "event-log-detail", [facts]);
   const attrs = JSON.stringify(row.attrs, null, 2);
@@ -337,6 +337,64 @@ function detail(row) {
     body.append(make("pre", "event-log-attrs", [attrs]));
   }
   return body;
+}
+
+/** @type {WeakMap<HTMLElement, Animation>} */
+const departingDetails = new WeakMap();
+
+/**
+ * Keep the row and button mounted while its detail travels. A closed detail
+ * is immediately inert, and is removed when its own CSS transition settles.
+ * @param {HTMLElement} shown
+ * @param {EventRow} row
+ * @param {boolean} open
+ * @param {boolean} [animate]
+ */
+function setRowDetail(shown, row, open, animate = false) {
+  const head = shown.firstElementChild;
+  head?.setAttribute("aria-expanded", String(open));
+  const last = /** @type {HTMLElement | null} */ (shown.lastChild);
+  const body = last?.classList?.contains("event-log-detail-disclosure") ? last : null;
+  if (open) {
+    if (body) {
+      departingDetails.delete(body);
+      body.inert = false;
+    } else {
+      const arriving = make(
+        "div",
+        `event-log-detail-disclosure disclosure-slide${animate ? " disclosure-slide-enter" : ""}`,
+        [make("div", "disclosure-slide-content", [detail(row)])],
+      );
+      shown.append(arriving);
+      if (animate) {
+        arriving.getAnimations?.();
+        arriving.classList.remove("disclosure-slide-enter");
+      }
+    }
+  } else if (body) {
+    body.inert = true;
+    const flight = animate
+      ? body
+          .getAnimations?.()
+          .find(
+            (item) =>
+              "transitionProperty" in item && item.transitionProperty === "grid-template-rows",
+          )
+      : undefined;
+    if (!flight) {
+      departingDetails.delete(body);
+      body.remove();
+      return;
+    }
+    departingDetails.set(body, flight);
+    const finish = () => {
+      if (departingDetails.get(body) === flight) {
+        departingDetails.delete(body);
+        body.remove();
+      }
+    };
+    void flight.finished.then(finish, finish);
+  }
 }
 
 /**
@@ -451,7 +509,7 @@ function rowElement(mb, row, options) {
     }
   }
   if (options.open) {
-    shown.append(detail(row));
+    setRowDetail(shown, row, true);
   }
   return shown;
 }
@@ -483,12 +541,16 @@ function frame(container, filterable) {
  * @param {unknown} error
  */
 function showFailure(parts, error) {
-  const status = /** @type {{status?: number, payload?: {error?: string}}} */ (error);
-  const reason =
-    status?.payload?.error ??
-    (error instanceof Error ? error.message : "The log could not be read.");
+  // The route's `error` is its reader sentence; its `detail`, and an exception's own text,
+  // are the console's (docs/design-system-messages.md, "Where the Detail Goes").
+  const answer = /** @type {{payload?: {error?: unknown}}} */ (error)?.payload;
+  const said =
+    typeof answer?.error === "string" && answer.error
+      ? answer.error
+      : "Could not read the event log.";
+  console.error("metabrowser event log: the view could not be read", error);
   parts.summary.replaceChildren();
-  parts.body.replaceChildren(notice(`Could not read the event log: ${reason}`, "error"));
+  parts.body.replaceChildren(notice(said, "error"));
 }
 
 /**
@@ -591,10 +653,11 @@ export function mountEventLogView(container, ctx, mb, view) {
     parts.body.replaceChildren();
   };
 
-  /** What shows while a read is out: nothing, with a note for assistive technology. */
+  const pendingLog = mb.createLoadingProgress("missing", "Reading the event log");
   const loading = () => {
-    parts.body.className = "event-log-body preview-empty mb-delayed-loading";
-    parts.body.replaceChildren(make("span", "sr-only", ["Reading the event log…"]));
+    if (pendingLog.parentNode !== parts.body) {
+      parts.body.replaceChildren(pendingLog);
+    }
   };
 
   // ── Timeline ──────────────────────────────────────────────────────────────────
@@ -608,7 +671,7 @@ export function mountEventLogView(container, ctx, mb, view) {
    * took 82 ms at 400 rows, 181 at 1,000, 364 at 2,000, and 793 at 5,000, a cost in the
    * rows held and not in the rows added. A page of 200 rows is 2,771 nodes.
    *
-   * @type {Map<string, {signature: string, node: HTMLElement}>}
+   * @type {Map<string, {signature: string, node: HTMLElement, open: boolean}>}
    */
   let drawn = new Map();
 
@@ -619,10 +682,7 @@ export function mountEventLogView(container, ctx, mb, view) {
   const lineIdentity = (line) => {
     if (line.kind === "row") {
       const row = line.row;
-      return [
-        `row:${row.key}`,
-        `${line.depth}|${line.open}|${row.matched}|${row.children}|${row.below}`,
-      ];
+      return [`row:${row.key}`, `${line.depth}|${row.matched}|${row.children}|${row.below}`];
     }
     if (line.kind === "more") {
       return [`more:${line.parent ?? ""}`, `${line.depth}|${line.remaining}|${line.loading}`];
@@ -646,12 +706,14 @@ export function mountEventLogView(container, ctx, mb, view) {
     }
     if (line.kind === "more") {
       const more = make("button", "btn event-log-more", [
-        line.loading ? "Reading…" : `Show more (${mb.formatInteger(line.remaining)} left)`,
+        `Show more (${mb.formatInteger(line.remaining)} left)`,
       ]);
       more.setAttribute("type", "button");
       more.style.setProperty("--event-log-depth", String(line.depth));
       if (line.loading) {
         more.setAttribute("disabled", "");
+        more.setAttribute("aria-busy", "true");
+        more.append(mb.createLoadingProgress("updating", "Reading more log entries"));
       }
       more.addEventListener(
         "click",
@@ -664,7 +726,8 @@ export function mountEventLogView(container, ctx, mb, view) {
     return failed;
   };
 
-  const paintTimeline = () => {
+  /** @param {string} [toggledKey] */
+  const paintTimeline = (toggledKey) => {
     const extent = figure(head.extent_ms) ?? 0;
     const lines = flatten(timeline);
     if (lines.length === 0 && wantsPage(timeline, null) === false) {
@@ -683,10 +746,12 @@ export function mountEventLogView(container, ctx, mb, view) {
     for (const line of lines) {
       const [identity, signature] = lineIdentity(line);
       const held = drawn.get(identity);
-      now.set(identity, {
-        signature,
-        node: held?.signature === signature ? held.node : buildLine(line, extent),
-      });
+      const reused = held?.signature === signature;
+      const node = reused ? held.node : buildLine(line, extent);
+      if (reused && line.kind === "row" && line.open !== held.open) {
+        setRowDetail(node, line.row, line.open, line.row.key === toggledKey);
+      }
+      now.set(identity, { signature, node, open: line.kind === "row" && line.open });
     }
     // Only what changed is touched: the nodes both lists share at their start and their
     // end stay where they are, and the nodes between are swapped. Reading a page adds rows
@@ -785,10 +850,10 @@ export function mountEventLogView(container, ctx, mb, view) {
   const toggleTimelineRow = (row) => {
     const kept = hasFocus(drawn.get(`row:${row.key}`)?.node.childNodes[0]);
     const open = toggleRow(timeline, row.key);
+    paintTimeline(row.key);
     if (open && (row.children ?? 0) > 0 && wantsPage(timeline, row.key)) {
       void loadLevel(row.key);
     }
-    paintTimeline();
     if (kept) {
       focusHead(drawn.get(`row:${row.key}`)?.node);
     }
@@ -950,20 +1015,15 @@ export function mountEventLogView(container, ctx, mb, view) {
     return bars;
   };
 
-  /**
-   * Open or close a row of a list, and draw the list again, with the keyboard where it was.
-   *
-   * @param {EventRow} picked
-   * @param {() => void} repaint
-   */
-  const toggleListed = (picked, repaint) => {
-    const kept = hasFocus(rowNodes.get(picked.key)?.childNodes[0]);
-    if (opened.delete(picked.key) === false) {
+  /** @param {EventRow} picked */
+  const toggleListed = (picked) => {
+    const open = !opened.delete(picked.key);
+    if (open) {
       opened.add(picked.key);
     }
-    repaint();
-    if (kept) {
-      focusHead(rowNodes.get(picked.key));
+    const node = rowNodes.get(picked.key);
+    if (node) {
+      setRowDetail(node, picked, open, true);
     }
   };
 
@@ -997,7 +1057,7 @@ export function mountEventLogView(container, ctx, mb, view) {
         open: opened.has(row.key),
         bar: { left: 0, width: Math.max(MIN_BAR, lengthShare(row.elapsed_ms, longest)) },
         showPath: true,
-        onToggle: (picked) => toggleListed(picked, () => paintLatency(answer)),
+        onToggle: toggleListed,
         onShow: showInTimeline,
       });
       rowNodes.set(row.key, node);
@@ -1199,7 +1259,7 @@ export function mountEventLogView(container, ctx, mb, view) {
     // work is not known to be stuck, and the heading does not say it was.
     parts.body.append(
       heading(
-        continues ? "Not ended in this segment" : "Still running when the log ended",
+        continues ? "Not ended in this file" : "Still running when the log ended",
         mb.formatInteger(count(unfinished.total)),
       ),
     );
@@ -1208,7 +1268,7 @@ export function mountEventLogView(container, ctx, mb, view) {
     } else if (continues) {
       parts.body.append(
         notice(
-          "The server went on logging in a later segment, which may hold the end of this work.",
+          "The log continues in a later file, which may hold the end of this work.",
           "neutral",
         ),
       );
@@ -1219,7 +1279,7 @@ export function mountEventLogView(container, ctx, mb, view) {
         open: opened.has(row.key),
         bar: { left: 0, width: 1 },
         showPath: true,
-        onToggle: (picked) => toggleListed(picked, () => paintErrors(answer)),
+        onToggle: toggleListed,
         onShow: showInTimeline,
       });
       rowNodes.set(row.key, node);
@@ -1229,9 +1289,7 @@ export function mountEventLogView(container, ctx, mb, view) {
     const reported = list(reports.examples).map(record);
     if (reported.length === 0) {
       parts.body.append(
-        make("p", "event-log-cause-line", [
-          "No page reported a request or wait failing. A page's reports say what it saw, not why, so the causes above come first.",
-        ]),
+        make("p", "event-log-cause-line", ["No page reported a request or wait failing."]),
       );
     } else {
       parts.body.append(

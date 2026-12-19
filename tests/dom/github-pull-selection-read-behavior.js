@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // One selection reads a pull request's record once: the exact production Pulls controller
 // opens the exact production page controller, which joins the read the row's peek started
 // or takes the answer it just gave. Time, timers, and every answer are the session's, so a
@@ -149,10 +150,10 @@ async function story(panel, page, script) {
 async function run() {
   const panel = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pulls-panel.js")).href
-  );
+  ).then(withOperationalRequests);
   const page = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   const [first, second] = list.body.rows.map((row) => row.number);
   const facts = {};
 

@@ -312,7 +312,6 @@
 }
 
 .log-event-raw {
-  display: none;
   max-height: 400px;
   overflow-y: auto;
   border-top: 1px solid var(--border);
@@ -326,8 +325,4 @@
   font-family: var(--font-mono);
   font-size: var(--mono-block-font-size);
   line-height: 1.5;
-}
-
-.log-event.expanded .log-event-raw {
-  display: block;
 }

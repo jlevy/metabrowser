@@ -260,7 +260,7 @@ The server-topology brief’s recommendations, in brief:
 - **One front door for agents,** `metab TARGET --present`, which hands off to the app
   through LaunchServices, navigates a live page, starts a server and opens a browser, or
   prints a link, and reports which.
-  Sandboxed agents run it outside their sandbox, as an excluded or approved command.
+  Sandboxed agents run it outside their sandbox or through an optional MCP adapter.
 
 ## Implementation Plan
 
@@ -315,8 +315,8 @@ The steps run in this order, which the beads record as dependencies:
 5. **Engine gate** (`mb-gvtw`): the WebKit measurement gate the packaging brief sets
    before the Swift shell grows further.
    The large-content cases measured in Chrome (see
-   [rendering large content](../../../large-content-rendering.md)) are run in the app’s
-   `WKWebView` and recorded beside the Chrome numbers with their method, and
+   [rendering large content](../../../arch-large-content-rendering.md)) are run in the
+   app’s `WKWebView` and recorded beside the Chrome numbers with their method, and
    `window.print()` and drag and drop are checked by hand.
    A failure goes back to the brief’s fallback, Electron, before steps 6 and 7.
 
@@ -326,13 +326,13 @@ The steps run in this order, which the beads record as dependencies:
    measured cause and a core fix (`mb-551q`, merged in jlevy/metabrowser#367). After it,
    the gate’s Load more row still measured 2.25 to 2.46 times Chrome (the
    jlevy/metabrowser#367 record), and the first-click probe 2.45 to 2.51 times
-   ([rendering large content](../../../large-content-rendering.md)), because the column
-   is laid out again when the gutter gains a digit (`mb-dl7d`). The gate reruns under
-   normal conditions (`mb-76nv`). The binary view’s forced layout is tracked separately
-   (`mb-pzy2`). The gate’s checks also found that the page’s Print button and a dropped
-   file did nothing; jlevy/metabrowser#359 fixed both (`mb-j3eu`, `mb-3h2m`). Steps 6
-   and 7 went ahead meanwhile; whether the failures that remain after the rerun call for
-   the fallback is the owner’s decision.
+   ([rendering large content](../../../arch-large-content-rendering.md)), because the
+   column is laid out again when the gutter gains a digit (`mb-dl7d`). The gate reruns
+   under normal conditions (`mb-76nv`). The binary view’s forced layout is tracked
+   separately (`mb-pzy2`). The gate’s checks also found that the page’s Print button and
+   a dropped file did nothing; jlevy/metabrowser#359 fixed both (`mb-j3eu`, `mb-3h2m`).
+   Steps 6 and 7 went ahead meanwhile; whether the failures that remain after the rerun
+   call for the fallback is the owner’s decision.
 
 6. **Setup:** the first run without `metab` (`mb-su30`), the version policy (`mb-895s`),
    and the disk-image notice (`mb-3n79`), as Phase 5 describes, and both flows in the
@@ -343,8 +343,8 @@ The steps run in this order, which the beads record as dependencies:
    through `NSDocumentController`, behind the Dock menu and File > Open Recent, which
    replaced the app’s own list in `UserDefaults`. **Superseded on 2026-11-18 for File >
    Open Recent:** it now lists `metab`’s recent targets
-   ([Phase 4](#phase-4-recent-targets-and-the-switcher)), and only the Dock menu is
-   still macOS’s list.
+   ([Phase 4](#phase-4-recent-targets-the-switcher-and-the-mcp-adapter)), and only the
+   Dock menu is still macOS’s list.
 
 8. **Independent review** (`mb-niod`): the strong tier reviews the upgraded app (senior,
    security, and correctness), and every finding is addressed, with follow-up rounds
@@ -406,11 +406,6 @@ Outside the milestone, each for a stated reason:
 
 ### Phase 3: Host Mode, the Registry, and the Agent Front Door
 
-The [host mode plan](plan-2026-11-18-host-mode.md) designs this phase for any host, a
-browser tab and VS Code as well as the app, and orders its steps; the owner took its
-decisions on 2026-11-19, and its HM-1 A split the host mode and registry beads below.
-This section keeps the beads and the rules that plan cites as settled.
-
 A release-scoped slice of the front door, delivered through LaunchServices before host
 mode, with GitHub URLs in the app, is
 [Opening Anything from the CLI and the App](plan-2026-11-17-open-anything-from-cli-and-app.md).
@@ -422,9 +417,8 @@ one with a live server the app can attach to.
 For any other root, the app starts a server as its own child only after the user
 confirms that root in the app.
 
-- [ ] Host mode, generalizing the VS Code host design (`mb-x4y5`): a ready line after
-  bind (`mb-hhzd`, `mb-wpel`), sticky ports (`mb-e74k`), a stdin token (`mb-qzny`), and
-  idle exit (`mb-k3yz`), one bead, `mb-qzny`, until 2026-11-19; its stdin-EOF exit
+- [ ] Host mode: a ready line after bind, sticky ports, a stdin token, and idle exit
+  (`mb-qzny`), generalizing the VS Code host design (`mb-x4y5`); its stdin-EOF exit
   already ships as `metab --exit-on-eof` (jlevy/metabrowser#366). No client’s
   credential, the app’s web views included, is a cookie, since a page can send a cookie
   to every port on its host whatever its data store or host name.
@@ -432,22 +426,17 @@ confirms that root in the app.
   only to requests for the page’s own origin, with redirects refused; host mode also
   gates the first page load and the event stream (the topology brief’s Tokens across
   ports) and passes the cross-port check under Testing Strategy.
-- [ ] The live-server registry (`mb-baee`, once part of `mb-5xi4`) with a per-root
-  find-or-start lock (`mb-5xi4`).
+- [ ] The live-server registry with a per-root find-or-start lock (`mb-5xi4`).
 - [ ] Control verbs on an owner-only socket: identity, present, clients, close
-  (`mb-1zyp`). The host mode plan’s
-  [Reaching a Gated Server](plan-2026-11-18-host-mode.md#reaching-a-gated-server) maps
-  each to a route: `present` is `POST /api/ui/intents`, and `clients`, named `viewers`,
-  is `GET /api/ui/viewers`, with `GET /api/ui/viewer` beside it.
-- [ ] Pages follow `navigate` events and reload once on a new boot id (`mb-54r1`). By
-  the same mapping, `navigate` is the `ui.intent` event on a viewer’s stream.
+  (`mb-1zyp`).
+- [ ] Pages follow `navigate` events and reload once on a new boot id (`mb-54r1`).
 - [ ] The agent front door, `metab TARGET --present`, which reports a declined
   confirmation as blocked (`mb-idri`).
 - [ ] The app’s `metabrowser://` scheme, rendezvous handler, and attach, with that
   confirmation (`mb-rtgh`).
 - [ ] The skill uses the front door and documents sandbox settings (`mb-ko5d`).
 
-### Phase 4: Recent Targets and the Switcher
+### Phase 4: Recent Targets, the Switcher, and the MCP Adapter
 
 #### Recent Targets
 
@@ -508,11 +497,19 @@ The owner asked, on 2026-11-18:
    back at launch, Retry, Restart Server, and an upgrade’s restart do not record, so the
    app starts those servers with `METABROWSER_RECORD_RECENT=0`. The same variable keeps
    benchmark, test, and development servers out of the list, also the owner’s decision.
+   **Superseded by `mb-1q02`:** a serve records itself only when run at a terminal or
+   told to, so the agents’, tests’, and tools’ serves that had crowded out the user’s
+   opens record nothing.
+   The app records every open itself, once, with `metab ROOT --recent-add` as it shows
+   it, and starts every server with `METABROWSER_RECORD_RECENT=0`; a restore is still
+   not an open. [What Records](../../architecture/arch-recent-targets.md#what-records)
+   has the rules.
 5. **Repository windows are recent targets.** jlevy/metabrowser#539 kept them out of
    Open Recent because the app registered only folders with macOS. The server it starts
    for a link now records the repository, with no code in the app, so that rule is
-   dropped. The app lists a repository entry once its build opens links, which it knows
-   from `MetabrowserOpensURLs` in its `Info.plist`, the key that pull request adds.
+   dropped. Since `mb-1q02` the app records it, as it records every open (decision 4).
+   The app lists a repository entry once its build opens links, which it knows from
+   `MetabrowserOpensURLs` in its `Info.plist`, the key that pull request adds.
    Repository windows still stay out of the saved session, which names folders by path.
 6. **The list lives in the configuration directory**, in a file of its own beside
    `config.yml`: `recent-targets.yml`. The owner decided this on 2026-11-18. It is
@@ -577,12 +574,7 @@ The owner asked, on 2026-11-18:
 This replaces the “persist recent and added roots in `metab`” half of `mb-a5ru`. What is
 left of that bead is the route below and which roots skip Phase 3’s confirmation.
 
-#### The Switcher
-
-The host mode plan’s
-[HM-3](plan-2026-11-18-host-mode.md#decision-hm-3-a-mode-or-a-route), decided
-2026-11-19, answers the same question of the listing of live servers that the switcher
-reads: a `metab` mode now, and a route only once host mode’s credential exists.
+#### The Switcher and the MCP Adapter
 
 - [ ] A route that serves recent targets to a page, for a switcher in the browser, once
   the security model says what a page may learn of the user’s other roots: a route would
@@ -593,12 +585,10 @@ reads: a `metab` mode now, and a route only once host mode’s credential exists
   shell-only exemption.
   The app’s native switching (a window that shows any open folder, the title as a
   chooser, and a switcher panel) is
-  [its own plan](plan-2026-11-18-macos-folder-switching.md), which needs neither the
-  route nor the registry, and takes a shell-only exemption, `app.folder-chooser`, until
-  the registry exists.
-
-An MCP adapter over the registered routes (`mb-5lgp`) is an optional idea for later, and
-nothing depends on it.
+  [its own plan](../done/plan-2026-11-18-macos-folder-switching.md), which needs neither
+  the route nor the registry, and takes a shell-only exemption, `app.folder-chooser`,
+  until the registry exists.
+- [ ] An optional MCP stdio adapter over registered routes (`mb-5lgp`).
 
 ### Phase 5: Setup, Runtime, and Updates
 
@@ -633,12 +623,15 @@ The two standard setup flows come first; see the
 - [ ] A clean-account matrix for both flows, on macOS 26 and later, admin and standard
   accounts, with and without the Command Line Tools (`mb-5fp7`).
 - [ ] Optional: a separate bundle id for release-rehearsal builds (`mb-nneo`).
-- [ ] The project-plugin trust spec (`mb-m1mw`).
+- [ ] The project-plugin trust spec (`mb-m1mw`), now the Repository Plugins design and
+  Phase 4 of
+  [Plugin sources, process isolation, and out-of-process plugin environments](plan-2026-11-12-plugin-sources.md),
+  whose Phase 2 extends the app’s plugin settings and whose Phase 0 has `metab --doctor`
+  report a state home that differs between a Terminal and the app’s servers.
 - [ ] Later, once both flows pass: `metab` installs, reports, and removes the app from
   the notarized release ZIP, verifying it itself because a command-line download carries
   no quarantine (`mb-92d9`), with the ZIP and a release manifest beside the DMG
-  (`mb-5jr9`) and a bundle-id lookup filtered to Applications folders (`mb-56nq`, which
-  shipped as `find_app` in `cli/present.py` for `--present`).
+  (`mb-5jr9`) and a bundle-id lookup filtered to Applications folders (`mb-56nq`).
 
 ### Phase 6: Measured Follow-Ups
 
@@ -696,7 +689,6 @@ The two standard setup flows come first; see the
   [Native macOS App](../../research/research-2026-11-08-macos-app-packaging.md),
   [Server Topology, Lifecycle, and Agent Handoff](../../research/research-2026-11-10-native-app-server-topology.md),
   [Setup Flows for `metab` and the Native macOS App](../../research/research-2026-11-11-uv-and-macos-app-install.md)
-- Plans: [Host Mode](plan-2026-11-18-host-mode.md), Phase 3 for any host
 - Code: `apps/macos/README.md`, `skills/metabrowser/SKILL.md`,
   [Views, Models, and Routes](../../architecture/arch-views-models-routes.md)
 - tbd guidelines: `macos-webview-shell-patterns`, `desktop-python-runtime-patterns`,

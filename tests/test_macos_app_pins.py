@@ -25,6 +25,7 @@ import re
 import tomllib
 from pathlib import Path
 from typing import Any, cast, get_args
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -42,7 +43,7 @@ from metabrowser.cache.projection import MAX_PAGE_LIMIT, sources_response
 from metabrowser.cache.records import canonical_now
 from metabrowser.cli import clone_report
 from metabrowser.cli.clone_report import LOG_INTERVAL_S, CloneReport, saying_while_waiting
-from metabrowser.cli.doctor import STORAGE_OVERRIDES
+from metabrowser.cli.doctor import LAUNCH_STORAGE_OVERRIDES, STORAGE_OVERRIDES
 from metabrowser.cli.present import (
     MINIMUM_METAB_KEY,
     OPENS_URLS_KEY,
@@ -105,18 +106,9 @@ def _minimum_metab() -> tuple[int, int, int]:
     return major, minor, patch
 
 
-def test_the_apps_minimum_metab_is_a_minor_release() -> None:
-    """The minimum is ``X.Y.0`` (``docs/publishing.md#choosing-a-version``), and a checkout
-    reports the next minor release as its development version, so it can meet it. With the
-    default patch bump a checkout past 0.12.0 reported ``0.12.1.devN``, below ``0.13.0``.
-    """
+def test_a_checkout_reports_the_next_minor_release() -> None:
+    """A checkout must meet a runtime requirement raised to the next minor release."""
 
-    minimum = _minimum_metab()
-    assert minimum[2] == 0, (
-        f"MetabRequirement.minimumRelease is {list(minimum)}, a patch release: a change "
-        "the app needs ships in a new minor or major release "
-        "(docs/publishing.md#choosing-a-version), so the minimum is X.Y.0"
-    )
     tool = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]
     assert tool["uv-dynamic-versioning"]["bump"] == {"enable": True, "index": 1}, (
         "a checkout must report the next minor release as its development version, so it "
@@ -142,7 +134,7 @@ def test_the_apps_minimum_metab_is_released_or_next() -> None:
     release meets it, or the app would send users to an upgrade PyPI cannot satisfy.
 
     The latest release is the first ``## X.Y.Z`` heading in ``CHANGELOG.md``, which the
-    release-preparation pull request adds before the tag (``docs/publishing.md``).
+    release-preparation pull request adds before the tag (``docs/dev-publishing.md``).
     """
 
     headings = re.findall(
@@ -266,12 +258,16 @@ def test_the_app_declares_its_minimum_metab_for_the_doctor() -> None:
     assert info.get(MINIMUM_METAB_KEY) == ".".join(str(part) for part in _minimum_metab())
 
 
-def test_the_apps_servers_get_no_storage_variable() -> None:
-    """``ChildEnvironment.passedThrough`` passes none of ``STORAGE_OVERRIDES``.
+def test_the_apps_servers_get_the_storage_variables_the_doctor_expects() -> None:
+    """``ChildEnvironment.passedThrough`` passes none of ``STORAGE_OVERRIDES`` and every one
+    of ``LAUNCH_STORAGE_OVERRIDES``.
 
     The doctor's configuration and cache checks warn that a storage variable set in a
-    terminal names a directory the app's servers never read, because the app gives its
-    children none of them; a name added to the allowlist would make that warning false.
+    terminal names a directory the app's servers do not read, because the app gives its
+    children none of the first set, and of the second only what it was launched with, which
+    a terminal's ``export`` does not reach; the doctor the app runs sees that launch's own.
+    A name moved
+    between the allowlist and either set would make a warning false or miss one.
     The allowlist's one entry that is not a literal names the recent-targets variable.
     """
 
@@ -293,6 +289,7 @@ def test_the_apps_servers_get_no_storage_variable() -> None:
     }
     assert "HOME" in names, f"ChildEnvironment.passedThrough read as {sorted(names)}"
     assert not names & STORAGE_OVERRIDES
+    assert names >= LAUNCH_STORAGE_OVERRIDES
 
 
 def _elements(markup: dict[str, Any]) -> list[dict[str, Any]]:
@@ -329,6 +326,66 @@ def test_the_link_the_apps_script_takes_is_the_one_the_page_marks() -> None:
     assert link["tag"] == tag
     assert link["href"].startswith("https://github.com/")
     assert (link["target"], link["rel"]) == ("_blank", "noopener")
+
+
+def _marked(transcript: object, attribute: str) -> list[dict[str, Any]]:
+    """Every element of a session's transcript, as ``{tag, attributes}``, that carries
+    *attribute*, wherever in the transcript it is."""
+
+    found: list[dict[str, Any]] = []
+    if isinstance(transcript, dict):
+        element = cast("dict[str, Any]", transcript)
+        attributes = element.get("attributes")
+        if isinstance(attributes, dict) and attribute in attributes:
+            found.append(element)
+        for value in element.values():
+            found += _marked(value, attribute)
+    elif isinstance(transcript, list):
+        for value in cast("list[object]", transcript):
+            found += _marked(value, attribute)
+    return found
+
+
+def test_the_link_the_apps_open_file_script_takes_is_the_one_the_pdf_plugin_marks() -> None:
+    """``OpenFileRequests.attribute`` marks the ``pdf`` plugin's Open link, and its
+    ``action`` is the one the plugin asks the host descriptor about.
+
+    The app's user script takes a plain click on an ``a`` with that attribute, reads the
+    attribute's value as the link's subject and its ``download`` as the file's name, and
+    accepts only an ``href`` to ``/raw`` with one ``path``, which for ``filesystem`` it
+    resolves under the folder. The plugin draws the link only when the descriptor the app
+    defines names the action. So both are copies of the plugin's: renamed on one side
+    alone, Open would vanish from the app, or download through the save panel, with
+    every test of either side green.
+    """
+
+    attribute = _swift_value("Web/OpenFileRequests.swift", "attribute").strip('"')
+    action = _swift_value("Web/OpenFileRequests.swift", "action").strip('"')
+    source = (SHELL_CORE / "Web/OpenFileRequests.swift").read_text(encoding="utf-8")
+    subjects_block = re.search(r"enum Subject\b[^{]*\{(.*?)\n\s*\}", source, re.DOTALL)
+    assert subjects_block, "no `enum Subject` in OpenFileRequests.swift"
+    subjects = set(re.findall(r'case \w+ = "(\w+)"', subjects_block.group(1)))
+    assert subjects == {"filesystem", "git_revision"}, f"Request.Subject read as {subjects}"
+
+    plugin = (PYPROJECT.parent / "src/metabrowser/builtin_plugins/pdf/index.js").read_text(
+        encoding="utf-8"
+    )
+    assert re.search(rf'\bOPEN_FILE_MARKER = "{re.escape(attribute)}";', plugin)
+    assert re.search(rf'\bOPEN_FILE_ACTION = "{re.escape(action)}";', plugin)
+
+    marked = _marked(run_session("pdf-preview-session.js"), attribute)
+    assert {element["attributes"][attribute] for element in marked} == subjects
+    for element in marked:
+        assert element["tag"] == "a"
+        link = element["attributes"]
+        name = link["download"]
+        assert name and "/" not in name and name not in {".", ".."}, name
+        href = urlsplit(link["href"])
+        paths = parse_qs(href.query).get("path", [])
+        assert href.path == "/raw" and len(paths) == 1 and paths[0], link["href"]
+        if link[attribute] == "filesystem":
+            parts = paths[0].split("/")
+            assert not paths[0].startswith("/") and not {"", ".", ".."} & set(parts), paths[0]
 
 
 def _swift_samples(name: str, enum: str) -> set[str]:

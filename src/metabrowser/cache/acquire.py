@@ -52,8 +52,10 @@ from metabrowser.cache.layout import (
     preflight_layout,
     read_config,
     read_layout,
+    retain_cache_for_read,
 )
 from metabrowser.cache.lender import (
+    OVERLAY_FETCH_CONFIG,
     CheckoutRefusedError,
     Lender,
     LenderRefusal,
@@ -252,7 +254,8 @@ class RemoteAccessError(AcquisitionError):
 
 
 class RepositoryTooLargeError(RemoteAccessError):
-    """A provider refused a first clone over its size limit, which *detail* states."""
+    """A first clone refused before it starts because it would not leave the reserve free
+    on the cache's volume (``cache/free_space.py``), which *detail* states."""
 
     def __init__(self, source_url: str, *, detail: str) -> None:
         super().__init__("too_large", source_url, detail=detail)
@@ -291,20 +294,25 @@ class RefCaseCollisionError(ValidationFailedError):
     state: Final = "ref_case_collision"
 
 
-async def _refuse_case_collisions(git_dir: Path, names: tuple[str, ...]) -> None:
-    """Refuse a store whose refs a case-insensitive filesystem folded together.
+async def _refuse_case_collisions(
+    git_dir: Path, names: tuple[str, ...], *, cause: GitCommandError | None = None
+) -> None:
+    """Refuse a store whose refs a case-insensitive filesystem cannot hold apart.
 
     On such a filesystem ``refs/remotes/origin/Feature`` and ``…/feature`` are one loose
-    file: a non-atomic fetch keeps whichever it wrote last under the first name, and the
-    other name resolves to it too, so a URL could pin the wrong commit. Nothing is
-    published; a refresh reports the same state for its own fetch.
+    file, and Git's non-atomic fetch meets that in one of two ways. Git 2.50.1 keeps
+    whichever it wrote last under the first name and exits 0, so the other name resolves
+    to it too and a URL could pin the wrong commit. Git 2.56.1 writes the first, refuses
+    the other with a ``!`` line in its porcelain listing, and exits 1; *cause* is that
+    failure, whose listing still names both (measured 2026-11-23 on macOS). Either way
+    nothing is published; a refresh reports the same state for its own fetch.
     """
 
     colliding = case_colliding_refs(names)
     if colliding and await store_ignores_case(repository_store_target(git_dir=git_dir)):
         raise RefCaseCollisionError(
             f"the source {describe_case_collision(colliding)}; nothing was published"
-        )
+        ) from cause
 
 
 def _report(on_phase: PhaseReporter | None, phase: str) -> None:
@@ -579,6 +587,7 @@ async def acquire_into_staging(
                     prune=False,
                     progress=on_progress is not None,
                     negotiation=negotiation,
+                    config=OVERLAY_FETCH_CONFIG if lender is not None else (),
                 ),
                 git_dir=git_dir,
                 on_progress=on_progress,
@@ -588,6 +597,7 @@ async def acquire_into_staging(
                 raise PartialCloneSourceError(
                     "the source is a partial clone missing objects; clone it fully first"
                 ) from exc
+            await _refuse_case_collisions(git_dir, fetched_ref_names(exc.stdout), cause=exc)
             raise _classified(source, exc) or FetchFailedError(
                 "the fetch into staging failed"
             ) from exc
@@ -1046,6 +1056,25 @@ def _find_published(source: GitSource, home: Path) -> PublishedSource | None:
     )
 
 
+def store_last_fetch_at(published: PublishedSource) -> str | None:
+    """When *published*'s store last fetched its origin's branches, as its state records
+    it now; the time it had when it was published if the state cannot be read. Blocking and
+    bounded: one small record."""
+
+    try:
+        state = read_record(
+            published.home,
+            store_record(published.store_key, "state.yml"),
+            REPOSITORY_STORE_STATE_CONTRACT_ID,
+            shared="keep",
+        )
+    except (OSError, RecordError):
+        return published.last_fetch_at
+    if not isinstance(state, RepositoryStoreState):
+        return published.last_fetch_at
+    return state.last_fetch_at
+
+
 def cached_source(source: GitSource, home: Path) -> PublishedSource | None:
     """Read a healthy published source without a fetch, a Git process, or any cache write.
 
@@ -1059,7 +1088,8 @@ def cached_source(source: GitSource, home: Path) -> PublishedSource | None:
         return None
     validate_storage_separation(home)
     layout = read_layout(home, shared="keep")
-    if layout is None or layout.format != LAYOUT_FORMAT:
+    retained = retain_cache_for_read(home, layout=layout)
+    if not retained or layout is None or layout.format != LAYOUT_FORMAT:
         return None
     found = _find_published(source, home)
     if found is not None:
@@ -1080,8 +1110,11 @@ def source_slug(source: GitSource, home: Path) -> str:
     """
 
     source_id = source_identity(source.transport, source.normalized)
+    retained = retain_cache_for_read(home)
 
     def owner(candidate: str) -> str | None:
+        if not retained:
+            return None
         try:
             return _source_id_for_slug(home, candidate, shared="keep")
         except (OSError, PrivateStorageError, RecordError, ValidationFailedError):
@@ -1103,12 +1136,13 @@ def publish_unattached_source(source: GitSource, home: Path) -> tuple[Path, str]
     home's and the source's locks.
     """
 
-    preflight_layout(home)
+    layout = preflight_layout(home)
     source_id = source_identity(source.transport, source.normalized)
-    slug = source_slug(source, home)
-    if home.exists() and _source_id_for_slug(home, slug, shared="keep") == source_id:
-        # Published already, with a store or without.
-        return home, slug
+    if layout is not None and layout.format == LAYOUT_FORMAT:
+        slug = source_slug(source, home)
+        if _source_id_for_slug(home, slug, shared="keep") == source_id:
+            # Published already, with a store or without.
+            return home, slug
     home = open_cache(home).home
     slug, alias_lock = _claim_source_slug(home, source, source_id)
     try:
@@ -1161,9 +1195,10 @@ async def acquire_source(
     A hit inspects an existing home without fetching or opening the cache, so it
     does not require the acquisition Git floor or owner-write on the home, and it
     makes no network request. It may try to record ``last_opened_at``; a failed write
-    is dropped and the hit still returns. A miss checks the Git floor and then lets
-    each provider refuse the first clone (the GitHub provider's size check) before
-    ``open_cache``, so neither refusal creates the application home or completes an
+    is dropped and the hit still returns. A miss checks the Git floor and then
+    refuses a first clone that does not borrow from a checkout when the cache's volume has
+    less than the free-space reserve, and lets each provider refuse it (the GitHub
+    provider's size check), before ``open_cache``, so no refusal creates the application home or completes an
     empty directory into an ``f03`` skeleton. A miss that is allowed to fetch then
     opens the cache (and sweeps staging) and fetches, telling *on_phase* each phase
     as it starts and *on_progress* how far the fetch has got. A future layout is refused
@@ -1196,7 +1231,7 @@ async def acquire_source(
         source, checkout, on_note, allow_clone_fallback=allow_clone_fallback
     )
     if lender is None:
-        await check_first_clone(source)
+        await check_first_clone(source, home=home)
     home = (await run_lock_section(functools.partial(open_cache, home))).home
     with await _reserve_acquisition(source, home, on_note):
         found = await run_lock_section(functools.partial(_find_for_acquisition, source, home))
@@ -1217,7 +1252,7 @@ async def acquire_source(
                 raise CheckoutRefusedError(str(exc)) from exc
             # The origin's format is known only after the phase line was printed.
             _note(on_note, f"{exc}; cloning instead")
-            await check_first_clone(source)
+            await check_first_clone(source, home=home)
             staged = await acquire_into_staging(
                 source,
                 home=home,
@@ -1278,7 +1313,10 @@ async def wait_for_source_reservation(source: GitSource, *, home: Path) -> None:
     """
 
     source_id = source_identity(source.transport, source.normalized)
-    if not (home / source_acquisition_lock_name(source_id)).exists():
+    if (
+        not await asyncio.to_thread(retain_cache_for_read, home)
+        or not (home / source_acquisition_lock_name(source_id)).exists()
+    ):
         return
     with await _reserve_acquisition(source, home):
         pass
@@ -1477,6 +1515,7 @@ def _find_for_acquisition(source: GitSource, home: Path) -> PublishedSource | No
         open_cache(home)
         layout = read_layout(home, shared="keep")
     if layout is not None:
+        retain_cache_for_read(home, layout=layout)
         found = _find_published(source, home)
         if found is not None:
             if config_missing:

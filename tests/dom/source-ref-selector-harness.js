@@ -53,7 +53,8 @@ async function settle() {
 /**
  * Injected browser facilities for one page: requests wait for the step to answer them.
  *
- * @param {{view: string | null}} page The page's pathname.
+ * @param {{view: string | null, tab?: string, manualOrigin?: boolean}} page The page's pathname, and the main tab
+ *   in front, Files unless it says otherwise.
  */
 function createPage(page) {
   const log = [];
@@ -63,14 +64,27 @@ function createPage(page) {
   const navigated = [];
   let model = null;
   let renders = 0;
+  const listings = new Map();
+  let originRead = false;
 
   const deps = {
     request(method, route, body, signal) {
       const line =
         body === undefined ? `${method} ${route}` : `${method} ${route} ${JSON.stringify(body)}`;
       log.push(line);
+      // Sessions about navigation use a fetch that finishes before its next refs read.
+      // The origin lifecycle session drives both requests itself instead. Both answers
+      // are recorded from the real routes, and no response shape is invented here.
+      if (!page.manualOrigin && method === "POST" && route === "/api/source/refresh") {
+        originRead = true;
+        return Promise.resolve(recorded.refresh_started);
+      }
+      if (originRead && method === "GET" && listings.has(route)) {
+        originRead = false;
+        return Promise.resolve(listings.get(route));
+      }
       return new Promise((resolve, reject) => {
-        const request = { route, resolve };
+        const request = { route, resolve, reject };
         waiting.push(request);
         // As fetch does: an aborted request settles at once with an AbortError.
         signal?.addEventListener("abort", () => {
@@ -96,10 +110,12 @@ function createPage(page) {
       model = next;
       renders += 1;
     },
-    navigate(href) {
-      navigated.push(href);
+    // A landing that is a history entry's state, the Commits tab's, prints the state.
+    navigate(href, state) {
+      navigated.push(state === undefined ? href : `${href} ${JSON.stringify(state)}`);
     },
     currentView: () => page.view,
+    tab: () => page.tab ?? "files",
   };
 
   return {
@@ -108,7 +124,21 @@ function createPage(page) {
     async answer(recording, index = 0) {
       assert(waiting.length > index, "no request is waiting for an answer");
       const [request] = waiting.splice(index, 1);
-      request.resolve({ status: recording.status, etag: null, body: recording.body });
+      const response = { status: recording.status, etag: null, body: recording.body };
+      if (recording.status === 200 && recording.body?.refs) {
+        listings.set(request.route, response);
+      }
+      request.resolve(response);
+      await settle();
+    },
+    /**
+     * Fail the oldest waiting request as `fetch` does when the server is gone: a server
+     * that answers has no failure to record for it.
+     */
+    async fail(index = 0) {
+      assert(waiting.length > index, "no request is waiting to fail");
+      const [request] = waiting.splice(index, 1);
+      request.reject(new TypeError("Failed to fetch"));
       await settle();
     },
     async fireTimer(delayMs = selectorRuntime.FILTER_DELAY_MS) {
@@ -151,21 +181,23 @@ function committedOf(seconds) {
 
 // What the selector would show, one line per row, so a transcript reads as the page does:
 // a row's name, its commit's short ID, and when the commit was made. A checkout's selector
-// adds what a mirror's has none of: the lists it offers, its working-tree row, named by
-// the folder's path, the checked-out branch's badge, each row's chip, and its offer to
-// reload.
+// adds what a mirror's has none of: the tabs it offers, its working tree's entry, named
+// by the branch or commit HEAD is on and the folder's path, which the Working tree tab
+// shows, the checked-out branch's badge, each row's chip, and its offer to reload.
 function paintOf(model) {
   if (model === null) {
     return null;
   }
   const checkout = model.workingTree !== null;
-  const stale = model.stale === null ? {} : { stale: `${model.stale} [Reload]` };
+  const stale = model.stale === null ? {} : { stale: `${model.stale} [Reload page]` };
   if (model.removed) {
     return { removed: true };
   }
+  // The row is its label and the chooser's button, whatever the page shows.
   if (!model.open) {
     return { button: model.button, open: false, ...stale };
   }
+  const tree = model.workingTree;
   return {
     button: model.button,
     open: true,
@@ -174,19 +206,35 @@ function paintOf(model) {
     ...(model.pullRequests === null ? {} : { pullRequests: pullRequestsOf(model.pullRequests) }),
     ...(checkout
       ? {
-          workingTree: `Working tree${model.workingTree.location === "" ? "" : `: ${model.workingTree.location} (kept whole: ${model.workingTree.base})`}${model.workingTree.current ? " [current]" : ""}`,
+          workingTree: `Working tree${tree.branch !== null ? ` on ${tree.branch}` : tree.commit !== null ? ` at ${tree.commit}` : ""}${tree.location === "" ? "" : `: ${tree.location} (kept whole: ${tree.base})`}${tree.current ? " [current]" : ""}`,
           lists: model.kinds,
         }
       : {}),
     kind: model.kind,
     query: model.query,
+    progress: model.progress,
     loading: model.loading,
     switching: model.switching,
     rows: model.rows.map(
       (row) =>
-        `${row.name} ${row.commit} ${committedOf(row.committedAt)}${row.default ? " [default]" : ""}${row.checkedOut ? " [checked out]" : ""}${row.current ? " [current]" : ""}${checkout ? ` (${row.chip} chip)` : ""}${pullsOf(row)}`,
+        `${row.name} ${row.commit} ${committedOf(row.committedAt)}${row.default ? " [default]" : ""}${row.checkedOut ? " [checked out]" : ""}${row.current ? " [current]" : ""}${row.own ? ` [${row.own.text}]` : ""}${checkout ? ` (${row.chip} chip)` : ""}${pullsOf(row)}`,
     ),
+    // What a row's tooltip says where the reader's own `origin/<branch>` is not where the
+    // origin's branch is. Absent where no row says so.
+    ...(model.rows.some((row) => row.own)
+      ? {
+          own: model.rows.filter((row) => row.own).map((row) => `${row.name}: ${row.own.tip}`),
+        }
+      : {}),
     note: model.note,
+    // What a checkout's list says of the store its origin's refs are read from, with
+    // when that store was fetched: the page shows it as an age, so the transcript prints
+    // the time itself. Absent where no list reads a store.
+    ...(model.origin === null || model.origin === undefined
+      ? {}
+      : {
+          origin: model.origin,
+        }),
     error: model.error,
     ...stale,
   };

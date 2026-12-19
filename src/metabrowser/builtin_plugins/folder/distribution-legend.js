@@ -16,10 +16,8 @@
 
 /**
  * Bind *list*, an empty `<ul class="file-type-summary-legend">`, to *hover*. The legend
- * is rebuilt whole on each update: it is at most a handful of items with nothing
- * focusable in them, so there is no state in it to keep but the hover an entry under the
- * pointer holds, which it lets go of first, and the mark the hover puts on its family's
- * entry, which it draws again last.
+ * keeps its entries across equivalent rollups so a stationary pointer keeps its tooltip.
+ * When the entries or their population change, release the hover before replacing them.
  *
  * @param {HTMLElement} list
  * @param {{paint(element: HTMLElement, key: string): void}} palette
@@ -30,6 +28,10 @@ export function createDistributionLegend(list, palette, hover) {
   let held = null;
   /** @type {HTMLElement | null} */
   let marked = null;
+  /** @type {ReadonlyArray<SummaryLegendEntry>} */
+  let previous = [];
+  /** @type {DistributionPopulation | null} */
+  let previousPopulation = null;
 
   /**
    * Let go of the hover an entry under the pointer holds, as the entry is about to leave
@@ -69,6 +71,24 @@ export function createDistributionLegend(list, palette, hover) {
    *   a family gives an entry's tooltip.
    */
   function update(entries, population) {
+    if (
+      population === previousPopulation &&
+      entries.length === previous.length &&
+      entries.every((entry, i) => {
+        const last = previous[i];
+        return (
+          entry.key === last.key &&
+          entry.kind === last.kind &&
+          entry.paletteKey === last.paletteKey &&
+          entry.label === last.label &&
+          entry.percent === last.percent
+        );
+      })
+    ) {
+      return;
+    }
+    previous = entries;
+    previousPopulation = population;
     release();
     marked = null;
     list.hidden = entries.length === 0;

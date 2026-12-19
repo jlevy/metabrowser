@@ -27,24 +27,26 @@ The setup checks that end the report depend on the host, so they are elided here
 
 ```console
 $ metab --plugins
-NAME           SOURCE   KINDS                   REQUIRES      VIEWS  HOOKS
--------------  -------  ----------------------  ------------  -----  ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-agents         builtin  agent-log,agent-thread  structured    8      charts,catalog,sessions,session,records,live
-binary         builtin  -                       -             1      chunk
-delimited      builtin  delimited               table         2      -
-diff           builtin  diff                    structured    1      document,children,comparison
-event-log      builtin  event-log               agents        5      timeline,slowest,kinds,errors
-folder         builtin  -                       markdown      2      -
-fsqlite        builtin  sqlite-store            sqlite,table  3      info,schema,children
-github         builtin  -                       markdown      2      pull,pull-refresh,pull-cores-prepare,pull-comparison,pull-image,pull-rendered-diff,pull-size,pull-timeline,pull-markdown,pulls,pulls-refresh,stacks,stacks-refresh,stack-change,labels,labels-refresh,pull-files,pull-files-summary,pull-files-refresh,pulls-prefetch,cache-clear,status
-html           builtin  html                    -             2      -
-image          builtin  -                       -             1      -
-markdown       builtin  markdown,mermaid        -             4      -
-sqlite         builtin  sqlite                  table         3      info,schema,children
-structured     builtin  structured              table         3      parsed
-table          builtin  -                       -             0      tables,schema,rows,record,card
-text           builtin  -                       -             1      -
-unknown-jsonl  builtin  -                       agents        2      -
+NAME           SOURCE   KINDS                   REQUIRES                 VIEWS  HOOKS
+-------------  -------  ----------------------  -----------------------  -----  -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+agents         builtin  agent-log,agent-thread  structured               8      charts,catalog,sessions,session,records,live
+binary         builtin  -                       -                        1      chunk
+delimited      builtin  delimited               table                    2      -
+diff           builtin  diff                    structured,pdf,markdown  1      document,children,comparison
+event-log      builtin  event-log               agents                   5      timeline,slowest,kinds,errors
+folder         builtin  -                       markdown                 2      -
+fsqlite        builtin  sqlite-store            sqlite,table             3      info,schema,children
+github         builtin  -                       markdown,diff            3      pull,pull-refresh,pull-cores-prepare,pull-comparison,pull-image,pull-rendered-diff,pull-size,pull-timeline,pull-markdown,guided-review,pulls,pulls-refresh,stacks,stacks-refresh,stack-change,stack,stack-comparison,labels,labels-refresh,pull-files,pull-files-summary,pull-statuses,pull-files-refresh,pulls-prefetch,cache-clear,status,gh-requests
+html           builtin  html                    -                        2      -
+image          builtin  -                       -                        1      -
+markdown       builtin  markdown,mermaid        pdf                      4      -
+pdf            builtin  pdf                     -                        1      preview,preview-image
+softschema     builtin  -                       structured,table         1      collection
+sqlite         builtin  sqlite                  table                    3      info,schema,children
+structured     builtin  structured              table                    3      parsed
+table          builtin  -                       -                        0      tables,schema,rows,record,card
+text           builtin  -                       -                        1      -
+unknown-jsonl  builtin  -                       agents                   2      -
 ? 0
 ```
 
@@ -66,6 +68,11 @@ $ metab --plugins --json
       ],
       "requires": [
         "structured"
+      ],
+      "python_requires": [
+        "cachetools",
+        "prettyfmt",
+        "starlette"
       ],
       "views": [
         "agents",
@@ -96,6 +103,9 @@ $ metab --plugins --json
       "static_root": "[BUILTIN]/binary",
       "kinds": [],
       "requires": [],
+      "python_requires": [
+        "starlette"
+      ],
       "views": [
         "bytes"
       ],
@@ -117,6 +127,7 @@ $ metab --plugins --json
       "requires": [
         "table"
       ],
+      "python_requires": [],
       "views": [
         "table",
         "source"
@@ -135,7 +146,12 @@ $ metab --plugins --json
         "diff"
       ],
       "requires": [
-        "structured"
+        "structured",
+        "pdf",
+        "markdown"
+      ],
+      "python_requires": [
+        "starlette"
       ],
       "views": [
         "diff"
@@ -159,6 +175,9 @@ $ metab --plugins --json
       ],
       "requires": [
         "agents"
+      ],
+      "python_requires": [
+        "starlette"
       ],
       "views": [
         "timeline",
@@ -186,6 +205,7 @@ $ metab --plugins --json
       "requires": [
         "markdown"
       ],
+      "python_requires": [],
       "views": [
         "overview",
         "treemap"
@@ -206,6 +226,9 @@ $ metab --plugins --json
       "requires": [
         "sqlite",
         "table"
+      ],
+      "python_requires": [
+        "starlette"
       ],
       "views": [
         "table",
@@ -228,13 +251,21 @@ $ metab --plugins --json
       "static_root": "[BUILTIN]/github",
       "kinds": [],
       "requires": [
-        "markdown"
+        "markdown",
+        "diff"
+      ],
+      "python_requires": [
+        "markdown-it-py",
+        "pydantic",
+        "softschema",
+        "starlette"
       ],
       "views": [
         "pull-request",
+        "pull-stack",
         "pull-request-list"
       ],
-      "view_count": 2,
+      "view_count": 3,
       "data_hooks": [
         "pull",
         "pull-refresh",
@@ -245,19 +276,24 @@ $ metab --plugins --json
         "pull-size",
         "pull-timeline",
         "pull-markdown",
+        "guided-review",
         "pulls",
         "pulls-refresh",
         "stacks",
         "stacks-refresh",
         "stack-change",
+        "stack",
+        "stack-comparison",
         "labels",
         "labels-refresh",
         "pull-files",
         "pull-files-summary",
+        "pull-statuses",
         "pull-files-refresh",
         "pulls-prefetch",
         "cache-clear",
-        "status"
+        "status",
+        "gh-requests"
       ],
       "disabled_data_hooks": []
     },
@@ -271,6 +307,7 @@ $ metab --plugins --json
         "html"
       ],
       "requires": [],
+      "python_requires": [],
       "views": [
         "preview",
         "source"
@@ -287,6 +324,7 @@ $ metab --plugins --json
       "static_root": "[BUILTIN]/image",
       "kinds": [],
       "requires": [],
+      "python_requires": [],
       "views": [
         "preview"
       ],
@@ -304,7 +342,10 @@ $ metab --plugins --json
         "markdown",
         "mermaid"
       ],
-      "requires": [],
+      "requires": [
+        "pdf"
+      ],
+      "python_requires": [],
       "views": [
         "rendered",
         "source",
@@ -313,6 +354,54 @@ $ metab --plugins --json
       ],
       "view_count": 4,
       "data_hooks": [],
+      "disabled_data_hooks": []
+    },
+    {
+      "name": "pdf",
+      "display_name": "PDF",
+      "version": "0.0.1",
+      "source": "builtin",
+      "static_root": "[BUILTIN]/pdf",
+      "kinds": [
+        "pdf"
+      ],
+      "requires": [],
+      "python_requires": [
+        "pypdfium2",
+        "starlette"
+      ],
+      "views": [
+        "preview"
+      ],
+      "view_count": 1,
+      "data_hooks": [
+        "preview",
+        "preview-image"
+      ],
+      "disabled_data_hooks": []
+    },
+    {
+      "name": "softschema",
+      "display_name": "SoftSchema Collections",
+      "version": "0.0.1",
+      "source": "builtin",
+      "static_root": "[BUILTIN]/softschema",
+      "kinds": [],
+      "requires": [
+        "structured",
+        "table"
+      ],
+      "python_requires": [
+        "softschema",
+        "starlette"
+      ],
+      "views": [
+        "table"
+      ],
+      "view_count": 1,
+      "data_hooks": [
+        "collection"
+      ],
       "disabled_data_hooks": []
     },
     {
@@ -326,6 +415,9 @@ $ metab --plugins --json
       ],
       "requires": [
         "table"
+      ],
+      "python_requires": [
+        "starlette"
       ],
       "views": [
         "table",
@@ -352,9 +444,17 @@ $ metab --plugins --json
       "requires": [
         "table"
       ],
+      "python_requires": [
+        "cachetools",
+        "frontmatter-format",
+        "json5",
+        "pyyaml",
+        "ruamel.yaml",
+        "starlette"
+      ],
       "views": [
-        "tree",
         "table",
+        "tree",
         "source"
       ],
       "view_count": 3,
@@ -371,6 +471,9 @@ $ metab --plugins --json
       "static_root": "[BUILTIN]/table",
       "kinds": [],
       "requires": [],
+      "python_requires": [
+        "starlette"
+      ],
       "views": [],
       "view_count": 0,
       "data_hooks": [
@@ -390,6 +493,7 @@ $ metab --plugins --json
       "static_root": "[BUILTIN]/text",
       "kinds": [],
       "requires": [],
+      "python_requires": [],
       "views": [
         "source"
       ],
@@ -407,6 +511,7 @@ $ metab --plugins --json
       "requires": [
         "agents"
       ],
+      "python_requires": [],
       "views": [
         "log",
         "raw"
@@ -425,13 +530,14 @@ $ metab --plugins --json
 
 ```console
 $ metab --plugin markdown
-name:         markdown
-display_name: Markdown
-version:      0.0.1
-sdk_version:  0.8
-source:       builtin
-static_root:  [BUILTIN]/markdown
-requires:     (none)
+name:            markdown
+display_name:    Markdown
+version:         0.0.1
+sdk_version:     0.8
+source:          builtin
+static_root:     [BUILTIN]/markdown
+requires:        pdf
+python_requires: (none)
 
 kinds:
   - id=markdown priority=0 match={'ext': '.md'}
@@ -452,7 +558,8 @@ assets in static_root:
   - diagram-frame.js
   - diagrams.js
   - dom-traversal.js
-  - github-localizer.js
+  - fenced-views.js
+  - frontmatter-view.js
   - index.js
   - inert-render.js
   - inert-toc.js
@@ -473,6 +580,7 @@ assets in static_root:
   - render-refusal.js
   - rendered.js
   - source.js
+  - structured-disclosure.js
   - toc-toggle.js
   - transclusion.js
   - wiki-enhancer.js
@@ -493,7 +601,10 @@ $ metab --plugin markdown --json
     "sdk_version": "0.8",
     "source": "builtin",
     "static_root": "[BUILTIN]/markdown",
-    "requires": [],
+    "requires": [
+      "pdf"
+    ],
+    "python_requires": [],
     "kinds": [
       {
         "id": "markdown",
@@ -568,7 +679,8 @@ $ metab --plugin markdown --json
       "diagram-frame.js",
       "diagrams.js",
       "dom-traversal.js",
-      "github-localizer.js",
+      "fenced-views.js",
+      "frontmatter-view.js",
       "index.js",
       "inert-render.js",
       "inert-toc.js",
@@ -589,6 +701,7 @@ $ metab --plugin markdown --json
       "render-refusal.js",
       "rendered.js",
       "source.js",
+      "structured-disclosure.js",
       "toc-toggle.js",
       "transclusion.js",
       "wiki-enhancer.js",
@@ -609,15 +722,17 @@ recorded on its own: the answer is on stdout, and stderr is empty.
 ```console
 $ metab --doctor 2>/dev/null
 metab --doctor: open_in browser (environment); --present looks for no app
-metab --doctor: 16 plugin(s) OK
+metab --doctor: 18 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
-  diff: requires structured
+  diff: requires structured, pdf, markdown
   event-log: requires agents
   folder: requires markdown
   fsqlite: requires sqlite, table
-  github: requires markdown
+  github: requires markdown, diff
+  markdown: requires pdf
+  softschema: requires structured, table
   sqlite: requires table
   structured: requires table
   unknown-jsonl: requires agents
@@ -642,7 +757,7 @@ $ metab --doctor >/dev/null
 $ metab --doctor --json 2>/dev/null
 {
   "ok": true,
-  "plugin_count": 16,
+  "plugin_count": 18,
   "problems": [],
   "open_in": {
     "value": "browser",

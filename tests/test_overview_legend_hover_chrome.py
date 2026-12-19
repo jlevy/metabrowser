@@ -14,6 +14,9 @@ motion. This holds that:
 - the entry's name and its dot each lift and grow its family's segment in every tally row,
   Files, Ignored, and Total, and its Details row while Details is open, and nothing else,
   grown twice over on the axis that carries no data;
+- the entry marks its family's cells in the compact treemap under the breakdown, and only
+  those, their pixels copied onto the marks canvas, which lifts and does not grow, every
+  cell inside the map and none moved;
 - the entry is marked: its dot lifted, its name in its family's ink at 4.5:1 or better on
   both pages, and every other entry at rest;
 - each marked bar and the entry's dot shimmer, by opacity alone, entered together in step;
@@ -21,15 +24,18 @@ motion. This holds that:
   left out, centered on the entry and clear of it; moving from the name to the dot changes
   nothing;
 - pointing at a segment lifts and grows it alone, marks its family's entry, and shows the
-  same counts under the family's name, centered on the segment and clear of it;
+  same counts under the family's category and name, centered on the segment and clear of it;
 - every grown bar clears the tracks beside it and the legend, no layout box moves under
   the hover, and every entry keeps its size;
 - under ``prefers-reduced-motion: reduce`` the marks still lift and grow, at once, with no
   transition and no shimmer;
 - Other draws nothing;
 - each Details group's heading leads with its category's icon, the glyph size and in the
-  heading's ink, standing in its rows' icon box, so its icon and name start where its
-  family rows' do (docs/design-system.md, "File-Type Category Icons").
+  heading's ink, with its family rows' icons and names indented equally beneath it
+  (docs/design-system.md, "File-Type Category Icons").
+- in both themes every concrete family's Details icon carries the shared palette and
+  matches navigation and inline-link icon ink; the icon ink has stronger contrast than
+  the corresponding chart fill, while category-heading icons keep their neutral ink.
 
 What the shimmer costs on the main thread, which it does not, is measured beside the tokens
 in ``static/styles.css``.
@@ -85,6 +91,8 @@ _FAMILIES = {
     "toml": 1,
 }
 _IGNORED = {"py": 2, "json": 3, "md": 1}
+# WCAG AA contrast for a meaningful graphical mark against its painted background.
+_ICON_CONTRAST = 3
 
 
 def _served_folder(root: Path) -> None:
@@ -108,7 +116,8 @@ def _free_port() -> int:
 # The Python family's tooltip on its legend entry, which shows the name, and on its segment,
 # which does not: its Total segment, the row the legend's shares are of with Show ignored on
 # (docs/design-system.md, "Aggregate Distributions").
-_PYTHON_TOOLTIP = {"legend": "6 files · 18 B", "segment": "Python 6 files · 18 B"}
+# On a segment, its category in the label type, which draws it in capitals, over the name.
+_PYTHON_TOOLTIP = {"legend": "6 files · 18 B", "segment": "CODE Python 6 files · 18 B"}
 _PYTHON_BARS = ["Files family:python", "Ignored family:python", "Total family:python"]
 _PYTHON_ENTRY = "legend family:python"
 # --viz-hover-grow in static/styles.css.
@@ -138,6 +147,13 @@ def _entry_marked(reading: dict[str, Any], label: str) -> None:
 
 def _tooltip_on(reading: dict[str, Any], label: str, anchor: str) -> None:
     assert reading["tooltip"] == _PYTHON_TOOLTIP[anchor], (label, reading)
+    # On the segment the family's icon leads its name, drawn at a glyph size; the entry,
+    # which shows the family, gives the counts alone.
+    icon = reading["tooltipIcon"]
+    if anchor == "segment":
+        assert icon is not None and icon["w"] >= 8 and icon["h"] >= 8, (label, reading)
+    else:
+        assert icon is None, (label, reading)
     placed = reading["tooltipOnAnchor"]
     # Centred on what the pointer is on, the legend entry or the segment, unless the
     # viewport's margin clamps it, and clear of it above or below.
@@ -164,8 +180,21 @@ def _shimmering(reading: dict[str, Any], label: str, together: bool = True) -> N
     assert reading["shimmer"]["oneStart"] == together, (label, reading)
 
 
+def _map_marked(reading: dict[str, Any], rest: dict[str, Any], label: str) -> None:
+    """The compact treemap's cells of the family marked, and only those: lifted, not grown,
+    inside the map, and not moved."""
+
+    shown = reading["map"]
+    assert shown["cells"] > 0 and shown["sampled"] > 0, (label, reading)
+    assert shown["marked"] and shown["marked"] == shown["family"], (label, reading)
+    assert shown["liftedNotGrown"] and shown["othersAtRest"], (label, reading)
+    assert shown["inside"], (label, reading)
+    assert shown["layout"] == rest["map"]["layout"], (label, "the map moved")
+
+
 def _nothing(reading: dict[str, Any], label: str) -> None:
     assert reading["marked"] == [], (label, reading)
+    assert reading["map"]["marked"] == [] and reading["map"]["inside"], (label, reading)
     assert reading["othersAtRest"], (label, reading)
     assert reading["otherEntriesAtRest"], (label, reading)
     assert reading["shimmer"]["on"] == [], (label, reading)
@@ -193,6 +222,25 @@ def test_a_legend_entry_hovers_its_familys_marks_in_chrome(
     print(result.stdout, result.stderr)
     measured: dict[str, Any] = json.loads(result.stdout.strip().splitlines()[-1])
 
+    for theme, reading in measured["iconColors"].items():
+        # The matrix covers normal Treemap fills. Filtered mark-layer hover can
+        # change the background independently of glyph ink; mb-zzu1 owns that gap.
+        for family in reading["paletteInks"]:
+            assert family["carriesPalette"], (theme, family)
+            for surface, ratio in family["contrasts"].items():
+                assert ratio >= _ICON_CONTRAST, (theme, family["family"], surface, ratio)
+        families = reading["families"]
+        assert len(families) == len(_FAMILIES), (theme, families)
+        assert any(family["family"] == "markdown" for family in families), (theme, families)
+        for family in families:
+            assert family["carriesPalette"], (theme, family)
+            assert family["color"] == family["nav"] == family["inline"] == family["svg"], (
+                theme,
+                family,
+            )
+            assert family["contrast"] > family["fillContrast"], (theme, family)
+        assert all(category["neutral"] for category in reading["categories"]), (theme, reading)
+
     # JSON and Python tie on files and bytes, TypeScript and YAML too, and the six families
     # of one file each, so the family ID orders each tie (file_type_legend.py): CSS, Go,
     # HTML, and Rust are named, which is nine, and Shell and TOML are in Other.
@@ -218,6 +266,7 @@ def test_a_legend_entry_hovers_its_familys_marks_in_chrome(
         _entry_marked(reading, step)
         _shimmering(reading, step)
         _tooltip_on(reading, step, "legend")
+        _map_marked(reading, rest, step)
         # Nothing moves under the hover, and the entry keeps its size.
         assert reading["layout"] == rest["layout"], step
         assert reading["entrySize"] == rest["entrySize"], step
@@ -234,7 +283,7 @@ def test_a_legend_entry_hovers_its_familys_marks_in_chrome(
     _nothing(measured["segmentLeft"], "off the segment")
 
     # Each Details group's heading leads with its category's icon, in the heading's ink,
-    # its icon and name on its family rows' columns (docs/design-system.md, "File-Type
+    # its family rows' icons and names inset equally (docs/design-system.md, "File-Type
     # Category Icons").
     headings = measured["detailsHeadings"]
     assert [heading["name"] for heading in headings["headings"]] == [
@@ -247,7 +296,8 @@ def test_a_legend_entry_hovers_its_familys_marks_in_chrome(
         assert icon is not None, heading
         assert icon["width"] == icon["height"] == headings["glyph"], heading
         assert icon["inHeadingInk"], heading
-        assert icon["fromRowGlyph"] == 0 and icon["nameFromRowName"] == 0, heading
+        assert icon["fromRowGlyph"] < 0 and icon["nameFromRowName"] < 0, heading
+        assert abs(icon["fromRowGlyph"] - icon["nameFromRowName"]) <= 0.5, heading
 
     # Details open, then the entry: the family's own row is marked with the bars.
     details_rest = measured["detailsAtRest"]

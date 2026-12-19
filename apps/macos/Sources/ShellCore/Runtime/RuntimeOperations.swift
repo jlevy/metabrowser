@@ -12,7 +12,7 @@ import Foundation
 ///   search it overtook runs again, with a fresh ticket, so the overtaken one's late
 ///   result still changes nothing. Without that, a choice rejected during the first
 ///   search left no runtime, no search, and no first-run status, and the folders opened
-///   meanwhile waited for Find Again.
+///   meanwhile waited for a Refresh.
 ///
 /// The app (`AppDelegate`) supplies the work, which runs `metab` and the login shell, and
 /// shows each operation's end; `RuntimeOperationsTests` drive it with fakes.
@@ -121,10 +121,15 @@ public final class RuntimeOperations {
     /// Holds new servers off the runtime, whose file changed, and checks it again, unless
     /// a search, recheck, or choice already running settles it first.
     public func beginRecheck() {
+        let wasUnverified = selection.isUnverified
         selection.markUnverified()
-        guard selection.needsRecheck, let previous = selection.setup else { return }
+        guard selection.needsRecheck, let previous = selection.setup else {
+            if !wasUnverified, selection.isUnverified { onChange() }
+            return
+        }
         let ticket = selection.startRecheck()
         onStart(.recheck(previous.runtime.executable))
+        onChange()
         Task { await recheck(previous, ticket) }
     }
 
@@ -190,7 +195,7 @@ public nonisolated enum RuntimeActivity: Equatable, Sendable {
     case checkingChoice
     /// A search found nothing, and the app is locating the directory to watch.
     case preparingGuide
-    /// Nothing is running: Find Again and Choose metab… are what remain.
+    /// Nothing is running: Refresh and Choose metab… are what remain.
     case idle
 
     public init(isSearching: Bool, isChoosing: Bool, isPreparingGuide: Bool) {

@@ -17,11 +17,13 @@ from __future__ import annotations
 import asyncio
 import re
 from pathlib import Path
-from typing import Any, cast
+
+import pytest
 
 from metabrowser import __version__
 from metabrowser import server as proc_browser
 from metabrowser.build_version import display_version_line
+from tests.shell_request import shell_request
 
 
 def _read_app_js() -> str:
@@ -62,17 +64,7 @@ def _read_styles_css() -> str:
 def _render_index_html() -> str:
     """Render the / route once and return the HTML body."""
 
-    class _FakeQuery:
-        def get(self, key: str, default: str = "") -> str:
-            return default
-
-    class _FakeReq:
-        def __init__(self) -> None:
-            self.query_params = _FakeQuery()
-            self.headers: dict[str, str] = {}
-            self.cookies: dict[str, str] = {}
-
-    resp = asyncio.run(proc_browser.index(cast(Any, _FakeReq())))
+    resp = asyncio.run(proc_browser.index(shell_request()))
     return resp.body.decode() if isinstance(resp.body, (bytes, bytearray)) else str(resp.body)
 
 
@@ -127,6 +119,29 @@ def test_settings_menu_ends_with_the_cli_formatted_version() -> None:
     assert "font-size: var(--ui-small-font-size);" in rule
     assert "letter-spacing: 0;" in rule
     assert "text-transform: none;" in rule
+
+
+@pytest.mark.parametrize(
+    ("font_set", "preload"),
+    [(None, True), ("clean", True), ("system", False), ("unknown", True)],
+)
+def test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it(
+    font_set: str | None, preload: bool
+) -> None:
+    request = shell_request()
+    if font_set is not None:
+        request.cookies["metabrowser.interfaceFont"] = font_set
+    response = asyncio.run(proc_browser.index(request))
+    html = (
+        response.body.decode()
+        if isinstance(response.body, (bytes, bytearray))
+        else str(response.body)
+    )
+    fonts = re.findall(r'<link rel="preload" as="font"[^>]*href="([^"]+)"', html)
+    assert bool(fonts) is preload
+    assert all("/fonts/source-sans-3-latin-wght-normal.woff2" in url for url in fonts)
+    # Choosing Clean from the menu still has its optional sidebar face available.
+    assert 'new FontFace("Metabrowser Sidebar Sans"' in html
 
 
 def test_index_template_versions_core_static_assets() -> None:
@@ -764,7 +779,7 @@ def test_background_recent_failure_retries_with_visible_stale_state() -> None:
     status = _function_source(js, "setRecentContinuityStatus")
     assert 'note.setAttribute("role", "status")' in status
     assert "Recent files may be out of date; retrying…" in status
-    assert "Change the filter or refresh to try again." in status
+    assert "Recent files may be out of date. Reload the page to try again." in status
     # A muted remark of the metadata band under the totals, as the filtered count is.
     assert 'note.className = "recent-stale-note nav-metadata nav-metadata-note";' in status
 

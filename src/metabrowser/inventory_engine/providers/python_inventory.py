@@ -111,6 +111,8 @@ from metabrowser.inventory_engine.contract import (
     native_inventory_path,
 )
 from metabrowser.inventory_rollup import (
+    RollupEncoding,
+    RollupIgnored,
     RollupOptions,
     RollupRank,
     SubtreeAggregate,
@@ -118,9 +120,9 @@ from metabrowser.inventory_rollup import (
     build_rollup,
 )
 from metabrowser.settings import (
+    ROLLUP_DEFAULT_NODES,
     ROLLUP_FILE_TYPE_FILENAME_LIMIT,
     ROLLUP_FILE_TYPE_REMAINING_LIMIT,
-    ROLLUP_MAX_NODES,
     SLOW_OPERATION_LOG_SECONDS,
 )
 from metabrowser.walker import (
@@ -159,7 +161,7 @@ _NANOSECONDS_PER_SECOND = 1_000_000_000
 # interval, so a loop waiting on the GIL was served by the interpreter's forced
 # switch rather than by this yield: up to a switch interval for every loop
 # iteration. That was affordable while a request was one iteration, as v0.9.1's
-# progress route was. A provider read through the coordinator is eight loop
+# progress route was. A provider read through the coordinator was eight loop
 # iterations and a worker hop, counted on a settled index, so a progress poll
 # during a tally paid the wait eight times over, and exp-033 recorded 213-254 ms
 # against its 200 ms budget on 300,000 files. 256 entries, about 1.9 ms, yields
@@ -2113,6 +2115,8 @@ class _PythonInventoryStore:
                 filename_top=query.filename_top,
                 ext_rank=query.rank,
                 max_nodes=query.max_nodes,
+                ignored=query.ignored,
+                encoding=query.encoding,
             )
             # Count the attempt before entering the reducer: a moved view is
             # discarded output, but still real provider work that the fallback
@@ -2303,6 +2307,8 @@ class _PythonInventoryStore:
                 filename_top=query.filename_top,
                 ext_rank=query.rank,
                 max_nodes=query.max_nodes,
+                ignored=query.ignored,
+                encoding=query.encoding,
             )
             computed: SubtreeAggregateCache = {}
             try:
@@ -3370,6 +3376,8 @@ class _PythonInventoryStore:
         filename_top: int = ROLLUP_FILE_TYPE_FILENAME_LIMIT,
         ext_rank: RollupRank = "bytes",
         max_nodes: int | None = None,
+        ignored: RollupIgnored = "include",
+        encoding: RollupEncoding = "json",
     ) -> RollupResult | None:
         """Return the bounded rollup for an indexed directory."""
 
@@ -3380,7 +3388,9 @@ class _PythonInventoryStore:
             remaining_top=remaining_top,
             filename_top=filename_top,
             ext_rank=ext_rank,
-            max_nodes=ROLLUP_MAX_NODES if max_nodes is None else max_nodes,
+            max_nodes=ROLLUP_DEFAULT_NODES if max_nodes is None else max_nodes,
+            ignored=ignored,
+            encoding=encoding,
         )
         try:
             return self._build_rollup_pass(path, options, self._rollup_view(path))

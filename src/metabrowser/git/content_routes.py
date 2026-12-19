@@ -28,7 +28,8 @@ read it rather than fall back to a GitPath wire. They omit compressed identity
 because blobs are stored bytes with no gzip smudge.
 Markdown blob envelopes include parsed YAML ``frontmatter`` and
 ``frontmatter_error`` the way filesystem ``/api/file`` does; KPress on a pin
-uses that parse rather than an empty mapping.
+uses that parse of the blob's own bytes rather than an empty mapping, also when
+the page sends prepared text to render in the blob's place.
 Text blobs use the same first-window and highlight bound as filesystem
 listings, and advertise ``bytes_read`` plus preview limits so Load more and
 ``fetchText`` can continue a truncated Git envelope.
@@ -79,7 +80,7 @@ import time
 from array import array
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from itertools import compress
@@ -92,7 +93,13 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from metabrowser import kpress_adapter
 from metabrowser.capabilities import UNTRUSTED_CAPABILITIES
 from metabrowser.client_disconnect import CLIENT_CLOSED, unless_disconnected
-from metabrowser.content_sniff import SNIFF_PREFIX_BYTES, ContentClass, classify_prefix
+from metabrowser.content_errors import SourceChangedError, content_error_wire
+from metabrowser.content_sniff import (
+    SNIFF_PREFIX_BYTES,
+    ContentClass,
+    classify_prefix,
+    media_type_from_prefix,
+)
 from metabrowser.diff.markdown_projection_worker import (
     InertRender,
     InertRenderRefused,
@@ -108,8 +115,14 @@ from metabrowser.file_extensions import (
 from metabrowser.file_kinds import classify_by_ext
 from metabrowser.file_type_filters import FILTER_TYPE_PRESETS
 from metabrowser.file_type_legend import build_file_type_legend
+from metabrowser.file_type_match import name_matches_types, semantic_extension_tokens, type_tally
 from metabrowser.file_type_registry import load_file_type_registry
 from metabrowser.folder_discovery import choose_readme_name
+from metabrowser.frontmatter_yaml import (
+    FRONTMATTER_MAX_BYTES,
+    frontmatter_error_fields,
+    frontmatter_title,
+)
 from metabrowser.fs_paths import derive_ext
 from metabrowser.git.file_ages import (
     UNDATED,
@@ -140,17 +153,20 @@ from metabrowser.gz_io import ArtifactPath
 from metabrowser.inventory_engine.contract import ascii_casefold
 from metabrowser.inventory_rollup import RollupOptions, build_rollup, group_rollup_children
 from metabrowser.invisible_chars import display_segment
-from metabrowser.keymap import live_view_keys
+from metabrowser.kpress_fences import read_fence_origin
 from metabrowser.plugin_loader.classify import CONTENT_PREDICATE_MAX_BYTES
 from metabrowser.settings import (
     FOLDER_DISCOVERY_MAX_ENTRIES,
-    INVENTORY_MAX_FILES,
     RECENT_WINDOW_SECONDS,
     SYNTAX_HIGHLIGHT_MAX_BYTES,
     TEXT_PREVIEW_CHUNK_BYTES,
     TEXT_PREVIEW_REQUEST_MAX_BYTES,
 )
-from metabrowser.source import MAX_CONTAINER_INNER_DEPTH, UnsupportedSourceCapabilityError
+from metabrowser.source import (
+    MAX_CONTAINER_INNER_DEPTH,
+    SourceSession,
+    UnsupportedSourceCapabilityError,
+)
 from metabrowser.tree import _tree_depth_from_query
 from metabrowser.tree_filter import TreeFilter
 from metabrowser.tree_groups import (
@@ -169,8 +185,6 @@ log = logging.getLogger(__name__)
 
 _NOT_FOUND = {"error": "Not found"}
 _PATCH_EXTS = (".patch", ".diff")
-# Same cap as ``PythonInventoryStore.navigation_tallies``.
-_GIT_FILTER_TALLY_LIMIT = 200
 
 
 def _git_path_from_query(request: Request) -> GitPath:
@@ -318,15 +332,6 @@ def _filter_tail_ext(path: GitPath) -> str:
     return derive_ext(_display_basename(path))
 
 
-def _semantic_extension_tokens(types: tuple[str, ...]) -> frozenset[str]:
-    registry = load_file_type_registry()
-    return frozenset(
-        token
-        for token in types
-        if token.startswith(".") and registry.classify("", token).family_id is not None
-    )
-
-
 def _plugin_kind_for_git_path(
     path: GitPath,
     *,
@@ -334,6 +339,7 @@ def _plugin_kind_for_git_path(
     json_top_level: dict[str, Any] | None = None,
     yaml_top_level: dict[str, Any] | None = None,
     frontmatter: dict[str, Any] | None = None,
+    prefix: bytes | None = None,
 ) -> str | None:
     from metabrowser.plugin_loader.classify import classify_identity
     from metabrowser.server import _PLUGIN_KIND_RULES
@@ -346,6 +352,7 @@ def _plugin_kind_for_git_path(
         json_top_level=json_top_level,
         yaml_top_level=yaml_top_level,
         frontmatter=frontmatter,
+        prefix=prefix,
     )
 
 
@@ -428,9 +435,7 @@ def _git_frontmatter_envelope(
     fields: dict[str, Any] = {}
     if mapping is not None:
         fields["frontmatter"] = mapping
-    if error is not None:
-        fields["frontmatter_error"] = error
-    return fields
+    return fields | frontmatter_error_fields(error)
 
 
 # A pinned revision is never trusted, whatever the process's block: every route here was
@@ -439,11 +444,26 @@ def _git_frontmatter_envelope(
 _PIN_CAPABILITIES = UNTRUSTED_CAPABILITIES
 
 
-def _views_for_kind(kind: str) -> list[dict[str, Any]]:
+def _views_for_kind(kind: str, *, prefix: tuple[bytes, str] | None = None) -> list[dict[str, Any]]:
     # Plugin kinds such as diff live in manifests, not VIEW_REGISTRY.
     from metabrowser.server import _views_for_kind as merged_views_for_kind
 
-    return merged_views_for_kind(kind, active_content=_PIN_CAPABILITIES.active_content)
+    return merged_views_for_kind(
+        kind, prefix=prefix, active_content=_PIN_CAPABILITIES.active_content
+    )
+
+
+async def _text_views_off_loop(kind: str, ext: str, body: bytes) -> list[dict[str, Any]]:
+    """A text blob's views, its kind's offered views decided from its leading bytes on a
+    worker thread, since an offer may parse a bounded prefix; a kind with none is listed
+    on the loop."""
+
+    from metabrowser.server import _FILE_OFFER_KINDS
+
+    prefix = (body[:_PREDICATE_PREFIX_BYTES], ext)
+    if kind not in _FILE_OFFER_KINDS:
+        return _views_for_kind(kind, prefix=prefix)
+    return await asyncio.to_thread(_views_for_kind, kind, prefix=prefix)
 
 
 def _passes_min_size(entry: GitTreeEntry, floor: int) -> bool:
@@ -452,27 +472,6 @@ def _passes_min_size(entry: GitTreeEntry, floor: int) -> bool:
     if entry.is_tree:
         return True
     return entry.size is not None and entry.size >= floor
-
-
-def _matches_types(
-    path: GitPath,
-    types: tuple[str, ...],
-    *,
-    semantic: frozenset[str] | None = None,
-) -> bool:
-    """Match like the SPA type filter: dotted tokens are logical extensions."""
-
-    name = ascii_casefold(_display_basename(path))
-    ext = _filter_tail_ext(path)
-    semantic_tokens = semantic if semantic is not None else _semantic_extension_tokens(types)
-    for token in types:
-        folded = ascii_casefold(token)
-        if folded.startswith("."):
-            if ext and (ext == folded or (folded in semantic_tokens and ext.endswith(folded))):
-                return True
-        elif name == folded:
-            return True
-    return False
 
 
 def _git_filter_active(tree_filter: TreeFilter) -> bool:
@@ -711,8 +710,8 @@ def _git_base_matches(
     semantic: frozenset[str],
 ) -> bytearray:
     """Which of the index's blobs the filter's types, File type group, and size floor keep,
-    one byte each in index order. Same rules as ``_matches_types``; the time filter is
-    `_git_filter_matches`'s.
+    one byte each in index order. Same rules as ``file_type_match.name_matches_types``;
+    the time filter is `_git_filter_matches`'s.
 
     A name is decoded only for what reads it: a type token that names a file, or a File type
     group. An age group, a window, and a size floor read none.
@@ -892,7 +891,9 @@ def _git_entry_visible(
             return True
         prefix = _join_git_prefix(index_prefix, entry.path.segments[-1])
         return view.tally(prefix).total_files > 0
-    if tree_filter.types and not _matches_types(entry.path, tree_filter.types, semantic=semantic):
+    if tree_filter.types and not name_matches_types(
+        _display_basename(entry.path), tree_filter.types, semantic=semantic
+    ):
         return False
     if not _git_group_keeps(
         _display_basename(entry.path), _filter_tail_ext(entry.path), tree_filter, {}
@@ -1112,7 +1113,8 @@ def _git_text_fields(offset: int, limit: int, window: bytes, size: int) -> dict[
 
 def _blob_too_large_payload(exc: GitBlobTooLargeError) -> dict[str, Any]:
     return {
-        "error": str(exc),
+        "error": exc.reader_message,
+        "detail": str(exc),
         "code": exc.code,
         "oid": exc.oid,
         "size": exc.size,
@@ -1123,7 +1125,7 @@ def _blob_too_large_payload(exc: GitBlobTooLargeError) -> dict[str, Any]:
 def _object_unavailable_payload(
     exc: GitObjectUnavailableError | GitObjectCorruptError,
 ) -> dict[str, Any]:
-    return {"error": str(exc), "code": exc.code, "oid": exc.oid}
+    return {"error": exc.reader_message, "detail": str(exc), "code": exc.code, "oid": exc.oid}
 
 
 def _json(payload: dict[str, Any], *, status_code: int = 200) -> JSONResponse:
@@ -1143,8 +1145,14 @@ def git_content_failure_response(exc: GitError) -> JSONResponse:
     if isinstance(exc, GitBlobTooLargeError):
         return _json(_blob_too_large_payload(exc), status_code=413)
     if isinstance(exc, GitTimeoutError):
-        return _json({"error": "git command timed out", "code": "git_timeout"}, status_code=504)
-    return _json({"error": "git command failed", "code": "git_failed"}, status_code=500)
+        return _json(
+            {"error": exc.reader_message, "detail": "git command timed out", "code": "git_timeout"},
+            status_code=504,
+        )
+    return _json(
+        {"error": exc.reader_message, "detail": "git command failed", "code": "git_failed"},
+        status_code=500,
+    )
 
 
 def _typed_git_failures[**P, R: Response](
@@ -1164,6 +1172,8 @@ def _typed_git_failures[**P, R: Response](
         except GitError as exc:
             log.warning("git pin %s failed: %s", handler.__name__, failure_detail(exc))
             return git_content_failure_response(exc)
+        except SourceChangedError as exc:
+            return _json(content_error_wire(exc), status_code=exc.http_status)
 
     return guarded
 
@@ -1299,7 +1309,7 @@ async def git_revision_rollup(
                 "file_type_legend": None,
                 "index_status": "truncated",
                 "indexed_files": 0,
-                "max_files": INVENTORY_MAX_FILES,
+                "max_files": subject.tree_source.max_files,
                 "truncated": True,
             }
         )
@@ -1307,7 +1317,7 @@ async def git_revision_rollup(
     # response, not the per-blob entries it was reduced from.
     status_code, payload = await subject.tree_source.derived(
         ("rollup", wire, options),
-        lambda: _git_rollup_payload(index, path, children, options),
+        lambda: _git_rollup_payload(index, path, children, options, subject.tree_source.max_files),
     )
     return _json(payload, status_code=status_code)
 
@@ -1317,6 +1327,7 @@ def _git_rollup_payload(
     path: GitPath,
     children: tuple[GitTreeEntry, ...],
     options: RollupOptions,
+    max_files: int,
 ) -> tuple[int, dict[str, Any]]:
     wire = path.to_wire()
     entries = _rollup_entries_from_index(index, path)
@@ -1357,7 +1368,7 @@ def _git_rollup_payload(
         "file_type_legend": build_file_type_legend(built["file_type_breakdown"]),
         "index_status": "done",
         "indexed_files": node["total_files"],
-        "max_files": INVENTORY_MAX_FILES,
+        "max_files": max_files,
         "truncated": False,
     }
 
@@ -1422,11 +1433,6 @@ def _git_extension_counts(exts: tuple[str, ...]) -> Counter[str]:
     return counts
 
 
-def _ranked_tally_rows(counts: Mapping[str, int]) -> list[list[object]]:
-    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-    return [[key, count, 0] for key, count in ranked[:_GIT_FILTER_TALLY_LIMIT]]
-
-
 def _git_tree_summary(index: GitBlobIndex | None) -> dict[str, int] | None:
     """Whole-tree tracked/ignored split. Omit when sizes are incomplete."""
 
@@ -1444,7 +1450,7 @@ def _git_tree_summary(index: GitBlobIndex | None) -> dict[str, int] | None:
 
 
 def _git_tree_index_chrome(
-    index: GitBlobIndex | None, exts: tuple[str, ...] = ()
+    index: GitBlobIndex | None, exts: tuple[str, ...] = (), *, max_files: int
 ) -> dict[str, Any]:
     """Whole-tree filter tallies and summary. Ignore is absent, so ignored is 0.
 
@@ -1455,7 +1461,7 @@ def _git_tree_index_chrome(
     preset_rows = [[preset["id"], 0, 0] for preset in FILTER_TYPE_PRESETS]
     payload: dict[str, Any] = {
         "tally_cache_status": "truncated" if truncated else "done",
-        "tally_cache_max_files": INVENTORY_MAX_FILES,
+        "tally_cache_max_files": max_files,
     }
     summary = _git_tree_summary(index)
     if summary is not None:
@@ -1466,43 +1472,12 @@ def _git_tree_index_chrome(
     payload["type_presets"] = preset_rows
     if index is None:
         return payload
-    registry = load_file_type_registry()
-    extension_counts: Counter[str] = Counter()
-    canonical_counts: Counter[str] = Counter()
-    family_counts: Counter[str] = Counter()
-    preset_counts: Counter[str] = Counter({preset["id"]: 0 for preset in FILTER_TYPE_PRESETS})
-    normalized_presets: list[tuple[str, frozenset[str], frozenset[str]]] = []
-    for preset in FILTER_TYPE_PRESETS:
-        extensions: set[str] = set()
-        names: set[str] = set()
-        for value in preset["values"]:
-            normalized = ascii_casefold(value)
-            (extensions if normalized.startswith(".") else names).add(normalized)
-        normalized_presets.append((preset["id"], frozenset(extensions), frozenset(names)))
-    for (rel, _oid), ext in zip(index.blobs, exts, strict=True):
-        name = ascii_casefold(_blob_display_name(rel))
-        classification = registry.classify(name, ext)
-        if ext:
-            extension_counts[ext] += 1
-            canonical_counts[classification.canonical_extension or ext] += 1
-            if classification.family_id is not None:
-                family_counts[classification.family_id] += 1
-        semantic_category = classification.group_id
-        for preset_id, preset_extensions, preset_names in normalized_presets:
-            if preset_id == semantic_category or ext in preset_extensions or name in preset_names:
-                preset_counts[preset_id] += 1
-    payload["extensions"] = _ranked_tally_rows(extension_counts)
-    payload["canonical_extensions"] = _ranked_tally_rows(canonical_counts)
-    payload["type_families"] = [
-        [family_id, count, 0]
-        for family_id, count in sorted(
-            family_counts.items(),
-            key=lambda item: (-item[1], item[0]),
+    payload.update(
+        type_tally(
+            ((_blob_display_name(rel), ext),)
+            for (rel, _oid), ext in zip(index.blobs, exts, strict=True)
         )
-    ]
-    payload["type_presets"] = [
-        [preset["id"], preset_counts[preset["id"]], 0] for preset in FILTER_TYPE_PRESETS
-    ]
+    )
     return payload
 
 
@@ -1528,11 +1503,11 @@ def _git_index_facts_from(index: GitBlobIndex, exts: tuple[str, ...]) -> _GitInd
     return _GitIndexFacts(False, len(index.blobs), len(dirs), suffixes)
 
 
-def _git_index_common(facts: _GitIndexFacts) -> dict[str, Any]:
+def _git_index_common(facts: _GitIndexFacts, max_files: int) -> dict[str, Any]:
     return {
         "status": "truncated" if facts.truncated else "done",
         "indexed_files": facts.indexed_files,
-        "max_files": INVENTORY_MAX_FILES,
+        "max_files": max_files,
         "truncated": facts.truncated,
         "complete": True,
         "provider": _GIT_INDEX_PROVIDER,
@@ -1575,7 +1550,7 @@ async def git_revision_index_progress(
         facts = await _git_index_facts(subject)
     except GitObjectUnavailableError as exc:
         return _json(_object_unavailable_payload(exc), status_code=404)
-    payload = {**_git_index_common(facts), "active": False}
+    payload = {**_git_index_common(facts, subject.tree_source.max_files), "active": False}
     if ages:
         status = await _git_ages_status(subject)
         if status.state != "unavailable":
@@ -1593,7 +1568,7 @@ async def git_revision_index_meta(subject: GitRevisionSubject) -> JSONResponse:
         return _json(_object_unavailable_payload(exc), status_code=404)
     return _json(
         {
-            **_git_index_common(facts),
+            **_git_index_common(facts, subject.tree_source.max_files),
             "indexed_dirs": facts.indexed_dirs,
             "suffixes": [{"ext": ext, "count": count} for ext, count in facts.suffixes],
         }
@@ -1639,7 +1614,7 @@ async def git_revision_capabilities(subject: GitRevisionSubject) -> JSONResponse
             "index": {
                 "complete": True,
                 "indexed_files": facts.indexed_files,
-                "max_files": INVENTORY_MAX_FILES,
+                "max_files": subject.tree_source.max_files,
                 "truncated": facts.truncated,
                 "provider": _GIT_INDEX_PROVIDER,
                 "contract": _GIT_INDEX_CONTRACT,
@@ -1717,7 +1692,7 @@ async def git_revision_recent(
         recency_seconds=int(seconds or 0), types=types, min_size=min_size, include_ignored=True
     )
     times = _git_times(ages, tree_filter, _request_instant())
-    semantic = _semantic_extension_tokens(types)
+    semantic = semantic_extension_tokens(types)
 
     def build() -> tuple[list[dict[str, Any]], int, int]:
         stamps = times.stamps(index)
@@ -1900,7 +1875,7 @@ async def _git_revision_tree_payload(
             return dict(_NOT_FOUND), 404
         source = subject.tree_source
         index = await source.blob_index(path)
-        semantic = _semantic_extension_tokens(tree_filter.types)
+        semantic = semantic_extension_tokens(tree_filter.types)
         if ages_status is None:
             ages_status = await _git_ages_status(subject)
         times = _git_times(ages_status.ages, tree_filter, instant, memo)
@@ -1972,10 +1947,11 @@ async def _git_root_index_chrome(
     subject: GitRevisionSubject, root_index: GitBlobIndex | None
 ) -> dict[str, Any]:
     if root_index is None:
-        return _git_tree_index_chrome(None)
+        return _git_tree_index_chrome(None, max_files=subject.tree_source.max_files)
     exts = await _git_root_blob_exts(subject, root_index)
     return await subject.tree_source.derived(
-        ("index-chrome", subject.tree_oid), lambda: _git_tree_index_chrome(root_index, exts)
+        ("index-chrome", subject.tree_oid),
+        lambda: _git_tree_index_chrome(root_index, exts, max_files=subject.tree_source.max_files),
     )
 
 
@@ -1998,19 +1974,18 @@ def _git_readme_child(
     return by_name.get(chosen), truncated
 
 
-def _folder_views(*, readme: bool, tally: GitTreeTally | None) -> list[dict[str, Any]]:
-    """Overview when a README or complete tally exists; treemap needs sizes.
-
-    Overview alone has no other tab to switch to, so it is served without its key.
-    """
+async def _folder_views(
+    session: SourceSession, identity: str, *, readme: bool, tally: GitTreeTally | None
+) -> list[dict[str, Any]]:
+    from metabrowser.server import _views_for_directory
 
     complete = tally is not None and tally.total_size is not None
-    wanted: set[str] = set()
-    if readme or complete:
-        wanted.add("overview")
-    if complete:
-        wanted.add("treemap")
-    return live_view_keys([view for view in _views_for_kind("folder") if view.get("id") in wanted])
+    unavailable = set()
+    if not (readme or complete):
+        unavailable.add("overview")
+    if not complete:
+        unavailable.add("treemap")
+    return await _views_for_directory(session, identity, unavailable=frozenset(unavailable))
 
 
 def _dir_tally_payload(tally: GitTreeTally | None) -> dict[str, Any]:
@@ -2022,10 +1997,12 @@ def _dir_tally_payload(tally: GitTreeTally | None) -> dict[str, Any]:
     return {"dir": payload}
 
 
-def _tree_file_payload(
+async def _tree_file_payload(
+    session: SourceSession,
     entry: GitTreeEntry,
     children: tuple[GitTreeEntry, ...],
     *,
+    request_path: GitPath,
     tally: GitTreeTally | None,
 ) -> dict[str, Any]:
     """SPA folder chrome. Keep Git ``tree`` identity; omit mtime and ignore."""
@@ -2036,7 +2013,9 @@ def _tree_file_payload(
         "type": "folder",
         "kind": "folder",
         "name": _display_basename(entry.path),
-        "views": _folder_views(readme=readme is not None, tally=tally),
+        "views": await _folder_views(
+            session, request_path.to_wire(), readme=readme is not None, tally=tally
+        ),
         "readme_path": readme.path.to_wire() if readme else "",
         "readme_search_truncated": truncated,
         **_dir_tally_payload(tally),
@@ -2118,12 +2097,13 @@ async def _blob_file_payload(entry: GitTreeEntry, body: bytes, request: Request)
         json_top_level=json_top,
         yaml_top_level=yaml_top,
         frontmatter=frontmatter,
+        prefix=body[:SNIFF_PREFIX_BYTES],
     ) or (classify_by_ext(ext) if ext else "text")
     payload.update(
         {
             "type": "text",
             "kind": kind,
-            "views": _views_for_kind(kind),
+            "views": await _text_views_off_loop(kind, ext, body),
             **_git_text_preview_fields(request, entry, ext, body),
             **_git_frontmatter_envelope(mapping=frontmatter, error=frontmatter_error),
         }
@@ -2187,7 +2167,8 @@ async def _windowed_blob_file_response(
             {
                 "type": "error",
                 "path": wire,
-                "error": "Requested preview window exceeds the stream budget for this blob",
+                "error": "This part of the file is past what can be shown here.",
+                "detail": "Requested preview window exceeds the stream budget for this blob",
                 "max_offset": source.max_blob_bytes,
             },
             status_code=416,
@@ -2200,12 +2181,13 @@ async def _windowed_blob_file_response(
         json_top_level=json_top,
         yaml_top_level=yaml_top,
         frontmatter=frontmatter,
+        prefix=head[:SNIFF_PREFIX_BYTES],
     ) or (classify_by_ext(ext) if ext else "text")
     payload.update(
         {
             "type": "text",
             "kind": kind,
-            "views": _views_for_kind(kind),
+            "views": await _text_views_off_loop(kind, ext, head),
             **_git_text_fields(offset, limit, head[offset : offset + limit], size),
             **_git_frontmatter_envelope(mapping=frontmatter, error=frontmatter_error),
         }
@@ -2234,7 +2216,8 @@ async def _windowed_jsonl_response(
                 "kind": "error",
                 "views": [],
                 "path": wire,
-                "error": f"JSONL content exceeds {_JSONL_PARSE_MAX_BYTES} decompressed bytes",
+                "error": "This log is too large to show here.",
+                "detail": f"JSONL content exceeds {_JSONL_PARSE_MAX_BYTES} decompressed bytes",
             }
         )
     body, _size = await source.read_blob_window(entry.oid, offset=0, max_bytes=size)
@@ -2277,7 +2260,23 @@ def _container_child_payload(
 
 
 @_typed_git_failures
-async def git_revision_file(request: Request, subject: GitRevisionSubject) -> JSONResponse:
+async def git_revision_file(
+    request: Request, session: SourceSession, subject: GitRevisionSubject
+) -> JSONResponse:
+    """Publish a file envelope only while the requesting pin remains active."""
+    try:
+        response = await _git_revision_file(request, session, subject)
+    except GitError:
+        # Switching sources may close the old Git reader while a request is waiting.
+        session.lease.require_held()
+        raise
+    session.lease.require_held()
+    return response
+
+
+async def _git_revision_file(
+    request: Request, session: SourceSession, subject: GitRevisionSubject
+) -> JSONResponse:
     """File or folder envelope for one GitPath. No ignore state; the time
     of its last commit when the answer for the revision has it (`_with_requested_path`)."""
 
@@ -2285,12 +2284,13 @@ async def git_revision_file(request: Request, subject: GitRevisionSubject) -> JS
     # command that prints the time asks `?ages=1`, which makes `--api` wait for one).
     ages = file_ages_service().peek(subject.command_target, subject.commit_oid)
     wire = request.query_params.get("path", "")
+    metadata = request.query_params.get("metadata") == "1"
     try:
         path, inner = split_git_container_wire(wire)
     except GitPathError:
         return _json(_NOT_FOUND, status_code=404)
     if inner:
-        if inner.count("/") + 1 > MAX_CONTAINER_INNER_DEPTH:
+        if metadata or inner.count("/") + 1 > MAX_CONTAINER_INNER_DEPTH:
             return _json(_NOT_FOUND, status_code=404)
         try:
             entry = await resolve_git_blob_entry(subject.tree_source, path)
@@ -2315,11 +2315,17 @@ async def git_revision_file(request: Request, subject: GitRevisionSubject) -> JS
             if followed is None:
                 return _json(_NOT_FOUND, status_code=404)
             entry = followed
+        if metadata and (entry.is_tree or entry.is_gitlink):
+            return _json(_NOT_FOUND, status_code=404)
         if entry.is_tree:
             children = await subject.tree_source.list_tree(entry.path)
             index = await subject.tree_source.blob_index(entry.path)
-            payload = _tree_file_payload(
-                entry, children, tally=None if index is None else index.tally()
+            payload = await _tree_file_payload(
+                session,
+                entry,
+                children,
+                request_path=path,
+                tally=None if index is None else index.tally(),
             )
             return _json(_with_requested_path(payload, entry, path, ages))
         if entry.is_gitlink:
@@ -2328,6 +2334,19 @@ async def git_revision_file(request: Request, subject: GitRevisionSubject) -> JS
             return _json(_NOT_FOUND, status_code=404)
         source = subject.tree_source
         size = entry.size if entry.size is not None else (await source.object_info(entry.oid)).size
+        if metadata:
+            facts: dict[str, int | str] = {"size": size}
+            if classify_by_ext(blob_logical_ext(entry.path)) == "markdown":
+                from metabrowser.plugin_loader.classify import frontmatter_from_bytes
+
+                head, _ = await source.read_blob_window(
+                    entry.oid, offset=0, max_bytes=FRONTMATTER_MAX_BYTES + 1
+                )
+                if title := frontmatter_title(
+                    await asyncio.to_thread(frontmatter_from_bytes, head)
+                ):
+                    facts["title"] = title
+            return _json(_with_requested_path(facts, entry, path, ages))
         if size > source.max_blob_bytes:
             return await _windowed_blob_file_response(
                 request, source, entry, size, requested=path, wire=wire, ages=ages
@@ -2370,15 +2389,23 @@ async def git_revision_kpress_render(
             entry = followed
         if not entry.is_blob or entry.is_symlink or entry.is_gitlink:
             return _json(_NOT_FOUND, status_code=404)
+        ext = blob_logical_ext(entry.path)
         body = (
             b"" if source_override is not None else await subject.tree_source.read_blob(entry.path)
         )
+        # Front matter is the blob's own, as the filesystem route reads it from the file:
+        # text a page sends in the blob's place is what it renders, prepared for the page
+        # (the wiki preprocessor writes anchors into it), never what the file says.
+        head = body
+        if source_override is not None and ext == ".md":
+            head, _size = await subject.tree_source.read_blob_window(
+                entry.oid, offset=0, max_bytes=_PREDICATE_PREFIX_BYTES
+            )
     except GitObjectUnavailableError:
         return _json(_NOT_FOUND, status_code=404)
     except GitBlobTooLargeError as exc:
         return _json(_blob_too_large_payload(exc), status_code=413)
 
-    ext = blob_logical_ext(entry.path)
     if source_override is not None:
         content = source_override
         logical_size = len(source_override.encode())
@@ -2387,7 +2414,8 @@ async def git_revision_kpress_render(
             return JSONResponse(
                 {
                     "type": "kpress_render_error",
-                    "error": "File is too large for full document rendering",
+                    "error": kpress_adapter.RENDER_TOO_LARGE_MESSAGE,
+                    "detail": "File is too large for full document rendering",
                     "path": path.to_wire(),
                     "size": len(body),
                     "max_size": max_bytes,
@@ -2399,7 +2427,8 @@ async def git_revision_kpress_render(
             return JSONResponse(
                 {
                     "type": "kpress_render_error",
-                    "error": "KPress render supports text-like files only",
+                    "error": kpress_adapter.RENDER_TEXT_ONLY_MESSAGE,
+                    "detail": "KPress render supports text-like files only",
                     "path": path.to_wire(),
                     "ext": ext,
                     "size": len(body),
@@ -2413,11 +2442,19 @@ async def git_revision_kpress_render(
     frontmatter = None
     frontmatter_error = None
     if ext == ".md":
-        parse_source = source_override.encode() if source_override is not None else body
-        _, _, frontmatter, frontmatter_error = await asyncio.to_thread(
-            _git_blob_content_predicates, ext, parse_source
+        _, _, frontmatter, frontmatter_error = await _blob_predicates_off_loop(
+            ext, head[:_PREDICATE_PREFIX_BYTES]
         )
     envelope = _git_frontmatter_envelope(mapping=frontmatter, error=frontmatter_error)
+    fence_origin = await read_fence_origin(
+        entry.path.to_wire(),
+        entry.oid,
+        content,
+        ext,
+        view,
+        profile,
+        blob=body if source_override is None else None,
+    )
     try:
         # A pin is never trusted (_PIN_CAPABILITIES), so its document renders inert, in the
         # Markdown child under its deadline, and is known by its blob, or by the text a
@@ -2429,6 +2466,7 @@ async def git_revision_kpress_render(
             shared_worker().render_inert(
                 InertRender(
                     source_text=content,
+                    fence_origin=fence_origin,
                     source_path=entry.path.to_wire(),
                     display_path=entry.path.display(),
                     identity=(
@@ -2460,7 +2498,7 @@ async def git_revision_kpress_render(
         return JSONResponse(
             {
                 "type": "kpress_render_error",
-                "error": "Invalid KPress render request",
+                "error": kpress_adapter.RENDER_FAILED_MESSAGE,
                 "detail": str(exc),
                 "diagnostics": [str(exc)],
             },
@@ -2470,13 +2508,17 @@ async def git_revision_kpress_render(
         return JSONResponse(
             {
                 "type": "kpress_render_error",
-                "error": "KPress render failed",
+                "error": kpress_adapter.RENDER_FAILED_MESSAGE,
                 "detail": str(exc),
                 "diagnostics": [str(exc)],
             },
             status_code=502,
         )
-    return JSONResponse(rendered, headers={"cache-control": "no-cache"})
+    detail = envelope.get("frontmatter_error_detail")
+    return JSONResponse(
+        {**rendered, **({"frontmatter_error_detail": detail} if detail is not None else {})},
+        headers={"cache-control": "no-cache"},
+    )
 
 
 @_typed_git_failures
@@ -2515,7 +2557,8 @@ async def git_revision_raw(request: Request, subject: GitRevisionSubject) -> Res
     media_type, _ = mimetypes.guess_type(_display_basename(entry.path))
     return Response(
         content=body,
-        media_type=media_type or "application/octet-stream",
+        # A name that gives no type: the blob's leading bytes may (media_type_from_prefix).
+        media_type=media_type or media_type_from_prefix(body) or "application/octet-stream",
         headers={"cache-control": "no-store"},
     )
 

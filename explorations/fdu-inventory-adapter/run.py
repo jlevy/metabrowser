@@ -109,7 +109,7 @@ def _run_conformance(probe: Any) -> list[dict[str, object]]:
         sys.path.insert(0, tests_path)
     suite = importlib.import_module("test_inventory_provider_contract")
     results: list[dict[str, object]] = []
-    for name in sorted(suite.PROVIDER_CONFORMANCE_TESTS):
+    for name in sorted(suite.provider_conformance_cases()):
         factory = lambda: FduSpikeBackend(probe=probe)
         started = time.monotonic_ns()
         with tempfile.TemporaryDirectory(prefix="fdu-contract-") as raw_root:

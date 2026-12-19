@@ -2,7 +2,7 @@
 
 Each subcommand performs one atomic check against a running
 metab server and prints the result as JSON. Pass /
-fail judgment lives in ``docs/e2e-testing.md`` — these
+fail judgment lives in ``docs/dev-e2e-testing.md`` — these
 probes are observation tools, not assertions, so a non-zero exit
 means *the probe itself failed* (server unreachable, malformed
 response), not that the system under test failed.

@@ -38,6 +38,7 @@ from metabrowser.cache.lender import (
     check_lender,
     negotiation_tips,
     own_boundary,
+    redact_userinfo,
     suggested_checkout,
 )
 from metabrowser.cache.paths import store_directory
@@ -948,8 +949,13 @@ def test_a_head_the_checkout_lacks_is_fetched_into_the_store_alone(linear: _Stan
     assert linear.store_git("cat-file", "-t", replica["H1"]) == "commit"
     assert pinned_git(checkout, "cat-file", "-t", replica["M5"]) == "commit"
     assert fingerprint(checkout) == before
-    objects = linear.store_git("count-objects")
-    assert objects != "0 objects, 0 kilobytes"
+    # What it fetched is its own, and kept as the pack it arrived in: a fetch that
+    # unpacked could touch the checkout's objects (``OVERLAY_FETCH_CONFIG``).
+    counted = dict(
+        line.split(": ", 1) for line in linear.store_git("count-objects", "-v").splitlines()
+    )
+    assert (counted["count"], counted["packs"]) == ("0", "1")
+    assert int(counted["in-pack"]) > 0
 
 
 def test_the_store_says_what_it_borrows_and_a_full_store_says_nothing(linear: _Stand) -> None:
@@ -1818,8 +1824,10 @@ def test_a_path_that_is_no_checkout_is_refused_the_same_way_on_every_hit(
         "GHP_SUPERSECRET_TOKEN@example.com:a/b.git",
         "https://GHP_SUPERSECRET_TOKEN@github.com/a/b.git",
         "git://GHP_SUPERSECRET_TOKEN:x@example.com/a/b.git",
+        # A raw ``@`` in the userinfo: everything to the last one before the host goes.
+        "https://me@example.com:GHP_SUPERSECRET_TOKEN@example.org/a/b.git",
     ],
-    ids=["ssh-password", "scp-user", "https-user", "git-userinfo"],
+    ids=["ssh-password", "scp-user", "https-user", "git-userinfo", "https-at-user"],
 )
 def test_a_refusal_never_prints_a_remotes_credentials(linear: _Stand, spelling: str) -> None:
     checkout = clone_checkout(linear.replica, linear.tmp_path / "other")
@@ -1828,6 +1836,29 @@ def test_a_refusal_never_prints_a_remotes_credentials(linear: _Stand, spelling: 
     assert "is not a checkout of https://github.com/octo/demo" in result.error
     assert "GHP_SUPERSECRET_TOKEN" not in result.stderr + result.stdout
     assert "a/b" in result.error
+
+
+@pytest.mark.parametrize(
+    ("spelled", "shown"),
+    [
+        ("https://user:token@example.org/a/b.git", "https://example.org/a/b.git"),
+        ("user:token@example.com:a/b.git", "example.com:a/b.git"),
+        # Review C1 on #740: the userinfo runs to the last ``@`` before the host, through
+        # any ``@``, ``?``, or ``#`` a token holds raw.
+        ("https://me@example.com:token@example.org/a/b.git", "https://example.org/a/b.git"),
+        ("http://user:pa?ss@example.org/a/b.git", "http://example.org/a/b.git"),
+        ("git://user:s3cr#t@example.org/a/b.git", "git://example.org/a/b.git"),
+        ("me@token@example.com:a/b.git", "example.com:a/b.git"),
+        # An ``@`` past the host is the path's or the query's, and stays.
+        ("example.com:a@b/c.git", "example.com:a@b/c.git"),
+        ("git@example.com:a@b/c.git", "example.com:a@b/c.git"),
+        ("http://example.org/a.git?u=a@b", "http://example.org/a.git?u=a@b"),
+    ],
+)
+def test_a_remotes_userinfo_is_removed_to_the_last_at_before_its_host(
+    spelled: str, shown: str
+) -> None:
+    assert redact_userinfo(spelled) == shown
 
 
 def test_an_ssh_spelling_keeps_its_user_for_the_match(linear: _Stand) -> None:
@@ -2061,10 +2092,12 @@ def test_a_missing_borrowed_ancestor_is_commits_unavailable_and_not_no_merge_bas
     assert pinned_git(checkout, "cat-file", "-t", replica["M3"]) == "commit"
     envelope = linear.pull("--checkout", str(checkout))
     assert envelope["record"]["comparison"]["base"] == replica["M4"]
+    from metabrowser.builtin_plugins.github.pull_record import clear_pulls
+
     loose = checkout / ".git" / "objects" / replica["M3"][:2] / replica["M3"][2:]
     loose.unlink()
-    for record in linear.home.glob("sources/*/pulls/1*.json"):
-        record.unlink()
+    for source_dir in (linear.home / "sources").iterdir():
+        clear_pulls(linear.home, source_dir.name)
     again = linear.pull()["record"]
     assert again["comparison"] is None
     assert again["unavailable"] == {"comparison": "commits_unavailable"}
@@ -2167,12 +2200,13 @@ def test_an_unfinished_merge_base_walk_preserves_the_pull_record(
     failure: type[git_process.GitError],
     state: str,
 ) -> None:
+    from metabrowser.builtin_plugins.github.pull_record import clear_pulls
     from metabrowser.git import shallow
 
     checkout = clone_checkout(linear.replica, linear.tmp_path / "checkout")
     linear.pull("--checkout", str(checkout))
-    for record in linear.home.glob("sources/*/pulls/1*.json"):
-        record.unlink()
+    for source_dir in (linear.home / "sources").iterdir():
+        clear_pulls(linear.home, source_dir.name)
     real = shallow.run_git
 
     async def bounded(args: list[str], **kwargs: Any) -> bytes:

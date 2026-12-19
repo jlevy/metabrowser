@@ -1,0 +1,285 @@
+{
+  "protocol": "exp-152",
+  "phase": "backend",
+  "pairs": 5,
+  "backend_phase_seconds": 900,
+  "maximum_live_wait_seconds": 120,
+  "clock_margin_ns": 1000000000,
+  "symlink_policy": "lstat; do not follow any symlink; tally only regular files",
+  "hidden_policy": "include all hidden regular files conservatively",
+  "command": [
+    "bash",
+    "-c",
+    "wait_for_idle () \n{ \n    for _ in {1..24};\n    do\n        if awk '$1 < 1.1 {pass=1} END {exit !pass}' /proc/loadavg; then\n            cat /proc/loadavg >> \"$results/load-before-runs.txt\";\n            return 0;\n        fi;\n        sleep 5;\n    done;\n    printf 'Unable to reach 1-minute load below 1.1.\\n' 1>&2;\n    return 1\n}\nset -euo pipefail\nresults=\"$1\"\nshift\nwait_for_idle\nexec \"$@\"",
+    "backend-after-age-preflight",
+    "<runner-temp>/mb-release-comparison-exp152/evidence",
+    "uv",
+    "--config-file",
+    "uv.toml",
+    "run",
+    "--frozen",
+    "python",
+    "<checkout>/.github/cli-0170-backend.py",
+    "<runner-temp>/mb-release-comparison-exp152",
+    "10",
+    "5"
+  ],
+  "launched": true,
+  "age_stability_valid": true,
+  "installed_window_sources": {
+    "control": {
+      "windows": {
+        "live": 90.0,
+        "1h": 3600,
+        "24h": 86400,
+        "7d": 604800,
+        "30d": 2592000,
+        "all": null
+      },
+      "python": "3.13.14 (main, Jun 23 2026, 15:18:27) [Clang 22.1.3 ]",
+      "settings_sha256": "6cc8ac8042f824a7098cdad071d60277b7e034067e5f298321379229e150a9f2"
+    },
+    "candidate": {
+      "windows": {
+        "live": 90.0,
+        "1h": 3600,
+        "24h": 86400,
+        "7d": 604800,
+        "30d": 2592000,
+        "all": null
+      },
+      "python": "3.13.14 (main, Jun 23 2026, 15:18:27) [Clang 22.1.3 ]",
+      "settings_sha256": "6b834cff888032e29e42bbdf2ee1cd7a0f1d848ec5c2fd73cce5f6dee0a5b9e3"
+    }
+  },
+  "window_nanoseconds": {
+    "live": 90000000000,
+    "1h": 3600000000000,
+    "24h": 86400000000000,
+    "7d": 604800000000000,
+    "30d": 2592000000000000
+  },
+  "initial": {
+    "started_wall_ns": 1796415837214045117,
+    "finished_wall_ns": 1796415849476911660,
+    "elapsed_monotonic_ns": 12262866314,
+    "expiry_search_after_ns": 1796415836214045117,
+    "counts": {
+      "regular_files": 393643,
+      "directories": 38261,
+      "symlinks_excluded": 260,
+      "special_excluded": 0
+    },
+    "newest_regular_file": {
+      "path": ".bench-corpus.json",
+      "mtime_ns": 1796415788651123109
+    },
+    "minimum_subsequent_expiry_by_window": {
+      "live": {
+        "path": "project02/.gitignore",
+        "mtime_ns": 1796415748700475294,
+        "expiry_ns": 1796415838700475295
+      },
+      "1h": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796415730929945301,
+        "expiry_ns": 1796419330929945302
+      },
+      "24h": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796415730929945301,
+        "expiry_ns": 1796502130929945302
+      },
+      "7d": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796415730929945301,
+        "expiry_ns": 1797020530929945302
+      },
+      "30d": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796415730929945301,
+        "expiry_ns": 1799007730929945302
+      }
+    },
+    "metadata_sha256": "6ea5c85862fe47b5b63f8100aa8dfbc45135407c57ac2b1168e7be5f14cb6ae8",
+    "metadata_manifest": "age-stability-backend-initial.jsonl.gz"
+  },
+  "live_wait_target_wall_ns": 1796415879651123110,
+  "live_wait_elapsed_ns": 30174336519,
+  "before": {
+    "started_wall_ns": 1796415879651316249,
+    "finished_wall_ns": 1796415891838090148,
+    "elapsed_monotonic_ns": 12186774710,
+    "expiry_search_after_ns": 1796415878651316249,
+    "counts": {
+      "regular_files": 393643,
+      "directories": 38261,
+      "symlinks_excluded": 260,
+      "special_excluded": 0
+    },
+    "newest_regular_file": {
+      "path": ".bench-corpus.json",
+      "mtime_ns": 1796415788651123109
+    },
+    "minimum_subsequent_expiry_by_window": {
+      "live": null,
+      "1h": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796415730929945301,
+        "expiry_ns": 1796419330929945302
+      },
+      "24h": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796415730929945301,
+        "expiry_ns": 1796502130929945302
+      },
+      "7d": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796415730929945301,
+        "expiry_ns": 1797020530929945302
+      },
+      "30d": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796415730929945301,
+        "expiry_ns": 1799007730929945302
+      }
+    },
+    "metadata_sha256": "6ea5c85862fe47b5b63f8100aa8dfbc45135407c57ac2b1168e7be5f14cb6ae8",
+    "metadata_manifest": "age-stability-backend-before.jsonl.gz"
+  },
+  "capture_started_wall_ns": 1796415891838110174,
+  "capture_started_monotonic_ns": 342344230805,
+  "capture_deadline_wall_ns": 1796416791838110174,
+  "child_status": 1,
+  "capture_finished_wall_ns": 1796416029736767366,
+  "capture_finished_monotonic_ns": 480242885705,
+  "after": {
+    "started_wall_ns": 1796416029736806220,
+    "finished_wall_ns": 1796416042056951462,
+    "elapsed_monotonic_ns": 12320146283,
+    "expiry_search_after_ns": 1796416028736806220,
+    "counts": {
+      "regular_files": 393643,
+      "directories": 38261,
+      "symlinks_excluded": 260,
+      "special_excluded": 0
+    },
+    "newest_regular_file": {
+      "path": ".bench-corpus.json",
+      "mtime_ns": 1796415788651123109
+    },
+    "minimum_subsequent_expiry_by_window": {
+      "live": null,
+      "1h": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796415730929945301,
+        "expiry_ns": 1796419330929945302
+      },
+      "24h": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796415730929945301,
+        "expiry_ns": 1796502130929945302
+      },
+      "7d": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796415730929945301,
+        "expiry_ns": 1797020530929945302
+      },
+      "30d": {
+        "path": "project09/docs3/README.md",
+        "mtime_ns": 1796415730929945301,
+        "expiry_ns": 1799007730929945302
+      }
+    },
+    "metadata_sha256": "6ea5c85862fe47b5b63f8100aa8dfbc45135407c57ac2b1168e7be5f14cb6ae8",
+    "metadata_manifest": "age-stability-backend-after.jsonl.gz"
+  },
+  "retained_tally_bounds": {
+    "samples": [
+      {
+        "raw": "backend-pair-1-stock.raw",
+        "slot": "baseline",
+        "final_tally_wall_ns": [
+          1796415905592761555,
+          1796415905593719975
+        ]
+      },
+      {
+        "raw": "backend-pair-1-stock.raw",
+        "slot": "candidate",
+        "final_tally_wall_ns": [
+          1796415917597122498,
+          1796415917597947336
+        ]
+      },
+      {
+        "raw": "backend-pair-2-stock.raw",
+        "slot": "baseline",
+        "final_tally_wall_ns": [
+          1796415932896773036,
+          1796415932897702344
+        ]
+      },
+      {
+        "raw": "backend-pair-2-stock.raw",
+        "slot": "candidate",
+        "final_tally_wall_ns": [
+          1796415945236925593,
+          1796415945237863280
+        ]
+      },
+      {
+        "raw": "backend-pair-3-stock.raw",
+        "slot": "baseline",
+        "final_tally_wall_ns": [
+          1796415960582100418,
+          1796415960582996265
+        ]
+      },
+      {
+        "raw": "backend-pair-3-stock.raw",
+        "slot": "candidate",
+        "final_tally_wall_ns": [
+          1796415972637687635,
+          1796415972638575544
+        ]
+      },
+      {
+        "raw": "backend-pair-4-stock.raw",
+        "slot": "baseline",
+        "final_tally_wall_ns": [
+          1796415988049112604,
+          1796415988050083952
+        ]
+      },
+      {
+        "raw": "backend-pair-4-stock.raw",
+        "slot": "candidate",
+        "final_tally_wall_ns": [
+          1796416000349076974,
+          1796416000350087799
+        ]
+      },
+      {
+        "raw": "backend-pair-5-stock.raw",
+        "slot": "baseline",
+        "final_tally_wall_ns": [
+          1796416015664002102,
+          1796416015664962755
+        ]
+      },
+      {
+        "raw": "backend-pair-5-stock.raw",
+        "slot": "candidate",
+        "final_tally_wall_ns": [
+          1796416027935895302,
+          1796416027936758363
+        ]
+      }
+    ],
+    "minimum_ns": 1796415905592761555,
+    "maximum_ns": 1796416027936758363
+  },
+  "admission_errors": [],
+  "exit_status": 1
+}

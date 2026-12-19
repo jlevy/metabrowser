@@ -6,6 +6,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { manualDeadlines } = require("./request-deadlines.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const sandbox = {};
@@ -117,6 +118,7 @@ function jsonResponse(payload, status = 200) {
     ok: status >= 200 && status < 300,
     status,
     text: () => Promise.resolve(JSON.stringify(payload)),
+    json: async () => payload,
   };
 }
 
@@ -672,30 +674,79 @@ async function main() {
       refreshIndexProgress: typeof refreshSource,
     });
 
-    async function completionCalls(meta) {
-      const calls = [];
-      const progressSandbox = {
+    function progressSession(fetch, clock = manualDeadlines()) {
+      const completed = [];
+      const rendered = [];
+      const session = {
         console,
+        DOMException,
+        AbortSignal: clock.signals,
+        _METABROWSER_SETTINGS: { STATUS_REQUEST_TIMEOUT_MS: 10000 },
         indexProgressInFlight: false,
-        indexProgressLastRendered: { status: "scanning" },
-        fetch: async () => ({ ok: true, status: 200, json: async () => meta }),
-        shouldRenderIndexProgress: () => false,
-        renderIndexProgress() {},
-        indexProgressIsActive: () => false,
+        indexScanActive: false,
+        fetch,
+        shouldRenderIndexProgress: () => true,
+        renderIndexProgress: (meta) => rendered.push(meta?.status ?? "hidden"),
+        indexProgressIsActive: (meta) => meta.status === "scanning",
         ensureTreeTruncationNote() {},
-        quickFileCatalogFeed: {
-          onIndexComplete(truncated) {
-            calls.push(truncated);
-          },
-        },
-        announceScanCompletion() {},
+        quickFileCatalogFeed: { onIndexComplete: (truncated) => completed.push(truncated) },
+        announcements: 0,
+        stops: 0,
+        announceScanCompletion: () => session.announcements++,
         refreshTreeIfPendingTallies: async () => {},
-        stopIndexProgressPolling() {},
+        stopIndexProgressPolling: () => session.stops++,
       };
-      vm.createContext(progressSandbox);
-      vm.runInContext(refreshSource, progressSandbox, { filename: "app.js:refreshIndexProgress" });
-      await progressSandbox.refreshIndexProgress(false);
-      return calls;
+      session.window = session;
+      vm.createContext(session);
+      const errors = path.join(repoRoot, "src/metabrowser/static/request-error.js");
+      vm.runInContext(fs.readFileSync(errors, "utf8"), session, { filename: errors });
+      vm.runInContext(refreshSource, session, { filename: "app.js:refreshIndexProgress" });
+      return { session, rendered, completed };
+    }
+
+    async function completionCalls(meta) {
+      const { session, completed } = progressSession(async () => jsonResponse(meta));
+      await session.refreshIndexProgress(false);
+      return completed;
+    }
+
+    for (const phase of ["headers", "body"]) {
+      const clock = manualDeadlines();
+      const held = Promise.withResolvers();
+      let requests = 0;
+      const { session, rendered, completed } = progressSession(async () => {
+        requests += 1;
+        if (requests === 1) {
+          return jsonResponse({ status: "scanning" });
+        }
+        if (requests === 2) {
+          return phase === "headers" ? held.promise : { ok: true, json: () => held.promise };
+        }
+        return jsonResponse({ status: "done", complete: true });
+      }, clock);
+      await session.refreshIndexProgress(false);
+      const pending = session.refreshIndexProgress(false);
+      await tick();
+      await session.refreshIndexProgress(false);
+      clock.expireLast();
+      await pending;
+      const keptPolling = session.stops === 0 && !session.indexProgressInFlight;
+      // A stalled root enumeration has no claim on the metadata lane.
+      session.refreshTreeIfPendingTallies = () => new Promise(() => {});
+      await session.refreshIndexProgress(false);
+      const stale = { status: "scanning" };
+      held.resolve(phase === "headers" ? jsonResponse(stale) : stale);
+      await tick();
+      check(
+        `a stalled ${phase} read releases the next index poll`,
+        keptPolling &&
+          requests === 3 &&
+          rendered.join() === "scanning,hidden,done" &&
+          session.announcements === 1 &&
+          completed.length === 1 &&
+          session.stops === 1,
+        { requests, rendered, announcements: session.announcements, completed },
+      );
     }
 
     const failedCalls = await completionCalls({

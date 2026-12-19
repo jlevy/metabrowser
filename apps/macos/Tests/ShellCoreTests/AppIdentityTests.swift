@@ -31,7 +31,10 @@ import Testing
         #expect(dev.name == "Metabrowser")
         #expect(dev.variant == .dev)
         #expect(dev.buildLine == "Development build · 0.1.0 (2466) · abc1234")
+        #expect(dev.aboutApplicationVersion == "0.1.0-dev")
+        #expect(dev.aboutBuildVersion == "2466 · abc1234")
         #expect(dev.logsDirectory(home: home).path(percentEncoded: false) == "/Volumes/Home/Library/Logs/Metabrowser/")
+        #expect(dev.cacheDirectory(home: home).path(percentEncoded: false) == "/Volumes/Home/.cache/metabrowser/")
         #expect(dev.supportDirectory(home: home).path(percentEncoded: false)
             == "/Volumes/Home/Library/Application Support/Metabrowser/")
     }
@@ -41,11 +44,17 @@ import Testing
         let dev = AppIdentity(infoDictionary: info(variant: "dev"))
         #expect(release.variant == .release)
         #expect(release.buildLine == "Release · 0.1.0 (2466) · abc1234")
+        #expect(release.aboutApplicationVersion == "0.1.0")
+        #expect(release.aboutBuildVersion == "2466 · abc1234")
+        #expect(release.aboutApplicationVersion != dev.aboutApplicationVersion)
         #expect(release.logsDirectory(home: home).path(percentEncoded: false)
             == "/Volumes/Home/Library/Logs/Metabrowser/")
+        #expect(release.cacheDirectory(home: home).path(percentEncoded: false)
+            == "/Volumes/Home/.cache/metabrowser/")
         #expect(release.supportDirectory(home: home).path(percentEncoded: false)
             == "/Volumes/Home/Library/Application Support/Metabrowser/")
         #expect(release.logsDirectory(home: home) == dev.logsDirectory(home: home))
+        #expect(release.cacheDirectory(home: home) == dev.cacheDirectory(home: home))
         #expect(release.supportDirectory(home: home) == dev.supportDirectory(home: home))
         // Settings and recents stay apart, by bundle identifier.
         #expect(release.bundleIdentifier != dev.bundleIdentifier)
@@ -74,17 +83,27 @@ import Testing
     /// the About box shows it as every line shows a commit, keeping the `-dirty` mark.
     @Test func theAboutBoxShowsTheShortCommit() {
         #expect(AppIdentity.shortCommitChars == 7)
+        let dirty = AppIdentity(infoDictionary: info(variant: "dev", commit: Self.commit + "-dirty"))
         #expect(AppIdentity(infoDictionary: info(variant: "dev")).commit == Self.commit)
-        #expect(AppIdentity(infoDictionary: info(variant: "dev", commit: Self.commit + "-dirty")).buildLine
-            == "Development build · 0.1.0 (2466) · abc1234-dirty")
+        #expect(dirty.buildLine == "Development build · 0.1.0 (2466) · abc1234-dirty")
+        #expect(dirty.aboutApplicationVersion == "0.1.0-dev")
+        #expect(dirty.aboutBuildVersion == "2466 · abc1234-dirty")
         #expect(AppIdentity.shortCommit("abc12") == "abc12")
     }
 
     @Test func aBuildWithoutItsCommitLeavesItOut() {
-        #expect(AppIdentity(infoDictionary: info(variant: "dev", commit: nil)).buildLine
-            == "Development build · 0.1.0 (2466)")
-        #expect(AppIdentity(infoDictionary: info(variant: "dev", commit: "")).buildLine
-            == "Development build · 0.1.0 (2466)")
+        let noCommit = AppIdentity(infoDictionary: info(variant: "dev", commit: nil))
+        let emptyCommit = AppIdentity(infoDictionary: info(variant: "dev", commit: ""))
+        #expect(noCommit.buildLine == "Development build · 0.1.0 (2466)")
+        #expect(emptyCommit.buildLine == "Development build · 0.1.0 (2466)")
+        #expect(noCommit.aboutBuildVersion == "2466")
+        #expect(emptyCommit.aboutBuildVersion == "2466")
+
+        var versionOnly = info(variant: "release", commit: nil)
+        versionOnly.removeValue(forKey: "CFBundleVersion")
+        let minimal = AppIdentity(infoDictionary: versionOnly)
+        #expect(minimal.aboutApplicationVersion == "0.1.0")
+        #expect(minimal.aboutBuildVersion.isEmpty)
     }
 
     /// An unbundled run, such as the debug executable, or a bundle that lacks the key,
@@ -97,7 +116,18 @@ import Testing
         #expect(bare.name == "Metabrowser")
         #expect(bare.bundleIdentifier == "io.github.jlevy.metabrowser.dev")
         #expect(bare.buildLine == "Development build · unbundled")
+        #expect(bare.aboutApplicationVersion == "dev")
+        #expect(bare.aboutBuildVersion == "unbundled")
         #expect(bare.supportDirectory(home: home).path(percentEncoded: false)
             == "/Volumes/Home/Library/Application Support/Metabrowser/")
+    }
+
+    @Test func cacheDirectoryHonorsHomeEnvironmentLikeMetab() {
+        let app = AppIdentity(infoDictionary: info(variant: "release"))
+        let fromEnv = app.cacheDirectory(environment: ["HOME": "/Volumes/CustomHome"])
+        #expect(fromEnv.path(percentEncoded: false) == "/Volumes/CustomHome/.cache/metabrowser/")
+        let fallback = app.cacheDirectory(environment: ["HOME": ""])
+        #expect(fallback.path(percentEncoded: false) == URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
+            .appending(path: ".cache/metabrowser", directoryHint: .isDirectory).path(percentEncoded: false))
     }
 }

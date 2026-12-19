@@ -393,9 +393,8 @@ directly.
 - **Files and functions:** Record
   [exp-018](../../../../explorations/performance-loop/experiments/exp-018-git-revisions-swap-without-blanking.md),
   update the performance-loop README, this plan, the load-time hypothesis registry,
-  `web-performance-framework.md`, and `CHANGELOG.md`. Update the architecture registry
-  only if a registered view, route, model, or format changes; this implementation adds
-  none.
+  `arch-web-performance.md`, and `CHANGELOG.md`. Update the architecture registry only
+  if a registered view, route, model, or format changes; this implementation adds none.
 - **Behavior and invariants:** Alternate at least three visible-Chrome control and
   candidate runs while freezing the product builds and browsed corpus independently.
   Separate server, transfer and decode, diff mount, useful-ready paint, and continuity
@@ -564,7 +563,8 @@ server work a single viewport can start.
 - **Files and functions:** Inspect `claimPreview`, `selectFile`, `renderFile`,
   `mountPluginView`, and the shell preview bridge in `static/app.js`; `selectCommit`,
   `renderCommitDetail`, and `mountCommitDiff` in `static/git-panel.js`; and the renderer
-  lifecycle in `docs/plugins.md`. Record the result in this plan and the bead graph.
+  lifecycle in `docs/plugin-sdk-reference.md`. Record the result in this plan and the
+  bead graph.
 - **Behavior and invariants:** Git owns a complete commit-comparison surface and may
   stage it detached before one atomic replacement.
   Ordinary plugin views mount in a connected preview and may depend on live layout or
@@ -603,9 +603,9 @@ server work a single viewport can start.
   `renderFileWithPlugins`, `renderFile`, and `mountPluginView` in `static/app.js` expose
   one awaitable active-view boundary.
   Define an optional renderer-instance `ready` promise in `static/types.d.ts` and
-  `docs/plugins.md`. Add it to the built-in Markdown and folder renderers only where
-  their direct return currently precedes a concrete initial asynchronous pass.
-  Update lifecycle, type, and loading-delay tests.
+  `docs/plugin-sdk-reference.md`. Add it to the built-in Markdown and folder renderers
+  only where their direct return currently precedes a concrete initial asynchronous
+  pass. Update lifecycle, type, and loading-delay tests.
 - **Behavior and invariants:** File selection measures response-envelope decode,
   selected-kind assets, connected active-view mount, optional instance readiness, and
   selection-to-double-frame painted readiness.
@@ -624,7 +624,7 @@ server work a single viewport can start.
   retained-preview monitoring, transition measurement, validation, and
   `runFileViewScenario` to `explorations/performance-loop/capture-browser.js`. Expose
   `--scenario file-views` through `run.py`. Update the pure capture tests, performance
-  loop guide, and `docs/web-performance-framework.md`.
+  loop guide, and `docs/arch-web-performance.md`.
 - **Behavior and invariants:** The headed scenario warms a regular source view, visits
   cold source and Markdown views, and revisits a cached subject through trusted input.
   It records exact selected path, route, active view, and painted content; blank frames;
@@ -661,9 +661,9 @@ server work a single viewport can start.
 ### Phase 17: Validate Parity and Choose Measured Follow-ups (`mb-eh0n`)
 
 - **Files and functions:** Reconcile focused lifecycle tests, both headed scenarios,
-  this plan, `docs/design-system.md`, `docs/plugins.md`,
-  `docs/web-performance-framework.md`, the performance-loop guide, `CHANGELOG.md`, and
-  the pull request metadata.
+  this plan, `docs/design-system.md`, `docs/plugin-sdk-reference.md`,
+  `docs/arch-web-performance.md`, the performance-loop guide, `CHANGELOG.md`, and the
+  pull request metadata.
 - **Behavior and invariants:** Validate cached, cold, error, and rapid-replacement paths
   for ordinary source, Markdown, direct diff documents, and commit comparisons.
   Cover both themes and reduced motion.
@@ -710,8 +710,8 @@ continuity, and measurement lifecycle remain.
   Extend the preparation and tooltip cases in `tests/dom/git-panel-behavior.js`, the
   maintained design contract in `tests/test_design_vocabulary.py`, and the performance
   driver contract in `tests/test_browser_performance_capture.py`; update this plan,
-  `docs/design-system.md`, `docs/web-performance-framework.md`, the performance-loop
-  README, and `CHANGELOG.md`.
+  `docs/design-system.md`, `docs/arch-web-performance.md`, the performance-loop README,
+  and `CHANGELOG.md`.
 - **Behavior and invariants:** Entering a row schedules but does not start speculative
   commit-detail or comparison work.
   Leaving before stable intent cancels the timer with zero requests.
@@ -742,7 +742,7 @@ continuity, and measurement lifecycle remain.
 
 - **Files and functions:** Reconcile the stateful-navigation procedure and metric table
   in `explorations/performance-loop/README.md`, the maintained contract in
-  `docs/web-performance-framework.md`, the follow-up evidence in
+  `docs/arch-web-performance.md`, the follow-up evidence in
   `explorations/performance-loop/experiments/exp-018-git-revisions-swap-without-blanking.md`,
   this implementation map, and `CHANGELOG.md`. Confirm that `measureGitTransition` and
   `assertGitTransitionHealth` in `capture-browser.js` and their focused contract tests
@@ -857,7 +857,8 @@ continuity, and measurement lifecycle remain.
   `runFileViewScenario` in `explorations/performance-loop/capture-browser.js` include a
   deterministic JSON or YAML transition.
   Update focused lifecycle and capture tests, `docs/design-system.md`,
-  `docs/plugins.md`, the performance documentation, this plan, and `CHANGELOG.md`.
+  `docs/plugin-sdk-reference.md`, the performance documentation, this plan, and
+  `CHANGELOG.md`.
 - **Behavior and invariants:** A new file view mounts in a connected, transparent, inert
   stage while the prior useful preview remains visible.
   The shell waits for the active renderer and optional instance `ready` promise, rejects
@@ -1115,8 +1116,8 @@ names the measured bottleneck.
 - [Git graph view plan](plan-2026-08-06-git-graph-view.md)
 - [Unbounded Git history plan](plan-2026-08-25-unbounded-virtualized-git-history.md)
 - [Load-time performance plan](../active/plan-2026-08-21-load-time-performance.md)
-- [Rendering large content](../../../large-content-rendering.md)
-- [Web Performance Framework](../../../web-performance-framework.md)
+- [Rendering large content](../../../arch-large-content-rendering.md)
+- [Web Performance Framework](../../../arch-web-performance.md)
 - [Performance loop](../../../../explorations/performance-loop/README.md)
 
 <!-- This document follows common-doc-guidelines.md.

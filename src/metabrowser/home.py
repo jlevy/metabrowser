@@ -4,7 +4,8 @@ Repository stores and provider records may contain private content. This module 
 independent cache and configuration roots using application overrides and XDG defaults,
 verifies owner-only access before reading or writing, creates the cache skeleton, and
 publishes files atomically. The helpers also protect the separate configuration root.
-Browsing an ordinary local path never initializes the cache and reads no configuration.
+Browsing an ordinary local path never initializes the cache. Its inventory reads only
+its bounded operator setting, without creating or repairing configuration.
 Serving one writes a single file below the configuration root: its entry in the recent
 targets list (:mod:`metabrowser.recent_targets`).
 
@@ -667,14 +668,15 @@ def _open_for_bounded_read(home: Path, relative_path: str, shared: SharedEntryPo
 
 
 class PrivateDirectory:
-    """An owner-only directory below the home, verified once for several opens in it.
+    """An owner-only directory below the home, verified once for several entries in it.
 
     :func:`private_directory` yields one. Its :meth:`open` opens a file in the directory
-    exactly as :func:`open_private_file` opens one, but the home's ancestors, the home,
-    and the directories down to this one were verified when the block began rather than
-    again for each file. Keep the block to a few opens in one step, such as a database
-    and its journal files: a change to those directories made during the block is
-    noticed by the next call, not by the next open in the block.
+    exactly as :func:`open_private_file` opens one, and :meth:`verify_entry` verifies an
+    existing regular file without opening a file descriptor, while the home's ancestors,
+    the home, and the directories down to this one were verified when the block began
+    rather than again for each file. Keep the block to a few entries in one step, such as
+    a database and its sidecar files: a change to those directories made during the block
+    is noticed by the next call, not by the next entry in the block.
     """
 
     __slots__ = ("_fd", "_generation", "_path", "_shared")
@@ -685,28 +687,95 @@ class PrivateDirectory:
         self._shared: SharedEntryPolicy = shared
         self._generation: int = generation
 
-    @_without_file_names
-    def open(self, name: str, flags: int, *, close: Callable[[int], None] = os.close) -> int:
-        """Open the owner-only file *name* in this directory; see :func:`open_private_file`.
-
-        *close* closes the descriptor when the open is refused after the file was opened.
-        A caller whose process may hold a lock on the file through another descriptor
-        passes one that defers the close, since closing any descriptor on a file drops
-        every POSIX lock the process holds there.
-        """
-
+    def _require_entry_fd(self, name: str, verb: str) -> int:
         if self._fd is None:
             raise ValueError("the private directory was used after its block ended")
         if self._generation != _HELD_DIRECTORIES.generation:
             # A forked child closed the descriptor, and its number may name something else.
             raise ValueError("the private directory was verified before this process forked")
         if "/" in name:
-            raise ValueError("a private directory opens its own entries; name one without '/'")
+            raise ValueError(f"a private directory {verb} its own entries; name one without '/'")
         require_canonical_inventory_path(name, "application-home path", allow_root=False)
+        return self._fd
+
+    @_without_file_names
+    def open(self, name: str, flags: int) -> int:
+        """Open the owner-only file *name* in this directory; see :func:`open_private_file`."""
+
+        dir_fd = self._require_entry_fd(name, "opens")
         _require_file_flags(flags)
-        return _open_file_entry(
-            self._fd, name, flags, self._path / name, shared=self._shared, close=close
-        )
+        return _open_file_entry(dir_fd, name, flags, self._path / name, shared=self._shared)
+
+    @_without_file_names
+    def verify_entry_stat(
+        self,
+        name: str,
+        *,
+        expected_identity: tuple[int, int] | None = None,
+        purpose: EntryPurpose = "read",
+    ) -> os.stat_result:
+        """Verify the owner-only regular file *name* without opening a descriptor.
+
+        Checks regular-file type, ownership, single hard link, owner-only mode bits,
+        owner access for *purpose*, macOS extended ACLs via ``acl_get_link_np`` (no
+        symlink follow, no descriptor open or close), and *expected_identity*
+        ``(st_dev, st_ino)`` when provided. Changes nothing: a shared entry is always
+        refused because tightening requires an open descriptor. Because no descriptor on
+        *name* is opened or closed, active POSIX record locks held by this process on the
+        file are never dropped. Returns the verified :class:`os.stat_result`.
+        """
+
+        dir_fd = self._require_entry_fd(name, "verifies")
+        location = PrivateStorageLocation.ENTRY
+        path = self._path / name
+        status = _stat_no_follow(dir_fd, name, location, path)
+        _require_regular_file(status, location, path)
+        mode = stat.S_IMODE(status.st_mode)
+        if mode & _SHARED_ACCESS_BITS:
+            raise PrivateStorageError(
+                PrivateStorageViolation.PERMISSIVE,
+                location,
+                path,
+                mode=mode,
+                kind="file",
+                purpose=purpose,
+            )
+        if _foreign_grants(None, location, path):
+            raise PrivateStorageError(
+                PrivateStorageViolation.PERMISSIVE,
+                location,
+                path,
+                through_acl=True,
+                kind="file",
+                purpose=purpose,
+            )
+        required = (stat.S_IRUSR | stat.S_IWUSR) if purpose == "write" else stat.S_IRUSR
+        if mode & required != required:
+            raise PrivateStorageError(
+                PrivateStorageViolation.UNVERIFIABLE,
+                location,
+                path,
+                detail=_OWNER_DENIED,
+            )
+        identity = (status.st_dev, status.st_ino)
+        if expected_identity is not None and identity != expected_identity:
+            raise _replaced_during_check(location, path)
+        return status
+
+    def verify_entry(
+        self,
+        name: str,
+        *,
+        expected_identity: tuple[int, int] | None = None,
+        purpose: EntryPurpose = "read",
+    ) -> tuple[int, int]:
+        """Verify the owner-only regular file *name* without opening a descriptor.
+
+        Same checks as :meth:`verify_entry_stat`, returning ``(st_dev, st_ino)``.
+        """
+
+        status = self.verify_entry_stat(name, expected_identity=expected_identity, purpose=purpose)
+        return (status.st_dev, status.st_ino)
 
 
 @contextlib.contextmanager
@@ -776,6 +845,18 @@ def private_directory_is_writable(home: Path, relative_path: str) -> bool:
         return os.access(".", os.W_OK | os.X_OK, dir_fd=fd, effective_ids=True)
 
 
+@_without_file_names
+def require_private_directory_writable(home: Path, relative_path: str) -> None:
+    """Raise :class:`PrivateStorageError` when a verified private directory refuses writes."""
+    if not private_directory_is_writable(home, relative_path):
+        raise PrivateStorageError(
+            PrivateStorageViolation.UNVERIFIABLE,
+            PrivateStorageLocation.ENTRY,
+            home / relative_path,
+            detail=_CREATE_DENIED,
+        )
+
+
 def _storage_directory(
     override: str, xdg: str, fallback: str, environ: Mapping[str, str] | None
 ) -> Path:
@@ -812,12 +893,31 @@ def state_directory(environ: Mapping[str, str] | None = None) -> Path:
     return _storage_directory("METABROWSER_STATE_DIR", "XDG_STATE_HOME", ".local/state", environ)
 
 
+def _contains_storage_path(root: Path, path: Path) -> bool:
+    if path.is_relative_to(root):
+        return True
+    try:
+        identity = root.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    for ancestor in (path, *path.parents):
+        try:
+            if os.path.samestat(identity, ancestor.stat()):
+                return True
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return False
+
+
+def storage_paths_overlap(first: Path, second: Path) -> bool:
+    """Compare resolved paths, including differently spelled filesystem aliases."""
+    return _contains_storage_path(first, second) or _contains_storage_path(second, first)
+
+
 @_without_file_names
 def validate_storage_separation(cache: Path) -> None:
     """Refuse overlapping roots so discarding cache cannot discard configuration."""
-    config = configuration_directory().resolve()
-    resolved_cache = cache.resolve()
-    if resolved_cache.is_relative_to(config) or config.is_relative_to(resolved_cache):
+    if storage_paths_overlap(cache.resolve(), configuration_directory().resolve()):
         raise StorageDirectoryError(
             "Cache and configuration directories must be separate, non-overlapping paths. "
             "Set METABROWSER_CACHE_DIR and METABROWSER_CONFIG_DIR to distinct directories."
@@ -1963,10 +2063,8 @@ def _open_file_entry(
     path: Path,
     *,
     shared: SharedEntryPolicy = "repair",
-    close: Callable[[int], None] = os.close,
 ) -> int:
-    """Open a verified owner-only descriptor on the file *name* inside *parent_fd*;
-    *close* closes it if it is then refused."""
+    """Open a verified owner-only descriptor on the file *name* inside *parent_fd*."""
 
     location = PrivateStorageLocation.ENTRY
     creating = bool(flags & os.O_CREAT)
@@ -1991,11 +2089,9 @@ def _open_file_entry(
                 if exclusive:
                     raise
                 continue
-            return _finish_created_file(parent_fd, name, fd, flags, path, close=close)
+            return _finish_created_file(parent_fd, name, fd, flags, path)
         try:
-            return _open_existing_file(
-                parent_fd, name, flags, before, path, shared=shared, close=close
-            )
+            return _open_existing_file(parent_fd, name, flags, before, path, shared=shared)
         except FileNotFoundError:
             if not creating:
                 raise
@@ -2009,8 +2105,6 @@ def _finish_created_file(
     fd: int,
     flags: int,
     path: Path,
-    *,
-    close: Callable[[int], None] = os.close,
 ) -> int:
     """Verify a file this call created, removing it again if it is refused."""
 
@@ -2022,7 +2116,7 @@ def _finish_created_file(
         _restore_blocking(fd, flags)
     except BaseException:
         _remove_created_file(parent_fd, name, fd)
-        close(fd)
+        os.close(fd)
         raise
     return fd
 
@@ -2035,7 +2129,6 @@ def _open_existing_file(
     path: Path,
     *,
     shared: SharedEntryPolicy = "repair",
-    close: Callable[[int], None] = os.close,
 ) -> int:
     location = PrivateStorageLocation.ENTRY
     writes = bool(flags & _WRITE_ACCESS_FLAGS)
@@ -2082,7 +2175,7 @@ def _open_existing_file(
             os.ftruncate(fd, 0)
         _restore_blocking(fd, flags)
     except BaseException:
-        close(fd)
+        os.close(fd)
         raise
     repair.log(path)
     return fd

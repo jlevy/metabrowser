@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
+import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -28,6 +31,7 @@ from metabrowser.builtin_plugins.github.avatars import AvatarUrl
 from metabrowser.builtin_plugins.github.pull_record import (
     API_PAGE_SIZE,
     MAX_LABELS,
+    MAX_PULL_REFRESH_BYTES,
     Login,
     PullRefreshStamp,
     Reader,
@@ -36,24 +40,16 @@ from metabrowser.builtin_plugins.github.pull_record import (
     Sha,
     Timestamp,
     Url,
-    ensure_pulls_directory,
     note_refresh_outcome,
-    read_refresh_stamp,
-    write_refresh_stamp,
 )
-from metabrowser.cache.atomic import RecordError, read_bytes_bounded
-from metabrowser.cache.locks import source_alias_lock
 from metabrowser.cache.paths import (
     MAX_PULL_REQUEST_NUMBER,
     PullListName,
-    source_pull_files,
-    source_pull_files_refresh,
-    source_pull_list_refresh,
 )
+from metabrowser.cache.provider_blobs import BlobStamp
 from metabrowser.home import (
     PrivateStorageError,
     SharedEntryPolicy,
-    write_private_file_atomic,
 )
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
 
@@ -78,9 +74,34 @@ type _RowText = Annotated[str, StringConstraints(max_length=MAX_ROW_REF_BYTES)]
 type _LabelName = Annotated[str, StringConstraints(max_length=MAX_ROW_LABEL_BYTES)]
 
 
+PULL_FILES_BLOB_KIND: Final = "pull_files"
+FILES_REFRESH_OP_KIND: Final = "files_refresh"
 _UNWRITTEN_STAMPS: dict[str, PullRefreshStamp] = {}
 # Three lists and as many file lists as a server's job bound lets fail at once, with room.
 _MAX_UNWRITTEN_STAMPS: Final = 64
+
+
+def _list_refresh_op_key(name: PullListName) -> str:
+    return f"list_refresh:{name}"
+
+
+def _unwritten_key(home: Path, slug: str, label: str) -> str:
+    return f"{home}\0{slug}\0{label}"
+
+
+def _clear_unwritten_for_source(home: str, slug: str) -> None:
+    prefix = f"{home}\0{slug}\0"
+    for key in [k for k in _UNWRITTEN_STAMPS if k.startswith(prefix)]:
+        _UNWRITTEN_STAMPS.pop(key, None)
+
+
+def _parse_stamp_body(body: str) -> PullRefreshStamp | None:
+    if len(body.encode("utf-8")) > MAX_PULL_REFRESH_BYTES:
+        return None
+    try:
+        return PullRefreshStamp.model_validate_json(body)
+    except ValueError:
+        return None
 
 
 def utc_now() -> datetime:
@@ -167,54 +188,75 @@ def write_list_refresh(
     *,
     persist: bool = True,
 ) -> None:
-    """Keep how the list's refresh ended beside it. Blocking; run it off the loop.
+    """Keep how the list's refresh ended in ``repo_ops``. Blocking; run it off the loop.
 
     A cache that will not take the stamp is the failure the stamp may be reporting, so
     this process remembers it instead: the route still says why, and the next automatic
-    attempt still waits. Publishers serialize with catalog pages and preserve another
-    worker's unexpired rate hold. Async callers use run_lock_section for cancellable waits.
-    Until the source claim admits the cache, persist=False records the failure only in
-    memory: neither a stamp nor its lock may be written into a refused cache.
+    attempt still waits. Publishers serialize via SQLite WAL ``BEGIN IMMEDIATE`` without
+    touching ``checkpoint`` and preserve another worker's unexpired rate hold. Async
+    callers use ``run_lock_section`` for cancellable waits. Until the source claim admits
+    the cache, ``persist=False`` records the failure only in memory.
     """
+    from metabrowser.builtin_plugins.github.pull_catalog import (
+        NewerCatalogError,
+        OpRow,
+        UnknownCatalogError,
+        update_repo_op,
+    )
 
     note_refresh_outcome(stamp)
-    relative = source_pull_list_refresh(slug, name)
+    op_key = _list_refresh_op_key(name)
+    mem_key = _unwritten_key(home, slug, op_key)
     if persist:
+        stamp_body = stamp.model_dump_json()
+
+        def update(_db: sqlite3.Connection, held_row: OpRow | None) -> tuple[str | None, bool]:
+            durable = _parse_stamp_body(held_row.body) if held_row is not None else None
+            held = _merge_list_stamps(_UNWRITTEN_STAMPS.get(mem_key), durable)
+            if _preserves_hold(held, stamp):
+                return None, False
+            return stamp_body, True
+
         try:
-            with source_alias_lock(home, slug):
-                held = read_list_refresh(home, slug, name)
-                if _preserves_hold(held, stamp):
-                    return
-                write_refresh_stamp(home, slug, relative, stamp)
-                _UNWRITTEN_STAMPS.pop(str(home / relative), None)
-                return
-        except (PrivateStorageError, OSError) as exc:
+            _, wrote = update_repo_op(home, slug, op_key, update)
+            if wrote:
+                _UNWRITTEN_STAMPS.pop(mem_key, None)
+            return
+        except (
+            PrivateStorageError,
+            OSError,
+            sqlite3.Error,
+            NewerCatalogError,
+            UnknownCatalogError,
+        ) as exc:
             log.debug("could not keep how the list's refresh ended: %s", exc)
     held = read_list_refresh(home, slug, name)
     _remember_unwritten(
-        str(home / relative),
+        mem_key,
         held if held is not None and _preserves_hold(held, stamp) else stamp,
     )
 
 
-def read_list_refresh(home: Path, slug: str, name: PullListName) -> PullRefreshStamp | None:
-    """How the list's last refresh ended, in any process, or ``None``. Blocking."""
-
-    relative = source_pull_list_refresh(slug, name)
-    candidates = [
-        stamp
-        for stamp in (
-            _UNWRITTEN_STAMPS.get(str(home / relative)),
-            read_refresh_stamp(home, relative),
-        )
-        if stamp is not None
-    ]
+def _merge_list_stamps(
+    memory: PullRefreshStamp | None, durable: PullRefreshStamp | None
+) -> PullRefreshStamp | None:
+    candidates = [stamp for stamp in (memory, durable) if stamp is not None]
     holds = [stamp for stamp in candidates if rate_limit_holds(stamp, now=utc_now())]
     return (
         max(holds, key=lambda stamp: stamp.reset_at or "")
         if holds
         else max(candidates, key=lambda stamp: stamp.at, default=None)
     )
+
+
+def read_list_refresh(home: Path, slug: str, name: PullListName) -> PullRefreshStamp | None:
+    """How the list's last refresh ended, in any process, or ``None``. Blocking."""
+    from metabrowser.builtin_plugins.github.pull_catalog import read_repo_op
+
+    op_key = _list_refresh_op_key(name)
+    row = read_repo_op(home, slug, op_key)
+    durable = _parse_stamp_body(row.body) if row is not None else None
+    return _merge_list_stamps(_UNWRITTEN_STAMPS.get(_unwritten_key(home, slug, op_key)), durable)
 
 
 def _preserves_hold(held: PullRefreshStamp | None, incoming: PullRefreshStamp) -> bool:
@@ -413,37 +455,69 @@ def serialize_pull_files(listed: PullFileList) -> bytes:
 
 
 def write_pull_files(home: Path, slug: str, listed: PullFileList) -> None:
-    """Publish *listed* atomically under its source. Blocking; run it off the event loop.
+    """Publish *listed* via Model 3 :class:`ProviderBlobStore`. Blocking; run off loop.
 
-    Raises :class:`RecordTooLargeError`, or the home's ``PrivateStorageError`` or an
-    ``OSError`` when the cache cannot take it.
+    Raises :class:`RecordTooLargeError`, or the home's ``PrivateStorageError``, an
+    ``OSError``, or a catalog refusal when the cache cannot take it.
     """
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_blob_store
 
     data = serialize_pull_files(listed)
-    ensure_pulls_directory(home, slug)
-    write_private_file_atomic(home, source_pull_files(slug, listed.number), data)
+    # Progressive pages of one refresh share ``listed.generation``; mint a unique revision
+    # per publication so route memos and ETags advance on every page.
+    revision = f"{listed.generation}:{uuid.uuid4().hex[:8]}"
+    catalog_blob_store(home, slug, source_label=listed.source).put(
+        PULL_FILES_BLOB_KIND,
+        str(listed.number),
+        data,
+        revision=revision,
+        reader=listed.reader or "",
+        observed_at=listed.fetched_at,
+    )
+
+
+def pull_files_stamp(home: Path, slug: str, number: int) -> BlobStamp | None:
+    """Return ``(revision, blob_sha256, byte_size)`` of *number*'s cached file list."""
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_blob_store
+
+    return catalog_blob_store(home, slug).read_stamp(PULL_FILES_BLOB_KIND, str(number))
+
+
+def pull_files_stamps(home: Path, slug: str, numbers: Sequence[int]) -> dict[int, BlobStamp]:
+    """Batch-read verified ``(revision, blob_sha256, byte_size)`` for *numbers* in one SQLite read."""
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_blob_store
+
+    if not numbers:
+        return {}
+    stamps = catalog_blob_store(home, slug).read_stamps(
+        PULL_FILES_BLOB_KIND, [str(number) for number in numbers]
+    )
+    return {number: stamps[str(number)] for number in numbers if str(number) in stamps}
 
 
 def read_pull_files(
-    home: Path, slug: str, number: int, *, shared: SharedEntryPolicy = "keep"
+    home: Path, slug: str, number: int, *, shared: SharedEntryPolicy = "refuse"
 ) -> PullFileList | RecordAbsence:
     """The cached list of changed files, or why there is none. Blocking and bounded.
 
     The absences are a list of pull requests': ``schema_mismatch`` for another schema's, and
-    ``unreadable`` for one too large, malformed, outside the model, or another pull
-    request's; the next refresh replaces it either way.
+    ``unreadable`` for one too large, malformed, outside the model, failing SHA-256
+    verification, or another pull request's; the next refresh replaces it either way.
     """
+    from metabrowser.builtin_plugins.github.pull_catalog import catalog_blob_store
 
-    try:
-        data = read_bytes_bounded(
-            home, source_pull_files(slug, number), max_bytes=MAX_PULL_FILES_BYTES, shared=shared
-        )
-    except FileNotFoundError:
+    found = catalog_blob_store(home, slug).read_bytes(
+        PULL_FILES_BLOB_KIND,
+        str(number),
+        max_bytes=MAX_PULL_FILES_BYTES,
+        shared=shared,
+    )
+    if found.status == "missing":
         return "not_cached"
-    except (RecordError, PrivateStorageError, OSError):
+    if found.status != "ok" or found.data is None:
         return "unreadable"
     try:
-        payload = json.loads(data)
+        payload = json.loads(found.data)
     except ValueError:
         return "unreadable"
     if not isinstance(payload, dict) or payload.get("schema_version") != PULL_FILES_SCHEMA:
@@ -458,41 +532,55 @@ def read_pull_files(
 def write_files_refresh(
     home: Path, slug: str, number: int, stamp: PullRefreshStamp, *, persist: bool = True
 ) -> None:
-    """Keep the outcome beside the file list, or only in memory before cache admission.
+    """Keep the outcome in ``pull_ops``, or only in memory before cache admission.
 
-    ``persist=False`` attempts no lock, directory creation, or file write. The bounded
+    ``persist=False`` attempts no directory creation or database write. The bounded
     fallback still reports the refusal and holds automatic retries; it cannot shorten
     an existing network rate-limit deadline.
     """
+    from metabrowser.builtin_plugins.github.pull_catalog import (
+        NewerCatalogError,
+        UnknownCatalogError,
+        write_pull_op,
+    )
 
     note_refresh_outcome(stamp)
-    relative = source_pull_files_refresh(slug, number)
+    mem_key = _unwritten_key(home, slug, f"{FILES_REFRESH_OP_KIND}:{number}")
     if not persist:
         held = read_files_refresh(home, slug, number)
         if held is not None and rate_limit_holds(held, now=utc_now()):
             stamp = stamp.model_copy(
                 update={"reset_at": max(held.reset_at or "", stamp.reset_at or "")}
             )
-        _remember_unwritten(str(home / relative), stamp)
+        _remember_unwritten(mem_key, stamp)
         return
     try:
-        write_refresh_stamp(home, slug, relative, stamp)
-    except (PrivateStorageError, OSError) as exc:
+        write_pull_op(home, slug, FILES_REFRESH_OP_KIND, number, stamp.model_dump_json())
+    except (
+        PrivateStorageError,
+        OSError,
+        sqlite3.Error,
+        NewerCatalogError,
+        UnknownCatalogError,
+    ) as exc:
         log.debug("could not keep how the file list's refresh ended: %s", exc)
-        _remember_unwritten(str(home / relative), stamp)
+        _remember_unwritten(mem_key, stamp)
     else:
-        _UNWRITTEN_STAMPS.pop(str(home / relative), None)
+        _UNWRITTEN_STAMPS.pop(mem_key, None)
 
 
 def read_files_refresh(home: Path, slug: str, number: int) -> PullRefreshStamp | None:
     """How the file list's last refresh ended, in any process, or ``None``. Blocking."""
+    from metabrowser.builtin_plugins.github.pull_catalog import read_pull_op
 
-    relative = source_pull_files_refresh(slug, number)
+    mem_key = _unwritten_key(home, slug, f"{FILES_REFRESH_OP_KIND}:{number}")
+    row = read_pull_op(home, slug, FILES_REFRESH_OP_KIND, number)
+    durable = _parse_stamp_body(row.body) if row is not None else None
     candidates = [
         stamp
         for stamp in (
-            _UNWRITTEN_STAMPS.get(str(home / relative)),
-            read_refresh_stamp(home, relative),
+            _UNWRITTEN_STAMPS.get(mem_key),
+            durable,
         )
         if stamp is not None
     ]
@@ -515,6 +603,7 @@ def _remember_unwritten(key: str, stamp: PullRefreshStamp) -> None:
 
 __all__ = [
     "ETAG_PATTERN",
+    "FILES_REFRESH_OP_KIND",
     "MAX_FILE_PAGES",
     "MAX_FILE_PATH_BYTES",
     "MAX_PULL_FILES",
@@ -522,6 +611,7 @@ __all__ = [
     "MAX_ROW_LABEL_BYTES",
     "MAX_ROW_REF_BYTES",
     "MAX_ROW_TITLE_BYTES",
+    "PULL_FILES_BLOB_KIND",
     "PULL_FILES_SCHEMA",
     "FilePageMark",
     "FileListSource",
@@ -533,6 +623,8 @@ __all__ = [
     "PullFileRow",
     "PullListRow",
     "parse_stamp",
+    "pull_files_stamp",
+    "pull_files_stamps",
     "rate_limit_holds",
     "read_files_refresh",
     "read_list_refresh",

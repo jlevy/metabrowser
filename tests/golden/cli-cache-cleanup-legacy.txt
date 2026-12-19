@@ -1,0 +1,33 @@
+## Audit and preview recognize a staging-only legacy cache without changing it.
+# metab --cache-list --format json
+exit: 0
+--- stdout ---
+listed, legacy, layout None, incomplete=False
+--- stderr ---
+# metab --cache-clean --all --format json
+exit: 0
+--- stdout ---
+preview, legacy, layout None, incomplete=False
+selected: staging staging
+removed: (empty)
+remaining: (empty)
+--- stderr ---
+# metab --cache-clean --all --apply --format json
+exit: 1
+--- stdout ---
+--- stderr ---
+Error: Close older Metabrowser sessions and reopen a cached source with this release, or review whole-cache cleanup and use --all --apply --admit-legacy.
+## Explicit admission removes the legacy payload without opening a repository.
+# metab --cache-clean --all --apply --admit-legacy --format json
+exit: 0
+--- stdout ---
+applied, current, layout f04, incomplete=False
+selected: staging staging
+removed: staging staging
+remaining: (empty)
+--- stderr ---
+# metab --cache-list --format json
+exit: 0
+--- stdout ---
+listed, current, layout f04, incomplete=False
+--- stderr ---

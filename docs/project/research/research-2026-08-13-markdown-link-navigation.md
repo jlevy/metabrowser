@@ -28,7 +28,7 @@ single fuzzy path heuristic:
 
 The recommended canonical rendered-file URL is
 `/view/<served-root-relative-path>#<document-fragment>`. For example,
-`/view/docs/development.md#browser-development` identifies both a file and a heading.
+`/view/docs/dev-workflow.md#browser-development` identifies both a file and a heading.
 This removes the current collision in which `location.hash` sometimes means a selected
 file and sometimes means a heading.
 It also makes ordinary sibling and parent-relative links behave naturally in new tabs,
@@ -42,7 +42,7 @@ localization, and bounded note transclusion shipped with it; see the
 [delivered plan](../specs/done/plan-2026-08-13-markdown-link-navigation.md).
 What this record still informs is unbuilt: source-line location targets, metadata-alias
 lookup, multi-root navigation, backlinks, and graph analysis, tracked on the
-[extensions plan](../specs/active/plan-2026-08-13-markdown-navigation-extensions.md).
+[extensions plan](../specs/paused/plan-2026-08-13-markdown-navigation-extensions.md).
 
 ## Questions Answered
 

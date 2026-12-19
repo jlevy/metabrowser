@@ -4,10 +4,13 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Phase 1 partly built, Phase 2 not started; [Progress](#progress) says what
-landed where. Epic `mb-jl8o` tracks every item below as a bead.
-It assesses what exists and sets the path for one invocation that opens any folder,
-file, or GitHub URL in the native app or a browser, whichever applies.
+**Status:** `metab --present` and desktop handoff are implemented.
+Native application discovery checks the resolved app’s location and capability marker.
+The remaining root registry, reuse, and command-catalog work stays active under
+`mb-jl8o`. See [Progress](#progress) for what landed.
+
+The plan sets the path for one invocation that opens any folder, file, or GitHub URL in
+the native app or a browser, whichever applies.
 It takes a first-release slice out of Phase 3 of the
 [native macOS app plan](plan-2026-11-10-native-macos-app.md) and leaves the rest of that
 phase where it is. [Open Questions](#open-questions) lists the owner’s decisions.
@@ -83,7 +86,7 @@ links describe what was built.
     decision’s `preference_unreadable`, not a failure, so the app’s link check never
     depends on a setting it does not use.
   - Each browser delivery starts a new server; finding a running one waits on the server
-    registry (`mb-baee`, split from `mb-5xi4`) and the find-or-start lock (`mb-5xi4`).
+    registry (`mb-5xi4`).
 - **Clone progress and GitHub failure states** (jlevy/metabrowser#571): a repository’s
   start shows the newest line of `metab`’s clone report under “Starting…”, and a start
   that fails on GitHub shows the reason, `metab`’s message, the `gh` commands each with
@@ -162,7 +165,8 @@ and invoke.
 ## Non-Goals
 
 - GitHub Enterprise and other forges: `GH_HOSTNAME` is fixed to github.com, as the
-  [pull request mirror plan](plan-2026-11-02-pr-review-mirror-and-checkout.md) records.
+  [pull request mirror plan](../done/plan-2026-11-02-pr-review-mirror-and-checkout.md)
+  records.
 - Registering the app as the handler for `https://github.com` links.
   Browsers own `https`; the app receives a GitHub URL only when it is sent there.
 - Running `gh auth login`, an installer, or any credential flow from the app.
@@ -237,8 +241,8 @@ that own them.
   `main-tabs.pulls`, `tree.next`, `pulls.open`, and `diff.layout`, and `invoke(id)` runs
   one if its scope and target are live.
   No route lists them, and the
-  [menu primitives plan](plan-2026-08-06-menu-primitives-and-file-actions.md)’s action
-  registry is not built.
+  [menu primitives plan](../paused/plan-2026-08-06-menu-primitives-and-file-actions.md)’s
+  action registry is not built.
 - **Push to a page:** `/api/events` carries file-system and capability events to
   anonymous connections; there is no `navigate` event and no client identity.
 - **Parity machinery** ([registry](../../architecture/arch-parity-registry.md)) already
@@ -250,16 +254,9 @@ that own them.
 Phase 3 of the native app plan has host mode (`mb-qzny`), the live-server registry
 (`mb-5xi4`), control verbs on an owner-only socket (`mb-1zyp`), pages that follow
 `navigate` (`mb-54r1`), the front door (`mb-idri`), the `metabrowser://` scheme with a
-rendezvous reply and in-app confirmation (`mb-rtgh`), and the skill (`mb-ko5d`). As
-planned on 2026-11-17, the front door depended on all of the server-side work, so
-nothing reached the app from an agent until host mode shipped.
-The [host mode plan](plan-2026-11-18-host-mode.md) designs that phase for any host.
-By its [HM-1](plan-2026-11-18-host-mode.md#decision-hm-1-when-discovery-lands) A, which
-the owner took on 2026-11-19, finding a running server lands ahead of host mode’s
-credential, and those beads were split to match: the registry is now `mb-baee` and
-`--live` `mb-77x9`, `mb-5xi4` keeps the find-or-start lock, and `mb-qzny` keeps the
-token. The front door now waits on discovery, `--live`, the lock, and idle exit
-(`mb-k3yz`), and not on the socket or the token.
+rendezvous reply and in-app confirmation (`mb-rtgh`), and the skill (`mb-ko5d`). The
+front door depends on all of the server-side work, so nothing reaches the app from an
+agent until host mode ships.
 The [topology brief](../../research/research-2026-11-10-native-app-server-topology.md)
 (“Show X” End to End, Control Plane) has the reasoning, including why an agent must
 reach the app through LaunchServices and never by executing its binary.
@@ -307,8 +304,8 @@ to measure against).
    `/commit/…` or `#anchor`) goes to the browser, and the report says why.
 4. **Deliver to a browser:** today’s path, a server started detached with the browser
    opened once it answers, so the agent need not hold a background process.
-   Until host mode’s idle exit (`mb-k3yz`, split from `mb-qzny`) ships, the report names
-   the pid and how to stop it.
+   Until host mode’s idle exit (`mb-qzny`) ships, the report names the pid and how to
+   stop it.
 5. **Report.** One line by default, and with `--json` an object with the resolved root,
    the selection, `delivered_to` (`app`, `browser`, or `none`), whether delivery is
    confirmed, the URL when there is one, and a reason code when it fell back or failed.
@@ -452,21 +449,20 @@ transport.
   (Claude Code `excludedCommands`, Codex prefix approval).
   This is `mb-ko5d`’s Phase 1 part.
   Landed in jlevy/metabrowser#562.
-- [x] Docs: [command line](../../../command-line.md), [the app](../../../macos-app.md),
+- [x] Docs: [command line](../../../reference-cli.md),
+  [the app](../../../guide-macos-app.md),
   [the app’s architecture](../../architecture/arch-macos-app.md), and
   [the CLI architecture](../../architecture/arch-cli.md).
   Each describes what has landed; each remaining item updates them in its own change.
 
 ### Phase 2: Round Trip, Live Pages, and Named Commands
 
-Builds on the native app plan’s Phase 3 beads, which the host mode plan’s HM-1 A split
-on 2026-11-19; its
-[Implementation Plan](plan-2026-11-18-host-mode.md#implementation-plan) orders them.
+Builds on the native app plan’s Phase 3 beads, which keep their scope.
 
 - [ ] `--present` delivers through the `metabrowser://` rendezvous (`mb-rtgh`) and the
-  live-server registry (`mb-baee`, with `mb-5xi4`’s find-or-start lock), so the app
-  replies with the window and URL, a page already open navigates (`mb-54r1`), local
-  route addresses reach the app, and a new root waits for the in-app confirmation.
+  live-server registry (`mb-5xi4`), so the app replies with the window and URL, a page
+  already open navigates (`mb-54r1`), local route addresses reach the app, and a new
+  root waits for the in-app confirmation.
 - [ ] The command catalog, `/api/commands`, and the handler-coverage session test.
 - [ ] `present` carries a command id, and the reply reports what ran.
 - [ ] `_mb_view` puts the view tab in the URL.
@@ -548,8 +544,8 @@ Questions 1, 2, 5, and 6 are answered; 3 and 4 wait for the owner.
 - [Native macOS app plan](plan-2026-11-10-native-macos-app.md), Phase 3 and 4
 - [Server topology brief](../../research/research-2026-11-10-native-app-server-topology.md)
 - [Open a repository from a Git URL](plan-2026-08-11-open-repo-from-git-url.md) and
-  [pull request mirror and checkout](plan-2026-11-02-pr-review-mirror-and-checkout.md)
-- [Menu primitives and file actions](plan-2026-08-06-menu-primitives-and-file-actions.md)
+  [pull request mirror and checkout](../done/plan-2026-11-02-pr-review-mirror-and-checkout.md)
+- [Menu primitives and file actions](../paused/plan-2026-08-06-menu-primitives-and-file-actions.md)
 - [Functional UI and CLI parity](plan-2026-09-10-functional-ui-cli-parity.md)
 - [Publishing the macOS app](plan-2026-11-16-macos-app-publishing.md)
 - `skills/metabrowser/SKILL.md`

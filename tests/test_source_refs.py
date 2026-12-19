@@ -1,7 +1,7 @@
 """``GET /api/source/refs`` and the pin route's ``view``: what the ref selector reads and posts.
 
 The listing is read from a real mirror of a ``file://`` origin: every branch and tag, the
-default branch first and then newest first by the commit each names, a case-insensitive
+notable branches first and newest first within each group, a case-insensitive
 name filter, the served ref marked, and an answer kept until a ref moves. A switch that names the page's ``/view/`` address
 answers where that page goes on the new pin: the same entry when the revision has it,
 else the root. ``tests/golden/cli-api-source.tryscript.md`` pins the envelopes.
@@ -13,21 +13,22 @@ import asyncio
 import json
 import subprocess
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from starlette.testclient import TestClient
 
-from metabrowser import server
+from metabrowser import server, source_routes
 from metabrowser.cache import served_mirror
 from metabrowser.cache.acquire import acquire_source
 from metabrowser.cache.paths import store_directory
 from metabrowser.cache.providers import RefPull
 from metabrowser.cache.repository_store import open_revision
+from metabrowser.git.process import GitLocation
 from metabrowser.git.tree_source import GitPath, GitRevisionSubject
-from metabrowser.mirror_refresh import mirror_session, serve_mirror
+from metabrowser.mirror_refresh import RecordedFreshness, mirror_session, serve_mirror
 from metabrowser.source import serve_subject_opener
 from metabrowser.source_routes import REFS_MAX_QUERY_CHARS
 from tests.required_tools import needs_git
@@ -220,8 +221,13 @@ def _dated_origin(root: Path, branches: int) -> _Origin:
     late = commit("late", "2024-01-01T00:00:00Z")
     _git(work, "switch", "-q", "--detach", root_commit)
     main = commit("main", "2021-01-01T00:00:00Z")
-    lines = [f"update refs/heads/main {main}", f"create refs/heads/alpha {alpha}"]
-    lines += [f"create refs/heads/{name} {late}" for name in ("beta", "zeta")]
+    lines = [
+        f"update refs/heads/main {root_commit}",
+        f"create refs/heads/primary {main}",
+        f"create refs/heads/master {alpha}",
+        f"create refs/heads/alpha {alpha}",
+    ]
+    lines += [f"create refs/heads/{name} {late}" for name in ("beta", "feature/main", "zeta")]
     lines += [f"create refs/heads/bulk-{at:03d} {late}" for at in range(branches)]
     lines.append(f"create refs/tags/v2 {late}")
     subprocess.run(
@@ -232,7 +238,7 @@ def _dated_origin(root: Path, branches: int) -> _Origin:
         text=True,
         env=_git_env(work),
     )
-    _git(work, "switch", "-q", "main")
+    _git(work, "switch", "-q", "primary")
     tagger = _git_env(work) | {"GIT_COMMITTER_DATE": "2022-06-01T00:00:00Z"}
     subprocess.run(
         ["git", "-C", str(work), "tag", "-a", "v1", "-m", "v1", alpha],
@@ -254,13 +260,15 @@ def test_every_list_reads_newest_first_by_the_commit_each_ref_names(
     result = _serve(dated.url)
     assert result.exit_code == 0, result.output
     with TestClient(server.app) as client:
-        branches = [row["name"] for row in _refs(client)["refs"]]
+        branch_rows = _refs(client)["refs"]
+        branches = [row["name"] for row in branch_rows]
+        assert [row["name"] for row in branch_rows if row["default"]] == ["primary"]
         tags = [row["name"] for row in _refs(client, kind="tag")["refs"]]
         filtered = [row["name"] for row in _refs(client, q="ETA")["refs"]]
     bulk = [f"bulk-{at:03d}" for at in range(150)]
-    # The default branch first though it is older; then 2024's commit, whose branches
-    # read by name; then 2022's. Every one of 154 branches, more than a page held.
-    assert branches == ["main", "beta", *bulk, "zeta", "alpha"]
+    # Notable branches sort by date, even the default. Newer topic refs come after
+    # them, with name for ties, and an ordinary branch ending in /main stays ordinary.
+    assert branches == ["master", "primary", "main", "beta", *bulk, "feature/main", "zeta", "alpha"]
     # v2 names 2024's commit, v1 2022's, and retro, tagged after every commit, the root
     # of 2020: a tag lists by the commit its row dates, not by when it was made.
     assert tags == ["v2", "v1", "retro"]
@@ -308,6 +316,145 @@ def test_a_listing_is_kept_until_a_ref_moves(
     )
     assert "moved" in [row["name"] for row in _refs(served)["refs"]]
     assert calls == ["branch", "branch", "tag", "branch"]
+
+
+def test_checkout_listing_and_memo_keep_head_with_its_rows(
+    origin: _Origin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = tmp_path / "work"
+    server._set_root_dir(checkout)  # pyright: ignore[reportPrivateUsage]
+    owned_ref_state = source_routes.owned_ref_state
+    crossed = False
+
+    async def move_after_read(location: GitLocation) -> str | None:
+        nonlocal crossed
+        old = await owned_ref_state(location)
+        if not crossed:
+            crossed = True
+            await asyncio.to_thread(_git, checkout, "update-ref", "HEAD", origin.first)
+        return old
+
+    monkeypatch.setattr(source_routes, "owned_ref_state", move_after_read)
+    with TestClient(server.app) as client:
+        fresh = client.get("/api/source/refs")
+        assert crossed and fresh.status_code == 200
+        payload = fresh.json()
+        assert payload["working_tree"]["head_commit"] == origin.first
+        assert [row["commit"] for row in payload["refs"] if row["checked_out"]] == [origin.first]
+        cached = client.get("/api/source/refs", headers={"If-None-Match": fresh.headers["etag"]})
+        assert cached.status_code == 304
+
+
+def test_origin_listing_reads_the_store_record_ahead_of_session_memory(
+    served: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = mirror_session(server.app)
+    assert session is not None
+    recorded = served_mirror.StoreMirror.recorded_freshness
+    fetched = "2099-01-01T00:00:00Z"
+
+    async def published(mirror: served_mirror.StoreMirror) -> RecordedFreshness:
+        return replace(
+            await recorded(mirror),
+            last_fetch_at=fetched,
+            last_operation="refresh",
+            last_outcome="succeeded",
+            last_outcome_at=fetched,
+        )
+
+    monkeypatch.setattr(served_mirror.StoreMirror, "recorded_freshness", published)
+    assert session.last_fetch_at() != fetched
+    origin = _refs(served)["origin"]
+    assert origin["last_fetch_at"] == fetched
+    assert origin["last_outcome"]["at"] == fetched
+
+
+@pytest.mark.parametrize("during", ["default", "refs"])
+@pytest.mark.parametrize("crossings", [1, 2])
+def test_origin_completion_cannot_label_older_refs_with_a_new_success(
+    served: TestClient,
+    origin: _Origin,
+    monkeypatch: pytest.MonkeyPatch,
+    during: str,
+    crossings: int,
+) -> None:
+    """Hold an old Git observation until a fetch's refs and success state have moved."""
+
+    session = mirror_session(server.app)
+    assert session is not None
+    fields = session.store_fields()
+    fields["refreshing"] = True
+    monkeypatch.setattr(session, "store_fields", lambda **_options: fields.copy())
+    store = _store_repository(session.mirror)
+    current_default = "refs/remotes/origin/topic"
+    completed = 0
+    reads = 0
+    listed = served_mirror.list_mirror_refs
+
+    async def complete_fetch() -> None:
+        nonlocal completed, current_default
+        completed += 1
+        current_default = f"refs/remotes/origin/moved-{completed}"
+        await asyncio.to_thread(
+            subprocess.run,
+            ["git", "--git-dir", str(store), "update-ref", current_default, origin.first],
+            check=True,
+            capture_output=True,
+            env=_git_env(store),
+        )
+        fields["last_fetch_at"] = f"2026-09-17T14:0{completed}:00Z"
+        fields["last_outcome"] = {
+            "operation": "refresh",
+            "outcome": "succeeded",
+            "at": fields["last_fetch_at"],
+        }
+        fields["refreshing"] = False
+
+    recorded = served_mirror.StoreMirror.recorded_freshness
+
+    async def recorded_freshness(mirror: served_mirror.StoreMirror) -> RecordedFreshness:
+        observation = replace(
+            await recorded(mirror), default_ref=current_default, record_stamp=(1, completed)
+        )
+        if during == "default" and completed < crossings:
+            await complete_fetch()
+        return observation
+
+    async def held_refs(*args: Any, **kwargs: Any) -> Any:
+        nonlocal reads
+        observed = await listed(*args, **kwargs)
+        reads += 1
+        if during == "refs" and completed < crossings:
+            await complete_fetch()
+        return observed
+
+    monkeypatch.setattr(served_mirror.StoreMirror, "recorded_freshness", recorded_freshness)
+    monkeypatch.setattr(served_mirror, "list_mirror_refs", held_refs)
+    response = served.get("/api/source/refs")
+    assert reads == 2  # One bounded reread, including when both observations crossed.
+    if crossings == 2:
+        assert response.status_code == 503
+        assert response.json()["code"] == "source_refs_moved"
+        assert str(response.json()["retry_after_s"]) == response.headers["retry-after"]
+        assert "etag" not in response.headers
+        assert "origin" not in response.json() and "refs" not in response.json()
+    else:
+        assert response.status_code == 200
+        first = response.json()
+        assert first["origin"]["last_fetch_at"] == "2026-09-17T14:01:00Z"
+        assert first["origin"]["refreshing"] is False
+        assert [row["name"] for row in first["refs"] if row["default"]] == ["moved-1"]
+        assert any(row["name"] == "moved-1" for row in first["refs"])
+    # Only a stable read may claim the newest age and enter the memo.
+    settled = served.get("/api/source/refs")
+    assert settled.status_code == 200 and "etag" in settled.headers
+    latest = settled.json()
+    assert latest["origin"]["last_fetch_at"] == f"2026-09-17T14:0{crossings}:00Z"
+    assert latest["origin"]["refreshing"] is False
+    assert [row["name"] for row in latest["refs"] if row["default"]] == [f"moved-{crossings}"]
+    assert reads == crossings + 1
+    assert served.get("/api/source/refs").content == settled.content
+    assert reads == crossings + 1
 
 
 @dataclass
@@ -584,19 +731,28 @@ def test_a_switch_without_a_view_answers_no_href(served: TestClient) -> None:
 
 def test_a_mirror_pin_shell_has_the_selector_loaded_on_demand(served: TestClient) -> None:
     shell = served.get("/view/").text
-    # Its button is drawn in the Files toolbar's row, naming the served ref, so nothing
-    # moves when the module mounts; the module fills the rest.
+    synced_at = served.get("/api/source/status").json()["last_fetch_at"]
+    assert synced_at is not None
+    # First paint reserves a branch chip and chooser and gives the last sync without
+    # publishing the local mirror's origin path in the selector.
     assert (
-        '<div class="nav-filter-bar-main nav-toolbar-row">'
-        '<div class="source-ref-selector" id="source-ref-selector">'
-        '<span class="source-ref-selector-button">'
-        '<button type="button" class="chip chip-menu-trigger source-ref-selector-toggle'
-        ' disclosure-toggle" aria-haspopup="dialog" aria-expanded="false"'
+        '<div class="nav-source-ref" id="nav-source-ref">'
+        '<div class="source-ref-selector" id="source-ref-selector"'
+        f' data-source-mode="local-mirror" data-source-synced-at="{synced_at}">'
+        '<button type="button" id="source-ref-selector-toggle"'
+        ' class="icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle"'
+        ' aria-label="Switch branch or tag"'
+        ' aria-labelledby="source-ref-selector-toggle source-ref-selector-label"'
+        ' aria-haspopup="dialog" aria-expanded="false"'
         ' data-tip-text="Switch branch or tag">'
-        '<span class="source-ref-selector-label">topic</span>'
-        '<span class="chip-menu-caret" aria-hidden="true"></span></button></span></div>'
-        '<span class="count tally-pending"></span></div>'
+        '<span class="source-ref-selector-label" id="source-ref-selector-label">'
+        '<span class="git-ref git-ref-remote">'
+        '<span class="git-ref-label">topic</span></span></span>'
+        '<span class="source-ref-selector-caret" aria-hidden="true"></span>'
+        "</button></div></div>"
     ) in shell
+    assert shell.index('class="tab-bar nav-tab-bar"') < shell.index('id="nav-source-ref"')
+    assert shell.index('id="nav-source-ref"') < shell.index('id="nav-filter-bar"')
     bundles = shell[shell.index("window.METABROWSER_ASSET_BUNDLES=") :]
     bundles = bundles[: bundles.index("</script>")]
     assert '"source-ref-selector": [{"src": "/static/source-ref-selector.js' in bundles

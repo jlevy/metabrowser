@@ -1,6 +1,6 @@
 """The navigation metadata line under Files, Commits, and Pulls, in a real Chrome.
 
-The Files totals, the Commits tally, and the Pulls count and connection lines are one
+The Files totals, the Commits tally, and the Pulls count are one
 component, ``.nav-metadata`` (docs/design-system.md, "Navigation Metadata Line"). What it
 promises is layout: one type on every line, the same distance from the rule above and
 the rule below on every tab, the toolbar slot (Commits) as under a toolbar (Files,
@@ -10,15 +10,19 @@ a fake ``gh``, and ``tests/dom/nav-metadata-chrome.mjs`` measures each tab at th
 pane width and at a wide one: Files settled, pending, counting, filtered, and with its two
 other remarks; Commits settled, as the server ships it pending, and failed; and Pulls
 while its list loads, once it has rows, and when a refresh can reach neither GitHub nor a
-signed-in gh, nor any gh. On every line, a count summary's number is bold and inline with
-its words, the Files filter's remark reads as one run, and the Pulls count's one number
-is bold (docs/design-system.md, "Count Summaries Bold Their Numbers"; mb-roa9).
+signed-in gh, nor any gh. On every line, count numerals are bold and inline with their
+words. The Files filter's remark reads as one run, and the Pulls state tally remains
+visible as the repository total clips (docs/design-system.md, "Count Summaries Bold Their
+Numbers"; mb-roa9).
 ``tests/test_nav_metadata_line.py`` holds the markup and the
 stylesheets to the component without a browser. In a pane too narrow for it, the
 Commits tally wraps between its phrases and the tab bar between its tabs: at every pane
 width from the narrowest, in both font sets, each is held to the navigation toolbars'
 wrap rule (``tests/dom/nav-toolbar-wrap.mjs``; docs/design-system.md, "Navigation
-Toolbars Wrap").
+Toolbars Wrap"). The navigation's header holds still in every one of those states: the
+navigation's Refresh shows under every tab from the first paint.
+Pulls operation messages occupy the shared bottom slot outside the scroller, wrap at
+the supported minimum width, and leave the count metadata unchanged in both themes.
 
 The fake ``gh`` waits while a hold file exists, so the Pulls list is still loading when
 it is measured; the measurement removes the file, rewrites the scenario the fake answers
@@ -27,7 +31,7 @@ execute bit away. The server's ``PATH`` holds the fake and Git and nothing else,
 other ``gh`` answers for it.
 
 Where text sits is computed layout, so this needs a browser; it skips without Chrome, as
-``docs/e2e-testing.md`` lists, and CI runs it. The test owns everything it starts: the
+``docs/dev-e2e-testing.md`` lists, and CI runs it. The test owns everything it starts: the
 server stops when its stdin closes, and the measuring Node process leads a process group
 of its own, which Chrome joins, so a run stopped at its bound stops all of it
 (tests/process_group.py). The browser profile is the ``chrome_profile`` fixture's.

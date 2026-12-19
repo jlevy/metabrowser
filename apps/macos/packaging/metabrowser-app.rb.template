@@ -27,8 +27,8 @@ cask "metabrowser-app" do
 
   caveats <<~EOS
     Metabrowser.app runs your own installation of the metab command-line tool.
-    Install it first:
-      uv tool install metabrowser
+    Install it with the YAML accelerator:
+      uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]'
   EOS
 
   zap trash: [

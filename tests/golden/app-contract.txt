@@ -28,7 +28,8 @@ exit: 0
       "name": "agents",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/agents",
       "requires": [
         "structured"
       ]
@@ -37,14 +38,16 @@ exit: 0
       "name": "binary",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/binary",
       "requires": []
     },
     {
       "name": "delimited",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/delimited",
       "requires": [
         "table"
       ]
@@ -53,16 +56,20 @@ exit: 0
       "name": "diff",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/diff",
       "requires": [
-        "structured"
+        "structured",
+        "pdf",
+        "markdown"
       ]
     },
     {
       "name": "event-log",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/event_log",
       "requires": [
         "agents"
       ]
@@ -71,7 +78,8 @@ exit: 0
       "name": "folder",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/folder",
       "requires": [
         "markdown"
       ]
@@ -80,7 +88,8 @@ exit: 0
       "name": "fsqlite",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/fsqlite",
       "requires": [
         "sqlite",
         "table"
@@ -90,37 +99,64 @@ exit: 0
       "name": "github",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/github",
       "requires": [
-        "markdown"
+        "markdown",
+        "diff"
       ]
     },
     {
       "name": "html",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/html",
       "requires": []
     },
     {
       "name": "image",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/image",
       "requires": []
     },
     {
       "name": "markdown",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/markdown",
+      "requires": [
+        "pdf"
+      ]
+    },
+    {
+      "name": "pdf",
+      "display_name": "<text>",
+      "version": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/pdf",
       "requires": []
+    },
+    {
+      "name": "softschema",
+      "display_name": "<text>",
+      "version": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/softschema",
+      "requires": [
+        "structured",
+        "table"
+      ]
     },
     {
       "name": "sqlite",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/sqlite",
       "requires": [
         "table"
       ]
@@ -129,7 +165,8 @@ exit: 0
       "name": "structured",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/structured",
       "requires": [
         "table"
       ]
@@ -138,21 +175,24 @@ exit: 0
       "name": "table",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/table",
       "requires": []
     },
     {
       "name": "text",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/text",
       "requires": []
     },
     {
       "name": "unknown-jsonl",
       "display_name": "<text>",
       "version": "<text>",
-      "source": "<text>",
+      "source": "builtin",
+      "static_root": "<BUILTIN>/unknown_jsonl",
       "requires": [
         "agents"
       ]
@@ -163,6 +203,13 @@ exit: 0
 --- stderr ---
 --- contract ---
 plugins
+# METABROWSER_RECORD_RECENT=0 metab <ROOT>/served --no-open --exit-on-eof --host 127.0.0.1 --port 8411
+exit: 0
+--- stdout ---
+Serving <ROOT>/served at http://127.0.0.1:8411/view/  [dev build: <STATE>]
+--- stderr ---
+--- contract ---
+serve/folder
 # metab --recent --json
 exit: 0
 --- stdout ---
@@ -173,13 +220,12 @@ exit: 0
 --- stderr ---
 --- contract ---
 recent-list/empty
-# metab <ROOT>/served --no-open --exit-on-eof --host 127.0.0.1 --port 8411
+# metab <ROOT>/served/ --recent-add
 exit: 0
 --- stdout ---
-Serving <ROOT>/served at http://127.0.0.1:8411/view/  [dev build: <STATE>]
 --- stderr ---
 --- contract ---
-serve/folder
+recent-add/folder
 # metab --recent --json
 exit: 0
 --- stdout ---
@@ -197,13 +243,6 @@ exit: 0
 --- stderr ---
 --- contract ---
 recent-list/after-an-open
-# METABROWSER_RECORD_RECENT=0 metab <ROOT>/other --no-open --exit-on-eof --host 127.0.0.1 --port 8411
-exit: 0
---- stdout ---
-Serving <ROOT>/other at http://127.0.0.1:8411/view/  [dev build: <STATE>]
---- stderr ---
---- contract ---
-serve/not-an-open
 # metab https://github.com/Octo/Demo/pull/12 --recent-add
 exit: 0
 --- stdout ---
@@ -283,8 +322,7 @@ status: 200
   "full_name": "<SERVED>",
   "kind": "folder",
   "kind_label": "Local folder",
-  "title": "served • Metabrowser",
-  "repository": null
+  "title": "served • Metabrowser"
 }
 --- stderr ---
 --- contract ---
@@ -298,8 +336,7 @@ status: 200
   "full_name": "~/served",
   "kind": "folder",
   "kind_label": "Local folder",
-  "title": "served • Metabrowser",
-  "repository": null
+  "title": "served • Metabrowser"
 }
 --- stderr ---
 --- contract ---
@@ -313,8 +350,7 @@ status: 200
   "full_name": "<SERVED>",
   "kind": "git",
   "kind_label": "Local Git checkout",
-  "title": "checkout • Metabrowser",
-  "repository": "https://github.com/octo/demo"
+  "title": "checkout • Metabrowser"
 }
 --- stderr ---
 --- contract ---
@@ -355,8 +391,7 @@ status: 200
   "full_name": "<ROOT>/origin.git@main",
   "kind": "mirror",
   "kind_label": "Cloud mirror",
-  "title": "origin • Metabrowser",
-  "repository": null
+  "title": "origin • Metabrowser"
 }
 --- stderr ---
 --- contract ---
@@ -677,6 +712,42 @@ exit: 0
         {
           "name": "<text>",
           "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
         }
       ],
       "remedy": null
@@ -698,6 +769,26 @@ exit: 0
         {
           "name": "<text>",
           "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
         }
       ],
       "remedy": null
@@ -708,6 +799,14 @@ exit: 0
       "state": "ok",
       "summary": "<text>",
       "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
         {
           "name": "<text>",
           "value": "<text>"
@@ -847,6 +946,46 @@ exit: 1
         {
           "name": "<text>",
           "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
         }
       ],
       "remedy": {
@@ -872,6 +1011,26 @@ exit: 1
         {
           "name": "<text>",
           "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
         }
       ],
       "remedy": null
@@ -879,7 +1038,7 @@ exit: 1
     {
       "id": "config",
       "title": "<text>",
-      "state": "warning",
+      "state": "ok",
       "summary": "<text>",
       "details": [
         {
@@ -897,13 +1056,13 @@ exit: 1
         {
           "name": "<text>",
           "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
         }
       ],
-      "remedy": {
-        "text": "<text>",
-        "command": null,
-        "url": null
-      }
+      "remedy": null
     },
     {
       "id": "cache",
@@ -916,7 +1075,11 @@ exit: 1
           "value": "<text>"
         }
       ],
-      "remedy": null
+      "remedy": {
+        "text": "<text>",
+        "command": null,
+        "url": null
+      }
     },
     {
       "id": "event_log",

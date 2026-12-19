@@ -43,7 +43,7 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, MutableMapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, MutableMapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from html import escape as html_escape
@@ -66,6 +66,7 @@ from starlette.responses import (
     JSONResponse as _StarletteJSONResponse,
 )
 from starlette.routing import Mount, Route
+from starlette.types import ASGIApp, Receive, Scope, Send
 from strif import file_mtime_hash
 
 from metabrowser import (
@@ -89,12 +90,16 @@ from metabrowser.capabilities import (
     untrusted_shell_csp,
 )
 from metabrowser.checkout_revisions import checkout_revisions, lifespan_checkout
+from metabrowser.checkout_store import lifespan_checkout_store
 from metabrowser.client_disconnect import CLIENT_CLOSED, unless_disconnected
 from metabrowser.commit_ids import short_commit
+from metabrowser.content_errors import ContentReadError, SourceChangedError, content_error_wire
 from metabrowser.content_sniff import (
+    MEDIA_SIGNATURE_BYTES,
     SNIFF_PREFIX_BYTES,
     ContentClass,
     classify_prefix,
+    media_type_from_prefix,
     sniff_artifact,
     sniff_artifact_prefix,
 )
@@ -107,6 +112,7 @@ from metabrowser.diff.markdown_projection_worker import (
     start_for_pages,
     text_identity,
 )
+from metabrowser.directory_content import resolve_content_directory
 from metabrowser.dotenv import load_dotenv_chain
 from metabrowser.embedded_resources import embedded_raw_paths
 from metabrowser.encoded_assets import EncodedAssetResponse
@@ -124,12 +130,17 @@ from metabrowser.file_kinds import (
     classify_file_kind,
     register_file_kind_detector,
 )
-from metabrowser.file_type_filters import FILTER_TYPE_PRESETS
+from metabrowser.file_type_filters import FILTER_TYPE_PRESETS, serialize_distribution_colors
 from metabrowser.file_type_legend import build_file_type_legend
 from metabrowser.folder_discovery import discover_folder
+from metabrowser.frontmatter_yaml import (
+    frontmatter_error_fields,
+    frontmatter_title,
+    shown_frontmatter_error,
+)
 from metabrowser.fs_paths import is_visible_segment
-from metabrowser.git.history import close_history_sessions
-from metabrowser.git.routes import GIT_ROUTES
+from metabrowser.git.history import lifespan_history_sessions
+from metabrowser.git.routes import GIT_ROUTES, prepare_initial_history
 from metabrowser.gz_io import (
     ArtifactCompressionError,
     ArtifactDecompressionLimitError,
@@ -159,6 +170,7 @@ from metabrowser.inventory_engine.contract import (
     FilteredTreeProjection,
     FilteredTreeQuery,
     GroupedTreeQuery,
+    InventoryContractError,
     InventoryEntry,
     InventoryFilter,
     LifecyclePhase,
@@ -186,9 +198,11 @@ from metabrowser.inventory_engine.tree_page_assembly import (
     assemble_grouped_tree,
     assemble_tree_pages,
 )
-from metabrowser.inventory_rollup import RollupOptions, RollupRank
-from metabrowser.jsonl_view import _parse_jsonl_file
+from metabrowser.inventory_outcome import inventory_outcome
+from metabrowser.inventory_rollup import RollupEncoding, RollupIgnored, RollupOptions, RollupRank
+from metabrowser.jsonl_view import JsonlParseLimitError, _parse_jsonl_file
 from metabrowser.keymap import check_view_keys, live_view_keys
+from metabrowser.kpress_fences import read_fence_origin
 from metabrowser.mirror_refresh import lifespan_refresh, mirror_session
 
 # Document rendering is delegated through the KPress adapter and built-in plugin route.
@@ -210,23 +224,32 @@ from metabrowser.recent import (
     WindowKey,
     recent_result_from_projection,
 )
-from metabrowser.repository_context import discover_repository_context, is_checkout_root
+from metabrowser.repository_context import (
+    CheckedOutHead,
+    RepositoryContext,
+    checked_out_head,
+    discover_repository_context,
+    is_checkout_root,
+)
 from metabrowser.root_identity import (
     IDENTITY_ROUTES,
+    abbreviate_origin,
     canonical_repository_url,
     identity_kind_tip,
     root_identity,
-    served_repository_context,
 )
+from metabrowser.server_utils import ipv6_literal, wildcard_host
 from metabrowser.settings import (
     DOC_MAX_CHARS_DEFAULT,
     FOLDER_DISCOVERY_MAX_ENTRIES,
     INVENTORY_TREE_PAGE_ROWS,
     RECENT_WINDOW_SECONDS,
+    ROLLUP_BODY_CACHE_BYTES,
     ROLLUP_BODY_CACHE_ENTRIES,
     ROLLUP_DEFAULT_DEPTH,
     ROLLUP_DEFAULT_EXT_RANK,
     ROLLUP_DEFAULT_EXT_TOP,
+    ROLLUP_DEFAULT_NODES,
     ROLLUP_DEFAULT_TOP,
     ROLLUP_FILE_TYPE_FILENAME_LIMIT,
     ROLLUP_FILE_TYPE_REMAINING_LIMIT,
@@ -242,8 +265,10 @@ from metabrowser.settings import (
     blocks_remote_images,
     client_settings_dict,
 )
+from metabrowser.shell_glyphs import REFRESH_SVG
 from metabrowser.source import (
     ContentRef,
+    SourceSession,
     SubjectNotOpenError,
     UnsupportedSourceCapabilityError,
     as_git_revision_subject,
@@ -266,6 +291,7 @@ from metabrowser.source_routes import (
     source_status,
 )
 from metabrowser.sse import api_stream
+from metabrowser.storage_lease import CacheUseScope, bind_cache_use, cache_use_scope
 from metabrowser.table_source import TableSourceDeclaration, install_table_sources
 from metabrowser.tree import (
     _IGNORE_CACHE,
@@ -305,6 +331,7 @@ from metabrowser.view_routes import (
     VIEW_ROUTE_PREFIX,
     decode_safe_commit_route,
     decode_safe_pull_route,
+    decode_safe_stack_route,
     decode_safe_view_path,
 )
 
@@ -381,16 +408,26 @@ _INLINE_LANDING_ROWS = 300
 # client that already holds the answer; a second tab opening the same folder,
 # or a reconnect, arrives without one and would otherwise re-aggregate and
 # re-serialize a body the server just produced. Bounded by
-# ``ROLLUP_BODY_CACHE_ENTRIES``: entries from a superseded index revision can
-# never be requested again, so they age out by insertion order.
+# ``ROLLUP_BODY_CACHE_ENTRIES`` and ``ROLLUP_BODY_CACHE_BYTES``: entries from a
+# superseded index revision can never be requested again, so they age out by
+# insertion order.
 _ROLLUP_BODY_CACHE: dict[str, bytes] = {}
 
 
 def _remember_rollup_body(etag: str, body: bytes | memoryview[int]) -> None:
-    """Retain one encoded rollup body for reuse by an identical request."""
+    """Retain one encoded rollup body for reuse by an identical request.
 
-    _ROLLUP_BODY_CACHE[etag] = bytes(body)
-    while len(_ROLLUP_BODY_CACHE) > ROLLUP_BODY_CACHE_ENTRIES:
+    The oldest bodies go first until both bounds hold; a body larger than the byte
+    bound is not retained, since it would evict every other and then itself.
+    """
+
+    retained = bytes(body)
+    if len(retained) > ROLLUP_BODY_CACHE_BYTES:
+        return
+    _ROLLUP_BODY_CACHE[etag] = retained
+    while len(_ROLLUP_BODY_CACHE) > ROLLUP_BODY_CACHE_ENTRIES or (
+        sum(len(cached) for cached in _ROLLUP_BODY_CACHE.values()) > ROLLUP_BODY_CACHE_BYTES
+    ):
         _ROLLUP_BODY_CACHE.pop(next(iter(_ROLLUP_BODY_CACHE)))
 
 
@@ -626,14 +663,16 @@ _sys.modules[__name__].__class__ = _ProcBrowserModule
 STATIC_DIR: Path = Path(__file__).parent / "static"
 # The stamp `?v=` names: each static file's own bytes (asset_stamps.StampedStaticFiles).
 _STATIC_TREE = StampedTree(STATIC_DIR, live=editable_install("metabrowser"))
-# Mermaid's chunks, which its build names `<name>-<hash>.mjs` by a hash of each one's
-# content and its entry imports by relative specifiers that drop the entry's `?v=`. The
-# name names the bytes, so a chunk the stamp holds is answered immutable at its plain
-# address. Before this, each chunk a page imported, of 105 (5,404,632 bytes), was
+# Mermaid's chunks live in a namespace naming the exact graph and sanitizer versions;
+# the reviewed sanitizer replacement changes that namespace for the whole graph, since
+# chunk imports themselves retain upstream names. Relative imports drop the entry's
+# `?v=`. The versioned path names the bytes, so a chunk the stamp holds is immutable
+# at its plain address. Before this, each chunk a page imported, of 105 (5,404,632 bytes), was
 # `no-cache` and asked for again on every load with a conditional request answered 304
 # (measured 2026-11-19). Its bytes change only with its name: `devtools/vendor_assets.py
 # --check` refuses vendored bytes its manifest does not pin.
-_SELF_NAMED_STATIC = ("vendor/mermaid/chunks/",)
+_MERMAID_VENDOR = "vendor/mermaid-12.3.0-dompurify-3.5.0"
+_SELF_NAMED_STATIC = (f"{_MERMAID_VENDOR}/chunks/",)
 # The reading-width state machine is first-paint configuration and only 1 KiB
 # compressed. Embed its exact tested source once instead of spending a startup
 # request on it; keeping the file authoritative preserves the browserless
@@ -714,7 +753,7 @@ def _sniff_text_body(target: Path) -> tuple[bool, bytes | None]:
 
 # Defaults live in settings.py, which is also what the client reads, so the
 # chunk size cannot drift between the two planes. See
-# docs/large-content-rendering.md for the measurements behind them.
+# docs/arch-large-content-rendering.md for the measurements behind them.
 _TEXT_PREVIEW_CHUNK_BYTES = int(
     os.environ.get("METABROWSER_TEXT_PREVIEW_BYTES", str(TEXT_PREVIEW_CHUNK_BYTES))
 )
@@ -748,6 +787,9 @@ def _query_bounded_int(
     minimum: int,
     maximum: int,
 ) -> int:
+    # "max" asks for the bound itself, so a client need not know its value.
+    if request.query_params.get(name) == "max":
+        return maximum
     return max(minimum, min(_query_int(request, name, default), maximum))
 
 
@@ -800,12 +842,10 @@ def _clear_browser_caches() -> None:
 
 
 # Concrete bind hosts registered by the CLI (``--host``). Wildcard binds
-# never land here; loopback names are always permitted by the middleware.
+# (``server_utils.wildcard_host``) never land here: they accept connections on
+# every interface and are not meaningful Host-header names. Loopback names are
+# always permitted by the middleware.
 _EXTRA_ALLOWED_HOSTS: set[str] = set()
-
-# Bind values that accept connections on every interface. They are not
-# meaningful Host-header names, so they are never added to the allowlist.
-_WILDCARD_BIND_HOSTS: frozenset[str] = frozenset({"", "0.0.0.0", "::", "[::]"})
 
 
 def _register_allowed_host(bind_host: str) -> None:
@@ -815,14 +855,20 @@ def _register_allowed_host(bind_host: str) -> None:
     browser would send, and allowing everything would defeat the
     DNS-rebinding check. Operators reaching a wildcard bind through a
     concrete name allow it explicitly with ``METABROWSER_ALLOWED_HOSTS``.
+
+    An IPv6 literal is registered in brackets, as a ``Host`` header carries
+    it, in the spelling given (the printed URL's) and in the compressed one
+    a browser rewrites it to.
     """
     raw = bind_host.strip().lower()
-    if raw in _WILDCARD_BIND_HOSTS:
-        # Check before normalizing: the Host-header port-strip heuristic
-        # would mangle a bare IPv6 wildcard ("::" -> ":").
+    if wildcard_host(raw):
+        return
+    address = ipv6_literal(raw)
+    if address is not None:
+        _EXTRA_ALLOWED_HOSTS.update({f"[{raw.strip('[]')}]", f"[{address.compressed}]"})
         return
     hostname = _HostValidationMiddleware._hostname(raw)
-    if hostname and hostname != ":" and hostname not in _WILDCARD_BIND_HOSTS:
+    if hostname and not wildcard_host(hostname):
         _EXTRA_ALLOWED_HOSTS.add(hostname)
 
 
@@ -966,12 +1012,14 @@ class _HostValidationMiddleware:
         # An absent Host header (HTTP/1.0 clients) is allowed: rebinding
         # requires a browser, and browsers always send Host.
         if hostname and hostname not in allowed:
+            # One statement and one remedy (docs/design-system-messages.md). Why the
+            # guard exists, DNS rebinding, is this class's docstring. The remedy is the
+            # setting, not `--host NAME`, which also admits a name: binding to it fails
+            # for a name a tunnel or proxy reaches this machine by.
             response = PlainTextResponse(
-                f"Host {hostname!r} is not a permitted name for this local server. "
-                "This guard blocks DNS-rebinding attacks. If this name is a "
-                "trusted way to reach this machine, restart with "
-                f"--host {hostname} or add it to the METABROWSER_ALLOWED_HOSTS "
-                "environment variable (comma-separated).\n",
+                f"{hostname!r} is not a permitted name for this local server. "
+                "If it is a trusted way to reach this machine, restart with it in "
+                "METABROWSER_ALLOWED_HOSTS.\n",
                 status_code=421,
             )
             await response(scope, receive, send)
@@ -1409,7 +1457,7 @@ def _pin_label_html(status: SourceStatus) -> str:
     A pin with a name is headed by the name alone, where a folder's name stands and with
     the same `.path-base` emphasis: a served mirror by the repository's name, as a
     checkout of it would be called, and a revision a folder's server shows of its own
-    checkout by the folder's name. The ref selector in the Files toolbar names the ref,
+    checkout by the folder's name. The ref selector beneath the tabs names the ref,
     so the heading can stay focused on the name (mb-qq4e).
 
     A pin with no mirror has no origin to take a name from, and no ref selector, so its
@@ -1509,7 +1557,7 @@ def _display_root_str() -> str:
 def _static_asset_url(rel_path: str) -> str:
     """A local static URL stamped with the digest of the file's bytes.
 
-    The digest is from the stamp :func:`_shell_asset_prefixes` took for this page, or, in a
+    The digest is from the stamp :func:`_shell_asset_config` took for this page, or, in a
     process that has not rendered one, a stamp taken now. A file the stamp does not name
     gets the unstamped address, which is revalidated.
     """
@@ -1596,6 +1644,7 @@ PREFETCH_IDLE_TIMEOUT_MS = 2000
 # startup-script budget, so they are named here once.
 PIN_STARTUP_SCRIPTS: tuple[str, ...] = ("git-path.js",)
 PULL_PAGE_STARTUP_SCRIPTS: tuple[str, ...] = ("pull-route.js",)
+_SHELL_STYLESHEET = "styles.css"
 
 
 def _startup_script_tags(names: tuple[str, ...]) -> str:
@@ -1605,18 +1654,49 @@ def _startup_script_tags(names: tuple[str, ...]) -> str:
 _PULL_HEAD_REF: Final = re.compile(r"refs/pull/([1-9][0-9]{0,9})/head")
 
 
-def _source_ref_label_html(pin: GitRevisionSubject | None, *, checkout: bool) -> str:
-    """What the branch and tag selector's button says before its module mounts, as markup.
+def _source_ref_chip_html(name: str, kind: str) -> str:
+    return (
+        f'<span class="git-ref git-ref-{kind}">'
+        f'<span class="git-ref-label">{html_escape(name)}</span></span>'
+    )
 
-    The words ``shownLabel`` in static/source-ref-selector.js gives the button, in the faces
-    its ``paint`` sets them in: a pull request's number in its own weight and a commit's ID
-    in the commit-ID face. The module then draws a branch or tag as its chip, from the same
-    name, so the button keeps about its width. A checkout's page with no pin shows its
-    working tree.
+
+# What a checkout's row says before the branch its files on disk are on, then the dot
+# before that branch (static/source-ref-selector.js, `WORKING_TREE`).
+_WORKING_TREE_WORD: Final = '<span class="source-ref-selector-view">Working tree</span>'
+# The spaces are the text's alone: as a flex item's edges they collapse, and the label's
+# gap sets the room.
+_WORKING_TREE_DOT: Final = '<span class="source-ref-selector-sep" aria-hidden="true"> · </span>'
+
+
+def _source_ref_label_html(
+    pin: GitRevisionSubject | None, *, checkout: bool, working_head: CheckedOutHead | None
+) -> str:
+    """The selected source before the chooser mounts, in the same faces and dimensions.
+
+    The row names what the page shows, in one form: a ref or a commit alone, on a mirror
+    and on a checkout alike, and, for a checkout's files on disk, "Working tree" and the
+    branch they are on, or the commit a detached ``HEAD`` is at
+    (``static/source-ref-selector.js``, ``describe``).
     """
 
     if pin is None:
-        return "Working tree" if checkout else "Revision"
+        if not checkout:
+            return "Revision"
+        if working_head is None:
+            return _WORKING_TREE_WORD
+        on = (
+            _source_ref_chip_html(working_head.branch, "local")
+            if working_head.branch is not None
+            else f'<span class="git-commit-sha">{html_escape(short_commit(working_head.revision))}</span>'
+        )
+        return _WORKING_TREE_WORD + _WORKING_TREE_DOT + on
+    return _source_ref_revision_html(pin, checkout=checkout)
+
+
+def _source_ref_revision_html(pin: GitRevisionSubject, *, checkout: bool) -> str:
+    """The ref a revision's page was drawn for: its chip, a pull request, or a bare commit."""
+
     if checkout:
         from metabrowser.checkout_revisions import checkout_ref_name
 
@@ -1629,8 +1709,15 @@ def _source_ref_label_html(pin: GitRevisionSubject | None, *, checkout: bool) ->
             return f'Pull request: <span class="source-ref-selector-pull-number">#{pull[1]}</span>'
         name = ref_short_name(pin.ref)
     if name:
-        return html_escape(name)
-    # Use the same short ID as the other commit labels (docs/design-system.md).
+        ref = pin.ref or ""
+        kind = (
+            "tag"
+            if ref.startswith("refs/tags/")
+            else "local"
+            if checkout and ref.startswith("refs/heads/")
+            else "remote"
+        )
+        return _source_ref_chip_html(name, kind)
     return (
         f'Commit: <span class="git-commit-sha">{html_escape(short_commit(pin.commit_oid))}</span>'
     )
@@ -1652,7 +1739,7 @@ async def index(
     """
     # Every asset address on the page names the stamps taken here, in a thread for a live
     # tree, so this comes before the first one is written.
-    plugin_prefixes, kpress_prefix = await _shell_asset_prefixes()
+    plugin_asset_config, kpress_prefix = await _shell_asset_config()
 
     subject = get_source_session().subject
     pin = as_git_revision_subject(subject)
@@ -1681,6 +1768,8 @@ async def index(
     # only by loading again, so the title written here stays current.
     identity = root_identity(mirror, checkout)
     page_title = html_escape(identity["title"])
+    working_head: CheckedOutHead | None = None
+    commits_tab = git_pin
     if pin is not None:
         # Imported where a pin is served, like every other Git import below: the
         # modules behind a pinned revision are start-up work a folder never uses.
@@ -1709,8 +1798,9 @@ async def index(
         initial_path = _initial_path_html()
         initial_root = html_escape(_display_root_str(), quote=True)
         mirror_attrs = mirror_class = root_source_tip = ""
-        repository_context = await asyncio.to_thread(
-            discover_repository_context, _shell_folder(folder_root)
+        # Read the checkout identity and the ref row in one worker dispatch.
+        repository_context, working_head, commits_tab = await asyncio.to_thread(
+            _working_tree_shell_metadata, folder_root, checkout.root if checkout else None
         )
     # The mark before the root's name names which of the three kinds of root the page shows,
     # a plain folder, a Git checkout, or a cloud mirror (docs/design-system-icons.md,
@@ -1719,12 +1809,19 @@ async def index(
     # the registry is a startup script every page pays for under a gated budget, and a page
     # draws one of the three, which only the server knows (source_kind_marks.py).
     #
-    # The sentence's repository is the route's: `served_repository_context`. A revision of
-    # the served checkout has no mirror session, so the page's own `repository_context`
-    # above is empty for it, and the route still reads the checkout's `origin`.
+    # A revision of the served checkout has no mirror but belongs to its checkout's
+    # repository. Keep the checkout's HEAD context for ref actions. The page's
+    # repository context names the pinned commit.
     tip_context = repository_context
     if pin is not None and checkout is not None and checkout.serves(pin):
-        tip_context = await served_repository_context(mirror, checkout)
+        tip_context = await asyncio.to_thread(discover_repository_context, checkout.root)
+        if tip_context is not None:
+            repository_context = {
+                **tip_context,
+                "revision": pin.commit_oid,
+                "branch": None,
+                "branch_on_origin": False,
+            }
     root_kind = identity["kind"]
     root_kind_svg = source_kind_svg(root_kind)
     root_kind_tip = html_escape(identity_kind_tip(identity, tip_context), quote=True)
@@ -1747,13 +1844,14 @@ async def index(
             </div>"""
     root_checkout_meta = ""
     if root_kind == "git" and pin is None and tip_context is not None:
-        branch = tip_context["branch"]
-        if branch is not None:
-            root_checkout_meta += f"<div>Branch: {html_escape(branch)}</div>"
-        revision = html_escape(short_commit(tip_context["revision"]))
-        root_checkout_meta += f"<div>Commit: <code>{revision}</code></div>"
+        revision = tip_context["revision"]
+        root_checkout_meta += (
+            '<div>Commit: <span class="git-commit-revision"'
+            f' data-revision="{html_escape(revision, quote=True)}">'
+            f'<span class="git-commit-sha">{html_escape(short_commit(revision))}</span></span></div>'
+        )
     version_line = html_escape(display_version_line("metab", __version__))
-    styles_url = _static_asset_url("styles.css")
+    styles_url = _static_asset_url(_SHELL_STYLESHEET)
     asset_loader_url = _static_asset_url("asset-loader.js")
     theme_state_url = _static_asset_url("theme-state.js")
     request_error_url = _static_asset_url("request-error.js")
@@ -1783,12 +1881,17 @@ async def index(
     view_composition_url = _static_asset_url("view-composition.js")
     inert_html_url = _static_asset_url("inert-html.js")
     remote_images_url = _static_asset_url("remote-images.js")
+    diff_settings_url = _static_asset_url("diff-settings.js")
     filter_state_url = _static_asset_url("filter-state.js")
     filter_controls_url = _static_asset_url("filter-controls.js")
     icons_url = _static_asset_url("icons.js")
     charts_url = _static_asset_url("charts.js")
     tree_expansion_url = _static_asset_url("tree-expansion.js")
     nav_collapse_url = _static_asset_url("nav-collapse.js")
+    # How every menu closes (docs/design-system.md, "Every Menu Closes Alike"): no menu is
+    # open before the first tree, and one opened sooner asks for this bundle. Loaded at
+    # startup, it put the startup scripts 870 bytes over their budget (2026-11-25).
+    menus_url = _static_asset_url("menus.js")
     tree_filter_model_url = _static_asset_url("tree-filter-model.js")
     pending_tally_diagnostics_url = _static_asset_url("pending-tally-diagnostics.js")
     known_file_catalog_url = _static_asset_url("known-file-catalog.js")
@@ -1836,7 +1939,10 @@ async def index(
         f"<script>window.METABROWSER_CONTAINER_EXTS={_json.dumps(_container_exts())};</script>"
     )
     repository_context_json = _json.dumps(repository_context).replace("<", "\\u003c")
-    # A pin's freshness row, filled by static/source-freshness.js. A folder has none.
+    # A pin's freshness row, filled by static/source-freshness.js, which mounts on a
+    # pinned revision only (app.js, `startSourceFreshness`). A plain folder has none, and
+    # neither has a checkout's working tree: it shows the disk, and the store of its origin
+    # is fetched from there by the navigation's Refresh (static/refresh-plan.js, `origin`).
     # It sits above the keyboard shortcut strip, so the strip stays the pane's last row
     # (owner, 2026-11-20).
     source_freshness_row = (
@@ -1844,46 +1950,62 @@ async def index(
         if git_pin
         else ""
     )
-    # The branch and tag selector, filled by static/source-ref-selector.js: on a pin
-    # served from a mirror, and on a checkout, whose working tree and revisions it
-    # switches between. A plain folder and a pin with no mirror have nothing to switch to.
-    # It chooses what the Files tab shows and nothing else, so it leads the Files
-    # toolbar's row, beside Group by, and Pulls and Commits do without it.
-    #
-    # It is drawn here with the button it will have, so that nothing beside or below it
-    # moves when its module mounts, a moment after the tree's first rows: drawn later, it
-    # widened the row, which in a pane too narrow for both wraps a line. The module
-    # adopts this button, so focus a reader put on it stays
-    # (static/source-ref-selector.js#build), and app.js refills the row around it rather
-    # than over it (renderNavFilterBar). It removes the button when Git says a checkout's
-    # root is no repository. The button has a span of its own, which a ref chip's menu
-    # control is placed against (`mountRefMenus`), so the list still has the toolbar for
-    # its containing block and spans the pane, on a ref's page as on the working tree's.
+    # The selector is its own row, under the tabs and above the Files and Commits toolbars,
+    # since both tabs show the revision it chooses. Reserve the label and its chooser
+    # button at first paint: the row is those two whatever is shown, so nothing in it
+    # moves when the chooser mounts or the page changes what it shows. A checkout's
+    # working tree, the live files on disk, is named with the branch or commit they are
+    # on; anything else by its ref (docs/design-system.md, "The Ref Selector").
     source_ref_selector = ""
     if checkout is not None or (git_pin and mirror is not None):
-        source_ref_selector = (
-            '<div class="source-ref-selector" id="source-ref-selector">'
-            '<span class="source-ref-selector-button">'
-            '<button type="button" class="chip chip-menu-trigger source-ref-selector-toggle'
-            ' disclosure-toggle" aria-haspopup="dialog" aria-expanded="false"'
-            ' data-tip-text="Switch branch or tag">'
-            '<span class="source-ref-selector-label">'
-            f"{_source_ref_label_html(pin, checkout=checkout is not None)}</span>"
-            '<span class="chip-menu-caret" aria-hidden="true"></span></button></span></div>'
+        from metabrowser.invisible_chars import display_segment
+
+        origin = checkout.origin if checkout is not None else None
+        read_mirror = (
+            origin if pin is not None and origin is not None and origin.owns(pin) else mirror
         )
-    # The Pulls tab is decided here, from what the page already knows: a pin whose mirror is a
-    # hosted repository, or a checkout, a subdirectory of one too, whose `origin` is on
-    # github.com. It costs a plain folder nothing, not even a script in a bundle, and a page
-    # that has it draws it at first paint, so the tabs never shift when it arrives.
+        view_attrs = ""
+        if read_mirror is not None:
+            origin_address = read_mirror.mirror.display.origin
+            local_origin = origin_address.lower().startswith(("file://", "/", "~"))
+            mode = "local-mirror" if local_origin else "cloud-mirror"
+            view_attrs = f' data-source-mode="{mode}"'
+            if not local_origin:
+                location = html_escape(abbreviate_origin(origin_address, home=None), quote=True)
+                view_attrs += f' data-source-origin="{location}"'
+            if (synced_at := read_mirror.last_fetch_at()) is not None:
+                view_attrs += f' data-source-synced-at="{html_escape(synced_at, quote=True)}"'
+        elif checkout is not None:
+            mode = "working-tree" if pin is None else "checkout-revision"
+            path = html_escape(display_segment(os.fsencode(checkout.root)), quote=True)
+            view_attrs = f' data-source-mode="{mode}" data-source-path="{path}"'
+        if checkout is not None and pin is None:
+            if working_head is not None and working_head.branch is not None:
+                view_attrs += (
+                    f' data-working-branch="{html_escape(working_head.branch, quote=True)}"'
+                )
+            if working_head is not None:
+                view_attrs += f' data-working-commit="{working_head.revision}"'
+        label = _source_ref_label_html(
+            pin, checkout=checkout is not None, working_head=working_head
+        )
+        source_ref_selector = (
+            f'<div class="source-ref-selector" id="source-ref-selector"{view_attrs}>'
+            '<button type="button" id="source-ref-selector-toggle"'
+            ' class="icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle"'
+            ' aria-label="Switch branch or tag"'
+            ' aria-labelledby="source-ref-selector-toggle source-ref-selector-label"'
+            ' aria-haspopup="dialog" aria-expanded="false"'
+            ' data-tip-text="Switch branch or tag">'
+            f'<span class="source-ref-selector-label" id="source-ref-selector-label">{label}</span>'
+            '<span class="source-ref-selector-caret" aria-hidden="true"></span>'
+            "</button></div>"
+        )
+    # The Pulls tab follows a hosted mirror or a GitHub checkout, including a
+    # checkout's revisions and subdirectories. It costs a plain folder nothing,
+    # and a page with the tab draws it at first paint so the tabs never shift.
     pulls_tab = repository_context is not None
     pulls_in_front = pulls_tab and (pull_page or pull_list)
-    # Commits is drawn here when the served root is a repository's root, the one root Git
-    # discovery accepts (git/repo.py), so it does not appear when discovery registers it;
-    # discovery removes it in the rare case Git does not agree. It comes after Pulls, in the
-    # main tabs' order (static/main-tabs.js, MAIN_TABS).
-    commits_tab = git_pin or await asyncio.to_thread(
-        lambda: is_checkout_root(_shell_folder(folder_root).resolve())
-    )
     # A commit's address lands on Commits, so it is drawn in front, with its toolbar and its
     # panel's container, and the landing never shows Files and then swaps it. The neutral Git
     # landing is /view/ with a history entry's state, which only the page can read.
@@ -1898,13 +2020,14 @@ async def index(
     # toolbar its script fills later ships the shared pending tally, never an empty slot.
     filter_bar_behind = "" if files_in_front else " hidden"
     pending_tally = '<span class="count tally-pending"></span>'
-    # The Files toolbar's row begins with the branch and tag selector where there is one,
-    # and the pending tally stands where the rest of the row will be.
-    filter_bar_content = (
-        f'<div class="nav-filter-bar-main nav-toolbar-row">{source_ref_selector}'
-        f"{pending_tally}</div>"
+    # The served revision's row heads the two tabs that show it, Files and Commits, and hides
+    # under Pulls, which has its own scope (static/main-tabs.js#activateNavPanel).
+    source_ref_behind = "" if files_in_front or commits_in_front else " hidden"
+    source_ref_row = (
+        f'<div class="nav-source-ref" id="nav-source-ref"{source_ref_behind}>'
+        f"{source_ref_selector}</div>"
         if source_ref_selector
-        else pending_tally
+        else ""
     )
     commits_button = (
         f'\n        <button class="tab-btn{" active" if commits_in_front else ""}" type="button"'
@@ -1933,8 +2056,8 @@ async def index(
     ) + (
         '\n      <div class="nav-toolbar" id="nav-toolbar-pulls" data-nav-toolbar="pulls"'
         f"{'' if pulls_in_front else ' hidden'}>{pending_tally}</div>"
-        # The band under the Pulls filters, which the list's count and connection lines
-        # fill (builtin_plugins/github/pulls-panel.js), as the Files totals fill theirs.
+        # The band under the Pulls filters holds its count, as the Files totals fill theirs
+        # (builtin_plugins/github/pulls-panel.js). Operations use the bottom status host.
         '\n      <div class="nav-metadata-band" id="nav-metadata-pulls"></div>'
         if pulls_tab
         else ""
@@ -1945,6 +2068,23 @@ async def index(
         "Pulls</button>"
         if pulls_tab
         else ""
+    )
+    # The navigation's one Refresh, at the top of the navigation pane just before the
+    # Metabrowser menu, an icon button as the menu's gear is, on every page and under every
+    # tab. It is here, glyph and all, from the first paint (shell_glyphs.py), so nothing in
+    # the header appears or moves after it. A press refreshes what the page shows, the parts
+    # on screen first (static/refresh-plan.js, which wires it once `shell-tools` loads).
+    # Its cost is page bytes, not a request. With the original button and
+    # refresh-plan.js's entry in the `shell-tools` bundle, a folder's page grew from 67,950
+    # to 68,402 bytes, and from 17,772 to 17,881 as sent compressed, against main at
+    # a96ac3304, measured 2026-11-25 with `render_shells` and `sent_body_bytes` in
+    # devtools/check_startup_scripts.py (the served root's temporary name moves the sent
+    # size by a few bytes from run to run).
+    nav_refresh = (
+        '\n        <button class="icon-btn nav-refresh" id="nav-refresh" type="button"'
+        f' aria-label="Refresh" data-tip-text="Refresh">{REFRESH_SVG}'
+        '<span class="spinner spinner-sm nav-refresh-spinner" aria-hidden="true"></span>'
+        "</button>"
     )
     pulls_container = ""
     if pulls_tab:
@@ -2161,9 +2301,18 @@ async def index(
     # PREFETCH_IDLE_TIMEOUT_MS so a busy main thread cannot defer them
     # indefinitely. See docs/project/architecture/arch-browser-shell.md,
     # "Asset Loading Tiers".
+    #
+    # A grammar here is fetched on every page for a language few folders hold, so
+    # it stays only while it is small beside the 121,727-byte runtime it extends.
+    # Measured 2026-11-26: highlight-toml.min.js is 1,044 bytes (644 gzipped) and
+    # syntax/lean.js 12,750 (4,824 gzipped); evaluating lean.js takes 0.3 ms in
+    # Node 24, since registering a language compiles nothing until the first
+    # highlight, which then takes about 1 ms more. When the grammars together stop
+    # being small beside the runtime, load each on demand by language instead.
     optional_script_assets = [
         {"src": _static_asset_url("vendor/highlight.min.js")},
         {"src": _static_asset_url("vendor/highlight-toml.min.js"), "requires": "hljs"},
+        {"src": _static_asset_url("syntax/lean.js"), "requires": "hljs"},
     ]
     # On-demand tier: fetched by asset-loader.js the first time a consumer asks.
     # Chart.js and its two plugins are 297,531 bytes read by one view, and
@@ -2185,6 +2334,7 @@ async def index(
         # continues in the background.
         "shell-tools": [
             main_tabs_asset,
+            {"src": menus_url, "provides": "MetabrowserMenus"},
             {"src": known_file_catalog_url},
             {"src": catalog_feed_url},
             {"src": file_fuzzy_match_url},
@@ -2203,6 +2353,8 @@ async def index(
             {"src": git_graph_url},
             {"src": git_history_window_url},
             {"src": git_panel_url},
+            # The navigation's Refresh: mounts as it evaluates, on the button the server drew.
+            {"src": _static_asset_url("refresh-plan.js"), "provides": "MetabrowserRefreshPlan"},
             # Only a shell that drew the Pulls tab has it, so a folder fetches nothing new.
             *([{"src": _static_asset_url("pulls-nav.js")}] if pulls_tab else []),
             # The event log's reporter, last: nothing here waits on it (`event-reports`).
@@ -2220,13 +2372,13 @@ async def index(
         # Not a startup script, nor a call in app.js: the startup budget had 99 bytes left
         # when it was written, and #622's changes left 2 after such a call (2026-11-19).
         "event-reports": [{"src": event_reports_url}],
-        # Mermaid 12.3.0's ESM entry (static/vendor/mermaid/), imported by the Markdown
+        # Mermaid's versioned ESM graph, imported by the Markdown
         # plugin's diagram renderer only when a mounted view holds a diagram. The entry
         # imports the chunks of each diagram type it draws by relative specifiers, so a
         # document fetches the 30,936-byte entry and its types' chunks, and a document
         # with no diagram fetches nothing (docs/project/specs/active/
         # plan-2026-08-21-mermaid-diagram-rendering.md has the measurement).
-        "mermaid": [{"module": _static_asset_url("vendor/mermaid/mermaid.esm.min.mjs")}],
+        "mermaid": [{"module": _static_asset_url(f"{_MERMAID_VENDOR}/mermaid.esm.min.mjs")}],
         # KPress's diagram renderer and its opt-in controls, at the stamped URLs a
         # render's asset manifest names, so they import the one KPress runtime the
         # document's other modules share. Fetched with the first diagram, beside Mermaid.
@@ -2287,9 +2439,70 @@ async def index(
         # Only untrusted Markdown needs the allowlist: a pull-request comment, or a
         # document under the untrusted profile, which the server marks inert.
         "inert-html": [{"src": inert_html_url}],
-        # The menu's Block remote images checkbox draws from the page's settings and
-        # needs this only to change them, once.
-        "remote-images": [{"src": remote_images_url, "provides": "MetabrowserRemoteImages"}],
+        # What a link in authored text opens (static/repository-links.js), which views load
+        # through metabrowser.loadRepositoryLinks(): only a page with a GitHub repository's
+        # identity reads one, beside the text that holds it, a Markdown render, a pull
+        # request's text, a commit's message, or a rendered diff. As a startup script it
+        # would cost every folder's shell its compressed size, and the startup scripts were
+        # 109 bytes under their budget when it was written (2026-11-26). On demand it arrives
+        # before a Markdown file's render is asked for (static/plugin-sdk-views.js has the
+        # measurement). The GitPath codec it spells a pin's addresses with comes first: a
+        # startup script of a pin's shell, which a browser has cached there, and needed
+        # elsewhere only by a rendered diff beside a checkout, whose link to a file of the
+        # head it reads back. Measured 2026-11-27 at `delivery.GZIP_LEVEL`, as
+        # devtools/check_startup_scripts.py measures a script sent: 1,742 and 10,394 bytes
+        # (4,626 and 36,633 raw). Its wait, `ensureAsset("repository-links")` to its
+        # answer, which `REPOSITORY_LINKS_WAIT_MS` bounds (static/plugin-sdk-views.js): on a
+        # checkout's Markdown file in headless Chrome 158 from 127.0.0.1, to which the server
+        # sends every script uncompressed, on a 4-core Linux container at load averages of
+        # 0.1 to 2.6, cold loads with the cache off alternating this bundle with the one it
+        # was, which also held the link card's two scripts (`link-previews` below), 20 loads
+        # of each in each of two runs: medians of 24.7 and 23.1 ms (at most 31.6) here,
+        # against 41.2 and 40.1 ms (at most 52.9) with the card.
+        "repository-links": [
+            {"src": _static_asset_url("git-path.js"), "provides": "MetabrowserGitPath"},
+            {
+                "src": _static_asset_url("repository-links.js"),
+                "provides": "MetabrowserRepositoryLinks",
+            },
+        ],
+        # The link card (static/link-previews.js), its registry, and its providers
+        # (static/link-preview-providers.js), which register with it and so come after it:
+        # code that runs only once a pointer rests on a link a surface registered, on any
+        # page, through metabrowser.previewLink() (static/plugin-sdk-views.js), which loads
+        # this at the page's first such rest and hands it that rest. Measured 2026-11-27 at
+        # `delivery.GZIP_LEVEL`: 12,899 and 7,003 bytes sent (45,001 and 23,974 raw; the
+        # timings below were taken at 13,069 and 6,970, before review I's fixes, which read
+        # an outside link's address through the SDK's `outsideAddress`, dropped the file
+        # catalog, and give an author's title back), which as a startup script, or
+        # in the resolver's bundle, every page would wait for; at a
+        # rest, the card's appear delay (`TOOLTIP_APPEAR_DELAY` in static/app.js) hides most
+        # of its load. In headless Chrome 158 from 127.0.0.1 as above, the first rest on a
+        # file's link of a fresh page, a checkout's Markdown file and a plain folder's, cache
+        # off, 20 pages of each variant in each of three runs, two resting a second after the
+        # links were in and one as soon as they were: the bundle loaded in medians of 9.1 to
+        # 16.2 ms (at most 42.8), and the card was up medians of 314.0 to 330.8 ms after the
+        # pointer arrived (at most 349.6), inside the window every rest's card comes in
+        # (tests/test_link_card_chrome.py), against 302.4 to 315.4 ms when the page
+        # preloaded the bundle in idle time after its first registration. Preloading costs
+        # every page with a link the bundle whether or not a pointer rests on one, and had
+        # loaded by a rest as soon as the links were in on only 9 and 12 of 20 pages. On the
+        # first page of a freshly started server, 10 servers a variant, the card was up a
+        # median of 337 ms (at most 367) with the bundle loaded at the rest and 311 ms (at
+        # most 367) preloaded, loaded by the rest on 4 of 10; the Chrome check's first rests
+        # there waited up to 188 ms for the bundle. So the page loads it at the rest.
+        "link-previews": [
+            {
+                "src": _static_asset_url("link-previews.js"),
+                "provides": "MetabrowserLinkPreviews",
+            },
+            {"src": _static_asset_url("link-preview-providers.js")},
+        ],
+        # These preferences need listeners only when the reader opens the menu.
+        "settings-menu": [
+            {"src": remote_images_url, "provides": "MetabrowserRemoteImages"},
+            {"src": diff_settings_url},
+        ],
         # The tree of a change set's files that both the Pulls tab and a diff's Diff summary
         # draw, which two plugins share through metabrowser.loadChangedFilesTree(). Only a
         # page that shows a pull request's files or a multi-file diff asks for it: a diff
@@ -2330,6 +2543,10 @@ async def index(
             {"src": source_ref_selector_url},
         ],
         "source-append": [{"src": source_append_url}],
+        "structured-tree": [
+            {"src": _static_asset_url("structured-preview.js"), "provides": "__structuredPreview"},
+            {"src": _static_asset_url("structured-tree.js"), "provides": "__structuredTree"},
+        ],
         # The watch on a revision's file ages and the notes about them, which only a page whose
         # Git can read ages and whose response says they are not all in yet needs: asked for
         # the first time a response says `dating`, `partial`, or `failed`, and never by a page
@@ -2418,29 +2635,35 @@ async def index(
     }}
   }})();
   </script>"""
-    # Plugin assets are configured in the shell but fetched only when a
-    # selected resource names a kind that consumes them. A cold directory
-    # should not wait for Markdown, structured-data, diff, and log modules
-    # before its first tree row. The manifest remains the source of every URL;
-    # core does not special-case plugin names.
-    plugin_asset_config = _build_plugin_asset_config_block(plugin_prefixes)
-
-    # Reuse KPress's vendored reader faces for the whole UI. Link KPress's
-    # style-tokens.css (the @font-face source of truth) and preload the chrome's
-    # always-present Source Sans face, using the SAME stamped URLs the
-    # embedded document requests so the woff2 downloads exactly once and is
-    # served from the immutable cache (see kpress_static_asset). Preloading
-    # only the chrome face avoids an "unused preload" warning on tree-only views;
-    # PT Serif (embedded prose) rides the same immutable cache + font-display:
-    # block on first document open.
-    _sans_url = kpress_adapter.kpress_static_url(
+    # The sidebar uses an optional-display alias of KPress's stamped Source Sans
+    # faces so a late response cannot move its tabs, filter bar, or root menu.
+    # The rest of the app uses KPress's original faces and the same font bytes.
+    sans_url = kpress_adapter.kpress_static_url(
         "fonts/source-sans-3-latin-wght-normal.woff2", prefix=kpress_prefix
     )
-    _tokens_url = kpress_adapter.kpress_static_url("css/style-tokens.css", prefix=kpress_prefix)
-    kpress_font_head = (
-        f'<link rel="preload" as="font" type="font/woff2" crossorigin href="{_sans_url}">\n'
-        f'  <link rel="stylesheet" href="{_tokens_url}">'
+    italic_sans_url = kpress_adapter.kpress_static_url(
+        "fonts/source-sans-3-latin-wght-italic.woff2", prefix=kpress_prefix
     )
+    tokens_url = kpress_adapter.kpress_static_url("css/style-tokens.css", prefix=kpress_prefix)
+    sidebar_sans_faces = _json.dumps((("normal", sans_url), ("italic", italic_sans_url)))
+    # System mode never consumes this face, but a preload fetches it regardless of the
+    # CSS font stack. Keep the optional aliases registered for an in-page font switch.
+    sans_preload = (
+        f'<link rel="preload" as="font" type="font/woff2" crossorigin href="{sans_url}">'
+        if request.cookies.get("metabrowser.interfaceFont") != "system"
+        else ""
+    )
+    kpress_font_head = f"""{sans_preload}
+  <link rel="stylesheet" href="{tokens_url}">
+  <script>
+    if (typeof FontFace === "function" && document.fonts) {{
+      for (const [style, url] of {sidebar_sans_faces}) {{
+        document.fonts.add(new FontFace("Metabrowser Sidebar Sans", 'url("' + url + '")', {{
+          style, weight: "200 900", display: "optional",
+        }}));
+      }}
+    }}
+  </script>"""
 
     html = f"""<!DOCTYPE html>
 <html lang="en" style="--doc-max-chars: {DOC_MAX_CHARS_DEFAULT}">
@@ -2449,10 +2672,7 @@ async def index(
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <title>{page_title}</title>
-  <!-- Reader fonts: preload the chrome's Source Sans face + link KPress's
-       @font-face source of truth, version-keyed so chrome and the embedded
-       document share one download. Built in kpress_font_head above from the
-       required KPress package. No flash of unstyled text on first paint. -->
+  <!-- Preload the shared Source Sans bytes and register the sidebar face before layout. -->
   {kpress_font_head}
   {client_settings_block}
   <script>{_DOCUMENT_WIDTH_SCRIPT}</script>
@@ -2467,30 +2687,29 @@ async def index(
     <div class="tree-pane" id="tree-pane">
       <header class="app-header" data-kbd-badge-anchor>
         <!-- data-served-root is the one place the absolute root is written:
-             the file header reads it back to render its dimmed prefix, so
+             the file header reads it back to render the root's address, so
              the two headers cannot disagree about what the root is. The
              details disclosure uses it for the root's address.
 
-             The folder's name is Home (docs/design-system.md, "Home"): app.js keeps a
-             plain activation in the page and shows the folder's home view as a fresh load
-             of this address does, every tab at its first, and `0` does the same. Its
-             accessible name is "Home:" and then the name it shows, read from its own
-             content, so a pin with no mirror's ref and commit, which stand as its name,
-             stay in it. The header anchors the key's badge, which sits beside the name
-             because the name clips. -->
-        <!-- Which kind of root this is: a glyph-only mark, so its sentence is its tooltip and
-             its accessible name, and it is no control. Its glyph is the server's, one of
-             three (source_kind_marks.py), so the mark is there from the first paint. -->
-        <span class="header-root-kind" id="header-root-kind" role="img"
-              data-root-kind="{root_kind}" data-tip-text="{root_kind_tip}"
-              aria-label="{root_kind_tip}">{root_kind_svg}</span>
+             The folder's icon and name link Home (docs/design-system.md, "Home"). A
+             plain activation in app.js and the `0` shortcut return to the fresh-load
+             view. The accessible name uses just the heading text after "Home:", so a
+             pin's ref and commit count as the name. The header anchors the key badge
+             beside the heading because the name clips. -->
         <a href="{VIEW_ROUTE_PREFIX}" class="header-path" id="header-home"
-           aria-labelledby="header-home-label header-home"
-           data-served-root="{initial_root}"{mirror_attrs}>{initial_path}</a>
+           aria-labelledby="header-home-label header-home-name"
+           data-served-root="{initial_root}"{mirror_attrs}>
+          <span class="header-root-kind" id="header-root-kind" role="img"
+                data-root-kind="{root_kind}" data-tip-text="{root_kind_tip}"
+                aria-label="{root_kind_tip}">{root_kind_svg}</span>
+          <span class="header-home-name" id="header-home-name">{initial_path}</span>
+        </a>
         <span id="header-home-label" hidden>Home:</span>
-        <details id="root-details" class="root-details"{root_repository_attr}>
-          <summary class="icon-btn root-details-trigger disclosure-toggle" aria-label="{root_kind_label} details"></summary>
-          <div class="menu root-details-panel">
+        <div id="root-details" class="root-details"{root_repository_attr}>
+          <button type="button" class="icon-btn root-details-trigger disclosure-toggle"
+                  aria-expanded="false" aria-controls="root-details-panel"
+                  aria-label="{root_kind_label} details" data-tip-text="{root_kind_label} details"></button>
+          <div id="root-details-panel" class="menu root-details-panel" hidden>
             <div class="root-details-info">
               <strong>{root_kind_label}</strong>
               <div class="root-details-local">
@@ -2504,7 +2723,7 @@ async def index(
             {root_repository_links}
             <div class="root-details-status" role="status"></div>
           </div>
-        </details>
+        </div>{nav_refresh}
         <!-- The Metabrowser menu. The gear names the product rather than
              standing as an unlabelled settings control: the wordmark that
              used to sit on its own line above the path is this menu's title,
@@ -2547,6 +2766,14 @@ async def index(
             <div class="menu-separator"></div>
             <select class="field menu-select" id="app-font-select" aria-label="Fonts">{app_font_options}</select>
             <div class="menu-separator"></div>
+            <label class="menu-row" for="default-diff-layout">Default diff layout
+              <select class="field" id="default-diff-layout" disabled
+                      data-tip-text="Layout for source diffs in new comparisons">
+                <option value="split">Split</option>
+                <option value="unified">Unified</option>
+              </select>
+            </label>
+            <div class="menu-separator"></div>
             <label class="menu-row" for="doc-max-chars-input">Max text width
               <input class="field menu-number" id="doc-max-chars-input" type="number"
                      min="40" max="160" step="1" inputmode="numeric"
@@ -2563,6 +2790,7 @@ async def index(
       <div class="tab-bar nav-tab-bar" role="tablist">
         <button class="tab-btn{files_active}" type="button" role="tab" data-tab="files" aria-selected="{files_selected}">Files</button>{pulls_button}{commits_button}
       </div>
+      {source_ref_row}
       <!-- Filter bar lives outside #tab-files: a tree reload replaces
            that container's contents wholesale, and the bar must also
            stay put while .tree-content scrolls. app.js fills it.
@@ -2573,7 +2801,7 @@ async def index(
            and clips what it holds short of it, so a line inside it drew its
            rule short of the pane's edge. The band shows with its toolbar
            (`.nav-metadata-band` in styles.css). -->
-      <div class="nav-filter-bar" id="nav-filter-bar" data-nav-toolbar="files"{filter_bar_behind}>{filter_bar_content}</div>
+      <div class="nav-filter-bar" id="nav-filter-bar" data-nav-toolbar="files"{filter_bar_behind}>{pending_tally}</div>
       <div class="nav-metadata-band" id="nav-metadata-files"></div>{toolbars}
       <div class="tree-content" id="tree-content">
         <div id="tab-files" data-tab-content="files"{files_behind}>
@@ -2581,6 +2809,7 @@ async def index(
             class="sr-only">Loading files…</span></div>
         </div>{git_container}{pulls_container}
       </div>{source_freshness_row}
+      <div class="nav-operational-status" id="nav-operational-status" hidden></div>
       <!-- role="group" carries the accessible name: ARIA forbids naming a
            generic element, so a bare div would drop the label and announce
            the hints and their controls with no grouping context. Not a live
@@ -2619,7 +2848,8 @@ async def index(
        the async enhancement loader below so they cannot block initial
        tree/readme rendering. TOML support comes from the official
        highlight.js ini.min.js grammar (`aliases:["toml"]`), vendored as
-       highlight-toml.min.js. -->
+       highlight-toml.min.js; Lean's from syntax/lean.js, a port of
+       the official Lean 4 grammar. -->
   {settings_block}
   {repository_context_block}
   {initial_tree_block}
@@ -2677,12 +2907,22 @@ async def index(
     )
 
 
-def _shell_folder(root: Path | None) -> Path:
-    """The folder a shell was rendered for, read with its subject at the request's start."""
-
+def _working_tree_shell_metadata(
+    root: Path | None, checkout_root: Path | None
+) -> tuple[RepositoryContext | None, CheckedOutHead | None, bool]:
+    """The repository context, ref label, and Commits tab for a shell's captured folder."""
     if root is None:
         raise UnsupportedSourceCapabilityError("filesystem")
-    return root
+    repository = discover_repository_context(root)
+    head = None
+    if checkout_root is not None:
+        head = (
+            CheckedOutHead(repository["branch"], repository["revision"])
+            if repository is not None
+            else checked_out_head(checkout_root)
+        )
+    # Commits is drawn before Git discovery only when the served folder is a checkout root.
+    return repository, head, is_checkout_root(root.resolve())
 
 
 async def view_shell(request: Request) -> Response:
@@ -2735,7 +2975,7 @@ async def commit_shell(request: Request) -> Response:
 
     raw_path = request.scope.get("raw_path")
     if not isinstance(raw_path, bytes) or decode_safe_commit_route(raw_path) is None:
-        return PlainTextResponse("Invalid commit route.", status_code=400)
+        return PlainTextResponse("This address is not a commit.", status_code=400)
     return await index(request, commit_page=True)
 
 
@@ -2750,7 +2990,22 @@ async def pull_shell(request: Request) -> Response:
 
     raw_path = request.scope.get("raw_path")
     if not isinstance(raw_path, bytes) or decode_safe_pull_route(raw_path) is None:
-        return PlainTextResponse("Invalid pull-request route.", status_code=400)
+        return PlainTextResponse("This address is not a pull request.", status_code=400)
+    return await index(request, pull_page=True)
+
+
+async def stack_shell(request: Request) -> Response:
+    """Serve the SPA shell for a native stack's page and its subroutes.
+
+    A stack is an address space of its own, as a pull request is, and its shell is a pull
+    request page's: the Pulls tab in front and the same startup script. The view that
+    renders it is the one a plugin registers for the `pull-stack` kind; the stack route
+    says what this server has of that number.
+    """
+
+    raw_path = request.scope.get("raw_path")
+    if not isinstance(raw_path, bytes) or decode_safe_stack_route(raw_path) is None:
+        return PlainTextResponse("Invalid stack route.", status_code=400)
     return await index(request, pull_page=True)
 
 
@@ -3243,14 +3498,31 @@ async def api_tree(request: Request) -> Response:
 async def api_rollup(request: Request) -> Response:
     """Bounded treemap rollup for a directory subtree.
 
-    `GET /api/rollup?path=&depth=&top=&ext_top=&filename_top=&remaining_top=`
-    clamps parameters to the ROLLUP_* settings bounds. `node` is null while the
+    `GET /api/rollup?path=&depth=&top=&nodes=&ext_top=&filename_top=&remaining_top=`
+    `&ext_rank=&ignored=&encoding=` clamps the numeric parameters to the ROLLUP_*
+    settings bounds, and `max` asks for the bound itself (the Treemap asks for
+    `depth=max&top=max&nodes=max`). `nodes` is the node budget, ROLLUP_DEFAULT_NODES
+    unless named, which expands the heaviest folders first and gives each the share
+    of it `_emit_limit` in `inventory_rollup.py` sets. `node` is null while the
     index cannot serve the path yet (cold start); the client renders that as a
     pending treemap and refreshes off `/api/events` activity. Totals always
-    cover the full subtree. Depth truncation is represented by `children: null`
-    without a rest bucket; node-budget truncation can retain emitted `children`
-    alongside a `rest` bucket for their omitted siblings.
-    A Git pin answers from recursive blob names and sizes and omits mtime.
+    cover the full subtree. `children: null`, without a rest bucket, means the
+    directory was not expanded: it is at `depth`, or the node budget did not
+    reach it. A directory whose children ran past `top` or its share of the node
+    budget keeps the emitted `children` and a `rest` bucket for the omitted
+    siblings.
+
+    `ignored=exclude` leaves gitignored entries out of `children` and `rest` and
+    spends none of the budget on them; every total, tally, and breakdown is as with
+    `include`, the default. `encoding=compact` writes each expanded directory's
+    file children as `[name, size, mtime, ext, gitignored]` entries in its `files`
+    array, with only directories in `children`, and says `"encoding": "compact"`
+    in the envelope; `json`, the default, writes neither. A client derives a
+    compact file's path as its folder's path, a `/`, and its name, which a Git
+    pin's wire paths are not, so a pin always answers `json`. The shapes are
+    `RollupDirNode` and `RollupCompactFile` in `wire_models.py`, and the folder
+    aggregate helpers in `docs/plugin-sdk-reference.md` describe them. A Git pin answers from
+    recursive blob names and sizes and omits mtime.
     """
 
     require_source_capability("navigation")
@@ -3286,8 +3558,22 @@ async def api_rollup(request: Request) -> Response:
                 frozenset({"bytes", "dual"}),
             ),
         )
+        ignored = cast(
+            RollupIgnored,
+            _query_choice(request, "ignored", "include", frozenset({"include", "exclude"})),
+        )
+        encoding = cast(
+            RollupEncoding,
+            _query_choice(request, "encoding", "json", frozenset({"json", "compact"})),
+        )
     except ValueError as error:
-        return JSONResponse({"error": str(error)}, status_code=400)
+        return JSONResponse(
+            {"error": "This folder summary could not be made.", "detail": str(error)},
+            status_code=400,
+        )
+    nodes = _query_bounded_int(
+        request, "nodes", ROLLUP_DEFAULT_NODES, minimum=1, maximum=ROLLUP_MAX_NODES
+    )
 
     pin = as_git_revision_subject(get_source_session().subject)
     if pin is not None:
@@ -3300,11 +3586,16 @@ async def api_rollup(request: Request) -> Response:
                 depth=depth,
                 top=top,
                 ext_top=ext_top,
-                max_nodes=ROLLUP_MAX_NODES,
+                max_nodes=nodes,
                 remaining_top=remaining_top,
                 filename_top=filename_top,
                 ext_rank=ext_rank,
                 omit_mtime=True,
+                ignored=ignored,
+                # A pin's paths are wire tokens (``GitPath.to_wire``), not the folder's
+                # path, a `/`, and the display name a compact entry carries, so a pin
+                # answers the JSON encoding, and its envelope says no other.
+                encoding="json",
             ),
         )
 
@@ -3330,15 +3621,20 @@ async def api_rollup(request: Request) -> Response:
         query_id="rollup",
         path=subpath,
         max_depth=depth,
-        max_nodes=ROLLUP_MAX_NODES,
+        max_nodes=nodes,
         top=top,
         extension_top=ext_top,
         remaining_top=remaining_top,
         filename_top=filename_top,
         rank=ext_rank,
+        ignored=ignored,
+        encoding=encoding,
     )
     diagnostics = DiagnosticsQuery(query_id="rollup-diagnostics")
-    request_shape = f"{subpath}-{depth}.{top}.{ext_top}.{remaining_top}.{filename_top}.{ext_rank}"
+    request_shape = (
+        f"{subpath}-{depth}.{top}.{nodes}.{ext_top}.{remaining_top}.{filename_top}."
+        f"{ext_rank}.{ignored}.{encoding}"
+    )
 
     def etag_for(version: HostVersion) -> str:
         engine = version.engine
@@ -3374,6 +3670,7 @@ async def api_rollup(request: Request) -> Response:
                 {
                     "root": str(session_filesystem_root()),
                     "path": subpath,
+                    **({"encoding": "compact"} if encoding == "compact" else {}),
                     "node": payload.get("node") if payload is not None else None,
                     "ext_tallies": (payload.get("ext_tallies", []) if payload is not None else []),
                     "file_type_breakdown": breakdown,
@@ -3412,7 +3709,9 @@ async def api_rollup(request: Request) -> Response:
     except VersionUnavailableError:
         # Discovery can advance between the checkpoint and the pinned read.
         # Fall back to one unpinned coherent result rather than starving a
-        # request behind a continuously moving scan.
+        # request behind a continuously moving scan. A provider that cannot answer
+        # that read either raises the same error, which `_inventory_outcome_response`
+        # answers as a retryable 503.
         etag, body = await encode()
         _remember_rollup_body(etag, body)
         if matches_if_none_match(request, etag):
@@ -3631,6 +3930,18 @@ def _compression_envelope_fields(artifact: ArtifactPath, logical_size: int) -> d
     return {"size_uncompressed": logical_size, **identity}
 
 
+def _jsonl_failure_message(exc: OSError | TypeError | ValueError) -> str:
+    """The reader's sentence for a JSONL log that could not be parsed; the failure's own
+    account is the answer's ``detail``."""
+    if isinstance(exc, JsonlParseLimitError):
+        return "This log is too large to show here."
+    if isinstance(exc, ContentReadError):
+        return exc.reader_message
+    if isinstance(exc, OSError):
+        return "This file cannot be read."
+    return "This log could not be read."
+
+
 def _api_file_internal_error_response(subpath: str, exc: Exception) -> JSONResponse:
     """Return a renderable file-error envelope instead of bubbling a 500."""
     target = resolve_session_identity(subpath)
@@ -3648,7 +3959,8 @@ def _api_file_internal_error_response(subpath: str, exc: Exception) -> JSONRespo
             "views": [],
             "path": subpath,
             "size": size,
-            "error": (f"Internal error while rendering this file. {type(exc).__name__}: {exc}"),
+            "error": "An unexpected error stopped this preview.",
+            "detail": f"Internal error while rendering this file. {type(exc).__name__}: {exc}",
             "warning": (
                 "Metabrowser returned a degraded error view instead of a server 500. "
                 "Check the server log for the traceback."
@@ -3674,6 +3986,7 @@ def _folder_not_indexed(subpath: str, target: Path) -> str | None:
 
 async def _api_folder_envelope(
     request: Request,
+    session: SourceSession,
     subpath: str,
     target: Path,
 ) -> JSONResponse:
@@ -3725,11 +4038,7 @@ async def _api_folder_envelope(
         "kind": "folder",
         "path": subpath,
         "name": target.name,
-        "views": (
-            await asyncio.to_thread(_views_for_kind, "folder", target=target)
-            if _FOLDER_OFFERS
-            else _views_for_kind("folder")
-        ),
+        "views": await _views_for_directory(session, subpath, target=target),
         "dir": {
             "total_files": total_files,
             "total_size": total_size,
@@ -3750,14 +4059,21 @@ async def _api_folder_envelope(
 
 @log_async_calls(if_slower_than=0.1)
 async def api_file(request: Request) -> JSONResponse | Response:
-    pin = as_git_revision_subject(get_source_session().subject)
+    session = get_source_session()
+    pin = as_git_revision_subject(session.subject)
     if pin is not None:
         from metabrowser.git.content_routes import git_revision_file
 
-        return await git_revision_file(request, pin)
+        return await git_revision_file(request, session, pin)
     subpath = request.query_params.get("path", "")
     try:
-        return await _api_file_impl(request)
+        return await _api_file_impl(request, session)
+    except SourceChangedError as exc:
+        return JSONResponse(content_error_wire(exc), status_code=exc.http_status)
+    except InventoryContractError:
+        # A folder's envelope reads the inventory; what it cannot read now is the typed
+        # 503 every route answers (`inventory_outcome.py`), not a degraded render.
+        raise
     except Exception as exc:
         LOG.exception("api_file failed while rendering %s", subpath)
         return _api_file_internal_error_response(subpath, exc)
@@ -3820,9 +4136,33 @@ def _file_unavailable_response(subpath: str, target: Path | None) -> JSONRespons
     )
 
 
-async def _api_file_impl(request: Request) -> JSONResponse | Response:
+def _file_link_metadata(target: Path) -> dict[str, int | float | str] | None:
+    """Read filesystem facts and any bounded Markdown front matter for a link card."""
+    try:
+        stat = target.stat()
+    except OSError:
+        return None
+    if not S_ISREG(stat.st_mode):
+        return None
+    metadata: dict[str, int | float | str] = {"size": stat.st_size, "mtime": stat.st_mtime}
+    ext = ArtifactPath(target).logical_ext
+    if classify_by_ext(ext) == "markdown" and (
+        title := frontmatter_title(FileContext(target, ".md").frontmatter)
+    ):
+        metadata["title"] = title
+    return metadata
+
+
+async def _api_file_impl(request: Request, session: SourceSession) -> JSONResponse | Response:
     subpath = request.query_params.get("path", "")
     target = resolve_session_identity(subpath)
+    if request.query_params.get("metadata") == "1":
+        metadata = (
+            await asyncio.to_thread(_file_link_metadata, target) if target is not None else None
+        )
+        if metadata is not None:
+            return JSONResponse(metadata)
+        return JSONResponse({"error": "Not found"}, status_code=404)
     if target is None or (target.exists() and not target.is_dir() and not target.is_file()):
         # Before declaring the path unavailable: a missing path whose
         # nearest file ancestor is a container kind is that container's
@@ -3832,7 +4172,7 @@ async def _api_file_impl(request: Request) -> JSONResponse | Response:
             return container
         return _file_unavailable_response(subpath, target)
     if target.is_dir():
-        return await _api_folder_envelope(request, subpath, target)
+        return await _api_folder_envelope(request, session, subpath, target)
     if not target.is_file():
         container = await asyncio.to_thread(_resolve_container_child, subpath)
         if container is not None:
@@ -3884,7 +4224,8 @@ async def _api_file_impl(request: Request) -> JSONResponse | Response:
                     "path": subpath,
                     "size": disk_size,
                     **_mtime_field(file_mtime),
-                    "error": str(exc),
+                    "error": exc.reader_message,
+                    "detail": str(exc),
                     **_compression_identity_fields(artifact),
                 }
             )
@@ -3929,7 +4270,8 @@ async def _api_file_impl(request: Request) -> JSONResponse | Response:
             {
                 "type": "error",
                 "path": subpath,
-                "error": "Requested preview window exceeds the decompression budget",
+                "error": "This part of the file is past what can be shown here.",
+                "detail": "Requested preview window exceeds the decompression budget",
                 "max_offset": _TEXT_PREVIEW_MAX_CHUNK_BYTES,
             },
             status_code=416,
@@ -3987,7 +4329,8 @@ async def _api_file_impl(request: Request) -> JSONResponse | Response:
                     "kind": "error",
                     "views": [],
                     "path": subpath,
-                    "error": str(exc),
+                    "error": _jsonl_failure_message(exc),
+                    "detail": str(exc),
                 }
             )
 
@@ -4051,7 +4394,8 @@ async def _api_file_impl(request: Request) -> JSONResponse | Response:
                     "path": subpath,
                     "size": disk_size,
                     **_mtime_field(file_mtime),
-                    "error": str(exc),
+                    "error": exc.reader_message,
+                    "detail": str(exc),
                     **compression_fields,
                 }
             )
@@ -4138,8 +4482,7 @@ async def _api_file_impl(request: Request) -> JSONResponse | Response:
         }
         if frontmatter is not None:
             result["frontmatter"] = frontmatter
-        if frontmatter_error is not None:
-            result["frontmatter_error"] = frontmatter_error
+        result |= frontmatter_error_fields(frontmatter_error)
         # Rendered Markdown is fetched separately through the KPress route.
         # Keeping this payload source-only avoids duplicating the rendered
         # document in the normal file response.
@@ -4198,6 +4541,30 @@ _KPRESS_EXPORT_REQUEST_MAX_BYTES = 64 * 1024
 MAX_REQUEST_BODY_BYTES: Final = _KPRESS_RENDER_REQUEST_MAX_BYTES
 
 
+def _kpress_render_refusal(detail: str) -> JSONResponse:
+    """A render request the route cannot read: the reader's sentence, and *detail* for
+    the request's author."""
+    return JSONResponse(
+        {
+            "type": "kpress_render_error",
+            "error": kpress_adapter.RENDER_FAILED_MESSAGE,
+            "detail": detail,
+        },
+        status_code=400,
+    )
+
+
+def _unreadable_file(exc: OSError) -> JSONResponse:
+    """A file that cannot be read; the operating system's words are the detail."""
+    return JSONResponse({"error": "This file cannot be read.", "detail": str(exc)}, status_code=404)
+
+
+def _frontmatter_detail(reason: str | None) -> dict[str, str]:
+    """A render's ``frontmatter_error_detail``: why front matter KPress was told could not
+    be read was refused, beside the reader's sentence its ``frontmatter_error`` holds."""
+    return {} if reason is None else {"frontmatter_error_detail": reason}
+
+
 @log_async_calls(if_slower_than=0.1)
 async def api_kpress_render(request: Request) -> Response:
     """Render a safe served-root-relative file through the KPress adapter."""
@@ -4211,21 +4578,16 @@ async def api_kpress_render(request: Request) -> Response:
             return JSONResponse(
                 {
                     "type": "kpress_render_error",
-                    "error": "Render request exceeds safety limits",
+                    "error": kpress_adapter.RENDER_TOO_LARGE_MESSAGE,
+                    "detail": "Render request exceeds safety limits",
                     "max_size": _KPRESS_RENDER_REQUEST_MAX_BYTES,
                 },
                 status_code=413,
             )
         except (_json.JSONDecodeError, UnicodeDecodeError) as exc:
-            return JSONResponse(
-                {"type": "kpress_render_error", "error": "Invalid JSON body", "detail": str(exc)},
-                status_code=400,
-            )
+            return _kpress_render_refusal(f"Invalid JSON body: {exc}")
         if not isinstance(body, dict):
-            return JSONResponse(
-                {"type": "kpress_render_error", "error": "Request body must be a JSON object"},
-                status_code=400,
-            )
+            return _kpress_render_refusal("Request body must be a JSON object")
         subpath = body.get("path", "")
         view = body.get("view", "document")
         profile_value = body.get("profile")
@@ -4238,27 +4600,18 @@ async def api_kpress_render(request: Request) -> Response:
             or not isinstance(source_override, str)
             or (profile_value is not None and not isinstance(profile_value, str))
         ):
-            return JSONResponse(
-                {"type": "kpress_render_error", "error": "Invalid render body fields"},
-                status_code=400,
-            )
+            return _kpress_render_refusal("Invalid render body fields")
         profile = profile_value or None
         try:
             source_size = len(source_override.encode())
         except UnicodeEncodeError as exc:
-            return JSONResponse(
-                {
-                    "type": "kpress_render_error",
-                    "error": "Invalid transformed source encoding",
-                    "detail": str(exc),
-                },
-                status_code=400,
-            )
+            return _kpress_render_refusal(f"Invalid transformed source encoding: {exc}")
         if source_size > _TEXT_PREVIEW_MAX_CHUNK_BYTES:
             return JSONResponse(
                 {
                     "type": "kpress_render_error",
-                    "error": "Transformed source exceeds safety limits",
+                    "error": kpress_adapter.RENDER_TOO_LARGE_MESSAGE,
+                    "detail": "Transformed source exceeds safety limits",
                     "max_size": _TEXT_PREVIEW_MAX_CHUNK_BYTES,
                 },
                 status_code=413,
@@ -4278,7 +4631,7 @@ async def api_kpress_render(request: Request) -> Response:
         return JSONResponse(
             {
                 "type": "kpress_render_error",
-                "error": "Invalid toc",
+                "error": kpress_adapter.RENDER_FAILED_MESSAGE,
                 "detail": f"Invalid toc: {include_toc!r}; expected 'auto', 'on', or 'off'",
                 "diagnostics": [],
             },
@@ -4310,7 +4663,7 @@ async def api_kpress_render(request: Request) -> Response:
     try:
         disk_size = artifact.disk_size
     except OSError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=404)
+        return _unreadable_file(exc)
 
     try:
         if artifact.is_compressed and source_override is None:
@@ -4326,7 +4679,8 @@ async def api_kpress_render(request: Request) -> Response:
         return JSONResponse(
             {
                 "type": "kpress_render_error",
-                "error": "File is too large for full document rendering",
+                "error": kpress_adapter.RENDER_TOO_LARGE_MESSAGE,
+                "detail": "File is too large for full document rendering",
                 "path": subpath,
                 "size": disk_size,
                 "max_size": _TEXT_PREVIEW_MAX_CHUNK_BYTES,
@@ -4337,8 +4691,8 @@ async def api_kpress_render(request: Request) -> Response:
         return JSONResponse(
             {
                 "type": "kpress_render_error",
-                "error": "Compressed source exceeds safety limits",
-                "detail": str(exc),
+                "error": kpress_adapter.RENDER_TOO_LARGE_MESSAGE,
+                "detail": f"Compressed source exceeds safety limits: {exc}",
                 "path": subpath,
                 "max_size": _TEXT_PREVIEW_MAX_CHUNK_BYTES,
             },
@@ -4346,23 +4700,24 @@ async def api_kpress_render(request: Request) -> Response:
         )
     except ArtifactCompressionError as exc:
         if artifact.is_gzip:
-            return JSONResponse({"error": str(exc)}, status_code=404)
+            return JSONResponse({"error": exc.reader_message, "detail": str(exc)}, status_code=404)
         return JSONResponse(
             {
                 "type": "kpress_render_error",
-                "error": "Unable to read compressed source",
-                "detail": str(exc),
+                "error": exc.reader_message,
+                "detail": f"Unable to read compressed source: {exc}",
                 "path": subpath,
             },
             status_code=400,
         )
     except OSError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=404)
+        return _unreadable_file(exc)
     if ext not in BROWSER_TEXT_EXTS and not await asyncio.to_thread(_prefers_text_body, target):
         return JSONResponse(
             {
                 "type": "kpress_render_error",
-                "error": "KPress render supports text-like files only",
+                "error": kpress_adapter.RENDER_TEXT_ONLY_MESSAGE,
+                "detail": "KPress render supports text-like files only",
                 "path": subpath,
                 "ext": ext,
                 "size": disk_size,
@@ -4373,7 +4728,8 @@ async def api_kpress_render(request: Request) -> Response:
         return JSONResponse(
             {
                 "type": "kpress_render_error",
-                "error": "File is too large for full document rendering",
+                "error": kpress_adapter.RENDER_TOO_LARGE_MESSAGE,
+                "detail": "File is too large for full document rendering",
                 "path": subpath,
                 "size": disk_size,
                 "logical_size": logical_size,
@@ -4387,7 +4743,7 @@ async def api_kpress_render(request: Request) -> Response:
             with server_timing.phase("read"):
                 content = await asyncio.to_thread(target.read_text, errors="replace")
     except OSError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=404)
+        return _unreadable_file(exc)
 
     ctx = FileContext(target, ext)
 
@@ -4397,6 +4753,7 @@ async def api_kpress_render(request: Request) -> Response:
     with server_timing.phase("read"):
         kind, frontmatter, frontmatter_error = await asyncio.to_thread(_classify_markdown)
     mtime_hash = file_mtime_hash(target)
+    fence_origin = await read_fence_origin(subpath, mtime_hash, content, ext, view, profile)
 
     try:
         with server_timing.phase("render"):
@@ -4404,6 +4761,7 @@ async def api_kpress_render(request: Request) -> Response:
                 rendered = await asyncio.to_thread(
                     kpress_adapter.render_kpress_view,
                     source_text=content,
+                    fence_origin=fence_origin,
                     source_path=subpath,
                     kind=kind,
                     view=view,
@@ -4411,7 +4769,7 @@ async def api_kpress_render(request: Request) -> Response:
                     mtime_hash=mtime_hash,
                     size=logical_size,
                     frontmatter=frontmatter,
-                    frontmatter_error=frontmatter_error,
+                    frontmatter_error=shown_frontmatter_error(frontmatter_error),
                     profile=profile,
                     include_toc=include_toc,
                 )
@@ -4426,6 +4784,7 @@ async def api_kpress_render(request: Request) -> Response:
                     shared_worker().render_inert(
                         InertRender(
                             source_text=content,
+                            fence_origin=fence_origin,
                             source_path=subpath,
                             identity=await asyncio.to_thread(text_identity, content),
                             kind=kind,
@@ -4434,7 +4793,7 @@ async def api_kpress_render(request: Request) -> Response:
                             mtime_hash=mtime_hash,
                             size=logical_size,
                             frontmatter=frontmatter,
-                            frontmatter_error=frontmatter_error,
+                            frontmatter_error=shown_frontmatter_error(frontmatter_error),
                             profile=profile,
                             include_toc=include_toc,
                         )
@@ -4453,7 +4812,7 @@ async def api_kpress_render(request: Request) -> Response:
         return JSONResponse(
             {
                 "type": "kpress_render_error",
-                "error": "Invalid KPress render request",
+                "error": kpress_adapter.RENDER_FAILED_MESSAGE,
                 "detail": str(exc),
                 "diagnostics": [str(exc)],
             },
@@ -4463,7 +4822,7 @@ async def api_kpress_render(request: Request) -> Response:
         return JSONResponse(
             {
                 "type": "kpress_render_error",
-                "error": "KPress render failed",
+                "error": kpress_adapter.RENDER_FAILED_MESSAGE,
                 "detail": str(exc),
                 "diagnostics": [str(exc)],
             },
@@ -4478,7 +4837,12 @@ async def api_kpress_render(request: Request) -> Response:
             _raw_versions, str(rendered.get("html") or ""), subpath
         )
     return JSONResponse(
-        {**rendered, "raw_versions": raw_versions}, headers={"cache-control": "no-cache"}
+        {
+            **rendered,
+            **_frontmatter_detail(frontmatter_error),
+            "raw_versions": raw_versions,
+        },
+        headers={"cache-control": "no-cache"},
     )
 
 
@@ -4704,15 +5068,19 @@ async def kpress_static_asset(request: Request) -> Response:
     see :mod:`metabrowser.asset_stamps`.
     """
 
-    stamp_digest, rel = split_stamp(request.path_params.get("path", ""))
+    path = request.path_params.get("path", "")
+    stamp_digest, rel = split_stamp(path)
 
     def read() -> tuple[KPressAsset, bool]:
         asset = kpress_adapter.get_kpress_static_asset(rel)
         return asset, kpress_adapter.kpress_stamp_is_current(stamp_digest, asset.content)
 
     try:
-        with server_timing.phase("read"):
-            asset, current = await asyncio.to_thread(read)
+        if (prepared := kpress_adapter.prepared_browser_stylesheet(path)) is not None:
+            asset, current = prepared, True
+        else:
+            with server_timing.phase("read"):
+                asset, current = await asyncio.to_thread(read)
     except kpress_adapter.KPressAssetNotFoundError:
         return PlainTextResponse(f"not found: {rel}", status_code=404)
 
@@ -4734,7 +5102,7 @@ async def kpress_static_asset(request: Request) -> Response:
         return Response(status_code=304, headers=headers)
     if current:
         # Compressed once under the ETag, which is KPress's hash of these bytes (H115).
-        # KPress reads the file itself, so the read above is still paid on each request.
+        # KPress reads every asset except the installed shell stylesheet prepared at startup.
         return EncodedAssetResponse(
             key=f"kpress:{asset.etag}",
             identity=asset.content,
@@ -4909,6 +5277,16 @@ def _raw_versions(rendered_html: str, source_path: str) -> dict[str, str]:
     return versions
 
 
+def _media_type_from_file(target: Path) -> str | None:
+    """The media type *target*'s leading bytes give, from one bounded read, or None."""
+
+    try:
+        with target.open("rb") as stream:
+            return media_type_from_prefix(stream.read(MEDIA_SIGNATURE_BYTES))
+    except OSError:
+        return None
+
+
 async def raw_file(request: Request) -> Response:
     """Serve raw bytes for one file on the active subject.
 
@@ -4932,6 +5310,9 @@ async def raw_file(request: Request) -> Response:
 
     artifact = ArtifactPath(target)
     media_type = artifact.mime_type
+    if media_type == "application/octet-stream" and not artifact.is_compressed:
+        # A name that gives no type: the file's leading bytes may (media_type_from_prefix).
+        media_type = await asyncio.to_thread(_media_type_from_file, target) or media_type
     accepts_gzip = _accepts_gzip(request.headers.get("accept-encoding", ""))
 
     # Uncompressed path: stream the file as-is. ``FileResponse`` streams in
@@ -4994,10 +5375,11 @@ async def raw_file(request: Request) -> Response:
     # can fail only after a 200 response and a partial body reach the client.
     try:
         await asyncio.to_thread(lambda: artifact.logical_size)
-    except ArtifactDecompressionLimitError as exc:
-        return PlainTextResponse(str(exc), status_code=413)
     except ArtifactCompressionError as exc:
-        return PlainTextResponse(str(exc), status_code=400)
+        # A plain-text answer has no field for the detail, so the log keeps it.
+        LOG.info("raw: a compressed file is not served: %s", exc)
+        status = 413 if isinstance(exc, ArtifactDecompressionLimitError) else 400
+        return PlainTextResponse(exc.reader_message, status_code=status)
 
     # Identity fallback: client refuses gzip (rare, e.g. ``curl`` without
     # ``--compressed``). Stream-decompress so the client gets plain
@@ -5030,6 +5412,7 @@ async def raw_file(request: Request) -> Response:
 # server run) is deliberately deferred.
 
 from metabrowser.plugin_loader.classify import (
+    CONTENT_PREDICATE_MAX_BYTES,
     CompiledKindRule,
     build_classifier,
     classify_magic,
@@ -5043,10 +5426,14 @@ from metabrowser.plugin_loader.manifest import (
     view_entry,
 )
 from metabrowser.plugin_loader.static_assets import (
+    DirectoryOffer,
+    FileOffer,
     FolderOffer,
     build_plugin_routes,
     plugin_asset_prefix,
     plugin_asset_trees,
+    resolve_directory_offers,
+    resolve_file_offers,
     resolve_folder_offers,
 )
 from metabrowser.tree import (
@@ -5100,6 +5487,17 @@ for _idx, _plugin in enumerate(_LOADED_PLUGINS):
 
 # Folder views a plugin offers only where its predicate accepts the folder, by view id.
 _FOLDER_OFFERS: dict[str, FolderOffer | None] = resolve_folder_offers(_LOADED_PLUGINS)
+_DIRECTORY_OFFERS: dict[str, DirectoryOffer | None] = resolve_directory_offers(_LOADED_PLUGINS)
+_FOLDER_VIEW_BEFORE = {
+    view.id: view.before
+    for plugin in _LOADED_PLUGINS
+    for view in plugin.manifest.view
+    if view.kind == "folder"
+}
+# File views a plugin offers only where its predicate accepts the file's leading bytes,
+# by kind and view id, and the kinds that have one.
+_FILE_OFFERS: dict[tuple[str, str], FileOffer | None] = resolve_file_offers(_LOADED_PLUGINS)
+_FILE_OFFER_KINDS: frozenset[str] = frozenset(kind for kind, _view in _FILE_OFFERS)
 
 _PLUGIN_CLASSIFY = build_classifier(_PLUGIN_KIND_RULES)
 _PLUGIN_CLASSIFY_BINARY = build_classifier(_PLUGIN_BINARY_KIND_RULES)
@@ -5288,7 +5686,13 @@ def _table_source_declarations() -> list[TableSourceDeclaration]:
             )
             continue
         out.extend(
-            TableSourceDeclaration(plugin=plugin.name, kind=spec.kind, adapter=spec.adapter)
+            TableSourceDeclaration(
+                plugin=plugin.name,
+                kind=spec.kind,
+                adapter=spec.adapter,
+                offer=spec.offer,
+                directory_offer=spec.directory_offer,
+            )
             for spec in plugin.manifest.table_source
         )
     return out
@@ -5331,7 +5735,11 @@ install_table_sources(
 
 
 def _views_for_kind(
-    kind: str, *, target: Path | None = None, active_content: bool | None = None
+    kind: str,
+    *,
+    target: Path | None = None,
+    prefix: tuple[bytes, str] | None = None,
+    active_content: bool | None = None,
 ) -> list[dict[str, Any]]:
     """Return the merged view list for a kind: built-in registry + plugin manifests.
 
@@ -5352,11 +5760,26 @@ def _views_for_kind(
     no folder in hand no offered view is kept. The predicates touch the disk, so a
     caller on the event loop runs this in a thread when :data:`_FOLDER_OFFERS` is
     not empty.
+
+    For a file kind, :func:`_offered_file_views` keeps a plugin's offered view only
+    where its predicate accepts the file's leading bytes: *prefix*, the bytes and the
+    logical extension, when the caller holds them, as a pinned blob's does, or else
+    read from *target*. Only a file served as text passes either, `/api/file`'s text
+    answer and a pinned text blob's; an image, a binary, a JSONL log, or a container's
+    entry passes neither, so its kind's offered views are never kept, and the first such
+    answer logs a warning for the plugin's author. Reading *target* touches the disk, so
+    a caller on the event loop that passes it runs this in a thread.
     """
     merged = merge_views(VIEW_REGISTRY.get(kind, []), _PLUGIN_VIEWS_BY_KIND.get(kind, []))
     out = check_view_keys(kind, merged).views
-    if kind == "folder" and _FOLDER_OFFERS:
+    if kind == "folder":
         out = _offered_folder_views(out, target)
+        out = [view for view in out if view["id"] not in _DIRECTORY_OFFERS]
+        _place_folder_views(out)
+    elif kind in _FILE_OFFER_KINDS:
+        if prefix is None and target is None:
+            _warn_offers_never_read(kind)
+        out = _offered_file_views(kind, out, prefix if prefix is not None else _file_prefix(target))
     if kind == "html":
         out = _html_kind_views(out, target, active_content=active_content)
     elif out and not any(v.get("default") for v in out):
@@ -5398,6 +5821,131 @@ def _offered_folder_views(views: list[dict[str, Any]], target: Path | None) -> l
     return kept
 
 
+def _place_folder_views(views: list[dict[str, Any]]) -> None:
+    for view in tuple(views):
+        before = _FOLDER_VIEW_BEFORE.get(view["id"])
+        if before is None:
+            continue
+        for anchor in views:
+            if anchor["id"] == before:
+                views.remove(view)
+                views.insert(views.index(anchor), view)
+                break
+
+
+async def _views_for_directory(
+    session: SourceSession,
+    identity: str,
+    *,
+    target: Path | None = None,
+    unavailable: frozenset[str] = frozenset(),
+) -> list[dict[str, Any]]:
+    views = [
+        view
+        for view in merge_views(
+            VIEW_REGISTRY.get("folder", []), _PLUGIN_VIEWS_BY_KIND.get("folder", [])
+        )
+        if view["id"] not in unavailable
+    ]
+    if target is not None and _FOLDER_OFFERS:
+        views = await asyncio.to_thread(_offered_folder_views, views, target)
+    else:
+        views = [view for view in views if view["id"] not in _FOLDER_OFFERS]
+    directory = None
+    if any(_DIRECTORY_OFFERS.get(view["id"]) for view in views):
+        try:
+            directory = await resolve_content_directory(identity, session=session)
+        except SourceChangedError:
+            raise
+        except ContentReadError:
+            LOG.debug("folder view discovery could not open the directory", exc_info=True)
+    kept = []
+    offered_default = None
+    for view in views:
+        view_id = view["id"]
+        if view_id in _DIRECTORY_OFFERS:
+            offer = _DIRECTORY_OFFERS[view_id]
+            if directory is None or offer is None:
+                continue
+            try:
+                accepted = await session.lease.read(offer(directory))
+            except SourceChangedError:
+                raise
+            except Exception:
+                LOG.exception("folder view %s offer failed; leaving the view out", view_id)
+                continue
+            if not accepted:
+                continue
+            if offered_default is None and view.get("default"):
+                offered_default = view_id
+        kept.append(view)
+    session.lease.require_held()
+    if offered_default is not None:
+        kept = [{**view, "default": view["id"] == offered_default} for view in kept]
+    _place_folder_views(kept)
+    if kept and not any(view.get("default") for view in kept):
+        kept[0] = {**kept[0], "default": True}
+    return live_view_keys(check_view_keys("folder", kept).views)
+
+
+@functools.cache
+def _warn_offers_never_read(kind: str) -> None:
+    """Say once that *kind*'s offered views are left out of an answer that reads no
+    leading bytes, since an offer is decided only for a file served as text."""
+
+    LOG.warning(
+        "%s views declare an offer, but a %s file is not served as text, so no leading "
+        "bytes are read and those views are never offered",
+        kind,
+        kind,
+    )
+
+
+def _file_prefix(target: Path | None) -> tuple[bytes, str] | None:
+    """The leading logical bytes every file offer reads, one past the largest content
+    predicate's cap, and the logical extension; None with no file in hand or none that
+    can be read."""
+
+    if target is None:
+        return None
+    artifact = ArtifactPath(target)
+    try:
+        with artifact.open_binary(max_output_bytes=CONTENT_PREDICATE_MAX_BYTES + 1) as source:
+            data = source.read(CONTENT_PREDICATE_MAX_BYTES + 1)
+    except (ArtifactCompressionError, OSError):
+        return None
+    return data, artifact.logical_ext
+
+
+def _offered_file_views(
+    kind: str, views: list[dict[str, Any]], prefix: tuple[bytes, str] | None
+) -> list[dict[str, Any]]:
+    """Keep each of *kind*'s offered views only where its predicate accepts *prefix*.
+
+    A predicate that raises is logged and its view left out, as a folder's is. A view
+    left out that was the default leaves the default to the caller's fallback, the
+    first view.
+    """
+
+    kept: list[dict[str, Any]] = []
+    for view in views:
+        key = (kind, view["id"])
+        if key not in _FILE_OFFERS:
+            kept.append(view)
+            continue
+        predicate = _FILE_OFFERS[key]
+        if prefix is None or predicate is None:
+            continue
+        try:
+            offered = bool(predicate(*prefix))
+        except Exception:
+            LOG.exception("%s view %s offer failed; leaving the view out", kind, view["id"])
+            continue
+        if offered:
+            kept.append(view)
+    return kept
+
+
 def _html_kind_views(
     views: list[dict[str, Any]], target: Path | None, *, active_content: bool | None = None
 ) -> list[dict[str, Any]]:
@@ -5419,49 +5967,46 @@ def _html_kind_views(
     return views
 
 
-def _plugin_asset_prefixes() -> dict[str, str]:
-    """The path each plugin's assets are addressed under now, stamped where the tree is.
-
-    Touches the disk for a live tree (``asset_stamps.StampedTree.stamp``); see
-    :func:`_shell_asset_prefixes` for the caller on the event loop.
-    """
-    return {
-        plugin.name: plugin_asset_prefix(plugin.name, _PLUGIN_ASSET_TREES.get(plugin.name))
-        for plugin in _LOADED_PLUGINS
-    }
-
-
 def prepare_asset_stamps() -> None:
     """Stamp the static tree and every plugin's, so the first page reads none of them.
 
     Serve calls this before Uvicorn starts, beside ``kpress_adapter.prepare_browser_assets``.
     """
     _STATIC_TREE.stamp()
-    _plugin_asset_prefixes()
+    for tree in _PLUGIN_ASSET_TREES.values():
+        tree.stamp()
 
 
-async def _shell_asset_prefixes() -> tuple[dict[str, str], str]:
-    """The plugin and KPress asset prefixes a shell names, and the static tree's stamp,
-    without a walk on the event loop.
+def prepare_browser_shell(*, precompress: bool) -> None:
+    """Prepare the shell's fixed palette and render-blocking stylesheet before serving."""
+    prepare_asset_stamps()
+    serialize_distribution_colors()
+    _STATIC_TREE.prepare_stylesheet(_SHELL_STYLESHEET, precompress=precompress)
 
-    A released tree is stamped once and answers at once. A live one -- an editable install
-    or an operator's plugin directory -- takes its stamp again for every page, a ``stat``
-    per file, so that page names what is on disk now; that walk runs in a thread.
-    """
 
-    def prefixes() -> tuple[dict[str, str], str]:
+async def _shell_asset_config() -> tuple[str, str]:
+    """Prepare the shell's asset addresses without filesystem work on the event loop."""
+
+    def config() -> tuple[str, str]:
         _STATIC_TREE.stamp()
-        return _plugin_asset_prefixes(), kpress_adapter.kpress_asset_url_prefix()
+        return _build_plugin_asset_config_block(), kpress_adapter.kpress_asset_url_prefix()
 
+    # A live tree can settle without a stamp if it hits its bound. That still needs
+    # a filesystem fallback for the default stylesheet, alongside live tree walks.
     settled = (
         _STATIC_TREE.settled
         and kpress_adapter.kpress_asset_prefix_settled()
-        and all(tree.settled for tree in _PLUGIN_ASSET_TREES.values())
+        and all(
+            (tree := _PLUGIN_ASSET_TREES.get(plugin.name)) is not None
+            and not tree.live
+            and tree.latest() is not None
+            for plugin in _LOADED_PLUGINS
+        )
     )
-    return prefixes() if settled else await asyncio.to_thread(prefixes)
+    return config() if settled else await asyncio.to_thread(config)
 
 
-def _build_plugin_asset_config_block(prefixes: Mapping[str, str]) -> str:
+def _build_plugin_asset_config_block() -> str:
     """Configure manifest-owned assets by plugin, and the plugins each kind consumes.
 
     No plugin asset is an eager shell dependency. The private plugin host
@@ -5471,16 +6016,23 @@ def _build_plugin_asset_config_block(prefixes: Mapping[str, str]) -> str:
     scripts retain manifest order before ``index.js``; styles load in parallel
     and settle before the plugin renderer mounts.
 
-    Every URL is under the plugin's stamped prefix (*prefixes*, from
-    :func:`_shell_asset_prefixes`, which takes them off the event loop), so its
-    relative imports, worker, and stylesheet references inherit the stamp.
+    The prefix and default stylesheet use the same stamp, which also versions the
+    plugin's relative imports and workers. :func:`_shell_asset_config` keeps walks
+    and unstamped stylesheet probes off the event loop.
     """
     plugins: dict[str, dict[str, object]] = {}
     kinds: dict[str, list[str]] = {}
     for plugin in _LOADED_PLUGINS:
-        prefix = prefixes.get(plugin.name, f"/plugin-static/{plugin.name}")
+        tree = _PLUGIN_ASSET_TREES.get(plugin.name)
+        stamp = tree.stamp() if tree is not None else None
+        prefix = plugin_asset_prefix(plugin.name, stamp)
         styles: list[str] = []
-        if plugin.static_root.joinpath("styles.css").is_file():
+        has_default_style = (
+            "styles.css" in stamp.files
+            if stamp is not None
+            else (plugin.static_root / "styles.css").is_file()
+        )
+        if has_default_style:
             styles.append(f"{prefix}/styles.css")
         for extra in plugin.manifest.plugin.extra_styles:
             url = f"{prefix}/{extra}"
@@ -5630,6 +6182,7 @@ routes = [
     Route("/view/{path:path}", view_shell),
     Route("/commit/{rest:path}", commit_shell),
     Route("/pull/{rest:path}", pull_shell),
+    Route("/stack/{rest:path}", stack_shell),
     Route("/pulls", pulls_shell),
     Route("/api/tree", api_tree),
     Route("/api/rollup", api_rollup),
@@ -5671,6 +6224,22 @@ routes = [
     *build_plugin_routes(_LOADED_PLUGINS, asset_trees=_PLUGIN_ASSET_TREES),
 ]
 
+
+class _CacheUseMiddleware:
+    """Request tasks join the lease scope owned by their application lifespan."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        cache_use = scope.get("state", {}).get("cache_use")
+        if isinstance(cache_use, CacheUseScope):
+            with bind_cache_use(cache_use):
+                await self.app(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
 # GZip every response above 1 KiB. This materially reduces tree and file
 # payloads over an SSH tunnel. The level and the floor are in
 # ``metabrowser.delivery``, which also decides who is sent gzip. A streamed
@@ -5682,6 +6251,7 @@ middleware = [
     # inner layer never got to shape — still leaves ``/raw`` sandboxed.
     Middleware(_RawTrustHeaderMiddleware),
     Middleware(_HostValidationMiddleware),
+    Middleware(_CacheUseMiddleware),
     # Inside the origin checks: a page showing a pin the server has since switched away
     # from is refused with a typed pin_changed rather than answered from the new pin.
     Middleware(SourcePinGuard),
@@ -5717,21 +6287,33 @@ def _inventory_root_provider() -> object:
     return root if str(root) and root != Path() else None
 
 
-@asynccontextmanager  # pyright: ignore[reportDeprecated]
-async def _lifespan(app: Starlette) -> AsyncIterator[None]:
+@asynccontextmanager
+async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, CacheUseScope]]:
     # A served pin attaches before the inventory opens, which reads the active
     # subject, and closes after it, so nothing still reads its Git processes. The
     # refresh jobs start once the pin is attached and are cancelled before it closes.
     # What a folder's server keeps for its checkout comes last, so it is left first: a
     # revision of the checkout still served at shutdown is closed while the rest is up.
+    # The store a folder keeps of its checkout's origin needs the refresh jobs, and comes
+    # before the checkout's revisions, whose `--ref` may name a ref read from it.
     # A served process's event log pings this loop, so a turn that blocks it is on record.
     event_log.watch_loop(asyncio.get_running_loop())
     async with (
+        _runtime_cache_use() as cache_use,
         lifespan_subject(),
         build_lifespan(app=app, root_provider=_inventory_root_provider),
         lifespan_refresh(app),
+        lifespan_checkout_store(app),
         lifespan_checkout(),
+        lifespan_history_sessions(),
     ):
+        history_preparation = None
+        if getattr(app.state, "prepare_initial_history", False):
+            # The in-process CLI also uses this application, after the serve has ended.
+            app.state.prepare_initial_history = False
+            history_preparation = asyncio.create_task(
+                prepare_initial_history(), name="metabrowser-history-prepare"
+            )
         try:
             if not get_capabilities().active_content:
                 # Every document an untrusted session serves renders in the Markdown child,
@@ -5739,13 +6321,23 @@ async def _lifespan(app: Starlette) -> AsyncIterator[None]:
                 # its first document, which would wait for it; a one-shot command starts
                 # nothing it may not use. Inside the try, so the close below reaps it.
                 start_for_pages()
-            yield
+            yield {"cache_use": cache_use}
         finally:
             try:
+                if history_preparation is not None:
+                    history_preparation.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await history_preparation
+            finally:
                 # The Markdown child belongs to this loop; a later one starts its own.
                 await shared_worker().aclose()
-            finally:
-                await close_history_sessions()
+
+
+@asynccontextmanager
+async def _runtime_cache_use() -> AsyncGenerator[CacheUseScope]:
+    # The CLI may have opened the served repository before the application starts.
+    with cache_use_scope(reuse=True) as scope:
+        yield scope
 
 
 async def _query_work_limit_response(
@@ -5769,6 +6361,40 @@ async def _query_work_limit_response(
     )
 
 
+async def _inventory_outcome_response(
+    request: Request,
+    error: Exception,
+) -> JSONResponse:
+    """Answer an inventory read that cannot be served now as a typed 503.
+
+    Registered for `InventoryContractError`, so every inventory error a route meets has
+    a typed answer, and one added later has one too: a moved version and an unavailable
+    inventory each answer their own code, with the retry hint `inventory_outcome.py` gives
+    it. `QueryWorkLimitError` has its own handler, which the application finds first
+    because its class is the more specific.
+
+    The error is consumed here, so the request's event-log record would end ``failed``
+    with no cause; it is given the cause an unhandled error would have left
+    (`_end_request_span`), and the server log gets what `InventoryOutcome.log` gives.
+    """
+
+    if not isinstance(error, InventoryContractError):  # pragma: no cover - Starlette dispatches
+        raise error
+    outcome = inventory_outcome(error)
+    if outcome is None:  # pragma: no cover - a query limit has its own handler
+        raise error
+    event_log.current().set(error=event_log.describe_error(error))
+    outcome.log(
+        LOG,
+        error,
+        "inventory read failed during %s; answering 503 %s: %s",
+        request.url.path,
+        outcome.value,
+        error,
+    )
+    return JSONResponse(outcome.payload(), status_code=503, headers=outcome.headers())
+
+
 async def _unsupported_source_response(
     _request: Request,
     error: Exception,
@@ -5784,6 +6410,7 @@ app = Starlette(
     lifespan=_lifespan,
     exception_handlers={
         QueryWorkLimitError: _query_work_limit_response,
+        InventoryContractError: _inventory_outcome_response,
         UnsupportedSourceCapabilityError: _unsupported_source_response,
     },
 )

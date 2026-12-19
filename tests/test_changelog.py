@@ -216,6 +216,16 @@ def test_assemble_orders_by_landing_newest_first_and_deletes_the_fragments(repo:
     assert body.index("Landed first") < body.index("An existing entry")
 
 
+def test_cli_assembly_leaves_pending_native_entries_in_their_queue(repo: Path) -> None:
+    native = "apps/macos/changelog.d/window.md"
+    _write(repo, {"changelog.d/views.md": "- Runtime views.\n", native: "- Window controls.\n"})
+
+    assert changelog.assemble(repo) == [Fragment("views.md", ("- Runtime views.",))]
+
+    assert (repo / native).read_text(encoding="utf-8") == "- Window controls.\n"
+    assert "Window controls" not in (repo / "CHANGELOG.md").read_text(encoding="utf-8")
+
+
 def test_assemble_refuses_a_bad_fragment_and_writes_nothing(repo: Path) -> None:
     _write(repo, {"changelog.d/good.md": "- Good.\n", "changelog.d/bad.md": "# Bad\n"})
     with pytest.raises(ChangelogError, match="changelog.d/bad.md"):
@@ -249,11 +259,19 @@ def test_check_passes_fragments_and_reports_each_bad_one(
     assert changelog.main(["check"], root=repo) == 0
     assert capsys.readouterr().out == "Changelog checks passed.\n"
 
-    _write(repo, {"changelog.d/empty.md": "", "changelog.d/Bad Name.md": "- Fine.\n"})
+    _write(
+        repo,
+        {
+            "changelog.d/empty.md": "",
+            "changelog.d/Bad Name.md": "- Fine.\n",
+            "apps/macos/changelog.d/window.md": "# Needs a bullet\n",
+        },
+    )
     assert changelog.main(["check"], root=repo) == 1
     out = capsys.readouterr().out
     assert "changelog.d/Bad Name.md: name a fragment" in out
     assert "changelog.d/empty.md: is empty" in out
+    assert "apps/macos/changelog.d/window.md: is empty" in out
 
 
 def _guard(repo: Path) -> list[str]:

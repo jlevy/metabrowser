@@ -5,10 +5,12 @@ public enum WebConfiguration {
     /// A window's page: persistent cookies and local storage in the default store, since
     /// Metabrowser keeps its preferences in host-only cookies that every folder's server
     /// shares across ports, element full screen, the rules in `restrict(_:)`, and, given
-    /// them, the page's own Print button (`PagePrintRequests`) and its links marked to open
-    /// in a web pane (`WebViewRequests`).
+    /// them, the page's own Print button (`PagePrintRequests`), its links marked to open
+    /// in a web pane (`WebViewRequests`), and its links marked to open a file in its
+    /// default app (`OpenFileRequests`), with the host descriptor that names the actions
+    /// those handlers answer (`HostDescriptor`).
     public static func make(
-        pagePrints: PagePrintRequests? = nil, webViews: WebViewRequests? = nil
+        pagePrints: PagePrintRequests? = nil, webViews: WebViewRequests? = nil, openFiles: OpenFileRequests? = nil
     ) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
@@ -16,14 +18,16 @@ public enum WebConfiguration {
         restrict(configuration)
         pagePrints?.install(in: configuration)
         webViews?.install(in: configuration)
+        openFiles?.install(in: configuration)
+        HostDescriptor.install(actions: openFiles == nil ? [] : [OpenFileRequests.action], in: configuration)
         return configuration
     }
 
-    /// A web pane's web view (`WebSite`): its site in `WebDataStore.shared`, with element
-    /// full screen and the rules in `restrict(_:)`, and none of the page's scripts.
-    public static func makeWebPane() -> WKWebViewConfiguration {
+    /// A web pane uses a temporary store for an ordinary preview and `WebDataStore.shared`
+    /// for a known site. Both have element full screen and the rules in `restrict(_:)`.
+    public static func makeWebPane(preview: Bool = false) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = WebDataStore.shared
+        configuration.websiteDataStore = preview ? .nonPersistent() : WebDataStore.shared
         configuration.preferences.isElementFullscreenEnabled = true
         restrict(configuration)
         return configuration
@@ -33,8 +37,8 @@ public enum WebConfiguration {
     /// it reaches the site, as a screenshot dropped on a GitHub comment box should, where a
     /// folder's page, a `DropAwareWebView`, opens a dropped file in Metabrowser. Its zoom is
     /// its own: it starts at 100%, never at the pages' remembered zoom, and is never saved.
-    public static func makeWebPaneView(isInspectable: Bool) -> WKWebView {
-        let webView = WKWebView(frame: .zero, configuration: makeWebPane())
+    public static func makeWebPaneView(isInspectable: Bool, preview: Bool = false) -> WKWebView {
+        let webView = WKWebView(frame: .zero, configuration: makeWebPane(preview: preview))
         webView.isInspectable = isInspectable
         webView.allowsBackForwardNavigationGestures = true
         return webView
@@ -45,8 +49,8 @@ public enum WebConfiguration {
     ///
     /// - `javaScriptCanOpenWindowsAutomatically` off: `window.open` needs a user gesture.
     ///   macOS defaults it to on (`WKPreferences.h`), and the navigation policy allows the
-    ///   server's own origin, so a previewed HTML file could otherwise open tab after tab
-    ///   of the folder's window without a click.
+    ///   server's own origin, so a previewed HTML file could otherwise open window after
+    ///   window of the folder without a click.
     public static func restrict(_ configuration: WKWebViewConfiguration) {
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     }
@@ -56,7 +60,7 @@ public enum WebConfiguration {
 /// and cache, as one browser profile does.
 ///
 /// One persistent `WKWebsiteDataStore`, named by `identifier`, serves the pane in every
-/// window and tab, for every site (`WebSite.known`), so signing in to a site once holds in
+/// window, for every site (`WebSite.known`), so signing in to a site once holds in
 /// all of them, and WebKit keeps it on disk, under
 /// `~/Library/WebKit/<bundle identifier>/WebsiteDataStore/`, so it holds after a relaunch.
 /// Each build variant has its own bundle identifier and so its own store. WebKit keeps each

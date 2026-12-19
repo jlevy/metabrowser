@@ -193,12 +193,29 @@ export function wireInertToc(article, options = {}) {
       }
     }
   };
+  // Use the toggle’s CSS display to recognize docking without a second breakpoint.
+  const closeDockedDrawer = () => {
+    if (
+      toggle.getAttribute("aria-expanded") === "true" &&
+      getComputedStyle(toggle).display === "none"
+    ) {
+      setExpanded(false);
+    }
+  };
+  const drawerResize =
+    viewport && typeof ResizeObserver === "function" ? new ResizeObserver(closeDockedDrawer) : null;
+
   /** @param {boolean} expanded */
   const setExpanded = (expanded) => {
     toggle.setAttribute("aria-expanded", String(expanded));
     nav.classList.toggle("kpress-mobile-visible", expanded);
     backdrop?.classList.toggle("kpress-visible", expanded);
     backdrop?.setAttribute("aria-hidden", String(!expanded));
+    if (expanded && viewport) {
+      drawerResize?.observe(viewport);
+    } else {
+      drawerResize?.disconnect();
+    }
   };
   const scrollTop = () => (viewport ? viewport.scrollTop : windowTarget.scrollY);
   const readingLine = () => {
@@ -234,6 +251,9 @@ export function wireInertToc(article, options = {}) {
     }
   });
   on(toggle, "click", () => setExpanded(toggle.getAttribute("aria-expanded") !== "true"));
+  if (!drawerResize) {
+    on(windowTarget, "resize", closeDockedDrawer);
+  }
   if (backdrop) {
     on(backdrop, "click", () => setExpanded(false));
   }
@@ -257,6 +277,7 @@ export function wireInertToc(article, options = {}) {
   }
   update();
   return () => {
+    drawerResize?.disconnect();
     for (const cleanup of cleanups) {
       cleanup();
     }

@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import Any, cast
 
 from kpress.runtime import get_static_asset
 
 from metabrowser import server as proc_browser
 from metabrowser.settings import DOC_MAX_CHARS_DEFAULT, client_settings_dict
+from tests.shell_request import shell_request
 
-KPRESS_DOC_MIN_WIDTH_QUERY_RE = re.compile(r"@container kpress-doc \(min-width: [\d.]+rem\) \{")
+KPRESS_DOC_DOCK_QUERY_RE = re.compile(r"@container kpress-doc \(width >= [\d.]+rem\) \{")
 
 
 def _read_app_js() -> str:
@@ -27,24 +27,21 @@ def _read_icons_js() -> str:
 
 
 def _render_index_html() -> str:
-    class _FakeReq:
-        def __init__(self) -> None:
-            self.query_params: dict[str, str] = {}
-            self.headers: dict[str, str] = {}
-            self.cookies: dict[str, str] = {}
-
-    resp = asyncio.run(proc_browser.index(cast(Any, _FakeReq())))
+    resp = asyncio.run(proc_browser.index(shell_request()))
     return resp.body.decode() if isinstance(resp.body, (bytes, bytearray)) else str(resp.body)
 
 
 def test_app_shell_tracks_active_printable_view() -> None:
     src = _read_app_js()
-    assert "function setActivePreviewView" in src
-    assert "data-printable" in src
-    assert "data-print-profile" in src
-    assert "data-render-runtime" in src
-    assert 'data-active-view="false"' in src
-    assert "setActivePreviewView(tabId, container)" in src
+    # Which view is in front, and its print state, is the compositor's to say.
+    composition = proc_browser.STATIC_DIR.joinpath("view-composition.js").read_text()
+    assert "function setActiveView(host, viewId)" in composition
+    assert "host.dataset.printable = " in composition
+    assert "setActiveView(host, tabId)" in composition
+    assert "data-printable" in composition
+    assert "data-print-profile" in composition
+    assert "data-render-runtime" in composition
+    assert 'data-active-view="false"' in composition
     # Printing is the browser's, for Command-P and for the rendered document's print
     # button alike: the shell draws no print control and holds no print command (mb-07a1).
     assert "file-header-print" not in src
@@ -258,7 +255,7 @@ def test_embedded_kpress_blockquote_takes_kpress_rule_and_muted_text() -> None:
 
 def test_embedded_kpress_wide_toc_uses_borderless_rail() -> None:
     css = _read_styles_css()
-    band_match = KPRESS_DOC_MIN_WIDTH_QUERY_RE.search(css)
+    band_match = KPRESS_DOC_DOCK_QUERY_RE.search(css)
     assert band_match is not None
     kpress_css = get_static_asset("css/components.css").content.decode("utf-8")
     assert band_match.group(0) in kpress_css

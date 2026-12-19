@@ -60,7 +60,8 @@ public nonisolated struct AppIdentity: Equatable, Sendable {
     /// This process's bundle.
     public static var current: AppIdentity { AppIdentity(infoDictionary: Bundle.main.infoDictionary ?? [:]) }
 
-    /// "Development build · 0.1.0 (2466) · abc1234", or "Release · …": the About box's line.
+    /// "Development build · 0.1.0 (2466) · abc1234", or "Release · …": single-line summary
+    /// for diagnostic reports.
     public var buildLine: String {
         let kind = variant == .release ? "Release" : "Development build"
         guard let version else { return "\(kind) · unbundled" }
@@ -68,11 +69,44 @@ public nonisolated struct AppIdentity: Equatable, Sendable {
         return ([kind, numbered] + [commit.map(Self.shortCommit)].compactMap(\.self)).joined(separator: " · ")
     }
 
+    /// The version string for AppKit's standard About panel (`.applicationVersion`):
+    /// `"0.1.0-dev"` for development builds, `"0.1.0"` for releases, or `"dev"`/`"release"`
+    /// when unbundled.
+    public var aboutApplicationVersion: String {
+        guard let version else { return variant == .release ? "release" : "dev" }
+        return variant == .release ? version : "\(version)-dev"
+    }
+
+    /// The parenthesized build detail for AppKit's standard About panel (`.version`):
+    /// `"2466 · abc1234"` (with `-dirty` preserved), omitting whichever part is absent,
+    /// or `"unbundled"` when unbundled.
+    public var aboutBuildVersion: String {
+        let short = commit.map(Self.shortCommit)
+        guard version != nil else {
+            return (["unbundled"] + [short].compactMap(\.self)).joined(separator: " · ")
+        }
+        return [build, short].compactMap(\.self).joined(separator: " · ")
+    }
+
     /// `~/Library/Logs/Metabrowser/`, named for the app, for either variant; Console.app
     /// lists it under Log Reports. Copies running at once, a development build and a
     /// release among them, keep their servers' logs apart in it (`ServerLogLease`).
     public func logsDirectory(home: URL = URL(filePath: NSHomeDirectory())) -> URL {
         home.appending(path: "Library/Logs/\(name)", directoryHint: .isDirectory)
+    }
+
+    /// `~/.cache/metabrowser/`, the repository cache directory (`application_cache` in
+    /// `metabrowser.home`, `DEFAULT_CACHE_NAME = ".cache/metabrowser"`). Because
+    /// `ChildEnvironment` passes `HOME` through and strips cache-directory overrides,
+    /// every `metab` server the app starts resolves `Path.home() / ".cache/metabrowser"`.
+    public func cacheDirectory(
+        home: URL? = nil,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        let base = home
+            ?? environment["HOME"].flatMap { $0.isEmpty ? nil : URL(filePath: $0, directoryHint: .isDirectory) }
+            ?? URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
+        return base.appending(path: ".cache/metabrowser", directoryHint: .isDirectory)
     }
 
     /// `~/Library/Application Support/Metabrowser/`, named for the app rather than the

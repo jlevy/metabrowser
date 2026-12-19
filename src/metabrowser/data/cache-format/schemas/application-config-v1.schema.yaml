@@ -40,6 +40,13 @@ description: |-
 properties:
   format:
     $ref: '#/$defs/LayoutFormat'
+  inventory_max_files:
+    anyOf:
+    - minimum: 1
+      type: integer
+    - type: 'null'
+    default: null
+    title: Inventory Max Files
   open_in:
     anyOf:
     - $ref: '#/$defs/OpenInChoice'
@@ -66,4 +73,4 @@ title: ApplicationConfig
 type: object
 x-softschema:
   contract: metabrowser.config:ApplicationConfig/v1
-  schema_sha256: 8bdb93b443fbf9c793f8795e23408e6e6705fb5a5960a0f73cd970829073d6a8
+  schema_sha256: d9e764bbcb41060cf680bf0eae9f7087889df76208dfaddd9dd23a6b1b465c86

@@ -157,6 +157,29 @@ def test_template_readiness_joins_prefetch_and_retries_before_plugin_evaluation(
     }
 
 
+def test_repository_link_wait_is_bounded_and_keeps_a_late_success(
+    view_helpers: dict[str, Any],
+) -> None:
+    observed = view_helpers["repositoryLinkReadiness"]
+    codec = "script /static/git-path.js"
+    resolver = "script /static/repository-links.js"
+    assert observed["plainFolder"] == {"state": "no resolver", "requests": []}
+    assert observed["slow"] == {
+        "beforeDeadline": {"states": ["pending", "pending"], "deadlines": 1},
+        "timedOut": ["no resolver", "no resolver", "no resolver"],
+        "afterLateSuccess": "ready",
+        "originalStatesAfterSuccess": ["no resolver", "no resolver"],
+        "requests": [codec, resolver],
+        "remainingTimers": 0,
+    }
+    assert observed["retry"] == {
+        "failure": {"state": "no resolver", "deadlines": 0},
+        "recovered": "ready",
+        "requests": [codec, resolver, resolver],
+        "remainingTimers": 0,
+    }
+
+
 # The shell's prefetch chain, as the server wrote it into the page, run to its end with
 # every script answering at once. It reports whether the flag was already set when the
 # terminal event was dispatched.
@@ -284,6 +307,7 @@ def test_the_prefetch_chain_records_its_end_before_announcing_it(template_failur
         "/static/vendor/mustache.min.js",
         "/static/vendor/highlight.min.js",
         "/static/vendor/highlight-toml.min.js",
+        "/static/syntax/lean.js",
     ]
     if template_failure:
         expected_requests.append("/static/vendor/mustache.min.js")
@@ -346,14 +370,6 @@ def test_sdk_exports_icons_proxy() -> None:
     assert "MetabrowserIcons" in src
 
 
-def test_sdk_exports_file_type_icon_proxy() -> None:
-    src = _sdk_source()
-    assert "fileTypeIcon: fileTypeIcon" in src
-    assert "function fileTypeIcon" in src
-    assert "MetabrowserFileTypes.iconFor" in src
-    assert 'typeof icon.cls === "string"' in src
-
-
 def test_sdk_exports_perf_measure() -> None:
     src = _sdk_source()
     assert "perf: perf" in src
@@ -363,7 +379,7 @@ def test_sdk_exports_perf_measure() -> None:
 def test_sdk_fetch_plugin_data_throws_on_degraded_plugin_error() -> None:
     src = _sdk_source()
     assert 'data.type === "plugin_error"' in src
-    assert "Plugin data hook failed" in src
+    assert "new Error(data.error || PLUGIN_DATA_FAILED)" in src
 
 
 def test_sdk_exports_kpress_render_helper() -> None:
@@ -463,5 +479,8 @@ def test_external_link_destination_session() -> None:
     assert result.returncode == 0, result.stderr
     observed = json.loads(result.stdout)
     assert observed["providerCalls"] == 0
+    assert (
+        observed["resolvedFile"]["usesSharedIcon"] and observed["resolvedFile"]["usesSharedColor"]
+    )
     assert observed["knownStates"] == ["open", "draft", "closed", "merged"]
     assert len(observed["sanitizedConversation"]) == 6

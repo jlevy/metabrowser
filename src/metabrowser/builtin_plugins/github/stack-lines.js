@@ -1,5 +1,11 @@
-// A native stack's brief change line, on its heading in the Pulls column (mb-9ekj):
-// "Stack #286 · 10 A, 5 D, 4 M · +1,234 −567".
+// A native stack's brief change line in the Pulls column (mb-9ekj): its line totals alone,
+// "Stack Overview · +1,234 −567", with no file statuses (mb-lqkb). It is drawn on the stack's
+// Stack Overview row (mb-tvhs; pulls-panel.js, `paintWholeRow`), where it and the chevron after
+// it are the toggle of the stack's changed files (mb-odt4, stack-files.js), and was on the
+// stack's own row, its heading, which now says the stack's size and age: "heading" below is
+// whichever row draws the line, and the lane reads for every stack whose own row is drawn,
+// open or closed, so a stack that opens has its line in the paint that draws its Stack
+// Overview row.
 //
 // What it says is the stack's combined change: a stack is the accumulation of its pull
 // requests, merged or open, so its change is theirs, each member's own changed files, the
@@ -14,8 +20,9 @@
 // When it is read, and what it costs:
 //
 // - Only for the stacks whose rows the list draws, its rows in view and the window's overscan,
-//   one at a time, each when the browser is idle, and only once no comparison is being read,
-//   so a page's own read goes first (`keep.quiet`), as the comparison warmer's are.
+//   one at a time, each within a frame of its heading's drawing (`LINE_IDLE_TIMEOUT_MS`,
+//   pulls-panel.js), beside any comparison a page is reading rather than behind it, as the
+//   rows' lines are (row-lines.js).
 // - Once as the list draws it: its members and each member's head as the catalog's rows report
 //   it, a member the list holds no row of taken as unchanged (`sameStack`), so switching
 //   filters reads nothing again. It is read again, never on a timer (review of #484, A2):
@@ -192,15 +199,15 @@ export function isStackChange(value) {
 }
 
 /**
- * The change line's input from a stack's change, built as a pull request row's is
- * (change-lines.js), so a stack of one draws its row's line.
+ * The change line's input from a stack's change, its line totals alone with no file statuses
+ * (mb-lqkb), built as a pull request row's is (change-lines.js), so a stack of one draws its
+ * row's line.
  *
  * @param {StackChange} change
- * @param {((statuses: Iterable<string>) => MetabrowserChangeLineInput["statuses"]) | null} breakdown
  * @returns {MetabrowserChangeLineInput}
  */
-export function stackLineInput(change, breakdown) {
-  return changeLineInput(change, breakdown);
+export function stackLineInput(change) {
+  return changeLineInput(change, null);
 }
 
 /**
@@ -241,6 +248,9 @@ export function createStackLines(deps) {
   /** The stacks the list last drew, in its order, and its repository. */
   /** @type {{stacks: StackMembers[], source: string | null}} */
   let drawn = { stacks: [], source: null };
+  /** The stacks of the rows a reveal is about to draw, read behind the drawn ones (`ahead`).
+   * @type {StackMembers[]} */
+  let reading = [];
   /** @type {unknown} */
   let handle = null;
   /**
@@ -389,11 +399,6 @@ export function createStackLines(deps) {
     const read = { ...item, controller, sent: false, waits };
     running = read;
     try {
-      // Behind the reader: a comparison a page is reading goes first.
-      await keep.quiet();
-      if (controller.signal.aborted) {
-        return;
-      }
       read.sent = true;
       if (waits && kept(seen) === undefined) {
         // Its heading waits for the read on its way now.
@@ -484,7 +489,7 @@ export function createStackLines(deps) {
     const seen = new Set();
     queue = [];
     // A refusal of the whole server, or the hour's cap spent: nothing would be sent.
-    for (const stack of canRead() ? stacks : []) {
+    for (const stack of canRead() ? [...stacks, ...reading] : []) {
       const key = stackKey(source, stack.number);
       if (seen.has(key) || running?.key === key || !due(key, stack)) {
         continue;
@@ -529,6 +534,20 @@ export function createStackLines(deps) {
      */
     want,
     /**
+     * The stacks a reveal is about to draw, read behind the drawn ones' as they are, so a
+     * heading it brings into view has its line. An ask replaces the last.
+     *
+     * @param {StackMembers[]} stacks
+     * @param {string | null} source
+     */
+    ahead(stacks, source) {
+      if (disposed) {
+        return;
+      }
+      reading = stacks;
+      want(drawn.stacks, source);
+    },
+    /**
      * Pull request *number*'s list of changed files changed, as the prefetch lane or a row's
      * own read saw it: each drawn stack that holds it is due now, silently (B1).
      *
@@ -565,6 +584,7 @@ export function createStackLines(deps) {
     },
     dispose() {
       disposed = true;
+      reading = [];
       queue = [];
       if (handle !== null) {
         deps.cancel(handle);

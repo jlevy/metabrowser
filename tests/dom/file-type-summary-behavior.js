@@ -1,6 +1,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { FakeElement } = require("./pulls-test-dom.js");
+const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 // The folder plugin's modules have no package.json saying they are modules, which the
 // browser never asks about, and distribution-view.js imports the legend it shows, so it is
@@ -57,6 +59,21 @@ class Element {
     }
   }
 
+  insertBefore(child, before) {
+    if (before === null) {
+      this.append(child);
+      return child;
+    }
+    child.remove();
+    const position = this.children.indexOf(before);
+    if (position < 0) {
+      throw new Error("reference child is missing");
+    }
+    child.parentNode = this;
+    this.children.splice(position, 0, child);
+    return child;
+  }
+
   prepend(...children) {
     for (const child of [...children].reverse()) {
       child.parentNode?.removeChild(child);
@@ -80,6 +97,19 @@ class Element {
 
   remove() {
     this.parentNode?.removeChild(this);
+  }
+
+  contains(node) {
+    for (let current = node; current; current = current.parentNode) {
+      if (current === this) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  focus() {
+    document.activeElement = this;
   }
 
   setAttribute(name, value) {
@@ -118,6 +148,25 @@ class Element {
     }
     return null;
   }
+
+  get ownerDocument() {
+    return global.document;
+  }
+
+  get classList() {
+    const element = new FakeElement("div");
+    element.className = this.className;
+    const { classList } = element;
+    const change = (method, ...args) => {
+      classList[method](...args);
+      this.className = element.className;
+    };
+    return {
+      add: (...names) => change("add", ...names),
+      remove: (...names) => change("remove", ...names),
+      toggle: (name, force) => change("toggle", name, force),
+    };
+  }
 }
 
 global.document = {
@@ -125,6 +174,7 @@ global.document = {
   createElement: (tag) => new Element(tag),
   createTextNode: (text) => new TextNode(text),
 };
+global.window = { metabrowser: createSdkSandbox().metabrowser };
 
 function row(key, label, category, files, bytes, filePercent, bytePercent) {
   return {
@@ -193,10 +243,11 @@ function familyRow() {
   };
   const fileTypeIcon = (name) =>
     name === "file" || name === "x.bin"
-      ? { className: "", svg: '<svg data-file-icon="generic"></svg>' }
+      ? { className: "", svg: '<svg data-file-icon="generic"></svg>', style: "" }
       : {
           className: name === "x.md" ? "ft-md" : "ft-code",
           svg: `<svg data-file-icon="${name}"></svg>`,
+          style: `--fixture-file-identity:${name}`,
         };
   const first = {
     state: "populated",
@@ -224,7 +275,7 @@ function familyRow() {
   const container = new Element("div");
   const handle = view.mountDistributionView(
     container,
-    first,
+    { ...first, rows: [row(".tmp", ".tmp", "other", 1, 1, "100%", "100%")] },
     palette,
     metricClasses,
     fileTypeIcon,
@@ -232,8 +283,7 @@ function familyRow() {
     (name) => `<svg data-category-icon="${name}"></svg>`,
   );
   const originalBody = handle.body;
-  const originalPyRow = handle.rows.get(".py").tr;
-  const originalPyMetricFill = handle.rows.get(".py").metricFill;
+  view.updateDistributionView(handle, first);
   check("summary uses a flat section body", handle.root.tagName === "DIV");
   check(
     "summary has no standalone metadata row",
@@ -263,7 +313,8 @@ function familyRow() {
     "the table sits in Details behind a toggle",
     details.className === "file-type-summary-details" &&
       details.children[0] === handle.detailsToggle &&
-      details.children[1] === handle.table &&
+      details.children[1] === handle.detailsBody &&
+      handle.detailsBody.children[0].children[0] === handle.table &&
       handle.body.children[2] === handle.status,
   );
   check(
@@ -274,24 +325,23 @@ function familyRow() {
       handle.detailsToggle.className.split(" ").includes("section-disclosure-trigger") &&
       handle.detailsToggle.textContent === "Details" &&
       handle.detailsToggle.attributes["aria-expanded"] === "false" &&
-      handle.detailsToggle.attributes["aria-controls"] === handle.table.id &&
-      handle.table.hidden === true,
+      handle.detailsToggle.attributes["aria-controls"] === handle.detailsBody.id &&
+      handle.detailsBody.inert === true,
   );
   check(
-    "a closed Details still holds current rows, so opening it builds nothing",
-    handle.rows.size === 4 && handle.groups.size === 4,
+    "refreshing closed Details builds no row groups",
+    handle.table.querySelector(".file-type-summary-group") === null,
   );
+  handle.detailsToggle.listeners.click();
+  const originalPyRow = handle.rows.get(".py").tr;
+  const originalPyMetricFill = handle.rows.get(".py").metricFill;
   check("visual table headers are removed", handle.table.children[1].className === "sr-only");
   check("summary has one selected metric column", handle.table.children[0].children.length === 2);
   check(
     "a model without a legend leaves the list empty and hidden",
     handle.legendView.list.children.length === 0 && handle.legendView.list.hidden === true,
   );
-  check(
-    "a hidden legend and a closed table are not displayed",
-    styles.includes(".file-type-summary-legend[hidden]") &&
-      styles.includes(".file-type-summary-details > [hidden]"),
-  );
+  check("a hidden legend is not displayed", styles.includes(".file-type-summary-legend[hidden]"));
   check(
     "semantic metric header follows the selected measure",
     handle.metricHeader.textContent === "Files",
@@ -385,6 +435,28 @@ function familyRow() {
       handle.metricHeader.textContent === "Bytes" &&
       handle.rows.get(".py").metricFill.className === filesColorClass,
   );
+
+  const [a, b, c] = [
+    updated.rows[1],
+    row(".js", ".js", "code", 20, 60, "20%", "60%"),
+    row(".rs", ".rs", "code", 5, 30, "5%", "30%"),
+  ];
+  view.updateDistributionView(handle, { ...updated, rows: [updated.rows[0], a, b, c] });
+  const beforeCycle = handle.rows.get(a.key).tr;
+  view.updateDistributionView(handle, {
+    ...updated,
+    metric: "size",
+    rows: [updated.rows[0], b, c, a],
+  });
+  check(
+    "a cyclic rerank keeps the displayed order and existing rows",
+    handle.groups
+      .get("code")
+      .body.children.slice(1)
+      .map((child) => child.dataset.typeKey)
+      .join(",") === ".js,.rs,.py" && handle.rows.get(a.key).tr === beforeCycle,
+  );
+  view.updateDistributionView(handle, { ...updated, metric: "size", showIgnored: false });
 
   const legendModel = {
     ...updated,
@@ -582,17 +654,32 @@ function familyRow() {
 
   hoverCalls.length = 0;
   view.updateDistributionView(hoverHandle, { ...hoverModel, showIgnored: false });
-  hoverHandle.legendView.list.children[0].listeners.mouseenter();
-  view.updateDistributionView(hoverHandle, { ...hoverModel, showIgnored: false });
+  const stationaryEntry = hoverHandle.legendView.list.children[0];
+  stationaryEntry.listeners.mouseenter();
+  const refreshed = {
+    ...hoverModel,
+    showIgnored: false,
+    legend: hoverModel.legend.map((e) => ({ ...e })),
+  };
+  view.updateDistributionView(hoverHandle, refreshed);
   check(
-    "without ignored files the entry names its Files segment, and a rebuild lets go of it",
+    "an equivalent rollup keeps the same entry and Files hover under a stationary pointer",
+    hoverHandle.legendView.list.children[0] === stationaryEntry &&
+      legendHover.current()?.anchor === stationaryEntry &&
+      JSON.stringify(hoverCalls) === JSON.stringify(["family files family:python"]),
+    JSON.stringify(hoverCalls),
+  );
+  const changed = { ...refreshed, legend: refreshed.legend.slice(1) };
+  view.updateDistributionView(hoverHandle, changed);
+  check(
+    "removing the hovered family releases its marks and tooltip",
     JSON.stringify(hoverCalls) === JSON.stringify(["family files family:python", "none"]) &&
       marked().length === 0,
     JSON.stringify(hoverCalls),
   );
   // A hover held from a segment outlives the legend, so the rebuilt entry is marked.
   legendHover.enter(fromSegment);
-  view.updateDistributionView(hoverHandle, { ...hoverModel, showIgnored: false });
+  view.updateDistributionView(hoverHandle, refreshed);
   const rebuiltUnderSegment = marked();
   legendHover.leave(fromSegment);
   check(
@@ -619,18 +706,26 @@ function familyRow() {
   );
   legendHover.leave(fromSegment);
 
-  const pyRowBeforeDetails = handle.rows.get(".py").tr;
+  handle.detailsToggle.listeners.click();
+  view.updateDistributionView(handle, { ...legendModel, metric: "size" });
+  check(
+    "the closing table keeps its painted values during a rollup update",
+    handle.rows.get(".py").metricValue.textContent === "75 files",
+  );
   handle.detailsToggle.listeners.click();
   check(
-    "opening Details shows the table it controls, with the rows it already held",
+    "reopening Details shows the latest measure on the retained rows",
     handle.detailsToggle.attributes["aria-expanded"] === "true" &&
-      handle.table.hidden === false &&
-      handle.rows.get(".py").tr === pyRowBeforeDetails,
+      handle.detailsBody.inert === false &&
+      handle.rows.get(".py").tr === originalPyRow &&
+      handle.metricHeader.textContent === "Bytes" &&
+      handle.rows.get(".py").metricValue.textContent === "25 B",
   );
   view.updateDistributionView(handle, { ...legendModel, metric: "files" });
   check(
     "an open Details survives an update",
-    handle.detailsToggle.attributes["aria-expanded"] === "true" && handle.table.hidden === false,
+    handle.detailsToggle.attributes["aria-expanded"] === "true" &&
+      handle.detailsBody.inert === false,
   );
   const detailsToggleBeforeRescan = handle.detailsToggle;
   view.updateDistributionView(handle, { state: "pending", rows: [] });
@@ -643,14 +738,14 @@ function familyRow() {
     "Details reopens as it was once the rescan answers",
     handle.detailsToggle !== detailsToggleBeforeRescan &&
       handle.detailsToggle.attributes["aria-expanded"] === "true" &&
-      handle.table.hidden === false &&
+      handle.detailsBody.inert === false &&
       handle.legendView.list.children.length === 2,
   );
   handle.detailsToggle.listeners.click();
   check(
     "closing Details hides the table and keeps the compact summary",
     handle.detailsToggle.attributes["aria-expanded"] === "false" &&
-      handle.table.hidden === true &&
+      handle.detailsBody.inert === true &&
       handle.legendView.list.hidden === false &&
       handle.legendView.list.children.length === 2,
   );
@@ -692,7 +787,7 @@ function familyRow() {
   check(
     "the family carries the icon and its extensions carry none",
     family.icon.hidden === false &&
-      family.icon.className.includes("file-identity-icon-family") &&
+      family.icon.attributes.style === fileTypeIcon("x.js").style &&
       jsChild.icon.hidden === true &&
       jsChild.icon.innerHTML === "",
   );
@@ -880,8 +975,9 @@ function familyRow() {
     indexedFiles: 0,
   });
   check(
-    "a scan that has counted nothing yet holds the bare label",
-    handle.status.children[1]?.textContent === "Scanning…",
+    "a scan that has counted nothing yet uses an accessible mark",
+    handle.status.children[0]?.attributes["aria-label"] === "Scanning the folder" &&
+      handle.status.children[0]?.textContent === "",
     handle.status.children[1]?.textContent,
   );
 
@@ -970,6 +1066,79 @@ function familyRow() {
       disposed.detailsToggle === null &&
       disposed.lastRows.length === 0,
   );
+
+  // The animation boundary is controllable here: obsolete completion must never clear
+  // a reopened range, and reset/disposal must release it without waiting for paint.
+  const flight = () => {
+    let finish;
+    const finished = new Promise((resolve) => {
+      finish = resolve;
+    });
+    return { transitionProperty: "grid-template-rows", finished, finish, cancel: () => finish() };
+  };
+  let activeFlight = flight();
+  Element.prototype.getAnimations = function () {
+    return this.tagName === "TR" ? [activeFlight] : [];
+  };
+  const motionHost = new Element("div");
+  const motionModel = { state: "populated", rows: [familyRow()] };
+  const moving = view.mountDistributionView(
+    motionHost,
+    motionModel,
+    palette,
+    metricClasses,
+    fileTypeIcon,
+    createDistributionHover(),
+    () => "",
+  );
+  moving.detailsToggle.listeners.click();
+  const movingToggle = moving.rows.get("family:javascript").disclosure;
+  movingToggle.focus();
+  movingToggle.listeners.click();
+  activeFlight.finish();
+  await new Promise(setImmediate);
+  const movingChild = moving.rows.get("family:javascript/.js");
+  movingChild.tr.focus();
+  activeFlight = flight();
+  movingToggle.listeners.click();
+  check(
+    "closing family changes exposure and recovers focus before releasing paint",
+    movingToggle.attributes["aria-expanded"] === "false" &&
+      movingChild.tr.inert &&
+      movingChild.tr.attributes["aria-hidden"] === "true" &&
+      document.activeElement === movingToggle,
+  );
+  const obsolete = activeFlight;
+  activeFlight = flight();
+  movingToggle.listeners.click();
+  obsolete.finish();
+  await new Promise(setImmediate);
+  check(
+    "obsolete closing paint cannot remove reopened family rows",
+    moving.rows.get("family:javascript/.js") === movingChild &&
+      !movingChild.tr.inert &&
+      movingToggle.attributes["aria-expanded"] === "true",
+  );
+  activeFlight.finish();
+  await new Promise(setImmediate);
+  activeFlight = flight();
+  movingToggle.listeners.click();
+  view.updateDistributionView(moving, { state: "pending", rows: [] });
+  await new Promise(setImmediate);
+  check(
+    "rescan cancels retained family paint",
+    moving.familyMotion === null && moving.table === null,
+  );
+  view.updateDistributionView(moving, motionModel);
+  activeFlight = flight();
+  moving.rows.get("family:javascript").disclosure.listeners.click();
+  view.disposeDistributionView(moving);
+  await new Promise(setImmediate);
+  check(
+    "disposal cancels retained family paint",
+    moving.familyMotion === null && motionHost.children.length === 0,
+  );
+  delete Element.prototype.getAnimations;
 
   if (failures.length) {
     console.error(`file type summary FAILURES:\n- ${failures.join("\n- ")}`);

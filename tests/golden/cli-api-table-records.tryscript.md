@@ -18,25 +18,69 @@ before: >-
 ---
 # Golden tests: the table routes over record lists
 
-A JSON or YAML file is the structured kind’s, which has a Table view beside Tree and
-Source (plan Decision 12). The table routes serve it through the structured plugin’s
-record-list source: a file whose top level is a list of mappings is one table, each
-mapping a row named by its position, and its fields are the mappings’ keys in the order
-each first appears, typed from their values.
-Any other document is refused with `source_unreadable`, saying why, which the Table view
-shows in place of a table.
+A JSON or YAML file opens in Table with Tree and Source beside it.
+Table renders individual mappings as fields and values.
+Record lists use the shared grid, whose table routes serve each mapping as a row named
+by its position.
+The fields are the mappings’ keys in the order each first appears, typed
+from their values. The record-list routes return `source_unreadable` for other shapes or
+malformed documents.
 
 A generation is the file’s identity, size, and modification time, so it differs from one
 checkout to the next and the transcripts elide it.
 
-## Test: every JSON and YAML file has a Table view, and Tree stays the default
+## Test: a record list opens in Table
 
 ```console
 $ metab listroot --show people.json
 show: people.json
 route: /view/people.json
 kind: structured
-views: tree (default, key V), table (key A), source (key S)
+views: table (default, key A), tree (key V), source (key S)
+model: text envelope; size=[..] content_bytes=[..] content_truncated=False
+? 0
+```
+
+```console
+$ metab listroot --show cities.yaml
+show: cities.yaml
+route: /view/cities.yaml
+kind: structured
+views: table (default, key A), tree (key V), source (key S)
+model: text envelope; size=[..] content_bytes=[..] content_truncated=False
+? 0
+```
+
+## Test: a mapping also opens in Table
+
+```console
+$ metab listroot --show package.json
+show: package.json
+route: /view/package.json
+kind: structured
+views: table (default, key A), tree (key V), source (key S)
+model: text envelope; size=[..] content_bytes=[..] content_truncated=False
+? 0
+```
+
+## Test: Table is offered before the document is parsed
+
+```console
+$ metab listroot --show mixed.json
+show: mixed.json
+route: /view/mixed.json
+kind: structured
+views: table (default, key A), tree (key V), source (key S)
+model: text envelope; size=[..] content_bytes=[..] content_truncated=False
+? 0
+```
+
+```console
+$ metab listroot --show broken.json
+show: broken.json
+route: /view/broken.json
+kind: structured
+views: table (default, key A), tree (key V), source (key S)
 model: text envelope; size=[..] content_bytes=[..] content_truncated=False
 ? 0
 ```
@@ -601,7 +645,8 @@ status: 422
   "type": "table_error",
   "path": "broken.json",
   "code": "source_unreadable",
-  "error": "This file could not be parsed: ValueError: <string>:1 Unexpected end of input at column 8"
+  "error": "This file could not be parsed.",
+  "detail": "ValueError: <string>:1 Unexpected end of input at column 8"
 }
 Error: /api/plugin/table/schema?path=broken.json returned HTTP 422
 ? 1

@@ -219,6 +219,7 @@ function recoverySession(filtered = false) {
     reconcileMountedTree: () => calls.push("authoritative root reconciled"),
   };
   context.window = context;
+  context.metabrowser = require("./sdk-sandbox.js").createSdkSandbox().metabrowser;
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(navigationFile, "utf8"), context, { filename: navigationFile });
   for (const name of [

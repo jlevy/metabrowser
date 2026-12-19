@@ -147,7 +147,7 @@ than folded in here, because skipping publication during discovery is a decision
 the change contract and not a local optimization.
 
 The rule this round generalizes to is
-[the engine performance model](../../../docs/engine-performance-model.md), and the
+[the engine performance model](../../../docs/arch-engine-performance-model.md), and the
 numbers it produced are kept in
 [Python inventory cost](../../../docs/project/architecture/arch-inventory-engine-python.md#unit-costs).
 

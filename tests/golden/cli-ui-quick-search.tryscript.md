@@ -22,8 +22,9 @@ in its `span.title-prefix`, and a word the query matches in both parts is marked
 each, at its own place.
 Bare digits look up the exact PR alongside file matches.
 In a plain folder, a hash remains part of the filename query.
-File indexing leaves explicit PR searches alone and refreshes mixed results once they
-settle. An obsolete response cannot replace a newer query.
+File indexing leaves explicit PR searches alone.
+In a mixed search, newly indexed files are actionable while the original PR lookup is
+still running. An obsolete response cannot replace a newer query.
 A cold catalog starts one shared refresh and the standing query finds the result when it
 reaches disk.
 
@@ -39,7 +40,7 @@ $ node tests/dom/quick-search-pulls-session.js
   "mixed": [
     "render.js",
     "src/renderer.js",
-    "Pull request #123, Fix <em>renderer</em>, Merged"
+    "Fix <em>renderer</em>, pull request #123, Merged"
   ],
   "afterMerge": "src/renderer.js",
   "titleHighlight": "render",
@@ -47,39 +48,40 @@ $ node tests/dom/quick-search-pulls-session.js
   "grown": [
     "render.js",
     "src/renderer.js",
-    "Pull request #124, Render the latest state, Closed",
-    "Pull request #123, Fix <em>renderer</em>, Merged"
+    "z/render-guide.md",
+    "z/render-notes.md",
+    "Render the latest state, pull request #124, Closed",
+    "Fix <em>renderer</em>, pull request #123, Merged"
   ],
-  "selectedAfterGrowth": "Pull request #123, Fix <em>renderer</em>, Merged",
-  "truncatedStatus": "2 matching files in 3 indexed files. Scanning continues. 2 pull requests shown. Showing the top matches.",
+  "selectedAfterGrowth": "Fix <em>renderer</em>, pull request #123, Merged",
+  "truncatedStatus": "4 matching files in 5 indexed files. Scanning continues. 2 pull requests shown. Showing the top matches.",
   "mixedKeptReading": true,
   "afterFileGrowth": [
     "render.js",
     "src/renderer.js",
     "z/render-guide.md",
     "z/render-notes.md",
-    "Pull request #124, Render the latest state, Closed",
-    "Pull request #123, Fix <em>renderer</em>, Merged"
+    "Fix <em>renderer</em>, pull request #123, Merged"
   ],
-  "selectedAfterFileGrowth": "Pull request #123, Fix <em>renderer</em>, Merged",
-  "limitedStatus": "No matches in 5 indexed files. Scanning continues. No matching cached pull requests. Search by number for older pull requests.",
+  "selectedAfterFileGrowth": "Fix <em>renderer</em>, pull request #123, Merged",
+  "limitedStatus": "No matches in 5 indexed files. Scanning continues. No matching pull requests. Search by number for older pull requests.",
   "recents": [
-    "Pull request #124, Render the latest state, Closed",
-    "Pull request #123, Fix <em>renderer</em>, Merged"
+    "Render the latest state, pull request #124, Closed",
+    "Fix <em>renderer</em>, pull request #123, Merged"
   ],
   "prefix": [
-    "Pull request #12, Exact number, Draft",
-    "Pull request #124, Render the latest state, Closed",
-    "Pull request #123, Fix <em>renderer</em>, Merged"
+    "Exact number, pull request #12, Draft",
+    "Render the latest state, pull request #124, Closed",
+    "Fix <em>renderer</em>, pull request #123, Merged"
   ],
-  "selectedAfterPrefixGrowth": "Pull request #123, Fix <em>renderer</em>, Merged",
+  "selectedAfterPrefixGrowth": "Fix <em>renderer</em>, pull request #123, Merged",
   "explicitTitle": [
-    "Pull request #124, Render the latest state, Closed",
-    "Pull request #123, Fix <em>renderer</em>, Merged"
+    "Render the latest state, pull request #124, Closed",
+    "Fix <em>renderer</em>, pull request #123, Merged"
   ],
   "explicitTitleHighlight": "Render",
   "prefixedChoices": [
-    "Pull request #125, feat(chart): chart the strategies, Open"
+    "feat(chart): chart the strategies, pull request #125, Open"
   ],
   "prefixedTitle": [
     {
@@ -102,24 +104,23 @@ $ node tests/dom/quick-search-pulls-session.js
     "notes/#render.md"
   ],
   "exact": [
-    "Pull request #123, Fix <em>renderer</em>, Merged"
+    "Fix <em>renderer</em>, pull request #123, Merged"
   ],
   "staleRequestAborted": true,
   "bare": [
     "notes/123.md",
-    "Pull request #123, Fix <em>renderer</em>, Merged"
+    "Fix <em>renderer</em>, pull request #123, Merged"
   ],
   "opened": [
     123,
     123
   ],
   "cold": [
-    "Pull request #77, Cold catalog match, Open"
+    "Cold catalog match, pull request #77, Open"
   ],
   "exactKeptReading": true,
   "pullOpenFailure": "Could not open this pull request. Try again.",
   "requests": [
-    "GET /api/plugin/github/pulls?q=render",
     "GET /api/plugin/github/pulls?q=render",
     "GET /api/plugin/github/pulls?q=render",
     "GET /api/plugin/github/pulls?q=older",

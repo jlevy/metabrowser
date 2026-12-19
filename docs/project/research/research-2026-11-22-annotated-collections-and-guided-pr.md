@@ -4,14 +4,15 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Direction accepted by the owner on 2026-11-23, with the choices recorded
-under [Decisions](#decisions).
-Phase 1 is implemented in
-[pull request 677](https://github.com/jlevy/metabrowser/pull/677), at `eada48cc9`, which
-the owner is landing; later phases are planned under the epic `mb-vui8` and are not
-built.
-Code claims cite the file they come from, and #677’s files are cited on its branch
-`claude/guided-pr-ready` until it merges.
+**Status:** Decided and implemented; kept as the record of the decision.
+The owner accepted this direction on 2026-11-23, with the choices recorded under
+[Decisions](#decisions), and phase 1 landed with
+[pull request 677](https://github.com/jlevy/metabrowser/pull/677) (guided reviews).
+The format has grown since, with groups and Markdown notes among other changes, and
+[Collection Format](../architecture/arch-collection-format.md) describes it as built;
+where the two differ, that document is current.
+Code claims cite #677 at `eada48cc9`, its head after phase 1; on `main` the module is
+now `guided_review.py`.
 
 ## Overview
 
@@ -40,9 +41,8 @@ The two differ in where references resolve, not in what an item is.
 
 ### Guided PR
 
-Guided PR is open on branch `claude/guided-pr-ready`, independent of the stack this
-brief sits in.
-Its files are cited as paths on that branch at `eada48cc9`, after phase 1.
+Guided PR was then open on branch `claude/guided-pr-ready`. Its files are cited as paths
+at `eada48cc9`, after phase 1.
 
 - **Carrier and envelope.** One top-level fenced block whose info string is `guided-pr`,
   in the raw PR description, found among MarkdownIt block tokens with inline parsing
@@ -240,10 +240,10 @@ already, pinned to its comparison and drawn one item at a time, in phase 1.
 
 ### Compatibility Before and After #677 Merges
 
-[Compatibility and Legacy Code](../../development.md#compatibility-and-legacy-code) asks
-whether a consumer cannot update with the producer, or released data needs migrating.
-Before #677 merges, neither holds: no release reads `GuidedPR/v1`, and the only guides
-are test fixtures and #677’s own description.
+[Compatibility and Legacy Code](../../dev-workflow.md#compatibility-and-legacy-code)
+asks whether a consumer cannot update with the producer, or released data needs
+migrating. Before #677 merges, neither holds: no release reads `GuidedPR/v1`, and the
+only guides are test fixtures and #677’s own description.
 So phase 1 renames in place, with no second reader and no alias for the old ID, which
 [AGENTS.md](../../../AGENTS.md#compatibility-and-legacy-code) forbids as a speculative
 layer anyway.
@@ -308,12 +308,12 @@ with `rows` for an excerpt: the shape `_references` returns now (lines 247–281
 the object model lands, the answer adds an `object` reference, so authors keep writing
 paths and views receive references.
 A PR reference is then a nested `changed-file` whose `parent` is the pull request
-([Nesting, References, and Sub-Objects](../specs/active/plan-2026-11-14-object-data-model-and-views.md#nesting-references-and-sub-objects)),
+([Nesting, References, and Sub-Objects](../specs/active/plan-2026-11-14-object-data-model-and-views.md#shared-sub-objects)),
 with the range as a sub-object; a repository reference is a `file` or `folder`. A URL
 stays a field, the proposed `web_url`, since a `url` type breaks the header’s meaning of
 `href` (review, finding 5). An item is a nested object with references, after the Recent
 plan’s `update` and its `subject`
-([Contracts](../specs/active/plan-2026-11-18-recent-tab-updates-and-events.md#contracts));
+([Contracts](../specs/active/plan-2026-11-14-object-data-model-and-views.md#contracts));
 its `id` is its position until something needs more.
 
 ## Pinning and Staleness
@@ -335,12 +335,12 @@ its `id` is its position until something needs more.
 | Rows | Every item, a heading where `group` changes | `collection` plugin | 2 | None |
 | Table | Items as records | `collection` plugin’s `[[table_source]]`, `requires = ["table"]` | 2 | None |
 | Source | The file | `collection` plugin | 2 | None |
-| Cards | A grid of the `card` frame | `collection` plugin | After [R4](../specs/active/plan-2026-11-18-recent-tab-updates-and-events.md#r4-later-each-alone) | The frame, built there |
+| Cards | A grid of the `card` frame | `collection` plugin | After [R4](../specs/active/plan-2026-11-14-object-data-model-and-views.md#closed-host-owned-shapes) | The frame, built there |
 | Steps for any collection | The step view over a repository file | `createGuideNavigation` moves to the `collection` plugin’s exports | Later | None |
-| Board | Lanes by `group`, read-only | `collection` plugin | Later | View state for several lists ([Decision 17](../specs/active/plan-2026-11-14-object-data-model-and-views.md#decision-17-composing-a-page-of-several-lists)) |
+| Board | Lanes by `group`, read-only | `collection` plugin | Later | View state for several lists ([Decision 17](../specs/active/plan-2026-11-14-object-data-model-and-views.md#the-shared-list-host)) |
 
 Rows come before cards because a plugin-drawn card before R4 is the drift
-[Decision 11](../specs/active/plan-2026-11-14-object-data-model-and-views.md#decision-11-the-set-of-shapes)
+[Decision 11](../specs/active/plan-2026-11-14-object-data-model-and-views.md#closed-host-owned-shapes)
 rules out. Lanes come from `group`, so one file is a list, a table, and a board with no
 view configuration in the record.
 The `collection` kind binds its own views, so a YAML file with an unrelated top-level
@@ -464,27 +464,30 @@ renders, not what its items are.
 
 ## References
 
-- Guided PR on branch `claude/guided-pr-ready`: `guided_pr.py`,
+- Guided PR at `eada48cc9`, on #677’s branch `claude/guided-pr-ready`: `guided_pr.py`,
   `collection-v1.schema.yaml`, `guided-pr.js`, `pull-page.js`, and `manifest.toml` in
   `src/metabrowser/builtin_plugins/github/`; `docs/reviewing-pull-requests.md`;
   `docs/project/architecture/arch-github-pull-requests.md`; `tests/test_guided_pr.py`;
   `tests/golden/cli-github-guided-pr.tryscript.md`; `changelog.d/mb-yakh.md`
 - Pull requests [677](https://github.com/jlevy/metabrowser/pull/677) (Guided PR),
   [679](https://github.com/jlevy/metabrowser/pull/679) (collection documents), and
-  [570](https://github.com/jlevy/metabrowser/pull/570) (object-model plans)
+  [570](https://github.com/jlevy/metabrowser/pull/570) (the object-model draft plans,
+  closed on 2026-12-19 and replaced by the revised
+  [Object Data Model and Views](../specs/active/plan-2026-11-14-object-data-model-and-views.md))
 - [Collection documents](research-2026-11-20-collection-documents.md),
   [design memo](research-2026-11-20-collection-documents-design.md),
   [prior art](research-2026-11-20-collection-formats-prior-art.md),
   [reading list](research-2026-11-20-collection-documents-reading-list.md), and
   [technical review](../reviews/review-2026-11-20-collection-documents-technical.md)
 - [Object Data Model and Views](../specs/active/plan-2026-11-14-object-data-model-and-views.md),
-  [Plugin Authoring](../specs/active/plan-2026-11-18-plugin-authoring-objects-views.md),
-  [View Model and View State](../specs/active/plan-2026-11-18-view-model-and-view-state.md),
-  and [The Recent Tab](../specs/active/plan-2026-11-18-recent-tab-updates-and-events.md)
-- [Table Sources](../../plugins.md#table-sources),
+  [Plugin Authoring](../specs/active/plan-2026-11-14-object-data-model-and-views.md#plugin-authoring-surface),
+  [View Model and View State](../specs/active/plan-2026-11-14-object-data-model-and-views.md#view-state-and-agent-control),
+  and
+  [The Recent Tab](../specs/active/plan-2026-11-14-object-data-model-and-views.md#unified-activity-composition)
+- [Table Sources](../../plugin-sdk-reference.md#table-sources),
   [Plugin System](../architecture/arch-plugin-system.md),
   [Parity Registry](../architecture/arch-parity-registry.md), and
-  [Compatibility and Legacy Code](../../development.md#compatibility-and-legacy-code)
+  [Compatibility and Legacy Code](../../dev-workflow.md#compatibility-and-legacy-code)
 - On `main`, under `src/metabrowser/`: `plugin_loader/classify.py`,
   `plugin_loader/artifact_contracts.py`, `cache/contracts.py`, `inert_html.py`,
   `static/inert-html.js`, `view_routes.py`, and `diff/markdown_projection.py`

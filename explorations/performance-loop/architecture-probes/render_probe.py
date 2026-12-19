@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-FILES = ("README.md", "docs/development.md", "docs/design-system.md")
+FILES = ("README.md", "docs/dev-workflow.md", "docs/design-system.md")
 
 
 class Answer(NamedTuple):

@@ -45,20 +45,41 @@ or what bounds its blast radius.
 
 Where an exemption upgrades an existing exact release, it is reviewed against its
 predecessor, and each review confirms the lock delta, runtime-dependency delta, and the
-published artifact’s SHA-256 against `uv.lock`. The review for a new first-party package
-records the same evidence for the package and every transitive lock change it
-introduces.
+published artifact’s digest against `uv.lock` or `package-lock.json`. The review for a
+new first-party package records the same evidence for the package and every transitive
+lock change it introduces.
 
 | Package | Reviewed against | Notes |
 | --- | --- | --- |
 | `kpress==0.3.8` | `0.3.6` | Browser assets plus two names in the public CSS contract (0.3.7 and 0.3.8 together): TOC scrollspy without `IntersectionObserver`, over host-rewritten same-document links, and past headings with no layout box; a reload scroll restore confirmed one frame later; the public `--kpress-code-border` and `--kpress-code-radius` tokens; TOC inset and blockquote defaults; `kbd`, `samp`, and link-preview code in the shipped mono face; runtime dependencies unchanged; lock delta is `kpress` alone, wheel SHA-256 `99c32266…f5b0efa9` and sdist `1db5df40…465833bd` match `uv.lock` |
-| `kpress` commit `5a8e9ae` (jlevy/kpress#80, branch `claude/diagrams-mermaid-mode`) | `0.3.8` | Built from that commit of jlevy/kpress#80 until it merges and KPress releases it, by owner decision; `uv.lock` records the same commit, and publish.yml refuses a release while `[tool.uv.sources]` names it. The branch adds the Mermaid diagram renderer and its opt-in controls (`js/diagrams.js`, `js/diagram-controls.js`), their styles and sprite symbols, and the `diagrams` render-request field; runtime dependencies unchanged; lock delta is `kpress` alone |
+| `kpress==0.3.9` | `0.3.8` | Releases jlevy/kpress#80, which this repository built from commit `5a8e9ae` until KPress released it; the release tree differs from that commit only in `docs/README.md` and the new `docs/releases/0.3.9.md`. It adds the Mermaid diagram renderer and its opt-in controls (`js/diagrams.js`, `js/diagram-controls.js`), their styles and sprite symbols, and the `diagrams` render-request field; runtime dependencies unchanged; lock delta is `kpress` alone, wheel SHA-256 `d3d4cc33…e7ef23f2` and sdist `b15c3e42…a30d09f1` match `uv.lock` |
+| `kpress==0.3.10` | `0.3.9` | Releases jlevy/kpress#82, which this repository built from commit `0c0f857` until KPress released it; the release adds the PR’s final-review fixes on top of that commit: the structural box style keeps an ordered or footnote item’s number and applies only to a disabled checkbox (`components.css`), and an `<input>` the sanitizer’s rewrite does not recognize is removed rather than kept (`sanitize.py`). Against `0.3.9` it draws task-list boxes from KPress’s own token (`kpress_task_checkbox`) instead of `mdit-py-plugins`’ `tasklists` raw HTML, keeps an `<input>` in `sanitized` mode only as a disabled checkbox, removes a raw `<link>`, and styles the box by structure as well as by class; its other sanitizer and parser changes, that a `<button>` is always `type="button"` and no element keeps `form`, that each footnote’s note and a host’s `body_html` are sanitized, that an `svg` fence drops any `<input>`, and that a document defining `[x]` as a link shows the link and no box, a marker ending its line is text, and any whitespace between the brackets is an open box, reach no untrusted page unchecked, because Metabrowser’s own allowlist runs after KPress on every untrusted path (`kpress_adapter.inert_render`, `markdown_projection._hardened`, `markdown_projection_worker._render`); runtime dependencies unchanged; lock delta is `kpress` alone, wheel SHA-256 `205d7f58…f9a28ab1` and sdist `8a00b909…cd5c110e` match `uv.lock` |
+| `kpress==0.3.11` | `0.3.10` | Releases jlevy/kpress#84: `sanitize_raw_html` takes `diagnose=False`, which returns the same HTML with no diagnostics and skips the audit and content-event parses that write them; neither feeds the output, which still comes from `nh3.clean` and the checkbox rewrite, and KPress’s sanitizer tests run every call both ways and require the same HTML. Metabrowser passes it only in `markdown_projection._hardened`, which discards the diagnostics. Also #83 (test temp-output cleanup) and release notes. Runtime dependencies unchanged; lock delta is `kpress` alone, wheel SHA-256 `65e7a972…320700d9` and sdist `1ffc254e…62960461` match `uv.lock` |
+| `kpress==0.3.12` | `0.3.11` | [KPress 0.3.12](https://github.com/jlevy/kpress/releases/tag/v0.3.12) includes jlevy/kpress#86 and jlevy/kpress#88. It moves the Contents rail from 75 to 70 rem of pane width and releases the drawer’s scroll lock when the rail docks. Runtime dependencies are unchanged. The lock delta is KPress alone. Wheel SHA-256 `53abe2d3…82f60399` and sdist SHA-256 `8a180a35…a9dac2f2` match PyPI and `uv.lock`. |
 | `flowmark-rs==0.3.2` | `0.3.1` | Formatting output unchanged |
 | `softschema==0.8.1` | `0.8.0` | Runtime contract validation; adds SoftSchema and upgrades `frontmatter-format` from 0.3.0 to 0.4.0 |
+| `softschema==0.9.1` | `0.8.1` | Portable YAML guards and explicit validation execution. Release clears the ordinary cool-off. See [SoftSchema 0.9 review](#softschema-09-review). |
+| `softschema==0.10.0` | `0.9.1` | The [reviewed release](https://github.com/jlevy/softschema/releases/tag/v0.10.0) adds collection scanning and refresh, expands schema field annotations, and rejects Python implementation field names in authored metadata. Runtime requirements are unchanged. The lock delta is SoftSchema alone. Wheel SHA-256 `1a397bc9…d970fc` and sdist `e8134357…5bb1cf` match PyPI and the release CI artifacts. |
+| `softschema==0.11.0` | `0.10.0` | The [reviewed release](https://github.com/jlevy/softschema/releases/tag/v0.11.0) adds bounded collection readers in Python and TypeScript. Saved collection snapshots refresh once for the new reader identity and revision format. Runtime requirements are unchanged. The lock delta is SoftSchema alone. Wheel SHA-256 `860c54b6…cb64cf5f` and sdist `5fda1342…45353` match PyPI. Both trusted-publishing jobs passed. |
 | `tryscript==0.3.0` | `0.1.7` | Removes the vulnerable fast-glob/micromatch/braces chain; adds tinyglobby discovery and the tsx loader |
 | `tryscript==0.3.1` | `0.3.0` | Security patch only; upgrades zod from 3.25.76 to 4.6.6 for GHSA-mrhx-c7xc-m3w5 |
 | `tryscript==0.4.0` | `0.3.1` | Replaces tinyglobby with tryscript’s own matcher, removing tinyglobby, fdir, and picomatch and with them GHSA-fc5q-39xc-vjpf; rejects extended globs, alternation groups, and brace ranges in test patterns, none of which this repository uses |
+| `vidtk-cli@0.2.0` | Previous vidtk submodule at `979fc76` | The project owner’s MIT demo toolkit, distributed through npm with its built `vidtk` executable. The first-party exception applies to the audited 0.2.0 artifact in the committed lock. |
 | `get-tbd` | n/a | Issue tracker, first-party; not a build or runtime input |
+
+The `vidtk-cli@0.2.0` tarball adds the toolkit, `@xterm/xterm@6.0.0`, and a nested
+`commander@15.0.0` to the lock.
+Its other three runtime dependencies already match `picocolors@1.1.1`, `yaml@2.9.0`, and
+`zod@4.6.6` in the lock.
+No existing package version changed.
+All five dependencies cleared the 14-day delay.
+CI installs the exact reviewed lock with `npm ci`. The global release-age filter applies
+to new resolutions, and lifecycle scripts stay disabled.
+The 272,746-byte npm tarball’s SHA-512 matches the lock:
+`bfF+vzrAkYNf2/w5VNpHJUogS0y9jCBGMPjeVInxd49vti6HQxUIuFy96MebNY+RdKML1OHUKvS05Xz9gPAbNg==`.
+The registry signatures and provenance attest the
+[Vidtk 0.2.0 publish run](https://github.com/jlevy/vidtk/actions/runs/47220606988) from
+the commit tagged `v0.2.0`.
 
 Tryscript 0.3.0 is a first-party exception to the release-age delay.
 Its published registry tarball was selected explicitly during lock generation, then the
@@ -219,6 +240,35 @@ The hosted-review codecs were later removed from the v0.12 stack; SoftSchema now
 validates the repository cache’s record contracts, and the same gate reruns their schema
 compilation checks and installed-wheel smoke tests.
 
+### SoftSchema 0.9 Review
+
+[SoftSchema 0.9.1](https://pypi.org/project/softschema/0.9.1/) adds portable YAML
+checks, validation execution reporting, and a guarded C parser.
+Its MIT license and source repository match the prior pin.
+The updated requirement excludes `ruamel.yaml==0.19.0`, which the current lock already
+avoids. Metabrowser requires a completed validation at the existing configuration and
+guided-review gates.
+
+[Frontmatter Format 0.5.1](https://pypi.org/project/frontmatter-format/0.5.1/) fixes
+line-separator round trips and applies the same C-parser guard.
+Its MIT license, source repository, and only runtime dependency, `ruamel.yaml`, are
+unchanged. Both releases were published on October 26, 2026. Their wheel and source
+archive hashes match PyPI and `uv.lock`. The global cool-off admits both releases.
+
+[`ruamel.yaml.clib==0.2.15`](https://pypi.org/project/ruamel.yaml.clib/0.2.15/) is the
+optional native parser SoftSchema uses on CPython.
+Anthon van der Neut publishes it under the MIT license from the
+[ruamel-yaml-clib source repository](https://sourceforge.net/p/ruamel-yaml-clib/code/ci/default/tree/).
+The November 16, 2025 release has no Python runtime dependencies.
+Its wheels contain the `_ruamel_yaml` extension and distribution metadata.
+The source archive builds that extension on platforms without a matching wheel.
+The macOS arm64 and Linux x86-64 CPython 3.14 wheel hashes and the source archive hash
+match PyPI. Non-CPython installs use the pure reader.
+Stock installs use the pure reader as well.
+The `yaml-accelerator` extra opts in on CPython.
+Free-threaded CPython 3.14 and Windows ARM64 have no wheel for this pin.
+These three packages are the entire lockfile package delta.
+
 ## Admitted Git in CI
 
 Production refuses repository acquisition below the Git security floor in
@@ -272,10 +322,29 @@ fixture. Moving a floor therefore means pinning and reviewing the new release he
 `ci.yml` and `nightly.yml` give every job `contents: read`, and two jobs one permission
 more, reviewed on November 17, 2026:
 
-| Workflow | Job | Permission | What it reads |
+| Workflow | Job | Permission | What it reads or writes |
 | --- | --- | --- | --- |
 | `ci.yml` | `plan` | `actions: read` | One page of `ci.yml`’s push runs on `main`, and the earlier attempt of a rerun, to learn whether `main` is red (`devtools/ci_plan.sh`) |
 | `nightly.yml` | `time-limits` | `actions: read` | `ci.yml`’s push runs on `main` and their jobs, for `make ci-report` |
+| `macos-release.yml` | `draft` | `contents: write`, `id-token: write`, `attestations: write` | Downloads the DMG and `.sha256` from `sign` (holding no Apple secrets), generates a GitHub build provenance attestation for the DMG, and creates a draft GitHub release on the `macos-v*` tag with `--verify-tag --latest=false` |
+
+### macOS Release Workflow Actions (December 8, 2026)
+
+`.github/workflows/macos-release.yml` adds two GitHub-maintained actions pinned by full
+commit SHA, both past the 14-day release cool-off, used only in the secret-free `draft`
+job:
+
+| Action | Tag | Published | Pinned SHA |
+| --- | --- | --- | --- |
+| `actions/download-artifact` | `v8.0.2` | 2026-10-07 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
+| `actions/attest-build-provenance` | `v4.2.2` | 2026-08-06 | `4d101475d8b20a2381f78447822ac1eab6504dd8` |
+
+`devtools/check_supply_chain.py` enforces an allowlist on `macos-release.yml`
+(`mb-yqrs`): its only trigger is `push` on `tags: ["macos-v*"]`, workflow-level
+permissions are `contents: read`, the single job naming the `macos-release` environment
+(`sign`) declares `contents: read` only, uses only `actions/checkout` and
+`actions/upload-artifact`, and runs only `make macos-*` targets or scripts under
+`apps/macos/scripts/`; and no other workflow may name the `macos-release` environment.
 
 - **Reach.** `actions: read` reads this repository’s workflow runs, jobs, logs, and
   artifacts, and writes nothing.
@@ -297,11 +366,32 @@ more, reviewed on November 17, 2026:
 - **Actions.** No new action: the jobs use the pinned checkout, uv, Node, and cache
   actions already reviewed, and the runner image’s own `gh` and `jq`. Every checkout
   sets `persist-credentials: false`.
+- **uv.** Before each setup-uv step, `devtools/install_uv.sh` fetches the same pinned uv
+  release archive from GitHub Releases over HTTPS, refuses it unless its SHA-256 is the
+  one that step pins, and puts it in the runner’s tool cache, so setup-uv neither
+  downloads uv nor fetches its version manifest.
+  The manifest fetch has a fixed 5 s limit and no retry, and one slow answer failed a
+  job; the script retries instead.
+- **Node.** Before each setup-node step, `devtools/install_node.sh` fetches the archive
+  setup-node would download from an `actions/node-versions` release, over HTTPS, refuses
+  it unless its SHA-256 is the one the script pins for the runner’s platform, and
+  unpacks it into the runner’s tool cache, so setup-node neither downloads Node nor
+  copies it there. setup-node checks no checksum, so the pins are new.
+  Reviewed on November 25, 2026: for Node 24.18.0 the script pins release
+  `24.18.0-28070977815`, published June 24, 2026, and each archive’s SHA-256 is the
+  digest GitHub records for that release asset.
+  setup-node v6.4.0 has no manifest of its own: it reads `versions-manifest.json` from
+  `actions/node-versions` at `main` when it runs, and on that date the manifest named
+  this release for both platforms’ 24.18.0 archives.
+  The download had no limit on a slow transfer and the copy went file by file, and each
+  stalled for over a minute (mb-z4i7); the script ends a stalled transfer and retries,
+  and unpacks in place.
 
 `devtools/check_ci.py`, in `make lint-check`, fails:
 
 - in any workflow, a job whose permissions are not declared, at its own level or the
-  workflow’s, or that grants any `write` but `publish.yml`’s `id-token`;
+  workflow’s, or that grants any `write` outside `publish.yml`’s `id-token` and
+  `macos-release.yml`’s `draft` job (`contents`, `id-token`, `attestations`);
 - in `ci.yml` and `nightly.yml`, a job given a permission this table does not name;
 - a `pull_request_target` or `workflow_run` trigger, and a checkout that keeps its
   credentials;
@@ -311,7 +401,11 @@ more, reviewed on November 17, 2026:
   `GitHub.Head_Ref`, or inside `format()`, with the expression ended where the runner
   ends it, so a `}}` in a quoted string hides nothing;
 - an expression in a `run:` line that reads `env`, which the shell reads as `"$NAME"`
-  instead.
+  instead;
+- a setup-uv step that does not come just after `devtools/install_uv.sh` with its own
+  version and checksum;
+- a setup-node step that does not come just after `devtools/install_node.sh` with its
+  own version.
 
 ## Apple Developer ID Intermediate (November 17, 2026)
 
@@ -404,8 +498,8 @@ range. Its registry artifact hashes in `uv.lock` are unchanged.
 ### Mermaid (November 18, 2026)
 
 `mermaid` 12.3.0 is a new development dependency, vendored by
-`devtools/vendor_assets.py` into `src/metabrowser/static/vendor/mermaid/` so Markdown
-documents draw their Mermaid diagrams as GitHub does.
+`devtools/vendor_assets.py` into the graph directory it declares so Markdown documents
+draw their Mermaid diagrams as GitHub does.
 12.3.0 is the release GitHub’s own renderer embeds, and nothing in this repository draws
 diagrams without it.
 Its source is [mermaid-js/mermaid](https://github.com/mermaid-js/mermaid), published by
@@ -422,6 +516,71 @@ The vendored tree is only the ESM entry and its chunks; source maps are left out
 `TOTAL_CAP_BYTES` in `devtools/vendor_assets.py` records the measured size.
 The browser imports the entry only for a document with a diagram, and Mermaid runs with
 `securityLevel: "strict"`, which sanitizes labels and disables `click` callbacks.
+
+### DOMPurify for Mermaid (December 3, 2026)
+
+The npm lock initially selected DOMPurify 3.4.18, the first release that addresses
+[GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q). The patched
+release was published November 14, 2026, and clears the unchanged 14-day cool-off.
+Its source is [cure53/DOMPurify](https://github.com/cure53/DOMPurify), its license is
+MPL-2.0 or Apache-2.0, and it has no install scripts.
+The explicit root pin matches Mermaid’s transitive selection and keeps vendor generation
+tied to that release without adding another dependency branch.
+
+Metabrowser also protects `dompurifyConfig` through KPress’s Mermaid host settings in
+`builtin_plugins/markdown/diagrams.js`, so diagram sources cannot select sanitizer
+options. The host retains the pinned Mermaid release’s protected defaults and adds this
+setting to them; the diagram session and its golden pin that configuration.
+
+Updating the lock does not replace the sanitizer embedded in Mermaid’s published ESM
+build.
+`_externalize_mermaid_sanitizer` in `devtools/vendor_assets.py` therefore replaces
+the reviewed closure with an import of the official `dist/purify.es.mjs`, copied
+byte-for-byte. `MERMAID_SANITIZER_INPUT_SHA256` and `MERMAID_SANITIZER_OUTPUT_SHA256`
+attest the exact upstream and transformed chunks; the manifest records both origins.
+The removed closure’s bindings have no consumers outside it except the sanitizer
+binding, whose existing export is preserved.
+The retained regenerator-runtime helpers keep their notice, and both packages’ license
+texts ship beside the graph.
+
+`MERMAID_DIR` names a new namespace for the entire import graph, so cached immutable
+chunks cannot mix old and new sanitizers.
+The standalone module lives beside those chunks within the isolated diagram frame’s
+allowed script directory.
+The entry retains its ordinary stamped URL and loads only with the first diagram.
+The trusted and isolated Chrome diagram checks exercise the real graph; plain Markdown
+fetches neither Mermaid nor its sanitizer.
+
+### DOMPurify 3.5.0 Age Exception (December 3, 2026)
+
+The project owner approved an exception for this exact release after an independent
+supply-chain review.
+DOMPurify 3.5.0 fixes
+[GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j), which blocks
+the locked npm audit on 3.4.18. npm published it on November 22, 2026. The maintainer,
+license, and optional `@types/trusted-types` dependency match 3.4.18. The tarball
+declares no install hooks.
+Its existing `prepare` script remains disabled by the repository’s install policy.
+
+The tarball digest matches the SHA-512 integrity value in `package-lock.json`, and both
+npm registry signatures verified.
+The npm publisher commit and the commit at the
+[signed upstream tag](https://github.com/cure53/DOMPurify/releases/tag/3.5.0) have
+different commit IDs and the same Git tree `5a2f6cc8ce1097dd96f1dc1a85dae210cccbd13b`.
+The tarball’s browser module matches the tagged source and the signed release asset
+byte-for-byte. We verified the asset’s Sigstore bundle against the tagged GitHub Actions
+workflow, including its certificate and transparency logs.
+We also verified the upstream
+[build attestation](https://github.com/cure53/DOMPurify/actions/runs/45028158733/attempts/1)
+against the tagged source commit and a GitHub-hosted runner.
+The vendoring manifest pins the SHA-256 of those exact bytes.
+
+The lock-only resolution used
+`npm install --package-lock-only --ignore-scripts --save-dev --save-exact dompurify@3.5.0 --min-release-age=0`.
+The resulting lock delta is the exact root pin and the DOMPurify entry.
+The 14-day gate stays enabled in `.npmrc`, and the npm audit still checks the entire
+lock. Mermaid remains on its reviewed version with the same protected sanitizer options.
+The generated graph imports the audited module from its new immutable namespace.
 
 ### Node Type Declarations (November 11, 2026)
 
@@ -485,6 +644,58 @@ this one on 2026-11-16.
   requirements, and nothing else; pytest, xdist’s other requirement, is already locked.
 - **Reach.** Development only: neither is a runtime requirement, in the wheel, or used
   by the publish workflow.
+
+### psutil Is Development Only (November 24, 2026)
+
+`psutil` moves from the runtime requirements to the `dev` group.
+No code in the package imports it: `devtools/git_history_benchmark.py` samples memory
+with it, and pytest-xdist’s `-n auto` reads physical cores through it, both in
+development.
+`devtools/check_plugin_deps.py` now fails a runtime requirement that neither
+core nor a built-in plugin imports, which is how this one was found.
+- **Lock delta.** `psutil` leaves the package’s `dependencies` and `requires-dist` and
+  joins the `dev` group’s; the locked release and its artifact hashes are unchanged.
+- **Reach.** The wheel, and the macOS app that bundles its requirements, no longer
+  install a compiled extension that nothing at run time uses.
+
+### pypdfium2 Review (November 24, 2026)
+
+`pypdfium2` is a new runtime dependency of the `pdf` plugin alone (its manifest’s
+`python_requires`, which `devtools/check_plugin_deps.py` keeps true).
+It is Python’s binding to PDFium, the PDF engine of Chrome, and draws the first page of
+a PDF for the plugin’s preview card.
+It is the one maintained binding that ships PDFium prebuilt for every platform this
+package supports and needs no imaging library; the plugin encodes the PNG with the
+standard library (`render_child.py`). PDFium parses bytes a content author wrote, so it
+never runs in the server: each render is a child process with resource limits, and for
+an untrusted source an OS sandbox (threat model T7 in
+`docs/project/architecture/arch-threat-model.md`).
+
+| Package | Release | Published | Source | License | Wheel SHA-256 | sdist SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `pypdfium2` | 5.15.2 | 2026-11-09 | [pypdfium2-team/pypdfium2](https://github.com/pypdfium2-team/pypdfium2) | BSD-3-Clause, Apache-2.0, and PDFium’s dependencies’ licenses | macOS arm64 `e71fe832…c2a44c35`, Linux x86_64 `dc31aea5…85161e37` | `0185193b…d2ce2aef` |
+
+- **Cool-off.** 5.15.2 is the newest release, published fifteen days before this review,
+  so it passes the 14-day `exclude-newer` window without an exception.
+  PyPI lists no known vulnerability for it.
+- **Artifacts.** `uv.lock` holds the sdist and 22 wheels, and their 23 digests match the
+  ones PyPI lists for the release.
+  PyPI holds a Trusted Publishing attestation for the files, naming the project’s
+  `main.yaml` release workflow.
+  The wheels are `py3-none-<platform>`: the Python binding, and a bundled `libpdfium`
+  built from PDFium’s sources by the project’s toolchain (`pypdfium2 --version` reports
+  `pdfium 159.0.8149.0@sourcebuild-toolchained`), built without V8 or XFA, so it runs no
+  JavaScript in a PDF and parses no XFA form.
+  The macOS arm64 wheel installed here holds no `.pth` file; its one console script,
+  `pypdfium2`, is a command line nothing here runs.
+- **Import.** Only the render child imports it (`render_child.py`, run by path in a
+  child process); the server process loads only its version file to name the renderer in
+  each preview’s cache key (`preview.renderer_version`).
+- **Lock delta.** The one package, and `pypdfium2>=5.15.2` among the package’s
+  `dependencies`; it requires nothing else.
+- **Reach.** The wheel, and so the macOS app that bundles its requirements, install it
+  and its native library (7.6 MB installed on macOS arm64, from a 3.7 MB wheel).
+  A disabled `pdf` plugin never starts the child.
 
 ### Automated Checks
 

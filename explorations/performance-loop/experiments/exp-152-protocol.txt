@@ -1,0 +1,146 @@
+Experiment exp-152: CLI 0.17.0 with the reviewed rendered-comparison changes
+
+Purpose
+
+Qualify reviewed pull request source 9a462dbf8d2407302185bd78c51c0beaaee5361c, tree 2548ea6de7f23b32aab96929f129cc94f979de7a, against
+Metabrowser 0.16.0. This candidate includes the one-million-file default, the CSS
+startup correction, chip alignment, the added-file rail and table color fix, and
+complete Mermaid and side-bound image rendering in pull request and stack comparisons.
+Exp-151 qualified the prior runtime and retained its stock tally differences. Use a
+new candidate comparison for these independently reviewed runtime changes. The release
+branch must reproduce the measured source tree with only its evidence and changelog
+changes.
+
+Frozen Products and Machinery
+
+Control source 86902f246ac4d6b2ca93155d17d38fd1f3d42bb6, tag v0.16.0.
+Use the published, non-yanked metabrowser-0.16.0-py3-none-any.whl with SHA-256
+4187401ec5a87f78d3727206bfedc311e39b09a247420e79fa15facccff99795.
+The existing driver verifies official PyPI metadata and the HTTPS wheel digest.
+
+The isolated driver descends from exp-151 driver
+d6c62778f08fdf570927004775a4b62de28a0e4e. Keep its action SHAs, Ubuntu image family,
+Python selection, uv version/checksum, Node version, locked environments, wheel
+installation and attestation, corpus construction, and browser harness. Preparation
+refuses differences in the browser harness, corpus constructor, performance budgets,
+or Python lock from the frozen inputs. The corrected backend comparator comes from
+the exact candidate checkout and is archived with the other harness inputs.
+
+Preparation requires the exact pulled PR head and a byte comparison with the
+verified preview. The only permitted difference is the required app contract
+changelog entry. Both performance corrections and the reviewed chip merge must be
+ancestors. Submission checks the exact GitHub PR head both before tree creation and
+just before starting the campaign. Hosted execution validates the exact candidate
+SHA and tree and both performance correction ancestors.
+This driver must receive review before publication. Preparation and syntax/proof
+checks do not launch a campaign.
+
+Registered Driver Fingerprints
+
+Workflow .github/workflows/cli-0170-performance.yml SHA-256: 72cd7ba4b1c5adf5a4c5e12a62af9eab200ebef0fee840c9e473f73de4780ef3.
+Backend helper .github/cli-0170-backend.py SHA-256: 74b857d1bee5c3df9e249224097f4b083f876969716d92e0638dd3f0baee1b8e.
+Pair analysis .github/cli-0170-pairs.py SHA-256: 6aea84357a34a245ef6c3b0f6495ede9013645023bcf8561d06a2a8dcf60e6d6.
+Age admission .github/cli-0170-age-guard.py SHA-256: e0f92ebaa205d859f7f03370d156c6c95c599fd228795bc721803d26cd30b2fa.
+Post-profile instrumenter SHA-256: a0bcaafdbf1ba81d57560294d0d585bf99f8785b488f99cbdf20be172f842d94.
+Post-profile timing helper SHA-256: 10b7ad31bebfd5824cfdeceecbc022cc1194c6dfaf417706cb6108aaf28e0e25.
+Derivative capture script SHA-256: 3a6e498d5f252b62f43c35f43219cad8edf8bb5113ebd291af9f3a28924794d2.
+
+Method and Decision Rules
+
+Use the same public project-10 corpus for both products, five alternating complete
+browser pairs and five alternating backend pairs. Keep all original hard limits,
+including the 200 ms concurrent-tally progress ceiling, the browser timing and
+environment admission criteria, and the 1.3x paired rough cut. Keep the existing
+isolated-crossing retries and refused-capture caps unchanged. Repeated original
+crossings hold release. A failed age admission does not earn a retry. Do not pool
+campaigns or launch an unregistered replacement campaign.
+
+Browser deciding metrics remain first byte, FCP, first row, interaction p95, and initial
+inventory completion. Backend deciding metrics remain spawn to serving, first row,
+inventory completion, and tally under concurrent reads. Keep ordered-row/tally
+equivalence and required-field checks. Every finite recency tally remains in the raw
+response and comparison. The expected raw tally differences are registry fingerprint, registry revision, and
+the configured file cap. The comparison retains the complete payload and reports
+those differences. The release review checks them against the exact candidate code
+and changelog and checks every other field for equivalence.
+
+Age Admission for Each Backend Phase
+
+The original five-pair backend series is one phase. Each single-pair retry already
+authorized by the unchanged analysis is a separate phase. The age guard wraps each
+invocation and applies these fixed checks before starting any product process:
+
+1. Import RECENT_WINDOW_SECONDS from each installed product with isolated imports.
+   Require equal finite window durations and the existing 90-second live window.
+2. Scan actual directory entries with lstat semantics. Do not follow file or directory
+   symlinks; they are not regular-file tallies in the inventory. Include all regular
+   files, including hidden files the provider may omit, as a conservative superset.
+   Record excluded links and special entries. Fail on every scan error.
+3. Retain a compressed per-entry metadata manifest and digest, the newest regular
+   file and its nanosecond mtime, and each finite window's minimum upcoming expiry
+   with a relative-path witness. Directory mtimes never stand in for file mtimes.
+4. Wait only until the newest regular file has left live, plus a one-second clock
+   margin. Total waiting is capped at 120 monotonic seconds. Future-dated files that
+   cannot meet that cap refuse the phase. Never change a corpus timestamp.
+5. Rescan and require the metadata digest unchanged. For a file at mtime M and a
+   window W, equality at M+W is included by production bisect_left; its first excluded
+   nanosecond is M+W+1. Require no such expiry in the protected interval beginning
+   one second before preflight scanning and ending one second after the fixed
+   backend deadline. This may conservatively refuse a harmless hidden-file expiry.
+6. Admit a fixed 900-second upper bound from immediately before launching the guarded
+   child. This is an additional phase-admission ceiling, not a relaxed performance
+   limit. Do not shrink this interval, wait out a larger age window, or mutate the
+   corpus to obtain admission. Refuse if any window can expire inside it.
+
+After preflight scanning, the guarded child repeats the existing quiet-load function
+before executing the unchanged backend helper. Its predicate and 24 attempts with
+five-second spacing are reused from the workflow's function definition. The results
+path is passed explicitly. Both this quiet wait and all backend work count inside the
+fixed 900-second interval; failed quiet admission never starts the backend helper.
+
+The wrapper enforces the bound with a subprocess timeout; timeout stops the backend
+process group and fails admission. Cleanup sends TERM, retains the unreaped leader
+through its grace, then sends KILL to the entire group before a bounded reap. A leader
+that exits on TERM cannot spare a descendant that ignores it, and its unreaped PID
+reserves the process-group identity until the final signal. Cleanup failure refuses
+admission. Record actual wall and monotonic begin/end times. Require the actual phase
+to end inside the certified interval, with wall versus
+monotonic elapsed drift within the one-second margin. Rescan metadata after capture
+and require the same digest. Require every retained final-tally sample's wall-clock
+bracket to lie inside the actual phase interval. Preserve raw samples on every failure.
+Endpoint clock checks cannot prove the absence of a transient clock excursion between
+observations; sample brackets and the margin are retained so this limitation is visible.
+
+All scans and waits precede or follow backend capture. No periodic scanner adds load
+during measurement. Browser capture, load admission, original/retry ordering, and
+fingerprint checks retain the earlier conditions.
+
+Post-Profile Browser Evidence
+
+A bounded finalizer runs after the original raw profile has been written, or after a
+capture error. It reads the browser's existing Navigation and Resource Timing buffers,
+including named Server-Timing phases, and writes a separate evidence file. It does not
+re-request a resource, add a profiling listener, change an admission, or earn a retry.
+The original profiler source, raw results and recorder are otherwise preserved. The
+workflow copies existing server logs after all captures with the current log settings.
+
+Use requestStart minus startTime for pre-request elapsed time, responseStart minus
+requestStart for request wait, and the reported srv phase for server wall time. Their
+difference cannot distinguish transport from scheduling. Keep missing fields explicit.
+The parsed Server-Timing header ends at response start; default logs may omit faster
+requests and may capture a later body-completion interval. Post-profile evidence adds
+bounded teardown work before the next trial. The normal quiet-load check still applies.
+
+Evidence and Authority
+
+Retain the protocol, every driver and harness input, source and tree identity, both
+wheel hashes, host/build/dependency identity, corpus marker, all raw attempts and
+tallies, sample brackets, backend and browser ledgers, stock verdict, pair analysis,
+age-admission reports and compressed metadata manifests, and SHA256SUMS. A refusal
+has its own report even if no backend process launches. Upload retained evidence on
+failure as the original workflow does. The workflow has contents: read, disabled
+checkout credential persistence, and no release publication step.
+
+<!-- This document follows common-doc-guidelines.md.
+See github.com/jlevy/practical-prose and review guidelines before editing.
+-->

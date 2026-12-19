@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Background freshness in the browser: what the Pulls panel asks to prefetch and when, and what
 // the pull-request page asks of the catalog, says of a record the catalog checked, and shows
 // when the head moved. Both controllers load whole from the production modules; the clock,
@@ -74,6 +75,7 @@ function panelRig(panel, { current = null } = {}) {
   // While `state.holdPrefetch` is set, a prefetch POST waits here until `release()`.
   const held = [];
   const opened = [];
+  const openRoutes = [];
   const timers = new Map();
   let model = null;
   // What the lane reports when the panel follows it: the item running, and the queue.
@@ -119,7 +121,12 @@ function panelRig(panel, { current = null } = {}) {
       reveal() {},
       open(route) {
         opened.push(route.number);
+        openRoutes.push(route);
+        // Opening a pull request replaces the address, which ends a landing.
+        state.landing = false;
       },
+      // Whether the address is a switch's landing on the list (main-tabs.js, openMainTab).
+      landing: () => state.landing === true,
       filterChanged() {},
     },
     { filter: "open", current },
@@ -128,6 +135,7 @@ function panelRig(panel, { current = null } = {}) {
     state,
     prefetches,
     opened,
+    openRoutes,
     controller,
     model: () => model,
     async release() {
@@ -150,6 +158,7 @@ function panelRig(panel, { current = null } = {}) {
 /** A pull envelope the catalog vouched for, from the recorded page answers. */
 function vouched(recorded, { checkedAt, fetchedAt }) {
   const envelope = structuredClone(recorded.current.body);
+  delete envelope.refresh_timing;
   envelope.state = "current";
   envelope.refreshing = false;
   envelope.fetched_at = fetchedAt;
@@ -231,10 +240,10 @@ function pageRig(page, envelope) {
 (async () => {
   const panel = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pulls-panel.js")).href
-  );
+  ).then(withOperationalRequests);
   const pageModule = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   const recorded = JSON.parse(
     fs.readFileSync(path.join(root, "tests/fixtures/github-pull-page-responses.json"), "utf8"),
   );
@@ -269,27 +278,27 @@ function pageRig(page, envelope) {
   assert.equal(facts.afterLanding.changed, false);
   assert.deepEqual(facts.afterLanding.files, [110, 111, 109]);
 
-  // The panel follows the lane it started: the row whose record it reads breathes, until
-  // the lane has nothing left.
-  const { FAST_POLL_MS } = await import(
-    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  // The panel follows the lane it started until the lane has nothing left, and the row
+  // whose record it reads stays still: a read ahead nobody asked for runs without a word.
+  const { PREFETCH_WATCH_MS } = await import(
+    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pulls-panel.js")).href
+  ).then(withOperationalRequests);
   shown.state.report = {
     running: { kind: "record", number: 111 },
     queued: [{ kind: "record", number: 109 }],
   };
-  await shown.fire(FAST_POLL_MS);
+  await shown.fire(PREFETCH_WATCH_MS);
   facts.breathingWhileRead = shown.model().refreshingRows ?? [];
-  // Offline, nothing breathes that cannot finish, and the panel stops following the lane.
+  // Offline, the panel stops following the lane.
   shown.state.online = false;
   shown.controller.onOffline();
   await settle();
   facts.breathingOffline = shown.model().refreshingRows ?? [];
   shown.state.online = true;
   shown.state.report = { running: null, queued: [] };
-  await shown.fire(FAST_POLL_MS);
+  await shown.fire(PREFETCH_WATCH_MS);
   facts.breathingAfter = shown.model().refreshingRows ?? [];
-  assert.deepEqual(facts.breathingWhileRead, [111]);
+  assert.deepEqual(facts.breathingWhileRead, []);
   assert.deepEqual(facts.breathingOffline, []);
   assert.deepEqual(facts.breathingAfter, []);
   shown.controller.dispose();
@@ -350,6 +359,98 @@ function pageRig(page, envelope) {
   // A scan still running asks nothing of its own, but a reader's landing still does.
   assert.deepEqual(quiet, { refreshing: 1, failed: 0, hidden: 0, offline: 0 });
 
+  // Read ahead of the tab while it is hidden: one files ask for the rows it draws first, in
+  // its order, with no records, and the same ask is not sent again by the next poll. A
+  // hidden panel not read ahead asks nothing.
+  const ahead = panelRig(panel);
+  await ahead.controller.start({ shown: false, refreshAhead: true });
+  await settle();
+  await ahead.controller.onVisibilityChange();
+  await settle();
+  facts.readAhead = ahead.prefetches;
+  assert.equal(ahead.prefetches.length, 1, "read ahead, the tab's first rows are asked for once");
+  assert.deepEqual(ahead.prefetches[0].records, []);
+  assert.equal(ahead.prefetches[0].changed, false);
+  assert.equal(ahead.prefetches[0].local, true, "a hidden tab spends no GitHub request");
+  assert.deepEqual(
+    ahead.prefetches[0].files,
+    Array.from({ length: panel.PREFETCH_FILES }, (_, index) => 120 - index),
+  );
+  // The stacks index arrives while the tab is still hidden (pull-stacks.js, `readAhead`):
+  // a stack of the newest row and the two at the list's end draws the three together at
+  // its end, so the rows the tab draws first are others, asked for again in the new order.
+  const { createStackIndex } = await import(
+    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-stacks.js")).href
+  ).then(withOperationalRequests);
+  ahead.controller.setStacks(
+    createStackIndex({
+      source: "https://github.com/octo/demo",
+      reader: "gh:octo-reader",
+      state: "current",
+      reason: null,
+      fetched_at: "2026-09-17T12:00:00Z",
+      fresh_for_s: 300,
+      refreshing: false,
+      last_refresh: null,
+      complete: true,
+      stacks: [
+        {
+          number: 101,
+          base_ref: "main",
+          open: true,
+          pulls: [101, 102, 120],
+          titles: ["Base", "Middle", "Top"],
+          authors: [null, null, null],
+          avatars: [null, null, null],
+        },
+      ],
+    }),
+  );
+  await settle();
+  facts.readAheadRegrouped = ahead.prefetches.at(-1).files;
+  // A switch to the tab lands on the first pull request it draws (`topPull`), which the
+  // stack moved: #120 is drawn with its stack at the end, so #119 is first.
+  facts.topPull = ahead.controller.topPull();
+  assert.equal(facts.topPull, 119);
+  assert.equal(ahead.prefetches.length, 2, "regrouped, the tab's first rows are asked again");
+  assert.equal(ahead.prefetches[1].local, true);
+  assert.deepEqual(
+    ahead.prefetches[1].files,
+    Array.from({ length: panel.PREFETCH_FILES }, (_, index) => 119 - index),
+    "the newest row, drawn with its stack further down, gives way to the next",
+  );
+  ahead.controller.dispose();
+  // A switch made before the list held a pull request landed on the list as a landing:
+  // the first paint with a pull request lands on the top one, replacing the list's address,
+  // once. A list shown without a landing opens nothing.
+  const landing = panelRig(panel);
+  landing.state.landing = true;
+  await landing.controller.start({ shown: true });
+  await settle();
+  facts.landedOnTop = landing.openRoutes.map(({ number, tab, replace }) => ({
+    number,
+    tab,
+    replace,
+  }));
+  assert.deepEqual(facts.landedOnTop, [{ number: 120, tab: "", replace: true }]);
+  await landing.controller.refresh?.();
+  await settle();
+  assert.equal(landing.opened.length, 1, "the landing replaces the list's address once");
+  landing.controller.dispose();
+  const unlanded = panelRig(panel);
+  await unlanded.controller.start({ shown: true });
+  await settle();
+  facts.shownWithoutLanding = unlanded.opened.length;
+  assert.equal(facts.shownWithoutLanding, 0);
+  unlanded.controller.dispose();
+  const parked = panelRig(panel);
+  assert.equal(parked.controller.topPull(), null, "a list not read yet lands on none");
+  await parked.controller.start({ shown: false });
+  await settle();
+  facts.hiddenNotReadAhead = parked.prefetches.length;
+  assert.equal(facts.hiddenNotReadAhead, 0);
+  parked.controller.dispose();
+
   // ── The pull-request page ───────────────────────────────────
 
   const { describePull, SLOW_POLL_MS } = pageModule;
@@ -360,14 +461,14 @@ function pageRig(page, envelope) {
   await view.controller.start();
   await settle();
   facts.firstRead = view.take();
-  facts.checked = view.model().freshness;
+  facts.checked = view.controller.refreshDetail();
   // A minute on, the record's check has lapsed: the page asks for the catalog's scan first,
   // then reads, and the read's 304 carries the next check in its header.
   view.state.now = Date.parse("2026-09-17T12:01:01Z");
   view.answer(304, "catalog 2026-09-17T12:01:01Z");
   await view.fire(SLOW_POLL_MS);
   facts.lapsedRead = view.take();
-  facts.checkedAfter304 = view.model().freshness;
+  facts.checkedAfter304 = view.controller.refreshDetail();
   // Within the window of that ask, nothing more is asked.
   view.state.now = Date.parse("2026-09-17T12:01:31Z");
   await view.fire(SLOW_POLL_MS);

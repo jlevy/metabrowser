@@ -1,6 +1,6 @@
-// A pull request's brief change line, the third line of its row in the Pulls column (mb-d0a3):
-// "21 A, 7 D, 15 M · +1,234 −567", with no file total, the chevron for its changed files before
-// it.
+// A pull request's brief change line, at the end of its row's run in the Pulls column
+// (mb-d0a3, mb-pw8t), after its number and a dot: its line totals alone, "+1,234 −567", with
+// no file total and no file statuses (mb-lqkb), the chevron for its changed files after it.
 //
 // What it says is what the row's own list of changed files sums to, the list its chevron
 // discloses, so the line and the tree under it agree: the server sums the cached list
@@ -12,8 +12,11 @@
 // When it is read, and what it costs:
 //
 // - Only for the rows the list draws, its rows in view and the window's overscan, in one
-//   request for all of them, when the browser is idle and once no comparison is being read, so
-//   a page's own read goes first (`keep.quiet`). A read is the cache alone: no GitHub call, no
+//   request for all of them, within a frame of their drawing (`LINE_IDLE_TIMEOUT_MS`,
+//   pulls-panel.js), beside any comparison a page is reading rather than behind it: a row
+//   drawn waits for its line, and a wait past the quiet period shows its placeholder. The rows it names are the window's once its
+//   rows are measured (`settle`), not the window first placed at estimated heights, which the
+//   measures move by a row or more. A read is the cache alone: no GitHub call, no
 //   Git, and no fetch. The lists themselves are the ones the Pulls tab already has read, the
 //   changed files its prefetch names for the rows in view and a reader's own expansions, so a
 //   row's line asks GitHub for nothing.
@@ -26,12 +29,11 @@
 //   into view or in a Pulls tab mounted again, has its line in the paint that draws it.
 //
 // A row waits for its line in the shell's pending placeholder, after the quiet period, so
-// nothing moves when the line arrives; the line's box is the row's third line, which is always
-// there, as the chevron is. A row whose list is not cached and is not being listed shows no
+// nothing moves when the line arrives; the line's box keeps the placeholder's room at the run's
+// end, which is always there, as the chevron is. A row whose list is not cached and is not being listed shows no
 // line and no placeholder.
 
 import { changeLineInput, createBoundedIndex } from "./change-lines.js";
-import { documentComparisons } from "./comparison-prefetch.js";
 
 export const PULL_FILES_SUMMARY_ROUTE = "/api/plugin/github/pull-files-summary";
 // The rows one read names, the server's MAX_SUMMARY_NUMBERS: more than a Pulls window mounts.
@@ -65,14 +67,13 @@ const RECENT = 8;
  *   deletions: number | null,
  *   exact: boolean,
  *   statuses: {status: string, count: number}[],
- *   size?: {state: string, pushed_bytes: number | null, diff_bytes: number | null} | null,
  * }} FilesSummary
  *
  * A row as the lane reads it: its number and its head commit as the list of pull requests
  * last said it.
  * @typedef {{number: number, head: string | null}} LineRow
  *
- * What a row's third line shows now: its line, its pending placeholder, or nothing.
+ * What a row's lines show now: its line, its pending placeholder, or nothing.
  * @typedef {{phase: "shown", summary: FilesSummary} | {phase: "waiting"} | {phase: "none"}} RowLineState
  *
  * What the document remembers of a row: the head it was read for, its last listed answer,
@@ -119,34 +120,7 @@ export function isFilesSummary(value) {
 }
 
 /**
- * The size a row's line ends with, "· 1.8 MB", what the pull request pushes, and the tooltip
- * saying what it is and its patch's size, or null while no size is kept for its list
- * (pull_files_summary.py, `size`). The number is bold in the line's ink, the dot muted and
- * kept with the totals before it, as the size line's are (docs/design-system.md, "Change Size
- * Line").
- *
- * @param {FilesSummary} summary
- * @param {(bytes: number) => string} formatSize
- * @returns {{parts: MetabrowserCountParts, tooltip: string, label: string} | null}
- */
-export function rowSize(summary, formatSize) {
-  const size = summary.size;
-  if (size?.state !== "measured" || typeof size.pushed_bytes !== "number") {
-    return null;
-  }
-  const pushed = formatSize(size.pushed_bytes);
-  const diff = typeof size.diff_bytes === "number" ? formatSize(size.diff_bytes) : null;
-  return {
-    parts: ["\u00a0", { separator: "·" }, " ", { number: pushed }],
-    tooltip:
-      `${pushed} compressed: what Git pushes for this pull request.` +
-      (diff === null ? "" : ` ${diff} raw diff: its patch, uncompressed.`),
-    label: `${pushed} compressed${diff === null ? "" : `, ${diff} raw diff`}`,
-  };
-}
-
-/**
- * The change line's input from a row's summary, built as a stack heading's is
+ * The change line's input from a row's summary, built as a stack's is
  * (change-lines.js), so a stack of one pull request draws the line its row draws.
  *
  * @param {FilesSummary} change
@@ -159,7 +133,8 @@ export function rowLineInput(change, breakdown) {
 
 /**
  * The change line's accessible name, which describes its row: what it is, and the line in
- * words once it is shown, as a stack's row says its line after its label (`stackGroupHint`).
+ * words once it is shown, as a stack's Stack Overview row says its line after its words
+ * (`wholeStackHint`).
  *
  * @param {string | null} words The line's `label`, or null while there is none.
  */
@@ -188,23 +163,29 @@ export const documentRowLines = createRowLineIndex();
  * The Pulls tab's lane for its rows' change lines.
  *
  * @param {{
- *   keep?: {quiet(): Promise<void>},
  *   index?: ReturnType<typeof createRowLineIndex>,
  *   read(numbers: number[], signal: AbortSignal): Promise<{status: number, body: unknown}>,
  *   schedule(callback: () => void): unknown,
  *   cancel(handle: unknown): void,
+ *   settle(): void,
  *   isVisible(): boolean,
  *   now(): number,
  *   changed(numbers: number[] | null): void,
- * }} deps `changed` repaints the rows named, or every row for null.
+ * }} deps `changed` repaints the rows named, or every row for null. `settle` brings the
+ *   rows drawn up to date, asking `want` again if they changed, before a read names them.
  */
 export function createRowLines(deps) {
-  const keep = deps.keep ?? documentComparisons;
   const index = deps.index ?? documentRowLines;
   /** @type {string | null} */
   let source = null;
   /** The rows the list draws, in its order, as last asked. @type {LineRow[]} */
   let drawn = [];
+  /**
+   * Rows the list does not draw yet whose lines are read as the drawn rows' are, named by
+   * `ahead`: the rows a reveal is about to draw.
+   * @type {LineRow[]}
+   */
+  let reading = [];
   /** @type {unknown} */
   let handle = null;
   /** @type {{numbers: number[], controller: AbortController} | null} */
@@ -263,8 +244,14 @@ export function createRowLines(deps) {
     }
     expireAwaiting();
     const queued = running === null ? [] : running.numbers;
-    return drawn
-      .filter((row) => !queued.includes(row.number) && !settled(row))
+    const seen = new Set();
+    // The rows drawn first: a row read ahead waits behind every row in view.
+    return [...drawn, ...reading]
+      .filter((row) => {
+        const fresh = !seen.has(row.number);
+        seen.add(row.number);
+        return fresh && !queued.includes(row.number) && !settled(row);
+      })
       .slice(0, MAX_SUMMARY_NUMBERS);
   }
 
@@ -276,6 +263,12 @@ export function createRowLines(deps) {
       return;
     }
     handle = deps.schedule(() => {
+      // The rows drawn as their window stands once measured, so one read names every row
+      // drawn: the browser can be idle between the frame that measured the rows of a window
+      // placed at `ROW_ESTIMATE_PX` and the one that draws it again at their heights, and the
+      // rows that frame adds would wait for a second read (mb-hb4a). While the handle is
+      // held, the `want` this asks for schedules nothing more.
+      deps.settle();
       handle = null;
       void run();
     });
@@ -292,11 +285,6 @@ export function createRowLines(deps) {
     const controller = new AbortController();
     running = { numbers, controller };
     try {
-      // Behind the reader: a comparison a page is reading goes first.
-      await keep.quiet();
-      if (controller.signal.aborted) {
-        return;
-      }
       const answer = await deps.read(numbers, controller.signal);
       if (controller.signal.aborted || asked !== source) {
         return;
@@ -403,7 +391,7 @@ export function createRowLines(deps) {
 
   return Object.freeze({
     /**
-     * What *row*'s third line shows now: its kept line, shown while a newer answer is read,
+     * What *row*'s lines show now: its kept line, shown while a newer answer is read,
      * until one replaces it; the placeholder while a read of it is coming or its list is being
      * listed; or nothing, when its list is not cached and nothing lists it.
      *
@@ -428,7 +416,7 @@ export function createRowLines(deps) {
     },
     /**
      * The rows the list draws, in its order, of *rowsSource*'s list. An ask replaces the last;
-     * the read on its way goes on. An empty ask, as a panel hidden asks, reads nothing more.
+     * the read on its way goes on. An empty ask, as a list with no rows drawn asks, reads nothing more.
      *
      * @param {LineRow[]} rows
      * @param {string | null} rowsSource
@@ -447,6 +435,28 @@ export function createRowLines(deps) {
         deps.cancel(handle);
         handle = null;
       }
+      next();
+    },
+    /**
+     * Rows the list will draw next, which a reveal is about to bring into view, read as the
+     * drawn rows are, behind them: the row a reader picked in Quick Search and the rows
+     * around it, so the page that opens on it, and the list that moves to it, find their
+     * lines read rather than a placeholder for each. An ask replaces the last, and an empty
+     * ask reads nothing more ahead.
+     *
+     * @param {LineRow[]} rows
+     * @param {string | null} rowsSource
+     */
+    ahead(rows, rowsSource) {
+      if (disposed) {
+        return;
+      }
+      if (rowsSource !== source) {
+        source = rowsSource;
+        awaiting.clear();
+        refusedAll = false;
+      }
+      reading = rows;
       next();
     },
     /**
@@ -524,6 +534,7 @@ export function createRowLines(deps) {
     dispose() {
       disposed = true;
       drawn = [];
+      reading = [];
       awaiting.clear();
       if (handle !== null) {
         deps.cancel(handle);

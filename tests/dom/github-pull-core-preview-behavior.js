@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // Exact production page/controller and route mount, with deferred provider/UI dependencies.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -120,10 +121,10 @@ async function heldPostCadence(page, full) {
     await settle();
     if (!waitCore) {
       // A stale cached record is already refreshing itself, so it offers no Refresh and
-      // the reader's press sends nothing; the automatic ask, held below, is the POST. The
-      // record keeps its plain age meanwhile.
-      assert.match(shown.freshness, /^Fetched .+ via GitHub CLI$/);
-      assert.equal(shown.revalidating, true);
+      // the reader's press sends nothing; the automatic ask, held below, is the POST. Stale
+      // by the clock alone, it is no news, and the page says nothing of it.
+      assert.equal(shown.freshness, null);
+      assert.equal(shown.revalidating, false);
       assert.equal(shown.canRefresh, false);
     }
     await advance(heldMs);
@@ -477,15 +478,14 @@ async function run() {
   };
   const page = await import(
     pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pull-page.js")).href
-  );
+  ).then(withOperationalRequests);
   const full = structuredClone(recorded.current.body);
   full.core_preview = null;
   full.pin = null;
   full.record.issue_comments = [];
   full.record.reviews = [];
   full.record.review_comments = [];
-  full.record.check_runs = [];
-  full.record.status = null;
+  full.checks = { ...full.checks, items: [] };
   full.record.comparison = null;
   full.record.unavailable = { comparison: "no_store" };
   full.record_revision = "f".repeat(64);
@@ -517,7 +517,15 @@ async function run() {
     refreshing: false,
     core_preview: null,
   };
-  let current = absent,
+  const pendingPrefetch = { ...absent, state: "pending", reason: null, refreshing: true };
+  const promotable = { ...pendingPrefetch, promotable_prefetch: true };
+  const latePrefetch = process.argv.includes("late-prefetch");
+  const initial = latePrefetch
+    ? pendingPrefetch
+    : process.argv.includes("prefetch")
+      ? promotable
+      : absent;
+  let current = initial,
     releasePost,
     settlementSignal,
     markdownRequests = 0;
@@ -581,7 +589,10 @@ async function run() {
     whenIdle: require("./sdk-idle-fixture.js").whenIdle,
     ensureKindAssets: async () => {},
     ...require("./sdk-ref-fixture.js").refHelpers(document),
-    formatAge: () => ({ label: "now", className: "age" }),
+    ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+      label: "now",
+      className: "age",
+    })),
     formatTimestamp: () => "now",
     navigation: { href: () => "/view/" },
     sourceKind: () => "filesystem",
@@ -598,11 +609,20 @@ async function run() {
     ready = true;
   });
   await settle();
-  assert.equal(
-    ready,
-    false,
-    "initial absence does not replace useful content before selected fetch",
-  );
+  assert.equal(ready, false, "an unresolved selection holds the previous useful content");
+  if (latePrefetch) {
+    assert.deepEqual(posts, [], "an ordinary pending refresh does not ask to promote");
+    assert.equal(
+      [...timers].some(([, task]) => task.delay === 0),
+      false,
+    );
+    current = promotable;
+    const poll = [...timers].find(([, task]) => task.delay > 0 && task.delay <= 1000);
+    assert.ok(poll, "the page keeps polling while the ordinary refresh is pending");
+    timers.delete(poll[0]);
+    poll[1].callback();
+    await settle();
+  }
   const ask = [...timers].find(([, task]) => task.delay === 0);
   assert.ok(ask);
   timers.delete(ask[0]);
@@ -640,13 +660,12 @@ async function run() {
   assert.equal(pendingReveal.length, 1, "revealed after the quiet period");
   assert.equal(pendingReveal[0].getAttribute("role"), "status");
   assert.equal(pendingReveal[0].getAttribute("aria-label"), "Loading comments and reviews");
-  // The header keeps the description's plain age, breathing while its details are fetched,
-  // in the note that ends the author's row (mb-ne91).
+  // The header shows progress while the full record is fetched.
   const statusLine = container.querySelector(".github-pull-note");
   const age = statusLine.querySelector(".github-pull-freshness");
-  assert.match(age.textContent, /^Description fetched .+ via GitHub CLI$/);
+  assert.equal(age.textContent, "Refreshing…");
   assert.ok(age.classes.has("mb-refreshing") && age.classes.has("mb-refreshing-muted"));
-  // Busy is the age's, never the note's or the header's, whose controls stay usable.
+  // Busy belongs to the progress text; the header controls stay usable.
   assert.equal(age.getAttribute("aria-busy"), "true");
   assert.equal(statusLine.getAttribute("aria-busy"), null);
   function land(tab) {
@@ -806,6 +825,7 @@ async function run() {
   assert.equal(container.dataset.corePreview, "false");
   assert.equal(container.querySelector(".github-pull-section-loading"), null);
   assert.equal(container.querySelector(".spinner"), null, "full arrival clears progress");
+  assert.equal(statusLine.hidden, true, "the settled record has no routine header note");
   const settledAge = container.querySelector(".github-pull-freshness");
   assert.ok(!settledAge.classes.has("mb-refreshing"), "and the age stops breathing");
   assert.equal(settledAge.getAttribute("aria-busy"), null, "with no busy attribute left behind");
@@ -839,13 +859,13 @@ async function run() {
   await cancelled.ready;
 
   current = structuredClone(recorded.current.body);
-  current.record.truncated = {
-    ...current.record.truncated,
-    check_runs: true,
-    issue_comments: true,
+  current.record.truncated = { ...current.record.truncated, issue_comments: true };
+  // The status's checks, its runs alone, cut at the list's bound.
+  current.checks = {
+    ...current.checks,
+    items: current.checks.items.filter((item) => item.kind === "run"),
+    truncated: true,
   };
-  current.record.status = null;
-  current.record.unavailable = { status: "fetch_failed" };
   window.location.pathname = checksRoute;
   const directChecks = new Element("main");
   const checksView = page.mountPullPage(directChecks, { number: 7, tab: "checks" }, mb);
@@ -856,9 +876,13 @@ async function run() {
     .find((tab) => tab.getAttribute("aria-selected") === "true");
   assert.equal(selectedChecks?.textContent, "Checks");
   assert.equal(selectedChecks?.getAttribute("href"), checksRoute);
-  // "1 success · 1 pending": its dot held to the count before it by a no-break space, and a
-  // comma said in the hidden dot's place, as the paragraph has no name in words (mb-vb51).
-  assert.match(checksBody.textContent, /1 success\u00a0·, {2}1 pending/);
+  // gh's headline, then "1 successful · 1 pending": its dot held to the count before it by a
+  // no-break space, and a comma said in the hidden dot's place, as the paragraph has no name
+  // in words (mb-vb51).
+  assert.match(
+    checksBody.textContent,
+    /Some checks are still pending: 1 successful\u00a0·, {2}1 pending/,
+  );
   const checksLine = checksBody
     .querySelectorAll(".github-pull-quiet")
     .find((line) => line.querySelectorAll(".summary-number").length > 0);
@@ -880,11 +904,27 @@ async function run() {
     ["1", "1"],
   );
   assert.match(checksBody.textContent, /tests \(3\.13\)/);
-  assert.match(checksBody.textContent, /Only some check runs are shown/);
-  assert.match(checksBody.textContent, /Commit statuses could not be read/);
-  assert.match(checksBody.textContent, /No conflicts with the base branch/);
+  // The pending check leads, as `gh pr checks` lists it, in the pending tone, its chip the
+  // checks' circle for its bucket (pull-readiness.js, `checkBadge`).
+  assert.deepEqual(
+    checksBody
+      .querySelector(".github-pull-checks")
+      .querySelectorAll(".github-pull-badge")
+      .map((badge) => [badge.dataset.bucket, badge.dataset.tone, badge.textContent]),
+    [
+      ["pending", "attention", "In progress"],
+      ["pass", "success", "Success"],
+    ],
+  );
+  // One note for the checks: the list was cut short, and still shows what it holds.
+  assert.match(checksBody.textContent, /Only some checks are shown\./);
+  // The Merge status section says the server's conflicts requirement, in its words.
+  assert.match(
+    checksBody.querySelector(".github-pull-merge-status").textContent,
+    /No merge conflicts with topic\./,
+  );
   assert.doesNotMatch(checksBody.textContent, /Only some comments are shown|It no longer does/);
-  const checkLinks = checksBody.querySelectorAll("a[href]");
+  const checkLinks = checksBody.querySelector(".github-pull-checks").querySelectorAll("a[href]");
   assert.equal(checkLinks.length, 2);
   for (const link of checkLinks) {
     assert.equal(link.getAttribute("target"), "_blank");
@@ -894,15 +934,27 @@ async function run() {
     page.conversationKey(page.describePull(current, { number: 7, tab: "", nowMs: Date.now() })),
     page.conversationKey(
       page.describePull(
-        {
-          ...current,
-          record: { ...current.record, check_runs: [], status: null, unavailable: {} },
-        },
+        { ...current, status: null, readiness: null, checks: null },
         { number: 7, tab: "", nowMs: Date.now() },
       ),
     ),
-    "only check data changed, so Conversation can keep its rendered discussion",
+    "only the status changed, so Conversation can keep its rendered discussion",
   );
+  // A status read that failed, with nothing of this head kept, says so over the checks.
+  const unread = page.describePull(
+    { ...current, checks: null, readiness: null, status_unavailable: "gh_failed" },
+    { number: 7, tab: "checks", nowMs: Date.now() },
+  );
+  assert.deepEqual(
+    [unread.checks, unread.checkNotes, unread.readiness],
+    [null, ["Checks could not be loaded."], null],
+  );
+  // Checks of another head are none of this one's.
+  const other = page.describePull(
+    { ...current, checks: { ...current.checks, head: "f".repeat(40) } },
+    { number: 7, tab: "checks", nowMs: Date.now() },
+  );
+  assert.equal(other.checks, null);
   const checkResults = { route: checksRoute, links: checkLinks.length, empty: true, pending: true };
   checksView.dispose();
   window.location.pathname = "/pull/7";
@@ -1191,6 +1243,7 @@ async function run() {
   const functions = [
     "claimPreview",
     "finishRetainedPullPage",
+    "startPreviewAtTop",
     "renderPreviewHtml",
     "renderPreviewNode",
   ].map(
@@ -1210,7 +1263,8 @@ async function run() {
     oldCancelled = 0,
     active = null;
   const shell = {
-    window: {},
+    // startPreviewAtTop reads the address each install commits.
+    window: { location: { pathname: "/pulls/1" } },
     document: { getElementById: () => pane },
     pullPageHost: {
       release() {

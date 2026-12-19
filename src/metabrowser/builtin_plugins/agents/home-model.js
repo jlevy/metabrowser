@@ -105,14 +105,14 @@ export function sizeBars(buckets, formatSize) {
  */
 export function progressView(progress, formatInteger) {
   if (progress.state === "error") {
-    return { phase: "error", text: "Reading the sessions failed." };
+    return { phase: "error", text: "Could not read the sessions." };
   }
   if (progress.complete) {
     return {
       phase: "complete",
       text:
         progress.failed > 0
-          ? `Session indexing finished. ${formatInteger(progress.failed)} could not be read.`
+          ? `${formatInteger(progress.failed)} ${progress.failed === 1 ? "session" : "sessions"} could not be read.`
           : "Session details indexed.",
     };
   }
@@ -131,7 +131,9 @@ export function progressView(progress, formatInteger) {
 
 /**
  * How long ago, in the one unit a reader wants: seconds under a minute, then minutes,
- * hours, and days.
+ * hours, and days, for a freshness sentence, "Checked 3 min ago." An age a row or a fact
+ * shows is the shell's one age builder's, `metabrowser.ageLabelHtml`, in its freshness ink
+ * (docs/design-system.md, "Age").
  *
  * @param {number | null | undefined} then Unix seconds.
  * @param {number} now Unix seconds.

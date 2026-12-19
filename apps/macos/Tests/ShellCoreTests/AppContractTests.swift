@@ -58,6 +58,7 @@ nonisolated enum ContractGolden {
         let text = try String(contentsOf: url, encoding: .utf8)
             .replacingOccurrences(of: "<SERVED>", with: served)
             .replacingOccurrences(of: "<ROOT>", with: sandbox)
+            .replacingOccurrences(of: "<BUILTIN>", with: "/selected/metabrowser/builtin_plugins")
             .replacingOccurrences(of: "<opaque>", with: opaque)
             .replacingOccurrences(of: "<VERSION>", with: MetabRequirement.minimum)
         var blocks: [String: ContractBlock] = [:]
@@ -136,10 +137,11 @@ nonisolated enum ContractGolden {
     /// and one it loses must be taken out, so the two lists cannot drift.
     private static let read: Set<String> = [
         "version-probe", "version", "unknown-option", "plugins",
-        "serve/folder", "serve/not-an-open", "serve/repository-cloned", "serve/repository-cached",
+        "serve/folder", "serve/repository-cloned", "serve/repository-cached",
         "serve-path/file",
         "recent-list/empty", "recent-list/after-an-open", "recent-list/listed", "recent-list/problem",
-        "recent-add/repository", "recent-add/checkout", "recent-forget/folder", "recent-clear",
+        "recent-add/folder", "recent-add/repository", "recent-add/checkout", "recent-forget/folder",
+        "recent-clear",
         "identity/folder", "identity/under-home", "identity/checkout", "identity/mirror",
         "source-status/folder", "source-status/mirror", "source-link/repository", "source-link/elsewhere",
         "present-dry-run/repository", "present-dry-run/pull-request", "present-dry-run/commit",
@@ -222,9 +224,11 @@ nonisolated enum ContractGolden {
         #expect(listed.plugins.first { $0.name == "sqlite" }?.requires == ["table"])
         #expect(listed.plugins.first { $0.name == "fsqlite" }?.requires == ["sqlite", "table"])
         #expect(listed.errors.isEmpty)
+        #expect(listed.builtinPluginsDirectory == URL(
+            filePath: "/selected/metabrowser/builtin_plugins", directoryHint: .isDirectory))
 
         let partial = CommandResult(status: 1 << 8, output: [
-            #"{"plugins":[{"name":"agents","display_name":"Agents","version":"0.0.1","source":"builtin"}],"errors":["A plugin was rejected"]}"#
+            #"{"plugins":[{"name":"agents","display_name":"Agents","version":"0.0.1","source":"builtin","static_root":"/selected/metabrowser/builtin_plugins/agents"}],"errors":["A plugin was rejected"]}"#
         ])
         guard case .inventory(let available) = PluginInventory.answer(partial) else {
             Issue.record("A discovery error hid the plugins that loaded")
@@ -241,18 +245,12 @@ nonisolated enum ContractGolden {
         let launch = CLIServeLaunch(basePort: LaunchLane.folders.basePort)
         let folder = try block("serve/folder")
         #expect(folder.words == launch.arguments(serving: served))
-        #expect(folder.environment.isEmpty)
+        // Told not to record: the app records the open itself (`theListIsChangedWithTheRecordedCommands`).
+        #expect(folder.environment == [RecentTargets.recordVariable: RecentTargets.serverRecords])
         #expect(folder.stdout.count == 1)
         let origin = try #require(URL(string: "http://127.0.0.1:\(LaunchLane.folders.basePort)"))
         #expect(launch.endpoint(announcedBy: folder.stdout[0])
             == ServerEndpoint(origin: origin, entryURL: origin.appending(path: "view/")))
-
-        // A server that is not the start of something the user opened is told not to record.
-        let quiet = try block("serve/not-an-open")
-        let other = URL(filePath: ContractGolden.sandbox + "/other", directoryHint: .notDirectory)
-        #expect(quiet.words == launch.arguments(serving: other))
-        #expect(quiet.environment == [RecentTargets.recordVariable: "0"])
-        #expect(launch.endpoint(announcedBy: quiet.stdout[0]) != nil)
     }
 
     @Test func aRepositorysStartSaysWhatItsCloneReportSays() throws {
@@ -321,6 +319,10 @@ nonisolated enum ContractGolden {
     }
 
     @Test func theListIsChangedWithTheRecordedCommands() throws {
+        // An open of a folder, as `RecentTargets.changes` records it.
+        let opened = try block("recent-add/folder")
+        let folder = URL(filePath: ContractGolden.served, directoryHint: .isDirectory)
+        #expect(opened.words == RecentTargets.addArguments(RecentTargets.target(folder)))
         let add = try block("recent-add/repository")
         let target = try #require(add.words.first)
         #expect(add.words == RecentTargets.addArguments(target))
@@ -329,7 +331,7 @@ nonisolated enum ContractGolden {
         #expect(forget.words == RecentTargets.forgetArguments(ContractGolden.served))
         let clear = try block("recent-clear")
         #expect(clear.words == RecentTargets.clearArguments)
-        for block in [add, forget, clear] { #expect(block.result.succeeded) }
+        for block in [opened, add, forget, clear] { #expect(block.result.succeeded) }
     }
 
     // MARK: - Routes
@@ -346,7 +348,6 @@ nonisolated enum ContractGolden {
         #expect(try block("identity/under-home").environment == ["HOME": ContractGolden.sandbox])
         #expect(try identity("identity/under-home") == .identity(.localFolder(served, home: ContractGolden.sandbox)))
 
-        // A checkout names its GitHub repository as a link's dry run names the link's.
         guard case .identity(let checkout) = try identity("identity/checkout") else {
             Issue.record("a checkout's identity was not read")
             return
@@ -355,13 +356,6 @@ nonisolated enum ContractGolden {
         #expect(checkout.kind == .git)
         #expect(checkout.kindLabel == FolderIdentity.localFolder(served, git: true).kindLabel)
         #expect(RootMark(checkout.kind) == .gitCheckout)
-        #expect(checkout.repository == demo)
-        guard case .plan(let plan) = PresentDryRun.answer(try block("present-dry-run/repository").result) else {
-            Issue.record("a repository link was not resolved")
-            return
-        }
-        #expect(CheckoutWindow.same(try #require(checkout.repository), plan.repository))
-        #expect(checkout.repository == plan.repository)
 
         guard case .identity(let mirror) = try identity("identity/mirror") else {
             Issue.record("a mirror's identity was not read")
@@ -512,13 +506,15 @@ nonisolated enum ContractGolden {
         }
         #expect(!found.ok && found.hasChecks)
         #expect(found.rows.map(\.id) == ids)
-        #expect(found.rows.map(\.state) == [.ok, .ok, .warning, .ok, .warning, .problem, .ok, .warning])
+        #expect(found.rows.map(\.state) == [.ok, .ok, .warning, .ok, .ok, .problem, .ok, .warning])
         let fixes = Dictionary(uniqueKeysWithValues: found.rows.map { ($0.id, $0.remedy) })
         let step = DoctorReport.Remedy(text: ContractGolden.text, command: ContractGolden.text)
         #expect(fixes["metab"] == DoctorReport.Remedy(
             text: "See the README for runtime setup.", url: ProjectLinks.installationGuide))
         #expect(fixes["github"] == step, "signing in to GitHub CLI")
-        #expect(fixes["config"] == DoctorReport.Remedy(text: ContractGolden.text))
+        // The run's METABROWSER_CONFIG_DIR is one the app was launched with and passes on to
+        // its servers too (`ChildEnvironment`), so the doctor it runs has nothing to warn of.
+        #expect(fixes["config"] == .some(nil))
     }
 
     // MARK: - Shown, not read

@@ -1,12 +1,10 @@
 # Repository Cache
 
-**Status:** Built: the cache and configuration roots, the `f03` layout and its
-migrations from `f01` and `f02`, source and store identity, the SoftSchema record
-contracts, owner-only storage, the lock hierarchy and side locks, the runtime probe, the
-startup sweep of staging, and the read-only `/api/cache/` routes.
-Planned: size accounting and a purge command for repository stores, which the
-[thin-mirror plan](../specs/done/plan-2026-09-23-v012-thin-mirror.md) defers until after
-the alpha.
+**Status:** Built: owner-only cache and configuration roots, source and store identity,
+the `f04` layout, migrations from earlier layouts, the runtime filesystem probe, and
+read-only `/api/cache/` routes.
+The cache has a use lease and
+[local inspection and cleanup commands](../../reference-cli.md#repository-cache-cleanup).
 
 The repository cache holds what Metabrowser keeps about a Git source it browses from a
 URL: a worktree-free Git store for each repository, the records that name it, and the
@@ -15,9 +13,8 @@ Everything in it can be rebuilt from its origin.
 Clearing it loses offline reading and fetched metadata, never configuration.
 How a store is filled and kept current is in
 [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md); the GitHub
-plugin’s records are in [GitHub Pull Requests](arch-github-pull-requests.md); what a
-pinned revision serves is in
-[Source Sessions and Pins](arch-source-sessions-and-pins.md).
+plugin’s records are in [GitHub Pull Requests](arch-plugin-github.md); what a pinned
+revision serves is in [Source Sessions and Pins](arch-source-sessions-and-pins.md).
 
 ## Cache and Configuration Directories
 
@@ -25,16 +22,22 @@ Cache and configuration have separate roots with separate lifecycles, following 
 [uv storage](https://docs.astral.sh/uv/reference/storage/) convention.
 `application_cache` and `configuration_directory` in `home.py` resolve them from a flag,
 then an environment variable, then the XDG base directory, then the default; the
-user-facing order is in [Storage locations](../../command-line.md#storage-locations).
+user-facing order is in [Storage locations](../../reference-cli.md#storage-locations).
 
 - **Exact or base:** an application override names the exact directory; an XDG variable
   names a base, to which `metabrowser` is appended.
   An environment override must be a nonempty absolute path without `..` components, and
   a relative flag is anchored to the working directory.
 - **No side effects:** resolution creates nothing.
-  Browsing a local folder never resolves, imports, or initializes the cache, and reads
-  no `config.yml`: the server imports only the cache route table at startup
-  (`cache/routes.py`), and each handler imports the rest when it is requested.
+  Browsing a local folder never resolves or initializes the cache.
+  Its inventory setting is read through the bounded lightweight config reader, without
+  importing the cache contracts: the server imports only the cache route table at
+  startup (`cache/routes.py`), and each handler imports the rest when it is requested.
+  The reader uses `home.py` to refuse unsafe storage without changing it; unavailable
+  operator storage leaves the inventory on its code default, while the explicit settings
+  command reports the storage problem.
+  Malformed readable overrides remain errors.
+  `tests/test_user_settings.py` exercises these boundaries.
   Serving a folder writes one file in the configuration directory, its entry among the
   [recent targets](arch-recent-targets.md), through `home.py` alone;
   `test_local_browsing_in_process_never_calls_the_application_cache` holds both.
@@ -42,8 +45,12 @@ user-facing order is in [Storage locations](../../command-line.md#storage-locati
   symlinked ancestors included, so deleting the cache cannot remove configuration.
 - **Configuration is the user’s:** `config.yml` is created once by atomic create-only
   publication and is never rewritten by cache creation or migration.
-  Unknown settings and comments survive, and a file that cannot be parsed is refused,
-  never replaced. Its format version is independent of the cache’s.
+  The [settings CLI](../../reference-cli.md#global-settings) deliberately updates one
+  override under a lock in the configuration directory, rereads the record while holding
+  that lock, preserves unrelated keys and comments, and publishes atomically.
+  Cache creation never rewrites configuration.
+  A file that cannot be parsed is refused, never replaced.
+  Its format version is independent of the cache’s.
 - **No durable data:** a feature that needs state that cannot be rebuilt chooses a data
   directory of its own; it does not put it in the cache.
 
@@ -58,7 +65,9 @@ Its module docstring states each rule and the threat it answers; in short:
 - the root and every entry below it have no group or other permissions and no ACL entry
   for another principal, and a regular file has one link;
 - entries are reached by directory descriptor with `O_NOFOLLOW` and judged again on the
-  opened descriptor, on every call;
+  opened descriptor, on every call (with `PrivateDirectory.verify_entry` providing an
+  FD-free `os.stat` and macOS link-ACL check for live SQLite WAL connections whose POSIX
+  locks would drop on any extra `open()` or `close()`);
 - an entry the user owns that has become shared is tightened, with a warning, except
   where a caller must change nothing: the read routes ask for `shared="refuse"` and are
   refused instead; and
@@ -71,8 +80,9 @@ an API envelope; the path stays on the exception for the CLI to print.
 A malformed environment override and a layout from a newer release are refused with
 remedies of their own.
 A root other users can read refuses cache hits as well as new acquisitions.
-A root the current user cannot write still serves cached sources, because reads take no
-lock, and refuses only new ones.
+A root the current user cannot write can still serve cached sources by opening the
+existing use lease without writing.
+It refuses acquisitions that need to write.
 `cli-cache-repair-guidance.txt` and `cli-cache-readonly-miss.txt` pin both.
 
 ## Layout
@@ -94,7 +104,9 @@ lock, and refuses only new ones.
     source.yml
     state.yml
     store-alias.yml
-    pulls/                      provider records
+    pulls/                      provider SQLite WAL catalog and blobs/
+      catalog.sqlite3           catalog, pull_status, pull_ops, repo_ops, blob_meta
+      blobs/<h[0:2]>/<h>.json   Model 3 content-addressed Tier 2 JSON blobs
   repos/<store key>/            one per Git database
     repository.git/
     store.yml
@@ -103,7 +115,20 @@ lock, and refuses only new ones.
     change-sizes/               measured change sizes
     github-pull-manifest-<slot>.epoch
   plugins/<plugin>/             a plugin's own cache, which Metabrowser never reads
+    pdf/previews/<key>.png      the pdf plugin's first-page previews
 ```
+
+The **previews** area is the `pdf` plugin’s (`builtin_plugins/pdf/preview_store.py`).
+Each entry is the PNG of a PDF’s first page, named by a key that hashes what it was
+drawn from: the content (a pin’s or a comparison’s blob ID, or a folder file’s SHA-256,
+which the plugin remembers by path, size, modification time, and inode), the renderer’s
+version, and the size it was fitted to.
+So an entry is never stale, only unused, and the same bytes are drawn once, under one
+key, whichever file holds them.
+Reads and writes go through the owner-only helpers below; a read marks its entry used by
+moving its modification time, and each write evicts the entries used longest ago until
+the area is within `AREA_MAX_BYTES` and `AREA_MAX_ENTRIES`, which say beside them what
+set them. A PDF whose preview failed is remembered in the process, not here.
 
 A **source** is a repository as addressed and what its provider said about it; a
 **repo** is Metabrowser’s own Git copy of it and what was computed from that copy.
@@ -149,11 +174,13 @@ A home that is `f01` is renamed once, straight to its `f03` names, and the step 
 `f02` that follows finds nothing left to rename.
 The two have different consumers.
 `f01` is released data, since v0.12.0 wrote it.
-`f02` was never released: it exists only in the homes of development builds, so the code
-that recognises its store keys is deleted before the release that carries `f03`
-(`mb-t7wx`). Each entry is renamed where it stands, and a store is moved into `repos/`
-by the same atomic, no-replace rename that respells its key; the skeleton has made
-`repos/` already, so the parent is not renamed in one step.
+`f02` is released data too.
+No release ended on it, but v0.13.0 upgrades an `f01` home through it and records the
+layout after each step, so an upgrade stopped between the two leaves `f02` on disk.
+The code that recognises its store keys therefore stays for as long as such a home can
+exist (`mb-t7wx`). Each entry is renamed where it stands, and a store is moved into
+`repos/` by the same atomic, no-replace rename that respells its key; the skeleton has
+made `repos/` already, so the parent is not renamed in one step.
 Sources go first: `source.yml` records its slug and validates it against the identity,
 and `f03` spells a slug in a way a `RepositorySource/v1` record cannot hold, so the
 record is a new contract, `/v2`. The migration reads the old record as the YAML it is
@@ -368,13 +395,20 @@ processes.
 
 ### Provider Records
 
-The files under `sources/<slug>/pulls/`, a store’s `github-pull-manifests/`, and its
-`github-pull-manifest-<slot>.epoch` files belong to the GitHub plugin and are not
-SoftSchema contracts.
-Nothing in the cache enumerates them, so the layout, probe, sweep, and `/api/cache/`
-projections leave them alone.
-[GitHub Pull Requests](arch-github-pull-requests.md#files-beside-a-source) lists them
-and how each is written.
+`sources/<slug>/pulls/` (`catalog.sqlite3` and `blobs/`), a store’s
+`github-pull-manifests/`, and its `github-pull-manifest-<slot>.epoch` files belong to
+the GitHub plugin and are not SoftSchema contracts.
+`cache/provider_blobs.py` implements the reusable Model 3 (Write-Ahead Blob,
+Pointer-Last) `ProviderBlobStore` used for Tier 2 blobs: Step 1 stages content-addressed
+private `0600` blobs lock-free outside SQLite with no-replace rename and an ABA
+`utimensat` dedup guard; Step 2 commits `blob_meta` pointers and caller CAS
+preconditions inside a short WAL `BEGIN IMMEDIATE` transaction; Step 3 performs
+best-effort unlink of replaced unreferenced blobs, backed by explicit grace-period
+orphan GC (`ORPHAN_GRACE_S`, `GC_MAX_UNLINKS_PER_SWEEP`) on write/maintenance paths and
+zero disk mutations on `GET`. Nothing in the core repository cache enumerates provider
+records, so the layout, probe, sweep, and `/api/cache/` projections leave them alone.
+[GitHub Pull Requests](arch-plugin-github.md#files-beside-a-source) lists them and how
+each is written.
 
 A store’s `change-sizes/` holds the sizes of changes measured in it, by the head
 commit’s first two hexadecimal digits, one file each
@@ -396,13 +430,13 @@ umask `077`. These invariants hold for every store:
   of its own, and deletes one only in an overlay’s sweep of refs whose objects the
   lender collected;
 - no operation runs `gc`, `prune`, or `repack`, so a commit in a store stays readable
-  and a reader needs no lock; and
+  and a reader needs only the shared cache-use lease; and
 - a **full** store holds every object it fetched, while an **overlay** store borrows a
   named checkout’s objects through `objects/info/alternates` and holds what that lacks
   ([The Lending Checkout](arch-mirror-acquisition-and-refresh.md#the-lending-checkout)).
 
 `open_revision` in `cache/repository_store.py` proves a commit is in a published store
-and returns its `GitRevisionSubject`, writing nothing and holding no lock.
+and returns its `GitRevisionSubject` under the shared cache-use lease.
 Every store read runs under `STORE_READ_POLICY` in `git/process.py`, which isolates the
 user’s configuration and attributes, takes attributes from the store’s empty tree, and
 sets `GIT_NO_LAZY_FETCH=1`, though a store has no promisor remote; and with
@@ -449,13 +483,37 @@ Side locks sit outside the order and are only tried without blocking:
   Git processes that write the store inherit its descriptor, so it stays held while any
   of them runs, even after the process that took it has died.
 
-Every acquisition is its own `open()` of the lock file, and descriptors are never shared
-or duplicated, because `flock` state belongs to the open file description and a request
-through a duplicate is granted rather than refused.
+Independent acquisitions each open the lock file themselves.
+A `flock` belongs to its open file description, so an attempt through a duplicate
+already owns the lock.
 No lock blocks a thread that runs an event loop (`_acquire` refuses it); blocking
-sections run in worker threads through `run_lock_section`. No lock protects a reader.
-A lock file found shared with another principal is replaced only while its old lock is
-held.
+sections run in worker threads through `run_lock_section`.
+
+The cache-use lease sits outside the writer hierarchy.
+A participating process holds it shared from its first cache use through the lifetime of
+its cache-backed work.
+Git children that read or write the cache can inherit the lease.
+Cleanup must acquire the same stable inode exclusively before applying.
+A read-only hit opens the existing lease and writes nothing.
+`f04` records admission to this protocol.
+Stop older clients before changing the cache and use separate roots for builds that lack
+the lease.
+
+Local SQLite caches owned by Metabrowser (`cache/local_sqlite.py`, used by the GitHub
+pull-request catalog, operational sidecar tables, `blob_meta`, and SoftSchema’s
+collection index) run in WAL mode through `LocalSqlitePool` rather than holding
+`cache/locks.py` `flock` around ordinary reads and writes.
+Each database keeps at most one pooled writer and one pooled reader per process, runs
+writes in explicit `BEGIN IMMEDIATE` transactions with bounded `SQLITE_BUSY` retry, and
+tears down cleanly with `PRAGMA optimize` when `cache_use_scope` exits.
+Tier 2 provider JSON blobs pair `blob_meta` with `ProviderBlobStore`
+(`cache/provider_blobs.py`), eliminating `source_alias_lock` from the GitHub plugin
+completely. Coarse maintenance (`VACUUM`, catalog initialization or replacement,
+`clear_pulls`, and passive checkpoints on SQLite builds older than
+`AUTOCHECKPOINT_MIN_LIBRARY`) serializes through `DirLock`, an atomic `mkdir` directory
+lock carrying an `owner.json` lease with host, boot ID, PID, PID start time, heartbeat,
+and release token. Core Git store locks (`home.lock`, source-alias, store, fetch,
+staging, and `use.lock`) remain kernel `flock`.
 
 `tests/fixtures/repository-cache/state-machines.json` freezes the hierarchy, the side
 locks, the lock sequences, and the startup sweep’s machine.
@@ -483,29 +541,35 @@ holding the lock every writer of that path takes, using the platform’s no-repl
 only visibility commit; acquisition holds the alias lock and then the store lock from
 the store’s rename through the alias write, which `tests/test_cache_publish.py` checks.
 
-Nothing deletes or moves a published store or source, except a layout migration.
-A store that no alias names, which a crash between the two renames leaves, stays until
-the next acquisition of its source reuses it (`cli-cache-orphan-kept.txt`). The only
-deletion is the startup sweep in `cache/reclaim.py`: under the home lock it lists the
-staging entries, releases the lock, and deletes each entry whose liveness lock is free,
-along with lock files whose entry is gone.
+A store that no alias names stays available for reuse until explicitly cleaned
+(`cli-cache-orphan-kept.txt`). The startup sweep in `cache/reclaim.py` lists staging
+entries under the home lock, then deletes entries whose liveness lock is free after
+releasing the home lock.
 Liveness is the lock, never age, since no age tells a slow clone from a dead one.
 The GitHub plugin removes its own records on request
-([cache-clear](arch-github-pull-requests.md#clearing-the-cache)).
+([cache-clear](arch-plugin-github.md#clearing-the-cache)).
+
+An explicit cleanup verifies the requested payloads under the exclusive lease, moves
+them into a private area on the same volume, and removes the detached entries.
+An interrupted run leaves the detached payloads available for the next cleanup to
+finish. The root and its stable lock files remain in place.
+Removing a store keeps any source aliases, which appear dangling until reacquisition.
+Configuration and Open Recent live outside the cache.
+See the [cleanup plan](../specs/done/plan-2026-12-01-cache-cleanup-cli.md).
 
 ## Read-Only Cache Routes
 
 `/api/cache/layout`, `/api/cache/sources`, `/api/cache/source/<slug>`, and
-`/api/cache/stores` make the cache inspectable through `metab --api`, so it needs no
-inspection command of its own.
+`/api/cache/stores` expose logical cache state through `metab --api`. Use
+`metab --cache-list` for local disk-usage and activity information.
 A store row carries its `key`, the directory name below `repos`, which is also what a
 page continues after, and the `id` its `store.yml` records, which is `null` when that
 record cannot be read.
 `cache/projection.py` builds them:
 
 - each request resolves the roots and never creates them; a missing root is `absent`;
-- reads take no lock and ask for `shared="refuse"`, so a cache hit answers from a root
-  the process cannot write and nothing is tightened to answer a request;
+- reads use the shared cache lease and ask for `shared="refuse"`, so a cache hit answers
+  from a root the process cannot write without tightening permissions;
 - a format the release would refuse is refused the same way, as a typed, path-free
   `CacheError`, and a damaged entry is listed beside the readable ones with its reason;
 - enumeration and record reads are bounded (`MAX_DIRECTORY_ENTRIES`,

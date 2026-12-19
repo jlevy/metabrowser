@@ -19,6 +19,7 @@ from kpress import (
 from kpress import (
     runtime as kpress_runtime,
 )
+from kpress.models import KPressAsset
 from starlette.testclient import TestClient
 
 from metabrowser import kpress_adapter, server
@@ -83,11 +84,14 @@ def test_prepare_browser_assets_resolves_the_two_shell_dependencies(monkeypatch)
 
     fake_runtime = SimpleNamespace(
         KPressAssetNotFoundError=RuntimeAssetNotFoundError,
-        get_static_asset=lambda path: resolved.append(path),
+        get_static_asset=lambda path: (
+            resolved.append(path)
+            or KPressAsset(content=b"fixture", media_type="text/css", etag='"fixture"')
+        ),
     )
     monkeypatch.setattr(kpress_adapter, "_kpress_runtime", fake_runtime)
 
-    kpress_adapter.prepare_browser_assets()
+    kpress_adapter.prepare_browser_assets(precompress=False)
 
     assert resolved == [
         "fonts/source-sans-3-latin-wght-normal.woff2",
@@ -111,7 +115,7 @@ def test_prepare_browser_assets_preserves_missing_asset_context(monkeypatch) -> 
     monkeypatch.setattr(kpress_adapter, "_kpress_runtime", fake_runtime)
 
     try:
-        kpress_adapter.prepare_browser_assets()
+        kpress_adapter.prepare_browser_assets(precompress=False)
     except kpress_adapter.KPressAssetNotFoundError as exc:
         assert str(exc) == "not found: source-sans.woff2"
         assert exc.__cause__ is missing
@@ -138,7 +142,7 @@ def test_kpress_render_invalid_request_maps_to_400(tmp_path: Path, monkeypatch) 
     assert response.status_code == 400
     payload = _json_body(response)
     assert payload["type"] == "kpress_render_error"
-    assert payload["error"] == "Invalid KPress render request"
+    assert payload["error"] == "This document could not be rendered."
     assert "Unsupported KPress print profile" in payload["detail"]
     assert payload["diagnostics"] == ["Unsupported KPress print profile 'bogus'"]
 
@@ -183,7 +187,8 @@ def test_kpress_render_rejects_oversized_transformed_source(tmp_path: Path) -> N
     )
 
     assert response.status_code == 413
-    assert response.json()["error"] == "Transformed source exceeds safety limits"
+    assert response.json()["error"] == "This document is too large to render."
+    assert response.json()["detail"] == "Transformed source exceeds safety limits"
 
 
 def test_kpress_render_rejects_invalid_transformed_source_fields(tmp_path: Path) -> None:
@@ -208,12 +213,13 @@ def test_kpress_render_rejects_invalid_transformed_source_fields(tmp_path: Path)
     )
 
     assert invalid_profile.status_code == 400
-    assert invalid_profile.json()["error"] == "Invalid render body fields"
+    assert invalid_profile.json()["error"] == "This document could not be rendered."
+    assert invalid_profile.json()["detail"] == "Invalid render body fields"
     # A falsy non-string profile is malformed, as it is for export, rather than
     # silently selecting the default profile.
     assert [response.status_code for response in falsy_profiles] == [400, 400]
     assert invalid_encoding.status_code == 400
-    assert invalid_encoding.json()["error"] == "Invalid transformed source encoding"
+    assert invalid_encoding.json()["detail"].startswith("Invalid transformed source encoding")
 
 
 def test_kpress_render_route_delegates_file_context(tmp_path: Path, monkeypatch) -> None:
@@ -615,3 +621,45 @@ def test_sanitizer_diagnostic_membership() -> None:
     assert not kpress_adapter.is_sanitizer_diagnostic({"type": "broken_anchor"})
     assert not kpress_adapter.is_sanitizer_diagnostic({"type": "frontmatter_error"})
     assert not kpress_adapter.is_sanitizer_diagnostic("html_sanitized")
+
+
+def test_rendered_fence_navigation_tracks_the_authored_revision(tmp_path: Path) -> None:
+    from strif import file_mtime_hash
+
+    source = (
+        "---\r\ntitle: Notes\r\n---\r\n# Notes\r\n\r\n"
+        '<pre class="kpress-code"><code class="language-yaml">value: one</code></pre>\r\n\r\n'
+        "```yml example\r\nvalue: one\r\n```\r\n"
+    )
+    file = tmp_path / "doc.md"
+    file.write_bytes(source.encode())
+    server._set_root_dir(tmp_path)
+    with TestClient(server.app) as client:
+
+        def render(text: str) -> dict[str, Any]:
+            response = client.post(
+                "/api/kpress/render",
+                json={
+                    "path": "doc.md",
+                    "profile": "document",
+                    "view": "rendered",
+                    "source_text": text,
+                },
+            )
+            assert response.status_code == 200
+            return response.json()
+
+        wiki = source.replace("# Notes", '# <span id="obsidian-heading-Notes"></span>Notes')
+        result = render(wiki.replace("\r\n", "\n"))
+        assert result["fence_revision"] == file_mtime_hash(file)
+        (placement,) = result["structured_fences"]
+        assert (placement["opening_line"], placement["format"]) == (8, "yaml")
+        marker = f'<a href="#{placement["id"]}"></a>'
+        assert result["html"].count(marker) == 1
+        assert result["html"].index(marker) > result["html"].index("</pre>")
+        replay = render(wiki.replace("value: one</code>", f"value: one{marker}</code>"))
+        assert replay["structured_fences"][0]["id"] != placement["id"]
+        assert "structured_fences" not in render(wiki.replace("value: one\r\n", "value: two\r\n"))
+        assert "structured_fences" not in render("\n" + wiki)
+        raw = client.get("/api/kpress/render", params={"path": "doc.md", "view": "source"}).json()
+        assert "structured_fences" not in raw and "mb-fence-" not in raw["html"]

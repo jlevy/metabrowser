@@ -12,8 +12,11 @@ serves ``tests/source_checkout_fixture.py``'s checkout, whose working tree diffe
 every commit, and in one Chrome walks: the working tree's page and its panel, a branch,
 its lists, a switch made outside the page and the reload the selector then offers, a tag,
 the Working tree row, Back onto a revision's address while the working tree is served,
-and a revision's Commits tab, which is the checkout's. This judges it, and then compares every file under the checkout, its ``.git``
-included, with what it was before the server started.
+the checked-out branch's revision and its row's button back to the working tree, whose
+row reads apart from it (mb-cxpq), and a revision's Commits tab, which shows the same
+revision under the same row and switches it from there. This judges it, and then compares
+every file under the checkout, its ``.git`` included, with what it was before the server
+started.
 
 It also measures, since nothing should be slow here: each switch from the click to the
 new document's first tree rows, printed with a failure and bounded loosely
@@ -118,12 +121,35 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
     # Shown with a failure: what each page was, and how long each switch took.
     print(run.stdout, run.stderr)
     result: dict[str, Any] = json.loads(run.stdout.strip().splitlines()[-1])
+    assert result["names"] == {
+        "unhydrated": True,
+        "firstPaint": {"role": "button", "name": "Switch branch or tag Working tree topic"},
+        "workingTree": {"role": "button", "name": "Switch branch or tag Working tree topic"},
+        "observedHeads": [
+            {"role": "button", "name": "Switch branch or tag Working tree feature"},
+            {"role": "button", "name": f"Switch branch or tag Working tree {TOPIC}"},
+        ],
+        "branch": {"role": "button", "name": "Switch branch or tag feature"},
+        "tag": {"role": "button", "name": "Switch branch or tag v1"},
+    }
+    for context in ("worktreeHover", "branchHover"):
+        assert result[context]["hovered"]
+        assert result[context]["meaningfulInset"], result[context]
+        assert result[context]["balanced"], result[context]
+
+    assert result["narrowOpenPanel"] == {
+        "contained": True,
+        "truncated": True,
+        "actionHit": True,
+        "fullName": True,
+    }
 
     # The working tree's page: the folder's own profile, the live files, and the selector.
     tree = result["workingTree"]
+    # The row says it shows the working tree, then the branch it is on (mb-cxpq).
     assert (tree["kind"], tree["button"], tree["heading"]) == (
         "filesystem",
-        "Working tree",
+        "Working tree · topic",
         "checkout",
     )
     assert tree["checkout"] == {"working_tree": True} and tree["pin"] is None
@@ -131,44 +157,85 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
     assert tree["capabilities"] == TRUSTED
     # The pin guard came with the selector's bundle, so the page says what it shows.
     assert tree["guard"] is True
-    # The button chooses what the Files tab shows and nothing else, so it is in that tab's
-    # toolbar, not above the tabs.
-    assert tree["inFilesToolbar"] is True
+    assert tree["inFilesRow"] is True
+    assert result["combinedTrigger"] == {
+        "oneButton": True,
+        "labelInside": True,
+        "caretInside": True,
+        "interactions": {
+            "presses": [
+                {"hit": True, "opened": True, "closed": True, "summary": "Working tree · topic"}
+            ]
+            * 3,
+            "keys": [{"focused": True, "opened": True, "returned": True}] * 2,
+            "narrow": {"truncated": True, "contained": True, "caretHit": True, "refreshHit": True},
+        },
+    }
 
+    # The list opens on the Working tree tab, which is the page's: its one entry, with
+    # focus, and no filter or list.
     panel = result["workingTreePanel"]
-    assert panel["open"] and panel["focused"]
+    assert panel["summary"] == "Working tree · topic"
+    assert panel["open"] and not panel["focused"]
+    assert (panel["filterShown"], panel["listShown"], panel["rows"]) == (False, False, [])
+    # Keyboard focus on the current row draws the one ring, which its highlight would
+    # otherwise hide: the hover tint is how other menu rows show focus.
+    assert result["currentRowFocus"] == {
+        "focused": True,
+        "current": "true",
+        "focusVisible": True,
+        "outline": "solid 2px -2px",
+        "ringColor": True,
+    }
     # The working tree is named by its folder, the path as the page names the folder, and
     # has no commit or age; the folder's own name is shown whole in the narrow pane.
     working_tree = panel["workingTree"]
-    assert working_tree["text"].startswith("Working tree ")
-    assert (working_tree["current"], working_tree["chip"]) == (True, None)
+    # The entry names the branch the files are on, and the folder.
+    assert working_tree["text"].startswith("topic ")
+    assert (working_tree["name"], working_tree["focused"]) == ("Working tree, on topic", True)
+    assert working_tree["current"] is True
     assert (working_tree["commitFace"], working_tree["age"]) == (None, None)
     assert panel["location"] == tilde_path(checkout, Path.home().resolve())
     assert panel["folderWhole"] is True
     assert [(entry["label"], entry["chosen"]) for entry in panel["lists"]] == [
-        ("Branches", True),
-        ("Tags", False),
+        ("Working tree", True),
+        ("Branches", False),
         ("Remotes", False),
+        ("Tags", False),
     ]
-    # The checked-out branch is badged, lists first, and is not the served row; the rest
-    # are newest first, local-work committed in the checkout after feature (mb-dcp2).
-    assert _rows(panel) == [
+    # An arrow key onto Branches lists them. The origin's default, topic, lists
+    # first and has the checked-out badge. The rest are newest first: local-work
+    # was committed in the checkout after feature (mb-dcp2).
+    branches = result["workingTreeBranches"]
+    assert (branches["workingTree"], branches["filterShown"], branches["listShown"]) == (
+        None,
+        True,
+        True,
+    )
+    assert _rows(branches) == [
         f"topic checked out {TOPIC}",
         f"local-work {LOCAL_WORK}",
         f"feature {FEATURE_SHORT}",
     ]
-    assert not any(row["current"] for row in panel["rows"])
-    assert {row["chip"] for row in panel["rows"]} == {"local"}
+    assert not any(row["current"] for row in branches["rows"])
+    assert {row["chip"] for row in branches["rows"]} == {"local"}
+    # origin/HEAD names topic, so it comes first despite feature's newer commit.
     assert _rows(result["workingTreeRemotes"]) == [
-        f"origin/feature {FEATURE_SHORT}",
         f"origin/topic {TOPIC}",
+        f"origin/feature {FEATURE_SHORT}",
     ]
     assert {row["chip"] for row in result["workingTreeRemotes"]["rows"]} == {"remote"}
     assert sorted(_rows(result["workingTreeTags"])) == [
         f"local-tag {FEATURE_SHORT}",
         f"v1 {V1}",
     ]
-    for name in ("workingTreePanel", "workingTreeRemotes", "workingTreeTags", "branchPanel"):
+    for name in (
+        "workingTreePanel",
+        "workingTreeBranches",
+        "workingTreeRemotes",
+        "workingTreeTags",
+        "branchPanel",
+    ):
         assert result[name]["inside"], f"{name}: the panel leaves the navigation pane"
         assert result[name]["spansToolbar"], f"{name}: the panel does not span the toolbar"
         assert result[name]["overflowing"] == 0, f"{name}: a row is wider than the panel"
@@ -199,16 +266,43 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
     assert (branch["kind"], branch["path"]) == ("git_revision", view("README.md"))
     assert branch["pin"] == {"pin": FEATURE, "ref": "refs/heads/feature"}
     assert branch["checkout"] == {"working_tree": False}
+    # A ref is named alone, and the row is the shape the working tree's is: its label and
+    # the chooser's button, one line of one height.
     assert branch["button"] == "feature"
+    assert branch["row"] == tree["row"] and tree["row"]["controls"] == ["span", "span"]
     assert branch["heading"] == "checkout"
     assert branch["tree"] == ["FEATURE.md", "README.md"]
     assert branch["capabilities"] == UNTRUSTED
     assert branch["title"] == tree["title"] == "checkout • Metabrowser"
+    # A page on a branch opens its list on Branches, where that branch is current.
     on_branch = result["branchPanel"]
-    assert on_branch["workingTree"]["current"] is False
+    assert on_branch["focused"] and on_branch["workingTree"] is None
+    assert [entry["label"] for entry in on_branch["lists"] if entry["chosen"]] == ["Branches"]
     assert [row["text"] for row in on_branch["rows"] if row["current"]] == [
         f"feature {FEATURE_SHORT}"
     ]
+    # An arrow key onto the Working tree tab shows its entry, not current, and switches
+    # nothing: the page is still the branch's, and no document was asked for.
+    arrowed = result["branchArrowed"]
+    assert arrowed["panel"]["workingTree"]["current"] is False
+    assert arrowed["panel"]["workingTree"]["name"] == "Working tree, on topic"
+    assert (arrowed["documents"], arrowed["page"]["kind"], arrowed["page"]["pin"]) == (
+        0,
+        "git_revision",
+        branch["pin"],
+    )
+    # The row is one height whatever it names and whether or not its list is open, on any
+    # tab: nothing in it moves between its states.
+    assert {
+        result[name]["rowHeight"]
+        for name in (
+            "workingTreePanel",
+            "workingTreeBranches",
+            "workingTreeRemotes",
+            "workingTreeTags",
+            "branchPanel",
+        )
+    } | {arrowed["panel"]["rowHeight"]} == {tree["row"]["height"]}
 
     # The selector is drawn by the server with its button, leading the Files toolbar, so
     # mounting it moves nothing: one height for the selector and one place for the tree's
@@ -225,7 +319,12 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
     # before its guard arrived, and the revision's through a file and its history. The
     # server refuses a page's fetch that names no commit while a pin is served, so this
     # is also that every request of a pin's page does name it.
-    for name in ("workingTreeBrowsing", "revisionRequests", "revisionBrowsing"):
+    for name in (
+        "workingTreeBrowsing",
+        "revisionRequests",
+        "revisionBrowsing",
+        "chosenOnCommitsBrowsing",
+    ):
         assert result[name]["asked"] > 0, name
         assert result[name]["refused"] == [], f"{name}: refused {result[name]['refused']}"
     # Nor is the page that asked to switch, which asks nothing more: it asked for its root's
@@ -235,10 +334,12 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
 
     # Another tab switched the server back: this page is refused, and offers a reload.
     assert (result["switchedOutside"], result["refused"]) == (200, 409)
-    assert result["stale"]["stale"] == "The server now shows the working treeReload"
+    assert result["stale"]["stale"] == "The server now shows the working treeReload page"
     # It sits at the pane's foot, after the indexing row and under the tree: outside the
-    # Files toolbar and the metadata band under it, which hide with the Files tab.
+    # Files toolbar and the metadata band under it, which hide with the Files tab. Its
+    # button's label, Reload page, is one line beside the sentence, which wraps.
     stale_at = {
+        "buttonLines": 1,
         "after": "index-progress",
         "inToolbarOrBand": False,
         "shown": True,
@@ -251,26 +352,37 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
     assert (reloaded["kind"], reloaded["path"], reloaded["button"]) == (
         "filesystem",
         "/view/README.md",
-        "Working tree",
+        "Working tree · topic",
     )
     assert reloaded["stale"] is None and reloaded["tree"] == WORKING_TREE
 
-    # A tag, and the way back by the Working tree row.
+    # A tag, and the way back by a press on the Working tree tab.
     tag = result["tag"]
-    assert (tag["kind"], tag["button"], tag["tree"]) == ("git_revision", "v1", ["README.md"])
+    assert (tag["kind"], tag["button"], tag["tree"]) == (
+        "git_revision",
+        "v1",
+        ["README.md"],
+    )
+    assert tag["row"] == tree["row"]
     assert result["tagMenu"] == {
+        "summary": "Pinned revision · v1",
         "context": "Tag v1",
-        "items": ["Copy Tag Name", "View This Tag"],
+        "items": ["Copy Tag Name"],
         "copied": "v1",
         "widthChanged": False,
-        "caret": "matrix(0, 1, -1, 0, 0, 0)",
+        "chooserClosed": True,
         "dismissed": True,
+        "focusReturned": True,
+        "keyboardReturn": True,
         "chordsLeftAlone": True,
         "fork": {
             "context": "Remote branch forker:topic/nested",
             "url": "https://github.com/forker/demo/tree/refs/heads/topic/nested",
             "actions": ["Copy Branch Name", "Open on GitHub"],
+            "focused": True,
+            "repeatClosed": True,
         },
+        "repeatClick": {"direct": True, "opened": True, "chooserOpened": True, "closed": True},
     }
     from_menu = result["tagFromHistory"]
     assert (from_menu["kind"], from_menu["button"]) == ("git_revision", "v1")
@@ -279,7 +391,7 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
     assert (back["kind"], back["path"], back["button"]) == (
         "filesystem",
         "/view/README.md",
-        "Working tree",
+        "Working tree · topic",
     )
     assert back["tree"] == WORKING_TREE and back["capabilities"] == TRUSTED
 
@@ -289,24 +401,69 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
     assert after_back["tree"] == WORKING_TREE
     assert (result["served"]["subject"], result["served"]["pin"]) == ("attached_filesystem", None)
 
+    # The checked-out branch snapshot is still available through the chooser.
+    checked_out = result["checkedOutBranch"]
+    assert checked_out["pin"]["ref"] == "refs/heads/topic"
+    assert checked_out["pin"]["pin"].startswith(TOPIC)
+    assert checked_out["kind"] == "git_revision"
+    assert "UNTRACKED.md" not in checked_out["tree"]
+    # It names the same branch as the working tree's row, and still reads apart from it.
+    assert checked_out["button"] == "topic" != tree["button"]
+    assert checked_out["row"] == tree["row"]
+    # The Working tree tab's entry, reached by an arrow key, goes back to the working tree.
+    by_entry = result["backByEntry"]
+    assert (by_entry["kind"], by_entry["button"], by_entry["row"]) == (
+        "filesystem",
+        "Working tree · topic",
+        tree["row"],
+    )
+    assert "UNTRACKED.md" in by_entry["tree"] and by_entry["capabilities"] == TRUSTED
+
     # Each document came under its subject's policy: a revision's has one, the folder's none.
     documents = [entry for entry in result["documents"] if entry["status"] == 200]
     assert documents, result["documents"]
-    for entry in documents:
+    # The last is the reload on Commits after topic was chosen there, at the root's address,
+    # which names no file of either: the revision's, under its policy.
+    *by_address, on_commits = documents
+    assert on_commits == {"url": "/view/", "status": 200, "csp": True}
+    for entry in by_address:
         assert entry["csp"] is entry["url"].startswith("/view/g1-"), entry
 
-    # The Commits tab does not follow the Files tab: on feature's page, the history it shows
-    # is the checkout's, whose HEAD chip is on the checked-out topic, and the button went
-    # with the Files toolbar.
-    assert result["revisionCommits"] == {"head": "topic", "button": False}
-    # A switch from another tab with Commits in front: the history still answers, the
-    # tree does not, and the offer to reload shows on the Commits tab, where it was.
+    # One choice for both tabs. On feature's page, Commits shows feature: the same row heads
+    # it, between the tabs and its tally, and names the revision, and its history is
+    # feature's, from feature's commit, which the tab lands on.
+    assert result["revisionCommits"] == {
+        "front": "git",
+        "row": True,
+        "placed": True,
+        "button": "feature",
+        "pin": {"pin": FEATURE, "ref": "refs/heads/feature"},
+        "newest": FEATURE,
+        "landed": FEATURE,
+    }
+    # Chosen on Commits, topic reloads the page on Commits, at topic's history, and Files
+    # then shows topic too: the committed files, without the working tree's own.
+    on_commits = result["chosenOnCommits"]
+    assert (on_commits["front"], on_commits["row"], on_commits["placed"]) == ("git", True, True)
+    assert on_commits["button"] == "topic"
+    assert on_commits["pin"]["ref"] == "refs/heads/topic"
+    assert on_commits["pin"]["pin"].startswith(TOPIC)
+    assert on_commits["newest"] == on_commits["landed"] == on_commits["pin"]["pin"]
+    in_files = result["chosenOnCommitsFiles"]
+    assert (in_files["kind"], in_files["button"], in_files["pin"]) == (
+        "git_revision",
+        "topic",
+        on_commits["pin"],
+    )
+    assert in_files["tree"] == checked_out["tree"]
+    # A switch from another tab with Commits in front: the history is refused as the tree
+    # is, since it is the revision's, and the offer to reload shows on the Commits tab.
     assert result["commitsSwitched"] == {
-        "statuses": [409, 200],
+        "statuses": [409, 409],
         "at": {**stale_at, "front": "git"},
     }
 
-    for name in ("toBranch", "toTag", "toWorkingTree"):
+    for name in ("toBranch", "toTag", "toWorkingTree", "toWorkingTreeByEntry"):
         assert result[name]["rowsMs"] < SWITCH_BOUND_MS, f"{name}: {result[name]}"
 
     # And none of it wrote the checkout: the working tree, the index, HEAD, every ref and

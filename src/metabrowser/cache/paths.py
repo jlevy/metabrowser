@@ -1,4 +1,4 @@
-"""Logical paths of the ``f03`` layout, relative to the application home.
+"""Logical paths of the ``f04`` layout, relative to the application home.
 
 Every cache module and the read routes spell layout locations through these names, so a
 physical spelling changes in one place. Callers pass only validated slugs, store keys,
@@ -49,79 +49,21 @@ def source_record(slug: str, name: SourceRecordName) -> str:
 
 
 def source_pulls_directory(slug: str) -> str:
-    """Return ``sources/<slug>/pulls``, where a provider keeps pull-request records."""
+    """Return ``sources/<slug>/pulls``, where a provider keeps its WAL catalog and blobs."""
 
     return f"{source_directory(slug)}/pulls"
 
 
-def source_stacks(slug: str) -> str:
-    """Return the GitHub plugin's optional native stack snapshot."""
+def source_pulls_catalog(slug: str) -> str:
+    """Return ``sources/<slug>/pulls/catalog.sqlite3``."""
 
-    return f"{source_pulls_directory(slug)}/stacks.json"
-
-
-def source_labels(slug: str) -> str:
-    """Return the GitHub plugin's cached label set of the repository: its names and colors."""
-
-    return f"{source_pulls_directory(slug)}/labels.json"
+    return f"{source_pulls_directory(slug)}/catalog.sqlite3"
 
 
-def source_pull_record(slug: str, number: int) -> str:
-    """Return ``sources/<slug>/pulls/<n>.json`` for a positive pull-request number."""
+def source_pulls_blobs(slug: str) -> str:
+    """Return ``sources/<slug>/pulls/blobs``, the content-addressed Tier 2 blob root."""
 
-    if isinstance(number, bool) or not 1 <= number <= MAX_PULL_REQUEST_NUMBER:
-        raise ValueError("invalid pull-request number")
-    return f"{source_pulls_directory(slug)}/{number}.json"
-
-
-def source_pull_core(slug: str, number: int) -> str:
-    """Return the lightweight PR metadata cache beside its full record."""
-
-    return source_pull_record(slug, number).removesuffix(".json") + ".core.json"
-
-
-def source_pull_cores_refresh(slug: str) -> str:
-    """Return the repository's lightweight-core preparation failure stamp."""
-
-    return f"{source_pulls_directory(slug)}/cores.refresh.json"
-
-
-def source_pull_refresh(slug: str, number: int) -> str:
-    """Return ``sources/<slug>/pulls/<n>.refresh.json``: how its last refresh ended."""
-
-    return source_pull_record(slug, number).removesuffix(".json") + ".refresh.json"
-
-
-def source_pull_snapshots(slug: str, number: int) -> str:
-    """Return ``sources/<slug>/pulls/<n>.snapshots.json``: its retained revision pairs."""
-
-    return source_pull_record(slug, number).removesuffix(".json") + ".snapshots.json"
-
-
-def source_pull_list_refresh(slug: str, name: PullListName) -> str:
-    """Return ``sources/<slug>/pulls/list-<name>.refresh.json``: its refresh outcome."""
-
-    if name not in PULL_LIST_NAMES:
-        raise ValueError("invalid pull-request list")
-    return f"{source_pulls_directory(slug)}/list-{name}.refresh.json"
-
-
-def source_pull_timeline(slug: str, number: int) -> str:
-    """Return the bounded Conversation projection beside the pull request record."""
-
-    return source_pull_record(slug, number).removesuffix(".json") + ".timeline.json"
-
-
-def source_pull_files(slug: str, number: int) -> str:
-    """Return ``sources/<slug>/pulls/<n>.files.json``: the pull request's changed files."""
-
-    return source_pull_record(slug, number).removesuffix(".json") + ".files.json"
-
-
-def source_pull_files_refresh(slug: str, number: int) -> str:
-    """Return ``sources/<slug>/pulls/<n>.files.refresh.json``: how that list's refresh ended."""
-
-    return source_pull_record(slug, number).removesuffix(".json") + ".files.refresh.json"
+    return f"{source_pulls_directory(slug)}/blobs"
 
 
 def store_directory(store_key: str) -> str:
@@ -166,19 +108,10 @@ __all__ = [
     "STAGING",
     "STAGING_LOCKS",
     "source_directory",
-    "source_pull_core",
-    "source_pull_cores_refresh",
-    "source_pull_files",
-    "source_pull_files_refresh",
-    "source_pull_list_refresh",
-    "source_pull_record",
-    "source_pull_refresh",
-    "source_pull_snapshots",
-    "source_pull_timeline",
+    "source_pulls_blobs",
+    "source_pulls_catalog",
     "source_pulls_directory",
     "source_record",
-    "source_labels",
-    "source_stacks",
     "staging_entry",
     "store_directory",
     "store_git_directory",

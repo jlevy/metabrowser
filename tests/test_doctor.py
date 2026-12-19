@@ -20,12 +20,12 @@ from metabrowser.builtin_plugins.github.gh_status import (
     gh_below_minimum,
     gh_upgrade_fix,
 )
+from metabrowser.cache.free_space import FREE_SPACE_RESERVE_ENV, FREE_SPACE_RESERVE_MB
 from metabrowser.cli import doctor
 from metabrowser.cli.doctor import (
     CHECKOUT_PROJECT,
     CHECKOUT_VENV,
     DOCTOR_APP_ENV,
-    LOW_FREE_SPACE_BYTES,
     METAB_UPGRADE_COMMANDS,
     PIPX_METADATA,
     UV_RECEIPT,
@@ -34,7 +34,6 @@ from metabrowser.cli.doctor import (
     config_check,
     declares_this_project,
     doctor_checks,
-    low_free_space_bytes,
     meets_release,
     metab_check,
     metab_install,
@@ -161,6 +160,7 @@ def _metab(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str) -> Non
     (tmp_path / UV_RECEIPT).write_text("[tool]\n", encoding="utf-8")
     monkeypatch.setattr(doctor, "__version__", version)
     monkeypatch.setattr(doctor, "display_version", lambda shown: shown)
+    monkeypatch.setattr("softschema.yaml_parser_mode", lambda: "pure")
 
 
 def test_a_metab_older_than_the_apps_minimum_is_a_warning_with_its_upgrade(
@@ -357,7 +357,8 @@ def _storage(monkeypatch: pytest.MonkeyPatch, home: Path, **variables: str) -> N
 def test_an_override_the_apps_servers_do_not_get_is_a_warning(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The app gives its servers none of the storage variables (``ChildEnvironment``)."""
+    """The app gives its servers none of ``STORAGE_OVERRIDES`` (``ChildEnvironment``), so an
+    ``XDG_CONFIG_HOME`` is a warning wherever the doctor runs."""
 
     mine = tmp_path / "xdg"
     mine.mkdir(mode=0o700)
@@ -371,47 +372,89 @@ def test_an_override_the_apps_servers_do_not_get_is_a_warning(
     assert ("app's servers", servers) in check.details
     assert check.summary.startswith("XDG_CONFIG_HOME names this directory")
     assert check.remedy is not None
+    assert config_check(app_path=app, from_app=True).state == "warning"
     assert config_check(app_path=None).state == "ok", "without an app there is nothing to differ"
 
 
-def test_low_free_space_on_the_caches_volume_is_a_warning(
+def test_a_configuration_directory_the_app_was_launched_with_is_its_servers(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """The app passes on the ``METABROWSER_CONFIG_DIR`` it was launched with
+    (``ChildEnvironment``), as the hand checks launch a development build, which a
+    terminal's ``export`` does not reach: set there, it is a warning, and seen by the
+    doctor the app runs, it is the directory the app's servers use."""
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(mode=0o700)
+    _storage(monkeypatch, tmp_path / "home", METABROWSER_CONFIG_DIR=str(scratch))
+    app = "/Applications/Metabrowser.app"
+
+    terminal = config_check(app_path=app)
+    assert terminal.state == "warning"
+    assert ("app's servers", str(tmp_path / "home" / ".config" / "metabrowser")) in terminal.details
+    assert terminal.summary.startswith("METABROWSER_CONFIG_DIR names this directory")
+    from_app = config_check(app_path=app, from_app=True)
+    assert from_app.state == "ok"
+    assert ("directory", str(scratch)) in from_app.details
+    assert not [name for name, _ in from_app.details if name == "app's servers"]
+
+
+_RESERVE: int = FREE_SPACE_RESERVE_MB * 1_000_000
+
+
+def test_doctor_explains_how_to_open_a_newer_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tests.cache_home_fixture import build_future_home
+
+    cache = tmp_path / "cache"
+    _storage(monkeypatch, tmp_path, METABROWSER_CACHE_DIR=str(cache))
+    build_future_home(cache)
+    layout = cache / "layout.yml"
+    before = layout.read_bytes()
+
+    check = cache_check()
+
+    assert check.state == "problem"
+    assert "uv tool upgrade metabrowser" in check.summary
+    assert "development build" in check.summary
+    assert "METABROWSER_CACHE_DIR" in check.summary
+    assert layout.read_bytes() == before
+
+
+def test_free_space_below_the_first_clone_reserve_is_a_warning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Below the reserve a first clone leaves free, every first clone is refused but one
+    that borrows a checkout's objects, which is not checked."""
+
     cache = tmp_path / "cache"
     cache.mkdir(mode=0o700)
     _storage(monkeypatch, tmp_path, METABROWSER_CACHE_DIR=str(cache))
-    monkeypatch.delenv("METABROWSER_MAX_FIRST_CLONE_KB", raising=False)
-    monkeypatch.setattr(doctor, "_free_bytes", lambda _directory: LOW_FREE_SPACE_BYTES - 1)
+    monkeypatch.delenv(FREE_SPACE_RESERVE_ENV, raising=False)
+    monkeypatch.setattr(doctor, "volume_free_bytes", lambda _directory: 400_000_000)
     low = cache_check()
     assert low.state == "warning"
-    assert low.summary.startswith("the cache's volume has 1.5 GB free, less than the 1.5 GB")
-    monkeypatch.setattr(doctor, "_free_bytes", lambda _directory: LOW_FREE_SPACE_BYTES)
-    assert cache_check().state == "ok"
-
-
-def test_the_free_space_floor_holds_the_largest_first_clone_packed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A pack is 1.0 to 1.1 times GitHub's reported size (beside ``MAX_FIRST_CLONE_KB``),
-    and the floor follows the limit ``METABROWSER_MAX_FIRST_CLONE_KB`` sets."""
-
-    from metabrowser.builtin_plugins.github.provider import (
-        MAX_FIRST_CLONE_ENV,
-        MAX_FIRST_CLONE_KB,
+    assert low.summary == (
+        "the cache's volume has 400 MB free, less than the 1.0 GB a first clone leaves "
+        "free, so metab refuses every first clone that does not borrow from a checkout"
     )
-
-    monkeypatch.delenv(MAX_FIRST_CLONE_ENV, raising=False)
-    assert MAX_FIRST_CLONE_KB * 1024 * 1.1 <= LOW_FREE_SPACE_BYTES + 1
-    assert low_free_space_bytes() == LOW_FREE_SPACE_BYTES
-    monkeypatch.setenv(MAX_FIRST_CLONE_ENV, "1000")
-    assert low_free_space_bytes() == int(1000 * 1024 * 1.1)
+    assert ("free space", "400 MB") in low.details
+    monkeypatch.setattr(doctor, "volume_free_bytes", lambda _directory: _RESERVE - 1)
+    assert cache_check().state == "warning"
+    assert low.remedy is not None and FREE_SPACE_RESERVE_ENV in low.remedy.text
+    monkeypatch.setattr(doctor, "volume_free_bytes", lambda _directory: _RESERVE)
+    assert cache_check().state == "ok"
+    monkeypatch.setenv(FREE_SPACE_RESERVE_ENV, "0")
+    monkeypatch.setattr(doctor, "volume_free_bytes", lambda _directory: 0)
+    assert cache_check().state == "ok", "no reserve, so no volume refuses every clone"
 
 
 def test_a_missing_cache_directory_metab_cannot_create_is_a_problem(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # The host's free space is not what this test is about.
-    monkeypatch.setattr(doctor, "_free_bytes", lambda _directory: LOW_FREE_SPACE_BYTES)
+    monkeypatch.setattr(doctor, "volume_free_bytes", lambda _directory: _RESERVE)
     locked = tmp_path / "locked"
     locked.mkdir(mode=0o500)
     try:
@@ -494,6 +537,37 @@ def test_the_metab_check_compares_with_the_app_running_the_check(
     assert open_in.summary == "open_in auto (default)", "a terminal's lookup is unchanged"
 
 
+@pytest.mark.parametrize(("run_by_the_app", "state"), [(False, "warning"), (True, "ok")])
+def test_only_the_app_running_the_doctor_shares_its_configuration_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, run_by_the_app: bool, state: str
+) -> None:
+    """A ``METABROWSER_CONFIG_DIR`` reaches the app's servers when the app was launched
+    with it, which only an app that runs the doctor itself can say. Run in a terminal, with
+    an app ``open_in`` found, the doctor cannot tell, so it warns."""
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(mode=0o700)
+    _storage(monkeypatch, tmp_path / "home", METABROWSER_CONFIG_DIR=str(scratch))
+    found = _bundle(tmp_path / "found", None)
+    if run_by_the_app:
+        monkeypatch.setenv(DOCTOR_APP_ENV, str(_bundle(tmp_path / "build", None)))
+    else:
+        monkeypatch.delenv(DOCTOR_APP_ENV, raising=False)
+    section: dict[str, object] = {
+        "value": "auto",
+        "source": "default",
+        "present_browser": None,
+        "app": str(found),
+    }
+    open_in = DoctorOpenIn(section, "open_in auto (default)", (), (), app_path=str(found))
+    checks = doctor_checks(plugin_count=1, plugin_problems=(), open_in=open_in)
+    config = next(check for check in checks if check.id == "config")
+    assert config.state == state
+    assert config.summary.startswith("METABROWSER_CONFIG_DIR names this directory") is (
+        not run_by_the_app
+    )
+
+
 def test_a_running_app_the_doctor_cannot_read_is_none(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -526,3 +600,277 @@ def test_only_a_setting_config_yml_could_not_give_is_unread(
     first = report.problems[0]
     assert first.startswith("open_in: ")
     assert (first in report.unread) is unread
+
+
+def test_an_unreadable_metab_version_does_not_claim_the_app_can_run_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _metab(monkeypatch, tmp_path, "unversioned")
+    check = metab_check(
+        app_path="/Applications/Metabrowser.app", app_minimum="0.13.0", looked_up=True
+    )
+    assert check.state == "warning"
+    assert "cannot compare" in check.summary
+    assert check.remedy is not None
+    assert "app cannot verify" in dict(check.details)["if unresolved"]
+
+
+def test_doctor_can_be_replayed_with_its_executable_and_operator_plugin_directories(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import shlex
+
+    _storage(monkeypatch, tmp_path / "home")
+    executable = tmp_path / "tools with spaces" / "metab"
+    plugin_dir = tmp_path / "plugins 'quoted'; literal"
+    monkeypatch.setattr(sys, "argv", [str(executable), "--doctor"])
+    checks = doctor_checks(
+        plugin_count=1,
+        plugin_problems=(),
+        open_in=_open_in((), ()),
+        plugin_dirs=[plugin_dir],
+    )
+    metab = next(check for check in checks if check.id == "metab")
+    details = dict(metab.details)
+    assert shlex.split(details["rerun"]) == [
+        str(executable),
+        "--doctor",
+        "--json",
+        "--plugins-dir",
+        str(plugin_dir),
+    ]
+    assert "same launch environment" in details["scope"]
+    assert "warning" in details["exit status"] and "problem" in details["exit status"]
+    assert "paths" in details["agent handoff"] and "token values" in details["agent handoff"]
+    assert details["documentation"].endswith("docs/guide-installation.md#diagnose-your-setup")
+
+
+@pytest.mark.parametrize("module", ["metabrowser.server", "metabrowser.cli.main"])
+def test_doctor_replays_a_module_entry_point(
+    module: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import shlex
+    from importlib.machinery import ModuleSpec
+    from types import ModuleType
+
+    main = ModuleType("__main__")
+    main.__spec__ = ModuleSpec(module, loader=None)
+    monkeypatch.setitem(sys.modules, "__main__", main)
+    monkeypatch.setattr(sys, "argv", [str(tmp_path / "module.py"), "--doctor"])
+    details = dict(metab_check(app_path=None, app_minimum=None, looked_up=False).details)
+
+    assert shlex.split(details["rerun"]) == [sys.executable, "-m", module, "--doctor", "--json"]
+    assert shlex.split(details["help"]) == [sys.executable, "-m", module, "--help"]
+
+
+def test_git_reports_each_capability_and_preserves_local_browsing_when_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from metabrowser.git import process
+
+    monkeypatch.setattr(process, "git_executable", lambda: None)
+    missing = doctor.git_check()
+    assert missing.state == "warning"
+    details = dict(missing.details)
+    assert "local folders" in details["unaffected"]
+    for capability in ("cloning and fetching", "partial-clone revisions", "file ages"):
+        assert "unavailable" in details[capability]
+
+
+def test_git_capability_floors_do_not_turn_an_age_warning_into_a_clone_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from metabrowser.git import file_ages, process
+
+    monkeypatch.setattr(process, "git_executable", lambda: "/srv/tools/git")
+    monkeypatch.setattr(process, "detect_git_version", lambda: ((2, 50, 1), "git version 2.50.1"))
+    monkeypatch.setattr(file_ages, "git_executable", lambda: "/srv/tools/git")
+    monkeypatch.setattr(file_ages, "detect_git_version", process.detect_git_version)
+    check = doctor.git_check()
+    details = dict(check.details)
+    assert check.state == "warning"
+    assert details["cloning and fetching"].startswith("available")
+    assert details["partial-clone revisions"].startswith("available")
+    assert "no By age" in details["file ages"]
+    assert "local folders" in details["unaffected"]
+
+
+def test_configuration_context_omits_unknown_settings_and_invalid_input_values(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from metabrowser.cache.layout import CONFIG_FORMAT, serialize_config
+    from metabrowser.cache.records import ApplicationConfig
+
+    directory = tmp_path / "config"
+    directory.mkdir(mode=0o700)
+    _storage(monkeypatch, tmp_path / "home", METABROWSER_CONFIG_DIR=str(directory))
+    secret = "private-note-never-include-in-a-handoff"
+    monkeypatch.setenv("GH_TOKEN", secret)
+    config = ApplicationConfig.model_validate(
+        {"format": CONFIG_FORMAT, "written_by": "0.13.0", "upgrades": [], "notes": secret}
+    )
+    record = directory / "config.yml"
+    record.write_bytes(serialize_config(config))
+    record.chmod(0o600)
+    check = config_check()
+    assert dict(check.details)["format"] == CONFIG_FORMAT
+    assert secret not in str(check.to_json())
+    # A known setting with an invalid value must not put that value in the report either.
+    record.write_text(
+        record.read_text(encoding="utf-8") + f"  open_in: {secret}\n", encoding="utf-8"
+    )
+    broken = config_check()
+    assert broken.state == "problem"
+    assert secret not in str(broken.to_json())
+    assert not list(directory.glob("*.tmp"))
+
+
+def test_copyable_commands_do_not_put_path_control_characters_on_the_terminal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(sys, "argv", [str(tmp_path / "metab\x1b[31m")])
+    check = metab_check(app_path=None, app_minimum=None, looked_up=False)
+    assert "\x1b" not in "\n".join(check.lines())
+    assert "original launch environment" in dict(check.details)["rerun"]
+
+
+def test_invalid_storage_overrides_offer_a_fix_in_the_launch_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cases = (
+        ("METABROWSER_CONFIG_DIR", config_check),
+        ("XDG_CONFIG_HOME", config_check),
+        ("METABROWSER_CACHE_DIR", cache_check),
+        ("XDG_CACHE_HOME", cache_check),
+        ("METABROWSER_STATE_DIR", doctor.event_log_check),
+        ("XDG_STATE_HOME", doctor.event_log_check),
+    )
+    for variable, check_directory in cases:
+        with monkeypatch.context() as case:
+            _storage(case, tmp_path / "home")
+            case.delenv("METABROWSER_STATE_DIR", raising=False)
+            case.delenv("XDG_STATE_HOME", raising=False)
+            case.setenv(variable, "relative")
+            check = check_directory()
+            assert check.state in {"problem", "warning"}
+            assert check.remedy is not None
+            assert variable in check.remedy.text
+            assert "absolute" in check.remedy.text
+            assert "launch" in check.remedy.text
+            assert check.remedy.command is None
+
+
+def test_a_newer_config_format_has_upgrade_guidance_without_resetting_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from metabrowser.cache.layout import serialize_config
+    from metabrowser.cache.records import ApplicationConfig
+
+    directory = tmp_path / "config"
+    directory.mkdir(mode=0o700)
+    _storage(monkeypatch, tmp_path / "home", METABROWSER_CONFIG_DIR=str(directory))
+    record = directory / "config.yml"
+    contents = serialize_config(ApplicationConfig(format="f99", written_by="99.0.0", upgrades=[]))
+    record.write_bytes(contents)
+    record.chmod(0o600)
+    check = config_check()
+    assert check.state == "problem"
+    assert check.remedy is not None and "Upgrade Metabrowser" in check.remedy.text
+    assert "Move" not in check.remedy.text
+    assert record.read_bytes() == contents
+
+
+def test_an_accelerated_uv_install_gets_one_upgrade_path_that_preserves_its_options(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import softschema
+
+    _metab(monkeypatch, tmp_path, "0.12.0")
+    monkeypatch.setattr(softschema, "yaml_parser_mode", lambda: "c-first")
+    check = metab_check(
+        app_path="/Applications/Metabrowser.app", app_minimum="0.13.0", looked_up=True
+    )
+    assert check.state == "warning"
+    assert dict(check.details)["SoftSchema YAML parser"] == "c-first"
+    assert check.remedy is not None
+    assert check.remedy.command is None
+    assert check.remedy.url is not None and check.remedy.url.endswith("#install-metab")
+    assert "accelerator" in check.remedy.text and "Python" in check.remedy.text
+
+
+@pytest.mark.parametrize(
+    "minimum",
+    [
+        "0.13.0'; printf injected; '",
+        "0.13.0.dev1",
+        "0.13.0junk",
+        "0.13.0\n",
+        " 0.13.0",
+        "0.13..0",
+        "unversioned",
+        "13",
+    ],
+)
+def test_malformed_app_minimum_metadata_never_becomes_an_upgrade_command(
+    minimum: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _metab(monkeypatch, tmp_path / "tool", "99.0.0")
+    app = _bundle(tmp_path / "app", minimum)
+    monkeypatch.setenv(DOCTOR_APP_ENV, str(app))
+    found = running_app()
+    assert found is not None and found[1] == minimum
+    check = metab_check(app_path=found[0], app_minimum=found[1], looked_up=True)
+    assert check.state == "warning"
+    assert "invalid minimum" in check.summary
+    assert check.remedy is not None
+    assert check.remedy.command is None
+    assert check.remedy.url == doctor.DOCTOR_DOCUMENTATION
+    assert minimum not in check.summary
+    assert "runs metab" not in dict(check.details)["app"]
+    assert meets_release("99.0.0", minimum) is None
+    for method in METAB_UPGRADE_COMMANDS:
+        remedy = metab_upgrade_remedy(method, tmp_path, minimum)
+        assert remedy.command is None
+        assert remedy.url == doctor.DOCTOR_DOCUMENTATION
+
+
+def test_a_valid_app_minimum_still_repairs_an_unparseable_running_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _metab(monkeypatch, tmp_path, "unversioned")
+    check = metab_check(
+        app_path="/Applications/Metabrowser.app", app_minimum="0.13.0", looked_up=True
+    )
+    assert check.state == "warning"
+    assert check.remedy is not None
+    assert check.remedy.command == "uv tool install --upgrade 'metabrowser>=0.13.0'"
+
+
+def test_a_handoff_problem_does_not_claim_that_a_local_folder_cannot_be_served(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import json
+
+    from metabrowser.cli import present
+    from tests.golden_harness import run_metab
+
+    _storage(monkeypatch, tmp_path / "home")
+    monkeypatch.setenv("METABROWSER_OPEN_IN", "app")
+    monkeypatch.setattr(
+        present,
+        "look_up_app",
+        lambda _ids: present.AppFinding(None, None, ("app_not_found", "no app installed")),
+    )
+    report = run_metab(["--doctor", "--json"])
+    assert report.exit_code == 1
+    payload = json.loads(report.stdout)
+    assert any(problem.startswith("open_in") for problem in payload["problems"])
+    metab = next(check for check in payload["checks"] if check["id"] == "metab")
+    details = {detail["name"]: detail["value"] for detail in metab["details"]}
+    assert "affected operation" in details["exit status"]
+    assert "built-in structured details" in details["agent handoff"]
+    assert "plugin/discovery diagnostics" in details["agent handoff"]
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    served = run_metab([str(folder), "--api", "/api/tree"])
+    assert served.exit_code == 0, served.stderr

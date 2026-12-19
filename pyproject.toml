@@ -39,27 +39,30 @@ keywords = ["browser", "jsonl", "logs", "markdown", "developer-tools"]
 
 dependencies = [
     "cachetools>=7.1.4",
-    "frontmatter-format>=0.4.0",
+    "frontmatter-format>=0.5.1",
     "funlog>=0.2.1",
     "json5>=0.15.0",
     "jsonschema>=4.26.0",
-    "kpress>=0.3.9.dev0",
+    "kpress==0.3.12",
     "markdown-it-py==4.2.0",
     "pathspec>=1.1.1",
     "prettyfmt>=0.4.1",
-    "psutil>=7.2.2",
     "pydantic>=2.13.4",
     "pygments>=2.20.0",
+    "pypdfium2>=5.15.2",
     "python-dotenv>=1.2.2",
     "pyyaml>=6.0.3",
     "ruamel.yaml>=0.19.1",
-    "softschema==0.8.1",
+    "softschema==0.11.0",
     "starlette>=1.3.1",
     "strif>=3.1.0",
     "typer>=0.26.8",
     "uvicorn>=0.49.0",
     "watchfiles>=1.2.0",
 ]
+
+[project.optional-dependencies]
+yaml-accelerator = ["ruamel.yaml.clib==0.2.15; platform_python_implementation == 'CPython'"]
 
 
 # ---- Dev dependencies ----
@@ -73,6 +76,7 @@ dev = [
     "basedpyright>=1.39.9",
     "codespell>=2.4.2",
     "httpx2>=2.12.0",
+    "psutil>=7.2.2",
     "pytest>=9.1.1",
     "pytest-sugar>=1.1.1",
     "pytest-timeout>=2.4.0",
@@ -106,7 +110,7 @@ vcs = "git"
 style = "pep440"
 # A build past the last tag reports the next minor release as a development build
 # (0.12.0 + commits -> 0.13.0.devN), not the next patch, so it meets the macOS app's
-# minimum metab, which is a minor release (docs/publishing.md#choosing-a-version).
+# minimum metab, which is a minor release (docs/dev-publishing.md#choosing-a-version).
 bump = { enable = true, index = 1 }
 # The commit in a development version, as in 0.13.0.dev5+abc1234, is cut to the length
 # every line shows a commit (SHORT_COMMIT_CHARS in src/metabrowser/commit_ids.py), not
@@ -123,16 +127,6 @@ commit-length = 7
 # took 0.05 to 0.09 s, and the rebuild it does once after each commit or tag 2.4 to
 # 3.6 s; a tag added or deleted in a worktree, where .git is a file, rebuilt it.
 cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
-
-[tool.uv.sources]
-# KPress's diagram support (jlevy/kpress#80) comes from a commit on its branch,
-# `claude/diagrams-mermaid-mode`, until that pull request merges and KPress releases it;
-# then this goes and the pin returns to `==`. The owner chose this on 2026-11-19 for
-# jlevy/metabrowser#597. It names the commit, not the branch: KPress deletes a branch
-# when it merges, and a branch source would also move with `uv lock --upgrade`.
-# A release of this package cannot ship while it is here: the published metadata would
-# name a KPress release without the diagram API.
-kpress = { git = "https://github.com/jlevy/kpress", rev = "5a8e9aed12d804cb0a9a2e65ffb350279ae469a8" }
 
 [tool.hatch.build]
 exclude = [
@@ -156,6 +150,28 @@ exclude = [
 [tool.hatch.build.targets.wheel]
 # The source location for the package.
 packages = ["src/metabrowser"]
+
+[tool.hatch.build.targets.wheel.force-include]
+# The same Markdown serves the repository and the CLI's installed help topics.
+"docs/reference-plugin-agents.md" = "metabrowser/docs/reference-plugin-agents.md"
+"docs/agent-workflows.md" = "metabrowser/docs/agent-workflows.md"
+"docs/reference-files.md" = "metabrowser/docs/reference-files.md"
+"docs/reference-git-history.md" = "metabrowser/docs/reference-git-history.md"
+"docs/reference-cli.md" = "metabrowser/docs/reference-cli.md"
+"docs/metabrowser-concepts.md" = "metabrowser/docs/metabrowser-concepts.md"
+"docs/metabrowser-system-design.md" = "metabrowser/docs/metabrowser-system-design.md"
+"docs/spec-guided-pull-requests.md" = "metabrowser/docs/spec-guided-pull-requests.md"
+"docs/agent-inspecting-data.md" = "metabrowser/docs/agent-inspecting-data.md"
+"docs/guide-installation.md" = "metabrowser/docs/guide-installation.md"
+"docs/reference-keyboard-shortcuts.md" = "metabrowser/docs/reference-keyboard-shortcuts.md"
+"docs/guide-macos-app.md" = "metabrowser/docs/guide-macos-app.md"
+"docs/guide-ui-walkthrough.md" = "metabrowser/docs/guide-ui-walkthrough.md"
+"docs/plugin-quickstart.md" = "metabrowser/docs/plugin-quickstart.md"
+"docs/plugin-sdk-reference.md" = "metabrowser/docs/plugin-sdk-reference.md"
+"docs/agent-presenting-targets.md" = "metabrowser/docs/agent-presenting-targets.md"
+"docs/agent-pull-request-workflows.md" = "metabrowser/docs/agent-pull-request-workflows.md"
+"docs/reference-plugin-github.md" = "metabrowser/docs/reference-plugin-github.md"
+"docs/guide-working-with-agents.md" = "metabrowser/docs/guide-working-with-agents.md"
 
 
 [tool.ruff]
@@ -256,11 +272,10 @@ ignore-words-list = "browseable,fo,rouge,ue,unparseable"
 skip = "*/static/vendor/*,./attic/*"
 
 [tool.pytest.ini_options]
-python_files = ["*.py"]
+python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 testpaths = [
-    "src",
     "tests",
 ]
 pythonpath = ["."]
@@ -275,3 +290,11 @@ timeout = 60
 timeout_method = "thread"
 # Under pytest-xdist this ends a worker, not the run, and its stack dump is lost with
 # the worker's output; tests/suite_workers.py dumps every stack to the log first.
+
+# pytest keeps every test's tmp_path, and tests/conftest.py removes what is not needed
+# (tests/transient_output.py has why, what stays, and the measurements): it empties a
+# test's tmp_path unless the test failed or errored in setup, call or teardown, and
+# removes a passing session's whole base directory. pytest's "failed" policy would remove
+# a test's directory by its call's outcome alone, so one whose setup errored or whose
+# teardown failed would lose it.
+tmp_path_retention_policy = "all"

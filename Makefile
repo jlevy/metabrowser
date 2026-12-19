@@ -1,5 +1,5 @@
 # Makefile for easy development workflows.
-# See docs/development.md for docs.
+# See docs/dev-workflow.md for docs.
 # GitHub Actions use these targets so local and CI gates stay aligned.
 
 .DEFAULT_GOAL := default
@@ -35,15 +35,31 @@ unexport NPM_CONFIG_BEFORE
 
 .PHONY: default install hooks-install biome-fix browser-types format format-markdown lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git audit lock upgrade build verify clean
 
+ENV_STAMP := .venv/.metab-env.stamp
+PYTHON_LOCK_DEPS := pyproject.toml uv.lock uv.toml
+NODE_LOCK_DEPS := package.json package-lock.json .npmrc
+NODE_MODULES_STAMP := node_modules/.package-lock.json
+
 default: install format lint test
 
 install:
 	# --locked also asserts uv.lock matches pyproject.toml and uv.toml, so a
 	# stale or locally contaminated lock fails here instead of shipping.
-	$(UV) sync --all-extras --all-groups --locked
+	$(UV) sync --all-groups --locked
 	npm ci
+	@touch $(ENV_STAMP)
 
-hooks-install: install
+$(NODE_MODULES_STAMP): $(NODE_LOCK_DEPS)
+	npm ci
+	@touch $@
+
+$(ENV_STAMP): $(PYTHON_LOCK_DEPS) $(NODE_MODULES_STAMP)
+	# --locked also asserts uv.lock matches pyproject.toml and uv.toml, so a
+	# stale or locally contaminated lock fails here instead of shipping.
+	$(UV) sync --all-groups --locked
+	@touch $@
+
+hooks-install: | $(ENV_STAMP)
 	npx --no-install lefthook install
 
 biome-fix:
@@ -54,8 +70,9 @@ browser-types:
 	npx --no-install tsc --noEmit -p tsconfig.legacy.json
 	npx --no-install tsc --noEmit -p apps/macos/webkit-gate/tsconfig.json
 
-# A CI job calls each test tier's target directly, so each installs first, as `test` does.
-format lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git audit build: | install
+# A CI job calls each test tier's target directly, so each ensures locked environments
+# are installed first through a file-backed stamp that skips reinstalling unchanged locks.
+format lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git audit build: | $(ENV_STAMP)
 
 lint:
 	$(UV_RUN) python -m devtools.lint
@@ -66,6 +83,7 @@ lint:
 	$(UV_RUN) python -m devtools.check_ci
 	$(UV_RUN) python -m devtools.check_artifact_contracts
 	$(UV_RUN) python -m devtools.check_parity
+	$(UV_RUN) python -m devtools.check_plugin_deps
 	$(UV_RUN) python -m devtools.check_app_contract check --against $(CHANGELOG_BASE)
 	$(UV_RUN) python -m devtools.check_goldens
 	$(UV_RUN) python -m devtools.changelog check --against $(CHANGELOG_BASE)
@@ -88,69 +106,65 @@ vendor-assets: install
 	$(UV_RUN) python devtools/vendor_assets.py --write
 
 # Check-only lint, matching CI (does not modify files).
+# devtools.lint --check --repo-checks runs the independent checks concurrently alongside
+# basedpyright; check_startup_scripts and flowmark stay explicit here.
 lint-check:
-	$(UV_RUN) python -m devtools.lint --check
-	$(UV_RUN) python -m devtools.public_hygiene
-	$(UV_RUN) python -m devtools.check_file_type_colors --quiet
-	$(UV_RUN) python -m devtools.check_tooltips
-	$(UV_RUN) python -m devtools.check_supply_chain
-	$(UV_RUN) python -m devtools.check_ci
-	$(UV_RUN) python -m devtools.check_artifact_contracts
-	$(UV_RUN) python -m devtools.check_parity
-	$(UV_RUN) python -m devtools.check_app_contract check --against $(CHANGELOG_BASE)
-	$(UV_RUN) python -m devtools.check_goldens
-	$(UV_RUN) python -m devtools.changelog check --against $(CHANGELOG_BASE)
+	$(UV_RUN) python -m devtools.lint --check --repo-checks --changelog-base $(CHANGELOG_BASE)
 	$(UV_RUN) python -m devtools.check_startup_scripts
 	$(FLOWMARK) --auto --check .
 
-# The tryscript goldens run with a failing gh first on PATH (tests/no-real-gh/gh), so
-# none reaches a developer's signed-in gh; pytest has the same guard in tests/conftest.py.
-#
-# The server logs a request slower than 2 s to stderr, which a transcript captures, so
-# a loaded machine changed what a golden recorded: at a load average near 100, nine
-# `--api` requests of cli-api-cache.tryscript.md took 2.4 to 8.0 s and each printed the
-# line. It is a wall-clock measurement and not behavior, so the threshold is put past
-# tryscript's own 30 s command timeout, where it cannot fire before the command fails.
-#
-# A golden that serves writes no event log into the state directory of whoever runs it
-# (METABROWSER_EVENT_LOG=0, as tests/conftest.py sets for pytest); one that reads the log
-# names its own directory. Nor does a stand-in gh that fails make it probe the network
-# (METABROWSER_NETWORK_PROBE=0, as tests/conftest.py also sets).
-#
-# `env` sets them all, so the same words work as a shell command and as the command
-# devtools/run_goldens.py runs once for each golden.
-TRYSCRIPT := env PATH="$(CURDIR)/tests/no-real-gh:$$PATH" METABROWSER_SLOW_SERVER_MS=60000 \
-	METABROWSER_EVENT_LOG=0 METABROWSER_NETWORK_PROBE=0 npx --no-install tryscript
+# tryscript in the environment the goldens are recorded in: a failing gh first on PATH,
+# and the variables that would otherwise put the machine into a transcript. The script
+# holds that environment and why, and runs the same from a shell as from here or from
+# devtools/run_goldens.py, which runs it once for each golden.
+TRYSCRIPT := $(CURDIR)/devtools/tryscript.sh
+# The goldens the golden targets run: files or glob patterns, which the runner and
+# tryscript expand, so `make test-goldens GOLDENS='tests/golden/cli-doctor.tryscript.md
+# tests/golden/cli-api-*.tryscript.md'` runs those alone. Each word reaches them quoted.
 GOLDENS := tests/golden/*.tryscript.md
-# How many golden files devtools/run_goldens.py runs at a time: one per processor of a CI
-# runner, which has four. tryscript runs a file's commands one after another, each in a
-# process of its own. On a shared 4-processor machine at a load average near 1, the 82
-# goldens and their 457 commands took 307 s one at a time and 81 s four at a time, with
-# the same verdict for every file (2026-11-17); the longest file alone is 38 s.
-GOLDEN_JOBS ?= 4
+QUOTED_GOLDENS = $(foreach golden,$(GOLDENS),'$(golden)')
+# How many golden files devtools/run_goldens.py runs at a time: 4 on CI runners (one per
+# processor) and up to 8 locally (min(logical CPUs, 8)). tryscript runs a file's commands
+# one after another, each in a process of its own. On a shared 4-processor machine at a
+# load average near 1, the 82 goldens and their 457 commands took 307 s one at a time and
+# 81 s four at a time, with the same verdict for every file (2026-11-17); the longest file
+# alone is 38 s.
+ifeq ($(origin GOLDEN_JOBS),undefined)
+ifdef CI
+GOLDEN_JOBS := 4
+else
+GOLDEN_JOBS := $(shell n=$$(nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 4); [ "$$n" -ge 1 ] 2>/dev/null || n=4; [ "$$n" -gt 8 ] && echo 8 || echo "$$n")
+endif
+endif
+# devtools/run_goldens.py adds each golden's path to the command after its `--`.
+RUN_GOLDENS = $(UV_RUN) python -m devtools.run_goldens --jobs $(GOLDEN_JOBS)
 
-# In CI a skip has to belong to a tier docs/e2e-testing.md names, or the test fails:
+# In CI a skip has to belong to a tier docs/dev-e2e-testing.md names, or the test fails:
 # a reason outside them means a test the suite is believed to run did not. Locally a
 # platform or an old Git may skip more, so this is on only where CI is set, or where
 # the caller sets the variable; see tests/suite_gates.py.
 STRICT_SKIPS := $(if $(CI),METABROWSER_STRICT_SKIPS=1)
 
-# Workers for the parallel tier and test-admitted-git, one per logical processor. xdist's
-# `auto` counts physical cores through psutil, which this project installs, and a CI
-# runner's four processors can be two cores with two threads each. A shared or loaded
-# machine lowers it, as in `make test PYTEST_WORKERS=2`. Measured only at three workers
-# (a shared 4-processor machine) and four (CI's runners), as the fast CI plan's Phase 1
-# Measurements record; a machine with more processors may want a cap.
-PYTEST_WORKERS ?= logical
+# Workers for the parallel tier and test-admitted-git. Defaulting to 4 matches CI's
+# 4-processor runners and avoids CPU thrashing on multi-core developer Macs (where
+# `logical` spawned 10+ workers). Callers can override with `make test PYTEST_WORKERS=2`.
+PYTEST_WORKERS ?= 4
 # `SHARD=I/N` runs the Ith of N disjoint parts of a pytest tier (tests/suite_tiers.py) or
-# of the goldens (devtools/run_goldens.py); empty runs the whole tier.
+# of the goldens (devtools/run_goldens.py); empty runs the whole tier. The parts are dealt
+# by the seconds CI measured (devtools/shard_weights.py), which `make shard-weights`
+# refreshes.
 SHARD ?=
 # -rs names every skipped test with its reason, so a skip is read rather than counted,
-# and --durations and --file-durations list the slowest tests and test files
-# (tests/suite_timing.py), so a run says where its time went. A missing Node or Git
-# stops the run; see tests/required_tools.py.
-PYTEST := $(STRICT_SKIPS) $(UV_RUN) pytest -rs --durations=25 --file-durations=25 \
+# and --durations and --file-durations list the slowest tests and every test file
+# (tests/suite_timing.py), so a run says where its time went. `make shard-weights` reads
+# both from CI's logs to weigh the shards (devtools/refresh_shard_weights.py), which is
+# why every file is listed, some 230 lines in a unit job's log, and why the serial and
+# Chrome tiers, which are dealt by test, list every test (EVERY_TEST): a part of either
+# holds few tests, but more than 25 once the heavy tests fill another part. A missing
+# Node or Git stops the run; see tests/required_tools.py.
+PYTEST := $(STRICT_SKIPS) $(UV_RUN) pytest -rs --durations=25 --file-durations=0 \
 	$(if $(SHARD),--shard=$(SHARD))
+EVERY_TEST := --durations=0
 # The tiers' -m expressions, which tests/suite_tiers.py defines as TIERS: together they
 # hold every test once, whatever is marked.
 PARALLEL_TIER := not serial and not chrome
@@ -170,23 +184,26 @@ CHROME_TIER := chrome
 # then built once; the serial and Chrome tiers still deal by test.
 test: test-parallel test-serial test-chrome test-goldens
 
+# --max-worker-restart=0 fails fast with StackDumps when a worker crashes or times out
+# instead of hitting pytest-xdist 3.8.0's loadscope remove_node infinite empty-work-unit
+# deadlock.
 test-parallel:
-	$(PYTEST) -m "$(PARALLEL_TIER)" -n $(PYTEST_WORKERS) --dist loadfile --shard-by=file
+	$(PYTEST) -m "$(PARALLEL_TIER)" -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0 --shard-by=file
 
 test-serial:
-	$(PYTEST) -m "$(SERIAL_TIER)"
+	$(PYTEST) $(EVERY_TEST) -m "$(SERIAL_TIER)"
 
 test-chrome:
-	$(PYTEST) -m "$(CHROME_TIER)"
+	$(PYTEST) $(EVERY_TEST) -m "$(CHROME_TIER)"
 
 test-goldens:
-	$(UV_RUN) python -m devtools.run_goldens --jobs $(GOLDEN_JOBS) $(if $(SHARD),--shard $(SHARD)) '$(GOLDENS)' -- $(TRYSCRIPT)
+	$(RUN_GOLDENS) $(if $(SHARD),--shard $(SHARD)) $(QUOTED_GOLDENS) -- $(TRYSCRIPT) run
 
 # The size of the suite by area, at the working tree or at the commits in REFS, and with
 # LOG the time each test file and golden took in that CI job log:
 #   make test-report
 #   make test-report REFS="origin/main ." LOG=run.log
-# docs/e2e-testing.md ("Measuring the Suite") says how each number is taken.
+# docs/dev-e2e-testing.md ("Measuring the Suite") says how each number is taken.
 .PHONY: test-report
 test-report:
 	$(UV_RUN) python -m devtools.suite_report $(REFS) $(if $(LOG),--log $(LOG))
@@ -196,12 +213,22 @@ test-report:
 # its options:
 #   make ci-report
 #   make ci-report CI_REPORT_FLAGS="--runs 300 --branch main --steps --save attic/ci-runs"
-# docs/e2e-testing.md ("Measuring CI") says how each number is taken.
+# docs/dev-e2e-testing.md ("Measuring CI") says how each number is taken.
 .PHONY: ci-report
 ci-report:
 	$(UV_RUN) python -m devtools.ci_report $(CI_REPORT_FLAGS)
 
-# The baseline scale benchmark that docs/scale-benchmark.md records: one run of
+# Rewrite devtools/shard_weights.json, the seconds SHARD's parts are dealt by, from the
+# newest green CI run on main as gh reads its job logs; SHARD_WEIGHTS_FLAGS passes
+# devtools/refresh_shard_weights.py its options:
+#   make shard-weights
+#   make shard-weights SHARD_WEIGHTS_FLAGS="--run 45062416967"
+# docs/dev-e2e-testing.md ("Time limits and shards") says when to.
+.PHONY: shard-weights
+shard-weights:
+	$(UV_RUN) python -m devtools.refresh_shard_weights $(SHARD_WEIGHTS_FLAGS)
+
+# The baseline scale benchmark that docs/benchmark-scale.md records: one run of
 # devtools/bench_serving.py per size on its synthetic corpus under .bench/, then one
 # Markdown table. Both sizes stay under the serving cap (INVENTORY_MAX_FILES in
 # settings.py). The cold scan is skipped because no figure in the table comes from it.
@@ -209,7 +236,7 @@ ci-report:
 BENCHMARK_SIZES := 100000 300000
 BENCHMARK_PROVIDER ?= python
 .PHONY: benchmark
-benchmark: | install
+benchmark: | $(ENV_STAMP)
 	@for files in $(BENCHMARK_SIZES); do \
 		$(UV_RUN) python -m devtools.bench_serving --files $$files \
 			--provider $(BENCHMARK_PROVIDER) --skip-cold-scan --label benchmark-$$files \
@@ -235,6 +262,7 @@ ADMITTED_GIT_TESTS := \
 	tests/test_cache_store_rename.py \
 	tests/test_cli_acquire.py \
 	tests/test_cli_cache_acquire_golden.py \
+	tests/test_cli_cache_maintenance_golden.py \
 	tests/test_cli_git_pin_golden.py \
 	tests/test_serve_pin.py \
 	tests/test_cache_update.py \
@@ -252,11 +280,15 @@ ADMITTED_GIT_TESTS := \
 	tests/test_acquire_stall_and_hangup.py \
 	tests/test_acquire_phases.py \
 	tests/test_github_pulls.py \
+	tests/test_guided_review_route.py \
 	tests/test_github_pull_list.py \
 	tests/test_pulls_nav.py \
 	tests/test_checkout_overlay.py \
 	tests/test_checkout_revisions.py \
+	tests/test_checkout_store.py \
+	tests/test_source_ref_selector_origin_session.py \
 	tests/test_cli_source_checkout_golden.py \
+	tests/test_cli_checkout_store_golden.py \
 	tests/test_github_checkout.py \
 	tests/test_cli_github_checkout_golden.py \
 	tests/test_cli_checkout_golden.py \
@@ -264,24 +296,32 @@ ADMITTED_GIT_TESTS := \
 	tests/test_cli_github_pull_image_golden.py \
 	tests/test_cli_github_pull_size_golden.py \
 	tests/test_cli_github_pull_rendered_golden.py \
+	tests/test_cli_github_pull_rendered_views_golden.py \
 	tests/test_cli_github_pulls_golden.py \
 	tests/test_cli_github_stacks_golden.py \
 	tests/test_cli_github_stack_change_golden.py \
+	tests/test_cli_github_stack_golden.py \
 	tests/test_github_stack_change.py \
+	tests/test_github_pull_stack.py \
 	tests/test_cli_github_labels_golden.py \
 	tests/test_cli_github_pull_files_golden.py \
 	tests/test_cli_github_pull_files_summary_golden.py \
+	tests/test_cli_github_pull_statuses_golden.py \
 	tests/test_cli_github_pulls_prefetch_golden.py \
 	tests/test_github_ref_pulls.py \
 	tests/test_cli_github_ref_pulls_golden.py \
 	tests/test_github_pull_files.py \
 	tests/test_github_pull_files_summary.py \
+	tests/test_github_pull_status_scan.py \
 	tests/test_github_drawn_from_disk.py \
 	tests/test_cache_async_locks.py \
 	tests/test_cli_no_serve_surface.py \
 	tests/test_diff_view_file_session.py \
 	tests/test_github_pull_page_session.py \
 	tests/test_github_pulls_panel_session.py \
+	tests/test_github_pulls_readiness_session.py \
+	tests/test_github_gh_lanes.py \
+	tests/test_github_browsing_benchmark.py \
 	tests/test_github_pull_files_tree_session.py \
 	tests/test_github_serve.py \
 	tests/test_source_freshness_session.py \
@@ -295,19 +335,20 @@ ADMITTED_GIT_TESTS := \
 	tests/test_github_pull_manifests.py \
 	tests/test_github_pull_record_swap.py \
 	tests/test_github_comparison_recovery.py \
+	tests/test_github_pull_route_probe.py \
 	tests/test_github_pull_snapshot.py \
 	tests/test_github_pull_publication.py \
 	tests/test_app_contract_golden.py \
 	tests/test_admitted_git_gate.py
 
 test-admitted-git:
-	$(STRICT_SKIPS) $(UV_RUN) pytest -rs --file-durations=25 -n $(PYTEST_WORKERS) --dist loadfile \
-		$(ADMITTED_GIT_TESTS)
+	$(STRICT_SKIPS) $(UV_RUN) pytest -rs --file-durations=25 -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0 \
+		$(if $(SHARD),--shard=$(SHARD) --shard-by=file) $(ADMITTED_GIT_TESTS)
 
-# The outer tiers nothing in CI runs. docs/e2e-testing.md ("Test Tiers") says what each
+# The outer tiers nothing in CI runs. docs/dev-e2e-testing.md ("Test Tiers") says what each
 # covers and when to run it.
 .PHONY: test-macos test-live-github
-test-macos test-live-github: | install
+test-macos test-live-github: | $(ENV_STAMP)
 
 # Tests that need macOS: its extended ACLs, or a case-insensitive file system. They are
 # part of `make test` on a Mac and skip on Linux. Here a skip is a failure, so this
@@ -335,6 +376,7 @@ GOLDEN_RECORDERS := \
 	tests/test_mirror_heading_session.py \
 	tests/test_source_freshness_session.py \
 	tests/test_source_ref_selector_session.py \
+	tests/test_source_ref_selector_origin_session.py \
 	tests/test_key_reveal_session.py \
 	tests/test_event_log_view_session.py \
 	tests/test_table_view_session.py \
@@ -345,18 +387,26 @@ GOLDEN_RECORDERS := \
 	tests/test_diff_view_file_session.py \
 	tests/test_diff_markdown_session.py \
 	tests/test_diff_structured_session.py \
+	tests/test_structured_initial_expansion.py \
+	tests/test_pdf_surfaces_session.py \
 	tests/test_github_pull_page_session.py \
+	tests/test_github_pull_readiness_page.py \
 	tests/test_cli_github_checkout_golden.py \
 	tests/test_github_pulls_panel_session.py \
+	tests/test_github_pulls_readiness_session.py \
+	tests/test_link_preview_providers_session.py \
 	tests/test_github_stack_change.py \
+	tests/test_cli_github_stack_golden.py \
 	tests/test_github_pull_files_summary.py \
 	tests/test_github_pull_files_tree_session.py \
 	tests/test_inert_toc.py \
 	tests/test_inert_html.py
 GOLDEN_DRIVERS := \
 	tests/test_cli_golden.py \
+	tests/test_cli_inventory_moved_golden.py \
 	tests/test_serve_pin.py \
 	tests/test_cli_cache_acquire_golden.py \
+	tests/test_cli_cache_maintenance_golden.py \
 	tests/test_cli_cache_recovery_golden.py \
 	tests/test_cli_live_acquire_golden.py \
 	tests/test_cli_git_pin_golden.py \
@@ -366,28 +416,55 @@ GOLDEN_DRIVERS := \
 	tests/test_cli_github_pull_image_golden.py \
 	tests/test_cli_github_pull_size_golden.py \
 	tests/test_cli_github_pull_rendered_golden.py \
+	tests/test_cli_github_pull_rendered_views_golden.py \
 	tests/test_cli_github_pulls_golden.py \
 	tests/test_cli_github_stacks_golden.py \
 	tests/test_cli_github_stack_change_golden.py \
+	tests/test_cli_github_stack_golden.py \
 	tests/test_cli_github_labels_golden.py \
 	tests/test_cli_github_pull_files_golden.py \
 	tests/test_cli_github_pull_files_summary_golden.py \
+	tests/test_cli_github_pull_statuses_golden.py \
 	tests/test_cli_github_pulls_prefetch_golden.py \
 	tests/test_cli_github_ref_pulls_golden.py \
 	tests/test_cli_checkout_golden.py \
 	tests/test_cli_github_checkout_golden.py \
 	tests/test_cli_source_checkout_golden.py \
+	tests/test_cli_checkout_store_golden.py \
 	tests/test_cli_present_golden.py \
 	tests/test_app_contract_golden.py \
 	tests/test_diff_comparison_cache.py \
-	tests/test_agents_mapping_golden.py
+	tests/test_agents_mapping_golden.py \
+	tests/test_github_browsing_benchmark.py
+
+# `make golden-update ONLY='<file>...'` runs these steps on only what ONLY names:
+# transcripts, as .tryscript.md files or patterns, and modules of the two lists, by the
+# names the lists give them. A word that is neither stops the run before anything is
+# written, as does a transcript pattern that matches no file. A transcript a
+# recorder's recording feeds has to be named too, and a step with nothing named is
+# skipped. Both tryscript passes run GOLDEN_JOBS files at a time, as `make test-goldens`
+# does; the second checks what the first rewrote, once the fixup has restored its
+# patterns. A full update omits ONLY entirely.
+ONLY_UNLISTED = $(filter-out %.tryscript.md $(GOLDEN_RECORDERS) $(GOLDEN_DRIVERS),$(ONLY))
 
 golden-update:
-	$(UV_RUN) python -m devtools.golden_update $(GOLDEN_RECORDERS)
-	$(TRYSCRIPT) run --update '$(GOLDENS)' || true
-	$(UV_RUN) python -m devtools.golden_fixup
-	$(TRYSCRIPT) run '$(GOLDENS)'
-	$(UV_RUN) python -m devtools.golden_update $(GOLDEN_DRIVERS)
+	$(if $(filter-out undefined,$(origin ONLY)),$(if $(strip $(ONLY)),,$(error ONLY needs at least one transcript pattern or module)))
+	$(if $(ONLY_UNLISTED),$(error ONLY names $(ONLY_UNLISTED), which is no .tryscript.md golden and no module of GOLDEN_RECORDERS or GOLDEN_DRIVERS))
+	$(if $(and $(strip $(ONLY)),$(GOLDENS)),$(UV_RUN) python -m devtools.run_goldens --check-patterns $(QUOTED_GOLDENS))
+	$(if $(GOLDEN_RECORDERS),$(UV_RUN) python -m devtools.golden_update $(GOLDEN_RECORDERS))
+	$(if $(GOLDENS),$(RUN_GOLDENS) $(QUOTED_GOLDENS) -- $(TRYSCRIPT) run --update || true)
+	$(if $(GOLDENS),$(UV_RUN) python -m devtools.golden_fixup $(QUOTED_GOLDENS))
+	$(if $(GOLDENS),$(RUN_GOLDENS) $(QUOTED_GOLDENS) -- $(TRYSCRIPT) run)
+	$(if $(GOLDEN_DRIVERS),$(UV_RUN) python -m devtools.golden_update $(GOLDEN_DRIVERS))
+
+# What ONLY narrows golden-update to. Set for that target alone, so `make test-goldens`
+# still runs GOLDENS, and after its recipe, which devtools/check_goldens.py reads from the
+# target's first line. ONLY takes precedence over a broader command-line selection.
+ifneq ($(origin ONLY),undefined)
+golden-update: override GOLDENS := $(filter %.tryscript.md,$(ONLY))
+golden-update: override GOLDEN_RECORDERS := $(filter $(ONLY),$(GOLDEN_RECORDERS))
+golden-update: override GOLDEN_DRIVERS := $(filter $(ONLY),$(GOLDEN_DRIVERS))
+endif
 
 audit:
 	bash devtools/npm_audit.sh
@@ -398,13 +475,54 @@ lock:
 
 upgrade:
 	$(UV) lock --upgrade
-	$(UV) sync --all-extras --all-groups --frozen
+	$(UV) sync --all-groups --frozen
 
 build:
 	$(UV) build --clear --no-build-isolation
 	$(UV_RUN) python -m devtools.check_distribution
 
 verify: install lint-check test audit build
+
+# Demo videos use the npm-locked vidtk CLI (docs/dev-workflow.md, "Demo Videos").
+#   make demo-check
+#   make demo DEMO=quick-macos-frame
+#   make demo DEMO=quick-chrome DEMO_FLAGS=--setup DEMO_ARGS='--set pointer.seed=9'
+# `demo-prepare` readies a made demo for publishing: vidtk prepare, the README embed, and
+# the offline README check. vidtk runs no `gh`; it prints the steps that publish the set.
+#   make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'
+# The README demo's GitHub steps, which vidtk leaves to this repository, on the release
+# that demo.mjs's README_RELEASE names (docs/dev-workflow.md, "Publishing a Demo From a
+# Release"). `release-demo` uploads its prepared set and switches the README and its
+# declaration once vidtk reads every file back over HTTP. `demo-check-release` reads the
+# declared set from the release.
+#   make release-demo
+# An explicit VIDTK_CLI uses a separate build instead of the npm installation.
+DEMO_DEPS := $(if $(VIDTK_CLI),,node_modules/vidtk-cli/package.json)
+DEMO ?=
+DEMO_FLAGS ?=
+DEMO_ARGS ?=
+.PHONY: demo demo-check demo-prepare release-demo demo-check-release
+node_modules/vidtk-cli/package.json: package.json package-lock.json .npmrc
+	npm ci
+
+demo-check: $(DEMO_DEPS)
+	node explorations/gui-demo/demo.mjs --check
+
+.PHONY: demo-check-ui
+demo-check-ui: $(DEMO_DEPS)
+	node explorations/gui-demo/demo.mjs --check-ui $(DEMO) $(DEMO_FLAGS)
+
+demo: $(DEMO_DEPS)
+	node explorations/gui-demo/demo.mjs $(DEMO) $(DEMO_FLAGS) -- $(DEMO_ARGS)
+
+demo-prepare: $(DEMO_DEPS)
+	node explorations/gui-demo/demo.mjs --prepare $(DEMO) -- $(DEMO_ARGS)
+
+release-demo: $(DEMO_DEPS)
+	node explorations/gui-demo/demo.mjs --release
+
+demo-check-release: $(DEMO_DEPS)
+	node explorations/gui-demo/demo.mjs --check-release
 
 # The native macOS app in apps/macos (README.md there). It needs macOS and Swift, so
 # elsewhere these targets say so and succeed, and `verify` does not depend on them.

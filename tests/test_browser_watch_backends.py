@@ -13,6 +13,8 @@ from watchfiles import Change
 from metabrowser.events import EventEnvelope, FsChange, FsUpsert
 from metabrowser.inventory_engine.contract import (
     MAX_COMMAND_PATHS,
+    DiagnosticsProjection,
+    DiagnosticsQuery,
     DirectoryProjection,
     DirectoryQuery,
     EngineVersion,
@@ -63,6 +65,7 @@ def test_select_watch_mode_native_or_explained_fallback(tmp_path: Path) -> None:
 def test_select_watch_mode_polling_for_nfs_synthetic(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.delenv("WATCHFILES_FORCE_POLLING", raising=False)
     monkeypatch.setattr("metabrowser.watch_backends.detect_fs_type", lambda _path: "nfs")
     assert select_watch_mode(Path("/anywhere")) == ("polling", "fs=nfs")
 
@@ -70,6 +73,7 @@ def test_select_watch_mode_polling_for_nfs_synthetic(
 def test_select_watch_mode_polling_for_unknown_fs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.delenv("WATCHFILES_FORCE_POLLING", raising=False)
     monkeypatch.setattr("metabrowser.watch_backends.detect_fs_type", lambda _path: "weirdfs")
     mode, reason = select_watch_mode(Path("/anywhere"))
     assert mode == "polling"
@@ -79,6 +83,7 @@ def test_select_watch_mode_polling_for_unknown_fs(
 def test_select_watch_mode_polling_when_detect_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.delenv("WATCHFILES_FORCE_POLLING", raising=False)
     monkeypatch.setattr("metabrowser.watch_backends.detect_fs_type", lambda _path: "")
     assert select_watch_mode(Path("/anywhere")) == (
         "polling",
@@ -539,3 +544,33 @@ def test_watcher_stops_after_a_middle_chunk_failure(
     ]
     assert statuses[-1].state == "failed"
     assert "middle chunk failed" in statuses[-1].detail
+
+
+@pytest.mark.parametrize("setting", ["", "FALSE", "disable", "Disabled"])
+@pytest.mark.parametrize(("filesystem", "expected"), [("apfs", "native"), ("nfs", "polling")])
+def test_polling_opt_out_keeps_filesystem_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str, filesystem: str, expected: str
+) -> None:
+    monkeypatch.setenv("WATCHFILES_FORCE_POLLING", setting)
+    monkeypatch.setattr("metabrowser.watch_backends.detect_fs_type", lambda _: filesystem)
+    assert select_watch_mode(tmp_path) == (expected, f"fs={filesystem}")
+
+
+def test_polling_opt_in_reaches_serving_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WATCHFILES_FORCE_POLLING", "1")
+    monkeypatch.setattr("metabrowser.watch_backends.detect_fs_type", lambda _: "apfs")
+
+    async def run() -> None:
+        async with inventory_harness(tmp_path) as harness:
+            read = await harness.runtime.coordinator.read(
+                ReadRequest(queries=(DiagnosticsQuery(query_id="watch"),))
+            )
+            diagnostics = read.result.projection("watch")
+            assert isinstance(diagnostics, DiagnosticsProjection)
+            assert diagnostics.payload.watch_state == "running"
+            assert diagnostics.payload.watch_mode == "polling"
+            assert diagnostics.payload.watch_reason == "env=WATCHFILES_FORCE_POLLING"
+
+    asyncio.run(run())

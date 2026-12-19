@@ -172,6 +172,14 @@ import Testing
         #expect(rows[3].target == .recent(URL(filePath: "/Volumes/Home/d", directoryHint: .isDirectory)))
     }
 
+    @Test func theTitleMenuCapsRecentTargetsAfterRemovingOpenFolders() {
+        let folders = [open("/Volumes/Home/recent0", .here)]
+        let recents = (0..<20).map { recent("/Volumes/Home/recent\($0)") }
+        let rows = FolderChooser.menuRows(open: folders, recent: recents, home: Self.home)
+        #expect(rows.filter { $0.section == .open }.map(\.title) == ["recent0"])
+        #expect(rows.filter { $0.section == .recent }.map(\.title) == (1...16).map { "recent\($0)" })
+    }
+
     @Test func anOpenRepositoryIsNotListedAgainAmongTheRecent() {
         let rows = FolderChooser.menuRows(
             open: [open("https://github.com/o/r", .background, mark: .mirror)],
@@ -180,7 +188,18 @@ import Testing
         #expect(rows[0].section == .open)
     }
 
-    @Test func eachChoiceDoesWhatTheTableSays() {
+    @Test func theTitleMenuFocusesOpenTargetsAndOpensRecentTargetsSeparately() {
+        typealias C = FolderChooser
+        let folder = URL(filePath: "/d", directoryHint: .isDirectory)
+        let mirror = URL(string: "https://github.com/o/r")!
+        #expect(C.menuAction(for: .open("/a", .here)) == .nothing)
+        #expect(C.menuAction(for: .open("/b", .background)) == .bringForward("/b"))
+        #expect(C.menuAction(for: .open("/c", .inAnotherWindow)) == .bringForward("/c"))
+        #expect(C.menuAction(for: .recent(folder)) == .openInNewWindow(folder))
+        #expect(C.menuAction(for: .recent(mirror)) == .openInNewWindow(mirror))
+    }
+
+    @Test func eachChoiceInTheSwitchFolderPanelDoesWhatTheTableSays() {
         typealias C = FolderChooser
         let url = URL(filePath: "/d", directoryHint: .isDirectory)
         #expect(C.action(for: .open("/a", .here), newWindow: false) == .nothing)

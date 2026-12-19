@@ -29,7 +29,7 @@ if (!base || !profileDir || !plan) {
   throw new Error("usage: folder-overview-alignment-chrome.mjs <base URL> <profile dir> <plan>");
 }
 // The widths put the preview pane, beside the navigation column, in each of the three
-// KPress document bands: under 48 rem, 48 to 75 rem, and 75 rem or more. The labels
+// KPress document bands: under 48 rem, 48 to 70 rem, and 70 rem or more. The labels
 // drifted in the two wider bands, so each band is measured at least once, and the run
 // fails if a change to the navigation's width leaves one unmeasured.
 const { widths: WIDTHS, budgets } = JSON.parse(plan);
@@ -103,7 +103,9 @@ const MEASURE = `(() => {
   const card = view.querySelector(".folder-overview-panel-document .kpress-doc");
   return {
     paneX: pane.getBoundingClientRect().x,
-    band: paneRem < 48 ? "narrow" : paneRem < 75 ? "regular" : "wide",
+    // The main view's gutter at this window, which steps up in wider ones (styles.css).
+    gutter: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--content-padding-x")),
+    band: paneRem < 48 ? "narrow" : paneRem < 70 ? "regular" : "wide",
     tab: { name: tab.textContent.trim(), x: textX(tab) },
     labels,
     headings,
@@ -204,17 +206,17 @@ try {
         );
         checks += 1;
       }
-      offsets.push({ at, offset: m.labels[0].x - m.paneX });
+      offsets.push({ at, offset: m.labels[0].x - m.paneX - m.gutter });
     });
   }
-  // The indent from the pane is one value at every width, not one per band.
+  // The indent past the window's gutter is one value at every width, not one per band.
   for (const band of BANDS) {
     assert.ok(bands.has(band), `no width put the pane in the ${band} band: ${[...bands]}`);
   }
   for (const { at, offset } of offsets) {
     assert.ok(
       Math.abs(offset - offsets[0].offset) < TOLERANCE_PX,
-      `the labels sit ${offset}px into the pane at ${at}, ${offsets[0].offset}px at ${offsets[0].at}`,
+      `the labels sit ${offset}px past the gutter at ${at}, ${offsets[0].offset}px at ${offsets[0].at}`,
     );
     checks += 1;
   }

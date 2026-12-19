@@ -172,7 +172,7 @@ None.
 
 - `tbd guidelines golden-testing-guidelines`
 - [SUPPLY-CHAIN-SECURITY.md](../../../../SUPPLY-CHAIN-SECURITY.md)
-- README.md and docs/plugins.md (primary docs to update)
+- README.md and docs/plugin-sdk-reference.md (primary docs to update)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

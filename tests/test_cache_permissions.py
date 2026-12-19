@@ -136,7 +136,7 @@ _skip_off_darwin = pytest.mark.skipif(
 
 
 def darwin_only[Test: Callable[..., object]](test: Test) -> Test:
-    """Mark a test for the macOS tier, which CI does not run; see docs/e2e-testing.md."""
+    """Mark a test for the macOS tier, which CI does not run; see docs/dev-e2e-testing.md."""
 
     return pytest.mark.macos_tier(_skip_off_darwin(test))
 
@@ -2550,6 +2550,8 @@ def test_a_directory_handle_opens_only_its_own_entries(home: Path) -> None:
         for name in ("inner/x", "..", ".", ""):
             with pytest.raises(ValueError):
                 directory.open(name, os.O_RDONLY)
+            with pytest.raises(ValueError):
+                directory.verify_entry(name)
         with pytest.raises(ValueError):
             directory.open("inner", os.O_RDONLY | os.O_DIRECTORY)
     with pytest.raises(FileNotFoundError) as missing, private_directory(home, "db/absent"):
@@ -2559,6 +2561,134 @@ def test_a_directory_handle_opens_only_its_own_entries(home: Path) -> None:
     with pytest.raises(FileNotFoundError) as above, private_directory(home / "nowhere", "db"):
         pass
     assert "nowhere" not in str(above.value)
+
+
+def test_verify_entry_checks_privacy_and_identity_without_opening_descriptors(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``PrivateDirectory.verify_entry`` verifies regular files, modes, links, and identity
+    with zero ``os.open`` calls on the entry and one ancestor walk per directory block."""
+    ensure_private_directory(home, "db")
+    for name in ("catalog.sqlite3", "catalog.sqlite3-wal", "catalog.sqlite3-shm"):
+        _write_file(home, f"db/{name}", name.encode())
+    target = home / "db" / "catalog.sqlite3"
+    expected_id = (target.stat().st_dev, target.stat().st_ino)
+
+    walks: list[Path] = []
+    real_walk = home_module._verify_home_ancestors  # pyright: ignore[reportPrivateUsage]
+
+    def counting_walk(path: Path) -> None:
+        walks.append(path)
+        real_walk(path)
+
+    monkeypatch.setattr(home_module, "_verify_home_ancestors", counting_walk)
+
+    with private_directory(home, "db", shared="refuse") as directory:
+        # Prove zero os.open calls occur during verify_entry.
+        def forbid_open(*_args: object, **_kwargs: object) -> int:
+            raise AssertionError("verify_entry must never open a file descriptor")
+
+        monkeypatch.setattr(os, "open", forbid_open)
+        assert (
+            directory.verify_entry("catalog.sqlite3", expected_identity=expected_id) == expected_id
+        )
+        assert directory.verify_entry("catalog.sqlite3-wal") == (
+            (home / "db" / "catalog.sqlite3-wal").stat().st_dev,
+            (home / "db" / "catalog.sqlite3-wal").stat().st_ino,
+        )
+        assert directory.verify_entry("catalog.sqlite3-shm") == (
+            (home / "db" / "catalog.sqlite3-shm").stat().st_dev,
+            (home / "db" / "catalog.sqlite3-shm").stat().st_ino,
+        )
+        with pytest.raises(FileNotFoundError):
+            directory.verify_entry("catalog.sqlite3-journal")
+    monkeypatch.undo()
+    assert walks == [home]
+
+    # Symlink refusal.
+    other = tmp_path / "external"
+    other.write_bytes(b"external")
+    other.chmod(0o600)
+    (home / "db" / "link").symlink_to(other)
+    with private_directory(home, "db", shared="refuse") as directory:
+        with pytest.raises(PrivateStorageError) as link_err:
+            directory.verify_entry("link")
+        assert link_err.value.violation is PrivateStorageViolation.SYMLINK
+
+    # Shared mode refusal (does not repair).
+    target.chmod(0o644)
+    try:
+        with private_directory(home, "db", shared="refuse") as directory:
+            with pytest.raises(PrivateStorageError) as shared_err:
+                directory.verify_entry("catalog.sqlite3", expected_identity=expected_id)
+            assert shared_err.value.violation is PrivateStorageViolation.PERMISSIVE
+            assert not shared_err.value.replaced
+        assert stat.S_IMODE(target.stat().st_mode) == 0o644
+    finally:
+        target.chmod(0o600)
+
+    # Extra hard link refusal.
+    hard_alias = tmp_path / "hard-alias"
+    os.link(target, hard_alias)
+    try:
+        with private_directory(home, "db", shared="refuse") as directory:
+            with pytest.raises(PrivateStorageError) as hard_err:
+                directory.verify_entry("catalog.sqlite3", expected_identity=expected_id)
+            assert hard_err.value.violation is PrivateStorageViolation.HARD_LINK
+    finally:
+        hard_alias.unlink()
+
+    # Owner write-access refusal on 0400 for write purpose (allowed for read).
+    target.chmod(0o400)
+    try:
+        with private_directory(home, "db", shared="refuse") as directory:
+            assert directory.verify_entry("catalog.sqlite3", purpose="read") == expected_id
+            with pytest.raises(PrivateStorageError) as ro_err:
+                directory.verify_entry("catalog.sqlite3", purpose="write")
+            assert ro_err.value.violation is PrivateStorageViolation.UNVERIFIABLE
+    finally:
+        target.chmod(0o600)
+
+    # Replaced inode refusal sets replaced=True.
+    with private_directory(home, "db", shared="refuse") as directory:
+        with pytest.raises(PrivateStorageError) as replaced_err:
+            directory.verify_entry(
+                "catalog.sqlite3", expected_identity=(expected_id[0], expected_id[1] + 1)
+            )
+        assert replaced_err.value.replaced
+
+    # Subdirectory is not a regular file.
+    ensure_private_directory(home, "db/subdir")
+    with private_directory(home, "db", shared="refuse") as directory:
+        with pytest.raises(PrivateStorageError) as dir_err:
+            directory.verify_entry("subdir")
+        assert dir_err.value.violation is PrivateStorageViolation.NOT_REGULAR_FILE
+
+    # Refuses use after block exit.
+    with pytest.raises(ValueError, match="after its block ended"):
+        directory.verify_entry("catalog.sqlite3")
+
+
+@darwin_only
+def test_verify_entry_refuses_foreign_macos_acl_without_opening_descriptors(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On macOS, ``verify_entry`` detects foreign extended ACLs via ``acl_get_link_np``."""
+    ensure_private_directory(home, "db")
+    _write_file(home, "db/catalog.sqlite3", b"data")
+    target = home / "db" / "catalog.sqlite3"
+    _add_acl(target, "group:everyone allow read")
+
+    with private_directory(home, "db", shared="refuse") as directory:
+
+        def forbid_open(*_args: object, **_kwargs: object) -> int:
+            raise AssertionError("verify_entry must never open a file descriptor")
+
+        monkeypatch.setattr(os, "open", forbid_open)
+        with pytest.raises(PrivateStorageError) as acl_err:
+            directory.verify_entry("catalog.sqlite3")
+        assert acl_err.value.violation is PrivateStorageViolation.PERMISSIVE
+        assert "access control list" in str(acl_err.value)
 
 
 def test_held_directories_are_bounded_and_closed_when_dropped(home: Path) -> None:

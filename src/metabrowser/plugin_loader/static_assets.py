@@ -30,13 +30,17 @@ from pathlib import Path
 from typing import Any, cast
 
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from strif import file_mtime_hash
 
 from metabrowser import server_timing
-from metabrowser.asset_stamps import StampedTree, content_digest, split_stamp
+from metabrowser.asset_stamps import StampedTree, TreeStamp, content_digest, split_stamp
+from metabrowser.directory_content import DirectoryRef
 from metabrowser.encoded_assets import EncodedAssetResponse, file_loader
 from metabrowser.http_caching import (
     build_scoped_etag,
@@ -88,9 +92,8 @@ def plugin_asset_trees(plugins: list[LoadedPlugin]) -> dict[str, StampedTree]:
     }
 
 
-def plugin_asset_prefix(name: str, tree: StampedTree | None) -> str:
+def plugin_asset_prefix(name: str, stamp: TreeStamp | None) -> str:
     """The path a page addresses *name*'s files under: stamped when the tree is."""
-    stamp = tree.stamp() if tree is not None else None
     if stamp is None:
         return f"/plugin-static/{name}"
     return f"/plugin-static/{name}/@{stamp.digest}"
@@ -150,6 +153,23 @@ def _make_plugin_static_handler(
 # ── /api/plugin/<plugin>/<route> data-hook dispatcher ──────────
 
 
+def _hook_response_headers(app: ASGIApp) -> ASGIApp:
+    """Set the host's MIME sniffing policy on the emitted hook response."""
+
+    async def send_response(scope: Scope, receive: Receive, send: Send) -> None:
+        async def add_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                # Work on the outgoing headers so streaming responses and reusable
+                # Response instances need no special handling.
+                message.setdefault("headers", [])
+                MutableHeaders(scope=message)["X-Content-Type-Options"] = "nosniff"
+            await send(message)
+
+        await app(scope, receive, add_headers)
+
+    return send_response
+
+
 def _resolve_sidekick(spec: str) -> Callable[[Request], Awaitable[Response] | Response]:
     """Import a sidekick callable from a ``module:callable`` spec."""
     module_name, _, attr = spec.partition(":")
@@ -161,6 +181,10 @@ def _resolve_sidekick(spec: str) -> Callable[[Request], Awaitable[Response] | Re
 
 
 FolderOffer = Callable[[Path], bool]
+DirectoryOffer = Callable[[DirectoryRef], Awaitable[bool]]
+# A file kind's offered view: the file's leading logical bytes, at most
+# `CONTENT_PREDICATE_MAX_BYTES` + 1 of them, and its logical extension.
+FileOffer = Callable[[bytes, str], bool]
 
 
 def resolve_folder_offers(plugins: list[LoadedPlugin]) -> dict[str, FolderOffer | None]:
@@ -171,35 +195,70 @@ def resolve_folder_offers(plugins: list[LoadedPlugin]) -> dict[str, FolderOffer 
     rather than offering it everywhere, and the log says why.
     """
 
-    offers: dict[str, FolderOffer | None] = {}
+    return {
+        view_id: cast(FolderOffer | None, predicate)
+        for (kind, view_id), predicate in _resolve_offers(plugins).items()
+        if kind == "folder"
+    }
+
+
+def resolve_file_offers(plugins: list[LoadedPlugin]) -> dict[tuple[str, str], FileOffer | None]:
+    """Each offered file view's predicate, by kind and view id; ``None`` where it never
+    applies, for the same reasons as :func:`resolve_folder_offers`. A view id is unique
+    only within its kind: the delimited, SQLite, and structured kinds each have a
+    ``table`` view."""
+
+    return {
+        key: cast(FileOffer | None, predicate)
+        for key, predicate in _resolve_offers(plugins).items()
+        if key[0] != "folder"
+    }
+
+
+def resolve_directory_offers(plugins: list[LoadedPlugin]) -> dict[str, DirectoryOffer | None]:
+    return {
+        view_id: cast(DirectoryOffer | None, predicate)
+        for (_, view_id), predicate in _resolve_offers(plugins, directories=True).items()
+    }
+
+
+def _resolve_offers(
+    plugins: list[LoadedPlugin], *, directories: bool = False
+) -> dict[tuple[str, str], Callable[..., Any] | None]:
+    offers: dict[tuple[str, str], Callable[..., Any] | None] = {}
     for plugin in plugins:
         for view in plugin.manifest.view:
-            if view.offer is None:
+            spec = view.directory_offer if directories else view.offer
+            key = (view.kind, view.id)
+            if spec is None:
+                offers.pop(key, None)
                 continue
             if plugin.source.startswith("local:"):
                 LOG.warning(
-                    "metabrowser local plugin '%s' offers folder view %s through Python; "
+                    "metabrowser local plugin '%s' offers %s view %s through Python; "
                     "operator-directory plugins are JavaScript-only, so it is never offered",
                     plugin.name,
+                    view.kind,
                     view.id,
                 )
-                offers[view.id] = None
+                offers[key] = None
                 continue
-            module_name, _, attr = view.offer.partition(":")
+            module_name, _, attr = spec.partition(":")
             try:
                 predicate = getattr(importlib.import_module(module_name), attr)
-                if not callable(predicate):
-                    raise TypeError(f"{view.offer} is not callable")
+                if not callable(predicate) or (directories and not iscoroutinefunction(predicate)):
+                    raise TypeError(f"{spec} does not have the required callable type")
             except (ImportError, AttributeError, TypeError) as exc:
                 LOG.warning(
-                    "metabrowser plugin '%s' folder view %s is never offered: %s",
+                    "metabrowser plugin '%s' %s view %s is never offered: %s",
                     plugin.name,
+                    view.kind,
                     view.id,
                     exc,
                 )
-                offers[view.id] = None
+                offers[key] = None
                 continue
-            offers[view.id] = cast(FolderOffer, predicate)
+            offers[key] = predicate
     return offers
 
 
@@ -215,12 +274,14 @@ def _make_data_hook_handler(
     sidekick = _resolve_sidekick(spec.sidekick)
 
     def _plugin_error_response(detail: str) -> JSONResponse:
+        # `error` is what the view says (plugin-sdk.js fetchPluginData); `detail`, which
+        # may name an exception's type, is the agent's (docs/design-system-messages.md).
         return JSONResponse(
             {
                 "type": "plugin_error",
                 "plugin": plugin.name,
                 "route": route,
-                "error": "Plugin data hook failed",
+                "error": "Could not load this view's data.",
                 "detail": detail,
                 "warning": (
                     "Metabrowser returned a degraded plugin warning instead "
@@ -329,6 +390,7 @@ def build_plugin_routes(
                     endpoint=handler,
                     methods=hook.methods,
                     name=f"plugin-data-hook-{plugin.name}-{hook.route}",
+                    middleware=[Middleware(_hook_response_headers)],
                 )
             )
     return routes

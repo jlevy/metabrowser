@@ -1,6 +1,6 @@
 """The metadata under each main tab's toolbar is one component, `.nav-metadata`.
 
-Files' totals, Commits' tally, and Pulls' count and connection lines were three recipes:
+Files' totals, Commits' tally, and Pulls' count were three recipes:
 13px text 6px under the Files filters, 13px text centred in the Commits toolbar slot,
 and 12px muted text with no space above it under the Pulls filters. They are now one
 shell component that owns the box, the type, and the spacing between items, and a use
@@ -52,7 +52,6 @@ KNOWN_ROLES = frozenset(
         "recent-stale-note",
         "git-history-summary",
         "github-pulls-status",
-        "github-pulls-connection",
     }
 )
 COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
@@ -204,7 +203,6 @@ def test_every_metadata_line_carries_the_one_component() -> None:
         assert f'className = "{role} nav-metadata nav-metadata-note";' in app, role
     pulls = (GITHUB / "pulls-panel.js").read_text(encoding="utf-8")
     assert 'h("p", { class: "github-pulls-status nav-metadata" })' in pulls
-    assert 'class: "github-pulls-connection nav-metadata nav-metadata-note"' in pulls
     assert _line_roles() >= KNOWN_ROLES, KNOWN_ROLES - _line_roles()
 
 

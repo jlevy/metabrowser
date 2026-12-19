@@ -1,6 +1,6 @@
 """The GitHub architecture document's route table is checked against the plugin manifest.
 
-``docs/project/architecture/arch-github-pull-requests.md`` lists every data route the
+``docs/project/architecture/arch-plugin-github.md`` lists every data route the
 ``github`` plugin registers, with its methods. A row for a route the manifest no longer
 declares, or a declared route with no row, fails here rather than drifting.
 """
@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DOC = REPO_ROOT / "docs/project/architecture/arch-github-pull-requests.md"
+DOC = REPO_ROOT / "docs/project/architecture/arch-plugin-github.md"
 MANIFEST = REPO_ROOT / "src/metabrowser/builtin_plugins/github/manifest.toml"
 HEADER = ("Route", "Methods", "Answers or starts")
 

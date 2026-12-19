@@ -75,6 +75,7 @@ from click import unstyle
 import metabrowser
 from devtools.check_parity import IN_PROCESS_COMMAND
 from metabrowser import mirror_refresh
+from metabrowser.builtin_plugins.github.gh import forget_account
 from metabrowser.builtin_plugins.github.gh_status import forget_github_status
 from metabrowser.cache import records
 from metabrowser.cache.acquire import PublishedSource
@@ -151,6 +152,14 @@ def _compare(path: Path, actual: str, *, hint: str) -> None:
 def check_golden(name: str, actual: str) -> None:
     """Compare *actual* to ``tests/golden/<name>``; ``make golden-update`` rewrites it."""
 
+    # PR envelopes carry actual elapsed time. Preserve their clock, answer counts,
+    # bytes and provider in transcripts, but do not pin the duration of a stub process.
+    actual = re.sub(
+        r'("status_unavailable": [^\n]+,\n *"refresh_timing": \{\n'
+        r' *"finished_at": [^\n]+,\n *"duration_ms": )\d+(?=,\n)',
+        r'\1"<ELAPSED_MS>"',
+        actual,
+    )
     _compare(GOLDEN_DIR / name, actual, hint="after an intended change run `make golden-update`")
 
 
@@ -292,6 +301,48 @@ def block(
     return text
 
 
+# A pull envelope's operational status, its verdict, and its checks, each as the CLI
+# prints it: the key, then the object up to the brace at the key's own indentation. Each
+# is told from another object under the same key, such as a record's combined status or
+# a status's summary of its checks, by a field only it has.
+_OPERATIONAL: Final = re.compile(
+    r'^( *)"(status|readiness|checks)": (\{\n.*?\n\1\})', re.MULTILINE | re.DOTALL
+)
+_OPERATIONAL_FIELD: Final = {"status": "observed_by", "readiness": "verdict", "checks": "items"}
+
+
+def operational_once(text: str) -> str:
+    """*text* with each pull envelope's status, verdict, and checks printed in full once.
+
+    A pull request is read many times in a transcript, and its envelope carries the
+    same operational status each time. After it is printed in full, one equal to the
+    last printed in full for the same pull request is ``"<STATUS n>"``,
+    ``"<READINESS n>"``, or ``"<CHECKS n>"``, *n* its number, or a verdict's head; one
+    that differs is printed in full again, so a read that changed it shows as the whole
+    object where the label was.
+    """
+
+    printed: dict[tuple[str, object], str] = {}
+
+    def once(found: re.Match[str]) -> str:
+        key = found.group(2)
+        try:
+            value = json.loads(found.group(3))
+        except ValueError:
+            return found.group(0)
+        if not isinstance(value, dict) or _OPERATIONAL_FIELD[key] not in value:
+            return found.group(0)
+        fields: dict[str, Any] = value  # pyright: ignore[reportUnknownVariableType]
+        identity = fields.get("number", fields.get("head"))
+        whole = json.dumps(fields)
+        if printed.get((key, identity)) == whole:
+            return f'{found.group(1)}"{key}": "<{key.upper()} {identity}>"'
+        printed[(key, identity)] = whole
+        return found.group(0)
+
+    return _OPERATIONAL.sub(once, text)
+
+
 def quoted(argument: str) -> str:
     """*argument* as a shell would need it typed, for a transcript's command line."""
 
@@ -334,10 +385,12 @@ def run_metab(args: Sequence[str]) -> Invocation:
     and exit status a user sees rather than a test-only rendering of the exception.
     Each ``metab`` is a process of its own, so it starts with no GitHub status kept from
     the command before; otherwise the ``gh`` calls a golden records would depend on how
-    long that command took.
+    long that command took. Nor does it know the login the account check last heard, so
+    its first check is unconditional, as a new process's is.
     """
 
     forget_github_status()
+    forget_account()
     out = io.StringIO()
     err = io.StringIO()
     exit_code = 0

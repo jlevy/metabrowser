@@ -315,7 +315,8 @@ def test_a_jsonl_blob_past_the_parser_ceiling_reports_it_like_the_filesystem(
             assert response.status_code == 200
             payload = json.loads(response.text)
             assert payload["type"] == "error"
-            assert "JSONL content exceeds" in payload["error"]
+            assert payload["error"] == "This log is too large to show here."
+            assert "JSONL content exceeds" in payload["detail"]
 
     asyncio.run(run())
 
@@ -444,7 +445,7 @@ def test_complete_blob_reads_reject_forged_bytes(
             if read == "whole":
                 await read_store_blob(target, oid)
             else:
-                source = GitTreeSource(target=target, root_tree_oid="0" * len(oid))
+                source = GitTreeSource(target=target, root_tree_oid="0" * len(oid), max_files=1)
                 try:
                     await source.read_blob_window(oid, offset=5, max_bytes=3)
                 finally:

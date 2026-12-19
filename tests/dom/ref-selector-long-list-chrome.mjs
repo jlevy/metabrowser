@@ -1,5 +1,5 @@
 // The branch chooser over thousands of branches in a real engine (mb-dcp2): every branch
-// in the list, newest first, with only the rows near the view in the document.
+// in the list, primary branches first, with only the rows near the view in the document.
 //
 // The listing's order and the window's range are browserless (tests/test_source_refs.py,
 // tests/dom/source-ref-selector-session.js). What needs a browser is layout: how tall a
@@ -10,14 +10,14 @@
 //   1. opens the chooser and reads the list: how many rows it says it has, the names
 //      drawn, the note, the list's and a row's height, and how many rows are drawn;
 //   2. scrolls the list to its middle and reads which row is under the list's center;
-//   3. focuses the first row and presses End, draws the Files toolbar again around the
-//      list, as a tally refresh does, and presses Home;
+//   3. focuses the first row, draws the Files toolbar again around the list, as a tally
+//      refresh does, and presses End; draws the toolbar again, and presses Home;
 //   4. moves focus down to row KEPT, scrolls the list far from it, and reads that it
 //      keeps focus, that Tab from the filter box reaches it, and that ArrowDown brings
 //      the next row into view;
 //   5. types a filter and reads the narrowed list;
-//   6. switches to the oldest branch, and on its page opens the list, which shows the
-//      served branch's row, at the foot of the list, rather than the newest.
+//   6. switches to the oldest branch and verifies the list and its first Tab stop still
+//      start at the top. End reaches the served branch, which is still marked.
 //
 // It times opening, from the click to the frame after the rows; End, from the key to the
 // frame after; and the filter, from its last key to the frame after the narrowed rows.
@@ -182,6 +182,12 @@ async function press(key, code, keyCode) {
 }
 
 try {
+  // A reader's page is focused. A headless one is not until its first key, so it fires no
+  // focus events before then, and a redraw of the Files toolbar, which takes the selector
+  // out of the page and puts it back (`keepAcrossRefills`), would not know which control
+  // to give focus back to: one between step 3's focus and its first key puts focus in the
+  // filter box, and End moves nothing, as it did in the pulls session (mb-nbyu, mb-gsz5).
+  await chrome.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await chrome.send("Page.navigate", { url: `${server.base}/view/` });
   await chrome.waitFor(
     `${MOUNTED} && document.querySelectorAll("#tree-content .tree-item").length > 0`,
@@ -191,9 +197,12 @@ try {
     keptIndex: KEPT,
   };
 
-  // 1. Open: from the click to the frame after the rows.
+  // 1. Open: from the click to the frame after the rows. The working tree's page opens
+  // its list on the Working tree tab, so the press on Branches follows the click at once.
   let started = Date.now();
-  await chrome.evaluate(`${ROOT}.querySelector(".source-ref-selector-toggle").click(); true`);
+  await chrome.evaluate(
+    `${ROOT}.querySelector(".source-ref-selector-toggle").click(); ${ROOT}.querySelector('.source-ref-selector-kinds button[data-chip-value="branch"]').click(); true`,
+  );
   await chrome.waitFor(`${SETTLED} && ${LIST}.querySelectorAll("button").length > 0`);
   await chrome.evaluate(FRAMES);
   result.openMs = Date.now() - started;
@@ -269,6 +278,10 @@ try {
     ${LIST}.scrollTop = 0;
     await ${FRAMES};
     ${LIST}.querySelector("button").focus();
+    // A redraw of the toolbar before the key, as the index's tallies arriving makes one,
+    // leaves focus on the row the key moves from.
+    renderNavFilterBar();
+    await ${FRAMES};
     return true;
   })()`);
   started = Date.now();
@@ -319,7 +332,7 @@ try {
   result.filterMs = Date.now() - started;
   result.filtered = await chrome.evaluate(LISTED);
 
-  // 6. The oldest branch, chosen from the filtered list; its page's list opens on its row.
+  // 6. The oldest branch, chosen from the filtered list. Its page's list starts at the top.
   await chrome.evaluate(
     `(() => { const box = ${ROOT}.querySelector(".source-ref-selector-filter"); box.focus(); box.select(); return true; })()`,
   );
@@ -336,6 +349,16 @@ try {
   await chrome.waitFor(`${SETTLED} && ${LIST}.querySelectorAll("button").length > 0`);
   await chrome.evaluate(FRAMES);
   result.switched = await chrome.evaluate(LISTED);
+  await chrome.evaluate(`${ROOT}.querySelector(".source-ref-selector-filter").focus(), true`);
+  await press("Tab", "Tab", 9);
+  result.switchedTab = await chrome.evaluate(LISTED);
+  await press("End", "End", 35);
+  result.switchedEnd = await chrome.evaluate(LISTED);
+  await chrome.evaluate(`${ROOT}.querySelector(".source-ref-selector-toggle").click(); true`);
+  await chrome.evaluate(`${ROOT}.querySelector(".source-ref-selector-toggle").click(); true`);
+  await chrome.waitFor(`${SETTLED} && ${LIST}.querySelectorAll("button").length > 0`);
+  await chrome.evaluate(FRAMES);
+  result.reopened = await chrome.evaluate(LISTED);
   console.log(JSON.stringify(result));
 } finally {
   await chrome.close();

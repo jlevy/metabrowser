@@ -19,7 +19,7 @@ The exception is narrow on purpose. Deferring an import trades a startup cost
 for a first-call cost and hides an unavailable dependency until run time, so it
 earns its place only where the saving is measured and the dependency is heavy
 and genuinely optional to most callers. Do not copy this pattern without those
-three things; see `docs/development.md`.
+three things; see `docs/dev-workflow.md`.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ import re
 import threading
 from collections.abc import Callable
 from contextvars import ContextVar
+from dataclasses import dataclass
 from functools import cache, lru_cache
 from html import escape
 from importlib.metadata import version as distribution_version
@@ -36,13 +37,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 from urllib.parse import quote
 
-from metabrowser.asset_stamps import StampedTree
+from metabrowser import encoded_assets
+from metabrowser.asset_stamps import MAX_PREPARED_STYLESHEET_BYTES, StampedTree, TreeStamp
 from metabrowser.http_caching import editable_install
+from metabrowser.kpress_fences import MarkedMarkdown, mark_fences
 
 if TYPE_CHECKING:
     # Annotations only. `from __future__ import annotations` makes these
     # strings at run time, so naming them costs nothing.
+    from kpress.format.model import DiagramMode
     from kpress.models import KPressAsset, KPressExportRequest
+    from markdown_it.token import Token
 
 
 # Resolved on first use and cached here. This stays a module attribute rather
@@ -70,21 +75,22 @@ def _runtime() -> Any:
 # render of Markdown an untrusted author wrote therefore asks for plain code: each fence
 # escaped, as KPress shows one that names no language.
 _PLAIN_CODE: ContextVar[bool] = ContextVar("kpress_plain_code", default=False)
-_plain_code_installed = False
-_plain_code_lock = threading.Lock()
+_FENCE_IDS: ContextVar[frozenset[str]] = ContextVar("kpress_fence_ids", default=frozenset())
+_fence_renderer_installed = False
+_fence_renderer_lock = threading.Lock()
 
 
-def _install_plain_code() -> None:
-    """Make KPress's fence highlighter answer :data:`_PLAIN_CODE`, once per process.
+def _install_fence_renderer() -> None:
+    """Wrap KPress’s fence rule for host markers and its highlighter for inert rendering.
 
     KPress has no option for it, and its fences call
     ``kpress.format.markdown._highlight_code``, so that function is wrapped. A KPress
     without it raises :class:`KPressRenderError`, so a render that asked for plain code
     fails rather than highlighting.
     """
-    global _plain_code_installed
-    with _plain_code_lock:
-        if _plain_code_installed:
+    global _fence_renderer_installed
+    with _fence_renderer_lock:
+        if _fence_renderer_installed:
             return
         from kpress.format import markdown as kpress_markdown
 
@@ -96,7 +102,17 @@ def _install_plain_code() -> None:
             return escape(code) if _PLAIN_CODE.get() else str(highlight(code, language))
 
         kpress_markdown._highlight_code = highlight_unless_plain  # pyright: ignore[reportPrivateUsage]
-        _plain_code_installed = True
+        render_fence = kpress_markdown._render_fence  # pyright: ignore[reportPrivateUsage]
+
+        def render_marked_fence(token: Token, *, diagrams: DiagramMode) -> str:
+            html = render_fence(token, diagrams=diagrams)
+            marker = token.info.rsplit(maxsplit=1)[-1] if token.info.strip() else ""
+            if marker in _FENCE_IDS.get():
+                return html.replace("</code></pre>", f'<a href="#{marker}"></a></code></pre>', 1)
+            return html
+
+        kpress_markdown._render_fence = render_marked_fence  # pyright: ignore[reportPrivateUsage]
+        _fence_renderer_installed = True
 
 
 # Keep the top-level section spine visible while scroll-follow opens the active branch.
@@ -105,10 +121,22 @@ _TOC_COLLAPSE_DEPTH = 1
 # These two package assets are unconditional browser-shell dependencies. Serve
 # resolves them before Uvicorn starts so their first requests do not pay the
 # deferred KPress import while inventory startup is competing for the CPU.
+_BROWSER_SHELL_STYLESHEET = "css/style-tokens.css"
 _BROWSER_SHELL_ASSET_PATHS = (
     "fonts/source-sans-3-latin-wght-normal.woff2",
-    "css/style-tokens.css",
+    _BROWSER_SHELL_STYLESHEET,
 )
+
+
+@dataclass(frozen=True)
+class _PreparedStylesheet:
+    path: str
+    stamp: TreeStamp
+    asset: KPressAsset
+
+
+_prepared_stylesheet: _PreparedStylesheet | None = None
+_static_root_overridden = False
 
 
 class KPressRenderError(RuntimeError):
@@ -121,6 +149,14 @@ class KPressInvalidRequestError(ValueError):
 
 class KPressAssetNotFoundError(FileNotFoundError):
     """Raised when a KPress package asset path is missing or unsafe."""
+
+
+# The `error` of a `kpress_render_error` answer, on a folder and a pin alike: what the
+# Document view says (docs/design-system-messages.md). The route's `detail`, `max_size`,
+# and `diagnostics` say which bound or which part of the request it was.
+RENDER_FAILED_MESSAGE: Final = "This document could not be rendered."
+RENDER_TOO_LARGE_MESSAGE: Final = "This document is too large to render."
+RENDER_TEXT_ONLY_MESSAGE: Final = "Only a text file can be rendered as a document."
 
 
 __all__ = [
@@ -138,6 +174,7 @@ __all__ = [
     "kpress_stamp_is_current",
     "kpress_static_url",
     "prepare_browser_assets",
+    "prepared_browser_stylesheet",
     "render_kpress_view",
     "set_kpress_static_root_for_tests",
 ]
@@ -241,6 +278,9 @@ def clear_render_cache() -> None:
 def set_kpress_static_root_for_tests(path: Path | None) -> None:
     """Override KPress static asset root for route tests."""
 
+    global _prepared_stylesheet, _static_root_overridden
+    _prepared_stylesheet = None
+    _static_root_overridden = path is not None
     _runtime().set_static_root_for_tests(path)
 
 
@@ -258,6 +298,7 @@ def render_kpress_view(
     profile: str | None = None,
     include_toc: Literal["auto", "on", "off"] = "auto",
     plain_code: bool = False,
+    fence_origin: bytes | None = None,
     asset_url_prefix: str | None = None,
 ) -> dict[str, Any]:
     """Render a Metabrowser file through KPress.
@@ -271,20 +312,23 @@ def render_kpress_view(
     """
 
     runtime = _runtime()
-    if plain_code:
-        _install_plain_code()
-        # KPress keeps renders by this hash among the rest, so a plain render never
-        # answers a highlighted request, or the reverse.
-        mtime_hash = f"{mtime_hash}:plain-code"
+    marked = (
+        mark_fences(source_text, fence_origin, mtime_hash)
+        if fence_origin is not None
+        else MarkedMarkdown(source_text, ())
+    )
+    if plain_code or marked.placements:
+        _install_fence_renderer()
+    # Keep KPress’s cached plain and highlighted renders separate.
     # KPress defaults to font_mode="custom", which uses vendored PT Serif /
     # Source Sans reader faces. Host fonts apply only when font_mode="host".
     request = runtime.KPressRenderRequest(
-        source_text=source_text,
+        source_text=marked.source,
         source_path=source_path,
         kind=kind,
         view=view,
         ext=ext,
-        mtime_hash=mtime_hash,
+        mtime_hash=f"{mtime_hash}:plain-code" if plain_code else mtime_hash,
         size=size,
         frontmatter=frontmatter or {},
         frontmatter_error=frontmatter_error,
@@ -303,15 +347,26 @@ def render_kpress_view(
         # GitHub shows both, so a page reads here as it does there.
         diagrams="mermaid",
     )
+    ids = _FENCE_IDS.set(frozenset(p["id"] for p in marked.placements))
     plain = _PLAIN_CODE.set(plain_code)
     try:
-        return _separate_sanitizer_diagnostics(cast("dict[str, Any]", runtime.render_view(request)))
+        result = _separate_sanitizer_diagnostics(
+            cast("dict[str, Any]", runtime.render_view(request))
+        )
+        if marked.placements and result.get("profile") == "document":
+            result = {
+                **result,
+                "structured_fences": list(marked.placements),
+                "fence_revision": mtime_hash,
+            }
+        return result
     except runtime.KPressInvalidRequestError as exc:
         raise KPressInvalidRequestError(str(exc)) from exc
     except runtime.KPressRenderError as exc:
         raise KPressRenderError(str(exc)) from exc
     finally:
         _PLAIN_CODE.reset(plain)
+        _FENCE_IDS.reset(ids)
 
 
 # KPress's diagnostic types for raw HTML its sanitizer removed: `html_sanitized_tag`,
@@ -360,18 +415,55 @@ def get_kpress_static_asset(rel_path: str) -> KPressAsset:
         raise KPressAssetNotFoundError(str(exc)) from exc
 
 
-def prepare_browser_assets() -> None:
+def prepared_browser_stylesheet(path: str) -> KPressAsset | None:
+    """The installed shell stylesheet at its exact prepared address, without I/O.
+
+    Installed package trees stay fixed for the process, as their stamps do. An
+    editable tree, an old stamp, and every other path still use KPress's reader.
+    """
+
+    prepared = _prepared_stylesheet
+    if prepared is None or path != prepared.path:
+        return None
+    tree = _kpress_tree()
+    if tree is None or tree.live or tree.latest() is not prepared.stamp:
+        return None
+    return prepared.asset
+
+
+def prepare_browser_assets(*, precompress: bool) -> None:
     """Initialize KPress and resolve the browser shell's required assets.
 
     Serve calls this before Uvicorn starts. Other CLI modes keep the deferred
     runtime boundary and pay no KPress renderer import cost. The package's asset
     stamp is taken here too, so the first page does not wait for its files to be
-    read.
+    read. Keep its token stylesheet and, for compressed delivery, its gzip bytes
+    too: that request then needs neither a file read nor a worker dispatch while
+    the inventory is running. Retention uses the same bound as the core stylesheet.
     """
 
-    for rel_path in _BROWSER_SHELL_ASSET_PATHS:
-        get_kpress_static_asset(rel_path)
-    kpress_asset_url_prefix()
+    global _prepared_stylesheet
+    _prepared_stylesheet = None
+    assets = {rel: get_kpress_static_asset(rel) for rel in _BROWSER_SHELL_ASSET_PATHS}
+    prefix = kpress_asset_url_prefix()
+    tree = _kpress_tree()
+    if _static_root_overridden or tree is None or tree.live:
+        return
+    stamp = tree.latest()
+    stylesheet = assets[_BROWSER_SHELL_STYLESHEET]
+    if (
+        stamp is None
+        or len(stylesheet.content) > MAX_PREPARED_STYLESHEET_BYTES
+        or not stamp.holds_content(stylesheet.content)
+    ):
+        return
+    encoded_assets.ENCODED_ASSETS.prepare(
+        f"kpress:{stylesheet.etag}", stylesheet.content, precompress=precompress
+    )
+    path = kpress_static_url(_BROWSER_SHELL_STYLESHEET, prefix=prefix).removeprefix(
+        "/kpress-static/"
+    )
+    _prepared_stylesheet = _PreparedStylesheet(path, stamp, stylesheet)
 
 
 def build_export_request(**kwargs: Any) -> KPressExportRequest:
@@ -410,15 +502,25 @@ def export_kpress_document(request: KPressExportRequest) -> dict[str, object]:
 # of the prose, where nothing the document wrote can be: titles in it are escaped.
 _KPRESS_PROSE = '<div class="kpress-prose'
 _KPRESS_TOC = re.compile(r"<button\b[^>]*\bdata-kpress-toc-toggle\b.*?</nav>", re.DOTALL)
+# KPress's front-matter error notice, ahead of the layout: the sentence the server handed
+# it, escaped. The allowlist drops its box and keeps its title and sentence, run together
+# with no space between them ahead of the prose, so the page draws the notice from the
+# render's `frontmatter_error` diagnostic instead (builtin_plugins/markdown/inert-render.js).
+_KPRESS_FRONTMATTER_ERROR = re.compile(
+    r'<aside class="kpress-frontmatter-error"[^>]*>.*?</aside>', re.DOTALL
+)
+_KPRESS_FRONTMATTER_DISCLOSURE = re.compile(r'<details\s+class="kpress-frontmatter(?:\s[^"]*)?"')
 
 
 def _without_kpress_toc(html: str) -> tuple[str, bool]:
-    """*html* without KPress's table of contents, and whether it had one."""
+    """*html* without KPress's table of contents or front-matter error notice, and whether
+    it had a table of contents."""
 
     prose = html.find(_KPRESS_PROSE)
     if prose < 0:
         return html, False
     chrome, found = _KPRESS_TOC.subn("", html[:prose], count=1)
+    chrome = _KPRESS_FRONTMATTER_ERROR.sub("", chrome, count=1)
     return chrome + html[prose:], found > 0
 
 
@@ -493,7 +595,9 @@ def inert_render(
 
     KPress's table of contents leaves the HTML too, since its script cannot run; ``toc``
     says whether KPress drew one, and the model's ``headings`` -- its entries -- point at
-    the headings' ``user-content-`` anchors, for the page to draw its own from them.
+    the headings' ``user-content-`` anchors, for the page to draw its own from them. So
+    does its front-matter error notice, whose box the allowlist cannot keep; the page draws
+    it from the ``frontmatter_error`` diagnostic, which stays.
 
     *rewrite_local* is passed to :func:`~metabrowser.inert_html.harden_document`: a page
     that shows a document from outside the served tree, such as a pull request's rendered
@@ -504,6 +608,9 @@ def inert_render(
 
     inert = dict(rendered)
     html, inert["toc"] = _without_kpress_toc(str(rendered.get("html", "")))
+    prose = html.find(_KPRESS_PROSE)
+    if prose >= 0 and _KPRESS_FRONTMATTER_DISCLOSURE.search(html, 0, prose):
+        inert["frontmatter_disclosure"] = True
     inert["html"], anchors = harden_document(html, rewrite_local=rewrite_local)
     assets = rendered.get("assets")
     if isinstance(assets, dict):

@@ -1,12 +1,13 @@
 # Metabrowser for macOS
 
-**Status:** Alpha preview, built from source.
-[The installation guide](../../docs/installation.md) says what is released.
+**Status:** Alpha preview (GitHub Releases disk images under `macos-v*` tags, or built
+from source). [The installation guide](../../docs/guide-installation.md) says what is
+released.
 
 This folder is the native macOS app: an AppKit and `WKWebView` shell that finds a
 command-line install of `metab` and runs one server per folder or GitHub repository it
 opens. This README is for building, testing, and releasing it.
-[Using the app](../../docs/macos-app.md) is the user guide, and
+[Using the app](../../docs/guide-macos-app.md) is the user guide, and
 [the app’s architecture](../../docs/project/architecture/arch-macos-app.md) describes
 how it works.
 
@@ -15,11 +16,10 @@ how it works.
 You need a Mac on the macOS release that `Package.swift` declares in `platforms`, with
 an Xcode whose Swift meets its `swift-tools-version`, and a `metab` the app accepts:
 `MetabRequirement.minimumRelease` in `Sources/ShellCore/Setup/MetabVersion.swift` is the
-oldest. While `MetabRequirement.isReleased` is false, only a source checkout’s `metab`
-meets it: `make install` at the repository root builds `.venv/bin/metab`, and Settings >
-Choose metab… points the app at it (so does `open --env METABROWSER_METAB=…`). Once the
-floor is published, a CLI install does, as
-[the installation guide](../../docs/installation.md) describes.
+oldest. For development, `make install` at the repository root builds `.venv/bin/metab`.
+Select it in Settings > Setup > Choose metab… or launch the app with
+`open --env METABROWSER_METAB=…`. A CLI installed from PyPI works when it meets the same
+minimum. [Installation](../../docs/guide-installation.md) covers both routes.
 
 From the repository root (each target delegates to `apps/macos/Makefile`, whose header
 documents it, and prints a skip message on systems other than macOS):
@@ -52,6 +52,13 @@ Any identity it names, of whatever kind, is looked for only in the release keych
 `SIGN_KEYCHAIN` (by default `release_keychain` in `scripts/common.sh`). Its header
 documents `BUILD`, `ARCHES`, `ICON`, and `SIGN_KEYCHAIN`.
 
+`ARCHES` is read in one place, `normalize_arches` in `scripts/common.sh`, which every
+script’s build, image name, and checks go through.
+Order, repeats, and stray whitespace do not change what it means, and a name outside
+`supported_arches` stops the script before anything is built.
+The build then requires the executable’s slices, as `lipo` reads them, to be the ones
+asked for.
+
 ### Versions
 
 `VERSION` holds the version, `MAJOR.MINOR.PATCH`, and nothing overrides it; a release is
@@ -69,7 +76,7 @@ Both are named Metabrowser:
 | Bundle | `build/dev/Metabrowser.app` | `build/release/Metabrowser.app` |
 | Bundle identifier | `io.github.jlevy.metabrowser.dev` | `io.github.jlevy.metabrowser` |
 | Icon | `Resources/AppIcon-Dev.icns`, the canary icon with a gold rim | `Resources/AppIcon.icns`, the published icon |
-| About box | “Development build · VERSION (BUILD) · COMMIT” | “Release · VERSION (BUILD) · COMMIT” |
+| About box | “Version VERSION-dev (BUILD · COMMIT)” | “Version VERSION (BUILD · COMMIT)” |
 | Server logs | `~/Library/Logs/Metabrowser/` | the same folder |
 | App data (the saved session) | `~/Library/Application Support/Metabrowser/` | the same folder |
 | Settings | user defaults `io.github.jlevy.metabrowser.dev` | the same, for `io.github.jlevy.metabrowser` |
@@ -90,11 +97,13 @@ official releases.**
   `macos-*` forms, any ad hoc build, and every build CI uploads from a branch, a pull
   request, or `main`.
 - **Only the release path builds release**: `make release`; its rehearsal, which CI runs
-  on every change and never uploads; and a CI release job on a `macos-v*` tag, once one
-  exists. An official build must be signed with a Developer ID, notarized, built from a
-  commit, and carry the published icon; `make release` checks all four before it builds.
-  `make release NOTARIZE=0` rehearses the same steps with an ad hoc signature and says
-  it is a rehearsal.
+  on every change and never uploads; and `.github/workflows/macos-release.yml` on a
+  `macos-v*` tag. An official notarized build must be signed with a Developer ID,
+  notarized, built from a commit, and carry the published icon; `make release` checks
+  all four before it builds.
+  `make release NOTARIZE=0` rehearses the same steps with an ad hoc signature (and is
+  used by `MACOS_RELEASE_SIGNING_MODE: unsigned-alpha` for the initial unnotarized
+  alpha).
 - **Release only on request**: elsewhere, `VARIANT=release` on the `make` command line
   builds the release variant.
   A `VARIANT` exported in the environment is ignored, so a leftover export cannot turn a
@@ -111,7 +120,7 @@ LaunchServices registration, and a URL scheme claimed twice has no defined targe
 One name has a cost: both bundles are `Metabrowser.app`, so they cannot both sit in
 `/Applications` under that name.
 A development build normally runs from `build/dev/`, and the canary icon in the Dock and
-the About box’s first line tell it from an installed release.
+the `-dev` suffix in the About box’s version line tell it from an installed release.
 Both keep their files in folders named for the app, so they write one logs folder and
 restore the same windows, and File > Open Recent lists the same folders in both, since
 `metab` keeps that list.
@@ -127,10 +136,10 @@ and nothing on disk names a server to stop, so no copy can stop another’s.
 
 `make macos-test` runs `make test` in `apps/macos`: it builds the WebKit gate’s driver,
 which no product ships, so a change to the views or configuration it shares with the app
-cannot break it unnoticed; runs the Swift suites in three processes, since the WebKit
-suites and the exit stress suite each stall the main actor that every suite shares (the
-Makefile says which); runs `scripts/test-scripts.sh`; and runs the gate’s Node tests
-(`webkit-gate/*.test.mjs`), which need no browser.
+cannot break it unnoticed; runs the Swift suites in four processes, since the WebKit
+suites, the Settings window suite, and the exit stress suite each stall the main actor
+that every suite shares (the Makefile says which); runs `scripts/test-scripts.sh`; and
+runs the gate’s Node tests (`webkit-gate/*.test.mjs`), which need no browser.
 `scripts/test-scripts.sh` runs `scripts/test-release-logic.sh`, which checks what the
 release scripts decide on stand-ins for Apple’s tools and runs in the repository’s
 `make test` too, and, on a CI runner only, the signing doctor against a throwaway
@@ -161,11 +170,12 @@ decide, is checked by hand against a built development app with the
 - **Server log:** `~/Library/Logs/Metabrowser/<folder>-<hash>.log`, for a development
   build and a release alike, mode 0600. It holds the server’s output, with the app’s
   lifecycle events interleaved: start command, pid, announced URL, readiness time, stop,
-  and exit status. File > Reveal Server Log opens it, and Help > Reveal Logs Folder opens
-  the folder. Help > Open Event Log opens `metab`’s own event log (`EventLogLocation`), a
-  separate record of its requests and work that `metab` writes to its state directory;
-  it opens in a window on the log’s own directory, not inside an open folder that holds
-  it, and stays out of Open Recent.
+  and exit status. File > Open Server Log opens it in Metabrowser, and Help > Open Logs
+  Folder opens the folder.
+  Help > Open Event Log opens `metab`’s own event log (`EventLogLocation`), a separate
+  record of its requests and work that `metab` writes to its state directory; it opens
+  in a window on the log’s own directory, not inside an open folder that holds it, and
+  stays out of Open Recent.
   A second running copy, or a folder opened again while its last server is still
   stopping, writes a log named for its own process beside it (`ServerLogLease`).
 - **App log:** `log stream --predicate 'subsystem == "io.github.jlevy.metabrowser.dev"'`
@@ -180,8 +190,11 @@ decide, is checked by hand against a built development app with the
   session, a release’s too, since both variants share it, and File > Open Recent > Clear
   Menu the recent targets, which `metab` keeps for both.
   `make run` starts the app with `METABROWSER_RECORD_RECENT=0`, so what a development
-  run opens stays out of that list; a copy that is already running keeps the setting it
-  started with.
+  run opens stays out of that list: agents start the app this way, and their folders are
+  not the user’s. [The hand checks](../../docs/project/qa/qa-macos-app-hand-checks.md),
+  which record and clear a list, start it with `open --env METABROWSER_CONFIG_DIR=DIR`
+  instead, so it keeps a list and a `config.yml` of its own in `DIR`. A copy that is
+  already running keeps the settings it started with.
 
 ### The WebKit Gate
 
@@ -316,8 +329,8 @@ KEYCHAIN=~/Library/Keychains/metabrowser-release.keychain-db
   secrets, for the CI certificate’s base64 `.p12`, its password, its identity name, the
   CI key’s `.p8` contents, its key ID, and the issuer ID. Then the CI identity, the
   exported `.p12`, and the downloaded `.p8` are deleted from the Mac.
-  The release workflow that uses them is
-  [planned](../../docs/project/architecture/arch-macos-app.md#planned).
+  The release workflow that uses them is `.github/workflows/macos-release.yml`
+  ([CI Releases](#ci-releases-githubworkflowsmacos-releaseyml)).
 
 - **O5. Repository settings, before 0.1.0 is published (Owner):** immutable releases on;
   a tag ruleset that stops `v*` and `macos-v*` tags being moved or deleted; and,
@@ -350,18 +363,17 @@ In this order. The owner’s approvals, O7, come at steps 1, 3, and 8, and O8 is
 
 1. **The commit, O7 (Owner approves).** `echo "$V" > apps/macos/VERSION` in a reviewed
    pull request, landed on `main`, and that commit’s full SHA recorded as
-   `RELEASE_COMMIT`. The owner approves that exact SHA. Before it, the `metab` release
-   that `MetabRequirement.minimumRelease` names is published and verified on PyPI, and
-   `RELEASE_COMMIT` contains the commit that sets `MetabRequirement.isReleased` to true
-   (`Sources/ShellCore/Setup/MetabVersion.swift`): without it no downloader’s `metab`
-   runs the app, and `make macos-release` refuses the build.
+   `RELEASE_COMMIT`. Set the app’s minimum to the latest published `metab` and verify it
+   on PyPI. The commit sets `MetabRequirement.isReleased` to true
+   (`Sources/ShellCore/Setup/MetabVersion.swift`) and documents that version in its
+   notes. The owner approves that exact SHA.
 
 2. **The tag.** The agent creates `macos-v$V` on GitHub at `RELEASE_COMMIT`, as
-   [macOS App Releases](../../docs/publishing.md#macos-app-releases) describes, never by
-   pushing it from a clone.
+   [macOS App Releases](../../docs/dev-publishing.md#macos-app-releases) describes,
+   never by pushing it from a clone.
    The tag is permanent from then on: a failure that needs a change is released under
    the next version, and a transient one is retried at the same tag
-   ([Failure Handling](../../docs/publishing.md#failure-handling)).
+   ([Failure Handling](../../docs/dev-publishing.md#failure-handling)).
 
 3. **The go-ahead, O7 (Owner).** At the build Mac, at a checkout of `RELEASE_COMMIT`,
    the owner unlocks the release keychain, typing its password at the prompt:
@@ -413,7 +425,11 @@ In this order. The owner’s approvals, O7, come at steps 1, 3, and 8, and O8 is
       `spctl --assess --type open`, and its checksum is written again, since stapling
       changes it.
    6. **Check:** `check-dmg.sh` checks the image as a downloader meets it
-      ([The Checks](#the-checks)).
+      ([The Checks](#the-checks)). The image’s name is predicted from `ARCHES` before
+      the build, so the release removes any earlier image under that name, stops unless
+      the built app has exactly those slices and `make-dmg.sh` writes that name, and has
+      `check-dmg.sh` require the slices and the name again in the mounted image
+      (`EXPECTED_ARCHES`), with the version and commit when the build matches a commit.
    7. **Cask:** `build/metabrowser-app.rb`, the cask template in `packaging/` with the
       version, the checksum, and the image’s architecture filled in: `-arm64.dmg`
       declares `depends_on arch: :arm64`, `-x86_64.dmg` declares `:x86_64`, and
@@ -433,7 +449,7 @@ In this order. The owner’s approvals, O7, come at steps 1, 3, and 8, and O8 is
 
    ```shell
    gh release create "macos-v$V" --draft --verify-tag --latest=false \
-     --title "Metabrowser for macOS $V" --notes-file NOTES.md \
+     --title "Metabrowser for macOS $V" --notes-file "apps/macos/release-notes/$V.md" \
      "apps/macos/build/Metabrowser-$V-arm64.dmg" \
      "apps/macos/build/Metabrowser-$V-arm64.dmg.sha256"
    ```
@@ -489,11 +505,51 @@ The build’s outputs:
 
 0.1.0 ships without a cask: the tap and the cask follow the alpha’s first round of
 feedback (O6). Publishing the release does not publish to PyPI: `publish.yml` runs its
-job only for a `v` tag, the Python package’s. No workflow builds, signs, or drafts the
-release yet; that job is
-[planned](../../docs/project/architecture/arch-macos-app.md#planned).
+job only for a `v` tag, the Python package’s.
+
+### CI Releases (`.github/workflows/macos-release.yml`)
+
+Pushing or creating a `macos-v*` tag on GitHub triggers
+`.github/workflows/macos-release.yml`:
+
+1. **`check`** validates the tag against `apps/macos/VERSION`, confirms the tagged
+   commit is on `main`, checks that `apps/macos/release-notes/<VERSION>.md` exists and
+   `apps/macos/changelog.d/` has no leftover fragments, verifies
+   `MetabRequirement.isReleased` is true, and confirms no existing release for the tag
+   already has assets.
+2. **`sign`** runs on `macos-26` with `environment: macos-release` and `contents: read`
+   only, running `apps/macos/scripts/ci-release-build.sh` and always running
+   `apps/macos/scripts/ci-keychain.sh cleanup`. Signing and notarization are controlled
+   explicitly by `MACOS_RELEASE_SIGNING_MODE` in the workflow (never inferred and never
+   silently falling back):
+   - **`unsigned-alpha`** (used for `0.1.0` end-to-end pipeline verification): stubs out
+     Apple signing/notarization by running `scripts/release.sh` with `NOTARIZE=0` (ad
+     hoc signed DMG + `.sha256`), and records the stubbed status in the job summary.
+   - **`notarized`** (for `0.2.0`+ once O4 is configured): uses `scripts/ci-keychain.sh`
+     to import the CI Developer ID `.p12`, committed G2 intermediate, and App Store
+     Connect API key into an ephemeral keychain in `RUNNER_TEMP`, runs
+     `scripts/release.sh` with `NOTARIZE=1`, and uploads notary logs as workflow
+     artifacts.
+3. **`draft`** holds no Apple secrets, verifies the downloaded artifact checksum,
+   generates a GitHub build provenance attestation with
+   `actions/attest-build-provenance`, and creates the draft GitHub release with
+   `--draft --verify-tag --latest=false` (plus `--prerelease` for `0.x` or
+   `unsigned-alpha`).
+
+To verify an unnotarized alpha draft or release from CI, run
+`make macos-check-release TAG=macos-vX.Y.Z BUILT=ci ALLOW_UNNOTARIZED_ALPHA=1` (which
+checks assets, SHA-256, GitHub digests, `gh attestation verify` build provenance, and
+DMG integrity while noting that Developer ID signing and notarization are skipped;
+strict `NOTARIZE=1` with `EXPECTED_TEAM_ID` remains the default for notarized releases).
+
+To enable notarization in the next minor release:
+1. Complete Owner Setup O4 (`macos-release` environment with required reviewer and Apple
+   secrets) and O5 (immutable releases + tag ruleset).
+2. Flip `MACOS_RELEASE_SIGNING_MODE` from `unsigned-alpha` to `notarized` in
+   `.github/workflows/macos-release.yml` and bump `apps/macos/VERSION` (e.g. `0.2.0`).
+
 What a downloader of a signed release meets, from Gatekeeper’s first check to the
-privacy prompts, is in [the user guide](../../docs/macos-app.md).
+privacy prompts, is in [the user guide](../../docs/guide-macos-app.md).
 
 ### The Checks
 
@@ -505,8 +561,8 @@ Each script’s header lists what it checks.
 | --- | --- | --- |
 | `scripts/check-signing.sh` (`make macos-signing-check`) | The release keychain, the identity, its expiry and issuer, the G2 intermediate, Xcode and notarytool, and the notary credentials; read-only | The build Mac, and each release’s preflight; macOS CI against a throwaway keychain |
 | `scripts/notarize.sh` | `syspolicy_check notary-submission` before each submission, and the notary log after it | Each submission |
-| `scripts/check-dmg.sh` | The image and its contents, the icons, the hardened runtime, and for a Developer ID build the secure timestamp, the Team ID, the chain, the stapled tickets, `spctl`, `syspolicy_check distribution`, and `codesign --check-notarization` | Every image built; macOS CI on both its images; the download check |
-| `scripts/check-release.sh` (`make macos-check-release`) | A draft or published release as downloaded: the exact attachments, the image checksum, both GitHub digests, the build provenance `BUILT` names, immutable releases on for a draft, and the immutable release and Latest once published, `check-dmg.sh` with `NOTARIZE=1` and `EXPECTED_TEAM_ID`, and that the app is the release variant, the tag’s version, and built from the tag’s commit; it quarantines a download that has none, for `LAUNCH=1` | Step 6 and step 8 of each release |
+| `scripts/check-dmg.sh` | The image and its contents, the executable’s slices against the image’s name (and `EXPECTED_ARCHES`), the icons, the hardened runtime, and for a Developer ID build the secure timestamp, the Team ID, the chain, the stapled tickets, `spctl`, `syspolicy_check distribution`, and `codesign --check-notarization` | Every image built; macOS CI on both its images; the download check |
+| `scripts/check-release.sh` (`make macos-check-release`) | A draft or published release as downloaded: the exact attachments, the image checksum, both GitHub digests, the build provenance `BUILT` names, immutable releases on for a draft, and the immutable release and Latest once published, `check-dmg.sh` with `NOTARIZE=1` and `EXPECTED_TEAM_ID` (or explicit `ALLOW_UNNOTARIZED_ALPHA=1` for an unnotarized alpha), and that the app is the release variant, the tag’s version, and built from the tag’s commit; it quarantines a download that has none, for `LAUNCH=1` | Step 6 and step 8 of each release |
 | `scripts/launch-release.sh` (`LAUNCH=1`) | The first launch, which must be translocated, the relaunch and a move from Terminal, recorded, and a move in Finder, after which it must not be; the person’s confirmations | At the Mac only, never in CI |
 
 `scripts/test-release-logic.sh` runs what these scripts decide on stand-ins for Apple’s
@@ -533,30 +589,18 @@ which this one does not repeat.
 
 ### Release Notes
 
-The notes follow [Release Notes](../../docs/publishing.md#release-notes), from this
-template:
+Keep one approved note per app release under `apps/macos/release-notes/`, named by the
+app version. Use the [0.1.0 draft](release-notes/0.1.0.md) as the first-release example.
 
-````markdown
-An alpha preview of Metabrowser for macOS, the native app for browsing folders with
-Metabrowser. It runs your own installation of `metab`; [the installation
-guide](https://github.com/jlevy/metabrowser/blob/main/docs/installation.md) says which
-macOS and which `metab` it needs.
+Review the [native fragments](changelog.d/README.md) and the delta from the previous
+`macos-v` tag. State the app’s OS and hardware requirements and the CLI version it
+requires. Group user-facing changes as described in
+[Release Notes](../../docs/dev-publishing.md#release-notes), then give the checksum and
+release-asset verification commands.
+Link the same-product comparison, or the tag’s source for the first release.
 
-## Changes
-
-- One line per user-visible change, compatibility note, or important fix.
-
-## Verify the Download
-
-```shell
-shasum -a 256 -c Metabrowser-X.Y.Z-arm64.dmg.sha256
-gh release verify-asset macos-vX.Y.Z Metabrowser-X.Y.Z-arm64.dmg --repo jlevy/metabrowser
-```
-
-**Full changes:** https://github.com/jlevy/metabrowser/compare/macos-vPREVIOUS...macos-vX.Y.Z
-````
-
-The first release has no previous tag, so its notes link the tag’s tree instead.
+Commit the notes in the app’s preparation PR. The draft uses that exact note file from
+`RELEASE_COMMIT`.
 
 ### The Approval Record
 
@@ -566,6 +610,7 @@ Each release keeps a record, in its tracking issue, of:
 - the tag’s SHA as `gh api` reported it after creating it;
 - the doctor’s report from the preflight, and both `notary record:` lines;
 - the image’s SHA-256, and who approved it and the notes, and when;
+- the exact published CLI version used to check the download;
 - the download check’s output on the draft and on the published release, and the launch
   record `LAUNCH=1` prints;
 - O8’s result: the Mac or VM, its macOS version, and the offline launch;
@@ -630,13 +675,14 @@ Do not hand one out as a release.
 | `VERSION` | The app’s version, set nowhere else |
 | `scripts/build-app.sh`, `scripts/common.sh`, `scripts/test-scripts.sh` | The bundle script, the variants and helpers every script shares, and the tests of those helpers |
 | `scripts/release.sh`, `notarize.sh`, `make-dmg.sh`, `check-dmg.sh` | The release pipeline and its steps |
+| `scripts/ci-keychain.sh`, `ci-select-xcode.sh`, `ci-release-check.sh`, `ci-release-build.sh`, `ci-release-draft.sh` | The ephemeral CI keychain and the release workflow’s `check`, `sign`, and `draft` helpers |
 | `scripts/check-signing.sh`, `signing-lib.sh`, `keychain-status.swift` | The signing doctor, its checks, and its read-only keychain reader |
 | `scripts/notary-lib.sh` | What `notarize.sh` decides: credentials, the check before a submission, and reading the notary log |
 | `scripts/gatekeeper-lib.sh` | What `check-dmg.sh` reads from a signature and a quarantine attribute |
 | `scripts/check-release.sh`, `check-release-lib.sh`, `launch-release.sh`, `quarantine.swift` | The download check, its decisions, the launch check, and the helper that quarantines a download as a browser does |
 | `scripts/test-release-logic.sh`, `scripts/fixtures/` | The release scripts’ decisions on stand-ins for Apple’s tools, which Linux CI runs too, and their inputs |
 | `scripts/check-setup-flows.sh`, `scripts/setup-check/` | The hand checks of the first-run screens and the launch notice, and their stand-ins |
-| `scripts/measure-web-views.swift` | The measurement behind `TabDiscardPolicy` |
+| `scripts/measure-web-views.swift` | The measurement behind `PageDiscardPolicy` |
 | `webkit-gate/` | The WebKit measurement gate: `run.mjs`, the in-page `probe.js`, `summary.mjs` for its verdicts, `processes.mjs` and `static-server.mjs`, and `driver/`, the `WebKitDriver` target |
 | `packaging/metabrowser-app.rb.template` | The Homebrew cask, filled in by each release |
 | `packaging/DeveloperIDG2CA.cer` | Apple’s Developer ID G2 intermediate, reviewed in [Supply-Chain Security](../../SUPPLY-CHAIN-SECURITY.md#apple-developer-id-intermediate-november-17-2026) |

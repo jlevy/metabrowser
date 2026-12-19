@@ -6,10 +6,10 @@ import WebKit
 /// (`FolderPage`), each shown in a window or, for a folder open in the background, in
 /// none (`OpenFolders`).
 ///
-/// The first page opens before the server starts and shows its progress; pages the page
-/// opens (`target=_blank`, Command-click) join it as tabs. When the last page closes, the
-/// server stops: a closed folder keeps no process running, while a folder in the
-/// background keeps its server for a switch back. A restored folder's pages open before
+/// The first page opens before the server starts and shows its progress; a page the page
+/// opens (`target=_blank`, Command-click) has a window of its own. When the last page
+/// closes, the server stops: a closed folder keeps no process running, while a folder in
+/// the background keeps its server for a switch back. A restored folder's pages open before
 /// its server starts, which `FolderWindows` schedules.
 final class FolderSession: ManagedServer {
     /// What the session serves, which keys it.
@@ -52,26 +52,30 @@ final class FolderSession: ManagedServer {
     private var restartsInFlight = 0
     /// Whether the start waits for another repository's, which the status view says, and
     /// the windows that asked for a restart, which say so while the old server serves the
-    /// other tabs.
+    /// other windows.
     private var restartWait = RestartWait<FolderPage>()
     /// Asks the ready server to open a link into the repository (`SourceLink`).
     private var linkRequest: Task<Void, Never>?
+    private weak var linkProgressPage: FolderPage?
     /// The folder's title changed, so every open folder's window title may change.
     var onTitleChange: ((FolderSession) -> Void)?
     /// The folder's last page closed, shown or in the background: the folder closes.
     var onAllPagesClosed: ((FolderSession) -> Void)?
-    /// A window showing one of the folder's pages became key, which is how a tab is
-    /// selected.
+    /// A window showing one of the folder's pages became key, as when the user brings it
+    /// forward.
     var onWindowShown: ((FolderSession, BrowserWindowController) -> Void)?
     /// A window opened or closed, or a page changed: what the saved session records.
     var onLayoutChange: (() -> Void)?
     /// A start or restart is waiting for a runtime the app accepts.
     var onWaitingForRuntime: (() -> Void)?
-    /// A page of the folder's needs a window of its own, placed as a newly opened folder's
-    /// is: a folder in the background was opened again, or a link brought it forward.
+    /// Opens the current server log through the app's own folder/file open flow.
+    var onOpenLog: ((URL) -> Void)?
+    /// A page of the folder's needs a window of its own (`FolderWindows.place`): a folder in
+    /// the background was opened again, a link brought it forward, or a page opened a link
+    /// in a new window.
     var onPlaceWindow: ((BrowserWindowController) -> Void)?
     /// A restart or a resumed start of a restored background folder was refused by its
-    /// root check: it now waits for one of its tabs to be selected (`FolderWindows`).
+    /// root check: it now waits for one of its windows to be brought forward (`FolderWindows`).
     var onRootRefused: ((FolderSession) -> Void)?
     /// A repository's mirror has nothing a link into it names, even after a refresh: the
     /// window stays where it was (`SourceLink`).
@@ -87,13 +91,13 @@ final class FolderSession: ManagedServer {
     ///   the entry page.
     init(
         root served: SessionRoot, link: URL? = nil, setup: RuntimeSetup, gate: LaunchGate,
-        accepted: @escaping () -> RuntimeSetup?
+        accepted: @escaping () -> RuntimeSetup?, logDirectory: URL = appIdentity.logsDirectory()
     ) {
         self.served = served
         let root = served.url
         title = WindowTitle(served.identity())
         windowTitle = title.text
-        let log = FolderLog(root: root, directory: appIdentity.logsDirectory())
+        let log = FolderLog(root: root, directory: logDirectory)
         self.log = log
         let launch = CLIServeLaunch(basePort: served.lane.basePort)
         links = RepositoryLinks(waiting: link.flatMap { $0.absoluteString == root.absoluteString ? nil : $0 })
@@ -124,7 +128,7 @@ final class FolderSession: ManagedServer {
             supervisor.onGateWait = { [weak self] waiting in
                 guard let self else { return }
                 // A restart of the ready server waits while it serves: the window that
-                // asked stops showing the old page and says it waits; the other tabs serve on.
+                // asked stops showing the old page and says it waits; the other windows serve on.
                 restartWait.gateWait(waiting, state: self.supervisor.state).forEach { $0.showStarting() }
                 pages.forEach { $0.showWaitingAtGate(waiting) }
             }
@@ -149,7 +153,7 @@ final class FolderSession: ManagedServer {
     }
 
     /// Whether the session serves a folder on this Mac. Only a folder is a root that a file
-    /// opens in (`OpenTarget`), a recent folder, or a tab of the saved session.
+    /// opens in (`OpenTarget`), a recent folder, or a page of the saved session.
     var isLocal: Bool { served.isLocal }
 
     /// The session's one key (`SessionRoot.key`), which every lookup of an open folder
@@ -166,7 +170,7 @@ final class FolderSession: ManagedServer {
     var childPIDs: [pid_t] { supervisor.childPIDs }
 
     /// The runtime the server last spawned from, which an upgrade compares with; nil for
-    /// a folder whose server has not spawned, such as a restored one waiting for its tab.
+    /// a folder whose server has not spawned, such as a restored one waiting to be brought forward.
     var startedRuntime: Runtime? { server.startedRuntime }
 
     /// Whether a start or restart the user asked for is waiting for a runtime the app
@@ -176,18 +180,19 @@ final class FolderSession: ManagedServer {
     /// Whether a runtime is accepted now.
     var isRuntimeAccepted: Bool { server.isRuntimeAccepted }
 
+    /// Whether this session can show an app-owned diagnostic without a new runtime.
+    var isServing: Bool {
+        if case .ready = supervisor.state { return true }
+        return false
+    }
+
     /// A folder the user opened: starts its server from the runtime accepted when it
     /// spawns, unless one is starting, running, or stopping, and returns once that start
-    /// is ready or has failed. That server records the folder as a recent target, which no
-    /// other start does (`FolderServer.start`): not a restored folder's, a reload's, a
-    /// retry's, or a restart's. Without an accepted runtime the windows say so, and the
-    /// start waits for `resume()`.
-    ///
-    /// With `recording` false the server records nothing, as for a restored folder: Help >
-    /// Open Event Log opens the log's directory, which is not a folder the user chose to
-    /// open, so it stays out of Open Recent.
-    func startServer(recording: Bool = true) async {
-        settle(await server.start(recordsOpen: recording))
+    /// is ready or has failed. Without an accepted runtime the windows say so, and the
+    /// start waits for `resume()`. The app records the open as it shows it
+    /// (`RecentTargetsMenu.shown`), and the server records nothing.
+    func startServer() async {
+        settle(await server.start())
     }
 
     /// Command-R in a window whose server has not started, such as a restored folder's
@@ -208,8 +213,8 @@ final class FolderSession: ManagedServer {
 
     /// For a restored folder, the root check made just before its server would spawn,
     /// after the launch gate and beside the runtime check (`FolderServer`, `RestoreRun`):
-    /// a background one's admission, and once one of its tabs is selected, that its
-    /// saved path still names its own folder.
+    /// a background one's admission, and once one of its windows is brought forward, that
+    /// its saved path still names its own folder.
     var launchCheck: (() -> Bool)? {
         get { server.rootCheck }
         set { server.rootCheck = newValue }
@@ -255,7 +260,7 @@ final class FolderSession: ManagedServer {
         case .waitingForRuntime: waitForRuntime()
         case .refusedByRoot:
             AppLog.app.info(
-                "\(self.root.lastPathComponent, privacy: .public) changed since it was restored; it starts when its tab is selected")
+                "\(self.root.lastPathComponent, privacy: .public) changed since it was restored; it starts when its window is brought forward")
             pages.forEach { $0.showWaitingForSelection() }
             onRootRefused?(self)
         }
@@ -273,6 +278,7 @@ final class FolderSession: ManagedServer {
     func shutDown() async {
         identityRequest?.cancel()
         linkRequest?.cancel()
+        clearLinkProgress()
         links.shutDown()  // a link held for a start under way opens nothing now
         await supervisor.shutDown()
     }
@@ -280,8 +286,9 @@ final class FolderSession: ManagedServer {
     /// Brings the folder's front window forward, showing `page` in it if one is given,
     /// and checks that its server still answers: a hung one is stopped, and its windows
     /// say so and offer Retry.
-    func showFrontWindow(page address: PageAddress? = nil) {
+    func showFrontWindow(page address: PageAddress? = nil, finderRecovery: URL? = nil) {
         let front = frontPage
+        if let finderRecovery { front?.offerFinderRecovery(for: finderRecovery) }
         if let address, let front {
             front.show(address)  // which checks before it loads
         } else {
@@ -295,6 +302,7 @@ final class FolderSession: ManagedServer {
     private func bringForward(_ page: FolderPage?) {
         guard let page else { return }
         if let window = page.host?.window {
+            if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
         } else {
             onPlaceWindow?(BrowserWindowController(page: page))
@@ -314,12 +322,12 @@ final class FolderSession: ManagedServer {
     /// to its end first, and the newest link sent meanwhile opens then; a failed or
     /// stopped server starts again, and the link opens once it is ready
     /// (`RepositoryLinks`).
-    func open(link: URL) {
+    func open(link: URL, showingProgress: Bool = false) {
         bringForward(frontPage)
         let name = root.lastPathComponent
         switch links.receive(link, state: supervisor.state, restarting: restartsInFlight > 0) {
         case .open:
-            if let endpoint { request(link, from: endpoint) }
+            if let endpoint { request(link, from: endpoint, showingProgress: showingProgress) }
         case .hold:
             AppLog.app.info("\(name, privacy: .public): a link waits for the start under way to end")
         case .start:
@@ -333,12 +341,19 @@ final class FolderSession: ManagedServer {
     /// Asks the ready server to open `link`, and shows the page it names in the front
     /// window. An answer from a server that has since restarted, or for a link a newer one
     /// replaced, is dropped.
-    private func request(_ link: URL, from ready: ServerEndpoint) {
+    private func request(_ link: URL, from ready: ServerEndpoint, showingProgress: Bool = false) {
         linkRequest?.cancel()
+        clearLinkProgress()
+        if showingProgress {
+            linkProgressPage = frontPage
+            linkProgressPage?.showOpeningLink(true)
+        }
         let authorization = supervisor.launch.authorization(for: ready)
         linkRequest = Task { [weak self] in
             let outcome = await SourceLink.open(link, origin: ready.origin, authorization: authorization)
-            guard !Task.isCancelled, let self, self.endpoint == ready else { return }
+            guard !Task.isCancelled, let self else { return }
+            self.clearLinkProgress()
+            guard self.endpoint == ready else { return }
             let name = self.root.lastPathComponent
             switch outcome {
             case .page(let address):
@@ -353,32 +368,37 @@ final class FolderSession: ManagedServer {
         }
     }
 
+    private func clearLinkProgress() {
+        linkProgressPage?.showOpeningLink(false)
+        linkProgressPage = nil
+    }
+
     /// Whether the server still answers, asked before a window joins it
     /// (`ServerSupervisor.checkHealth`).
     func checkHealth() async -> HealthCheck {
         await supervisor.checkHealth()
     }
 
-    func revealLog() {
-        NSWorkspace.shared.activateFileViewerSelecting([logURL])
+    func openLog() {
+        onOpenLog?(logURL)
     }
 
-    /// Command-click on a link to this folder's server. The new tab holds the page before
-    /// the health check runs, so a server that fails the check, and comes back with Retry,
-    /// still shows it.
-    func openWindow(at url: URL, besides parent: FolderPage) {
+    /// Command-click on a link to this folder's server: a new window of this folder, which
+    /// shares its server. The window holds the page before the health check runs, so a
+    /// server that fails the check, and comes back with Retry, still shows it.
+    func openWindow(at url: URL) {
         let address = PageAddress(url)
         let controller = makeWindow(page: address)
-        addTab(controller, besides: parent)
+        onPlaceWindow?(controller)
         if let address { controller.page.show(address) }
     }
 
     /// `target=_blank` and `window.open`: WebKit loads the request into the view returned,
     /// at once, so it cannot wait for a health check; the page asking for it was just
-    /// served.
-    func openChildWindow(configuration: WKWebViewConfiguration, besides parent: FolderPage) -> WKWebView {
+    /// served. Like a Command-click, it opens a new window of this folder.
+    func openChildWindow(configuration: WKWebViewConfiguration) -> WKWebView {
         let controller = makeWindow(configuration: configuration)
-        addTab(controller, besides: parent)
+        onPlaceWindow?(controller)
         return controller.page.webView
     }
 
@@ -403,16 +423,22 @@ final class FolderSession: ManagedServer {
     /// the entry page, once the server is ready, and a `discarded` one only once it is
     /// shown.
     func makeWindow(
-        configuration: WKWebViewConfiguration? = nil, page address: PageAddress? = nil, discarded: Bool = false
+        configuration: WKWebViewConfiguration? = nil, page address: PageAddress? = nil, discarded: Bool = false,
+        finderRecovery: URL? = nil
     ) -> BrowserWindowController {
-        BrowserWindowController(page: makePage(configuration: configuration, page: address, discarded: discarded))
+        BrowserWindowController(page: makePage(
+            configuration: configuration, page: address, discarded: discarded, finderRecovery: finderRecovery))
     }
 
     /// A page of the folder's, which no window shows yet.
     func makePage(
-        configuration: WKWebViewConfiguration? = nil, page address: PageAddress? = nil, discarded: Bool = false
+        configuration: WKWebViewConfiguration? = nil, page address: PageAddress? = nil, discarded: Bool = false,
+        finderRecovery: URL? = nil,
+        revealInFinder: @escaping (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     ) -> FolderPage {
-        let page = FolderPage(session: self, configuration: configuration, page: address, discarded: discarded)
+        let page = FolderPage(
+            session: self, configuration: configuration, page: address, discarded: discarded,
+            finderRecovery: finderRecovery, revealInFinder: revealInFinder)
         pages.append(page)
         defer { onLayoutChange?() }
         page.adoptServer(endpoint)
@@ -423,12 +449,6 @@ final class FolderSession: ManagedServer {
         return page
     }
 
-    private func addTab(_ controller: BrowserWindowController, besides parent: FolderPage) {
-        guard let window = controller.window else { return }
-        parent.host?.window?.addTabbedWindow(window, ordered: .above)
-        window.makeKeyAndOrderFront(nil)
-    }
-
     /// Every window showing one of the folder's pages takes the folder's title.
     private func showTitleInWindows() {
         windows.forEach { $0.showTitle(title, windowTitle: windowTitle) }
@@ -436,6 +456,7 @@ final class FolderSession: ManagedServer {
 
     private func serverChanged(_ state: ServerState) {
         linkRequest?.cancel()
+        clearLinkProgress()
         restartWait.serverChanged()
         switch state {
         case .starting:

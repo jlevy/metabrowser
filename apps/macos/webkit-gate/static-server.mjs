@@ -22,6 +22,7 @@ import { pipeline } from "node:stream";
 export const BENCHMARK_ASSETS = Object.freeze([
   "explorations/diff-intraline/benchmark.html",
   "explorations/diff-layout/benchmark.html",
+  "src/metabrowser/builtin_plugins/diff/diff-fold.js",
   "src/metabrowser/builtin_plugins/diff/diff-intraline.js",
   "src/metabrowser/builtin_plugins/diff/diff-model.js",
   "src/metabrowser/builtin_plugins/diff/diff-render-model.js",
@@ -29,6 +30,7 @@ export const BENCHMARK_ASSETS = Object.freeze([
   "src/metabrowser/builtin_plugins/diff/diff-view.js",
   "src/metabrowser/builtin_plugins/diff/styles.css",
   "src/metabrowser/data/file-diff-format/file-diff-conformance.json",
+  "src/metabrowser/static/formatters.js",
   "src/metabrowser/static/styles.css",
 ]);
 

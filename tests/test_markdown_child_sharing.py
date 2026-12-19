@@ -42,9 +42,14 @@ from metabrowser.diff.markdown_projection_worker import (
     ProjectionWorker,
     shared_worker,
 )
-from metabrowser.frontmatter_yaml import FrontmatterError, load_frontmatter_yaml
+from metabrowser.frontmatter_yaml import (
+    FRONTMATTER_ERROR_MESSAGE,
+    FrontmatterError,
+    load_frontmatter_yaml,
+)
 from metabrowser.git.tree_source import GitPath
 from tests.git_pin_harness import fast_import_store, pinned_client
+from tests.process_group import group_is_live
 from tests.required_tools import needs_git
 from tests.test_markdown_diff_projection import (
     _patch,  # pyright: ignore[reportPrivateUsage]
@@ -81,6 +86,9 @@ def _child(worker: ProjectionWorker) -> asyncio.subprocess.Process | None:
 
 
 def _alive(pid: int) -> bool:
+    """Whether *pid* is still a process, a zombie included: once the loop that started the
+    child has closed, ``not _alive`` says that loop both stopped and reaped it."""
+
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -379,6 +387,71 @@ def test_a_killed_render_starts_its_replacement_at_once(
     assert replacement != killed
 
 
+def test_a_start_slower_than_the_render_deadline_still_renders() -> None:
+    # mb-xmte: the start wait was the render deadline's default, so a child that took
+    # longer than that to start, as one does at a load average of 300 to 400, had its
+    # document refused as unavailable. The stand-in is ready half a second past it.
+    slow_start = worker_module.INERT_RENDER_DEADLINE_MS / 1000 + 0.5
+    assert slow_start < worker_module._START_WAIT_S  # pyright: ignore[reportPrivateUsage]
+
+    async def run() -> dict[str, Any]:
+        worker = ProjectionWorker(command=_standin("--slow-start", str(slow_start)))
+        try:
+            return await worker.render_inert(_request("echo slow start"))
+        finally:
+            await worker.aclose()
+
+    assert asyncio.run(run())["html"] == "<p>echo slow start</p>"
+
+
+def test_a_start_past_its_wait_is_refused_unkept_and_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(worker_module, "_START_WAIT_S", 0.3)
+
+    async def run() -> tuple[str, bool, dict[str, Any]]:
+        worker = ProjectionWorker(command=_standin("--slow-start", "2"))
+        try:
+            with pytest.raises(InertRenderRefused) as refused:
+                await worker.render_inert(_request("echo x"))
+            first = _child(worker)
+            # The same start goes on, and the same document renders once it is ready.
+            child = await _ready(worker)
+            return (
+                refused.value.code,
+                child is first and not refused.value.remembered,
+                await worker.render_inert(_request("echo x")),
+            )
+        finally:
+            await worker.aclose()
+
+    code, same_start, rendered = asyncio.run(run())
+    assert code == "renderer_unavailable"
+    assert same_start, "the refusal neither replaced the start nor was kept"
+    assert rendered["html"] == "<p>echo x</p>"
+
+
+@pytest.mark.parametrize("deadline_ms", ["250", "600000"])
+def test_the_render_deadline_does_not_move_the_start_wait(deadline_ms: str) -> None:
+    # A start costs the same whatever a document may take, so the setting that bounds a
+    # render, shortened or lengthened, leaves the wait for a start where it was measured.
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import metabrowser.diff.markdown_projection_worker as worker;"
+            "print(worker._RENDER_DEADLINE_S, worker._START_WAIT_S)",
+        ],
+        env={**os.environ, "METABROWSER_INERT_RENDER_DEADLINE_MS": deadline_ms},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    deadline, start_wait = (float(each) for each in completed.stdout.split())
+    assert deadline == int(deadline_ms) / 1000
+    assert start_wait == worker_module._START_WAIT_S  # pyright: ignore[reportPrivateUsage]
+
+
 def test_three_failed_starts_cool_off_then_try_again_and_say_why(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -451,6 +524,7 @@ def test_closing_on_a_later_loop_does_not_wait_for_an_earlier_loops_child(stoppe
 
     async def first() -> int:
         child = await _ready(worker)
+        assert os.getpgid(child.pid) == child.pid, "the child leads its own group"
         if stopped:
             worker._kill(child)  # pyright: ignore[reportPrivateUsage]
             worker.stop()
@@ -461,11 +535,14 @@ def test_closing_on_a_later_loop_does_not_wait_for_an_earlier_loops_child(stoppe
 
     pid = asyncio.run(first())
     asyncio.run(second())
-    for _ in range(100):
-        if not _alive(pid):
-            break
+    # Only the loop that started the child waits for it, and that loop has closed: under a
+    # pidfd child watcher (Linux, Python 3.12 and later) the killed child stays a zombie
+    # until CPython collects its Popen. `os.kill(pid, 0)` answers for a zombie as for a
+    # live process, so the look is for a member of its group still running.
+    deadline = time.monotonic() + 10
+    while group_is_live(pid, deadline) and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert not _alive(pid), "the earlier loop's child was stopped all the same"
+    assert not group_is_live(pid, deadline), "the earlier loop's child was stopped all the same"
 
 
 def test_an_exchange_past_the_idle_limit_does_not_run_the_idle_stop_every_turn(
@@ -641,8 +718,10 @@ def test_an_alias_bomb_in_front_matter_reaches_the_child_as_the_loaders_reason_o
     # The text and the reason; written out, the value would be megabytes.
     assert len(answer.content) < 4_096
     assert answer.json()["frontmatter"] is None
-    assert answer.json()["frontmatter_error"] == _alias_levels_reason()
-    assert "larger than 1,048,576 characters" in answer.json()["frontmatter_error"]
+    # The child is handed the page's sentence; the loader's reason is the agent's detail.
+    assert answer.json()["frontmatter_error"] == FRONTMATTER_ERROR_MESSAGE
+    assert answer.json()["frontmatter_error_detail"] == _alias_levels_reason()
+    assert "larger than 1,048,576 characters" in answer.json()["frontmatter_error_detail"]
 
 
 @needs_git
@@ -664,7 +743,8 @@ def test_an_alias_bomb_in_front_matter_reaches_the_child_as_the_loaders_reason_o
     assert status == 200, body
     assert size < 4_096
     assert body["frontmatter"] is None
-    assert body["frontmatter_error"] == _alias_levels_reason()
+    assert body["frontmatter_error"] == FRONTMATTER_ERROR_MESSAGE
+    assert body["frontmatter_error_detail"] == _alias_levels_reason()
 
 
 class _Watched(dict[str, Any]):
@@ -963,3 +1043,99 @@ def test_a_reload_of_a_refused_document_does_not_walk_its_front_matter(
 
     again = asyncio.run(run())
     assert again.code == "render_deadline" and again.remembered is True
+
+
+def test_memory_exit_refuses_documents_and_projections(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(worker_module, "_gil_enabled", lambda: True)
+    caplog.set_level(logging.INFO, logger=worker_module.__name__)
+
+    async def run() -> None:
+        worker = ProjectionWorker(command=_standin("--rss-exit", str(worker_module._RSS_EXIT)))  # pyright: ignore[reportPrivateUsage]
+        try:
+            await worker.render_inert(_request("prime"))
+            request = _request("memory")
+            with pytest.raises(InertRenderRefused) as first:
+                await worker.render_inert(request)
+            assert first.value.code == "renderer_unavailable"
+            assert not first.value.remembered
+            assert (await worker.render_inert(request))["html"] == "<p>memory</p>"
+            await worker.render_inert(_request("echo"))
+            result = await worker.prepare(old=OLD, new=NEW, patch=_patch(OLD, NEW), namespace="n")
+            assert result.projection.get("reason") == "memory"
+            assert "rendering it on a new child" not in caplog.text
+            assert (await worker.render_inert(_request("recovered")))["html"] == "<p>recovered</p>"
+        finally:
+            await worker.aclose()
+
+    asyncio.run(run())
+
+
+def test_child_checks_peak_before_ready_and_before_sending_its_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+
+    sink = io.BytesIO()
+    watching = threading.Event()
+    monkeypatch.setattr(worker_module, "_warm", lambda: None)
+    monkeypatch.setattr(worker_module, "_answer", lambda request: {"answer": request})
+    frame = worker_module._frame  # pyright: ignore[reportPrivateUsage]
+    ready = frame({"ready": True})
+
+    def check() -> None:
+        assert watching.is_set()
+        if sink.getvalue() == ready:
+            raise MemoryError("simulated child exit")
+        assert not sink.getvalue()
+
+    monkeypatch.setattr(worker_module, "_check_rss", check)
+    with pytest.raises(MemoryError, match="simulated child exit"):
+        worker_module.serve(io.BytesIO(frame({"op": "example"})), sink, watching=watching)
+    assert sink.getvalue() == ready
+
+
+def test_child_memory_budget_uses_darwin_rss_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    import resource
+    from types import SimpleNamespace
+
+    limit = worker_module._RSS_BYTES  # pyright: ignore[reportPrivateUsage]
+    report = SimpleNamespace(ru_maxrss=limit)
+    monkeypatch.setattr(resource, "getrusage", lambda who: report)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "_exit", sys.exit)
+    worker_module._check_rss()  # pyright: ignore[reportPrivateUsage]
+    report.ru_maxrss += 1
+    with pytest.raises(SystemExit) as stopped:
+        worker_module._check_rss()  # pyright: ignore[reportPrivateUsage]
+    assert stopped.value.code == worker_module._RSS_EXIT  # pyright: ignore[reportPrivateUsage]
+
+
+def test_linux_child_uses_the_current_image_peak(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import resource
+
+    def unexpected_rusage(_who: int) -> None:
+        pytest.fail("Linux must not consult the pre-exec peak")
+
+    monkeypatch.setattr(resource, "getrusage", unexpected_rusage)
+    status = tmp_path / "status"
+    monkeypatch.setattr(worker_module, "_LINUX_PROCESS_STATUS", status)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "_exit", sys.exit)
+    check = worker_module._check_rss  # pyright: ignore[reportPrivateUsage]
+    limit_kib = worker_module._RSS_BYTES // 1024  # pyright: ignore[reportPrivateUsage]
+    check()  # procfs can be unavailable
+    for report in (
+        b"Name:\tpython\n",
+        b"VmHWM:\tunavailable\n",
+        f"VmHWM:\t{limit_kib} kB\n".encode(),
+    ):
+        status.write_bytes(report)
+        check()
+    status.write_text(f"Name:\tpython\nVmHWM:\t{limit_kib + 1} kB\n")
+    with pytest.raises(SystemExit) as stopped:
+        check()
+    assert stopped.value.code == worker_module._RSS_EXIT  # pyright: ignore[reportPrivateUsage]

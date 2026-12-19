@@ -268,8 +268,10 @@ description = "Quick File did not converge to an authoritative complete catalog 
 category = "application"
 maximum = 450
 policy = "gate"
+aggregation = "series_tail"
+paired_ratio_maximum = 1.3
 required = true
-description = "Metabrowser's first usable navigation row."
+description = "Metabrowser's first usable navigation row (series median and p95 <= maximum, paired ratio <= 1.3x)."
 
 [metrics.cls]
 category = "visual-stability"

@@ -232,7 +232,7 @@ These are measurements, not hypotheses, and take no H number:
 
 | # | Question | Cheapest reading | What it reorders | Bead |
 | --- | --- | --- | --- | --- |
-| U1 | What a kept surface costs in WebKit, which lays out 1.1 to 5 times slower than Chrome ([rendering large content](../../large-content-rendering.md)) | A toggle against a re-attach on three surfaces, and the footprint per surface, in a `wkprobe.mjs` scenario that must be built (`wkprobe-steps.mjs` only attributes requests to steps) | H112’s tiers, and whether a detached tier is worth having | `mb-r303` |
+| U1 | What a kept surface costs in WebKit, which lays out 1.1 to 5 times slower than Chrome ([rendering large content](../../arch-large-content-rendering.md)) | A toggle against a re-attach on three surfaces, and the footprint per surface, in a `wkprobe.mjs` scenario that must be built (`wkprobe-steps.mjs` only attributes requests to steps) | H112’s tiers, and whether a detached tier is worth having | `mb-r303` |
 | U2 | Whether the server’s one thread bounds the cold landing | Server-Timing summed to the end of each body over one landing per build | If it does by over half, H109 and H110 retire and H115 (a) goes first | `mb-cejc` |
 | U3 | The fdu provider against the Python provider | One paired run: walk to settled, footprint, foreground latency during the walk | The whole scan-and-walker loop, and H21 | `mb-wb7e` |
 | U4 | How k pages on one origin share connections, when each holds one of six for `/api/events` (`startInventoryEventStream()` in `app.js`) | `explorations/page-connections/measure.mjs` with k live tabs, then k web views | A parked or shared stream before native tabs | `mb-7nm6` |
@@ -322,7 +322,7 @@ All from the checkout root, with
    scripts, `styles.css`, the startup bundles, and the Markdown plugin, 61 files, 1,716
    to 484 KB, in 54.9 ms.
 3. `$UVR metab CORPUS --no-open --port 8977 --cache-dir SCRATCH/cache --config-dir SCRATCH/config`,
-   where `CORPUS` holds copies of `README.md`, `docs/development.md` and
+   where `CORPUS` holds copies of `README.md`, `docs/dev-workflow.md` and
    `docs/design-system.md`, then
    `$UVR python $P/static_probe.py 127.0.0.1 8977 /view/README.md`: the shell in 24.0 ms
    (`srv` 16.0); the 41 assets on one connection, three sweeps each way, as cited above;
@@ -348,7 +348,7 @@ Nothing was measured in `WKWebView`, and no pull request route was probed.
 - [The campaign plan](../specs/active/plan-2026-11-14-performance-campaigns.md)
 - [Apparent UI performance for the native app](research-2026-11-11-ui-apparent-performance.md)
 - [Native app server topology](research-2026-11-10-native-app-server-topology.md)
-- [Rendering large content](../../large-content-rendering.md)
+- [Rendering large content](../../arch-large-content-rendering.md)
 - [Python inventory engine](../architecture/arch-inventory-engine-python.md)
 - [exp-079, the Phase 1 closing round](../../../explorations/performance-loop/experiments/exp-079-every-accepted-change-at-final-main.md)
 - [The performance-loop runbook](../../../explorations/performance-loop/README.md)

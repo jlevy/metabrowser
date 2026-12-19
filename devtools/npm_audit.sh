@@ -17,9 +17,9 @@
 # unreachable the audit is reported as NOT PERFORMED, loudly, and does not fail the
 # build.
 #
-# Every npm package here is a dev dependency, so `--include=dev`: an ambient
-# NODE_ENV=production or NPM_CONFIG_OMIT=dev would otherwise make npm audit nothing
-# and report it clean.
+# Every npm package of this repository's own lock is a dev dependency, so `--include=dev`:
+# an ambient NODE_ENV=production or NPM_CONFIG_OMIT=dev would otherwise make npm audit
+# nothing and report it clean.
 set -uo pipefail
 
 LEVEL="${NPM_AUDIT_LEVEL:-moderate}"

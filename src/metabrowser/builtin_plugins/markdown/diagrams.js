@@ -127,6 +127,19 @@ export function mountDiagrams(root, mb, options = {}) {
       }
     }
     const bound = diagrams.initKpressDiagrams(root, {
+      // Diagram source cannot select sanitizer options (GHSA-qm7q-q8h9-jg8q).
+      config: {
+        // Keep the defaults from the pinned Mermaid release.
+        secure: [
+          "secure",
+          "securityLevel",
+          "startOnLoad",
+          "maxTextSize",
+          "suppressErrorRendering",
+          "maxEdges",
+          "dompurifyConfig",
+        ],
+      },
       mermaid: frame ? () => frame.mermaid() : () => mb.ensureModule("mermaid"),
       theme: options.theme ?? documentTheme,
       subscribeTheme: options.subscribeTheme ?? subscribePageTheme,

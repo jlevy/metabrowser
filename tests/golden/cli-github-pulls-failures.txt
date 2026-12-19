@@ -11,8 +11,10 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": null,
+    "checked_at": null,
     "reader": null,
     "fresh_for_s": 60.0,
+    "probe_every_s": null,
     "refreshing": true,
     "last_refresh": null,
     "total": null,
@@ -28,7 +30,9 @@ status: 202
     "next_after": null,
     "rows": []
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "not_due",
+  "status_scan_at": null
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -38,8 +42,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -62,7 +68,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
-  "rows": []
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 4,
+    "response_body_bytes": 90436
+  }
 }
 --- stderr ---
 cloning https://github.com/octo/demo into <HOME>
@@ -72,7 +85,7 @@ cloned https://github.com/octo/demo in 0.0 s
 --- gh ---
 gh auth status
 gh api repos/octo/demo --jq .size
-gh auth status
+gh api user
 gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 gh api graphql catalog state=all cursor=all-100
@@ -87,8 +100,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -111,7 +126,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
-  "rows": []
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 4,
+    "response_body_bytes": 90436
+  }
 }
 --- stderr ---
 --- gh ---
@@ -129,8 +151,10 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": "2026-09-17T12:00:00Z",
+    "checked_at": null,
     "reader": "gh:octo-reader",
     "fresh_for_s": 60.0,
+    "probe_every_s": 10.0,
     "refreshing": true,
     "last_refresh": {
       "outcome": "succeeded",
@@ -153,9 +177,18 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
-    "rows": []
+    "rows": [],
+    "refresh_timing": {
+      "finished_at": "2026-09-17T12:00:00Z",
+      "duration_ms": 300,
+      "provider": "github_cli",
+      "request_count": 4,
+      "response_body_bytes": 90436
+    }
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "started",
+  "status_scan_at": null
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -165,8 +198,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "not_logged_in",
@@ -189,14 +224,26 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
-  "rows": []
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 4,
+    "response_body_bytes": 90436
+  }
 }
 --- stderr ---
 Error: the refresh ended with not_logged_in
 --- body ---
 {"retry": true}
 --- gh ---
+gh api user
 gh auth status
+gh api graphql statuses cursor=start
+gh api graphql statuses cursor=statuses-25
+gh api graphql statuses cursor=statuses-50
+gh api graphql statuses cursor=statuses-75
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
 exit: 1
 --- stdout ---
@@ -210,8 +257,10 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": "2026-09-17T12:00:00Z",
+    "checked_at": null,
     "reader": "gh:octo-reader",
     "fresh_for_s": 60.0,
+    "probe_every_s": 10.0,
     "refreshing": true,
     "last_refresh": {
       "outcome": "not_logged_in",
@@ -234,9 +283,18 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
-    "rows": []
+    "rows": [],
+    "refresh_timing": {
+      "finished_at": "2026-09-17T12:00:00Z",
+      "duration_ms": 300,
+      "provider": "github_cli",
+      "request_count": 4,
+      "response_body_bytes": 90436
+    }
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "started",
+  "status_scan_at": "2026-09-17T12:01:01Z"
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -246,8 +304,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "gh_too_old",
@@ -270,14 +330,26 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
-  "rows": []
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 4,
+    "response_body_bytes": 90436
+  }
 }
 --- stderr ---
 Error: the refresh ended with gh_too_old
 --- body ---
 {"retry": true}
 --- gh ---
+gh api user
 gh auth status
+gh api graphql statuses cursor=start
+gh api graphql statuses cursor=statuses-25
+gh api graphql statuses cursor=statuses-50
+gh api graphql statuses cursor=statuses-75
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
 exit: 1
 --- stdout ---
@@ -291,8 +363,10 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": "2026-09-17T12:00:00Z",
+    "checked_at": null,
     "reader": "gh:octo-reader",
     "fresh_for_s": 60.0,
+    "probe_every_s": 10.0,
     "refreshing": true,
     "last_refresh": {
       "outcome": "gh_too_old",
@@ -315,9 +389,18 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
-    "rows": []
+    "rows": [],
+    "refresh_timing": {
+      "finished_at": "2026-09-17T12:00:00Z",
+      "duration_ms": 300,
+      "provider": "github_cli",
+      "request_count": 4,
+      "response_body_bytes": 90436
+    }
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "started",
+  "status_scan_at": "2026-09-17T12:01:01Z"
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -327,8 +410,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "not_found_or_private",
@@ -351,15 +436,26 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
-  "rows": []
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 4,
+    "response_body_bytes": 90436
+  }
 }
 --- stderr ---
 Error: the refresh ended with not_found_or_private
 --- body ---
 {"retry": true}
 --- gh ---
-gh auth status
+gh api user
 gh api graphql catalog state=updated cursor=start
+gh api graphql statuses cursor=start
+gh api graphql statuses cursor=statuses-25
+gh api graphql statuses cursor=statuses-50
+gh api graphql statuses cursor=statuses-75
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
 exit: 1
 --- stdout ---
@@ -373,8 +469,10 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": "2026-09-17T12:00:00Z",
+    "checked_at": null,
     "reader": "gh:octo-reader",
     "fresh_for_s": 60.0,
+    "probe_every_s": 10.0,
     "refreshing": true,
     "last_refresh": {
       "outcome": "not_found_or_private",
@@ -397,9 +495,18 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
-    "rows": []
+    "rows": [],
+    "refresh_timing": {
+      "finished_at": "2026-09-17T12:00:00Z",
+      "duration_ms": 300,
+      "provider": "github_cli",
+      "request_count": 4,
+      "response_body_bytes": 90436
+    }
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "started",
+  "status_scan_at": "2026-09-17T12:01:01Z"
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -409,8 +516,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "network_error",
@@ -433,15 +542,24 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
-  "rows": []
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 4,
+    "response_body_bytes": 90436
+  }
 }
 --- stderr ---
 Error: the refresh ended with network_error
 --- body ---
 {"retry": true}
 --- gh ---
+gh api user
 gh auth status
 gh api graphql catalog state=updated cursor=start
+gh api graphql statuses cursor=start
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
 exit: 1
 --- stdout ---
@@ -455,8 +573,10 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": "2026-09-17T12:00:00Z",
+    "checked_at": null,
     "reader": "gh:octo-reader",
     "fresh_for_s": 60.0,
+    "probe_every_s": 10.0,
     "refreshing": true,
     "last_refresh": {
       "outcome": "network_error",
@@ -479,9 +599,18 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
-    "rows": []
+    "rows": [],
+    "refresh_timing": {
+      "finished_at": "2026-09-17T12:00:00Z",
+      "duration_ms": 300,
+      "provider": "github_cli",
+      "request_count": 4,
+      "response_body_bytes": 90436
+    }
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "started",
+  "status_scan_at": "2026-09-17T12:01:01Z"
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -491,8 +620,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "gh_failed",
@@ -515,15 +646,26 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
-  "rows": []
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 4,
+    "response_body_bytes": 90436
+  }
 }
 --- stderr ---
 Error: the refresh ended with gh_failed
 --- body ---
 {"retry": true}
 --- gh ---
-gh auth status
+gh api user
 gh api graphql catalog state=updated cursor=start
+gh api graphql statuses cursor=start
+gh api graphql statuses cursor=statuses-25
+gh api graphql statuses cursor=statuses-50
+gh api graphql statuses cursor=statuses-75
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
 exit: 1
 --- stdout ---
@@ -537,8 +679,10 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": "2026-09-17T12:00:00Z",
+    "checked_at": null,
     "reader": "gh:octo-reader",
     "fresh_for_s": 60.0,
+    "probe_every_s": 10.0,
     "refreshing": true,
     "last_refresh": {
       "outcome": "gh_failed",
@@ -561,9 +705,18 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
-    "rows": []
+    "rows": [],
+    "refresh_timing": {
+      "finished_at": "2026-09-17T12:00:00Z",
+      "duration_ms": 300,
+      "provider": "github_cli",
+      "request_count": 4,
+      "response_body_bytes": 90436
+    }
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "started",
+  "status_scan_at": "2026-09-17T12:01:01Z"
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -573,8 +726,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "account_changed",
@@ -597,15 +752,23 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
-  "rows": []
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 4,
+    "response_body_bytes": 90436
+  }
 }
 --- stderr ---
 Error: the refresh ended with account_changed
 --- body ---
 {"retry": true}
 --- gh ---
-gh auth status
+gh api user
 gh api graphql catalog state=updated cursor=start
+gh api graphql statuses cursor=start
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
 exit: 1
 --- stdout ---
@@ -619,8 +782,10 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": "2026-09-17T12:00:00Z",
+    "checked_at": null,
     "reader": "gh:octo-reader",
     "fresh_for_s": 60.0,
+    "probe_every_s": 10.0,
     "refreshing": true,
     "last_refresh": {
       "outcome": "account_changed",
@@ -643,9 +808,18 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
-    "rows": []
+    "rows": [],
+    "refresh_timing": {
+      "finished_at": "2026-09-17T12:00:00Z",
+      "duration_ms": 300,
+      "provider": "github_cli",
+      "request_count": 4,
+      "response_body_bytes": 90436
+    }
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "started",
+  "status_scan_at": "2026-09-17T12:01:01Z"
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -655,8 +829,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "gh_missing",
@@ -679,7 +855,14 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
-  "rows": []
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 4,
+    "response_body_bytes": 90436
+  }
 }
 --- stderr ---
 Error: the refresh ended with gh_missing
@@ -697,8 +880,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "gh_missing",
@@ -740,7 +925,14 @@ status: 200
       "head_oid": "0000000000000000000000000000000000000000",
       "merged": false
     }
-  ]
+  ],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 4,
+    "response_body_bytes": 90436
+  }
 }
 --- stderr ---
 --- gh ---
@@ -757,8 +949,10 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": "2026-09-17T12:00:00Z",
+    "checked_at": null,
     "reader": "gh:octo-reader",
     "fresh_for_s": 60.0,
+    "probe_every_s": 10.0,
     "refreshing": true,
     "last_refresh": {
       "outcome": "gh_missing",
@@ -781,9 +975,18 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
-    "rows": []
+    "rows": [],
+    "refresh_timing": {
+      "finished_at": "2026-09-17T12:00:00Z",
+      "duration_ms": 300,
+      "provider": "github_cli",
+      "request_count": 4,
+      "response_body_bytes": 90436
+    }
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "started",
+  "status_scan_at": "2026-09-17T12:01:01Z"
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -793,8 +996,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "rate_limited",
@@ -817,15 +1022,26 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
-  "rows": []
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 4,
+    "response_body_bytes": 90436
+  }
 }
 --- stderr ---
 Error: the refresh ended with rate_limited
 --- body ---
 {"retry": true}
 --- gh ---
-gh auth status
+gh api user
 gh api graphql catalog state=updated cursor=start
+gh api graphql statuses cursor=start
+gh api graphql statuses cursor=statuses-25
+gh api graphql statuses cursor=statuses-50
+gh api graphql statuses cursor=statuses-75
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
 exit: 0
 --- stdout ---
@@ -839,8 +1055,10 @@ status: 200
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": "2026-09-17T12:00:00Z",
+    "checked_at": null,
     "reader": "gh:octo-reader",
     "fresh_for_s": 60.0,
+    "probe_every_s": 10.0,
     "refreshing": false,
     "last_refresh": {
       "outcome": "rate_limited",
@@ -863,9 +1081,18 @@ status: 200
     "truncated": false,
     "limit": 0,
     "next_after": null,
-    "rows": []
+    "rows": [],
+    "refresh_timing": {
+      "finished_at": "2026-09-17T12:00:00Z",
+      "duration_ms": 300,
+      "provider": "github_cli",
+      "request_count": 4,
+      "response_body_bytes": 90436
+    }
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "not_due",
+  "status_scan_at": "2026-09-17T12:01:01Z"
 }
 --- stderr ---
 --- body ---
@@ -884,8 +1111,10 @@ status: 200
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": "2026-09-17T12:00:00Z",
+    "checked_at": null,
     "reader": "gh:octo-reader",
     "fresh_for_s": 60.0,
+    "probe_every_s": 10.0,
     "refreshing": false,
     "last_refresh": {
       "outcome": "rate_limited",
@@ -908,9 +1137,18 @@ status: 200
     "truncated": false,
     "limit": 0,
     "next_after": null,
-    "rows": []
+    "rows": [],
+    "refresh_timing": {
+      "finished_at": "2026-09-17T12:00:00Z",
+      "duration_ms": 300,
+      "provider": "github_cli",
+      "request_count": 4,
+      "response_body_bytes": 90436
+    }
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "not_due",
+  "status_scan_at": "2026-09-17T12:01:01Z"
 }
 --- stderr ---
 --- body ---
@@ -930,8 +1168,10 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": "2026-09-17T12:00:00Z",
+    "checked_at": null,
     "reader": "gh:octo-reader",
     "fresh_for_s": 60.0,
+    "probe_every_s": 10.0,
     "refreshing": true,
     "last_refresh": {
       "outcome": "rate_limited",
@@ -954,9 +1194,18 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
-    "rows": []
+    "rows": [],
+    "refresh_timing": {
+      "finished_at": "2026-09-17T12:00:00Z",
+      "duration_ms": 300,
+      "provider": "github_cli",
+      "request_count": 4,
+      "response_body_bytes": 90436
+    }
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "started",
+  "status_scan_at": "2026-09-17T12:01:01Z"
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -966,8 +1215,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:03:02Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -990,14 +1241,25 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
-  "rows": []
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:03:02Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 2,
+    "response_body_bytes": 44542
+  }
 }
 --- stderr ---
 --- body ---
 {"retry": true}
 --- gh ---
-gh auth status
+gh api user
 gh api graphql catalog state=updated cursor=start
+gh api graphql statuses cursor=start
+gh api graphql statuses cursor=statuses-25
+gh api graphql statuses cursor=statuses-50
+gh api graphql statuses cursor=statuses-75
 ## A cache that refuses a write says why, and the command that clears it.
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
 exit: 1
@@ -1012,8 +1274,10 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": "2026-09-17T12:03:02Z",
+    "checked_at": null,
     "reader": "gh:octo-reader",
     "fresh_for_s": 60.0,
+    "probe_every_s": 10.0,
     "refreshing": true,
     "last_refresh": {
       "outcome": "succeeded",
@@ -1036,9 +1300,18 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
-    "rows": []
+    "rows": [],
+    "refresh_timing": {
+      "finished_at": "2026-09-17T12:03:02Z",
+      "duration_ms": 300,
+      "provider": "github_cli",
+      "request_count": 2,
+      "response_body_bytes": 44542
+    }
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "started",
+  "status_scan_at": "2026-09-17T12:03:02Z"
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -1048,12 +1321,14 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:03:02Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "cache_unwritable",
-    "message": "the pull-request list could not be written to the cache: attempt to write a readonly database. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry",
+    "message": "the pull-request list could not be written to the cache: Permission denied. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry",
     "reset_at": null,
     "at": "2026-09-17T12:03:02Z"
   },
@@ -1072,15 +1347,23 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
-  "rows": []
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:03:02Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 2,
+    "response_body_bytes": 44542
+  }
 }
 --- stderr ---
 Error: the refresh ended with cache_unwritable
 --- body ---
 {"retry": true}
 --- gh ---
-gh auth status
+gh api user
 gh api graphql catalog state=updated cursor=start
+gh api graphql statuses cursor=start
 ## While the directory itself refuses writes, so does that command.
 # metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -
 exit: 1
@@ -1088,7 +1371,8 @@ exit: 1
 api: /api/plugin/github/cache-clear
 status: 409
 {
-  "error": "the GitHub cache of octo/demo could not be cleared: Permission denied",
+  "error": "the GitHub cache of octo/demo could not be cleared",
+  "detail": "Permission denied",
   "code": "cache_unwritable"
 }
 --- stderr ---
@@ -1109,12 +1393,14 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": "2026-09-17T12:03:02Z",
+    "checked_at": null,
     "reader": "gh:octo-reader",
     "fresh_for_s": 60.0,
+    "probe_every_s": 10.0,
     "refreshing": true,
     "last_refresh": {
       "outcome": "cache_unwritable",
-      "message": "the pull-request list could not be written to the cache: attempt to write a readonly database. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry",
+      "message": "the pull-request list could not be written to the cache: Permission denied. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry",
       "reset_at": null,
       "at": "2026-09-17T12:03:02Z"
     },
@@ -1133,9 +1419,18 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
-    "rows": []
+    "rows": [],
+    "refresh_timing": {
+      "finished_at": "2026-09-17T12:03:02Z",
+      "duration_ms": 300,
+      "provider": "github_cli",
+      "request_count": 2,
+      "response_body_bytes": 44542
+    }
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "started",
+  "status_scan_at": "2026-09-17T12:03:02Z"
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -1145,8 +1440,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:03:02Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -1169,14 +1466,25 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
-  "rows": []
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:03:02Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 2,
+    "response_body_bytes": 44542
+  }
 }
 --- stderr ---
 --- body ---
 {"retry": true}
 --- gh ---
-gh auth status
+gh api user
 gh api graphql catalog state=updated cursor=start
+gh api graphql statuses cursor=start
+gh api graphql statuses cursor=statuses-25
+gh api graphql statuses cursor=statuses-50
+gh api graphql statuses cursor=statuses-75
 ## A catalog a newer Metabrowser wrote is left as it is and named, before any page is asked for; the command it names clears it, and the list is fetched again.
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
 exit: 1
@@ -1191,15 +1499,12 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": null,
+    "checked_at": null,
     "reader": null,
     "fresh_for_s": 60.0,
+    "probe_every_s": null,
     "refreshing": true,
-    "last_refresh": {
-      "outcome": "succeeded",
-      "message": null,
-      "reset_at": null,
-      "at": "2026-09-17T12:03:02Z"
-    },
+    "last_refresh": null,
     "total": null,
     "repository_total": null,
     "filter_totals": null,
@@ -1213,7 +1518,9 @@ status: 202
     "next_after": null,
     "rows": []
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "not_due",
+  "status_scan_at": null
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -1223,8 +1530,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": null,
+  "checked_at": null,
   "reader": null,
   "fresh_for_s": 60.0,
+  "probe_every_s": null,
   "refreshing": false,
   "last_refresh": {
     "outcome": "newer_cache",
@@ -1256,7 +1565,7 @@ exit: 0
 api: /api/plugin/github/cache-clear
 status: 200
 {
-  "cleared": 2,
+  "cleared": 1,
   "source": "https://github.com/octo/demo"
 }
 --- stderr ---
@@ -1276,8 +1585,10 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": null,
+    "checked_at": null,
     "reader": null,
     "fresh_for_s": 60.0,
+    "probe_every_s": null,
     "refreshing": true,
     "last_refresh": null,
     "total": null,
@@ -1293,7 +1604,9 @@ status: 202
     "next_after": null,
     "rows": []
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "not_due",
+  "status_scan_at": null
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -1303,8 +1616,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:03:02Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -1327,17 +1642,24 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
-  "rows": []
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:03:02Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 4,
+    "response_body_bytes": 90436
+  }
 }
 --- stderr ---
 --- body ---
 {"retry": true}
 --- gh ---
-gh auth status
+gh api user
 gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 gh api graphql catalog state=all cursor=all-100
-## A catalog whose versions cannot be read, here a write-ahead-log database, which no release writes, is left as it is and named the same way; the command clears it.
+## A catalog whose versions cannot be read, here a checkpoint view instead of this release's table, is left as it is and named the same way; the command clears it.
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
 exit: 1
 --- stdout ---
@@ -1351,15 +1673,12 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": null,
+    "checked_at": null,
     "reader": null,
     "fresh_for_s": 60.0,
+    "probe_every_s": null,
     "refreshing": true,
-    "last_refresh": {
-      "outcome": "succeeded",
-      "message": null,
-      "reset_at": null,
-      "at": "2026-09-17T12:03:02Z"
-    },
+    "last_refresh": null,
     "total": null,
     "repository_total": null,
     "filter_totals": null,
@@ -1373,7 +1692,9 @@ status: 202
     "next_after": null,
     "rows": []
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "not_due",
+  "status_scan_at": null
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -1383,12 +1704,14 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": null,
+  "checked_at": null,
   "reader": null,
   "fresh_for_s": 60.0,
+  "probe_every_s": null,
   "refreshing": false,
   "last_refresh": {
     "outcome": "unknown_cache",
-    "message": "the pull-request list in the cache cannot be checked for the Metabrowser that wrote it (the catalog is not in the rollback-journal mode this release writes), so this one leaves it as it is. Upgrade metab if a newer one wrote it, or run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -` to clear the GitHub cache of octo/demo and fetch it again with this one",
+    "message": "the pull-request list in the cache cannot be checked for the Metabrowser that wrote it (the catalog's checkpoint table is not one this release reads), so this one leaves it as it is. Upgrade metab if a newer one wrote it, or run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -` to clear the GitHub cache of octo/demo and fetch it again with this one",
     "reset_at": null,
     "at": "2026-09-17T12:03:02Z"
   },
@@ -1416,7 +1739,7 @@ exit: 0
 api: /api/plugin/github/cache-clear
 status: 200
 {
-  "cleared": 2,
+  "cleared": 1,
   "source": "https://github.com/octo/demo"
 }
 --- stderr ---
@@ -1436,8 +1759,10 @@ status: 202
     "source": "https://github.com/octo/demo",
     "list": "open",
     "fetched_at": null,
+    "checked_at": null,
     "reader": null,
     "fresh_for_s": 60.0,
+    "probe_every_s": null,
     "refreshing": true,
     "last_refresh": null,
     "total": null,
@@ -1453,7 +1778,9 @@ status: 202
     "next_after": null,
     "rows": []
   },
-  "status_route": "/api/plugin/github/pulls?state=open&limit=0"
+  "status_route": "/api/plugin/github/pulls?state=open&limit=0",
+  "status_scan": "not_due",
+  "status_scan_at": null
 }
 after: /api/plugin/github/pulls?state=open&limit=0
 status: 200
@@ -1463,8 +1790,10 @@ status: 200
   "source": "https://github.com/octo/demo",
   "list": "open",
   "fetched_at": "2026-09-17T12:03:02Z",
+  "checked_at": null,
   "reader": "gh:octo-reader",
   "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -1487,13 +1816,20 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
-  "rows": []
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:03:02Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 4,
+    "response_body_bytes": 90436
+  }
 }
 --- stderr ---
 --- body ---
 {"retry": true}
 --- gh ---
-gh auth status
+gh api user
 gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 gh api graphql catalog state=all cursor=all-100
@@ -1508,7 +1844,12 @@ Error: the refresh ended with network_error
 --- body ---
 {"retry": true}
 --- gh ---
+gh api user
 gh auth status
+gh api graphql statuses cursor=start
+gh api graphql statuses cursor=statuses-25
+gh api graphql statuses cursor=statuses-50
+gh api graphql statuses cursor=statuses-75
 ## A reconnect can refresh metadata immediately once GitHub is reachable.
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
 exit: 0
@@ -1519,5 +1860,5 @@ status: 200 succeeded, 100 cached PRs
 --- body ---
 {"reconnect": true}
 --- gh ---
-gh auth status
+gh api user
 gh api graphql catalog state=updated cursor=start

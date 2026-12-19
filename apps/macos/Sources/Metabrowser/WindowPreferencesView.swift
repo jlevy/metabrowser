@@ -1,28 +1,18 @@
 import ShellCore
 import SwiftUI
 
-/// The window preferences in Settings, in the user defaults `WindowPreferences` reads.
+/// Settings > Setup: the window preferences, in the user defaults `WindowPreferences` reads.
 struct WindowPreferencesView: View {
-    @AppStorage(WindowPreferences.placementKey) private var placement = WindowPreferences.defaultPlacement
     @AppStorage(WindowPreferences.restoreKey) private var restoresLastSession =
         WindowPreferences.defaultRestoresLastSession
 
+    @AppStorage(WindowPreferences.externalLinkPreviewKey) private var previewsExternalLinks =
+        WindowPreferences.defaultPreviewsExternalLinks
+
     var body: some View {
-        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
-            GridRow {
-                Text("Open folders in").foregroundStyle(.secondary)
-                Picker("Open folders in", selection: $placement) {
-                    Text("Tabs or windows, as System Settings prefers").tag(FolderPlacement.system)
-                    Text("Tabs").tag(FolderPlacement.tabs)
-                    Text("Windows").tag(FolderPlacement.windows)
-                }
-                .labelsHidden()
-                .fixedSize()
-            }
-            GridRow {
-                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                Toggle("Reopen the last session's folders when Metabrowser opens", isOn: $restoresLastSession)
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Reopen the last session's folders when Metabrowser opens", isOn: $restoresLastSession)
+            Toggle("External URL clicks open as preview popover", isOn: $previewsExternalLinks)
         }
     }
 }

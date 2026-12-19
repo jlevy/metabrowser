@@ -63,9 +63,11 @@ if TYPE_CHECKING:
 # the static directory, 64 files of 2,146 KB, 626 KB gzipped at level 6; the built-in
 # plugins, 91 files of 1,301 KB, 386 KB gzipped; KPress's static tree, 57 files of 991 KB,
 # 595 KB gzipped. What the store can hold of them is less than both encodings of all of
-# them, since a KPress asset arrives with its bytes and keeps only its gzip encoding: at
-# most about 5.0 MB on the compressed path (2,146 + 626 + 1,301 + 386 + 595 KB), and
-# 3.4 MB on the macOS app's start, which keeps identity bytes alone (2,146 + 1,301 KB).
+# them, since a KPress asset ordinarily arrives with its bytes and keeps only its gzip
+# encoding: about 5.0 MB on the compressed path in that measurement
+# (2,146 + 626 + 1,301 + 386 + 595 KB), and 3.4 MB on the macOS app's start, which kept
+# identity bytes alone (2,146 + 1,301 KB). The prepared KPress token stylesheet also
+# keeps its identity now; asset_stamps.MAX_PREPARED_STYLESHEET_BYTES bounds that addition.
 # One landing on a Markdown document asked for 81 of them
 # (explorations/performance-loop/server-time.mjs, untimed) and left about 2.6 MB held on
 # the compressed path and 1.85 MB on the app's start, summed from the logged bytes of the
@@ -114,6 +116,16 @@ class EncodedAssets:
     def holds(self, key: str, encoding: str) -> bool:
         """Whether *key* is held in *encoding*. Starts nothing."""
         return self._cache.kept((key, encoding)) is not None
+
+    def prepare(self, key: str, identity: bytes, *, precompress: bool) -> None:
+        """Keep one verified asset at startup, before requests compete with the inventory."""
+        self._cache.keep((key, IDENTITY), identity)
+        if (
+            precompress
+            and len(identity) >= delivery.GZIP_MINIMUM_SIZE
+            and not self.holds(key, GZIP)
+        ):
+            self._cache.keep((key, GZIP), delivery.gzip_bytes(identity))
 
     async def identity(self, key: str, load: Callable[[], bytes]) -> bytes:
         """*key*'s bytes, loaded once with *load*, in a thread, as the request's ``read``."""

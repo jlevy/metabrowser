@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 import pytest
 from starlette.routing import Route
@@ -512,17 +513,42 @@ def test_the_shell_names_the_repository_and_its_pinned_revision(
     # The root is the repository's name, as a checkout of ``origin.git`` would be
     # called, in the heading and as what the file header's prefix reads back. It was
     # the full commit ID (mb-fndz).
-    assert 'data-served-root="origin"' in shell.text
-    assert '<span class="path-base">origin</span>' in shell.text
-    assert f'data-served-root="{origin.second}"' not in shell.text
+    home = re.search(r'<a\b([^>]*\bid="header-home"[^>]*)>(.*?)</a>', shell.text, re.S)
+    assert home is not None
+    attributes, contents = home.groups()
+    assert 'href="/view/"' in attributes
+    assert 'aria-labelledby="header-home-label header-home-name"' in attributes
+    assert 'data-served-root="origin"' in attributes
+    assert re.search(r'id="header-root-kind"[^>]*\bdata-root-kind="mirror"', contents)
     # The ref selector names the ref and the heading stays focused on the name.
-    assert '<span class="path"><span class="path-base">origin</span></span></a>' in shell.text
-    assert "header-revision" not in shell.text
-    tip = shell.text[shell.text.index('data-mirror-tip="') :].split('"', 2)[1]
-    assert tip == "Bare Git mirror with no checked-out files."
-    assert '<span class="source-ref-selector-label">topic</span>' in shell.text, (
-        "the ref selector names the ref the heading no longer does"
+    assert re.search(
+        r'<span\b[^>]*\bid="header-home-name"[^>]*>\s*'
+        r'<span class="path"><span class="path-base">origin</span></span>\s*</span>\s*$',
+        contents,
     )
+    assert "header-revision" not in contents
+    assert re.match(
+        r'\s*<span id="header-home-label" hidden>Home:</span>\s*'
+        r'<div id="root-details"[^>]*>\s*<button\b',
+        shell.text[home.end() :],
+    )
+    tip = attributes[attributes.index('data-mirror-tip="') :].split('"', 2)[1]
+    assert tip == "Bare Git mirror with no checked-out files."
+    chooser = re.search(
+        r'<button\b[^>]*\bid="source-ref-selector-toggle"[^>]*>.*?</button>', shell.text, re.S
+    )
+    assert chooser is not None
+    # Parse the button's span-only subtree so label attributes do not obscure the
+    # source identity: a mirror's pinned branch remains a remote ref in the chooser.
+    button = ElementTree.fromstring(chooser.group(0))
+    label = button.find(".//span[@id='source-ref-selector-label']")
+    assert label is not None and "".join(label.itertext()) == "topic"
+    ref = label.find(".//span[@class='git-ref git-ref-remote']")
+    assert ref is not None and "".join(ref.itertext()) == "topic", (
+        "the Files source row names the branch as a remote ref chip"
+    )
+    assert button.get("aria-haspopup") == "dialog"
+    assert len(list(button.iter("button"))) == 1, "the source row has one interactive trigger"
     # The tab is called by the repository's name, as a folder's is by its own: the
     # title is /api/identity's.
     assert "<title>origin \u2022 Metabrowser</title>" in shell.text
@@ -827,11 +853,16 @@ def test_repository_content_cannot_read_where_the_mirror_is_kept(
         for directive in (
             "img-src 'self' data:",
             "connect-src 'self'",
-            "frame-src 'none'",
+            "frame-src http://testserver/raw;",
             "frame-ancestors 'none'",
+            "object-src http://testserver/raw;",
         ):
             assert directive in policy
-        assert "/raw" not in policy
+        # `/raw` is a frame and an object only, the PDF view's `<embed>`: never code.
+        assert [part.split()[0] for part in policy.split("; ") if "/raw" in part] == [
+            "frame-src",
+            "object-src",
+        ]
         assert "access-control-allow-origin" not in shell.headers
 
         # The same content opened raw runs nothing, and its origin is refused the status.
@@ -930,7 +961,7 @@ def test_a_pins_page_without_its_codec_stops_and_says_so(
     without = check_startup_scripts.run_startup_session(shell.replace(codec.group(0), ""), "/view/")
     assert (
         without["alerts"]
-        == ["This page did not load completely. Refresh the page to try again."] * 2
+        == ["This page did not load completely. Reload the page to try again."] * 2
     )
     assert without["fetches"] == []
     assert without["requested"] == []
@@ -986,7 +1017,8 @@ def test_the_raw_path_form_is_an_honest_refusal_on_a_pin(
         response = client.get(f"/raw/{path}")
         assert response.status_code == 409, path
         assert response.json() == {
-            "error": "source does not support raw_document_path",
+            "error": "This is not available here.",
+            "detail": "source does not support raw_document_path",
             "code": "unsupported_for_subject",
             "capability": "raw_document_path",
         }

@@ -51,7 +51,7 @@ status: 200
   "source": "https://github.com/octo/demo",
   "reader": "gh:octo-reader",
   "fetched_at": "2026-09-17T12:00:00Z",
-  "fresh_for_s": 300.0,
+  "fresh_for_s": 90.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -72,7 +72,21 @@ status: 200
       "titles": [
         null,
         null
-      ]
+      ],
+      "authors": [
+        null,
+        null
+      ],
+      "avatars": [
+        null,
+        null
+      ],
+      "labels": [
+        null,
+        null
+      ],
+      "updated_at": null,
+      "leaders": {}
     },
     {
       "number": 90,
@@ -83,7 +97,18 @@ status: 200
       ],
       "titles": [
         null
-      ]
+      ],
+      "authors": [
+        null
+      ],
+      "avatars": [
+        null
+      ],
+      "labels": [
+        null
+      ],
+      "updated_at": null,
+      "leaders": {}
     }
   ]
 }
@@ -92,10 +117,10 @@ status: 200
 {}
 --- gh ---
 gh stack --version
-gh auth status
+gh api user
 gh api repos/octo/demo/stacks?per_page=100&page=1
 gh api repos/octo/demo/stacks?per_page=100&page=2
-gh auth status
+gh api user (If-None-Match)
 # metab https://github.com/octo/demo --api /api/plugin/github/stacks
 exit: 0
 --- stdout ---
@@ -107,7 +132,7 @@ status: 200
   "source": "https://github.com/octo/demo",
   "reader": "gh:octo-reader",
   "fetched_at": "2026-09-17T12:00:00Z",
-  "fresh_for_s": 300.0,
+  "fresh_for_s": 90.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -128,7 +153,21 @@ status: 200
       "titles": [
         null,
         null
-      ]
+      ],
+      "authors": [
+        null,
+        null
+      ],
+      "avatars": [
+        null,
+        null
+      ],
+      "labels": [
+        null,
+        null
+      ],
+      "updated_at": null,
+      "leaders": {}
     },
     {
       "number": 90,
@@ -139,13 +178,24 @@ status: 200
       ],
       "titles": [
         null
-      ]
+      ],
+      "authors": [
+        null
+      ],
+      "avatars": [
+        null
+      ],
+      "labels": [
+        null
+      ],
+      "updated_at": null,
+      "leaders": {}
     }
   ]
 }
 --- stderr ---
 --- gh ---
-## Cached catalog titles enrich membership without a provider request.
+## Cached catalog titles and authors enrich membership without a provider request.
 # metab https://github.com/octo/demo --api /api/plugin/github/stacks
 exit: 0
 --- stdout ---
@@ -157,7 +207,7 @@ status: 200
   "source": "https://github.com/octo/demo",
   "reader": "gh:octo-reader",
   "fetched_at": "2026-09-17T12:00:00Z",
-  "fresh_for_s": 300.0,
+  "fresh_for_s": 90.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -178,7 +228,44 @@ status: 200
       "titles": [
         "Work item 7",
         "Work item 8"
-      ]
+      ],
+      "authors": [
+        "contributor",
+        "contributor"
+      ],
+      "avatars": [
+        null,
+        null
+      ],
+      "labels": [
+        [],
+        []
+      ],
+      "updated_at": "2026-09-17T08:08:00Z",
+      "leaders": {
+        "open": {
+          "number": 8,
+          "title": "Work item 8",
+          "state": "open",
+          "draft": false,
+          "author": "contributor",
+          "author_avatar_url": null,
+          "updated_at": "2026-09-17T08:08:00Z",
+          "head_oid": "0000000000000000000000000000000000000000",
+          "merged": false
+        },
+        "all": {
+          "number": 8,
+          "title": "Work item 8",
+          "state": "open",
+          "draft": false,
+          "author": "contributor",
+          "author_avatar_url": null,
+          "updated_at": "2026-09-17T08:08:00Z",
+          "head_oid": "0000000000000000000000000000000000000000",
+          "merged": false
+        }
+      }
     },
     {
       "number": 90,
@@ -189,7 +276,18 @@ status: 200
       ],
       "titles": [
         null
-      ]
+      ],
+      "authors": [
+        null
+      ],
+      "avatars": [
+        null
+      ],
+      "labels": [
+        null
+      ],
+      "updated_at": null,
+      "leaders": {}
     }
   ]
 }
@@ -208,7 +306,7 @@ status: 200
     "source": "https://github.com/octo/demo",
     "reader": "gh:octo-reader",
     "fetched_at": "2026-09-17T12:00:00Z",
-    "fresh_for_s": 300.0,
+    "fresh_for_s": 90.0,
     "refreshing": false,
     "last_refresh": {
       "outcome": "succeeded",
@@ -229,7 +327,44 @@ status: 200
         "titles": [
           "Work item 7",
           "Work item 8"
-        ]
+        ],
+        "authors": [
+          "contributor",
+          "contributor"
+        ],
+        "avatars": [
+          null,
+          null
+        ],
+        "labels": [
+          [],
+          []
+        ],
+        "updated_at": "2026-09-17T08:08:00Z",
+        "leaders": {
+          "open": {
+            "number": 8,
+            "title": "Work item 8",
+            "state": "open",
+            "draft": false,
+            "author": "contributor",
+            "author_avatar_url": null,
+            "updated_at": "2026-09-17T08:08:00Z",
+            "head_oid": "0000000000000000000000000000000000000000",
+            "merged": false
+          },
+          "all": {
+            "number": 8,
+            "title": "Work item 8",
+            "state": "open",
+            "draft": false,
+            "author": "contributor",
+            "author_avatar_url": null,
+            "updated_at": "2026-09-17T08:08:00Z",
+            "head_oid": "0000000000000000000000000000000000000000",
+            "merged": false
+          }
+        }
       },
       {
         "number": 90,
@@ -240,7 +375,18 @@ status: 200
         ],
         "titles": [
           null
-        ]
+        ],
+        "authors": [
+          null
+        ],
+        "avatars": [
+          null
+        ],
+        "labels": [
+          null
+        ],
+        "updated_at": null,
+        "leaders": {}
       }
     ]
   },
@@ -285,7 +431,44 @@ status: 202
         "titles": [
           "Work item 7",
           "Work item 8"
-        ]
+        ],
+        "authors": [
+          "contributor",
+          "contributor"
+        ],
+        "avatars": [
+          null,
+          null
+        ],
+        "labels": [
+          [],
+          []
+        ],
+        "updated_at": "2026-09-17T08:08:00Z",
+        "leaders": {
+          "open": {
+            "number": 8,
+            "title": "Work item 8",
+            "state": "open",
+            "draft": false,
+            "author": "contributor",
+            "author_avatar_url": null,
+            "updated_at": "2026-09-17T08:08:00Z",
+            "head_oid": "0000000000000000000000000000000000000000",
+            "merged": false
+          },
+          "all": {
+            "number": 8,
+            "title": "Work item 8",
+            "state": "open",
+            "draft": false,
+            "author": "contributor",
+            "author_avatar_url": null,
+            "updated_at": "2026-09-17T08:08:00Z",
+            "head_oid": "0000000000000000000000000000000000000000",
+            "merged": false
+          }
+        }
       },
       {
         "number": 90,
@@ -296,7 +479,18 @@ status: 202
         ],
         "titles": [
           null
-        ]
+        ],
+        "authors": [
+          null
+        ],
+        "avatars": [
+          null
+        ],
+        "labels": [
+          null
+        ],
+        "updated_at": null,
+        "leaders": {}
       }
     ]
   },
@@ -310,7 +504,7 @@ status: 200
   "source": "https://github.com/octo/demo",
   "reader": "gh:octo-reader",
   "fetched_at": "2026-09-17T12:05:01Z",
-  "fresh_for_s": 300.0,
+  "fresh_for_s": 90.0,
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -331,7 +525,44 @@ status: 200
       "titles": [
         "Work item 7",
         "Work item 8"
-      ]
+      ],
+      "authors": [
+        "contributor",
+        "contributor"
+      ],
+      "avatars": [
+        null,
+        null
+      ],
+      "labels": [
+        [],
+        []
+      ],
+      "updated_at": "2026-09-17T08:08:00Z",
+      "leaders": {
+        "open": {
+          "number": 8,
+          "title": "Work item 8",
+          "state": "open",
+          "draft": false,
+          "author": "contributor",
+          "author_avatar_url": null,
+          "updated_at": "2026-09-17T08:08:00Z",
+          "head_oid": "0000000000000000000000000000000000000000",
+          "merged": false
+        },
+        "all": {
+          "number": 8,
+          "title": "Work item 8",
+          "state": "open",
+          "draft": false,
+          "author": "contributor",
+          "author_avatar_url": null,
+          "updated_at": "2026-09-17T08:08:00Z",
+          "head_oid": "0000000000000000000000000000000000000000",
+          "merged": false
+        }
+      }
     },
     {
       "number": 90,
@@ -342,7 +573,18 @@ status: 200
       ],
       "titles": [
         null
-      ]
+      ],
+      "authors": [
+        null
+      ],
+      "avatars": [
+        null
+      ],
+      "labels": [
+        null
+      ],
+      "updated_at": null,
+      "leaders": {}
     }
   ]
 }
@@ -351,10 +593,10 @@ status: 200
 {}
 --- gh ---
 gh stack --version
-gh auth status
+gh api user
 gh api repos/octo/demo/stacks?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/stacks?per_page=100&page=2 (If-None-Match)
-gh auth status
+gh api user (If-None-Match)
 ## Removing optional tooling retains known membership and backs off.
 # metab https://github.com/octo/demo --api /api/plugin/github/stacks-refresh --data request.json
 exit: 1
@@ -369,7 +611,7 @@ status: 202
     "source": "https://github.com/octo/demo",
     "reader": "gh:octo-reader",
     "fetched_at": "2026-09-17T12:05:01Z",
-    "fresh_for_s": 300.0,
+    "fresh_for_s": 90.0,
     "refreshing": true,
     "last_refresh": {
       "outcome": "succeeded",
@@ -390,7 +632,44 @@ status: 202
         "titles": [
           "Work item 7",
           "Work item 8"
-        ]
+        ],
+        "authors": [
+          "contributor",
+          "contributor"
+        ],
+        "avatars": [
+          null,
+          null
+        ],
+        "labels": [
+          [],
+          []
+        ],
+        "updated_at": "2026-09-17T08:08:00Z",
+        "leaders": {
+          "open": {
+            "number": 8,
+            "title": "Work item 8",
+            "state": "open",
+            "draft": false,
+            "author": "contributor",
+            "author_avatar_url": null,
+            "updated_at": "2026-09-17T08:08:00Z",
+            "head_oid": "0000000000000000000000000000000000000000",
+            "merged": false
+          },
+          "all": {
+            "number": 8,
+            "title": "Work item 8",
+            "state": "open",
+            "draft": false,
+            "author": "contributor",
+            "author_avatar_url": null,
+            "updated_at": "2026-09-17T08:08:00Z",
+            "head_oid": "0000000000000000000000000000000000000000",
+            "merged": false
+          }
+        }
       },
       {
         "number": 90,
@@ -401,7 +680,18 @@ status: 202
         ],
         "titles": [
           null
-        ]
+        ],
+        "authors": [
+          null
+        ],
+        "avatars": [
+          null
+        ],
+        "labels": [
+          null
+        ],
+        "updated_at": null,
+        "leaders": {}
       }
     ]
   },
@@ -436,7 +726,44 @@ status: 200
       "titles": [
         "Work item 7",
         "Work item 8"
-      ]
+      ],
+      "authors": [
+        "contributor",
+        "contributor"
+      ],
+      "avatars": [
+        null,
+        null
+      ],
+      "labels": [
+        [],
+        []
+      ],
+      "updated_at": "2026-09-17T08:08:00Z",
+      "leaders": {
+        "open": {
+          "number": 8,
+          "title": "Work item 8",
+          "state": "open",
+          "draft": false,
+          "author": "contributor",
+          "author_avatar_url": null,
+          "updated_at": "2026-09-17T08:08:00Z",
+          "head_oid": "0000000000000000000000000000000000000000",
+          "merged": false
+        },
+        "all": {
+          "number": 8,
+          "title": "Work item 8",
+          "state": "open",
+          "draft": false,
+          "author": "contributor",
+          "author_avatar_url": null,
+          "updated_at": "2026-09-17T08:08:00Z",
+          "head_oid": "0000000000000000000000000000000000000000",
+          "merged": false
+        }
+      }
     },
     {
       "number": 90,
@@ -447,7 +774,18 @@ status: 200
       ],
       "titles": [
         null
-      ]
+      ],
+      "authors": [
+        null
+      ],
+      "avatars": [
+        null
+      ],
+      "labels": [
+        null
+      ],
+      "updated_at": null,
+      "leaders": {}
     }
   ]
 }
@@ -491,7 +829,44 @@ status: 200
         "titles": [
           "Work item 7",
           "Work item 8"
-        ]
+        ],
+        "authors": [
+          "contributor",
+          "contributor"
+        ],
+        "avatars": [
+          null,
+          null
+        ],
+        "labels": [
+          [],
+          []
+        ],
+        "updated_at": "2026-09-17T08:08:00Z",
+        "leaders": {
+          "open": {
+            "number": 8,
+            "title": "Work item 8",
+            "state": "open",
+            "draft": false,
+            "author": "contributor",
+            "author_avatar_url": null,
+            "updated_at": "2026-09-17T08:08:00Z",
+            "head_oid": "0000000000000000000000000000000000000000",
+            "merged": false
+          },
+          "all": {
+            "number": 8,
+            "title": "Work item 8",
+            "state": "open",
+            "draft": false,
+            "author": "contributor",
+            "author_avatar_url": null,
+            "updated_at": "2026-09-17T08:08:00Z",
+            "head_oid": "0000000000000000000000000000000000000000",
+            "merged": false
+          }
+        }
       },
       {
         "number": 90,
@@ -502,7 +877,18 @@ status: 200
         ],
         "titles": [
           null
-        ]
+        ],
+        "authors": [
+          null
+        ],
+        "avatars": [
+          null
+        ],
+        "labels": [
+          null
+        ],
+        "updated_at": null,
+        "leaders": {}
       }
     ]
   },
@@ -544,7 +930,44 @@ status: 200
       "titles": [
         "Work item 7",
         "Work item 8"
-      ]
+      ],
+      "authors": [
+        "contributor",
+        "contributor"
+      ],
+      "avatars": [
+        null,
+        null
+      ],
+      "labels": [
+        [],
+        []
+      ],
+      "updated_at": "2026-09-17T08:08:00Z",
+      "leaders": {
+        "open": {
+          "number": 8,
+          "title": "Work item 8",
+          "state": "open",
+          "draft": false,
+          "author": "contributor",
+          "author_avatar_url": null,
+          "updated_at": "2026-09-17T08:08:00Z",
+          "head_oid": "0000000000000000000000000000000000000000",
+          "merged": false
+        },
+        "all": {
+          "number": 8,
+          "title": "Work item 8",
+          "state": "open",
+          "draft": false,
+          "author": "contributor",
+          "author_avatar_url": null,
+          "updated_at": "2026-09-17T08:08:00Z",
+          "head_oid": "0000000000000000000000000000000000000000",
+          "merged": false
+        }
+      }
     },
     {
       "number": 90,
@@ -555,7 +978,18 @@ status: 200
       ],
       "titles": [
         null
-      ]
+      ],
+      "authors": [
+        null
+      ],
+      "avatars": [
+        null
+      ],
+      "labels": [
+        null
+      ],
+      "updated_at": null,
+      "leaders": {}
     }
   ]
 }

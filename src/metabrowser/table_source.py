@@ -22,8 +22,8 @@ This module is core so that core imports no plugin, and is re-exported from
 :mod:`metabrowser.plugin_api` as SDK surface. The table routes and the CLI meet here:
 :func:`open_table_source` resolves a path to its kind's adapter, and the ``*_wire``
 functions are the JSON every route answers. The plan that specifies the protocol is
-``docs/project/specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md``; the
-author's reference is ``docs/plugins.md`` ("Table Sources").
+``docs/project/specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md``; the
+author's reference is ``docs/plugin-sdk-reference.md`` ("Table Sources").
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, cast, get_args
 
 from metabrowser.content_errors import ContentReadError
+from metabrowser.directory_content import DirectoryRef, resolve_content_directory
 from metabrowser.settings import SLOW_OPERATION_LOG_SECONDS
 from metabrowser.source import (
     ContentRef,
@@ -233,6 +234,7 @@ class TableField:
     sort_note: str | None = None
     filterable: bool = False
     numeric: bool = False
+    description: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,10 +272,16 @@ class Filter:
 
 @dataclass(frozen=True, slots=True)
 class RefFilter:
-    """Rows that reference one record: `ref=<table>:<key>`."""
+    """Rows that reference one record, optionally through one declared relationship."""
 
     table: str
     key: str
+    via: tuple[tuple[str, ...], tuple[str, ...]] | None = None
+
+    def matches(self, reference: FieldRef) -> bool:
+        return reference.table == self.table and (
+            self.via is None or self.via == (reference.fields, reference.to)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -350,6 +358,9 @@ class TableRecord:
     generation: str
     positional: bool
     referenced_by: tuple[BackrefCount, ...] = ()
+    label: str | None = None
+    source_path: str | None = None
+    diagnostics: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -405,6 +416,16 @@ class TableHandle:
         return future.result()
 
 
+@dataclass(frozen=True, slots=True)
+class FolderTableHandle:
+    """A served directory selected for a folder table source."""
+
+    identity: str
+    path: Path
+    root: Path
+    wait: bool = False
+
+
 class TableSource(Protocol):
     """What a source answers for one file. Every method is synchronous and bounded."""
 
@@ -426,6 +447,7 @@ class TableSource(Protocol):
 
 
 TableSourceAdapter = Callable[[TableHandle], TableSource]
+FolderTableSourceAdapter = Callable[[FolderTableHandle], TableSource]
 
 
 # ── Generations ────────────────────────────────────────────────
@@ -648,19 +670,20 @@ def parse_positional_cursor(after: str) -> tuple[int, str] | None:
 
 # Parameters the routes read; any other parameter except `f.<field>` is refused, so a
 # misspelled one is an error rather than a silently ignored filter.
-_QUERY_PARAMS = frozenset({"sort", "order", "q", "ref", "cols", "after", "limit"})
-_ROUTE_PARAMS = frozenset({"path", "key", "generation"})
+_QUERY_PARAMS = frozenset({"sort", "order", "q", "ref", "via", "cols", "after", "limit"})
+_ROUTE_PARAMS = frozenset({"path", "table", "key", "generation", "wait"})
 
 
 def parse_table_query(items: Iterable[tuple[str, str]]) -> TableQuery:
     """Parse the rows route's query: `sort`, `order`, `q`, `f.<field>=<op>:<value>`,
-    `ref=<table>:<key>`, `cols`, `after`, and `limit`. Field names are checked against
+    `ref=<table>:<key>`, `via`, `cols`, `after`, and `limit`. Field names are checked against
     the schema by :func:`check_table_query`.
 
     `cols` names one field per parameter and repeats, in page order (`cols=a&cols=b`),
     since a field name may hold any character, a comma among them. Every other
     parameter is given at most once. `ref` splits at its last colon, since a key token
-    has none and a table name may."""
+    has none and a table name may. `via` is a JSON array of the two field lists
+    in a declared relationship and requires `ref`."""
 
     single: dict[str, str] = {}
     filters: list[Filter] = []
@@ -691,7 +714,10 @@ def parse_table_query(items: Iterable[tuple[str, str]]) -> TableQuery:
         table, colon, key = raw_ref.rpartition(":")
         if not colon or not key:
             raise TableQueryError("ref must be <table>:<key>", param="ref")
-        ref = RefFilter(table=table, key=key)
+        via = _parse_via(single["via"]) if "via" in single else None
+        ref = RefFilter(table=table, key=key, via=via)
+    elif "via" in single:
+        raise TableQueryError("via requires a reference filter", param="via")
     cols = tuple(cols_given) if cols_given else None
     return TableQuery(
         sort=single.get("sort") or None,
@@ -703,6 +729,23 @@ def parse_table_query(items: Iterable[tuple[str, str]]) -> TableQuery:
         after=single.get("after") or None,
         limit=limit,
     )
+
+
+def _parse_via(raw: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    error = TableQueryError("via must contain the two field lists of a relationship", param="via")
+    try:
+        pair: Any = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise error from exc
+    if (
+        not isinstance(pair, list)
+        or len(pair) != 2
+        or not all(isinstance(group, list) and group for group in pair)
+        or not all(isinstance(name, str) for group in pair for name in group)
+        or len(pair[0]) != len(pair[1])
+    ):
+        raise error
+    return tuple(pair[0]), tuple(pair[1])
 
 
 def _parse_limit(raw: str) -> int:
@@ -766,7 +809,9 @@ def check_table_query(query: TableQuery, schema: TableSchema) -> None:
             )
     for name in query.cols or ():
         _known_field(schema, name, "cols")
-    if query.ref is not None and not any(ref.table == query.ref.table for ref in schema.references):
+    if query.ref is not None and not any(query.ref.matches(ref) for ref in schema.references):
+        if query.ref.via is not None:
+            raise TableQueryError("via does not name a declared relationship", param="via")
         raise TableQueryError(f"no field of this table references {query.ref.table!r}", param="ref")
 
 
@@ -831,10 +876,13 @@ def field_wire(item: TableField) -> dict[str, Any]:
         "sort_note": item.sort_note,
         "filterable": item.filterable,
         "numeric": item.numeric,
+        **({"description": item.description} if item.description else {}),
     }
 
 
-def tables_wire(path: str, generation: str, tables: Sequence[TableInfo]) -> dict[str, Any]:
+def tables_wire(
+    path: str, generation: str, tables: Sequence[TableInfo], *, folder: bool = False
+) -> dict[str, Any]:
     return {
         "type": "table_list",
         "path": path,
@@ -846,7 +894,7 @@ def tables_wire(path: str, generation: str, tables: Sequence[TableInfo]) -> dict
                 "group": info.group,
                 "keyed": info.keyed,
                 "estimate": info.estimate,
-                "path": table_address(path, info.id),
+                "path": path if folder else table_address(path, info.id),
             }
             for info in tables
         ],
@@ -911,6 +959,9 @@ def record_wire(
             requested_generation != record.generation if requested_generation else None
         ),
         "cells": dict(record.cells),
+        **({"label": record.label} if record.label else {}),
+        **({"source_path": record.source_path} if record.source_path is not None else {}),
+        **({"diagnostics": list(record.diagnostics)} if record.diagnostics else {}),
         "referenced_by": [
             {**_ref_wire(item.ref), "count": item.count, "count_complete": item.count_complete}
             for item in record.referenced_by
@@ -959,6 +1010,8 @@ class TableSourceDeclaration:
     plugin: str
     kind: str
     adapter: str
+    offer: str | None = None
+    directory_offer: str | None = None
 
 
 ContentKindClassifier = Callable[[ContentRef], Awaitable[str | None]]
@@ -972,6 +1025,7 @@ class _Registry:
     classify: ContentKindClassifier | None = None
     container_kinds: frozenset[str] = frozenset()
     adapters: dict[str, TableSourceAdapter] = field(default_factory=dict[str, TableSourceAdapter])
+    folder_sources: tuple[TableSourceDeclaration, ...] = ()
 
 
 _REGISTRY = _Registry()
@@ -991,7 +1045,9 @@ def install_table_sources(
     address tables as file children.
     """
 
-    _REGISTRY.declarations = {item.kind: item for item in declarations}
+    sources = tuple(declarations)
+    _REGISTRY.declarations = {item.kind: item for item in sources if item.kind != "folder"}
+    _REGISTRY.folder_sources = tuple(item for item in sources if item.kind == "folder")
     _REGISTRY.classify = classify
     _REGISTRY.container_kinds = frozenset(container_kinds)
     _REGISTRY.adapters = {}
@@ -1019,19 +1075,67 @@ class OpenedTableSource:
     inner path of a container child, `<file>/<table>`, as the source's table ids name
     its tables."""
 
-    ref: ContentRef
+    identity: str
     kind: str
     source: TableSource
     table: str
+    folder: bool = False
 
     @property
     def address(self) -> str:
         """The address the path named: the table's own (:func:`table_address`)."""
 
-        return table_address(self.ref.identity, self.table)
+        return self.identity if self.folder else table_address(self.identity, self.table)
 
 
-async def open_table_source(path: str) -> OpenedTableSource:
+def _open_folder_table_source(
+    path: str, table: str | None, root: Path, wait: bool
+) -> OpenedTableSource | None:
+    target = resolve_session_identity(path)
+    if target is None or not target.is_dir():
+        return None
+    handle = FolderTableHandle(path, target, root, wait)
+    for declaration in _REGISTRY.folder_sources:
+        if declaration.offer is None:
+            continue
+        module, _, name = declaration.offer.partition(":")
+        offer = getattr(importlib.import_module(module), name)
+        if not offer(target):
+            continue
+        module, _, name = declaration.adapter.partition(":")
+        adapter = cast(FolderTableSourceAdapter, getattr(importlib.import_module(module), name))
+        return OpenedTableSource(path, "folder", adapter(handle), table or "", folder=True)
+    return None
+
+
+async def _open_directory_table_source(
+    directory: DirectoryRef, table: str | None, wait: bool
+) -> OpenedTableSource | None:
+    for declaration in _REGISTRY.folder_sources:
+        if declaration.directory_offer is None:
+            continue
+        module, _, name = declaration.directory_offer.partition(":")
+        offer = cast(
+            Callable[[DirectoryRef], Awaitable[bool]],
+            getattr(importlib.import_module(module), name),
+        )
+        if not await offer(directory):
+            continue
+        module, _, name = declaration.adapter.partition(":")
+        adapter = cast(
+            Callable[[DirectoryRef, bool], Awaitable[TableSource]],
+            getattr(importlib.import_module(module), name),
+        )
+        source = await adapter(directory, wait)
+        directory.require_active()
+        return OpenedTableSource(directory.identity, "folder", source, table or "", folder=True)
+    directory.require_active()
+    return None
+
+
+async def open_table_source(
+    path: str, *, selected_table: str | None = None, wait: bool = False
+) -> OpenedTableSource:
     """Resolve *path* to a table source: the content there, the kind it classifies as,
     and that kind's adapter applied to a handle on it.
 
@@ -1044,6 +1148,25 @@ async def open_table_source(path: str) -> OpenedTableSource:
     propagate.
     """
 
+    session = get_source_session()
+    root = session.subject.filesystem_root
+    if any(item.directory_offer for item in _REGISTRY.folder_sources):
+        directory = await resolve_content_directory(path, session=session)
+        if directory is not None:
+            opened = await session.lease.read(
+                _open_directory_table_source(directory, selected_table, wait)
+            )
+            if opened is not None:
+                return opened
+    if root is not None and _REGISTRY.folder_sources:
+        folder = await asyncio.to_thread(
+            _open_folder_table_source, path, selected_table, root, wait
+        )
+        if folder is not None:
+            return folder
+    if selected_table is not None or wait:
+        param = "table" if selected_table is not None else "wait"
+        raise TableQueryError(f"{param} is only accepted for a folder table source", param=param)
     table = ""
     ref = await resolve_content(path)
     if ref is None:
@@ -1066,7 +1189,9 @@ async def open_table_source(path: str) -> OpenedTableSource:
         local_path=await asyncio.to_thread(_local_path, ref),
         loop=asyncio.get_running_loop(),
     )
-    return OpenedTableSource(ref=ref, kind=kind or "", source=adapter(handle), table=table)
+    return OpenedTableSource(
+        identity=ref.identity, kind=kind or "", source=adapter(handle), table=table
+    )
 
 
 def _display_name(ref: ContentRef) -> str:
@@ -1108,6 +1233,8 @@ __all__ = [
     "Budget",
     "Cell",
     "FieldRef",
+    "FolderTableHandle",
+    "FolderTableSourceAdapter",
     "FieldType",
     "Filter",
     "FilterOp",

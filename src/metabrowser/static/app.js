@@ -21,7 +21,7 @@ const FILE_PREFETCH_HOVER_DELAY_MS = 250;
 const FILE_PREFETCH_MAX_BYTES = 512 * 1024;
 const FILE_PREFETCH_MAX_CONCURRENT = 1;
 // Chunking comes from settings.py so the two planes cannot drift; see
-// docs/large-content-rendering.md for the measurements behind the sizes.
+// docs/arch-large-content-rendering.md for the measurements behind the sizes.
 const TEXT_PREVIEW_CHUNK_BYTES =
   window.METABROWSER_SETTINGS?.TEXT_PREVIEW_CHUNK_BYTES || 2 * 1024 * 1024;
 const TEXT_PREVIEW_MAX_CHUNK_BYTES =
@@ -252,20 +252,15 @@ function pathBaseName(path) {
 }
 
 /**
- * Settle the navigation heading once the tree has loaded. A folder shows the
- * served root's name from the tree payload. A pinned revision keeps the heading
- * the server rendered from its session, its name, or a pin with no mirror's ref
- * and short commit: the tree's root there is the empty GitPath, which has no name
- * to show.
+ * Update the folder name from the tree payload. A pinned revision keeps the
+ * server-rendered heading because its GitPath root is empty.
  */
 function renderServedRootHeading(pathEl, root) {
   if (!pathEl || isGitRevisionSource()) {
     return;
   }
-  // Home draws the tree again, and with it this; rewriting the same name under a pointer
-  // resting on it would replace the nodes it is over for nothing. The name's text is
-  // compared, not markup: `esc` writes a quote as an entity, and the element's own
-  // serialization does not, so a name with one never compared equal.
+  // Keep the name's nodes under the pointer on Home redraws. Compare text
+  // because the browser and esc() serialize quoted names differently.
   if (pathEl.textContent !== pathBaseName(root)) {
     pathEl.innerHTML = pathBaseHtml(root);
   }
@@ -320,6 +315,13 @@ function rootTallyFromTopLevel(tree) {
 // The served root, absolute, from the one element that carries it.
 function servedRoot() {
   return queryHtml(".header-path")?.dataset.servedRoot || "";
+}
+
+// The served root's name, "" for none: the view header's title for the root
+// (view-header.js) and a link card's name for it (link-previews.js, through
+// `MetabrowserShell`) both read it here, so the two cannot disagree.
+function servedRootName() {
+  return pathBaseName(servedRoot());
 }
 
 // What a served mirror's page adds to its headings; see static/mirror-heading.js.
@@ -443,14 +445,8 @@ function formatAge(mtimeSec, options) {
   if (mtimeSec === null) {
     return '<span class="tally-pending tally-pending-narrow"></span>';
   }
-  // One age primitive for the whole product (formatters.js): same
-  // abbreviations, same freshness tiers, same colours, wherever an age
-  // appears.
-  var age = window.MetabrowserFormatters.age(mtimeSec, options);
-  if (!age.label) {
-    return "";
-  }
-  return `<span class="${age.className}">${age.label}</span>`;
+  // The one age builder (formatters.js).
+  return window.MetabrowserFormatters.ageLabelHtml(mtimeSec, options);
 }
 
 function formatTimestamp(mtimeSec) {
@@ -658,7 +654,6 @@ function initSettingsControl() {
     for (var i = 0; i < themeSegs.length; i++) {
       themeSegs[i].innerHTML = themeModeIcon(themeSegs[i].dataset.themeChoice);
       themeSegs[i].addEventListener("click", (e) => {
-        e.stopPropagation();
         var segment = e.currentTarget;
         if (segment instanceof HTMLElement) {
           applyThemeMode(segment.dataset.themeChoice, true);
@@ -669,7 +664,6 @@ function initSettingsControl() {
     for (var j = 0; j < fontSegs.length; j++) {
       fontSegs[j].innerHTML = proseFontIcon(fontSegs[j].dataset.fontChoice);
       fontSegs[j].addEventListener("click", (e) => {
-        e.stopPropagation();
         var segment = e.currentTarget;
         if (segment instanceof HTMLElement) {
           applyProseFont(segment.dataset.fontChoice, true);
@@ -702,15 +696,12 @@ function initSettingsControl() {
     // Reading width. `input` applies live so the column follows the number as
     // it is typed or stepped; `change` (commit, blur) is what normalizes and
     // writes back, so an out-of-range or half-typed value is not snapped under
-    // the caret mid-edit. Clicks inside must not close the menu.
+    // the caret mid-edit.
     var charsInput = /** @type {HTMLInputElement | null} */ (
       document.getElementById("doc-max-chars-input")
     );
     if (charsInput) {
       charsInput.value = String(getStoredDocMaxChars());
-      charsInput.addEventListener("click", (e) => {
-        e.stopPropagation();
-      });
       charsInput.addEventListener("input", (event) => {
         var field = event.currentTarget;
         if (field instanceof HTMLInputElement && field.value !== "") {
@@ -729,22 +720,17 @@ function initSettingsControl() {
     var setOpen = (open) => {
       wrap.setAttribute("aria-expanded", open ? "true" : "false");
     };
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      void window.MetabrowserAssets?.ensureAsset("remote-images");
+    var dismissal = window.metabrowser.menus?.dismissible({
+      name: "settings-menu",
+      trigger: btn,
+      inside: (node) => wrap.contains(node),
+      isOpen,
+      close: () => setOpen(false),
+    });
+    btn.addEventListener("click", () => {
+      void window.MetabrowserAssets?.ensureAsset("settings-menu");
       setOpen(!isOpen());
-    });
-    // Dismiss on outside click or Escape.
-    document.addEventListener("click", (e) => {
-      if (isOpen() && e.target instanceof Node && !wrap.contains(e.target)) {
-        setOpen(false);
-      }
-    });
-    document.addEventListener("keydown", (e) => {
-      // A key held with Command, Control, or Option is the browser's.
-      if (e.key === "Escape" && !(e.altKey || e.ctrlKey || e.metaKey) && isOpen()) {
-        setOpen(false);
-      }
+      dismissal?.[isOpen() ? "opened" : "closed"]();
     });
 
     // Segments exist now — re-sync the active markers.
@@ -1112,12 +1098,13 @@ async function loadTree(options = {}) {
       renderInitialTreeRows();
 
       /** Replace whatever is on screen with a failure the reader can act on. */
-      function failTree(reason) {
-        console.warn(`loadTree: ${reason}`);
+      /** @param {unknown} cause */
+      function failTree(cause) {
+        console.warn("loadTree: could not load the tree", cause);
         const treeEl = document.getElementById("tree-content");
         if (treeEl) {
           treeEl.innerHTML =
-            '<div class="preview-empty" role="alert">Could not load files. Refresh the page to try again.</div>';
+            '<div class="preview-empty" role="alert">Could not load files. Reload the page to try again.</div>';
         }
       }
 
@@ -1126,7 +1113,7 @@ async function loadTree(options = {}) {
       try {
         resp = await fetch(treeUrl(""));
         if (!resp.ok) {
-          failTree(`HTTP ${resp.status}`);
+          failTree({ status: resp.status });
           return;
         }
         data = await _perf.measureAsync(
@@ -1138,13 +1125,13 @@ async function loadTree(options = {}) {
         // A throw lands here as a non-ok status does: the inline rows are already
         // painted, so a dropped connection or a malformed body would otherwise leave a tree
         // that appears complete with no chrome, no counts, and no error.
-        failTree(String(error));
+        failTree(error);
         return;
       }
       observeFileAges(data.ages);
       knownFileCatalog?.observeInitialTree(data.tree);
       var pathEl = queryHtml(".header-path");
-      renderServedRootHeading(pathEl, data.root);
+      renderServedRootHeading(queryHtml("#header-home-name"), data.root);
       var rootTally = rootTallyFromTopLevel(data.tree);
       var newestMtime = rootTally.newestMtime;
       var summaryFiles = rootTally.files;
@@ -1386,7 +1373,7 @@ async function loadGroupedTreeInner(state, load) {
     // A refresh that fails keeps the sections on screen; its pacing retries it with a
     // backoff (requestGroupedRefresh). A first load has nothing to keep.
     if (owns() && !preserve) {
-      failGroupedTree(String(error));
+      failGroupedTree(error);
     }
     return false;
   }
@@ -1555,12 +1542,13 @@ function groupingRowPrefetchUrl(row) {
   );
 }
 
-function failGroupedTree(reason) {
-  console.warn(`loadGroupedTree: ${reason}`);
+/** @param {unknown} cause */
+function failGroupedTree(cause) {
+  console.warn("loadGroupedTree: could not load the groups", cause);
   var panel = document.getElementById("tab-files");
   if (panel) {
     panel.innerHTML =
-      '<div class="preview-empty" role="alert">Could not load files. Refresh the page to try again.</div>';
+      '<div class="preview-empty" role="alert">Could not load files. Reload the page to try again.</div>';
   }
 }
 
@@ -2102,7 +2090,7 @@ function reconcileTreeContainer(container, nextNodes, work) {
     if (!reconciledRow) {
       continue;
     }
-    reconciledRow.classList.remove("tree-item-flash-in");
+    window.metabrowser.clearChangeHighlight(reconciledRow);
     reconciledRow.dataset.treeLevel = String(treeLevelForContainer(container));
     reconciledRow.dataset.treePosition = String(nextIndex + 1);
     reconciledRow.dataset.treeSetSize = String(nextNodes.length);
@@ -2174,16 +2162,10 @@ function reconcileMountedTree(nextTree, chromeHtml) {
 }
 
 function treeTruncationNoteHtml(maxFiles) {
-  var reason = maxFiles
-    ? `Metabrowser stopped after ${formatCount(maxFiles)}`
-    : "Metabrowser reached its file limit";
-  return (
-    '<div class="notice tree-truncation-note" data-severity="warning" role="status">' +
-    "<strong>File list incomplete.</strong> " +
-    reason +
-    ", so some files and folders are not shown." +
-    "</div>"
-  );
+  const message = maxFiles
+    ? `capped at ${formatCount(maxFiles)}.</strong> Run <code>metab --settings --set inventory_max_files &lt;count&gt;</code> and restart.`
+    : "incomplete.</strong>";
+  return `<div class="notice tree-truncation-note" data-severity="warning" role="status"><strong>File list ${message}</div>`;
 }
 
 function ensureTreeTruncationNote(maxFiles) {
@@ -2215,64 +2197,73 @@ function updateRootDetailsStats() {
 }
 
 function initRootDetails() {
-  const details = /** @type {HTMLDetailsElement | null} */ (
-    document.getElementById("root-details")
-  );
-  const trigger = details?.querySelector("summary");
+  const details = document.getElementById("root-details");
+  const panel = queryHtml("#root-details-panel");
+  const trigger = details?.querySelector("button");
   const status = details?.querySelector(".root-details-status");
-  if (!details || !trigger || !status) {
+  if (!details || !panel || !trigger || !status) {
     return;
   }
-  trigger.innerHTML = `<span aria-hidden="true">${ICONS.toggle ?? ""}</span>`;
+  trigger.innerHTML = `<span aria-hidden="true">${ICONS.info ?? ""}</span>`;
   const location = details.querySelector(".root-details-location");
   const mirrorLocation = queryHtml(".header-path")?.dataset.mirrorLocation;
   if (location && mirrorLocation) {
     location.textContent = mirrorLocation;
   }
   const actions = details.querySelector(".root-details-actions");
-  document.addEventListener("pointerdown", (event) => {
-    if (details.open && event.target instanceof Node && !details.contains(event.target)) {
-      details.open = false;
-    }
-  });
-  details.addEventListener("keydown", (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey) {
+  const revision = details.querySelector(".git-commit-revision[data-revision]");
+  const tips = [document.getElementById("header-root-kind"), trigger].map((element) => ({
+    element,
+    text: element?.dataset.tipText,
+  }));
+  /** @param {boolean} open */
+  const setOpen = async (open) => {
+    if (open === !panel.hidden) {
       return;
     }
-    if (details.open && event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      details.open = false;
-      trigger.focus();
-    }
-  });
-  details.addEventListener("focusout", (event) => {
-    if (event.relatedTarget instanceof Node && !details.contains(event.relatedTarget)) {
-      details.open = false;
-    }
-  });
-  const mark = document.getElementById("header-root-kind");
-  const markTip = mark?.dataset.tipText;
-  details.addEventListener("toggle", async () => {
-    if (mark && markTip) {
-      if (details.open) {
-        mark.removeAttribute("data-tip-text");
-        hideTooltipWithin(mark);
-      } else {
-        mark.dataset.tipText = markTip;
+    panel.hidden = !open;
+    trigger.ariaExpanded = String(open);
+    for (const { element, text } of tips) {
+      if (element && text) {
+        if (open) {
+          delete element.dataset.tipText;
+          hideTooltipWithin(element);
+        } else {
+          element.dataset.tipText = text;
+        }
       }
     }
     const url = details.dataset.repositoryUrl;
-    if (!details.open) {
+    if (!open) {
       status.textContent = "";
       return;
     }
-    if (!url || !actions || actions.childElementCount) {
+    if (
+      !(url && actions && !actions.childElementCount) &&
+      !revision?.hasAttribute("data-revision")
+    ) {
       return;
     }
     try {
       await window.MetabrowserAssets?.ensureAsset("sdk-views");
-      if (actions.childElementCount) {
+      if (panel.hidden) {
+        return;
+      }
+      const commit = revision?.getAttribute("data-revision");
+      if (revision && commit) {
+        const copy = document.createElement("button");
+        copy.className = "icon-btn icon-btn-reveal git-commit-revision-copy";
+        copy.type = "button";
+        copy.dataset.mbCopy = "text";
+        copy.dataset.mbCopyText = commit;
+        copy.dataset.mbCopyLabel = copy.dataset.tipText = "Copy revision";
+        copy.setAttribute("aria-label", "Copy revision");
+        copy.innerHTML = ICONS.copy ?? "";
+        window.metabrowser.ownDelegate(copy);
+        revision.append(copy);
+        revision.removeAttribute("data-revision");
+      }
+      if (!url || !actions || actions.childElementCount) {
         return;
       }
       const items = window.metabrowser.externalLinkMenuItems(url, {
@@ -2291,6 +2282,17 @@ function initRootDetails() {
       console.warn("Could not load repository link actions", error);
       status.textContent = "Repository link actions are unavailable.";
     }
+  };
+  const dismissal = window.metabrowser.menus?.dismissible({
+    name: "root-details-panel",
+    trigger,
+    inside: (node) => panel.contains(node),
+    isOpen: () => !panel.hidden,
+    close: () => void setOpen(false),
+  });
+  trigger.addEventListener("click", () => {
+    void setOpen(Boolean(panel.hidden));
+    dismissal?.[panel.hidden ? "closed" : "opened"]();
   });
 }
 
@@ -2771,16 +2773,12 @@ function responseErrorDetail(body) {
   var text = String(body || "").trim();
   if (text) {
     try {
-      var parsed = JSON.parse(text);
-      var detail = parsed?.error || parsed?.detail;
-      if (typeof detail === "string" && detail.trim()) {
-        return detail.trim();
+      var said = JSON.parse(text)?.error;
+      if (typeof said === "string" && said.trim()) {
+        return said.trim();
       }
     } catch (_error) {
-      // A plain-text response is already suitable for the preview message.
-    }
-    if (text.length <= 400) {
-      return text;
+      // Not JSON.
     }
   }
   return "The server could not complete the request.";
@@ -3207,10 +3205,12 @@ document.getElementById("tree-content")?.addEventListener(
 
 var tooltipEl = null;
 var tooltipTimer = null;
-// The element the visible tooltip belongs to. It is what makes a tooltip hold
-// still: position is read from this once, when the tooltip appears, and never
-// again while it is up.
+// The element the last show named, waiting or up: what a surface's hide asks about.
 var tooltipAnchor = null;
+// The element whose markup is up, from when it appears until its fade ends.
+var tooltipShown = null;
+// The newest markup or renderer for a show still waiting, or null.
+var tooltipWaiting = null;
 
 var TOOLTIP_ANCHOR_GAP = 6;
 var TOOLTIP_VIEWPORT_MARGIN = 8;
@@ -3224,23 +3224,26 @@ function initTooltip() {
 }
 
 /**
- * Show `html` anchored to `anchor`, the element the tooltip describes.
- *
- * Calling again with the same anchor is how a surface says "still here" — it
- * cancels a pending hide and leaves the tooltip exactly where it is. That is
- * what lets a delegated listener fire on every descendant the pointer crosses
- * without the tooltip flickering or drifting.
+ * Show `html` anchored to `anchor`, the element the tooltip describes, after the delay.
+ * Again for the element whose markup is up is "still here", which cancels a pending hide
+ * and changes nothing; again for one still waiting takes the newer markup and keeps its
+ * time (docs/design-system.md, "A Tooltip Holds Still").
  */
 function showTooltip(html, anchor) {
   var element = anchor && anchor.nodeType === 1 ? anchor : null;
-  if (element && element === tooltipAnchor && tooltipEl.style.display === "block") {
+  var waiting = element && element === tooltipAnchor && tooltipWaiting !== null;
+  tooltipAnchor = element;
+  if (element && element === tooltipShown) {
     clearTimeout(tooltipTimer);
+    tooltipWaiting = null;
     tooltipEl.classList.add("visible");
     return;
   }
-  tooltipAnchor = element;
+  tooltipWaiting = html;
+  if (waiting) {
+    return;
+  }
   clearTimeout(tooltipTimer);
-  // Small delay before appearing so tooltips don't flash when moving across items
   tooltipTimer = setTimeout(() => {
     // Replaced during the delay, as a tree row is when its folder re-renders. A
     // detached element's rect is all zeros, which would put the tooltip at the
@@ -3249,10 +3252,11 @@ function showTooltip(html, anchor) {
       hideTooltip();
       return;
     }
-    tooltipEl.innerHTML = html;
+    tooltipEl.innerHTML = typeof tooltipWaiting === "function" ? tooltipWaiting() : tooltipWaiting;
+    tooltipWaiting = null;
+    tooltipShown = element;
     tooltipEl.style.display = "block";
     positionTooltip(element);
-    // Trigger fade-in on next frame
     requestAnimationFrame(() => {
       tooltipEl.classList.add("visible");
     });
@@ -3286,12 +3290,13 @@ function positionTooltip(anchor) {
 
 function hideTooltip() {
   clearTimeout(tooltipTimer);
+  tooltipWaiting = null;
   tooltipEl.classList.remove("visible");
-  // The anchor survives the fade on purpose: a surface that re-announces the
-  // same element mid-fade gets its tooltip back rather than a fresh delay.
+  // The anchor and the element shown survive the fade on purpose: a surface that
+  // re-announces the same element mid-fade gets its tooltip back rather than a fresh delay.
   tooltipTimer = setTimeout(() => {
     tooltipEl.style.display = "none";
-    tooltipAnchor = null;
+    tooltipAnchor = tooltipShown = null;
   }, TOOLTIP_FADE_OUT);
 }
 
@@ -3359,6 +3364,16 @@ if (typeof window !== "undefined") {
   window.MetabrowserTooltip = {
     show: (html, anchor) => {
       showTooltip(html, anchor);
+    },
+    updateText: (anchor) => {
+      if (
+        tooltipAnchor === anchor &&
+        tooltipShown === anchor &&
+        tooltipEl?.style.display === "block"
+      ) {
+        tooltipEl.innerHTML = tipTextHtml(anchor);
+        positionTooltip(anchor);
+      }
     },
     // With an element, only a tooltip anchored in it (hideTooltipWithin). With none, what a
     // pointer leaving a surface means: whatever tooltip there is, but the nav's header's.
@@ -3438,6 +3453,11 @@ function tipComparable(text) {
  * @param {HTMLElement} anchor
  */
 function tipAnchorIsCut(anchor) {
+  // Ref names ellipsize horizontally. Font ink can extend below the compact line.
+  const label = anchor.querySelector(":scope.git-ref > .git-ref-label");
+  if (label) {
+    return label.scrollWidth > label.clientWidth;
+  }
   var boxes = [anchor, ...anchor.querySelectorAll("*")];
   return boxes.some(
     (box) =>
@@ -3483,11 +3503,20 @@ function tipAddsInformation(anchor) {
   return !repeated;
 }
 
+/** @param {HTMLElement} anchor */
+function tipTextHtml(anchor) {
+  var text = esc(anchor.dataset.tipText || "");
+  var newline = text.indexOf("\n");
+  return newline < 0
+    ? text
+    : `${text.slice(0, newline)}<div class="tip-detail">${text.slice(newline + 1)}</div>`;
+}
+
 /** @param {Event} e */
 function showTipText(e) {
-  var anchor = tipTextAnchor(e);
+  const anchor = tipTextAnchor(e);
   if (anchor && tipAddsInformation(anchor)) {
-    showTooltip(esc(anchor.dataset.tipText || ""), anchor);
+    showTooltip(() => tipTextHtml(anchor), anchor);
   }
 }
 
@@ -4273,6 +4302,7 @@ var recentEverLoaded = false;
 // envelope so it never scans known entries while the index is active.
 var indexProgressTimer = null;
 var indexProgressInFlight = false;
+var indexScanActive = false;
 var indexProgressLastRendered = null;
 var indexProgressCompletionRefreshInFlight = false;
 var pendingTallyDiagnosticSequence = 0;
@@ -4419,10 +4449,12 @@ async function refreshAfterPendingTallyDiagnostic(serverDiagnostic) {
   ) {
     return;
   }
+  await reconcilePendingTree();
+}
+
+async function reconcilePendingTree() {
   await loadTree({ reconcileMountedRoot: true });
-  // The user can change or clear the filter while the tree request is in
-  // flight. Re-read the current window after the await so recovery never
-  // restores an obsolete recency source over the user's newer selection.
+  // A filter change during the request wins.
   var recency = filterState ? filterState.get().recency : null;
   if (recency && recency !== "all") {
     loadRecent(currentRecentFilterCursor());
@@ -4481,45 +4513,27 @@ function renderIndexProgress(meta) {
   if (!el) {
     return;
   }
-  if (!indexProgressIsActive(meta)) {
-    indexProgressLastRendered = meta || null;
-    // While a grouping's sections are on their way the row says so (renderRegrouping),
-    // and shows the scan again when they come.
-    if (_regroupingBy === null) {
-      el.hidden = true;
-    }
+  var scanning = indexProgressIsActive(meta);
+  var rawFiles = meta?.indexed_files;
+  var files = typeof rawFiles === "number" && rawFiles > 0 ? rawFiles : null;
+  indexProgressLastRendered = scanning
+    ? { status: meta.status, indexed_files: files }
+    : meta || null;
+  if (_regroupingBy !== null) {
     return;
   }
-  // `meta.indexed_files` can be missing (server hasn't reported yet),
-  // a true zero (scan started but nothing finalized), or a positive
-  // count. Only show "~N files scanned" once we have a positive count;
-  // otherwise the spinner plus a generic "Scanning…" label is the
-  // right UX — a literal "~0 files scanned" reads as "scan stuck".
-  var rawFiles = meta.indexed_files;
-  var files = typeof rawFiles === "number" && rawFiles > 0 ? rawFiles : null;
-  if (_regroupingBy !== null) {
-    indexProgressLastRendered = { status: meta.status, indexed_files: files };
+  el.hidden = !scanning;
+  if (!scanning) {
     return;
   }
   var text = el.querySelector(".index-progress-text");
   if (text) {
     text.textContent = files == null ? "Scanning…" : `~${files.toLocaleString()} files scanned`;
   }
-  el.hidden = false;
-  indexProgressLastRendered = {
-    status: meta.status,
-    indexed_files: files,
-  };
 }
 
 function shouldRenderIndexProgress(meta, force) {
-  if (force || !indexProgressLastRendered) {
-    return true;
-  }
-  if (meta.status !== indexProgressLastRendered.status) {
-    return true;
-  }
-  if (!indexProgressIsActive(meta)) {
+  if (force || !indexProgressIsActive(meta) || !indexProgressIsActive(indexProgressLastRendered)) {
     return true;
   }
   return (
@@ -4536,14 +4550,8 @@ function stopIndexProgressPolling() {
   indexProgressTimer = null;
 }
 
-// Finishing a crawl changes no entry, so it produces no file-store op and
-// therefore no inventory-change event. Every rollup watch refreshes on that
-// event alone, so without this announcement the last rollup a folder fetched
-// keeps reporting index_status "scanning" for the rest of the session: the
-// counts were right and the label above them was not, and nothing short of a
-// reload cleared it. Announce the transition on the channel an entry change
-// already uses, with null paths — "anything may have changed" — so each watch
-// re-fetches once and reads the terminal status.
+// Finishing a crawl emits no file-store change. Wake every rollup watch once so it
+// can replace its last scanning status with the terminal result.
 function announceScanCompletion() {
   window.dispatchEvent(
     new CustomEvent("metabrowser:inventory-change", {
@@ -4575,22 +4583,12 @@ async function refreshTreeIfPendingTallies() {
   }
   indexProgressCompletionRefreshInFlight = true;
   try {
-    await loadTree({ reconcileMountedRoot: true });
-    // Match diagnostic recovery: the tree request updates the authoritative
-    // cache but deliberately does not paint over an active recency source.
-    // Re-read after the await so a filter change during the request wins.
-    var recency = filterState ? filterState.get().recency : null;
-    if (recency && recency !== "all") {
-      loadRecent(currentRecentFilterCursor());
-    }
+    await reconcilePendingTree();
     if (currentPath) {
       setSelectedPath(currentPath);
     }
   } catch (e) {
     console.warn("tree refresh after scan completion failed", e);
-    // Best-effort cleanup for stale startup placeholders. The next
-    // manual reload or tree fetch will still render from the final
-    // inventory state.
   } finally {
     indexProgressCompletionRefreshInFlight = false;
   }
@@ -4602,9 +4600,13 @@ async function refreshIndexProgress(force) {
   }
   indexProgressInFlight = true;
   try {
-    var resp = await fetch("/api/index/progress", {
-      cache: "no-store",
-    });
+    var { resp, meta } = await window.MetabrowserRequestErrors.withRequestDeadline(
+      async (signal) => {
+        var resp = await fetch("/api/index/progress", { cache: "no-store", signal });
+        return { resp, meta: resp.ok ? await resp.json() : null };
+      },
+      { timeoutMs: /** @type {number} */ (_METABROWSER_SETTINGS.STATUS_REQUEST_TIMEOUT_MS) },
+    );
     if (resp.status === 304) {
       return;
     }
@@ -4614,39 +4616,31 @@ async function refreshIndexProgress(force) {
       stopIndexProgressPolling();
       return;
     }
-    var meta = await resp.json();
-    // Read before rendering: renderIndexProgress overwrites the record of
-    // what the last poll saw, and the transition out of scanning is only
-    // visible by comparing against it.
-    var wasScanning = indexProgressLastRendered?.status === "scanning";
+    var wasScanning = indexScanActive;
+    indexScanActive = indexProgressIsActive(meta);
     if (shouldRenderIndexProgress(meta, force)) {
       renderIndexProgress(meta);
     }
-    if (!indexProgressIsActive(meta)) {
+    if (!indexScanActive) {
       if (meta?.truncated) {
         ensureTreeTruncationNote(meta.max_files);
       }
-      renderIndexProgress(meta);
-      // Queue overflow deliberately replaces the SSE connection. Its terminal
-      // capability event can therefore be the event that was dropped. The
-      // lightweight progress poll is an independent completion source: let a
-      // successfully completed (including capped) walk finish or repair the
-      // Quick File catalog before the reconnect backoff expires. A failed or
-      // idle provider is also inactive, but must not promote partial membership
-      // to complete coverage. CatalogFeed coalesces this with the normal SSE
-      // notification.
+      // A terminal SSE event can be lost on reconnect. Repair from a completed walk.
       if (meta?.complete === true) {
         quickFileCatalogFeed?.onIndexComplete(meta.truncated === true);
       }
       if (wasScanning) {
         announceScanCompletion();
       }
-      await refreshTreeIfPendingTallies();
+      stopIndexProgressPolling();
+      void refreshTreeIfPendingTallies();
+    }
+  } catch (error) {
+    // A missing sample hides stale progress. The next poll can still confirm completion.
+    renderIndexProgress(null);
+    if (!(error instanceof DOMException && error.name === "TimeoutError")) {
       stopIndexProgressPolling();
     }
-  } catch (_e) {
-    renderIndexProgress(null);
-    stopIndexProgressPolling();
   } finally {
     indexProgressInFlight = false;
   }
@@ -5029,9 +5023,28 @@ function finishRetainedPullPage() {
   const dispose = retainedPullPageDispose;
   retainedPullPageDispose = null;
   dispose?.();
+  startPreviewAtTop();
   // Every install of new main-pane content ends here, so the keys that act on it follow:
   // the view tab letters of the bar now committed, or none, and the header's Up and Copy.
   shellKeymap?.syncPane();
+}
+
+/**
+ * Open a different page at its top. `#preview-pane` is the one scroller every page shares,
+ * so without this a newly opened file kept the scroll the previous one was read to, and
+ * opened mid-document. A commit for the address already shown (a refresh, a placeholder
+ * replaced by its page, a view tab) keeps the reader's place. Every address change pushes
+ * or replaces the URL before its content commits, so the address names what arrives; the
+ * pane keeps the one it last committed in `data-scroll-address`.
+ */
+function startPreviewAtTop() {
+  const preview = document.getElementById("preview-pane");
+  const address = window.location.pathname;
+  if (!preview || preview.dataset.scrollAddress === address) {
+    return;
+  }
+  preview.dataset.scrollAddress = address;
+  preview.scrollTop = 0;
 }
 
 /** Stage a route-backed plugin in the existing connected, inert preview staging layer.
@@ -5093,13 +5106,7 @@ function renderPreviewNode(node, claim) {
   return preview;
 }
 
-// The seam between the shell and modules that are not file renderers.
-//
-// Deliberately narrow, and deliberately not `window.metabrowser`: that
-// object is the documented plugin SDK with a compatibility contract,
-// whereas this is an internal boundary that core modules loaded by the
-// shell may use. Exposing it at all is what lets git-panel.js stay out
-// of app.js instead of adding a thousand lines to it.
+// The seam between the shell and core modules: MetabrowserShellRuntime in types.d.ts.
 window.MetabrowserShell = Object.freeze({
   activateNavPanel: (/** @type {string} */ id) => mainTabs?.activate(id),
   rememberMainTabAddress: () => mainTabs?.remember(),
@@ -5118,7 +5125,9 @@ window.MetabrowserShell = Object.freeze({
   registerNavPanel: (/** @type {MetabrowserNavPanel} */ panel) => mainTabs?.register(panel),
   removeNavPanel: (/** @type {string} */ id) => mainTabs?.remove(id),
   renderPreviewHtml,
+  rereadFiles,
   renderPreviewNode,
+  servedRootName,
   stagePreviewNode,
   shortcuts: () => shortcutRegistry,
   sourceFreshness,
@@ -5358,7 +5367,7 @@ function fetchRecent(cursor, preserveRows) {
         showInitialError: () => {
           if (results) {
             results.innerHTML =
-              '<div class="recent-empty nav-error" role="alert">Could not load recently modified files. Refresh the page to try again.</div>';
+              '<div class="recent-empty nav-error" role="alert">Could not load recently modified files. Reload the page to try again.</div>';
           }
         },
       });
@@ -5516,7 +5525,7 @@ function setRecentContinuityStatus(status) {
   var text =
     status === "retrying"
       ? "Recent files may be out of date; retrying…"
-      : "Recent files may be out of date. Change the filter or refresh to try again.";
+      : "Recent files may be out of date. Reload the page to try again.";
   if (existing) {
     existing.textContent = text;
     return;
@@ -5580,7 +5589,7 @@ var filterControls = /** @type {any} */ (window.metabrowser?.filterControls) || 
 // Each row wears the freshness colour the tree gives files of that
 // age, so the menu doubles as the legend for the ramp below it.
 // Longer windows take the colour of the bucket they top out at. Live
-// is an activity state that shares the freshest reddish-orange visual
+// is an activity state that shares the freshest amber visual
 // with under-one-minute files and spells out its exact server-owned
 // cutoff in the accessible title.
 var FILTER_RECENCY_OPTIONS = [
@@ -5606,15 +5615,6 @@ var FILTER_SIZE_OPTIONS = [
   { value: "100m", label: ">100M" },
   { value: "1g", label: ">1G" },
 ];
-
-// Named shorthands at the top of the type menu. The server injects the
-// vocabulary so the index can count the same tokens the browser uses.
-var FILTER_TYPE_PRESETS = _METABROWSER_SETTINGS.FILTER_TYPE_PRESETS || [];
-
-// The extension menu is built from what the folder actually contains,
-// not a fixed vocabulary, so it never offers a type with nothing
-// behind it and never omits one the tree is full of.
-var FILTER_TYPE_MENU_MAX = 20;
 
 // Deliberately not persisted. The drawer holds the secondary controls,
 // so a session that starts with it open costs vertical space the user
@@ -5720,31 +5720,18 @@ function patchOpenRecencyTallyCounts() {
   }
 }
 
-function filterTypePresets() {
-  const showIgnored = filterState ? filterState.get().showIgnored : true;
-  const counts = new Map(
-    _typePresetTally.map((row) => [row[0], showIgnored ? row[1] + row[2] : row[1]]),
-  );
-  return FILTER_TYPE_PRESETS.map((preset) => ({
-    ...preset,
-    count: counts.get(preset.id) || 0,
-  }));
+// The tally the server last sent, for `filterControls.typeMenu`.
+function filterTypeTally() {
+  return {
+    extensions: _extensionTally,
+    canonical_extensions: _canonicalExtensionTally,
+    type_families: _typeFamilyTally,
+    type_presets: _typePresetTally,
+  };
 }
 
-function filterTypeFamilies(groupId) {
-  const showIgnored = filterState ? filterState.get().showIgnored : true;
-  const counts = new Map(
-    _typeFamilyTally.map((row) => [row[0], showIgnored ? row[1] + row[2] : row[1]]),
-  );
-  return (window.MetabrowserFileTypeTaxonomy?.families || [])
-    .filter((family) => !groupId || (family.groupId || family.category) === groupId)
-    .map((family) => ({
-      id: `family:${family.id}`,
-      label: family.label,
-      values: family.extensions.slice(),
-      count: counts.get(family.id) || 0,
-    }))
-    .filter((family) => family.count > 0);
+function filterTypeMenuOptions() {
+  return { showIgnored: filterState ? filterState.get().showIgnored : true, iconFor: getFileIcon };
 }
 
 // Where the drawer's filters take their keyboard numbers while the drawer is closed: its
@@ -5776,24 +5763,9 @@ function filterGroupOptions() {
 }
 
 function filterTypePresetSections() {
-  // Documentation first, as everywhere the app lists the groups (displayGroups).
-  const groups = window.MetabrowserFileTypeTaxonomy?.displayGroups || [];
-  const groupPresets = filterTypePresets();
-  if (groups.length === 0) {
-    return [
-      { id: "groups", label: "Groups", presets: groupPresets },
-      { id: "families", label: "Families", presets: filterTypeFamilies() },
-    ];
-  }
-  return [
-    { id: "groups", label: "Groups", presets: groupPresets },
-    ...groups.map((group) => ({
-      id: `families:${group.id}`,
-      label: group.label,
-      icon: ICONS.withClass?.(group.icon, "category-icon"),
-      presets: filterTypeFamilies(group.id),
-    })),
-  ];
+  return filterControls
+    ? filterControls.typeMenu.presetSections(filterTypeTally(), filterTypeMenuOptions())
+    : [];
 }
 
 function allFilterTypePresets() {
@@ -5801,41 +5773,9 @@ function allFilterTypePresets() {
 }
 
 function filterTypeOptions() {
-  const showIgnored = filterState ? filterState.get().showIgnored : true;
-  const source = _canonicalExtensionTally.length > 0 ? _canonicalExtensionTally : _extensionTally;
-  const ranked = source
-    .map(
-      (row) => /** @type {[string, number]} */ ([row[0], showIgnored ? row[1] + row[2] : row[1]]),
-    )
-    // An extension that exists only under gitignored paths has nothing
-    // to offer once those rows are hidden.
-    .filter((row) => row[1] > 0)
-    // Re-rank on the count actually being shown. The server ranks by
-    // the total, so hiding gitignored rows would otherwise leave the
-    // menu ordered by numbers that are no longer on screen — .py with
-    // 157 tracked files sorting below .d.ts with one.
-    .sort((a, b) => (b[1] === a[1] ? (a[0] < b[0] ? -1 : 1) : b[1] - a[1]));
-  // A hard cap, including anything currently selected. Appending
-  // selected-but-unranked tokens instead let one preset add dozens of
-  // rows — most of them extensions this folder does not contain, and
-  // bare filename tokens like "makefile" listed as if they were
-  // suffixes. A preset's members outside the top rows stay reachable
-  // through the preset row itself and through Clear.
-  const kept = ranked.slice(0, FILTER_TYPE_MENU_MAX);
-  return kept.map(([ext, count]) => {
-    // Same icon the tree row shows for that type, resolved through the
-    // same matcher, so a menu row and the files it keeps are visibly
-    // the same thing. `getFileIcon` wants a filename, not an
-    // extension, so give it a synthetic one.
-    const fi = getFileIcon(`x${ext}`);
-    return {
-      value: ext,
-      label: ext,
-      count: count,
-      icon: fi.svg,
-      iconClass: fi.cls,
-    };
-  });
+  return filterControls
+    ? filterControls.typeMenu.options(filterTypeTally(), filterTypeMenuOptions())
+    : [];
 }
 
 // A recency window, Live included, reads /api/recent, which scans the whole index and
@@ -5970,16 +5910,7 @@ function renderNavFilterBar() {
   // so a key, a pick, or a tally refresh never drops it on the page (docs/design-system.md,
   // "Keys in a Menu").
   var restoreFocus = fc.keepFocus(bar);
-  // A page with the branch and tag chooser ships it leading the row, and its module owns
-  // it: it is carried over, not drawn (static/source-ref-selector.js#keepAcrossRefills).
-  var chooser = document.getElementById("source-ref-selector");
-  // The module puts back the scroll a moment's rebuild took (`keepScroll` there).
-  var keepScroll = chooser && window.MetabrowserSourceRefSelector?.mounted()?.holdScroll();
   bar.innerHTML = main + drawer;
-  if (chooser) {
-    bar.firstElementChild?.prepend(chooser);
-    keepScroll?.();
-  }
   // An open menu is sized to its rows and the window now that it has geometry, before
   // the frame paints it.
   fc.fitOpenMenus(bar);
@@ -6102,14 +6033,9 @@ function initFilterBar() {
       if (!preset) {
         return;
       }
-      // Additive, like the extensions beside it: turning Docs on adds
-      // its values to whatever is already picked, and turning it off
-      // removes only its own.
-      var current = filterState.get().types || [];
-      var next = wasOn
-        ? current.filter((value) => preset.values.indexOf(value) < 0)
-        : current.concat(preset.values.filter((value) => current.indexOf(value) < 0));
-      filterState.set({ types: next.length > 0 ? next : null });
+      filterState.set({
+        types: filterControls.typeMenu.togglePreset(filterState.get().types, preset.values, wasOn),
+      });
     },
     onMenuPick: (key, value) => {
       // The any-row clears the dimension back to its default rather
@@ -6651,7 +6577,7 @@ function beginViewCompositionLoad() {
 }
 
 /** @returns {Promise<QuickFileOpenOutcome>} */
-async function selectFile(path, preferredViewId) {
+async function selectFile(path, preferredViewId, refreshMounted = false) {
   // Folder routes carry a trailing slash and the served root is the empty
   // path, so the route says whether this selection is a folder before its
   // envelope arrives. The placeholder names what is loading.
@@ -6672,6 +6598,7 @@ async function selectFile(path, preferredViewId) {
         // Chunk growth is per file: a fresh selection starts small again so
         // opening a file never inherits the last file's appetite.
         resetTextChunkGrowth();
+        awaitedPreviewView = null;
         currentPath = path;
         if (selectFileAbortController) {
           selectFileAbortController.abort();
@@ -6680,7 +6607,7 @@ async function selectFile(path, preferredViewId) {
         const preview = document.getElementById("preview-pane");
         if (!preview) {
           return {
-            message: "Could not display the file. Refresh the page to try again.",
+            message: "Could not display the file. Reload the page to try again.",
             status: "error",
           };
         }
@@ -6703,6 +6630,7 @@ async function selectFile(path, preferredViewId) {
         // settled-result wrapper now because an HTTP failure may mean this
         // selection never reaches renderFile.
         const viewComposition = beginViewCompositionLoad();
+        const renderOptions = { viewComposition, refreshMounted };
 
         // Three-way cache state:
         //   - hot: in fileCache and not flagged → serve from cache.
@@ -6715,7 +6643,7 @@ async function selectFile(path, preferredViewId) {
         if (cached && !needsRevalidate && !activeFiles.has(path)) {
           try {
             navigationController.canonicalizePath(path, cached.kind === "folder");
-            if (!(await renderFile(cached, preferredViewId, previewClaim, { viewComposition }))) {
+            if (!(await renderFile(cached, preferredViewId, previewClaim, renderOptions))) {
               return { status: "cancelled" };
             }
             maybeOpenLiveStream(path, cached);
@@ -6778,7 +6706,7 @@ async function selectFile(path, preferredViewId) {
                 loadingIndicatorTimer = null;
               }
               navigationController.canonicalizePath(path, cached.kind === "folder");
-              if (!(await renderFile(cached, preferredViewId, previewClaim, { viewComposition }))) {
+              if (!(await renderFile(cached, preferredViewId, previewClaim, renderOptions))) {
                 return { status: "cancelled" };
               }
               maybeOpenLiveStream(path, cached);
@@ -6832,7 +6760,7 @@ async function selectFile(path, preferredViewId) {
             loadingIndicatorTimer = null;
           }
           navigationController.canonicalizePath(path, data.kind === "folder");
-          if (!(await renderFile(data, preferredViewId, previewClaim, { viewComposition }))) {
+          if (!(await renderFile(data, preferredViewId, previewClaim, renderOptions))) {
             return { status: "cancelled" };
           }
           maybeOpenLiveStream(path, data);
@@ -6922,93 +6850,13 @@ function startFolderHeaderSubscription(path) {
   });
 }
 
-function boolData(value) {
-  return value === true || value === "true" || value === "1";
-}
-
-function viewIsPrintable(view) {
-  return boolData(view?.printable);
-}
-
-function viewPrintProfile(view) {
-  return view?.print_profile || "plain";
-}
-
-function viewRenderRuntime(view) {
-  return view?.render_runtime || "";
-}
-
-function viewMetaAttrs(view) {
-  var printable = viewIsPrintable(view) ? "true" : "false";
-  var profile = viewPrintProfile(view);
-  var runtime = viewRenderRuntime(view);
-  var attrs = ` data-printable="${printable}" data-print-profile="${esc(profile)}"`;
-  if (runtime) {
-    attrs += ` data-render-runtime="${esc(runtime)}"`;
-  }
-  if (runtime === "kpress") {
-    attrs += ' data-kpress-enabled="true"';
-  }
-  return attrs;
-}
-
-// The preview's print state, which the print stylesheet reads: the active view prints
-// when it is printable, and otherwise the page prints a line saying it is not. Printing
-// itself is the browser's: Command-P (Control-P elsewhere), the app's File > Print, and a
-// rendered document's print button (builtin_plugins/markdown/print-indicator.js) all print
-// through it, so no shell control or command stands in front of it.
-function setActivePreviewView(tabId, preview) {
-  preview = preview || document.getElementById("preview-pane");
-  if (!preview) {
-    return;
-  }
-  preview = /** @type {HTMLElement} */ (preview);
-  /** @type {HTMLElement | null} */
-  var active = null;
-  var tabContents = queryHtmlAll("[data-tab-content]", preview);
-  for (var i = 0; i < tabContents.length; i++) {
-    var c = tabContents[i];
-    var isActive = !!tabId && c.dataset.tabContent === tabId;
-    if (window.MetabrowserViewState) {
-      window.MetabrowserViewState.setActive(c, isActive);
-    } else {
-      c.dataset.activeView = isActive ? "true" : "false";
-    }
-    if (isActive) {
-      active = c;
-    }
-  }
-  if (!active) {
-    delete preview.dataset.activeView;
-    preview.dataset.printable = "false";
-    preview.dataset.printProfile = "plain";
-    delete preview.dataset.renderRuntime;
-    delete preview.dataset.kpressEnabled;
-    return;
-  }
-  var printable = boolData(active.dataset.printable);
-  preview.dataset.activeView = tabId;
-  preview.dataset.printable = printable ? "true" : "false";
-  preview.dataset.printProfile = active.dataset.printProfile || "plain";
-  if (active.dataset.renderRuntime) {
-    preview.dataset.renderRuntime = active.dataset.renderRuntime;
-  } else {
-    delete preview.dataset.renderRuntime;
-  }
-  if (active.dataset.kpressEnabled) {
-    preview.dataset.kpressEnabled = active.dataset.kpressEnabled;
-  } else {
-    delete preview.dataset.kpressEnabled;
-  }
-}
-
 // The partial-content notice's Load more runs the shell's text loader by name.
 window.MetabrowserPluginHost?.registerLoadMoreAction?.("loadMoreCurrentText", loadMoreCurrentText);
 
 document.addEventListener("metabrowser:view-print-state", () => {
   var preview = document.getElementById("preview-pane");
   if (preview?.dataset.activeView) {
-    setActivePreviewView(preview.dataset.activeView, preview);
+    window.MetabrowserViewComposition.setActiveView(preview, preview.dataset.activeView);
   }
 });
 
@@ -7031,7 +6879,7 @@ function viewHeaderBuilders() {
     viewHeader = header.create({
       esc,
       servedRoot,
-      pathBaseName,
+      servedRootName,
       ownedControlAttr,
       mirrorHeading,
       getFileIcon,
@@ -7097,6 +6945,7 @@ function createFilePreviewStage(preview) {
  * @param {{
  *   isCurrent?: () => boolean,
  *   onCommit?: () => void,
+ *   refreshMounted?: boolean,
  *   viewComposition?: ReturnType<typeof beginViewCompositionLoad>,
  * }} [options]
  * @returns {Promise<boolean>}
@@ -7131,10 +6980,24 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
         return false;
       }
       const compositionKind = data.kind || data.type || "unknown";
+      const preview = document.getElementById("preview-pane");
+      if (!preview) {
+        return false;
+      }
+      const ctx = {
+        path: data.path,
+        kind: compositionKind,
+        ext: data.ext,
+        size: data.size,
+        frontmatter: data.frontmatter || {},
+        body: typeof data.content === "string" ? data.content : data.body || "",
+        raw: data,
+        fetchPluginData: window.metabrowser ? window.metabrowser.fetchPluginData : null,
+      };
       var composition = await viewComposition.composition.prepare({
         kind: compositionKind,
         views: Array.isArray(data.views) ? data.views : [],
-        preferredViewId: preferredViewId,
+        preferredViewId: takeAwaitedPreviewView(data.path || "") ?? preferredViewId,
         ensureKindAssets(kind) {
           return _perf.measureAsync(
             "fileNavigation:assets",
@@ -7152,10 +7015,31 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
       if (composition.status === "cancelled") {
         return false;
       }
-      const preview = document.getElementById("preview-pane");
-      if (!preview) {
-        return false;
+      const refreshingFolder =
+        options.refreshMounted &&
+        compositionKind === "folder" &&
+        preview.dataset.renderedPath === data.path;
+      if (refreshingFolder) {
+        const refreshed = await viewComposition.composition.refresh(
+          preview,
+          composition.views,
+          ctx,
+          renderIsCurrent,
+        );
+        if (!renderIsCurrent()) {
+          return false;
+        }
+        if (refreshed) {
+          window.metabrowser.folderContext.seed(
+            data.path,
+            /** @type {Parameters<Window["metabrowser"]["folderContext"]["seed"]>[1]} */ (data),
+          );
+          options.onCommit?.();
+          return true;
+        }
       }
+      /** @type {{current: MetabrowserPublicRenderContext}} */
+      const viewContext = { current: ctx };
       const stage = createFilePreviewStage(preview);
       const stagedPluginLifecycle = viewComposition.lifecycle.begin();
       const stagedPluginDisposers = stagedPluginLifecycle.disposers;
@@ -7185,92 +7069,17 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
           );
         }
 
-        // Plugins own every (kind, viewId). The shell mounts empty hosts before
-        // calling render(container, ctx); an unclaimed view gets an unavailable
-        // message, never a shell-renderer fallback.
-        var preparedViews = composition.views;
-        var views = preparedViews.map((prepared) => prepared.view);
-        // Plugin navigation can preserve a working mode across resources. An
-        // unavailable preference falls through to the server default.
-        var initialActiveView = composition.initialView;
-        var pluginRenders = [];
-        if (views && views.length > 0) {
-          // One view gets the bar too, so content starts at one height in every file.
-          // A tablist, as the navigation and pull request tab bars are. A view's
-          // declared letter rides its button for the shell keymap, which reads it
-          // only once the bar is committed to the pane, and only a bar of two or more
-          // views carries one: a lone tab has no other view to switch to.
-          var keyedBar = views.length > 1;
-          html += '<div class="tab-bar" role="tablist">';
-          for (let i = 0; i < views.length; i++) {
-            const view = views[i];
-            var isActive = view.id === initialActiveView?.id;
-            var viewKey =
-              typeof view.key === "string" && view.key ? ` data-view-key="${esc(view.key)}"` : "";
-            html +=
-              '<button class="tab-btn' +
-              (isActive ? " active" : "") +
-              '" type="button" role="tab" aria-selected="' +
-              (isActive ? "true" : "false") +
-              '" data-tab="' +
-              esc(view.id) +
-              '"' +
-              (keyedBar ? viewKey : "") +
-              viewMetaAttrs(view) +
-              ">" +
-              esc(view.label) +
-              "</button>";
-          }
-          html += "</div>";
-          for (let i = 0; i < views.length; i++) {
-            const view = views[i];
-            var pluginView = preparedViews[i].renderer;
-            // container_class can be set per-view in the plugin manifest as
-            // [[view]].container_class; defaults to "content-body".
-            var containerClass = view.container_class || "content-body";
-            var hidden = view.id === initialActiveView?.id ? "" : ' style="display:none;"';
-            var blockPadding = view.id === "raw" || view.id === "source" ? "padding-block:0;" : "";
-            if (blockPadding && !hidden) {
-              hidden = ` style="${blockPadding}"`;
-            } else if (blockPadding && hidden) {
-              hidden = ` style="display:none;${blockPadding}"`;
-            }
-
-            if (pluginView) {
-              // Empty container; plugin renders into it after innerHTML lands.
-              html +=
-                '<div class="' +
-                containerClass +
-                '" data-tab-content="' +
-                view.id +
-                '" data-plugin-view="' +
-                esc(view.id) +
-                '"' +
-                viewMetaAttrs(view) +
-                ' data-active-view="false"' +
-                hidden +
-                "></div>";
-              pluginRenders.push({ tabId: view.id, view: pluginView });
-            } else {
-              // No plugin registered for this (kind, viewId). Defensive
-              // empty-state — should not fire in practice because every
-              // kind+view declared in any loaded plugin's manifest is
-              // expected to have a matching registerView call.
-              html +=
-                '<div class="' +
-                containerClass +
-                '" data-tab-content="' +
-                view.id +
-                '"' +
-                viewMetaAttrs(view) +
-                ' data-active-view="false"' +
-                hidden +
-                '><div class="preview-empty" role="alert">This view is unavailable. Refresh the page to try again.</div></div>';
-            }
-          }
-        } else {
-          html +=
-            '<div class="tab-bar" aria-hidden="true"><span class="tab-btn tab-slot">&nbsp;</span></div>';
+        // Keep a surviving active tab when rereading a mounted folder.
+        const initialActiveView =
+          (refreshingFolder
+            ? composition.views.find(({ view }) => view.id === preview.dataset.activeView)?.view
+            : undefined) ?? composition.initialView;
+        html += viewComposition.composition.renderTabs(
+          composition.views,
+          initialActiveView?.id,
+          esc,
+        );
+        if (composition.views.length === 0) {
           if (data.type === "binary") {
             html += `<div class="content-body"><div class="preview-empty">No preview is available for this binary file (${formatSize(data.size || 0)}).</div></div>`;
           } else if (data.type === "error") {
@@ -7293,57 +7102,55 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
         if (counterpartCorner) {
           void window.metabrowser?.mountCounterpart?.(counterpartCorner, location.pathname);
         }
-        if (initialActiveView) {
-          setActivePreviewView(initialActiveView.id, stage);
-        } else {
-          setActivePreviewView(null, stage);
-        }
+        viewComposition.composition.setActiveView(stage, initialActiveView?.id ?? null);
 
         // The stage is connected so renderers can measure layout, but remains
         // transparent and inert while the prior useful surface stays visible.
         // The active renderer and its optional readiness promise settle before
         // the shell transfers the stage's children into the preview.
-        if (pluginRenders?.length) {
-          var ctx = {
-            path: data.path,
-            kind: compositionKind,
-            ext: data.ext,
-            size: data.size,
-            frontmatter: data.frontmatter || {},
-            body: typeof data.content === "string" ? data.content : data.body || "",
-            raw: data,
-            fetchPluginData: window.metabrowser ? window.metabrowser.fetchPluginData : null,
-          };
-          for (var pi = 0; pi < pluginRenders.length; pi++) {
-            var pr = pluginRenders[pi];
-            var container = stage.querySelector(`[data-plugin-view="${pr.tabId}"]`);
-            if (!(container instanceof HTMLElement)) {
-              continue;
-            }
-            const mount = (
-              (target, pluginView) => () =>
-                viewComposition.composition.mount(target, pluginView, ctx, stagedPluginDisposers, {
-                  afterMount: scheduleHighlightCode,
-                  onError(error) {
-                    console.error("plugin render error:", error);
-                  },
-                })
-            )(container, pr.view);
-            if (initialActiveView && pr.tabId === initialActiveView.id) {
-              await _perf.measureAsync(
-                "fileNavigation:activeView",
-                mount,
-                filePerfMeta(data, { view: pr.tabId }),
-              );
-            } else {
-              container._metabrowserMount = () => {
-                void mount();
-              };
-            }
+        /** @type {(() => Promise<unknown>) | null} */
+        let mountInitialView = null;
+        for (const { renderer, view } of composition.views) {
+          const container = stage.querySelector(`[data-plugin-view="${view.id}"]`);
+          if (!renderer || !(container instanceof HTMLElement)) {
+            continue;
+          }
+          const mount = () =>
+            viewComposition.composition.mount(
+              container,
+              renderer,
+              viewContext.current,
+              stagedPluginDisposers,
+              {
+                afterMount: scheduleHighlightCode,
+                onError(error) {
+                  console.error("plugin render error:", error);
+                },
+              },
+            );
+          if (view.id === initialActiveView?.id) {
+            mountInitialView = mount;
+          } else {
+            container._metabrowserMount = () => {
+              void mount();
+            };
           }
         }
 
-        _perf.measure("initTabs", () => initTabs(stage), filePerfMeta(data));
+        // The staged bar takes a choice before the first view holds the paint: a tab
+        // chosen in the hold is the one the commit brings to the front (mb-s588).
+        _perf.measure(
+          "initTabs",
+          () => viewComposition.composition.bindTabs(stage),
+          filePerfMeta(data),
+        );
+        if (mountInitialView && initialActiveView) {
+          await _perf.measureAsync(
+            "fileNavigation:activeView",
+            mountInitialView,
+            filePerfMeta(data, { view: initialActiveView.id }),
+          );
+        }
         const arrivalContent =
           stage.querySelector('[data-active-view="true"]') ?? stage.querySelector(".content-body");
         // Shown once the faces its text is set in land (view-composition.js#settleFaces).
@@ -7354,6 +7161,7 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
         if (!renderIsCurrent()) {
           return false;
         }
+        const frontViewId = stage.dataset.activeView || null;
         const replacementNodes = Array.from(stage.childNodes);
         stopFolderHeaderSubscription();
         if (
@@ -7375,17 +7183,20 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
           pendingFilePreviewStageCleanup = null;
         }
         preview.dataset.renderedPath = data.path || "";
-        if (initialActiveView) {
-          setActivePreviewView(initialActiveView.id, preview);
-        } else {
-          setActivePreviewView(null, preview);
-        }
+        viewComposition.composition.setActiveView(preview, frontViewId);
         if (data.kind === "folder") {
+          viewComposition.composition.retain(
+            preview,
+            { views: composition.views, context: viewContext },
+            stagedPluginDisposers,
+          );
           startFolderHeaderSubscription(data.path);
         }
         scheduleHighlightCode(preview);
-        if (arrivalContent instanceof HTMLElement) {
-          animatePreviewContentArrival(arrivalContent);
+        const arrived =
+          preview.querySelector(':scope > [data-active-view="true"]') ?? arrivalContent;
+        if (arrived instanceof HTMLElement) {
+          animatePreviewContentArrival(arrived);
         }
         await measureNextPaint("fileNavigation:paintReady", filePerfMeta(data));
         return true;
@@ -7410,8 +7221,13 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
 // biome-ignore lint/correctness/noUnusedVariables: called by the agent-log plugin through window.
 function toggleEvent(header) {
   var parent = header.parentElement;
-  parent.classList.toggle("expanded");
-  if (parent.classList.contains("expanded")) {
+  var expanded = parent.classList.toggle("expanded");
+  var disclosure = parent.querySelector(":scope > .disclosure-slide");
+  if (!expanded && disclosure?.contains(document.activeElement)) {
+    header.focus({ preventScroll: true });
+  }
+  disclosure?.toggleAttribute("inert", !expanded);
+  if (expanded) {
     // First-expand mount: agent-log emits log-event-raw containers
     // empty and registers mountLogEventRaw on window. An object payload
     // is the structured plugin's collapsible tree, drawn once that plugin
@@ -7448,74 +7264,58 @@ document.addEventListener("click", onHeaderNavigationClick);
 
 // ── Tab switching ───────────────────────────────────────────────
 
+// A view asked for by name while its file was loading, before it had a tab bar. The
+// render that stages the file opens in it, and the next selection forgets it.
+/** @type {{path: string, viewId: string} | null} */
+var awaitedPreviewView = null;
+
+/** @param {string} path */
+function takeAwaitedPreviewView(path) {
+  var awaited = awaitedPreviewView;
+  awaitedPreviewView = null;
+  return awaited?.path === path ? awaited.viewId : undefined;
+}
+
 /**
- * Select a tab of the file the preview pane shows, as a click on it does, unless it is
- * already selected. A file still loading, or a view it lacks, has no tab to select.
+ * Select a tab of the file the preview pane shows or is staging, as a click on it does,
+ * unless it is already selected (view-composition.js#selectTab). A view the file lacks
+ * has no tab to select.
  *
  * @param {string} path
  * @param {string | null} tabId
  */
 function showPreviewTab(path, tabId) {
   var preview = document.getElementById("preview-pane");
-  if (!tabId || !preview || preview.dataset.renderedPath !== path) {
+  if (!tabId || !preview) {
     return;
   }
-  var button = queryHtml(`#preview-pane > .tab-bar > .tab-btn[data-tab="${tabId}"]`);
-  var bar = button?.parentElement;
-  if (button && bar && !button.classList.contains("active")) {
-    selectPreviewTab(bar, tabId);
+  var shown = preview.dataset.renderedPath === path ? preview : null;
+  var staged = window.MetabrowserViewComposition?.stagedFile(preview, path) ?? null;
+  if (!shown && !staged) {
+    var held = previewPane.snapshot();
+    if (held.phase === "loading" && held.path === path) {
+      awaitedPreviewView = { path, viewId: tabId };
+    }
+    return;
+  }
+  // The pane's own bar first: selecting there selects in a stage of the same file.
+  for (const host of [shown, staged]) {
+    var button = host && queryHtml(`:scope > .tab-bar > .tab-btn[data-tab="${tabId}"]`, host);
+    var bar = button?.parentElement;
+    if (button && bar && !button.classList.contains("active")) {
+      selectPreviewTab(bar, tabId);
+    }
   }
 }
 
 /**
- * Select one tab of a view tab bar: mark its button, show its content, mount a view
- * not shown before, and tell the shell which view is active. The tab's click, its
- * letter key, and showPreviewTab share this path, and none of them moves focus.
- * Reports whether the bar has that tab.
+ * Select one tab of a view tab bar, as its click and its letter key do.
  *
  * @param {HTMLElement} bar
  * @param {string} tabId
  */
 function selectPreviewTab(bar, tabId) {
-  var container = bar.parentElement;
-  /** @type {HTMLElement | null} */
-  var selected = null;
-  queryHtmlAll(".tab-btn", bar).forEach((b) => {
-    var on = b.dataset.tab === tabId;
-    b.classList.toggle("active", on);
-    b.setAttribute("aria-selected", on ? "true" : "false");
-    if (on) {
-      selected = b;
-    }
-  });
-  if (!container || !selected) {
-    return false;
-  }
-  queryHtmlAll("[data-tab-content]", container).forEach((c) => {
-    c.style.display = c.dataset.tabContent === tabId ? "" : "none";
-  });
-  if (container.id === "preview-pane") {
-    setActivePreviewView(tabId, container);
-  }
-  var activeContent = container.querySelector(`[data-tab-content="${tabId}"]`);
-  if (activeContent && typeof activeContent._metabrowserMount === "function") {
-    var mount = activeContent._metabrowserMount;
-    activeContent._metabrowserMount = null;
-    mount();
-  }
-  return true;
-}
-
-/** @param {ParentNode} [root] */
-function initTabs(root = document) {
-  queryHtmlAll(".tab-btn", root).forEach((btn) => {
-    btn.addEventListener("click", () => {
-      var bar = /** @type {HTMLElement | null} */ (btn.closest(".tab-bar"));
-      if (bar && btn.dataset.tab) {
-        selectPreviewTab(bar, btn.dataset.tab);
-      }
-    });
-  });
+  return window.MetabrowserViewComposition.selectTab(bar, tabId);
 }
 
 // ── Pane resizing ───────────────────────────────────────────────
@@ -7753,19 +7553,24 @@ function observeFileAges(ages, undated) {
     );
   }
 }
-// The ages landed: whatever was drawn without them is drawn again.
-function redrawForFileAges() {
+// The ages landed, or the header's Refresh asked (static/refresh-plan.js): the tree and the
+// file or folder the pane holds are read and drawn again, in the view the reader is on, a
+// Markdown file's Source say, as Load more keeps it. Settles when both are drawn.
+function rereadFiles() {
   subtreeCache.clear();
   fileCache.clear();
-  void loadTree({ reconcileMountedRoot: true });
+  var tree = loadTree({ reconcileMountedRoot: true });
   if (filesPanelUsesRecentSource()) {
     loadRecent(currentRecentFilterCursor());
   }
-  if (currentPath) {
-    void selectFile(currentPath);
-  }
+  var held = previewPane.snapshot();
+  var shownView = document.getElementById("preview-pane")?.dataset.activeView || undefined;
+  return Promise.all([
+    tree,
+    held.owner === "file" && held.path !== null && selectFile(held.path, shownView, true),
+  ]);
 }
-window.addEventListener("metabrowser:file-ages-landed", redrawForFileAges);
+window.addEventListener("metabrowser:file-ages-landed", rereadFiles);
 // The startup crawl establishes the navigation baseline. Its snapshot and
 // incremental walker upserts are not user-visible file changes, so newly
 // mounted rows stay neutral until the first terminal inventory event. A
@@ -8503,20 +8308,8 @@ function _insertRowSorted(container, entry, options, highlightChange) {
   for (var j = 0; j < nodes.length; j++) {
     var node = nodes[j];
     container.insertBefore(node, anchor);
-    // Only flash the .tree-item itself; the sibling .tree-children
-    // for folders is empty on insert (lazy placeholder) and would
-    // visually double-flash if we styled it too.
     if (highlightChange && node.classList?.contains("tree-item")) {
-      node.classList.add("tree-item-flash-in");
-      node.addEventListener(
-        "animationend",
-        (ev) => {
-          if (ev.animationName === "tree-row-flash-in") {
-            ev.currentTarget.classList.remove("tree-item-flash-in");
-          }
-        },
-        { once: true },
-      );
+      window.metabrowser.highlightChange(node);
     }
   }
   var mounted = /** @type {HTMLElement[]} */ (
@@ -9135,7 +8928,7 @@ var PULLS_ROUTE = "/pulls";
 
 /** @param {string} pathname */
 function isPullAddress(pathname) {
-  return pathname.startsWith(PULL_ROUTE_PREFIX) || pathname === PULLS_ROUTE;
+  return /^\/(pull|stack)\//.test(pathname) || pathname === PULLS_ROUTE;
 }
 /** @type {ReturnType<NonNullable<Window["MetabrowserPullRoute"]>["createPullPageHost"]> | null} */
 var pullPageHost = null;
@@ -9203,7 +8996,7 @@ function showPullPageLoadFailure(claim, what = "the pull-request page") {
     stopFolderHeaderSubscription();
   }
   renderPreviewHtml(
-    previewErrorHtml(`Could not load ${what}.`, "Refresh the page to try again."),
+    previewErrorHtml(`Could not load ${what}.`, "Reload the page to try again."),
     held,
   );
 }
@@ -9230,7 +9023,7 @@ function pullPageHostDeps(routes) {
     },
     isCurrent: isPreviewClaimCurrent,
     mount: (claim, route, open) =>
-      mountView(claim, "pull-request", {
+      mountView(claim, route.stack ? "pull-stack" : "pull-request", {
         number: route.number,
         tab: route.tab,
         reader: route.reader,
@@ -9325,7 +9118,7 @@ window.addEventListener("popstate", applyPullHistoryLanding);
  *
  * @param {{path: string, query?: string, fragment?: string}} target
  * @param {ReturnType<typeof beginViewCompositionLoad>} loading
- * @returns {Promise<"source" | null>}
+ * @returns {Promise<"source" | "table" | null>}
  */
 async function addressedView(target, loading) {
   return (await loading).status === "ready"
@@ -9373,7 +9166,9 @@ async function applyNavigationTarget(target, context) {
       if (!context.isCurrent()) {
         return { status: "cancelled" };
       }
-      var pullRoute = window.MetabrowserPullRoute?.parsePull(window.location.pathname);
+      var pullRoute =
+        window.MetabrowserPullRoute?.parsePull(window.location.pathname) ??
+        window.MetabrowserPullRoute?.parseStack(window.location.pathname);
       if (pullRoute) {
         return pullHost.show(pullRoute);
       }
@@ -10130,7 +9925,7 @@ if (isGitRevisionSource() && !window.MetabrowserGitPath) {
     const pane = document.getElementById(id);
     if (pane) {
       pane.innerHTML =
-        '<div class="preview-empty" role="alert">This page did not load completely. Refresh the page to try again.</div>';
+        '<div class="preview-empty" role="alert">This page did not load completely. Reload the page to try again.</div>';
     }
   }
   throw new Error("metabrowser: git-path.js did not load on a pinned revision's page");
@@ -10225,10 +10020,10 @@ function startNavCollapse() {
     container: container,
     focusFallback: () => document.getElementById("preview-pane"),
     frame: frame,
-    // A filter's menu and the branch chooser close, as hiding the Files panel closes them.
+    // Close the hidden pane’s menus.
     onHide: () => {
       closeFilterMenu();
-      document.getElementById("root-details")?.removeAttribute("open");
+      queryHtml(".root-details-trigger[aria-expanded=true]")?.click();
       window.MetabrowserSourceRefSelector?.mounted()?.close();
     },
     pane: pane,

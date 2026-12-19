@@ -309,8 +309,10 @@ def test_api_file_internal_error_degrades_to_error_view(tmp_path: Path, monkeypa
     assert body["type"] == "error"
     assert body["kind"] == "error"
     assert body["views"] == []
-    assert "Internal error while rendering this file" in body["error"]
-    assert "RuntimeError: boom" in body["error"]
+    # The page shows `error`; the exception's type and text are the agent's `detail`.
+    assert body["error"] == "An unexpected error stopped this preview."
+    assert "Internal error while rendering this file" in body["detail"]
+    assert "RuntimeError: boom" in body["detail"]
     assert "server 500" in body["warning"]
 
 
@@ -331,7 +333,8 @@ def test_api_file_parse_error_has_a_composable_error_envelope(tmp_path: Path, mo
         "kind": "error",
         "views": [],
         "path": "broken.jsonl",
-        "error": "malformed event",
+        "error": "This log could not be read.",
+        "detail": "malformed event",
     }
 
 
@@ -724,12 +727,6 @@ def test_markdown_plugin_has_no_duplicate_client_renderer() -> None:
     assert "DOMPurify" not in plugin_js
     assert "marked.parse(" not in plugin_js
     assert "fetchKpressRender" in plugin_js
-
-
-def test_index_omits_duplicate_markdown_runtime() -> None:
-    html = bytes(asyncio.run(proc_browser.index(cast(Any, _FakeRequest({})))).body).decode()
-    assert "dompurify" not in html.lower()
-    assert "marked.min.js" not in html
 
 
 def test_live_stream_append_code_appends_at_log_tail() -> None:

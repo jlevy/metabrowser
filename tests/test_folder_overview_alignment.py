@@ -7,7 +7,7 @@ each KPress document band, and checks that every label starts on the Overview ta
 label. The rule is in ``docs/design-system.md``, "Folder Overview Is a Panel Stack".
 
 Where text starts is computed layout, so this needs a browser; it skips without Chrome,
-as ``docs/e2e-testing.md`` lists, and CI runs it.
+as ``docs/dev-e2e-testing.md`` lists, and CI runs it.
 
 The run is a sequence of phases, each with its own budget: the server prints its
 banner, then serves HTTP, then the measurement launches Chrome, loads the Overview,

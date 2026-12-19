@@ -65,6 +65,7 @@ from types import MappingProxyType
 from typing import Any, Final, Literal, Protocol, cast
 
 from metabrowser.content_errors import ContentUnavailableError
+from metabrowser.directory_content import DirectoryReader, PathParts, _DirectoryRecord
 from metabrowser.git.process import (
     BATCH_OBJECT_POLICY,
     GIT_DISABLE_MAILMAP_ARGS,
@@ -81,7 +82,7 @@ from metabrowser.git.process import (
 )
 from metabrowser.git.wire import is_full_revision
 from metabrowser.invisible_chars import display_segment
-from metabrowser.settings import INVENTORY_MAX_FILES, TEXT_PREVIEW_REQUEST_MAX_BYTES
+from metabrowser.settings import TEXT_PREVIEW_REQUEST_MAX_BYTES
 from metabrowser.source import (
     MAX_CONTAINER_INNER_DEPTH,
     ContentHandle,
@@ -92,6 +93,7 @@ from metabrowser.source import (
     RepositorySubjectKind,
     SourceCapabilities,
 )
+from metabrowser.user_settings import inventory_max_files
 
 _B64_ALPHABET = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
 _MAILMAP_ARGS = GIT_DISABLE_MAILMAP_ARGS
@@ -125,7 +127,7 @@ _STREAM_CHUNK_BYTES: Final[int] = 1024 * 1024
 _FULL_OID: Final = re.compile(r"\b(?:[0-9a-f]{64}|[0-9a-f]{40})\b")
 # Facts memoized per pinned source: index chrome, index facts, extensions, the
 # catalog body, and one entry per recently used filter or rollup shape. Each is
-# at most linear in INVENTORY_MAX_FILES; the largest measured, the rendered
+# at most linear in the source's discovery coverage limit; the largest measured, the rendered
 # catalog body of a 100,000-blob tree, is 9.0 MB; a filter's running totals are
 # three 8-byte sums per blob. The bound keeps a client that cycles through
 # filters and rollup shapes from growing the process.
@@ -143,6 +145,7 @@ class GitObjectUnavailableError(GitError, ContentUnavailableError):
 
     code = "object_unavailable"
     http_status = 404
+    reader_message = "This file's content is not in this checkout."
 
     def __init__(self, oid: str) -> None:
         self.oid = oid
@@ -154,6 +157,7 @@ class GitObjectCorruptError(GitError, ContentUnavailableError):
 
     code = "object_corrupt"
     http_status = 409
+    reader_message = "This file's content is damaged in this checkout."
 
     def __init__(self, oid: str) -> None:
         self.oid = oid
@@ -182,6 +186,7 @@ class GitBlobTooLargeError(GitError):
 
     code = "blob_too_large"
     http_status = 413
+    reader_message = "This file is too large to show here."
 
     def __init__(self, *, oid: str, size: int, max_bytes: int) -> None:
         self.oid = oid
@@ -964,6 +969,24 @@ async def read_store_blob(
         await _release_pool(pool)
 
 
+async def read_store_blob_sizes(
+    target: RepositoryStoreTarget, oids: tuple[str, ...]
+) -> dict[str, int | None]:
+    """Each object's size through the shared per-store cat-file pool, reading no content.
+
+    A missing object is ``None``. A caller with a budget for several blobs together checks
+    it here first, so a pair over it is refused without reading a byte of either.
+    """
+
+    pool = _retain_pool(target)
+    try:
+        async with pool.checkout() as reader:
+            found = await reader.info_many(tuple(require_full_oid(oid) for oid in oids))
+    finally:
+        await _release_pool(pool)
+    return {oid: None if info is None else info.size for oid, info in found.items()}
+
+
 async def verify_store_object(
     target: RepositoryStoreTarget, oid: str, *, max_bytes: int = TEXT_PREVIEW_REQUEST_MAX_BYTES
 ) -> bool:
@@ -1094,7 +1117,7 @@ def iter_ls_tree_records(payload: bytes) -> tuple[tuple[str, GitEntryKind, str, 
     return tuple(records)
 
 
-def _index_blob_records(payload: bytes) -> list[tuple[bytes, str]] | None:
+def _index_blob_records(payload: bytes, max_files: int) -> list[tuple[bytes, str]] | None:
     """Blob names and OIDs of one ``ls-tree -r`` frame. ``None`` past the index bound."""
 
     blobs: list[tuple[bytes, str]] = []
@@ -1102,12 +1125,24 @@ def _index_blob_records(payload: bytes) -> list[tuple[bytes, str]] | None:
         if kind != "blob":
             continue
         blobs.append((name, oid))
-        if len(blobs) > INVENTORY_MAX_FILES:
+        if len(blobs) > max_files:
             return None
     return blobs
 
 
 def _parse_tree_object(payload: bytes, *, parent: GitPath, oid: str) -> tuple[GitTreeEntry, ...]:
+    entries, _ = _parse_tree_prefix(payload, parent=parent, oid=oid, limit=None)
+    return entries
+
+
+def _parse_tree_prefix(
+    payload: bytes,
+    *,
+    parent: GitPath,
+    oid: str,
+    limit: int | None,
+    match: bytes | None = None,
+) -> tuple[tuple[GitTreeEntry, ...], bool]:
     """Children of one raw tree object: ``<mode> <name>NUL<binary oid>`` records.
 
     The object format fixes the binary width, so it comes from the tree's own
@@ -1118,12 +1153,16 @@ def _parse_tree_object(payload: bytes, *, parent: GitPath, oid: str) -> tuple[Gi
     entries: list[GitTreeEntry] = []
     offset = 0
     length = len(payload)
-    while offset < length:
+    while offset < length and (limit is None or len(entries) < limit):
         space = payload.find(b" ", offset)
         nul = -1 if space < 0 else payload.find(b"\x00", space + 1)
         end = nul + 1 + oid_bytes
         if space < 0 or nul < 0 or end > length:
             raise GitBatchProtocolError("tree object record is truncated")
+        name = payload[space + 1 : nul]
+        if match is not None and name != match:
+            offset = end
+            continue
         mode = payload[offset:space].decode("ascii", errors="replace").zfill(6)
         if len(mode) != 6 or not mode.isdigit():
             raise GitBatchProtocolError("tree object record has an invalid mode")
@@ -1131,7 +1170,7 @@ def _parse_tree_object(payload: bytes, *, parent: GitPath, oid: str) -> tuple[Gi
             "tree" if mode == "040000" else "commit" if mode == "160000" else "blob"
         )
         try:
-            path = parent.child(payload[space + 1 : nul])
+            path = parent.child(name)
         except GitPathError as exc:
             raise GitBatchProtocolError("tree object record has an invalid name") from exc
         entries.append(
@@ -1139,7 +1178,7 @@ def _parse_tree_object(payload: bytes, *, parent: GitPath, oid: str) -> tuple[Gi
         )
         offset = end
     entries.sort(key=_tree_entry_name)
-    return tuple(entries)
+    return tuple(entries), offset == length
 
 
 class GitTreeSource:
@@ -1150,17 +1189,24 @@ class GitTreeSource:
         *,
         target: RepositoryStoreTarget,
         root_tree_oid: str,
+        max_files: int,
         max_blob_bytes: int = TEXT_PREVIEW_REQUEST_MAX_BYTES,
     ) -> None:
         self._target = target
         self._root_tree_oid = require_full_oid(root_tree_oid)
         self._max_blob_bytes = max_blob_bytes
+        self._max_files = max_files
         self._pool = _retain_pool(target)
         self._pool_released = False
         self._trees: dict[str, _CachedTree] = {}
         self._indexes: dict[str, GitBlobIndex | None] = {}
         self._derived: OrderedDict[Hashable, object] = OrderedDict()
         self._deriving: dict[Hashable, asyncio.Future[Any]] = {}
+
+    @property
+    def max_files(self) -> int:
+        """The operator-selected coverage limit fixed for this source and its caches."""
+        return self._max_files
 
     @property
     def target(self) -> RepositoryStoreTarget:
@@ -1248,6 +1294,66 @@ class GitTreeSource:
             raise GitObjectUnavailableError(entry.path.to_wire() or entry.oid)
         return await self._list_tree_oid(entry.oid, parent_path=entry.path)
 
+    def directory_reader(self) -> DirectoryReader:
+        return _GitDirectoryReader(self)
+
+    async def directory_entry(
+        self, path: GitPath, *, anchor: GitTreeEntry | None = None
+    ) -> GitTreeEntry | None:
+        root = GitTreeEntry(GitPath.root(), "040000", "tree", self._root_tree_oid)
+        entry = (
+            anchor
+            if anchor is not None
+            and path.segments[: len(anchor.path.segments)] == anchor.path.segments
+            else root
+        )
+        for name in path.segments[len(entry.path.segments) :]:
+            if not entry.is_tree:
+                return None
+            cached = self._trees.get(entry.oid)
+            wanted = entry.path.child(name)
+            if cached is not None:
+                child = cached.child(wanted)
+            else:
+                async with self._pool.checkout() as reader:
+                    payload = await reader.read_tree(entry.oid)
+                matches, _ = await asyncio.to_thread(
+                    _parse_tree_prefix,
+                    payload,
+                    parent=entry.path,
+                    oid=entry.oid,
+                    limit=1,
+                    match=name,
+                )
+                sized = await self._attach_blob_sizes(matches)
+                child = sized[0] if sized else None
+            if child is None:
+                return None
+            entry = child
+        return entry
+
+    async def list_tree_prefix(
+        self, parent: GitTreeEntry | None, *, max_entries: int
+    ) -> tuple[tuple[GitTreeEntry, ...], bool]:
+        """List at most the remaining names, without sizing or caching a whole wide tree.
+
+        The raw tree is authenticated under the batch object's existing byte limit.
+        Only the returned prefix is decoded and queried for blob sizes.
+        """
+        if max_entries < 0 or (parent is not None and not parent.is_tree):
+            raise ValueError("expected a directory and a nonnegative entry limit")
+        oid = self._root_tree_oid if parent is None else parent.oid
+        path = GitPath.root() if parent is None else parent.path
+        cached = self._trees.get(oid)
+        if cached is not None and len(cached.entries) <= max_entries:
+            return cached.listed_under(path), True
+        async with self._pool.checkout() as reader:
+            payload = await reader.read_tree(oid)
+        entries, complete = await asyncio.to_thread(
+            _parse_tree_prefix, payload, parent=path, oid=oid, limit=max_entries
+        )
+        return await self._attach_blob_sizes(entries), complete
+
     async def read_blob(self, path: GitPath) -> bytes:
         entry = await self.resolve_path(path)
         if entry is None or not entry.is_blob:
@@ -1289,6 +1395,9 @@ class GitTreeSource:
         # extension comes from the resolved leaf, which is what a kind check
         # has to see. The size is the one its tree listing attached, which is
         # absent only for a blob the store does not hold.
+        return self._blob_ref(path, entry)
+
+    def _blob_ref(self, path: GitPath, entry: GitTreeEntry) -> ContentRef:
         return ContentRef(
             identity=path.to_wire(),
             logical_ext=blob_logical_ext(entry.path),
@@ -1422,7 +1531,7 @@ class GitTreeSource:
                 raise unavailable from exc
             raise
         # Parsing and sorting a whole tree is synchronous work, so it leaves the loop.
-        blobs = await asyncio.to_thread(_index_blob_records, payload)
+        blobs = await asyncio.to_thread(_index_blob_records, payload, self._max_files)
         if blobs is None:
             self._indexes[tree_oid] = None
             return None
@@ -1597,6 +1706,44 @@ def blob_logical_ext(path: GitPath) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class _GitDirectoryReader:
+    source: GitTreeSource
+    anchor: GitTreeEntry | None = None
+
+    def parse(self, identity: str) -> PathParts | None:
+        try:
+            return GitPath.from_wire(identity).segments
+        except GitPathError:
+            return None
+
+    def identity(self, parts: PathParts) -> str:
+        return GitPath(parts).to_wire()
+
+    async def lookup(self, parts: PathParts) -> _DirectoryRecord | None:
+        entry = await self.source.directory_entry(GitPath(parts), anchor=self.anchor)
+        return self._record(entry) if entry is not None else None
+
+    async def list_entries(
+        self, parts: PathParts, max_entries: int
+    ) -> tuple[tuple[_DirectoryRecord, ...], bool]:
+        parent = await self.source.directory_entry(GitPath(parts), anchor=self.anchor)
+        if parent is None or not parent.is_tree:
+            raise GitObjectUnavailableError(self.identity(parts))
+        children, complete = await self.source.list_tree_prefix(parent, max_entries=max_entries)
+        return tuple(self._record(entry) for entry in children), complete
+
+    def _record(self, entry: GitTreeEntry) -> _DirectoryRecord:
+        name = entry.path.segments[-1] if entry.path.segments else b""
+        if entry.is_tree:
+            return _DirectoryRecord(
+                name, "directory", reader=_GitDirectoryReader(self.source, entry)
+            )
+        if entry.mode in ("100644", "100755"):
+            return _DirectoryRecord(name, "file", self.source._blob_ref(entry.path, entry))
+        return _DirectoryRecord(name, "other")
+
+
+@dataclass(frozen=True, slots=True)
 class _GitBlobReader:
     """Bounded reads of one resolved blob, through the pooled cat-file actors."""
 
@@ -1619,7 +1766,7 @@ class _GitBlobReader:
         # requests, took 0.27 s in all for a 32 MiB blob and 0.38 s for 64 MiB, at worst
         # 56 and 70 ms a request; reading the blob once and slicing took 0.04 and 0.11 s,
         # but only by holding the whole blob in server memory while the view might page.
-        # See docs/large-content-rendering.md.
+        # See docs/arch-large-content-rendering.md.
         window, size = await self.source.read_blob_window(
             self.entry.oid, offset=offset, max_bytes=max_bytes
         )
@@ -1752,7 +1899,11 @@ async def git_revision_subject(
         policy=STORE_READ_POLICY,
     )
     tree_oid = require_full_oid(raw.decode("ascii", errors="replace").strip())
-    source = GitTreeSource(target=target, root_tree_oid=tree_oid, max_blob_bytes=max_blob_bytes)
+    # Configuration I/O and portable parsing must not stall revision navigation.
+    max_files = await asyncio.to_thread(inventory_max_files)
+    source = GitTreeSource(
+        target=target, root_tree_oid=tree_oid, max_files=max_files, max_blob_bytes=max_blob_bytes
+    )
     try:
         await source.object_info(tree_oid)
     except BaseException:
@@ -1788,6 +1939,7 @@ __all__ = [
     "follow_git_symlinks",
     "git_revision_subject",
     "read_store_blob",
+    "read_store_blob_sizes",
     "recycle_store_readers",
     "verify_store_object",
     "verify_store_blobs",

@@ -22,7 +22,7 @@
 // stands in for find in page, Shift with Up, Down, Home, or End selects rows that copy as
 // tab-separated values (a chord such as Command-A stays the browser's), and print draws
 // every row held, saying on the page when rows past them were not read, as
-// docs/large-content-rendering.md asks of a windowed view. Either way the table is a
+// docs/arch-large-content-rendering.md asks of a windowed view. Either way the table is a
 // role="grid", since its rows take focus and can be selected.
 //
 // The keyboard. The grid is one Tab stop with roving focus: Up and Down, or `k` and `j`,
@@ -222,9 +222,12 @@ const CELL_PAD_PX = 20;
  * @typedef {{
  *   fetchPluginData: Window["metabrowser"]["fetchPluginData"],
  *   navigation: Window["metabrowser"]["navigation"],
+ *   fileTypeIcon: Window["metabrowser"]["fileTypeIcon"],
  *   tooltip?: Window["metabrowser"]["tooltip"],
  *   escapeHtml: Window["metabrowser"]["escapeHtml"],
  *   watchFile?: Window["metabrowser"]["watchFile"],
+ *   anchoredScrollTop: Window["metabrowser"]["anchoredScrollTop"],
+ *   menus: MetabrowserMenus,
  * }} TableSdk
  */
 /**
@@ -241,7 +244,7 @@ const CELL_PAD_PX = 20;
  *   ready: Promise<void>,
  *   dispose(): void,
  *   state(): TableState,
- *   refresh(): Promise<void>,
+ *   refresh(options?: {generation?: string}): Promise<void>,
  * }} TableHandle
  */
 /**
@@ -251,6 +254,11 @@ const CELL_PAD_PX = 20;
  *
  * @typedef {{
  *   path: string,
+ *   table?: string,
+ *   collectionRoot?: string,
+ *   catalogAddress?: {path: string, query?: string},
+ *   openCollectionAddress?: (target: {path: string, query: string}) => void,
+ *   rowAction?: {label: string, render(key: string, position: number | null): HTMLButtonElement | null},
  *   renderJson?: (container: HTMLElement, value: unknown) => ({dispose?: () => void} | void),
  * }} TableContext
  */
@@ -285,7 +293,10 @@ export function mountTable(container, ctx, host = {}) {
   /** The answer held: the first page's count and columns, the last's cursor, every page's rows (`rows`). @type {(TablePage & {rows: TableRow[]}) | null} */
   let page = null;
   /** The table id the schema answered for, "" for a source that is its own table. */
-  let tableId = "";
+  /** @type {string | null} */
+  let tableId = null;
+  /** The generation whose field metadata is mounted. @type {string | null} */
+  let schemaGeneration = null;
   /** The question `page` answers, whose rows its `next_after` continues. @type {TableState} */
   let answered = state;
   /** @type {string[]} */
@@ -326,7 +337,7 @@ export function mountTable(container, ctx, host = {}) {
   const cards = new Map();
   /** @type {Map<string, string>} */
   const hrefs = new Map();
-  /** @type {string | null} */
+  /** @type {{before: string, after: string} | null} */
   let recordTemplate = null;
 
   // Live: the file watch, and what a change does while it is on or paused.
@@ -335,6 +346,16 @@ export function mountTable(container, ctx, host = {}) {
   let paused = false;
   /** Changes held back while paused. */
   let heldBack = 0;
+  /** Whether a live change was queued, in flight, or received while paused. */
+  let liveDirty = false;
+  /** Permission-to-commit token for live work; incremented on pause and disposal. */
+  let liveEpoch = 0;
+  /** Active AbortController for an in-flight live read, so Pause cancels only live work.
+   * @type {AbortController | null} */
+  let liveLoading = null;
+  /** Active AbortController for an in-flight non-live rows read, so live work defers to it.
+   * @type {AbortController | null} */
+  let userLoading = null;
   /** @type {ReturnType<typeof setTimeout> | 0} */
   let liveTimer = 0;
   let refreshing = false;
@@ -353,8 +374,7 @@ export function mountTable(container, ctx, host = {}) {
   let liveCost = 0;
   /** A change arrived while the page was hidden: one refresh when it is shown. */
   let hiddenHeld = false;
-  /** What the live region last said of the offer and of a failed refresh, so neither repeats. */
-  let offerAnnounced = false;
+  /** Whether a failed refresh has been announced, so it does not repeat. */
   let failureAnnounced = false;
   /** A notice that the file's watch was refused, so the table does not follow it. @type {HTMLElement | null} */
   let watchNotice = null;
@@ -393,12 +413,15 @@ export function mountTable(container, ctx, host = {}) {
   // its own, since the toolbar is hidden while a record shows.
   const livePill = el("button", { type: "button", class: "btn table-live-pill", hidden: "" });
   const recordPill = el("button", { type: "button", class: "btn table-live-pill", hidden: "" });
-  // New rows that would land above the reader's place, offered rather than drawn.
-  const offer = el("button", { type: "button", class: "btn table-offer", hidden: "" });
   // After the fit note, and before Columns, which its own margin holds at the toolbar's
-  // end, so neither moves as these come and go; once shown, each keeps its slot while
-  // hidden (styles.css).
-  toolbar.append(search, chips, status, fitNote, offer, livePill, columnsButton);
+  // end, so neither moves as the Live pill comes and goes; once shown, it keeps its slot
+  // while hidden (styles.css).
+  if (ctx.catalogAddress) {
+    toolbar.append(
+      parentLink("table-catalog-link", sdk.navigation.href(ctx.catalogAddress), "Tables"),
+    );
+  }
+  toolbar.append(search, chips, status, fitNote, livePill, columnsButton);
   const notes = el("div", { class: "table-notes" });
   /** On paper only: which rows a windowed table printed, when rows past them were not read. */
   const printNote = el("p", { class: "table-print-note" });
@@ -415,12 +438,16 @@ export function mountTable(container, ctx, host = {}) {
   container.replaceChildren(root);
   /** The open menu, and the control that opened it. @type {{menu: HTMLElement, opener: HTMLElement} | null} */
   let openMenu = null;
-  /**
-   * Whether the last press was on the open menu's opener: its click toggles the menu, so
-   * the focus leaving for it does not close the menu first. WebKit does not focus a button
-   * a press lands on, so there the focus leaves for nothing.
-   */
-  let pressOnOpener = false;
+  // The Columns and header menus close as every menu does (docs/design-system.md, "Every
+  // Menu Closes Alike"): a press, focus, or the window leaving the menu and its opener, or
+  // Escape, which gives focus back to the opener; its opener's click toggles it.
+  const dismissal = sdk.menus?.dismissible({
+    name: "table-menu",
+    trigger: () => openMenu?.opener ?? null,
+    inside: (node) => Boolean(openMenu?.menu.contains(node)),
+    isOpen: () => openMenu !== null,
+    close: () => closeMenu(false),
+  });
 
   // ── The address ──────────────────────────────────────────────
 
@@ -431,6 +458,17 @@ export function mountTable(container, ctx, host = {}) {
       return EMPTY_STATE;
     }
     return parseState(current.query ?? "");
+  }
+
+  /** @param {TableState} next */
+  function scopedStateQuery(next) {
+    const query = stateQuery(next);
+    if (ctx.table === undefined) {
+      return query;
+    }
+    const scoped = new URLSearchParams(query);
+    scoped.set("table", ctx.table);
+    return scoped.toString();
   }
 
   /**
@@ -448,7 +486,7 @@ export function mountTable(container, ctx, host = {}) {
     } else {
       flushPlace();
     }
-    const query = stateQuery(next);
+    const query = scopedStateQuery(next);
     void sdk.navigation
       .open(query ? { path, query } : { path }, { replace: Boolean(how.replace) })
       .catch((/** @type {unknown} */ error) => {
@@ -459,7 +497,7 @@ export function mountTable(container, ctx, host = {}) {
 
   /** @param {TableState} next */
   function href(next) {
-    const query = stateQuery(next);
+    const query = scopedStateQuery(next);
     let made = hrefs.get(query);
     if (made === undefined) {
       made = sdk.navigation.href(query ? { path, query } : { path });
@@ -479,11 +517,17 @@ export function mountTable(container, ctx, host = {}) {
    * @param {string} key
    */
   function recordHref(key) {
-    recordTemplate ??= href(withRecord(state, RECORD_SLOT));
-    // `record` is the query's last parameter (stateQuery), so its slot is the last
-    // occurrence: a search or filter value spelled the same comes before it.
-    const at = recordTemplate.lastIndexOf(RECORD_SLOT);
-    return `${recordTemplate.slice(0, at)}${new URLSearchParams({ k: key }).toString().slice(2)}${recordTemplate.slice(at + RECORD_SLOT.length)}`;
+    if (recordTemplate === null) {
+      const address = href(withRecord(state, RECORD_SLOT));
+      // Other query values (including the collection table's name) can equal the slot.
+      const at = address.search(/[?&]record=/) + "?record=".length;
+      recordTemplate = {
+        before: address.slice(0, at),
+        after: address.slice(at + RECORD_SLOT.length),
+      };
+    }
+    const encoded = new URLSearchParams({ k: key }).toString().slice(2);
+    return `${recordTemplate.before}${encoded}${recordTemplate.after}`;
   }
 
   function onPopState() {
@@ -491,7 +535,11 @@ export function mountTable(container, ctx, host = {}) {
       return;
     }
     const current = sdk.navigation.current();
-    if (current && normalPath(current.path) === normalPath(path)) {
+    if (
+      current &&
+      normalPath(current.path) === normalPath(path) &&
+      (ctx.table === undefined || new URLSearchParams(current.query).get("table") === ctx.table)
+    ) {
       cancelPlace();
       apply(parseState(current.query ?? ""));
     }
@@ -530,13 +578,21 @@ export function mountTable(container, ctx, host = {}) {
    * @param {AbortSignal} signal
    */
   function ask(route, params, signal) {
-    return sdk.fetchPluginData("table", route, { path, ...params }, { signal });
+    const scope = ctx.table === undefined ? { path } : { path, table: ctx.table };
+    return sdk.fetchPluginData("table", route, { ...scope, ...params }, { signal });
   }
 
-  async function loadSchema() {
-    const schema = /** @type {{table?: unknown, fields: TableField[]}} */ (
-      /** @type {unknown} */ (await ask("schema", {}, abort.signal))
+  /**
+   * @param {{signal?: AbortSignal, canCommit?: () => boolean}} [how]
+   */
+  async function loadSchema(how = {}) {
+    const schema = /** @type {{table?: unknown, generation?: string, fields: TableField[]}} */ (
+      /** @type {unknown} */ (await ask("schema", {}, how.signal ?? abort.signal))
     );
+    if (disposed || (how.canCommit && !how.canCommit())) {
+      return;
+    }
+    schemaGeneration = schema.generation ?? null;
     // The table this view shows, from the answer awaited before anything is drawn, so a
     // record's links are right before, and whatever, the rows answer.
     tableId = typeof schema.table === "string" ? schema.table : "";
@@ -551,7 +607,7 @@ export function mountTable(container, ctx, host = {}) {
         `This table has no ${reconciled.dropped.map((name) => `“${name}”`).join(", ")} now, so the view no longer uses it.`,
       );
       notes.append(stateNotice);
-      const query = stateQuery(state);
+      const query = scopedStateQuery(state);
       void sdk.navigation
         .open(query ? { path, query } : { path }, { replace: true })
         .catch(() => {});
@@ -566,18 +622,23 @@ export function mountTable(container, ctx, host = {}) {
    * reads as far as that place, so its row and scroll are held to return to.
    *
    * A live refresh (*live*, liveRefresh) is a refresh that merges the new answer with
-   * the rows held (table-model.js's liveMerge): rows that would land above the reader's
-   * place are offered rather than drawn unless *accept*, what changed or arrived flashes,
-   * an answer whose rows are the same draws nothing, and a failure is the caller's, after
-   * the schema is read again in case the question moved.
+   * the rows held (table-model.js's liveMerge): every new and changed row is drawn
+   * automatically and flashes, `anchoredScrollTop` keeps the reader's visible row
+   * stationary when rows arrive above it, an answer whose rows are the same draws nothing,
+   * and a failure is the caller's, after the schema is read again in case the question moved.
    *
-   * @param {{keep?: boolean, live?: {accept: boolean}}} [how]
+   * @param {{keep?: boolean, live?: boolean, canCommit?: () => boolean, rechecked?: boolean}} [how]
    */
   async function loadRows(how = {}) {
     const seq = ++loadSeq;
     loading?.abort();
     const controller = new AbortController();
     loading = controller;
+    if (how.live) {
+      liveLoading = controller;
+    } else {
+      userLoading = controller;
+    }
     moreFailed = false;
     const question = state;
     const refresh = Boolean(how.keep) && page !== null && sameRows(answered, question);
@@ -613,20 +674,28 @@ export function mountTable(container, ctx, host = {}) {
         paused = next.reason === "budget" && next.rows.length === 0;
         held = joinPage(held, next);
       }
-      if (seq !== loadSeq || disposed) {
+      if (seq !== loadSeq || disposed || (how.canCommit && !how.canCommit())) {
         return;
       }
-      if (how.live && refresh && held.columns.join("\n") !== columns.join("\n")) {
+      if (how.live && !how.rechecked && refresh && held.columns.join("\n") !== columns.join("\n")) {
         // The columns moved: the schema again, and the question with it if one it names
         // is gone.
-        if (await questionMoved(seq)) {
+        if (await questionMoved(seq, { signal: controller.signal, canCommit: how.canCommit })) {
+          return;
+        }
+        if (how.canCommit && !how.canCommit()) {
           return;
         }
       }
       scanPaused = paused;
       const kept = refresh ? keptPlace() : null;
+      if (how.live && kept) {
+        liveNotice = null;
+        failureAnnounced = false;
+        kept.live = true;
+      }
       if (how.live && kept && rows.length > 0 && held.rows.length > 0) {
-        const merged = liveDrawn(held, kept, how.live.accept);
+        const merged = liveDrawn(held, kept);
         if (merged === null) {
           rows = held.rows;
           page = held;
@@ -642,14 +711,24 @@ export function mountTable(container, ctx, host = {}) {
       drawTable(kept);
       watchFile();
     } catch (error) {
-      if (seq === loadSeq && !disposed && !isAbort(error)) {
+      if (seq === loadSeq && !disposed && !isAbort(error) && (!how.canCommit || how.canCommit())) {
         if (!how.live) {
           failed(error);
-        } else if (!(await questionMoved(seq))) {
+        } else if (
+          how.rechecked ||
+          !(await questionMoved(seq, { signal: controller.signal, canCommit: how.canCommit }))
+        ) {
           throw error;
         }
       }
     } finally {
+      if (liveLoading === controller) {
+        liveLoading = null;
+      }
+      if (userLoading === controller) {
+        userLoading = null;
+        drainRefreshAgain();
+      }
       if (seq === loadSeq) {
         root.removeAttribute("aria-busy");
       }
@@ -712,9 +791,9 @@ export function mountTable(container, ctx, host = {}) {
   // The view watches its file through the page's event stream (metabrowser.watchFile).
   // A change, gathered for LIVE_COALESCE_MS and spaced by LIVE_COST_SPACING, asks the
   // question again as refresh() does (loadRows with keep), reading as far as the reader
-  // has reached, and table-model.js's liveMerge says what changed: the rows under the
-  // reader stay where they were, rows that would land above them are offered, and the
-  // focus and the selection follow their rows by key. A read that fails keeps the rows on
+  // has reached, and table-model.js's liveMerge merges every new and changed row directly:
+  // rows arriving above the viewport compensate `scrollTop` via `anchoredScrollTop`, and
+  // the focus and selection follow their rows by key. A read that fails keeps the rows on
   // screen and says so. Nothing is read while the page is hidden.
 
   function watchFile() {
@@ -724,7 +803,7 @@ export function mountTable(container, ctx, host = {}) {
     unwatch = sdk.watchFile(path, {
       generation: page?.generation ?? null,
       onChange: onFileChange,
-      onState: (watchState, reason) => {
+      onState: (watchState) => {
         const shown = watchState === "live" || paused;
         for (const pill of [livePill, recordPill]) {
           pill.hidden = !shown;
@@ -738,7 +817,8 @@ export function mountTable(container, ctx, host = {}) {
           watchState === "refused"
             ? noticeBox(
                 "warning",
-                `This table is not following changes to its file now${reason === "too_many_watches" ? ": this page watches as many files as it may" : ""}.`,
+                // Why, `reason`, is the watch's, for an agent (docs/design-system-messages.md).
+                "This table is not following changes to its file now.",
               )
             : null;
         drawNotes();
@@ -752,6 +832,7 @@ export function mountTable(container, ctx, host = {}) {
       return;
     }
     if (paused) {
+      liveDirty = true;
       heldBack += 1;
       drawPill();
       return;
@@ -772,9 +853,13 @@ export function mountTable(container, ctx, host = {}) {
       hiddenHeld = true;
       return;
     }
+    const epoch = liveEpoch;
     liveTimer = win.setTimeout(
       () => {
         liveTimer = 0;
+        if (disposed || paused || epoch !== liveEpoch) {
+          return;
+        }
         if (pageHidden()) {
           hiddenHeld = true;
         } else {
@@ -789,7 +874,11 @@ export function mountTable(container, ctx, host = {}) {
   function onVisibility() {
     if (!pageHidden() && hiddenHeld) {
       hiddenHeld = false;
-      scheduleLive();
+      if (paused) {
+        liveDirty = true;
+      } else {
+        scheduleLive();
+      }
     }
   }
 
@@ -813,10 +902,29 @@ export function mountTable(container, ctx, host = {}) {
 
   function togglePaused() {
     paused = !paused;
-    const held = heldBack;
-    if (!paused) {
+    if (paused) {
+      liveEpoch += 1;
+      const hadQueued = liveTimer !== 0;
+      if (liveTimer) {
+        win.clearTimeout(liveTimer);
+        liveTimer = 0;
+      }
+      const hadWork = hadQueued || refreshing || refreshAgain || hiddenHeld;
+      refreshAgain = false;
+      hiddenHeld = false;
+      if (liveLoading !== null) {
+        liveLoading.abort();
+        liveLoading = null;
+      }
+      if (hadWork) {
+        liveDirty = true;
+        heldBack = Math.max(heldBack, 1);
+      }
+    } else {
+      const shouldRefresh = liveDirty || heldBack > 0;
+      liveDirty = false;
       heldBack = 0;
-      if (held) {
+      if (shouldRefresh) {
         scheduleLive();
       }
     }
@@ -824,71 +932,86 @@ export function mountTable(container, ctx, host = {}) {
     live.textContent = paused ? "Paused" : "Live";
   }
 
-  /**
-   * Ask the question again, as refresh() does, and draw what changed. With *accept*, new
-   * rows above the reader's place are drawn too, and the view goes to the first of them.
-   *
-   * @param {boolean} [accept]
-   */
-  async function liveRefresh(accept = false) {
-    if (disposed || !page) {
+  /** Reschedule a deferred live refresh once in-flight live or user work settles. */
+  function drainRefreshAgain() {
+    if (
+      !refreshAgain ||
+      refreshing ||
+      userLoading !== null ||
+      recordPane.getAttribute("aria-busy") === "true" ||
+      disposed
+    ) {
       return;
     }
-    if (refreshing) {
+    refreshAgain = false;
+    if (paused) {
+      liveDirty = true;
+    } else {
+      scheduleLive();
+    }
+  }
+
+  /**
+   * Ask the question again, as refresh() does, and draw what changed automatically.
+   */
+  async function liveRefresh() {
+    if (disposed || paused || !page) {
+      return;
+    }
+    if (refreshing || userLoading !== null) {
       refreshAgain = true;
       return;
     }
     refreshing = true;
+    const epoch = liveEpoch;
+    const canCommit = () => !disposed && !paused && epoch === liveEpoch;
     const began = now();
     try {
       if (state.record && !recordPane.hidden) {
-        void showRecord(state.record, true);
+        if (recordPane.getAttribute("aria-busy") === "true") {
+          refreshAgain = true;
+        } else {
+          void showRecord(state.record, true, false, canCommit);
+        }
       }
-      await loadRows({ keep: true, live: { accept } });
+      await loadRows({ keep: true, live: true, canCommit });
     } catch (error) {
-      if (!disposed && !isAbort(error)) {
+      if (canCommit() && !isAbort(error)) {
         liveFailed(error);
       }
     } finally {
       refreshing = false;
       liveCost = now() - began;
-      if (refreshAgain) {
-        refreshAgain = false;
-        scheduleLive();
-      }
+      drainRefreshAgain();
     }
   }
 
   /**
    * Merge a live refresh's answer, *held*, into the rows drawn: the rows to draw, or null
-   * when they read the same and need no drawing. Rows that would land above the first
-   * row on screen are offered, and left out, unless *accept*; with *accept*, *kept* puts
-   * the view and the keyboard on the first row that arrived.
+   * when they read the same and need no drawing. Every new row is drawn automatically,
+   * while `kept.anchorKey` pins the first visible row so `anchoredScrollTop` prevents any
+   * viewport jump when rows insert above the reader's place.
    *
    * @param {TablePage} held
    * @param {ReturnType<typeof keptPlace>} kept
-   * @param {boolean} accept
    * @returns {TableRow[] | null}
    */
-  function liveDrawn(held, kept, accept) {
+  function liveDrawn(held, kept) {
     const atTop = scroller.scrollTop <= 0;
     const anchorAt = atTop ? -1 : rows.findIndex((row) => row.key === kept.anchorKey);
     const merged = liveMerge({
       before: rows,
       after: held.rows,
       anchor: anchorAt >= 0 ? anchorAt : null,
-      accept,
     });
     const same =
       held.columns.join("\n") === columns.join("\n") &&
       merged.changed.length === 0 &&
       merged.arrived.length === 0 &&
-      merged.offered === 0 &&
       merged.rows.length === rows.length &&
       merged.rows.every((row, index) => row.key === rows[index].key);
     liveNotice = null;
     failureAnnounced = false;
-    drawOffer(merged.offered);
     if (same) {
       // Nothing the grid shows changed (a touched file, or a change outside the
       // question): the rows, the selection, and any text selected in them stay drawn.
@@ -903,18 +1026,15 @@ export function mountTable(container, ctx, host = {}) {
       flashing = new Set();
     }, LIVE_FLASH_MS);
     kept.live = true;
-    const arrived = accept ? merged.arrived[0] : undefined;
-    if (arrived !== undefined) {
-      // The offer's button is gone: the keyboard goes to the first row it drew.
-      kept.header = null;
-      kept.focusKey = arrived;
-      kept.anchorKey = arrived;
-      kept.offset = 0;
-      kept.hadFocus = true;
-    } else if (atTop) {
+    if (atTop) {
       // At the top nothing is above the reader: rows that arrived first are in view.
       kept.anchorKey = null;
       kept.top = 0;
+    } else if (merged.anchorKey !== null) {
+      if (merged.anchorKey !== kept.anchorKey) {
+        kept.offset = 0;
+      }
+      kept.anchorKey = merged.anchorKey;
     }
     return merged.rows;
   }
@@ -924,33 +1044,18 @@ export function mountTable(container, ctx, host = {}) {
    * it named is gone, in which case its rows are read afresh.
    *
    * @param {number} seq the load the refresh began in
+   * @param {{signal?: AbortSignal, canCommit?: () => boolean}} [how]
    */
-  async function questionMoved(seq) {
-    await loadSchema();
-    if (seq !== loadSeq || disposed) {
+  async function questionMoved(seq, how = {}) {
+    await loadSchema(how);
+    if (seq !== loadSeq || disposed || (how.canCommit && !how.canCommit())) {
       return true;
     }
     if (sameRows(answered, state)) {
       return false;
     }
-    await loadRows();
+    await loadRows(how.canCommit ? { live: true, canCommit: how.canCommit, rechecked: true } : {});
     return true;
-  }
-
-  /** @param {number} count */
-  function drawOffer(count) {
-    offer.hidden = count === 0;
-    // Hidden, it keeps its last words, so its slot keeps their width.
-    if (count) {
-      offer.textContent = `${formatCount(count)} new ${count === 1 ? "row" : "rows"}`;
-      offer.dataset.slot = "";
-      offer.dataset.tipText = "Rows that arrived above this place; press to show them";
-      // Said when the offer appears, not again as its count grows while rows arrive.
-      if (!offerAnnounced) {
-        live.textContent = offer.textContent;
-      }
-    }
-    offerAnnounced = count > 0;
   }
 
   /**
@@ -1046,7 +1151,7 @@ export function mountTable(container, ctx, host = {}) {
       rowHeightMeasured = false;
     }
     status.textContent = countText(page, isFiltered(state));
-    // A live refresh says only what it offers or what failed, each once.
+    // A live refresh announces only failures, once each.
     if (!kept?.live) {
       live.textContent = status.textContent;
     }
@@ -1079,7 +1184,12 @@ export function mountTable(container, ctx, host = {}) {
     if (kept) {
       const anchor = kept.anchorKey !== null ? (keyIndex().get(kept.anchorKey) ?? -1) : -1;
       refit(true);
-      scroller.scrollTop = anchor >= 0 ? anchor * rowHeight + kept.offset : kept.top;
+      scroller.scrollTop = sdk.anchoredScrollTop({
+        anchorIndex: anchor,
+        rowHeight,
+        offset: kept.offset,
+        fallbackTop: kept.top,
+      });
       if (windowed) {
         drawWindow(true);
       }
@@ -1144,7 +1254,7 @@ export function mountTable(container, ctx, host = {}) {
       columns,
       widths: Object.fromEntries(columns.map((name) => [name, columnPx(name)])),
       chPx: 1,
-      fixedPx: positionPx(),
+      fixedPx: positionPx() + measureCh().action,
       padPx: 0,
       available: scroller.clientWidth || 0,
       chosen: state.cols !== null,
@@ -1165,7 +1275,9 @@ export function mountTable(container, ctx, host = {}) {
     if (fit.hidden.length) {
       table.setAttribute(
         "aria-colcount",
-        String(fit.visible.length + fit.hidden.length + (positional() ? 1 : 0)),
+        String(
+          fit.visible.length + fit.hidden.length + (positional() ? 1 : 0) + Number(!!ctx.rowAction),
+        ),
       );
     } else {
       table.removeAttribute("aria-colcount");
@@ -1181,7 +1293,7 @@ export function mountTable(container, ctx, host = {}) {
     }
   }
 
-  /** One character's width in the table's face, and in a literal value's, and a cell's padding. @type {{sans: number, mono: number, pad: number} | null} */
+  /** One character's width in the table's face, and in a literal value's, and a cell's padding. @type {{sans: number, mono: number, pad: number, action: number} | null} */
   let chPx = null;
   function measureCh() {
     if (chPx) {
@@ -1204,7 +1316,22 @@ export function mountTable(container, ctx, host = {}) {
     table.append(padProbe);
     const pad = padProbe.getBoundingClientRect?.().width ?? 0;
     padProbe.remove();
-    chPx = { sans: width(""), mono: width("data-literal"), pad: pad > 0 ? pad : CELL_PAD_PX };
+    let action = 0;
+    if (ctx.rowAction) {
+      const probe = el("span", { class: "table-ch-probe icon-btn", "aria-hidden": "true" });
+      table.append(probe);
+      const token = doc.defaultView
+        ?.getComputedStyle(doc.documentElement)
+        .getPropertyValue("--icon-btn-size");
+      action = (probe.getBoundingClientRect?.().width || Number.parseFloat(token || "") || 0) + pad;
+      probe.remove();
+    }
+    chPx = {
+      action,
+      sans: width(""),
+      mono: width("data-literal"),
+      pad: pad > 0 ? pad : CELL_PAD_PX,
+    };
     return chPx;
   }
 
@@ -1260,10 +1387,25 @@ export function mountTable(container, ctx, host = {}) {
       cols.push(el("col", { style: `width: ${columnPx(name)}px` }));
       heads.push(headerCell(name, field));
     }
+    if (ctx.rowAction) {
+      cols.push(el("col", { class: "table-action-col", style: `width: ${measureCh().action}px` }));
+      heads.push(
+        el("th", {
+          scope: "col",
+          class: "table-action-cell",
+          "aria-label": ctx.rowAction.label,
+          "aria-colindex": String(columns.length + (positional() ? 1 : 0) + 1),
+        }),
+      );
+    }
     colgroup.replaceChildren(...cols);
+
     // The table is as wide as its columns, so each holds the width its 'col' gives it
     // rather than one its widest value would take.
-    const px = fit.visible.reduce((sum, name) => sum + columnPx(name), positionPx());
+    const px = fit.visible.reduce(
+      (sum, name) => sum + columnPx(name),
+      positionPx() + measureCh().action,
+    );
     table.style.setProperty("width", `${px}px`);
     const row = el("tr", windowed ? { "aria-rowindex": "1" } : {}, ...heads);
     thead.replaceChildren(row);
@@ -1363,7 +1505,7 @@ export function mountTable(container, ctx, host = {}) {
     const hadFocus = scroller.contains(doc.activeElement);
     drawn = range;
     rowElements.clear();
-    const span = fit.visible.length + (positional() ? 1 : 0);
+    const span = fit.visible.length + (positional() ? 1 : 0) + Number(!!ctx.rowAction);
     const before = spacer(range.start * rowHeight, span);
     const after = spacer((rows.length - range.end) * rowHeight, span);
     const drawnRows = [];
@@ -1458,19 +1600,46 @@ export function mountTable(container, ctx, host = {}) {
       );
       tr.append(el("th", { scope: "row", class: "table-position-cell" }, link));
     }
+    // Keyed rows have no position permalink. Their first plain scalar carries the
+    // record address, leaving reference and filter links their own destinations.
+    let needsRecordLink = position === null;
     for (const name of fit.visible) {
-      tr.append(cellElement(row.cells[name], fieldsByName.get(name)));
+      const field = fieldsByName.get(name);
+      const view = presentCell(row.cells[name], field);
+      const useRecordLink =
+        needsRecordLink &&
+        !view.filter &&
+        !view.missing &&
+        (view.kind === "text" || view.kind === "number") &&
+        Boolean(view.text.trim());
+      tr.append(cellElement(view, field, useRecordLink ? row.key : null));
+      if (useRecordLink) {
+        needsRecordLink = false;
+      }
+    }
+    if (ctx.rowAction) {
+      const action = ctx.rowAction.render(row.key, position);
+      const cell = el("td", {
+        class: "table-action-cell data-grid-row-action",
+        "aria-colindex": String(columns.length + (positional() ? 1 : 0) + 1),
+      });
+      if (action) {
+        action.tabIndex = -1;
+        cell.append(action);
+      }
+      tr.append(cell);
     }
     rowElements.set(index, tr);
+
     return tr;
   }
 
   /**
-   * @param {unknown} cell
+   * @param {ReturnType<typeof presentCell>} view
    * @param {TableField | undefined} field
+   * @param {string | null} recordKey
    */
-  function cellElement(cell, field) {
-    const view = presentCell(cell, field);
+  function cellElement(view, field, recordKey) {
     const classes = ["table-cell", `table-cell-${view.kind}`];
     if (view.literal) {
       classes.push("data-literal");
@@ -1502,6 +1671,18 @@ export function mountTable(container, ctx, host = {}) {
             tabindex: "-1",
             "data-filter-field": view.filter.field,
             "data-filter-value": view.filter.value ?? "",
+          },
+          view.text,
+        ),
+      );
+    } else if (recordKey !== null) {
+      box.append(
+        el(
+          "a",
+          {
+            class: "table-row-link",
+            href: recordHref(recordKey),
+            tabindex: "-1",
           },
           view.text,
         ),
@@ -1540,13 +1721,17 @@ export function mountTable(container, ctx, host = {}) {
    * @returns {{path: string, query: string}}
    */
   function referenceTarget(ref) {
+    if (ctx.table !== undefined) {
+      const query = new URLSearchParams({ table: ref.table, record: ref.key }).toString();
+      return { path: ctx.collectionRoot ?? path, query };
+    }
     const address = referenceAddress(path, tableOf(), ref.table);
     return { path: address, query: stateQuery(withRecord(EMPTY_STATE, ref.key)) };
   }
 
   /** The table id the schema answered for, "" for a source that is its own table. */
   function tableOf() {
-    return tableId;
+    return tableId ?? "";
   }
 
   function drawEmpty() {
@@ -1554,18 +1739,18 @@ export function mountTable(container, ctx, host = {}) {
     if (refused !== null) {
       // A sort that could not be done in time answers no rows; the table has them.
       const name = fieldsByName.get(refused)?.title || refused;
-      // Asking again may succeed: a source can spend the time on something other than
-      // the sort, as the delimited source's parse of the file does on its first request.
+      // One remedy, the one that always works: the table's own order needs no sort
+      // (docs/design-system-messages.md).
       const box = noticeBox(
         "warning",
-        `This table is too large to sort by “${name}” in the time a request may take.`,
+        `This table is too large to sort by “${name}”.`,
         el(
           "a",
           { href: href(withSort(state, refused, null)), class: "table-unsort" },
           "Show the table’s own order",
         ),
       );
-      box.append(" or ", el("a", { href: href(state), class: "table-retry" }, "try again"), ".");
+      box.append(".");
       notes.append(box);
       return;
     }
@@ -1673,7 +1858,7 @@ export function mountTable(container, ctx, host = {}) {
   function drawChips() {
     const made = [];
     if (state.ref) {
-      made.push(chip("ref", `Referencing ${state.ref}`, withRef(state, null)));
+      made.push(referenceChip(state.ref, state.via, withRef(state, null)));
     }
     for (const filter of state.filters) {
       made.push(
@@ -1685,6 +1870,65 @@ export function mountTable(container, ctx, host = {}) {
       );
     }
     chips.replaceChildren(...made);
+  }
+
+  /** @param {string | undefined} via */
+  function relationshipContext(via) {
+    if (via === undefined) {
+      return "";
+    }
+    try {
+      const [names] = JSON.parse(via);
+      if (Array.isArray(names) && names.length && names.every((name) => typeof name === "string")) {
+        return ` via ${names.map((name) => fieldsByName.get(name)?.title || name).join(", ")}`;
+      }
+    } catch {
+      // The rows route reports invalid filters.
+    }
+    return "";
+  }
+
+  /** @param {string} raw @param {string | undefined} via @param {TableState} without */
+  function referenceChip(raw, via, without) {
+    const boundary = raw.lastIndexOf(":");
+    const context = relationshipContext(via);
+    const pill = chip("ref", `Referencing ${raw}${context}`, without);
+    if (boundary < 0 || tableId === null) {
+      return pill;
+    }
+    const ref = { table: raw.slice(0, boundary), key: raw.slice(boundary + 1) };
+    const target = referenceTarget(ref);
+    const link = el(
+      "a",
+      {
+        class: "table-open-ref",
+        href: sdk.navigation.href(target),
+        "data-path": target.path,
+        "data-query": target.query,
+        "data-tip-text": raw,
+      },
+      raw,
+    );
+    const label = /** @type {HTMLElement} */ (pill.firstChild);
+    const remove = /** @type {HTMLElement} */ (pill.lastChild);
+    label.replaceChildren("Referencing ", link, context);
+    void getCard(ref).then(
+      (answer) => {
+        if (!pill.isConnected) {
+          return;
+        }
+        const display = presentCell(answer.label, undefined);
+        if (["text", "number"].includes(display.kind) && display.text) {
+          link.textContent = display.text;
+          remove.setAttribute(
+            "aria-label",
+            `Remove the filter Referencing ${display.text}${context}`,
+          );
+        }
+      },
+      () => {},
+    );
+    return pill;
   }
 
   /**
@@ -1731,6 +1975,9 @@ export function mountTable(container, ctx, host = {}) {
     const cell = cells[focus.col];
     if (!cell) {
       return tr;
+    }
+    if (cell.firstElementChild?.localName === "button") {
+      return /** @type {HTMLButtonElement} */ (cell.firstElementChild);
     }
     const link = /** @type {HTMLElement | undefined} */ (
       Array.from(cell.firstChild?.childNodes ?? []).find(
@@ -1825,11 +2072,6 @@ export function mountTable(container, ctx, host = {}) {
     if (event.altKey || event.ctrlKey || event.metaKey) {
       return;
     }
-    if (openMenu && event.key === "Escape") {
-      closeMenu(true);
-      event.preventDefault();
-      return;
-    }
     const target = /** @type {Node | null} */ (event.target);
     if (target && event.key === "Escape" && !recordPane.hidden && recordPane.contains(target)) {
       // Escape in the record goes back to the table, as its Back link does.
@@ -1840,9 +2082,18 @@ export function mountTable(container, ctx, host = {}) {
     if (!target || !scroller.contains(target) || rows.length === 0) {
       return;
     }
+    if (
+      event.key === "Enter" &&
+      target === focusElement() &&
+      focus.row >= 0 &&
+      ctx.rowAction &&
+      focus.col === fit.visible.length
+    ) {
+      return;
+    }
     const step = keyStep(focus, event, {
       rows: rows.length,
-      cols: fit.visible.length,
+      cols: fit.visible.length + Number(!!ctx.rowAction),
       pageRows: Math.max(1, Math.floor((scroller.clientHeight || rowHeight * 10) / rowHeight) - 1),
       heads: headControls().length,
       headStarts: headStarts(),
@@ -1926,11 +2177,15 @@ export function mountTable(container, ctx, host = {}) {
       ancestor(target, (node) => node.localName === "a")
     );
     if (link) {
-      if (!plainClick(event)) {
-        return;
+      if (plainClick(event) && activateLink(link)) {
+        event.preventDefault();
       }
-      event.preventDefault();
-      activateLink(link);
+      return;
+    }
+    if (
+      ctx.rowAction &&
+      ancestor(target, (node) => node.classList?.contains("table-action-cell"))
+    ) {
       return;
     }
     const tr = ancestor(
@@ -1969,10 +2224,10 @@ export function mountTable(container, ctx, host = {}) {
       go(EMPTY_STATE);
     } else if (link.classList.contains("table-unsort")) {
       go(withSort(state, state.sort ?? "", null));
-    } else if (link.classList.contains("table-retry")) {
-      // The same question again, from its first page.
-      void loadRows();
-    } else if (link.classList.contains("table-position")) {
+    } else if (
+      link.classList.contains("table-position") ||
+      link.classList.contains("table-row-link")
+    ) {
       const tr = ancestor(link, (node) => node.localName === "tr");
       const index = Number(tr?.dataset.index ?? 0);
       focus = { row: index, col: -1 };
@@ -1982,9 +2237,20 @@ export function mountTable(container, ctx, host = {}) {
       openAddress(referenceTarget(ref));
     } else if (link.classList.contains("table-back")) {
       closeRecord();
+    } else if (link.classList.contains("table-catalog-link") && ctx.catalogAddress) {
+      openAddress({ path: ctx.catalogAddress.path, query: ctx.catalogAddress.query ?? "" });
     } else if (link.classList.contains("table-open-ref")) {
       openAddress({ path: link.dataset.path ?? path, query: link.dataset.query ?? "" });
+    } else if (link.dataset.sourcePath !== undefined) {
+      void sdk.navigation
+        .open({ path: link.dataset.sourcePath })
+        .catch((/** @type {unknown} */ error) => {
+          console.warn("metabrowser table: could not open the source file", error);
+        });
+    } else {
+      return false;
     }
+    return true;
   }
 
   /**
@@ -1995,6 +2261,14 @@ export function mountTable(container, ctx, host = {}) {
    * @param {{path: string, query: string}} target
    */
   function openAddress(target) {
+    if (
+      ctx.openCollectionAddress &&
+      (normalPath(target.path) !== normalPath(path) ||
+        new URLSearchParams(target.query).get("table") !== ctx.table)
+    ) {
+      ctx.openCollectionAddress(target);
+      return;
+    }
     if (normalPath(target.path) === normalPath(path)) {
       go(parseState(target.query));
       return;
@@ -2077,9 +2351,17 @@ export function mountTable(container, ctx, host = {}) {
           el("input", { type: "checkbox", "data-field": field.name })
         );
         box.checked = shown.has(field.name);
-        menu.append(
-          el("label", { class: "menu-item table-menu-check" }, box, field.title || field.name),
+        const label = el(
+          "label",
+          { class: "menu-item table-menu-check" },
+          box,
+          field.title || field.name,
         );
+        if (field.description) {
+          box.setAttribute("aria-description", field.description);
+          label.dataset.tipText = field.description;
+        }
+        menu.append(label);
       }
     }
     menu.append(
@@ -2206,21 +2488,12 @@ export function mountTable(container, ctx, host = {}) {
    */
   function showMenu(menu, opener) {
     openMenu = { menu, opener };
-    pressOnOpener = false;
     opener.setAttribute("aria-expanded", "true");
     // Focusable itself, so a press on its text keeps the focus in it; it closes when the
     // focus leaves it for anything but its opener, as Tab past its last control does.
     menu.setAttribute("tabindex", "-1");
-    menu.addEventListener("focusout", (event) => {
-      const to = /** @type {Node | null} */ (/** @type {FocusEvent} */ (event).relatedTarget);
-      if (pressOnOpener) {
-        return;
-      }
-      if (openMenu?.menu === menu && !(to && (menu.contains(to) || opener.contains(to)))) {
-        closeMenu(false);
-      }
-    });
     root.append(menu);
+    dismissal?.opened();
     const anchor = opener.getBoundingClientRect?.();
     const frameBox = root.getBoundingClientRect?.();
     if (anchor && frameBox) {
@@ -2240,7 +2513,7 @@ export function mountTable(container, ctx, host = {}) {
     }
     const { menu, opener } = openMenu;
     openMenu = null;
-    pressOnOpener = false;
+    dismissal?.closed();
     opener.setAttribute("aria-expanded", "false");
     menu.remove();
     if (restore && opener.isConnected) {
@@ -2248,16 +2521,8 @@ export function mountTable(container, ctx, host = {}) {
     }
   }
 
-  /** @param {PointerEvent} event */
-  function onPointerDown(event) {
+  function onPointerDown() {
     releasePlace();
-    pressOnOpener = Boolean(openMenu?.opener.contains(/** @type {Node} */ (event.target)));
-    if (openMenu) {
-      const target = /** @type {Node} */ (event.target);
-      if (!openMenu.menu.contains(target) && !openMenu.opener.contains(target)) {
-        closeMenu(false);
-      }
-    }
   }
 
   // ── The record ───────────────────────────────────────────────
@@ -2267,7 +2532,7 @@ export function mountTable(container, ctx, host = {}) {
     const next = withRecord(state, key);
     // go writes the place to the table's entry before it pushes the record's.
     go(next);
-    pushedRecord = stateQuery(next);
+    pushedRecord = stateQuery(parseState(scopedStateQuery(next)));
   }
 
   /**
@@ -2304,8 +2569,10 @@ export function mountTable(container, ctx, host = {}) {
   /**
    * @param {string} key
    * @param {boolean} [again] a live refresh of the record on screen
+   * @param {boolean} [metadataChanged] Refresh field descriptions and backlinks even when cells agree.
+   * @param {() => boolean} [canCommit] Permission check for live record updates.
    */
-  async function showRecord(key, again = false) {
+  async function showRecord(key, again = false, metadataChanged = false, canCommit) {
     const seq = ++recordSeq;
     if (!again) {
       hideCard();
@@ -2325,11 +2592,14 @@ export function mountTable(container, ctx, host = {}) {
       const record = /** @type {RecordAnswer} */ (
         /** @type {unknown} */ (await ask("record", params, abort.signal))
       );
-      if (seq !== recordSeq || disposed) {
+      if (seq !== recordSeq || disposed || (canCommit && !canCommit())) {
         return;
       }
       if (fields.length === 0) {
         await schemaReady;
+        if (seq !== recordSeq || disposed || (canCommit && !canCommit())) {
+          return;
+        }
       }
       // A row named by position may be another row once its file changed: the server
       // says so for a key read under an older generation, and the view when a live
@@ -2345,6 +2615,7 @@ export function mountTable(container, ctx, host = {}) {
       }
       if (
         again &&
+        !metadataChanged &&
         shown.key === key &&
         shown.cells === cells &&
         shown.moved === shownRecord.moved
@@ -2355,7 +2626,7 @@ export function mountTable(container, ctx, host = {}) {
       }
       drawRecord(shownRecord.moved ? { ...record, generation_moved: true } : record, again);
     } catch (error) {
-      if (seq !== recordSeq || disposed || isAbort(error)) {
+      if (seq !== recordSeq || disposed || isAbort(error) || (canCommit && !canCommit())) {
         return;
       }
       releaseRecord();
@@ -2366,6 +2637,9 @@ export function mountTable(container, ctx, host = {}) {
     } finally {
       if (seq === recordSeq) {
         recordPane.removeAttribute("aria-busy");
+        if (!again) {
+          drainRefreshAgain();
+        }
       }
     }
   }
@@ -2374,6 +2648,9 @@ export function mountTable(container, ctx, host = {}) {
    * @typedef {{
    *   key: string,
    *   positional: boolean,
+   *   label?: string,
+   *   source_path?: string,
+   *   diagnostics?: string[],
    *   generation_moved?: boolean | null,
    *   cells: Record<string, unknown>,
    *   referenced_by: Array<{table: string, fields: string[], to: string[], count: number, count_complete: boolean}>,
@@ -2405,16 +2682,46 @@ export function mountTable(container, ctx, host = {}) {
     const heading = el(
       "h2",
       { class: "table-record-title" },
-      position !== null ? `Row ${formatCount(position)}` : recordLabel(record),
+      record.label || (position !== null ? `Row ${formatCount(position)}` : recordLabel(record)),
     );
     const back = backLink();
     recordControls.set("back", back);
     recordControls.set("live", recordPill);
     const head = el("div", { class: "table-record-head" }, back, heading, recordPill);
     const parts = [head];
+    if (record.source_path) {
+      const icon = sdk.fileTypeIcon(record.source_path);
+      const mark = el("span", {
+        class: `file-identity-icon ${icon.className}`,
+        style: icon.style,
+        "aria-hidden": "true",
+      });
+      mark.innerHTML = icon.svg;
+      const source = el(
+        "a",
+        {
+          class: "table-source-link",
+          href: sdk.navigation.href({ path: record.source_path }),
+          "data-source-path": record.source_path,
+        },
+        mark,
+        el("span", {}, record.source_path),
+      );
+      recordControls.set("source", source);
+      parts.push(el("p", { class: "table-record-note" }, source));
+    }
+    for (const diagnostic of record.diagnostics ?? []) {
+      parts.push(noticeBox("warning", diagnostic));
+    }
     if (record.positional) {
       parts.push(
-        el("p", { class: "table-record-note" }, "This row is named by its position in the table."),
+        el(
+          "p",
+          { class: "table-record-note" },
+          record.label && position !== null
+            ? `Row ${formatCount(position)}. This row is named by its position in the table.`
+            : "This row is named by its position in the table.",
+        ),
       );
     }
     if (record.generation_moved) {
@@ -2475,6 +2782,9 @@ export function mountTable(container, ctx, host = {}) {
         value.append(view.kind === "absent" ? `${ABSENT_TEXT}.` : view.text);
       }
       dd.append(value);
+      if (field.description) {
+        dd.append(el("p", { class: "table-record-note" }, field.description));
+      }
       if (view.cut !== null && view.kind === "text") {
         dd.append(
           el(
@@ -2523,10 +2833,20 @@ export function mountTable(container, ctx, host = {}) {
       );
       for (const ref of record.referenced_by) {
         const count = `${ref.count_complete ? "" : "at least "}${formatCount(ref.count)}`;
-        const target = {
-          path: referenceAddress(path, tableOf(), ref.table),
-          query: stateQuery(withRef(EMPTY_STATE, `${tableOf()}:${record.key}`)),
-        };
+        const target = referenceTarget({ table: ref.table, key: "" });
+        const query = new URLSearchParams(
+          stateQuery(
+            withRef(
+              EMPTY_STATE,
+              `${tableOf()}:${record.key}`,
+              JSON.stringify([ref.fields, ref.to]),
+            ),
+          ),
+        );
+        if (ctx.table !== undefined) {
+          query.set("table", ref.table);
+        }
+        target.query = query.toString();
         const open = el(
           "a",
           {
@@ -2537,7 +2857,7 @@ export function mountTable(container, ctx, host = {}) {
           },
           "Open as table",
         );
-        recordControls.set(`referenced:${ref.table}:${ref.fields.join(",")}`, open);
+        recordControls.set(JSON.stringify([ref.table, ref.fields, ref.to]), open);
         section.append(
           el(
             "p",
@@ -2568,10 +2888,16 @@ export function mountTable(container, ctx, host = {}) {
   }
 
   function backLink() {
+    return parentLink("table-back", href(withRecord(state, null)), "Back to the table");
+  }
+
+  /** @param {string} purpose @param {string} destination @param {string} label */
+  function parentLink(purpose, destination, label) {
     return el(
       "a",
-      { class: "table-back", href: href(withRecord(state, null)) },
-      "← Back to the table",
+      { class: `btn parent-nav-btn table-parent-link ${purpose}`, href: destination },
+      el("span", { class: "parent-nav-arrow", "aria-hidden": "true" }, "←"),
+      ` ${label}`,
     );
   }
 
@@ -2581,6 +2907,7 @@ export function mountTable(container, ctx, host = {}) {
     releaseRecord();
     // The keyboard was in the record: it goes back to the row the record was opened from.
     const refocus = recordPane.contains(doc.activeElement);
+    recordPane.removeAttribute("aria-busy");
     recordPane.hidden = true;
     recordPane.replaceChildren();
     toolbar.hidden = false;
@@ -2590,6 +2917,7 @@ export function mountTable(container, ctx, host = {}) {
     if (refocus) {
       focusElement()?.focus({ preventScroll: true });
     }
+    drainRefreshAgain();
   }
 
   // ── Hover cards ──────────────────────────────────────────────
@@ -2624,23 +2952,9 @@ export function mountTable(container, ctx, host = {}) {
   /** @param {HTMLElement} anchor */
   async function showCard(anchor) {
     const ref = { table: anchor.dataset.refTable ?? "", key: anchor.dataset.refKey ?? "" };
-    const address = referenceAddress(path, tableOf(), ref.table);
-    const cacheKey = `${address}\n${ref.key}`;
-    let card = cards.get(cacheKey);
-    if (!card) {
-      const asked = sdk.fetchPluginData(
-        "table",
-        "card",
-        { path: address, key: ref.key },
-        { signal: abort.signal },
-      );
-      asked.catch(() => cards.delete(cacheKey));
-      cards.set(cacheKey, asked);
-      card = asked;
-    }
     let answer;
     try {
-      answer = /** @type {{label: unknown, cells: Record<string, unknown>}} */ (await card);
+      answer = await getCard(ref);
     } catch {
       return;
     }
@@ -2648,6 +2962,29 @@ export function mountTable(container, ctx, host = {}) {
       return;
     }
     sdk.tooltip?.show(cardHtml(answer), anchor);
+  }
+
+  /** @param {{table: string, key: string}} ref */
+  async function getCard(ref) {
+    const target = referenceTarget(ref);
+    const cacheKey = `${target.path}\n${ref.table}\n${ref.key}`;
+    let card = cards.get(cacheKey);
+    if (!card) {
+      const asked = sdk.fetchPluginData(
+        "table",
+        "card",
+        {
+          path: target.path,
+          key: ref.key,
+          ...(ctx.table === undefined ? {} : { table: ref.table }),
+        },
+        { signal: abort.signal },
+      );
+      asked.catch(() => cards.delete(cacheKey));
+      cards.set(cacheKey, asked);
+      card = asked;
+    }
+    return /** @type {{label: unknown, cells: Record<string, unknown>}} */ (await card);
   }
 
   /** @param {{label: unknown, cells: Record<string, unknown>}} answer */
@@ -2897,6 +3234,14 @@ export function mountTable(container, ctx, host = {}) {
   root.addEventListener("pointerout", onPointerOut);
   root.addEventListener("focusin", (event) => {
     const target = /** @type {HTMLElement} */ (event.target);
+    if (ctx.rowAction && target.parentElement?.classList.contains("table-action-cell")) {
+      const row = Number(target.parentElement.parentElement?.dataset.index);
+      if (Number.isInteger(row) && (focus.row !== row || focus.col !== fit.visible.length)) {
+        focusElement()?.setAttribute("tabindex", "-1");
+        focus = { row, col: fit.visible.length };
+        syncFocusable();
+      }
+    }
     // A header control the pointer focused is where the keyboard's roving focus stands.
     const head = headControls().indexOf(target);
     if (head >= 0 && (focus.row >= 0 || focus.col !== head)) {
@@ -2915,10 +3260,6 @@ export function mountTable(container, ctx, host = {}) {
   win.addEventListener("afterprint", onAfterPrint);
   livePill.addEventListener("click", togglePaused);
   recordPill.addEventListener("click", togglePaused);
-  offer.addEventListener("click", () => {
-    drawOffer(0);
-    void liveRefresh(true);
-  });
   doc.addEventListener?.("visibilitychange", onVisibility);
   win.addEventListener("pagehide", onPageHide);
   win.addEventListener("visibilitychange", onVisibilityChange);
@@ -2949,19 +3290,44 @@ export function mountTable(container, ctx, host = {}) {
     /**
      * Ask the current question again and draw its new answer in place: the focused row,
      * the row at the top of the view, and the selection stay, by key, when the answer
-     * still holds them. For a source whose content changes under the view.
+     * still holds them. A published collection generation invalidates its schema,
+     * cards and open record as well as its rows.
+     * @param {{generation?: string}} [options]
      */
-    refresh() {
+    async refresh(options = {}) {
       if (disposed) {
-        return Promise.resolve();
+        return;
       }
-      return loadRows({ keep: true });
+      if (options.generation !== undefined) {
+        await schemaReady;
+        if (disposed) {
+          return;
+        }
+        if (options.generation !== schemaGeneration) {
+          hideCard();
+          cards.clear();
+          await loadSchema();
+          if (disposed) {
+            return;
+          }
+          drawChips();
+          if (state.record && !recordPane.hidden) {
+            await showRecord(state.record, true, true);
+          }
+        }
+      }
+      if (!disposed) {
+        await loadRows({ keep: true });
+      }
     },
     dispose() {
       if (disposed) {
         return;
       }
       disposed = true;
+      liveEpoch += 1;
+      liveLoading = null;
+      userLoading = null;
       abort.abort();
       loading?.abort();
       resize?.disconnect();
@@ -2978,6 +3344,7 @@ export function mountTable(container, ctx, host = {}) {
       hideCard();
       sdk.tooltip?.hide(root);
       closeMenu(false);
+      dismissal?.dispose();
       win.removeEventListener("popstate", onPopState);
       win.removeEventListener("beforeprint", onBeforePrint);
       win.removeEventListener("afterprint", onAfterPrint);

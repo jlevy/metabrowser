@@ -48,9 +48,9 @@ keeps both sides. There were no code conflicts.
   In the QA runbook, #240’s section 5.9 stays and #236’s selector section becomes 5.10.
 - #238: no conflicts.
 - #239: `CHANGELOG.md` keeps both the SDK 0.7 entry and the `renderSourceView` gutter
-  entry. `docs/plugins.md` keeps `ownDelegate` and `delegateOwnerAttribute` beside #239’s
-  `renderSourceView(container, data, options)`. Runbook 5.3 keeps the Load more step as
-  step 8, and the line-anchor steps become 9–12.
+  entry. `docs/plugin-sdk-reference.md` keeps `ownDelegate` and `delegateOwnerAttribute`
+  beside #239’s `renderSourceView(container, data, options)`. Runbook 5.3 keeps the Load
+  more step as step 8, and the line-anchor steps become 9–12.
 
 ### Automated evidence
 
@@ -517,7 +517,7 @@ Inside the new frame:
 - `images/metabrowser-overview.jpg` scales to 652 × 367 inside the pane.
 - `src/metabrowser/cli/main.py#L300-L305` scrolls the range into view, and the gutter
   reads “Lines 300–305”.
-- `docs/development.md?plain=1#L120` opens the Source tab at line 120 with the gutter.
+- `docs/dev-workflow.md?plain=1#L120` opens the Source tab at line 120 with the gutter.
 - The Git tab lists history.
   Commit `7d91c8f4` shows its split diff in the pane, and no element extends past the
   pane’s right edge.

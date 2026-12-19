@@ -1,0 +1,82 @@
+Exp-139: portable archival protocol for the local server-only shell diagnostic
+
+This archival rendering was written after measurement. The original registration and
+accepted setup-only amendment were written before the first timing sample. Their exact
+bytes, driver versions, setup failure, all raw results, and logs are retained under the
+repository-relative durable archive named below; this rendering does not replace them.
+
+Portable variables:
+  $SOURCE: clean checkout at 92e9adacd47fed68e983382e7690755ad41879ba
+  $CORPUS: existing synthetic public project-10 corpus, shape 2
+  $WORK: isolated external working directory for this campaign
+  $ARCHIVE: .bench/release-comparisons/local-shell-wait-v0140-to-92e9adacd47fed68e983382e7690755ad41879ba-exp139
+  $RUNTIME: $WORK/runtime
+The measurement driver recorded host paths only in the private local archive. Reproducing
+on another host substitutes these variables, registers fresh driver/protocol hashes, and
+uses a new evidence directory. It must not overwrite this completed campaign.
+
+Registration and correction:
+  Original registration: 2026-11-30T08:51:06.666Z
+  Original protocol SHA256: 2c82ce4ff27ea1e372bccba7a7c846bf32817a85dd31b679fda7e5444be1f0f2
+  Original driver SHA256: dcc8f72f1e01c24f5190bc95dccc4a48e950376d64dab74ceae314dfb688f999
+  Accepted amended protocol SHA256: dbc55dad2602868318f86819bbd03b15c4bdafac5f0e0b9edc1fdce7ade80323
+  Measured driver SHA256: ae6ed5effbae9e9495d4e446cec2220c781a30745948c90cb01c9e8552fb6ae4
+  Inherited performance-loop runner SHA256: 40e2a679816612fb55f21969e23a9b09884952c45cdf453d947685c4b023a0b4
+The first attempt failed during warm-up package inspection, before a server launch or any
+HTTP measurement: combining uv stderr with JSON stdout made its environment banner
+unparseable as JSON. Preserve setup-attempt-0. The sole correction keeps those streams
+separate and parses stdout; logs retain both. Conditions and planned statistics did not
+change. Coordinator GO followed completed local pre-push checks. No timing-based retry,
+outlier removal, or replacement run was allowed.
+
+Builds and isolation:
+  Control source: b0c894fe71f927827b0a30ea9f366e3ad04f24d3
+  Control wheel: metabrowser-0.14.0-py3-none-any.whl
+  Control wheel SHA256: b1906784ae60fd6de276af6d03c40399a2dc86f27c093225df9135471f1a18fb
+  Candidate source: 92e9adacd47fed68e983382e7690755ad41879ba
+  Candidate wheel: metabrowser-0.15.0.dev85+92e9ada-py3-none-any.whl
+  Candidate wheel SHA256: 3cb62c17c5da7fa60c4e0de26e905554235437459807fdcf59347621c0c226fd
+  Runtime: CPython 3.13.13; ruamel.yaml.clib 0.2.15; native safe parser
+  Dependency lock SHA256: fb1df4f06f81b5b7c7cc5116ac5ed3c5ab00062b126cfff1f67fed30b0525ec7
+  uv configuration SHA256: 6594fd52e5a56d7610e4ac2ed1b8cb05ecf23fe3a436810e54fc3f6a455cd234
+Use uv with the candidate committed lock/config, --no-dev --all-extras --no-install-project,
+in one isolated runtime. Swap only the product wheel with --no-deps --compile-bytecode
+--reinstall-package metabrowser. Verify fixed dependency lists, pip check, native parser,
+exact versions, wheel digests, and the inherited installed-build attestation per run.
+Build candidate outside the source tree with its locked build group and no build isolation.
+Preserve the exact measured wheels; a separately rebuilt archive may have a different hash.
+
+Sequence:
+1. Set TMPDIR, UV_CACHE_DIR and CARGO_TARGET_DIR under $WORK, use pytest failed-only
+   retention if tests run, and prevent bytecode writes from source helper imports.
+2. Redirect all inherited harness state/results/ports into $WORK. Isolate application
+   cache/config/state, disable recent-target recording, use the python inventory provider,
+   and start no browser. No production source edits or active-default-app interaction.
+3. Count visible entries; retain the raw synthetic marker separately. Warm up once with
+   control, wait for the inventory to complete, then fingerprint the corpus.
+4. Five measured pairs use fresh processes and ports, in these orders:
+   control,candidate; candidate,control; control,candidate; candidate,control; control,candidate.
+5. After socket and progress readiness, GET /view/ with Accept-Encoding:gzip. Capture
+   progress before and after each active request, then wait one second. Bound scan waiting
+   at 300 seconds. A sample crossing completion is retained as transition, not active.
+6. After completion, wait two seconds; take ten settled requests, separated by 0.25 seconds.
+   This is inventory quiescence, not a system-idle guarantee. Retain every request.
+7. Fingerprint after each run and abort if it changed. Stop only the server recorded by
+   this harness before changing wheels. Retain logs and attestations. Verify own ports close.
+
+Capture and planned analysis:
+Capture HTTP status, final path, wall time to headers/full body, raw Server-Timing srv and
+encode, compressed response bytes/hash, inventory progress, load averages, power source,
+package versions, build identity and corpus fingerprint. Compute per-run medians and full
+ranges first, then five within-pair candidate/control ratios by regime. Requests within a
+run are not independent replicates. Keep transition samples. srv minus encode is a wall
+remainder, not thread CPU. The summary implementation was added during the campaign; it
+implements these registered statistics and preserves all observations, with no exclusions.
+
+Interpretation limits:
+The Mac and synthetic corpus differ from hosted release comparisons. No browser runs,
+trusted input, paint, full backend semantic comparison, or release acceptance is measured.
+Do not infer CPU, executor queue, filesystem wait, GIL, loop resumption, or scheduler cause
+from these wall intervals. No hosted relative-regression waiver follows from this round.
+Power mode is captured at campaign start; AC power is checked before every measured run.
+The retained host load and observed power mode are limitations, not exclusion criteria.

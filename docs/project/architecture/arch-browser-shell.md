@@ -25,8 +25,8 @@ it, may read them, and an installed plugin uses the SDK.
 | Navigation and the pane | `navigation.js` (routes and the pane’s claim lifecycle), `view-composition.js`, `view-header.js`, `view-state.js`, `nav-collapse.js` (hiding the navigation pane) |
 | Stores | `resource-context.js`, `directory-totals-store.js`, `inventory-scope.js`, `known-file-catalog.js`, `catalog-feed.js` |
 | Tree and filters | `tree-expansion.js`, `tree-keyboard-navigation.js`, `tree-filter-model.js`, `filter-state.js`, `filter-controls.js`, `pending-tally-diagnostics.js` |
-| Main tabs | `main-tabs.js`, `git-panel.js` with `git-graph.js` and `git-history-window.js`, `pulls-nav.js`, `pull-route.js` |
-| Keyboard and dialogs | `keyboard-shortcuts.js`, `shell-keymap.js`, `plugin-shortcuts.js`, `key-reveal.js`, `keyboard-help.js`, `overlay-layer.js` |
+| Main tabs | `main-tabs.js`, `git-panel.js` with `git-graph.js` and `git-history-window.js`, `pulls-nav.js`, `pull-route.js`, `refresh-plan.js` (the navigation’s one Refresh, which refreshes every tab’s part, those on screen first) |
+| Keyboard and dialogs | `keyboard-shortcuts.js`, `shell-keymap.js`, `plugin-shortcuts.js`, `key-reveal.js`, `keyboard-help.js`, `overlay-layer.js`, `menus.js` (how every menu closes) |
 | Quick Search | `search-controller.js`, `search-palette.js`, `file-fuzzy-match.js` |
 | Pinned revisions, mirrors, and a checkout’s revisions | `git-path.js`, `revision-ages.js`, `source-pin-guard.js`, `source-freshness.js`, `source-ref-selector.js`, `mirror-heading.js` |
 | Shared rendering | `formatters.js`, `icons.js`, `charts.js`, `file-type-taxonomy.js`, `inert-html.js`, `source-append.js`, `theme-state.js`, `document-width.js`, `request-error.js`, `contribution-registry.js` |
@@ -102,7 +102,17 @@ When the active renderer’s render promise and optional `ready` promise settle,
 moves the staged content and its disposers into the pane in one step.
 If navigation moves on first, the shell runs the staged disposers at once, disposes a
 late handle when it arrives, and never lets that mount regain the pane.
-Nondefault tabs still mount lazily, after installation.
+Nondefault tabs still mount lazily, on their first selection.
+The staged tab bar takes a choice from the moment it is drawn, before the hold: a tab
+chosen during it, by a click on the staged bar or by name (`showPreviewTab`), mounts
+then, and the commit brings it to the front in place of the first view.
+A view asked for by name before the stage exists is the view the render opens in, and a
+tab picked on the bar the reader sees reaches the stage only when the stage is the same
+file’s, as Load more’s render is.
+The tab functions are the compositor’s (`bindTabs`, `selectTab`, `setActiveView` and
+`stagedFile` in `view-composition.js`), which reach a host’s own views only, since a
+stage sits inside the pane.
+`tests/dom/view-tab-hold-session.js` runs these orders against the production functions.
 
 ### Composition and Disposal
 
@@ -134,8 +144,8 @@ styles in parallel, then extra scripts in manifest order, then `index.js`.
 `metabrowser.plugins.load(name)` shares that load and resolves to the plugin’s
 `index.js` exports, which is how a plugin reaches a provider it declares in `requires`,
 and how a plugin with no kind of its own is reached at all.
-[Plugin Authoring](../../plugins.md#plugin-asset-lifecycle) states the guarantees a
-plugin relies on.
+[Plugin Authoring](../../plugin-sdk-reference.md#plugin-asset-lifecycle) states the
+guarantees a plugin relies on.
 
 ## The SDK Boundary
 
@@ -144,13 +154,25 @@ plugin relies on.
 `filter-controls.js` with `filterControls`, and by the built-in folder plugin with
 `folderOverview`. A plugin’s helpers for other plugins are its module’s exports, which
 `plugins.load` answers, never a property of this object.
-[Plugin Authoring](../../plugins.md#browser-sdk) documents it.
+[Plugin Authoring](../../plugin-sdk-reference.md#browser-sdk) documents it.
+
+Its `navigation` is `navigation.js`’s facade.
+`open` applies a `/view/` target through the shell’s navigation controller, and
+`openRoute` opens any other in-app page a link names, a pull request’s, a stack’s, the
+list’s, or a commit’s, in place: the tab controller (`openRoute` in `main-tabs.js`)
+pushes the link’s address and lands it as a tab’s button lands its destination, the pane
+showing what the address names, the tab that holds it in front, and its panel revealing
+the item. The facade is one eager line that asks the controller, which arrives with the
+shell tools; until then it answers false and the browser follows the link.
+`enhance` in `repository-links.js` falls back to it for every route a page does not open
+itself, so no surface’s link to such a page loads the page again.
+
 It is also the one console entry point, so diagnostics extend it instead of adding
 globals:
 
-- `metabrowser.perf` is the [performance recorder](../../web-performance-framework.md),
-  with `report()`, `responsiveness()`, `copy()`, `download()`, and `reset()`; plugins
-  may add stable labels through `perf.measure` and `perf.measureAsync`.
+- `metabrowser.perf` is the [performance recorder](../../arch-web-performance.md), with
+  `report()`, `responsiveness()`, `copy()`, `download()`, and `reset()`; plugins may add
+  stable labels through `perf.measure` and `perf.measureAsync`.
 - `metabrowser.debug`, from `app.js`, holds `clearFileCache(path?)`, `selectFile(path)`,
   and `pullPage()`, and `metabrowser.bench` exists only once the serving benchmark’s
   probe, `devtools/bench-browser-probe.js`, is evaluated.
@@ -221,6 +243,10 @@ show it.
   late otherwise. Mustache, then Highlight.js, start through `whenIdle` with
   `PREFETCH_IDLE_TIMEOUT_MS` as the ceiling; a plugin that needs Mustache sooner demands
   the same `mustache` bundle, so it loads once.
+  A pull request’s page whose description carries a guide prefetches Guided Review’s
+  module, `builtin_plugins/github/guided-review.js`, with the guide’s first step, and a
+  stack’s page with a guide does too (`readGuideAhead` in `pull-page.js` and
+  `stack-page.js`; the cost is in `guide-reads.js`).
 - **On demand:** fetched the first time something needs it, for code that is large,
   narrowly used, or both: the bundles in `on_demand_script_bundles` in `server.py`.
 - **Inline, page-specific:** written into the shell of the pages that use it and of no
@@ -250,10 +276,12 @@ A bundle can instead be one ES module, `{module: url}`, for a library whose buil
 imports its own parts by relative specifiers: `ensureModule(name)` imports it once and
 resolves to its namespace, and the browser fetches only the parts a caller reaches.
 Mermaid is one, and its chunks are fetched unstamped beside the stamped entry, and
-answered immutable all the same, because each one’s name is a hash of its content
-(`_SELF_NAMED_STATIC` in `server.py`). KPress’s diagram renderer and controls are two
-more, `kpress-diagrams` and `kpress-diagram-controls`, published at the stamped URLs a
-render’s manifest names, so they share the document’s one KPress runtime.
+answered immutable within the versioned graph namespace (`_SELF_NAMED_STATIC` in
+`server.py`). Its reviewed standalone sanitizer lives beside the chunks; the complete
+graph changes namespace when that replacement changes (`devtools/vendor_assets.py`).
+KPress’s diagram renderer and controls are two more, `kpress-diagrams` and
+`kpress-diagram-controls`, published at the stamped URLs a render’s manifest names, so
+they share the document’s one KPress runtime.
 KPress loads through `loadKpressAssets` in `static/plugin-sdk.js` instead: its
 stylesheets first, then the import map the KPress asset manifest carries, when it has
 one, then the manifest’s module and classic entry points as scripts, with its
@@ -293,8 +321,8 @@ Their files are startup scripts, so this section holds what their comments would
 ### Justifying a Tier
 
 State the measurement, taken in a real browser against a real corpus, as
-[rendering large content](../../large-content-rendering.md) requires for size limits,
-and record it beside the constant that makes the decision.
+[rendering large content](../../arch-large-content-rendering.md) requires for size
+limits, and record it beside the constant that makes the decision.
 `startup_script_requests` and `startup_script_transfer_kb` in
 [`performance-budgets.toml`](../../../explorations/performance-loop/performance-budgets.toml)
 bound the eager tier, and `devtools/check_startup_scripts.py` applies both on every
@@ -310,15 +338,25 @@ them; the note beside the budget says why.
 | Asset | Tier | Decided at | Measurement |
 | --- | --- | --- | --- |
 | Core shell modules | Eager | The shell template’s script tags in `server.py` | The note beside the startup gates in `performance-budgets.toml` |
-| Search, Help, keyboard, Git, and Pulls tools | On demand, once the first tree is usable; Pulls only in a shell that drew the tab | `shell-tools` in `on_demand_script_bundles` | The same note |
+| Search, Help, keyboard, Git, Pulls, and Refresh tools | On demand, once the first tree is usable; Pulls only in a shell that drew the tab | `shell-tools` in `on_demand_script_bundles` | The same note |
 | The event log’s reporter and its Details | On demand, with the shell’s tools once the first tree is usable, or at a page’s first wait or Details before then; requests answered before it loaded are read from Resource Timing | `event-reports`, and the last script of `shell-tools`, in `on_demand_script_bundles` | The comment beside the bundle in `server.py` |
+| How every menu closes | On demand, with the shell’s tools once the first tree is usable, or at the first menu opened before then | `menus.js` in `shell-tools`, and the SDK’s `menus.dismissible` in `filter-controls.js`, which forwards to it | The comment beside `menus_url` in `server.py` |
+| Remote images and default diff layout preferences | On demand, when the Metabrowser menu opens | `settings-menu` in `on_demand_script_bundles` | The startup script budget surfaced the cost of binding the layout preference on every page |
 | The plugin shortcut queue | Eager, since a plugin can attach a key before the registry exists | `queueShortcut` in `plugin-sdk.js` | The comment beside it |
 | Line gutter, SDK view helpers, and the syntax service | On demand, beside the view compositor and before any plugin code | `sdk-views` | [exp-037](../../../explorations/performance-loop/experiments/exp-037-startup-imports-and-loading-tiers-for-v012.md) |
 | A file’s and a folder’s view header | On demand, beside the view compositor and the SDK view helpers | `view-header` | The comment beside the bundle in `server.py` |
 | A page’s file watches on its event stream | On demand, at a view’s first `metabrowser.watchFile` (a table, or a container whose children the tree read); `app.js` keeps only the stream’s connection and forwards `file.changed` | `file-watches` in `on_demand_script_bundles` | The comment beside the bundle in `server.py`; the startup budget had 295 bytes left when it was written (2026-11-20) |
+| Structured Tree renderer and preview helpers | On demand when a view requests the Tree library | `loadStructuredTree` in `plugin-sdk.js` loads the `structured-tree` script bundle and stylesheet | The shared scripts and stylesheet measured 10.0 KiB gzipped on 2026-11-26. Folder startup uses none of them. |
+| Shared structured expansion planner | On demand at the first structured Values or Tree mount | `structured-node-table.js` imports the ES module; `loadStructuredTree` imports the same canonical URL and wraps the classic renderer | 1,820 bytes gzipped on 2026-11-29. `tests/test_structured_initial_expansion_chrome.py` checks one module fetch after both modes in the file and Markdown entry points. |
+| Structured node table | On demand at the first structured Table mount | `mountStructuredNodeTable` in `plugin-sdk-views.js` | The startup-script check enforces the eager budget without fetching the table module on a folder load |
+| Embedded structured views | The Markdown placement code loads when the document offers an excerpt. The shared view and its reader load when a disclosure opens. | `fenced-views.js`, `structured-disclosure.js`, and `mountStructuredExcerpt` in `plugin-sdk-views.js` | The two Markdown modules total 1.8 KiB gzipped. The shared view measures 1.6 KiB gzipped, sampled on 2026-11-26. |
 | Pull-request routes and page host | Eager at a `/pull/` address; on demand otherwise | `PULL_PAGE_STARTUP_SCRIPTS`, `pull-route` | exp-037 |
 | The watch on a revision’s file ages, and the clause it adds to a filtered count | On demand, the first time a response says the ages are not all in (`dating`, `partial`, `failed`); not offered to a page whose Git cannot read them | `revision-ages` in `on_demand_script_bundles`, when the pin’s Git can date files | The comment beside the bundle in `server.py`: it was a startup script of every pin’s shell, 4,940 bytes (1,896 gzipped) |
-| GitPath wire codec | Eager on a pin’s shell, the only page whose addresses spell it | `PIN_STARTUP_SCRIPTS` | exp-037 |
+| GitPath wire codec | Eager on a pin’s shell, the only page whose addresses spell it; elsewhere it comes with the repository links | `PIN_STARTUP_SCRIPTS`; the first script of `repository-links` | exp-037; the comment beside the bundle in `server.py` |
+| What a link in authored text opens | On demand, on a page with a GitHub repository’s identity, beside the text that holds one: a Markdown render, a pull request’s text, a commit’s message, or a rendered diff | `repository-links` in `on_demand_script_bundles`, reached through `metabrowser.loadRepositoryLinks()` | The comment beside the bundle in `server.py` |
+| Registering a link for its card, on every page, and loading the card at the first rest ([Tooltips on Links](../../design-system.md#tooltips-on-links)) | On demand, with the SDK view helpers every view already loads; it keeps each registration, while the page keeps its root, until a pointer rests on one, and reads where an outside link goes for itself and for the card | `previewLink`, `forgetPreview`, `disposePreviews`, and `outsideAddress` in `plugin-sdk-views.js` (`sdk-views`) | The comment beside them; `server.py`’s `link-previews` bundle has the measurement |
+| The link card: the registry of in-app links, the pointer listener, the intent timer, the providers, and the renderer | On demand, at a page’s first pointer rest on a registered link, and never with the resolver, whose wait every surface’s first render shares: measured, a first rest’s card still comes up in every rest’s window, and preloading it in idle time would cost every page with a link its bytes | `link-previews` in `on_demand_script_bundles`: `link-previews.js`, as `window.MetabrowserLinkPreviews`, then `link-preview-providers.js`, which registers with it | The comment beside the bundle in `server.py` |
+| Opening a pull request’s, the list’s, or a commit’s page in place from a link | Eager only as `metabrowser.navigation.openRoute`, one line that asks the tab controller; the opener arrives with the shell tools | `openRoute` in `navigation.js` and `main-tabs.js` (`shell-tools`) | The 2026-11-26 note on `startup_script_transfer_kb` in `performance-budgets.toml` |
 | The pin guard | Inline on a pin’s shell, before any script can fetch. On demand on the working-tree page of a checkout, with the ref selector that can make its server serve a revision, so a folder’s first paint carries none of it | `_SOURCE_PIN_GUARD_SCRIPT`; `source-ref-selector` in `on_demand_script_bundles` | The comment beside the bundle |
 | Chart.js and its plugins | On demand, at the first chart | `chart` | The comment beside it |
 | Mermaid, and KPress’s modules that draw its diagrams | On demand, at the first rendered document or `.mmd` file with a diagram; Mermaid then fetches only the chunks of the diagram types drawn | `mermaid`, `kpress-diagrams`, and `kpress-diagram-controls` (module bundles), and `drawDiagrams` in `builtin_plugins/markdown/place-rendered.js` | The comment beside the bundle in `server.py`, and `TOTAL_CAP_BYTES` in `devtools/vendor_assets.py` |

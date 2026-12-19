@@ -398,7 +398,7 @@ def test_project_corpus_materializes_linked_install_roots(
 def test_markdown_summary_prints_the_recorded_row(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """`--markdown` prints docs/scale-benchmark.md's row from a result of the saved shape."""
+    """`--markdown` prints docs/benchmark-scale.md's row from a result of the saved shape."""
 
     result = {
         "corpus": {"files": 100_000},

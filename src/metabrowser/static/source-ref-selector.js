@@ -1,10 +1,11 @@
 // The branch and tag selector of a served mirror, and of a served checkout.
 //
 // A page on a mirror's pin shows a compact button naming the ref it was rendered for.
-// Opening it lists every one of the mirror's branches or tags from GET /api/source/refs,
-// the default branch first and then newest first, with the served ref marked, narrowed
-// by a filter box. The list draws only the rows near its view (`drawWindow`), so what it
-// draws costs the same over ten thousand branches as over ten. Choosing a ref
+// Opening it lists the mirror's branches or tags from GET /api/source/refs. Primary and
+// default branches come first. Each branch group and the tag list sort newest first,
+// and the served ref is marked. A filter box narrows either list. The list draws only
+// the rows near its view (`drawWindow`), so what it draws costs the same over ten
+// thousand branches as over ten. Choosing a ref
 // switches the served pin with POST /api/source/pin -- a same-origin JSON request
 // behind the server's guard -- and names the page's own /view/ address, so the answer
 // says where the page goes: the same file or folder when the new revision has it,
@@ -16,24 +17,53 @@
 // checked out. What a checkout adds is told by the page (`METABROWSER_SOURCE_CHECKOUT`)
 // and by the listing:
 //
-// - a Working tree row above the refs, the live files on disk, which is what a folder
-//   opens on and the only choice that is not a ref. It names the folder by its path, and
-//   has no commit or age: what is on disk is not one commit. The checked-out branch is a
-//   ref like any other and shows its last commit, so it is marked "checked out", not
-//   "current";
-// - a third list, Remotes, its remote-tracking branches, beside its own branches and
+// - a first tab, Working tree, before Branches, Remotes, and Tags: the live files on
+//   disk, which is what a folder opens on and the only choice that is not a ref. Its
+//   panel is one entry, which names the branch `HEAD` is on, or the commit a detached
+//   `HEAD` is at, and the folder by its path. Choosing it switches the page to the files
+//   on disk and changes nothing on disk: the branch is whichever one is checked out. A
+//   press on the tab itself does the same from a page that shows a ref (`pressKind`);
+//   an arrow key onto the tab only shows its panel, as it does for every tab, so moving
+//   along the tabs never leaves the page;
+// - words in its row before the branch while the page shows those files: "Working tree",
+//   a dot, and the branch or detached commit. A page that shows a ref names the ref alone,
+//   as a mirror's does, so the words are there exactly when the files are the ones on disk
+//   (`describe`, docs/design-system.md, "The Ref Selector"). The checked-out branch is a
+//   ref like any other in Branches, where it shows its last commit, so it is marked
+//   "checked out", not "current";
+// - that branch kept up to date: the page watches the checkout's `HEAD` on its event
+//   stream (`HEAD_WATCH_PATH`, metabrowser/file_watches.py), and when a terminal or an
+//   agent checks out another branch, detaches `HEAD`, or commits, asks where it is now
+//   (`headChanged`) and names it in the row and the tab's entry, in place, with no reload;
+// - a list more, Remotes, its remote-tracking branches, beside its own branches and
 //   its tags;
 // - an offer to reload when the server comes to serve something else, which a mirror's
-//   freshness row makes and a checkout's page has no such row to make.
+//   freshness row makes and a checkout's page has no such row to make;
+// - its origin's branches and tags from a store Metabrowser keeps beside the checkout
+//   (`origin` in the listing; metabrowser/checkout_store.py). Once that store exists, the
+//   Remotes list has the origin's branches as Metabrowser last fetched them, in place of
+//   the checkout's own `origin/*`, and the Tags list the origin's tags. Their compact
+//   age names the last successful fetch; shared status controls show work and failures.
+//   The origin's default branch
+//   is marked. A row there whose branch the reader's own checkout has
+//   at another commit, or not at all, says so (`ownDifference`): "yours differs" where
+//   the checkout's own `origin/<branch>` is not where the origin's is, which is a branch
+//   the reader has not fetched since it moved, or has pushed since. Entering an
+//   origin-backed list asks for a real background fetch, sharing one already running.
+//   Filters and polls only read. Cached refs stay usable, with shared operational
+//   progress/failure UI and the last successful fetch's compact age.
 //
-// The selector chooses what the Files tab shows and nothing else, so it leads that tab's
-// toolbar row, beside Group by, where the server draws its button (server.py); the Pulls
-// and Commits tabs do not follow it. Each listed ref shows its commit as the history
-// does, Git's short ID in the commit-ID face, and the commit's age by the shared
-// formatter (docs/design-system.md, "Age").
+// The selector chooses the revision the Files and Commits tabs both show: the server's
+// one source session, whose files the tree reads and whose history the graph walks
+// (`session_git_location` in git/routes.py). The server draws its one row under the tabs,
+// above both tabs' toolbars, and it hides under Pulls, which has its own scope (server.py,
+// static/main-tabs.js). A switch keeps the reader on the tab it was made from
+// (`switchTo`). Each listed ref shows its commit as the history does, Git's short ID in
+// the commit-ID face, and the commit's age by the shared formatter (docs/design-system.md,
+// "Age").
 //
 // A branch that is the head of a pull request shows it on a second line: its state's
-// icon, its number, and its title, from the listing's `pulls`, which the server reads from
+// icon, its title, and its number, from the listing's `pulls`, which the server reads from
 // what the repository's provider has cached and never fetches. The filter finds a branch
 // by its pull request's number or title too, which the server does, so the list the page
 // shows is the server's. While the provider is still filling its cache the listing says
@@ -50,6 +80,7 @@
 (() => {
   const REFS_ROUTE = "/api/source/refs";
   const PIN_ROUTE = "/api/source/pin";
+  const REFRESH_ROUTE = "/api/source/refresh";
   const VIEW_PREFIX = "/view/";
   // A mirror keeps its origin's branches where a checkout keeps a remote's: it has no
   // branches of its own, so they are simply its branches.
@@ -57,8 +88,24 @@
   const TAG_PREFIX = "refs/tags/";
   const LOCAL_BRANCH_PREFIX = "refs/heads/";
   const REMOTE_PREFIX = "refs/remotes/";
+  // What a checkout's row says before the branch its files on disk are on, and the name of
+  // the tab that shows them (docs/design-system.md, "The Ref Selector"). server.py draws
+  // the same words at first paint (`_source_ref_label_html`).
   const WORKING_TREE = "Working tree";
+  const WORKING_TREE_TIP = "The files on disk, live.";
+  // The list that is the working tree's, as the refs route names it (`WORKING_TREE_KIND`
+  // in metabrowser/source_routes.py): it has no refs, and answers where `HEAD` is.
+  const WORKING_TREE_KIND = "working_tree";
+  // The path a page watches to hear that the checkout's `HEAD` moved
+  // (`HEAD_WATCH_PATH` in metabrowser/file_watches.py, which says what it costs).
+  const HEAD_WATCH_PATH = ".git/HEAD";
   const PULL_HEAD = /^refs\/pull\/([1-9][0-9]{0,9})\/head$/;
+  // The Commits tab's id among the main tabs (static/main-tabs.js, `MAIN_TABS`), and the
+  // history entry's state that is the tab's own landing: it has no address of its own, so
+  // a page reloaded on `/view/` with this state opens on Commits at its newest commit
+  // (main-tabs.js, `openMainTab`; app.js, `isGitHistoryLanding`).
+  const COMMITS_TAB = "git";
+  const COMMITS_LANDING = Object.freeze({ gitLanding: true });
   // Typing narrows the list through the server, which reads the mirror's refs once per
   // request; waiting for a short pause in typing asks once per word, not per key.
   const FILTER_DELAY_MS = 150;
@@ -72,8 +119,7 @@
   const PULL_MORE_LIMIT = 5;
   // What the list says beside a filter's finds while the server has cached only some of the
   // repository's pull requests: a number or a title may match more branches than it lists.
-  const PULLS_INCOMPLETE =
-    "Pull requests are not all cached yet, so a number or title may match more branches.";
+  const PULLS_INCOMPLETE = "Some pull requests are unavailable to this search.";
   // Rows drawn beyond the list's view on either side, so a scroll or a key finds the next
   // rows drawn already. The list draws the rows in its view and these, whatever the
   // listing holds, and places each by its index over a box as tall as all of them
@@ -97,19 +143,47 @@
     tag: "tags",
     remote: "remote branches",
   });
-  /** @type {Readonly<Record<MetabrowserSourceRefKind, string>>} */
-  const KIND_LABEL = Object.freeze({ branch: "Branches", tag: "Tags", remote: "Remotes" });
-  /** The lists each subject has; the listing says the same in `kinds`.
-   * @type {readonly MetabrowserSourceRefKind[]} */
+  /** @type {Readonly<Record<MetabrowserSourceListKind, string>>} */
+  const KIND_LABEL = Object.freeze({
+    working_tree: WORKING_TREE,
+    branch: "Branches",
+    remote: "Remotes",
+    tag: "Tags",
+  });
+  /** The lists each subject has, in the order of its tabs; the listing says the same in
+   * `kinds`.
+   * @type {readonly MetabrowserSourceListKind[]} */
   const MIRROR_KINDS = Object.freeze(["branch", "tag"]);
-  /** @type {readonly MetabrowserSourceRefKind[]} */
-  const CHECKOUT_KINDS = Object.freeze(["branch", "tag", "remote"]);
+  /** @type {readonly MetabrowserSourceListKind[]} */
+  const CHECKOUT_KINDS = Object.freeze([WORKING_TREE_KIND, "branch", "remote", "tag"]);
+
+  /**
+   * The tab a list opens on: the one that holds what the page shows. A checkout's page
+   * on its files opens on Working tree, and a page on a ref on that ref's list; a commit
+   * or a pull request's head, which no list holds, on Branches. Pure.
+   *
+   * @param {MetabrowserSourcePage | null} shown
+   * @param {boolean} checkout
+   * @returns {MetabrowserSourceListKind}
+   */
+  function openKind(shown, checkout) {
+    if (shown === null) {
+      return checkout ? WORKING_TREE_KIND : "branch";
+    }
+    const ref = shown.ref ?? "";
+    if (ref.startsWith(TAG_PREFIX)) {
+      return "tag";
+    }
+    // A mirror's branches are its origin's, kept as remote-tracking ones.
+    return checkout && ref.startsWith(REMOTE_PREFIX) ? "remote" : "branch";
+  }
 
   /**
    * What the button says for the ref and commit a page was rendered for. Pure.
    *
-   * *checkout* is whether the page is a checkout's. Its page with no pin shows the
-   * working tree; its branches are its own, and a remote's keep the remote's name.
+   * *checkout* is whether the page is a checkout's: its branches are its own, and a
+   * remote's keep the remote's name. A page with no pin is a checkout's working tree,
+   * which `describe` names by where `HEAD` is.
    *
    * @param {MetabrowserSourcePage | null} shown
    * @param {boolean} [checkout]
@@ -150,10 +224,51 @@
     }
     const record = /** @type {Record<string, unknown>} */ (value);
     return (
-      (record.kind === "branch" || record.kind === "tag" || record.kind === "remote") &&
+      (record.kind === "branch" ||
+        record.kind === "tag" ||
+        record.kind === "remote" ||
+        record.kind === WORKING_TREE_KIND) &&
       typeof record.query === "string" &&
       Array.isArray(record.refs)
     );
+  }
+
+  /**
+   * What a row of the origin's branches says where the reader's own remote-tracking
+   * branch is not at the row's commit, or `null` where it is. Pure.
+   *
+   * The row is the origin's branch as Metabrowser last fetched it into its own store;
+   * the checkout's `origin/<branch>` is where the reader's own last fetch left it. The
+   * server says only that the two differ, and where the checkout's is: which is ahead
+   * needs a walk of the history between them, which the listing does not make. The
+   * commits' dates are in the listing, so the tooltip says which was committed later.
+   *
+   * @param {MetabrowserSourceRef} row
+   * @returns {{text: string, tip: string} | null}
+   */
+  function ownDifference(row) {
+    const own = row.checkout;
+    if (own === undefined || own === null) {
+      return null;
+    }
+    if (own.commit === null) {
+      return {
+        text: "not in checkout",
+        tip: `Your checkout has no ${row.name} of its own. This row is the origin's, as last fetched.`,
+      };
+    }
+    const mine = own.committed_at;
+    const theirs = row.committed_at;
+    const where =
+      mine === null || theirs === null || mine === theirs
+        ? "another commit"
+        : mine < theirs
+          ? "an earlier commit by date"
+          : "a later commit by date";
+    return {
+      text: "yours differs",
+      tip: `Your checkout's ${row.name} is at ${where}. This row is the origin's, as last fetched.`,
+    };
   }
 
   /**
@@ -164,15 +279,49 @@
    */
   function describe(state) {
     const checkout = state.checkout === true;
-    const label = shownLabel(state.shown, checkout);
-    const plural = KIND_PLURAL[state.kind];
+    // Whether the page shows a checkout's files on disk, which its row says in words
+    // before the branch or commit `HEAD` is on. Any other page, a mirror's or a
+    // checkout's, shows a ref and names it alone.
+    const onDisk = checkout && state.shown === null;
+    // Where the working tree's `HEAD` is, as the page or the last listing said: the
+    // tab's entry names it whatever the page shows.
+    const headBranch = checkout ? state.workingBranch || undefined : undefined;
+    const headCommit =
+      checkout && headBranch === undefined ? state.workingCommit || undefined : undefined;
+    const workingBranch = onDisk ? headBranch : undefined;
+    const workingCommit = onDisk ? headCommit : undefined;
+    const label = workingBranch
+      ? { kind: "Branch", name: workingBranch }
+      : workingCommit
+        ? { kind: "Commit", name: window.MetabrowserFormatters.shortCommit(workingCommit) }
+        : onDisk
+          ? null
+          : shownLabel(state.shown, checkout);
+    // The working tree's detached commit is the ID alone: the word before it says what it is.
+    const refText =
+      label === null
+        ? ""
+        : workingCommit || label.name === ""
+          ? label.name || label.kind
+          : `${label.kind}: ${label.name}`;
+    const viewLabel = onDisk ? WORKING_TREE : null;
+    const viewTip = !onDisk
+      ? null
+      : workingBranch
+        ? `${WORKING_TREE_TIP} The checkout is on ${workingBranch}.`
+        : workingCommit
+          ? `${WORKING_TREE_TIP} HEAD is detached at ${label?.name}.`
+          : WORKING_TREE_TIP;
+    const ofTree = state.kind === WORKING_TREE_KIND;
+    // The working tree's tab lists no refs, so it has no plural and no filter.
+    const plural = state.kind === WORKING_TREE_KIND ? "" : KIND_PLURAL[state.kind];
     const listing = state.listing;
     // A mirror's branch is its origin's, a remote chip; a checkout's own is a local one.
     const chip =
       state.kind === "tag" ? "tag" : state.kind === "branch" && checkout ? "local" : "remote";
     /** @type {MetabrowserSourceRefSelectorModel["rows"]} */
     const rows =
-      listing === null
+      listing === null || ofTree
         ? []
         : listing.refs.map((row) => ({
             name: row.name,
@@ -183,6 +332,7 @@
             checkedOut: row.checked_out === true,
             current: row.current,
             chip,
+            own: ownDifference(row),
             pulls: (row.pulls ?? []).map((pull) => ({
               number: pull.number,
               title: pull.title,
@@ -191,22 +341,21 @@
             // How many the branch heads, of which the row lists the first few.
             pullsTotal: row.pulls_total ?? row.pulls?.length ?? 0,
           }));
+    // The working tree's entry is drawn from what the page knows and has no list to find empty.
     let note = "";
-    if (state.loading && listing === null) {
-      note = `Loading ${plural}…`;
-    } else if (listing !== null && listing.refs.length === 0) {
+    if (!ofTree && listing !== null && listing.refs.length === 0) {
       note =
         listing.query === ""
           ? `The ${checkout ? "checkout" : "mirror"} has no ${plural}.`
           : `No ${plural} match.`;
     }
-    // The working tree is a checkout's alone, and is no ref: it is listed whatever the
-    // list and the filter show, named by the folder's path. Until the first listing says
-    // whether it is served, the page does: a checkout's page with no pin shows it. The
-    // branch it is on is not repeated here: the Branches list marks it "checked out".
+    // The working tree is a checkout's alone, and is no ref: the one entry of its own tab,
+    // named by the branch or commit `HEAD` is on and by the folder's path. Until the first
+    // listing says whether it is served, the page does: a checkout's page with no pin
+    // shows it.
     const tree = listing?.working_tree ?? null;
     const location = tree?.location ?? "";
-    // The folder's own name, which the row keeps whole: the path ends with it, in the
+    // The folder's own name, which the entry keeps whole: the path ends with it, in the
     // platform's separator, except at the home directory, whose path is `~` alone.
     const name = tree?.name ?? "";
     const cut = name !== "" && location.endsWith(name) ? location.length - name.length : 0;
@@ -215,6 +364,9 @@
       ? null
       : {
           current: tree !== null ? tree.current : state.shown === null,
+          branch: headBranch ?? null,
+          commit:
+            headCommit === undefined ? null : window.MetabrowserFormatters.shortCommit(headCommit),
           location,
           directory: location.slice(0, cut),
           base: location.slice(cut),
@@ -227,19 +379,56 @@
     if (pullsReady && listing?.pull_requests?.complete === false && state.query !== "") {
       note = note === "" ? PULLS_INCOMPLETE : `${note} ${PULLS_INCOMPLETE}`;
     }
+    // Local lists never inherit an origin operation. A successful fetch is an age;
+    // activity and failure use the same operational component as other navigation.
+    /** @type {MetabrowserSourceRefSelectorModel["origin"]} */
+    let origin = null;
+    const store = listing?.origin ?? null;
+    if (store !== null && originKind(state.kind, checkout)) {
+      origin = {
+        fetchedAt: store.last_fetch_at,
+        operation: originOperation(
+          store,
+          state.originRequesting === true,
+          state.originError?.text ?? null,
+        ),
+      };
+    }
+    /** @type {MetabrowserSourceRefSelectorModel["progress"]} */
+    let progress = null;
+    if (!ofTree && state.open) {
+      if (state.loading && listing === null) {
+        progress = "missing";
+      } else if (
+        origin?.operation?.state !== "working" &&
+        (state.loading ||
+          (state.query !== "" &&
+            state.listingConfirmed &&
+            listing?.pull_requests?.refreshing === true))
+      ) {
+        progress = "updating";
+      }
+    }
     return {
-      button: label.name === "" ? label.kind : `${label.kind}: ${label.name}`,
+      button:
+        viewLabel === null ? refText : refText === "" ? viewLabel : `${viewLabel} · ${refText}`,
+      viewLabel,
+      viewTip,
+      refText,
       // A pull request's number, which the button sets in its own weight
-      // (docs/design-system.md, "Pull Request Numbers").
-      pullNumber: label.kind === "Pull request" ? label.name : null,
+      // (docs/project/architecture/arch-plugin-github-interface.md, "Pull Request Numbers").
+      pullNumber: label?.kind === "Pull request" ? label.name : null,
       // A bare commit's ID, which the button sets in the commit-ID face.
-      commitId: label.kind === "Commit" ? label.name : null,
+      commitId: label?.kind === "Commit" ? label.name : null,
       selectedRef:
-        label.kind === "Branch" || label.kind === "Tag" || label.kind === "Remote branch"
+        label !== null &&
+        (label.kind === "Branch" || label.kind === "Tag" || label.kind === "Remote branch")
           ? {
               name: label.name,
               label: label.name,
-              ref: state.shown?.ref ?? undefined,
+              ref: workingBranch
+                ? LOCAL_BRANCH_PREFIX + workingBranch
+                : (state.shown?.ref ?? undefined),
               kind:
                 label.kind === "Tag"
                   ? "tag"
@@ -252,13 +441,20 @@
       kind: state.kind,
       kinds: [...(listing?.kinds ?? (checkout ? CHECKOUT_KINDS : MIRROR_KINDS))],
       query: state.query,
-      filterLabel: pullsReady ? `Filter ${plural} or pull requests` : `Filter ${plural}`,
+      // The working tree's tab has one entry and nothing to filter.
+      filterLabel: ofTree
+        ? null
+        : pullsReady
+          ? `Filter ${plural} or pull requests`
+          : `Filter ${plural}`,
       pullRequests: listing?.pull_requests ?? null,
+      progress,
       loading: state.loading,
       switching: state.switching,
       workingTree,
       rows,
       note,
+      origin,
       error: state.error,
       removed: state.removed === true,
       stale:
@@ -267,6 +463,47 @@
           : state.stale === ""
             ? "The server now shows the working tree"
             : "The server now shows another revision",
+    };
+  }
+
+  /** Which lists read the origin, before the listing says whether a store exists.
+   * @param {MetabrowserSourceListKind} kind @param {boolean} checkout */
+  function originKind(kind, checkout) {
+    return kind === "tag" || kind === (checkout ? "remote" : "branch");
+  }
+
+  /** A successful fetch has no operational notice. Its timestamp stays the last
+   * successful fetch while another attempt runs or fails.
+   * @param {MetabrowserSourceRefOrigin} store
+   * @param {boolean} requesting
+   * @param {string | null} error
+   * @returns {MetabrowserOperationalStatus | null} */
+  function originOperation(store, requesting, error) {
+    if (requesting || (error === null && store.refreshing)) {
+      return { state: "working", text: "Fetching origin refs…", busy: true, action: null };
+    }
+    const outcome = store.last_outcome?.outcome;
+    const successful =
+      outcome === undefined || outcome === "succeeded" || outcome === "default_branch_unknown";
+    if (error === null && store.state === "ready" && successful) {
+      return null;
+    }
+    const paused =
+      error === null && (outcome === "cancelled" || outcome === "refreshing_elsewhere");
+    const text =
+      error ??
+      (outcome === "cancelled"
+        ? "Origin refresh stopped."
+        : outcome === "refreshing_elsewhere"
+          ? "Another Metabrowser is refreshing the origin."
+          : store.state === "ready"
+            ? "Could not refresh origin refs."
+            : "Origin unavailable. Showing checkout refs.");
+    return {
+      state: paused ? "paused" : "failed",
+      text,
+      busy: false,
+      action: { label: "Retry", disabled: false },
     };
   }
 
@@ -406,6 +643,7 @@
       (pa?.state ?? null) !== (pb?.state ?? null) ||
       pa?.complete !== pb?.complete ||
       pa?.refreshing !== pb?.refreshing ||
+      JSON.stringify(a.origin ?? null) !== JSON.stringify(b.origin ?? null) ||
       JSON.stringify(a.working_tree) !== JSON.stringify(b.working_tree)
     ) {
       return false;
@@ -421,6 +659,7 @@
         x.default !== y.default ||
         x.checked_out !== y.checked_out ||
         x.current !== y.current ||
+        JSON.stringify(x.checkout ?? null) !== JSON.stringify(y.checkout ?? null) ||
         (x.pulls_total ?? 0) !== (y.pulls_total ?? 0) ||
         pullsSignature(x.pulls ?? []) !== pullsSignature(y.pulls ?? [])
       ) {
@@ -463,7 +702,8 @@
         x.default !== y.default ||
         x.checkedOut !== y.checkedOut ||
         x.current !== y.current ||
-        x.chip !== y.chip
+        x.chip !== y.chip ||
+        (x.own?.tip ?? "") !== (y.own?.tip ?? "")
       ) {
         return false;
       }
@@ -523,22 +763,22 @@
   /**
    * Why a switch was refused, the way the selector says it.
    *
-   * @param {number} status
    * @param {unknown} body
    * @param {boolean} checkout Whether the refs are a checkout's, which fetches nothing.
    */
-  function switchFailure(status, body, checkout) {
+  function switchFailure(body, checkout) {
     const record = /** @type {{code?: unknown} | null} */ (
       body !== null && typeof body === "object" ? body : null
     );
     const code = record !== null && typeof record.code === "string" ? record.code : "";
     if (code === "selection_pending") {
-      return "The mirror is fetching that ref; choose it again when the fetch ends.";
+      return "That branch or tag is still being fetched. Choose it again shortly.";
     }
     if (code === "selection_not_found") {
-      return `That ref is no longer in the ${checkout ? "checkout" : "mirror"}.`;
+      return `That branch or tag is no longer in the ${checkout ? "checkout" : "mirror"}.`;
     }
-    return `Could not switch (${code || `HTTP ${status}`}).`;
+    // The status and code are the answer's, for an agent (docs/design-system-messages.md).
+    return "Could not switch. Try again.";
   }
 
   /**
@@ -546,12 +786,16 @@
    *
    * *options.shown* is the pin and ref the page was rendered for, which the server
    * writes into a pin's page. A switch that leaves the server serving exactly that
-   * only closes the selector; any other answer opens where the server says.
+   * only closes the selector; any other answer opens the new revision on the tab
+   * `deps.tab` names: Files where the server says, Commits at its own landing.
    * *options.checkout* is whether the page is a checkout's: with no pin it shows the
-   * working tree, which is then what a switch is compared with.
+   * working tree, which is then what a switch is compared with. *options.workingBranch*
+   * is the branch the working tree is on, and *options.workingCommit* the commit a
+   * detached `HEAD` is at, which its row names (server.py writes both on the row); each
+   * listing, and each ask `headChanged` makes, says them again.
    *
    * @param {MetabrowserSourceRefSelectorDependencies} deps
-   * @param {{shown?: MetabrowserSourcePage | null, checkout?: boolean}} [options]
+   * @param {{shown?: MetabrowserSourcePage | null, checkout?: boolean, workingBranch?: string, workingCommit?: string}} [options]
    */
   function createSelector(deps, options = {}) {
     const checkout = options.checkout === true;
@@ -559,13 +803,23 @@
     const state = {
       shown: options.shown ?? null,
       open: false,
-      kind: "branch",
+      kind: openKind(options.shown ?? null, checkout),
       query: "",
       listing: null,
+      listingConfirmed: false,
       loading: false,
       switching: false,
       error: null,
-      ...(checkout ? { checkout, stale: null } : {}),
+      originRequesting: false,
+      originError: null,
+      ...(checkout
+        ? {
+            checkout,
+            workingBranch: options.workingBranch,
+            workingCommit: options.workingCommit,
+            stale: null,
+          }
+        : {}),
     };
     // Each listing request takes the next number; only the newest one's answer counts,
     // so a slow answer to an older filter never replaces a newer one. A newer request,
@@ -574,11 +828,28 @@
     let requested = 0;
     /** @type {AbortController | null} */
     let inflight = null;
+    // The ask for where `HEAD` is that a closed list makes (`headChanged`).
+    /** @type {AbortController | null} */
+    let headInflight = null;
     /** @type {unknown} */
     let filterTimer = null;
     /** The wait before the next ask for pull requests the server was still filling. */
     /** @type {unknown} */
     let pullsTimer = null;
+    // Each opening or tab choice owns its continuation. An old listing cannot ask
+    // for a fetch after the chooser closed and reopened on a different list.
+    let originVisit = 0;
+    // A visit consumes its fetch intent on its first authoritative listing, even
+    // when typing superseded the initial request. Later reads cannot consume it twice.
+    let originEntryPending = false;
+    /** @type {AbortController | null} */
+    let originInflight = null;
+    /** @type {Promise<void> | null} */
+    let originRequest = null;
+    // An ask to read again while a list the reader waits on was loading. A watch
+    // cannot rely on a manual plan's separate Files read, even when both ask again.
+    /** @type {boolean | null} */
+    let queuedFilesCovered = null;
     let disposed = false;
 
     function render() {
@@ -604,18 +875,85 @@
     function abortInflight() {
       inflight?.abort();
       inflight = null;
+      // A listing reads `HEAD` afresh, so it answers what the closed list's ask would.
+      headInflight?.abort();
+      headInflight = null;
     }
 
-    /** Ask again after PULLS_POLL_MS while the server fills its pull requests. */
-    function watchPulls() {
-      clearPullsTimer();
-      if (disposed || !state.open || state.listing?.pull_requests?.refreshing !== true) {
+    function abortOrigin() {
+      originInflight?.abort();
+      originInflight = null;
+      originRequest = null;
+      state.originRequesting = false;
+      state.originError = null;
+    }
+
+    /**
+     * Take where the working tree's `HEAD` is from a listing: the branch, or the commit a
+     * detached `HEAD` is at. The server reads it when it answers, so a branch checked out
+     * in a terminal since the page was drawn is named in the row and the tab's entry.
+     *
+     * @param {MetabrowserSourceRefListing | null} listing
+     * @param {boolean} filesCovered Whether the same refresh plan also reads Files.
+     */
+    function takeHead(listing, filesCovered) {
+      const tree = listing?.working_tree;
+      if (!tree) {
         return;
       }
+      const branch = tree.head_name ?? undefined;
+      const commit = tree.head_commit ?? undefined;
+      const moved =
+        (state.workingBranch !== undefined || state.workingCommit !== undefined) &&
+        (branch !== state.workingBranch ||
+          (state.workingCommit !== undefined && commit !== state.workingCommit));
+      state.workingBranch = branch;
+      state.workingCommit = commit;
+      if (state.shown === null && tree.current && (branch !== undefined || commit !== undefined)) {
+        deps.workingTreeObserved?.(moved, filesCovered);
+      }
+    }
+
+    /** @param {number} ticket @param {MetabrowserSourceListKind} kind @param {string} query */
+    function ownsRead(ticket, kind, query) {
+      return (
+        !disposed &&
+        state.open &&
+        ticket === requested &&
+        kind === state.kind &&
+        query === state.query
+      );
+    }
+
+    /**
+     * @param {boolean} quiet
+     * @param {boolean} filesCovered
+     * @param {number} delayMs
+     * @param {string | undefined} retryQuery A retry belongs to the query that requested it.
+     */
+    function scheduleRead(quiet, filesCovered, delayMs, retryQuery) {
+      const ticket = requested;
+      const { kind } = state;
       pullsTimer = deps.schedule(() => {
+        if (!ownsRead(ticket, kind, retryQuery ?? state.query)) {
+          return;
+        }
         pullsTimer = null;
-        void load(true);
-      }, PULLS_POLL_MS);
+        void load(quiet, filesCovered);
+      }, delayMs);
+    }
+
+    /** Ask again after PULLS_POLL_MS while the server fills its pull requests or fetches refs. */
+    function watchPulls() {
+      clearPullsTimer();
+      const filling =
+        state.listingConfirmed &&
+        (state.listing?.pull_requests?.refreshing === true ||
+          state.listing?.origin?.refreshing === true);
+      if (disposed || !state.open || !filling) {
+        return;
+      }
+      scheduleRead(true, false, PULLS_POLL_MS, undefined);
     }
 
     /**
@@ -623,8 +961,9 @@
      * shows nothing while it waits, and a refusal leaves the rows as they are.
      *
      * @param {boolean} [quiet]
+     * @param {boolean} [filesCovered]
      */
-    async function load(quiet = false) {
+    async function load(quiet = false, filesCovered = false) {
       // A quiet ask never stands in for one the reader waits on: a filter still in its
       // pause asks for itself, with what was typed, and a quiet ask that failed meanwhile
       // would have dropped it (mb-tjbm review A9).
@@ -647,7 +986,8 @@
       }
       const asked = { kind: state.kind, query: state.query };
       const params = new URLSearchParams({ kind: state.kind });
-      if (state.query !== "") {
+      // The working tree's tab has no filter, so what was typed in another's is not sent.
+      if (state.query !== "" && state.kind !== WORKING_TREE_KIND) {
         params.set("q", state.query);
       }
       /** @type {MetabrowserSourceRefListing | null} */
@@ -655,6 +995,8 @@
       /** @type {string | null} */
       let error = null;
       let gone = false;
+      /** @type {number | null} */
+      let retryMs = null;
       try {
         const response = await deps.request(
           "GET",
@@ -662,50 +1004,138 @@
           undefined,
           controller.signal,
         );
-        const refusal = /** @type {{code?: unknown, error?: unknown} | null} */ (
+        const refusal = /** @type {{code?: unknown, retry_after_s?: unknown} | null} */ (
           response.body !== null && typeof response.body === "object" ? response.body : null
         );
         if (response.status === 200 && isListing(response.body)) {
           listing = response.body;
+        } else if (response.status === 503 && refusal?.code === "source_refs_moved") {
+          const seconds = refusal.retry_after_s;
+          retryMs =
+            typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
+              ? seconds * 1000
+              : PULLS_POLL_MS;
         } else if (checkout && refusal?.code === "unsupported_for_subject") {
           // The server drew the row for a folder holding a `.git`, and Git does not take
           // that folder for a repository's root: there is nothing to choose among, so
           // the row goes, as the Commits tab does when discovery says the same.
           gone = true;
-        } else if (refusal?.code === "unsupported_git" && typeof refusal.error === "string") {
-          // The server's own words: which Git a checkout's revisions are read with.
-          error = refusal.error;
+        } else if (refusal?.code === "unsupported_git") {
+          // Which Git is needed, and why, is the answer's `error`, for an agent.
+          error = "Git on this machine is too old to list these. Update Git to see them.";
         } else {
-          error = `The ${KIND_PLURAL[state.kind]} could not be listed (HTTP ${response.status}).`;
+          // The status is the answer's, which the network panel shows.
+          error =
+            asked.kind === WORKING_TREE_KIND
+              ? "The working tree could not be read. Try again."
+              : `The ${KIND_PLURAL[asked.kind]} could not be listed. Try again.`;
         }
       } catch {
         error = "The server did not answer.";
       }
-      if (disposed || ticket !== requested) {
+      if (!ownsRead(ticket, asked.kind, asked.query)) {
         return;
       }
       inflight = null;
+      if (retryMs !== null) {
+        // Keep the last complete observation. A read collision authorizes another
+        // read, never an origin fetch or a replacement for the rows and age.
+        scheduleRead(quiet, filesCovered, retryMs, asked.query);
+        return;
+      }
       if (quiet) {
-        // A refusal, or an answer for a list the reader has since left, leaves the rows.
-        if (listing === null || asked.kind !== state.kind || asked.query !== state.query) {
+        // A refusal leaves the rows.
+        if (listing === null) {
+          const wasUpdating =
+            state.listingConfirmed &&
+            state.query !== "" &&
+            state.listing?.pull_requests?.refreshing === true;
+          state.listingConfirmed = false;
+          if (
+            error !== null &&
+            (state.originRequesting || state.listing?.origin?.refreshing) &&
+            state.originError?.source !== "request"
+          ) {
+            state.originError = {
+              source: "status",
+              text: "Origin refresh status is unavailable.",
+            };
+            render();
+          } else if (wasUpdating) {
+            render();
+          }
+          // A failed observation is terminal: keep cached rows and the shared Retry
+          // action instead of polling an unconfirmed operation indefinitely.
           return;
         }
         // Nothing moved, so nothing is drawn: the rows keep their focus, their tooltips,
         // and a press in progress (mb-tjbm review A2).
+        const recovered = state.originError?.source === "status";
+        const resumed =
+          !state.listingConfirmed &&
+          state.query !== "" &&
+          listing.pull_requests?.refreshing === true;
+        state.listingConfirmed = true;
+        if (recovered) {
+          state.originError = null;
+        }
         if (sameListing(state.listing, listing)) {
+          takeHead(listing, filesCovered);
+          if (recovered || resumed) {
+            render();
+          }
+          consumeOriginEntry();
           watchPulls();
           return;
         }
       }
       state.loading = false;
+      state.listingConfirmed = listing !== null;
+      if (listing !== null && state.originError?.source === "status") {
+        state.originError = null;
+      }
       state.listing = listing;
       state.error = error;
+      takeHead(listing, filesCovered);
       if (gone) {
         state.open = false;
         state.removed = true;
       }
       render();
+      if (listing !== null) {
+        consumeOriginEntry();
+      }
+      if (queuedFilesCovered !== null) {
+        const covered = queuedFilesCovered;
+        queuedFilesCovered = null;
+        void load(true, covered);
+        return;
+      }
       watchPulls();
+    }
+
+    function consumeOriginEntry() {
+      if (originEntryPending) {
+        originEntryPending = false;
+        void askForOrigin();
+      }
+    }
+
+    /** Entering origin data asks for a real fetch, independently of the page's TTL.
+     * An existing request or fetch is shared across the origin-backed tabs. Only
+     * a visit consumes this once, so its later filters and polls never fetch. */
+    function askForOrigin() {
+      if (
+        disposed ||
+        !state.open ||
+        !originKind(state.kind, checkout) ||
+        (state.listing?.origin ?? null) === null
+      ) {
+        return Promise.resolve();
+      }
+      // Even an already-running fetch needs the explicit ask: the coordinator
+      // promotes quiet, preemptible work when a reader starts depending on it.
+      return fetchOrigin({ refs: true });
     }
 
     function open() {
@@ -714,6 +1144,16 @@
       }
       state.open = true;
       state.error = null;
+      originVisit += 1;
+      // The list opens on the tab that holds what the page shows (`openKind`), whichever
+      // one it was closed on.
+      const kind = openKind(state.shown, checkout);
+      if (kind !== state.kind) {
+        state.kind = kind;
+        state.listing = null;
+        state.query = "";
+      }
+      originEntryPending = originKind(state.kind, checkout);
       return load();
     }
 
@@ -725,9 +1165,15 @@
       clearPullsTimer();
       // An answer still on its way belongs to a list nobody is looking at.
       abortInflight();
+      abortOrigin();
+      originVisit += 1;
+      originEntryPending = false;
       requested += 1;
+      queuedFilesCovered = null;
       state.open = false;
       state.loading = false;
+      // What the list said goes with it, so the row says only what failed while closed.
+      state.error = null;
       render();
     }
 
@@ -739,13 +1185,23 @@
       return open();
     }
 
-    /** @param {MetabrowserSourceRefKind} kind */
+    /**
+     * Show another tab's list: what an arrow key along the tabs does, and a press on any
+     * tab but the working tree's (`pressKind`). It never switches what the page shows.
+     *
+     * @param {MetabrowserSourceListKind} kind
+     */
     function setKind(kind) {
-      if (disposed || !state.open || kind === state.kind) {
+      if (disposed || !state.open || kind === state.kind || state.switching) {
         return Promise.resolve();
       }
       state.kind = kind;
       state.listing = null;
+      originVisit += 1;
+      originEntryPending = originKind(kind, checkout);
+      if (!originKind(kind, checkout)) {
+        abortOrigin();
+      }
       return load();
     }
 
@@ -767,9 +1223,80 @@
       return switchTo({ ref });
     }
 
-    /** Serve a checkout's working tree again: the one choice that is not a ref. */
+    /**
+     * Show a checkout's working tree: the one choice that is not a ref. The server serves
+     * the folder again and nothing on disk changes: the branch is whichever one `HEAD` is
+     * on.
+     */
     function chooseWorkingTree() {
       return checkout ? switchTo({ working_tree: true }) : Promise.resolve();
+    }
+
+    /**
+     * A press on a tab: a pointer's, or Enter or Space with focus on it. A press on
+     * Working tree from a page that shows a ref switches the page to the files on disk,
+     * which is what choosing the tab's one entry does; any other press shows the tab's
+     * list (`setKind`). An arrow key along the tabs calls `setKind` alone, so it never
+     * leaves the page.
+     *
+     * @param {MetabrowserSourceListKind} kind
+     */
+    function pressKind(kind) {
+      if (disposed || !state.open) {
+        return Promise.resolve();
+      }
+      if (checkout && kind === WORKING_TREE_KIND && state.shown !== null) {
+        return chooseWorkingTree();
+      }
+      return setKind(kind);
+    }
+
+    /**
+     * The checkout's `HEAD` moved, as the page's watch on it says (`HEAD_WATCH_PATH`):
+     * ask where it is now. An open list asks for itself again, quietly, since every
+     * listing reads `HEAD`, and its rows and its "checked out" badge follow too. A closed
+     * one asks the working tree's own listing, which runs no Git, and names the branch
+     * in the row. A refusal leaves what the row says.
+     *
+     * @param {boolean} [filesCovered]
+     */
+    async function headChanged(filesCovered = false) {
+      if (disposed || !checkout) {
+        return;
+      }
+      if (state.open) {
+        await reread({ filesCovered });
+        return;
+      }
+      // An in-flight observation may belong to the watch. Let it finish with its own
+      // Files policy when the plan merely wants to update the label.
+      if (filesCovered && headInflight !== null) {
+        return;
+      }
+      headInflight?.abort();
+      const controller = new AbortController();
+      headInflight = controller;
+      try {
+        const response = await deps.request(
+          "GET",
+          `${REFS_ROUTE}?${new URLSearchParams({ kind: WORKING_TREE_KIND })}`,
+          undefined,
+          controller.signal,
+        );
+        if (disposed || headInflight !== controller) {
+          return;
+        }
+        if (response.status === 200 && isListing(response.body)) {
+          takeHead(response.body, filesCovered);
+          render();
+        }
+      } catch {
+        // Keep the last observed HEAD. A later refresh or watch can try again.
+      } finally {
+        if (headInflight === controller) {
+          headInflight = null;
+        }
+      }
     }
 
     /** @param {Record<string, string | boolean>} body What the pin route is asked for. */
@@ -780,8 +1307,11 @@
       state.switching = true;
       state.error = null;
       render();
+      // Commits keeps no file or folder for the answer to translate: it lands on the new
+      // history's newest commit, so it names no address.
+      const commits = deps.tab?.() === COMMITS_TAB;
       const view = deps.currentView();
-      if (view?.startsWith(VIEW_PREFIX)) {
+      if (!commits && view?.startsWith(VIEW_PREFIX)) {
         body.view = view;
       }
       // From here the server may serve the other subject while this page is still here,
@@ -797,7 +1327,7 @@
       if (held === false) {
         decided(false);
         state.switching = false;
-        state.error = "A ref switch is already in progress.";
+        state.error = "Another switch is already in progress.";
         render();
         return;
       }
@@ -825,14 +1355,22 @@
             close();
             return;
           }
+          // The page goes to the tab it was on. From Files, the same file or folder in the
+          // new revision when it has it, else the root (`view_href`). From Commits, the
+          // tab's own landing, which selects the newest commit of the history now served,
+          // as a press on the tab does.
           const href = answer.view_href;
-          deps.navigate(
-            typeof href === "string" && href.startsWith(VIEW_PREFIX) ? href : VIEW_PREFIX,
-          );
+          if (commits) {
+            deps.navigate(VIEW_PREFIX, COMMITS_LANDING);
+          } else {
+            deps.navigate(
+              typeof href === "string" && href.startsWith(VIEW_PREFIX) ? href : VIEW_PREFIX,
+            );
+          }
           decided(true);
           return;
         }
-        state.error = switchFailure(response.status, response.body, checkout);
+        state.error = switchFailure(response.body, checkout);
       } catch {
         state.error = "The switch request failed.";
       } finally {
@@ -840,6 +1378,116 @@
       }
       state.switching = false;
       render();
+    }
+
+    /**
+     * Read an open list again, in place: its rows are patched where they are, so its
+     * scroll and focus stay (`paintRows`), and an answer that says the same draws
+     * nothing. What the navigation's Refresh does to the list (static/refresh-plan.js,
+     * `refs`), and what a moved `HEAD` does. A closed list reads when it next opens.
+     *
+     * @param {{filesCovered?: boolean}} [options]
+     */
+    async function reread({ filesCovered = false } = {}) {
+      if (disposed || !state.open) {
+        return;
+      }
+      // A quiet ask never replaces the one the reader waits on, which says why it failed;
+      // it follows it.
+      if (state.loading) {
+        queuedFilesCovered = (queuedFilesCovered ?? true) && filesCovered;
+        return;
+      }
+      if (filesCovered && inflight !== null) {
+        return;
+      }
+      await load(true, filesCovered);
+    }
+
+    /**
+     * Fetch the store Metabrowser keeps of the checkout's origin, as the reader's Refresh
+     * asks on a working tree's page (static/refresh-plan.js, `origin`), and entering an
+     * origin-backed list asks: a real background fetch whatever its age. An open list
+     * is asked for again, sees the
+     * fetch running, and follows it to its end (`watchPulls`), so its Remotes and Tags
+     * come to be the origin's as just fetched; a closed one reads them when it opens. A
+     * checkout that keeps no store is refused: there is nothing to fetch.
+     */
+    /** @param {{refs?: boolean}} [options] */
+    function fetchOrigin({ refs = false } = {}) {
+      if (disposed) {
+        return Promise.resolve();
+      }
+      // Navigation Refresh keeps its existing companion-selection semantics. Chooser
+      // entry and Retry explicitly require a branches-and-tags fetch instead.
+      if (!refs) {
+        const visit = originVisit;
+        return deps.request("POST", REFRESH_ROUTE, {}).then(
+          async (response) => {
+            const body = /** @type {{refresh?: unknown} | null} */ (response.body);
+            if (
+              !disposed &&
+              visit === originVisit &&
+              response.status === 202 &&
+              (body?.refresh === "started" || body?.refresh === "joined")
+            ) {
+              await reread();
+            }
+          },
+          () => {},
+        );
+      }
+      if (originRequest !== null) {
+        return originRequest;
+      }
+      const controller = new AbortController();
+      originInflight = controller;
+      state.originRequesting = true;
+      state.originError = null;
+      render();
+      originRequest = (async () => {
+        try {
+          const response = await deps.request(
+            "POST",
+            REFRESH_ROUTE,
+            { for: "refs" },
+            controller.signal,
+          );
+          if (disposed || originInflight !== controller) {
+            return;
+          }
+          const answer = /** @type {{refresh?: unknown, code?: unknown} | null} */ (
+            response.body !== null && typeof response.body === "object" ? response.body : null
+          );
+          const started = answer?.refresh === "started" || answer?.refresh === "joined";
+          if (response.status === 202 && started) {
+            await reread();
+          } else if (answer?.code !== "unsupported_for_subject") {
+            state.originError = {
+              source: "request",
+              text:
+                answer?.code === "too_many"
+                  ? "Other refreshes are running. Try again shortly."
+                  : "The origin refresh could not be started.",
+            };
+          }
+        } catch {
+          if (!disposed && originInflight === controller) {
+            state.originError = {
+              source: "request",
+              text: "The origin refresh request could not be confirmed.",
+            };
+          }
+        } finally {
+          if (originInflight === controller) {
+            originInflight = null;
+            originRequest = null;
+            state.originRequesting = false;
+            render();
+          }
+        }
+      })();
+      return originRequest;
     }
 
     /**
@@ -862,6 +1510,7 @@
       clearFilterTimer();
       clearPullsTimer();
       abortInflight();
+      abortOrigin();
     }
 
     render();
@@ -870,9 +1519,13 @@
       close,
       toggle,
       setKind,
+      pressKind,
       setQuery,
       choose,
       chooseWorkingTree,
+      headChanged,
+      reread,
+      fetchOrigin,
       servedChanged,
       dispose,
       snapshot: () => ({ ...state, filterPending: filterTimer !== null }),
@@ -899,6 +1552,16 @@
    */
   let drawPullState = null;
 
+  /** How every menu closes, which the shell loads before anything lazy.
+   * @returns {MetabrowserMenus} */
+  function menus() {
+    const controls = window.metabrowser.menus;
+    if (!controls) {
+      throw new Error("source ref selector: the menu helper is unavailable");
+    }
+    return controls;
+  }
+
   /** The shared chip controls, which the shell loads before anything lazy. */
   function chipControls() {
     const controls = window.metabrowser.filterControls;
@@ -906,6 +1569,23 @@
       throw new Error("source ref selector: filter controls are unavailable");
     }
     return controls;
+  }
+
+  /**
+   * The words a checkout's row starts with on its working tree, which their tooltip
+   * explains. Browser only.
+   *
+   * @param {MetabrowserSourceRefSelectorModel} model
+   * @returns {HTMLElement}
+   */
+  function viewWord(model) {
+    const word = document.createElement("span");
+    word.className = "source-ref-selector-view";
+    word.textContent = model.viewLabel;
+    if (model.viewTip !== null) {
+      word.dataset.tipText = model.viewTip;
+    }
+    return word;
   }
 
   /**
@@ -924,38 +1604,80 @@
     // Shown while the list is closed too: the page is no longer what the server shows.
     parts.staleText.textContent = model.stale ?? "";
     parts.stale.hidden = model.stale === null;
-    const refKey = JSON.stringify(model.selectedRef);
+    const refKey = JSON.stringify([
+      model.viewLabel,
+      model.viewTip,
+      model.refText,
+      model.selectedRef,
+    ]);
     if (parts.label.dataset.refKey !== refKey) {
-      parts.releaseCopies?.();
+      window.MetabrowserTooltip?.hide(parts.root);
       parts.label.dataset.refKey = refKey;
       parts.label.replaceChildren();
+      parts.currentSource.textContent = model.viewLabel ?? "Pinned revision";
+      if (model.refText !== "") {
+        parts.currentSource.append(" · ");
+      }
+      // A checkout's row on its files on disk says so before the branch they are on:
+      // "Working tree", a muted dot, then the branch or commit. Any other row is the ref.
+      if (model.viewLabel !== null && model.refText === "") {
+        parts.label.append(viewWord(model));
+      } else if (model.viewLabel !== null) {
+        const separator = document.createElement("span");
+        separator.className = "source-ref-selector-sep";
+        separator.setAttribute("aria-hidden", "true");
+        // The spaces are the text's alone: the label's gap sets the room around the dot.
+        separator.textContent = " · ";
+        parts.label.append(viewWord(model), separator);
+      }
       if (model.selectedRef !== null) {
-        parts.label.appendChild(
+        parts.label.append(
           window.metabrowser.refChip(model.selectedRef.name, {
             label: model.selectedRef.label,
             kind: model.selectedRef.kind,
-            ref: model.selectedRef.ref,
-            menu: "sibling",
+            menu: false,
           }),
         );
+        const actions = window.metabrowser.refChip(model.selectedRef.name, {
+          label: model.selectedRef.label,
+          kind: model.selectedRef.kind,
+          ref: model.selectedRef.ref,
+          current: true,
+        });
+        // Opening ref actions closes this chooser; Escape returns to its visible button.
+        actions.dataset.returnFocus = parts.toggle.id;
+        parts.currentSource.append(actions);
       } else if (model.pullNumber !== null) {
-        const number = document.createElement("span");
-        number.className = "source-ref-selector-pull-number";
-        number.textContent = model.pullNumber;
-        parts.label.append(model.button.slice(0, -model.pullNumber.length), number);
+        for (const target of [parts.label, parts.currentSource]) {
+          const number = document.createElement("span");
+          number.className = "source-ref-selector-pull-number";
+          number.textContent = model.pullNumber;
+          target.append(model.refText.slice(0, -model.pullNumber.length), number);
+        }
       } else if (model.commitId !== null) {
         // A commit's ID is set in the commit-ID face wherever it appears
-        // (docs/design-system.md, "Short Commit IDs").
-        const id = document.createElement("span");
-        id.className = "git-commit-sha";
-        id.textContent = model.commitId;
-        parts.label.append(model.button.slice(0, -model.commitId.length), id);
-      } else {
+        // (docs/project/architecture/arch-interface-git-history.md, "Short Commit IDs").
+        for (const target of [parts.label, parts.currentSource]) {
+          const id = document.createElement("span");
+          id.className = "git-commit-sha";
+          id.textContent = model.commitId;
+          target.append(model.refText.slice(0, -model.commitId.length), id);
+        }
+      } else if (model.viewLabel === null) {
         parts.label.textContent = model.button;
+        parts.currentSource.append(model.button);
       }
-      parts.releaseCopies = window.metabrowser.mountRefMenus(parts.toggle, parts.buttonHost);
+      if (parts.root.dataset.sourceMode) {
+        // The rich source tip owns this label and the chip within it.
+        for (const item of parts.label.querySelectorAll("[data-tip-text]")) {
+          item.removeAttribute("data-tip-text");
+        }
+      }
     }
     parts.toggle.setAttribute("aria-expanded", String(model.open));
+    if (model.open && parts.panel.hidden && (model.kind === "branch" || model.kind === "remote")) {
+      parts.rows.listing = "";
+    }
     parts.panel.hidden = !model.open;
     parts.root.dataset.open = String(model.open);
     if (!model.open) {
@@ -966,29 +1688,95 @@
       tab.setAttribute("aria-checked", String(kind === model.kind));
       tab.tabIndex = kind === model.kind ? 0 : -1;
     }
-    // A checkout's working tree, above its refs: the one choice that is not a ref, named
-    // by the folder's path. The folder's own name, the path's last part, is kept whole,
-    // and what is before it shortens with an ellipsis.
-    parts.workingTree.hidden = model.workingTree === null;
+    // The working tree's tab shows its one entry, and no filter or list: where `HEAD` is,
+    // as a ref's row names its ref, and the folder's path. The folder's own name, the
+    // path's last part, is kept whole, and what is before it shortens with an ellipsis.
+    const ofTree = model.kind === WORKING_TREE_KIND && model.workingTree !== null;
+    parts.workingTree.hidden = !ofTree;
+    parts.filter.hidden = ofTree;
+    parts.list.hidden = ofTree;
     if (model.workingTree !== null) {
+      const tree = model.workingTree;
       parts.workingTree.disabled = model.switching;
-      parts.workingTreeDirectory.textContent = model.workingTree.directory;
-      parts.workingTreeBase.textContent = model.workingTree.base;
-      if (model.workingTree.current) {
+      const headKey = JSON.stringify([tree.branch, tree.commit]);
+      if (parts.workingTreeHead.dataset.headKey !== headKey) {
+        parts.workingTreeHead.dataset.headKey = headKey;
+        if (tree.branch !== null) {
+          parts.workingTreeHead.replaceChildren(
+            window.metabrowser.refChip(LOCAL_BRANCH_PREFIX + tree.branch, {
+              label: tree.branch,
+              kind: "local",
+              menu: false,
+            }),
+          );
+        } else if (tree.commit !== null) {
+          const id = document.createElement("span");
+          id.className = "git-commit-sha";
+          id.textContent = tree.commit;
+          parts.workingTreeHead.replaceChildren(id);
+        } else {
+          // A `HEAD` the server could not read: the entry is the working tree, unnamed.
+          parts.workingTreeHead.replaceChildren(WORKING_TREE);
+        }
+        // What a screen reader hears in place of the chip's bare name.
+        parts.workingTree.setAttribute(
+          "aria-label",
+          tree.branch !== null
+            ? `${WORKING_TREE}, on ${tree.branch}`
+            : tree.commit !== null
+              ? `${WORKING_TREE}, detached at ${tree.commit}`
+              : WORKING_TREE,
+        );
+      }
+      parts.workingTreeDirectory.textContent = tree.directory;
+      parts.workingTreeBase.textContent = tree.base;
+      if (tree.location === "") {
+        parts.workingTree.removeAttribute("aria-description");
+      } else {
+        parts.workingTree.setAttribute("aria-description", tree.location);
+      }
+      if (tree.current) {
         parts.workingTree.setAttribute("aria-current", "true");
       } else {
         parts.workingTree.removeAttribute("aria-current");
       }
     }
-    parts.filter.placeholder = model.filterLabel;
-    parts.filter.setAttribute("aria-label", model.filterLabel);
+    if (model.filterLabel !== null) {
+      parts.filter.placeholder = model.filterLabel;
+      parts.filter.setAttribute("aria-label", model.filterLabel);
+    }
     if (parts.filter.value !== model.query) {
       parts.filter.value = model.query;
     }
     parts.list.setAttribute("aria-busy", String(model.loading || model.switching));
     paintRows(parts, model);
+    parts.missing.hidden = model.progress !== "missing";
+    parts.updating.hidden = model.progress !== "updating";
     parts.note.textContent = model.note;
     parts.note.hidden = model.note === "";
+    const origin = model.origin;
+    if (origin === null) {
+      parts.origin.hidden = true;
+      parts.originStatus.update(null);
+    } else {
+      const at = origin.fetchedAt === null ? Number.NaN : Date.parse(origin.fetchedAt) / 1000;
+      parts.originAge.hidden = !Number.isFinite(at);
+      if (Number.isFinite(at)) {
+        parts.originAge.replaceChildren(
+          "Fetched ",
+          window.MetabrowserFormatters.ageLabel(document, at, {
+            style: "relative",
+            tip: `Origin refs last fetched ${window.metabrowser.formatTimestamp(at)}`,
+          }),
+        );
+      }
+      const operation =
+        model.progress === "missing" && origin.operation?.state === "working"
+          ? null
+          : origin.operation;
+      parts.originStatus.update(operation);
+      parts.origin.hidden = !Number.isFinite(at) && operation === null;
+    }
     parts.error.textContent = model.error ?? "";
     parts.error.hidden = model.error === null;
   }
@@ -996,7 +1784,8 @@
   /**
    * The state's icon, drawn by the GitHub plugin once it has loaded: the shapes and hues of
    * a pull request's state are the plugin's, in one place, so a row here and a row of the
-   * Pulls tab cannot disagree (docs/design-system.md, "A Pull Request's State"). Until it
+   * Pulls tab cannot disagree (docs/project/architecture/arch-plugin-github-interface.md,
+   * "A Pull Request's State"). Until it
    * has, the slot is as wide as the icon will be, so nothing moves when it arrives.
    * Browser only.
    *
@@ -1013,8 +1802,10 @@
   }
 
   /**
-   * A row's pull request line: the first pull request's state icon, its number, and its
-   * title, and a count of the others. Browser only.
+   * A row's pull request line: the first pull request's state icon, its title, and its
+   * number, the order every row of a pull request's fields keeps
+   * (docs/project/architecture/arch-plugin-github-interface.md,
+   * "One Order for a Pull Request's Fields"), and a count of the others. Browser only.
    *
    * @param {MetabrowserSourceRefSelectorModel["rows"][number]} row
    * @returns {HTMLElement}
@@ -1028,11 +1819,11 @@
     number.className = "source-ref-selector-pull-number";
     number.textContent = `#${first.number}`;
     // A conventional-commit prefix is regular and the rest of the title bold
-    // (docs/design-system.md, "Titles").
+    // (docs/project/architecture/arch-plugin-github-interface.md, "Titles").
     const title = document.createElement("span");
     title.className = "source-ref-selector-pull-title";
     title.append(...window.MetabrowserFormatters.titleNodes(document, first.title));
-    line.append(pullIcon(first.state), number, title);
+    line.append(pullIcon(first.state), title, number);
     if (others > 0) {
       const more = document.createElement("span");
       more.className = "source-ref-selector-pull-more";
@@ -1056,7 +1847,7 @@
     }
     const named = row.pulls
       .slice(1, 1 + PULL_MORE_LIMIT)
-      .map((pull) => `#${pull.number} ${pull.title}`);
+      .map((pull) => `${pull.title} #${pull.number}`);
     const rest = row.pullsTotal - 1 - named.length;
     return `Also ${named.join(", ")}${rest > 0 ? `, and ${rest} more` : ""}`;
   }
@@ -1072,7 +1863,7 @@
    */
   function pullTip(row, cut) {
     /** @type {string[]} */
-    const parts = cut ? [`#${row.pulls[0].number} ${row.pulls[0].title}`] : [];
+    const parts = cut ? [`${row.pulls[0].title} #${row.pulls[0].number}`] : [];
     const others = otherPulls(row);
     if (others !== "") {
       parts.push(others);
@@ -1152,7 +1943,7 @@
     // trunk is the server's `is_trunk` on a Git ref, and the mirror's default need not
     // be the branch the history draws solid. The badge below says "default", or
     // "checked out" for the branch a checkout's HEAD is on, in words
-    // (docs/design-system.md, "Branch Chips").
+    // (docs/project/architecture/arch-interface-git-history.md, "Branch Chips").
     name.appendChild(
       window.metabrowser.refChip(row.ref, { label: row.name, kind: row.chip, menu: false }),
     );
@@ -1163,21 +1954,26 @@
       badge.textContent = row.default ? "default" : "checked out";
       main.append(badge);
     }
+    // Where the reader's own `origin/<branch>` is not where the origin's branch is: a
+    // second tag, in a warning's ink, whose sentence the row's tooltip carries.
+    if (row.own !== null) {
+      const own = document.createElement("span");
+      own.className = "source-ref-selector-badge source-ref-selector-own";
+      own.textContent = row.own.text;
+      main.append(own);
+    }
     // The commit as every line names one, its short ID in the commit-ID face, then
     // its age, in the compact style of navigation, with the exact time as its tooltip
     // (docs/design-system.md, "Age"). A date Git did not give has no age.
     const commit = document.createElement("span");
     commit.className = "git-commit-sha source-ref-selector-commit";
     commit.textContent = row.commit;
-    const age = document.createElement("span");
-    if (row.committedAt !== null) {
-      const shown = window.MetabrowserFormatters.age(row.committedAt);
-      age.className = `source-ref-selector-age ${shown.className}`;
-      age.textContent = shown.label;
-      age.dataset.tipText = window.metabrowser.formatTimestamp(row.committedAt);
-    } else {
-      age.className = "source-ref-selector-age";
-    }
+    const age = window.MetabrowserFormatters.ageLabel(document, row.committedAt, {
+      className: "source-ref-selector-age",
+      ...(row.committedAt === null
+        ? {}
+        : { tip: window.metabrowser.formatTimestamp(row.committedAt) }),
+    });
     main.append(commit, age);
     button.append(main);
     item.append(button);
@@ -1195,6 +1991,9 @@
       const tips = [];
       if (name.scrollWidth > name.clientWidth) {
         tips.push(row.name);
+      }
+      if (row.own !== null) {
+        tips.push(row.own.tip);
       }
       if (now.pulls.length > 0) {
         const tip = pullTip(now, cut);
@@ -1250,10 +2049,9 @@
     const rows = parts.rows;
     const count = rows.shown.length;
     parts.sizer.style.height = `${rows.offsets[count] ?? 0}px`;
-    rows.drawnAt = parts.list.scrollTop || 0;
     const { start, end, also } = rowWindow(
       rows.offsets,
-      rows.drawnAt,
+      parts.list.scrollTop || 0,
       parts.list.clientHeight || 0,
       rows.roving,
     );
@@ -1317,6 +2115,7 @@
           checkedOut: false,
           current: false,
           chip: "remote",
+          own: null,
           pulls: tall ? [{ number: 1, title: "probe", state: "open" }] : [],
           pullsTotal: tall ? 1 : 0,
         },
@@ -1353,7 +2152,7 @@
    * in view, though the rows above have grown (`anchoredScroll`; mb-tjbm review A1, A2).
    *
    * The row that takes Tab is the one that had focus when this listing still has its
-   * ref, else the served one, else the first; a row that had focus keeps it.
+   * ref, else the served tag on Tags, else the first. A row that had focus keeps it.
    *
    * @param {MetabrowserSourceRefSelectorParts} parts
    * @param {MetabrowserSourceRefSelectorModel} model
@@ -1366,8 +2165,8 @@
       active !== null && parts.list.contains(active) && active.dataset.index !== undefined
         ? rows.shown[Number(active.dataset.index)]?.ref
         : undefined;
-    // A new list, or a new filter, starts at its top, its newest refs, unless it shows
-    // the served ref: then at that ref's row, once its rows arrive (below).
+    // Branch lists start at the top so the primary branches stay in view. Tags retain
+    // their served-row reveal once the rows arrive.
     const shows = `${model.kind}\0${model.query}`;
     const again = rows.listing === shows;
     if (!again) {
@@ -1400,7 +2199,7 @@
     const measured = measureRows(parts, annotated);
     rows.offsets = rowOffsets(model.rows, measured.plain, measured.tall);
     const kept = hadFocus === undefined ? -1 : model.rows.findIndex((row) => row.ref === hadFocus);
-    const current = model.rows.findIndex((row) => row.current);
+    const current = model.kind === "tag" ? model.rows.findIndex((row) => row.current) : -1;
     rows.roving = kept >= 0 ? kept : current >= 0 ? current : 0;
     // The box is as tall as the rows are now before the list is scrolled in it, or the
     // browser holds the scroll to the old height.
@@ -1438,7 +2237,7 @@
    * Load the GitHub plugin, which draws a pull request's state, once, and draw the rows
    * again when it has: they were drawn with an empty slot where its icon goes, the slot's
    * own width, so nothing moves. A plugin that cannot load leaves the slots empty, and
-   * each row's accessible text still says the number and title. Browser only.
+   * each row's accessible text still says the title and number. Browser only.
    *
    * @param {MetabrowserSourceRefSelectorParts} parts
    */
@@ -1483,31 +2282,6 @@
   }
 
   /**
-   * Put an open list's rows right after a refill of the toolbar took the list out of the
-   * page and back (`keepAcrossRefills`). Browser only.
-   *
-   * The page reads where the list was scrolled to before it rebuilds the toolbar and sets
-   * it again after (`renderNavFilterBar` in app.js), so a scroll made a moment before,
-   * whose scroll event has not come, is where the list is: its rows are drawn for it now,
-   * and no position the last event named overrides it. A list at its top, which the
-   * browser leaves when it is put back with nothing said, goes back to where its rows
-   * were drawn for, whatever else took the list out (mb-y1k0, mb-tjbm).
-   *
-   * @param {MetabrowserSourceRefSelectorParts} parts
-   */
-  function keepScroll(parts) {
-    const { list, rows } = parts;
-    if (parts.panel.hidden) {
-      return;
-    }
-    if (list.scrollTop === 0 && rows.drawnAt > 0) {
-      list.scrollTop = rows.drawnAt;
-    } else if (list.scrollTop !== rows.drawnAt) {
-      drawWindow(parts);
-    }
-  }
-
-  /**
    * Move the row that takes Tab to *at*, bring it into the list's view, and focus it.
    * Browser only.
    *
@@ -1531,40 +2305,40 @@
    * Build the selector's elements inside *element*. Browser only.
    *
    * @param {HTMLElement} element
-   * @param {boolean} checkout Whether the page is a checkout's, with its third list.
+   * @param {boolean} checkout Whether the page is a checkout's, with its four tabs.
    * @param {(ref: string) => void} choose What a press on a row does.
+   * @param {() => void} refreshOrigin Retry the origin operation.
    * @returns {MetabrowserSourceRefSelectorParts}
    */
-  function build(element, checkout, choose) {
-    // The server draws the button in the Files toolbar's row, so the row keeps its layout
-    // from first paint. That button is adopted, not replaced: focus a reader put on it
-    // before this module arrived stays where it is.
+  function build(element, checkout, choose, refreshOrigin) {
+    // Adopt the server's chooser so it keeps any focus it received before mounting.
     const drawn = /** @type {HTMLButtonElement | null} */ (
       element.querySelector("button.source-ref-selector-toggle")
     );
     const toggle = drawn ?? document.createElement("button");
     toggle.type = "button";
-    toggle.setAttribute("aria-haspopup", "dialog");
-    toggle.dataset.tipText = "Switch branch or tag";
-    const label =
-      /** @type {HTMLElement | null} */ (toggle.querySelector(".source-ref-selector-label")) ??
-      document.createElement("span");
-    label.className = "source-ref-selector-label";
-    const caret =
-      /** @type {HTMLElement | null} */ (toggle.querySelector(".chip-menu-caret")) ??
-      document.createElement("span");
-    toggle.className = "chip chip-menu-trigger source-ref-selector-toggle disclosure-toggle";
-    caret.className = "chip-menu-caret";
+    toggle.id = "source-ref-selector-toggle";
+    toggle.className =
+      "icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle";
+    const caret = document.createElement("span");
+    caret.className = "source-ref-selector-caret";
     caret.setAttribute("aria-hidden", "true");
     caret.innerHTML = window.MetabrowserIcons?.toggle ?? "";
-    if (drawn === null) {
-      toggle.append(label, caret);
-    }
+    toggle.setAttribute("aria-haspopup", "dialog");
+    toggle.setAttribute("aria-label", "Switch branch or tag");
+    toggle.dataset.tipText = "Switch branch or tag";
+    const label =
+      /** @type {HTMLElement | null} */ (element.querySelector(".source-ref-selector-label")) ??
+      document.createElement("span");
+    label.className = "source-ref-selector-label";
+    label.id = "source-ref-selector-label";
+    // The self-reference keeps the switch action; the live label adds the current source.
+    toggle.setAttribute("aria-labelledby", `${toggle.id} ${label.id}`);
+    toggle.replaceChildren(label, caret);
     // What a checkout's page says when the server comes to show something else, as a
     // freshness row: at the foot of the navigation pane, where a mirror's makes the same
-    // offer, so every tab shows it. The Pulls tab's requests and a comparison's are
-    // refused as the Files tab's are, and this button is in the Files toolbar, which the
-    // other tabs hide.
+    // offer, so every tab shows it. Every tab's requests are refused then, the Pulls
+    // tab's too, and the chooser's row hides under Pulls.
     const stale = document.createElement("div");
     stale.className = "source-freshness source-ref-selector-stale";
     stale.setAttribute("role", "status");
@@ -1575,7 +2349,7 @@
     const reload = document.createElement("button");
     reload.type = "button";
     reload.className = "btn source-ref-selector-reload";
-    reload.textContent = "Reload";
+    reload.textContent = "Reload page";
     staleOffer.append(staleText, reload);
     stale.append(staleOffer);
     const panel = document.createElement("div");
@@ -1583,8 +2357,12 @@
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-label", "Switch branch or tag");
     panel.hidden = true;
-    // One of two lists, so an exclusive chip group: docs/design-system.md, "Choosing Among
-    // Values". It says nothing until the first paint, which marks the kind shown.
+    const currentSource = document.createElement("div");
+    currentSource.id = "source-ref-selector-current";
+    currentSource.className = "source-ref-selector-current";
+    panel.setAttribute("aria-describedby", currentSource.id);
+    // One list of several, so an exclusive chip group: docs/design-system.md, "Choosing
+    // Among Values". It says nothing until the first paint, which marks the kind shown.
     const kinds = document.createElement("div");
     kinds.className = "source-ref-selector-kinds";
     kinds.innerHTML = chipControls().groupHtml({
@@ -1596,11 +2374,18 @@
         value,
         label: KIND_LABEL[value],
       })),
-      value: "branch",
+      value: null,
     });
-    const tabs = /** @type {Record<MetabrowserSourceRefKind, HTMLButtonElement>} */ ({});
+    const tabs = /** @type {Record<MetabrowserSourceListKind, HTMLButtonElement>} */ ({});
     for (const tab of kinds.querySelectorAll("button")) {
-      tabs[/** @type {MetabrowserSourceRefKind} */ (tab.dataset.chipValue)] = tab;
+      const kind = /** @type {MetabrowserSourceListKind} */ (tab.dataset.chipValue);
+      tabs[kind] = tab;
+      if (kind === WORKING_TREE_KIND) {
+        tab.dataset.tipText = "Browse the live files in your checkout on disk.";
+      } else if (kind === "remote") {
+        tab.dataset.tipText =
+          "Browse remote branch revisions while keeping your checkout in place.";
+      }
     }
     const filter = document.createElement("input");
     filter.type = "search";
@@ -1617,21 +2402,37 @@
     sizer.setAttribute("role", "none");
     sizer.setAttribute("aria-hidden", "true");
     list.append(sizer);
+    const missing = window.metabrowser.createLoadingProgress("missing", "Loading revisions");
+    const updating = window.metabrowser.createLoadingProgress("updating", "Updating revisions");
+    missing.hidden = true;
+    updating.hidden = true;
     const note = document.createElement("p");
     note.className = "source-ref-selector-note";
     note.setAttribute("role", "status");
+    // What the list says of the store a checkout's origin is listed from, and when it
+    // was fetched. Not a live region: its age is repainted with the list.
+    const origin = document.createElement("div");
+    origin.className = "source-ref-selector-note source-ref-selector-origin";
+    origin.hidden = true;
+    const originAge = document.createElement("span");
+    const originStatus = window.metabrowser.mountOperationalStatus(null, {
+      scope: "source.refs",
+      activate: refreshOrigin,
+      restoreFocus: () => filter.focus({ preventScroll: true }),
+    });
+    origin.append(originAge, originStatus.element);
     const error = document.createElement("p");
     error.className = "source-ref-selector-error";
     error.setAttribute("role", "alert");
-    // A menu row like a ref's, with the folder's path in place of a commit, in the path
-    // markup the shell names a folder by (`.path`, its last part `.path-base`).
+    // The working tree's one entry: a menu row like a ref's, with the branch `HEAD` is on
+    // where a ref's row has its name, and the folder's path in place of a commit, in the
+    // path markup the shell names a folder by (`.path`, its last part `.path-base`).
     const workingTree = document.createElement("button");
     workingTree.type = "button";
     workingTree.className = "menu-item source-ref-selector-working-tree";
     workingTree.hidden = true;
-    const workingTreeName = document.createElement("span");
-    workingTreeName.className = "source-ref-selector-working-tree-name";
-    workingTreeName.textContent = WORKING_TREE;
+    const workingTreeHead = document.createElement("span");
+    workingTreeHead.className = "source-ref-selector-working-tree-name";
     const workingTreeLocation = document.createElement("span");
     workingTreeLocation.className = "path source-ref-selector-location";
     const workingTreeDirectory = document.createElement("span");
@@ -1639,7 +2440,7 @@
     const workingTreeBase = document.createElement("span");
     workingTreeBase.className = "path-base";
     workingTreeLocation.append(workingTreeDirectory, workingTreeBase);
-    workingTree.append(workingTreeName, workingTreeLocation);
+    workingTree.append(workingTreeHead, workingTreeLocation);
     // The path is shortened when the list is narrower than it; the tooltip then carries
     // all of it. pointerenter comes before the mouseenter the shell's tooltip listens for.
     workingTree.addEventListener("pointerenter", () => {
@@ -1649,19 +2450,20 @@
         delete workingTree.dataset.tipText;
       }
     });
-    panel.append(workingTree, kinds, filter, list, note, error);
-    // The button's own box, which a ref chip's menu trigger is placed against, so that
-    // the list's containing block stays the toolbar and the list spans the pane. Drawn
-    // by the server around its button, and adopted with it.
-    const buttonHost =
-      /** @type {HTMLElement | null} */ (
-        toggle.parentElement?.closest(".source-ref-selector-button")
-      ) ?? document.createElement("span");
-    buttonHost.className = "source-ref-selector-button";
-    // The list is put in by `mount`, once its kinds are bound.
+    panel.append(
+      currentSource,
+      kinds,
+      workingTree,
+      filter,
+      list,
+      missing,
+      updating,
+      note,
+      origin,
+      error,
+    );
     if (drawn === null) {
-      buttonHost.append(toggle);
-      element.replaceChildren(buttonHost);
+      element.replaceChildren(toggle);
     }
     const foot = document.getElementById("index-progress");
     if (foot) {
@@ -1672,14 +2474,15 @@
     element.hidden = false;
     return {
       root: element,
-      buttonHost,
       toggle,
       label,
+      currentSource,
       stale,
       staleText,
       reload,
       panel,
       workingTree,
+      workingTreeHead,
       workingTreeDirectory,
       workingTreeBase,
       kinds,
@@ -1688,6 +2491,11 @@
       list,
       sizer,
       note,
+      missing,
+      updating,
+      origin,
+      originAge,
+      originStatus,
       error,
       rows: {
         shown: [],
@@ -1697,7 +2505,6 @@
         model: null,
         iconsAsked: false,
         rebuild: false,
-        drawnAt: 0,
         listing: "",
         revealed: false,
         switching: false,
@@ -1706,74 +2513,49 @@
     };
   }
 
-  /**
-   * Keep focus in the selector, and its list where it was scrolled to, across the Files
-   * toolbar's refills. Browser only.
-   *
-   * The selector leads the toolbar's row, which app.js draws again whenever a filter or a
-   * tally changes, while the index warms up too (renderNavFilterBar). It carries this
-   * element over rather than drawing it, so the list stays open with what was typed, but
-   * the element is out of the page for that moment, and an element taken out loses focus
-   * and its scroll position, with no scroll event to say so: a list that End had scrolled
-   * to its foot came back at its top, where no rows were drawn, with the focused row out
-   * of view (mb-y1k0). So *restore* puts the list back where its rows were drawn for, and
-   * the control that had focus gets it back, unless the reader has since put focus
-   * somewhere else: elsewhere by a key, or anywhere by a press outside the selector.
-   * Focus events do not fire in a page that is not focused, a background window's or a
-   * headless test's, so a refill that finds nothing recorded asks *fallback*: an open
-   * list's filter box, since a key or a press that takes focus out of the selector closes
-   * the list.
-   *
-   * @param {HTMLElement} element
-   * @param {() => HTMLElement | null} fallback
-   * @param {() => void} restore
-   * @param {AbortSignal} signal
-   * @returns {() => void} What stops it.
-   */
-  function keepAcrossRefills(element, fallback, restore, signal) {
-    const bar = element.closest("[data-nav-toolbar]");
-    if (bar === null) {
-      return () => {};
-    }
-    /** @type {HTMLElement | null} */
-    let focused = null;
-    element.addEventListener(
-      "focusin",
-      (event) => {
-        focused = /** @type {HTMLElement} */ (event.target);
-      },
-      { signal },
-    );
-    for (const type of ["focusin", "pointerdown"]) {
-      document.addEventListener(
-        type,
-        (event) => {
-          if (!element.contains(/** @type {Node | null} */ (event.target))) {
-            focused = null;
-          }
-        },
-        { signal, capture: true },
-      );
-    }
-    // The refill replaces the bar's children and puts this element back before the
-    // observer is told, so the list and focus are back before the frame paints.
-    const refills = new MutationObserver(() => {
-      restore();
-      const active = document.activeElement;
-      if (active === null || active === document.body) {
-        (focused?.isConnected && element.contains(focused) ? focused : fallback())?.focus({
-          preventScroll: true,
-        });
-      }
-    });
-    refills.observe(bar, { childList: true });
-    return () => refills.disconnect();
-  }
-
   /** The selector this page mounted, kept for the branch or tag key, which runs the
    * button's path through it; null until it mounts and after it is disposed.
    * @type {MetabrowserSourceRefSelectorMount | null} */
   let mountedSelector = null;
+
+  /**
+   * @param {HTMLElement} element
+   * @param {HTMLElement | null} freshness
+   * @param {string | null} viewTip
+   * @param {number} observedHeadAt
+   */
+  function sourceTipHtml(element, freshness, viewTip, observedHeadAt) {
+    const { sourceMode, sourceOrigin, sourcePath, sourceSyncedAt } = element.dataset;
+    const esc = window.metabrowser.escapeHtml;
+    const age = (/** @type {number} */ at) =>
+      window.MetabrowserFormatters.age(at / 1000, { style: "relative" }).label;
+    const detail = (/** @type {string | null | undefined} */ text) =>
+      text ? `<div class="tip-detail">${esc(text)}</div>` : "";
+    if (sourceMode === "working-tree" || sourceMode === "checkout-revision") {
+      const path = sourcePath ?? "";
+      const separator = path.startsWith("/") ? "/" : "\\";
+      const parentEnd = path.endsWith(separator) ? 0 : path.lastIndexOf(separator) + 1;
+      const location = path
+        ? `<div class="tip-name"><span class="path" dir="ltr">${esc(path.slice(0, parentEnd))}<span class="path-base">${esc(path.slice(parentEnd))}</span></span></div>`
+        : "";
+      if (sourceMode === "checkout-revision") {
+        return location + detail("Read-only Git revision from this checkout.");
+      }
+      const read = age(observedHeadAt);
+      return location + detail(viewTip) + detail(read && `Checkout state read ${read}.`);
+    }
+    if (sourceMode === "cloud-mirror" || sourceMode === "local-mirror") {
+      const kind = sourceMode === "cloud-mirror" ? "Cloud mirror" : "Local repository mirror";
+      const synced = age(Date.parse(freshness?.dataset.lastFetchAt ?? sourceSyncedAt ?? ""));
+      const name = sourceOrigin ? `${kind} of ${sourceOrigin}` : kind;
+      return (
+        `<div class="tip-name">${esc(name)}</div>` +
+        detail("Read-only Git revision.") +
+        detail(synced && `Last synced ${synced}.`)
+      );
+    }
+    return "";
+  }
 
   /**
    * Start the selector on this page with the browser's fetch, timers, focus, and paint.
@@ -1784,40 +2566,135 @@
     const checkout = Boolean(window.METABROWSER_SOURCE_CHECKOUT);
     /** @type {ReturnType<typeof createSelector> | null} */
     let selector = null;
-    const parts = build(element, checkout, (ref) => void selector?.choose(ref));
+    const parts = build(
+      element,
+      checkout,
+      (ref) => void selector?.choose(ref),
+      () => void selector?.fetchOrigin({ refs: true }),
+    );
+    let observedHeadAt = 0;
+    /** @type {string | null} */
+    let viewTip = null;
+    const freshness = document.getElementById("source-freshness");
     selector = createSelector(
       {
-        async request(method, route, body, signal) {
-          const response = await fetch(route, {
-            method,
-            signal,
-            headers: method === "POST" ? { "content-type": "application/json" } : {},
-            cache: "no-store",
-            body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
-          });
-          let parsed = null;
-          try {
-            parsed = await response.json();
-          } catch {
-            parsed = null;
-          }
-          return { status: response.status, etag: null, body: parsed };
+        request(method, route, body, signal) {
+          /** @param {AbortSignal | undefined} requestSignal */
+          const send = async (requestSignal) => {
+            const response = await fetch(route, {
+              method,
+              signal: requestSignal,
+              headers: method === "POST" ? { "content-type": "application/json" } : {},
+              cache: "no-store",
+              body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+            });
+            let parsed = null;
+            try {
+              parsed = await response.json();
+            } catch {
+              parsed = null;
+            }
+            return { status: response.status, etag: null, body: parsed };
+          };
+          return (method === "POST" && route === REFRESH_ROUTE) ||
+            route.startsWith(`${REFS_ROUTE}?`)
+            ? window.MetabrowserRequestErrors.withRequestDeadline(send, {
+                owner: signal,
+                timeoutMs: /** @type {number} */ (
+                  window.METABROWSER_SETTINGS?.STATUS_REQUEST_TIMEOUT_MS
+                ),
+              })
+            : send(signal);
         },
         schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
         cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
-        render: (model) => paint(parts, model),
-        navigate: (href) => window.location.assign(href),
+        render(model) {
+          viewTip = model.viewTip;
+          paint(parts, model);
+        },
+        workingTreeObserved(moved, filesCovered) {
+          observedHeadAt = Date.now();
+          element.dataset.sourceObservedAt = new Date(observedHeadAt).toISOString();
+          window.MetabrowserRefreshPlan?.plan()?.updateTooltip?.();
+          if (moved && !filesCovered) {
+            void window.MetabrowserShell?.rereadFiles();
+          }
+        },
+        navigate(href, state) {
+          if (state === undefined) {
+            window.location.assign(href);
+            return;
+          }
+          // A landing that is a history entry's state, which a reload keeps.
+          window.history.pushState(state, "", href);
+          window.location.reload();
+        },
         currentView: () => window.location.pathname,
+        // The main tab in front, as the tab bar marks it (static/main-tabs.js).
+        tab: () =>
+          document.querySelector(".nav-tab-bar .tab-btn.active")?.getAttribute("data-tab") ?? null,
         hold: (going) => window.MetabrowserSourcePinGuard?.hold(going),
       },
-      { shown: window.METABROWSER_SOURCE_PIN ?? null, checkout },
+      {
+        shown: window.METABROWSER_SOURCE_PIN ?? null,
+        checkout,
+        workingBranch: element.dataset.workingBranch,
+        workingCommit: element.dataset.workingCommit,
+      },
     );
     const mounted = selector;
     const listening = new AbortController();
     const signal = listening.signal;
+    if (element.dataset.sourceMode) {
+      parts.label.addEventListener(
+        "mouseenter",
+        () => {
+          const html = sourceTipHtml(element, freshness, viewTip, observedHeadAt);
+          const ref = parts.label.querySelector(".git-ref-label");
+          // Preserve the chip's full name when it was ellipsized.
+          const name =
+            ref && ref.scrollWidth > ref.clientWidth
+              ? `<div class="tip-detail">${window.metabrowser.escapeHtml(ref.textContent)}</div>`
+              : "";
+          window.MetabrowserTooltip?.show(html + name, parts.label);
+        },
+        { signal },
+      );
+      parts.label.addEventListener(
+        "mouseleave",
+        () => window.MetabrowserTooltip?.hide(parts.label),
+        {
+          signal,
+        },
+      );
+    }
     parts.workingTree.addEventListener("click", () => void mounted.chooseWorkingTree(), {
       signal,
     });
+    // A press on a tab, a pointer's or Enter or Space on it, which on Working tree switches
+    // the page to the files on disk (`pressKind`). It runs before the chip group's own
+    // click, which asks for the same tab's list and by then finds it shown, or a switch
+    // under way. An arrow key reaches only the group's `onChange`, below: it shows a
+    // tab's list and never switches.
+    for (const [kind, tab] of Object.entries(parts.tabs)) {
+      tab.addEventListener(
+        "click",
+        () => void mounted.pressKind(/** @type {MetabrowserSourceListKind} */ (kind)),
+        { signal },
+      );
+    }
+    // The page's watch on the checkout's `HEAD`, on the event stream it already holds: a
+    // working tree's page only, since a ref's page has no stream and its row names no
+    // branch of the working tree. Registered as holding no generation, so the watch's
+    // first answer is itself a change: a `HEAD` that moved between the server's drawing
+    // the page and this watch is named too, at the cost of one ask as the page settles.
+    const unwatchHead =
+      checkout && (window.METABROWSER_SOURCE_PIN ?? null) === null
+        ? window.metabrowser.watchFile(HEAD_WATCH_PATH, {
+            generation: null,
+            onChange: () => void mounted.headChanged(),
+          })
+        : () => {};
     parts.reload.addEventListener("click", () => window.location.reload(), { signal });
     // The pin guard announces a data request refused because the server serves
     // something else (static/source-pin-guard.js); only a checkout's selector says so.
@@ -1829,65 +2706,68 @@
       },
       { signal },
     );
-    // An open list takes focus in its filter box, so typing narrows it at once.
+    // An open list takes focus in its filter box, so typing narrows it at once; the
+    // working tree's tab has none, and focus goes to its one entry, which Enter chooses.
     const focusOpenFilter = () => {
-      if (!parts.panel.hidden) {
+      if (parts.panel.hidden) {
+        return;
+      }
+      if (parts.filter.hidden) {
+        parts.workingTree.focus();
+      } else {
         parts.filter.focus();
       }
     };
-    // One popup at a time. The toolbar's filter menus close on a press outside the
-    // toolbar, and this button is in it, so opening the list closes an open filter menu
-    // the way a reader would, by its trigger.
-    const closeToolbarMenu = () => {
-      if (parts.panel.hidden) {
-        /** @type {HTMLElement | null | undefined} */ (
-          element
-            .closest("[data-nav-toolbar]")
-            ?.querySelector('.chip-menu[aria-expanded="true"] [data-chip-menu-toggle]')
-        )?.click();
-      }
+    const closeActionMenu = () => {
+      /** @type {HTMLButtonElement | null} */ (
+        parts.currentSource.querySelector('button[aria-expanded="true"]')
+      )?.click();
     };
+    // The list closes as every menu does (docs/design-system.md, "Every Menu Closes
+    // Alike"), and opening it, by its button or its key, closes any other.
+    // A press on the navigation's Refresh is not a press away from the list: Refresh reads
+    // what is on screen again, the open list with it (`reread`), so the list stays open
+    // to be read, where any other press beside it closes it.
+    const refreshButton = document.getElementById("nav-refresh");
+    // What last had focus in the list, which a pointer's press on Refresh takes: it is
+    // given back once the list is read again, so the reader goes on from where they were.
+    /** @type {HTMLElement | null} */
+    let lastFocused = null;
+    parts.panel.addEventListener(
+      "focusin",
+      (event) => {
+        lastFocused = /** @type {HTMLElement} */ (event.target);
+      },
+      { signal },
+    );
+    const dismissal = menus().dismissible({
+      name: "source-ref-selector-panel",
+      trigger: parts.toggle,
+      inside: (node) => parts.panel.contains(node) || refreshButton?.contains(node) === true,
+      isOpen: () => !parts.panel.hidden,
+      close: () => mounted.close(),
+    });
     parts.toggle.addEventListener(
       "click",
       () => {
-        closeToolbarMenu();
         void mounted.toggle();
+        if (parts.panel.hidden) {
+          dismissal.closed();
+        } else {
+          dismissal.opened();
+        }
         focusOpenFilter();
       },
       { signal },
     );
-    // Bound before the list joins the toolbar, so the toolbar's own binding is the one that
-    // fits the kinds' joined group to its line. A binding made inside a toolbar fits the
-    // groups under it too (filter-controls.js#keepJoinedGroupsFitted), and two fitting one
-    // group each took the other's measuring for a change to fit again, without end: the
-    // page stopped answering when the list opened.
     const unbindKinds = chipControls().bind(parts.kinds, {
       onChange(key, value, select) {
         if (key === KIND_GROUP && select === "one") {
-          void mounted.setKind(/** @type {MetabrowserSourceRefKind} */ (value));
+          void mounted.setKind(/** @type {MetabrowserSourceListKind} */ (value));
         }
       },
     });
     element.append(parts.panel);
-    // The toolbar's own chip controls are bound on the whole toolbar (app.js,
-    // initFilterBar), and would take a kind for a filter's value: a click or an arrow key
-    // on the kinds, which the binding above has handled, goes no further.
-    parts.kinds.addEventListener("click", (event) => event.stopPropagation(), { signal });
-    parts.kinds.addEventListener(
-      "keydown",
-      (event) => {
-        if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
-          event.stopPropagation();
-        }
-      },
-      { signal },
-    );
-    const stopKeeping = keepAcrossRefills(
-      element,
-      () => (parts.panel.hidden ? null : parts.filter),
-      () => keepScroll(parts),
-      signal,
-    );
     parts.filter.addEventListener("input", () => mounted.setQuery(parts.filter.value), {
       signal,
     });
@@ -1896,8 +2776,7 @@
       /** @type {HTMLButtonElement[]} */ ([...parts.list.querySelectorAll("button")]);
     // A scroll draws the rows it brings near; a scroll event comes at most once a frame.
     parts.list.addEventListener("scroll", () => drawWindow(parts), { signal, passive: true });
-    // While the list is open, Escape closes it from anywhere on the page and Tab stays
-    // inside it, wrapping at either end, as in a dialog.
+    // While the list is open, Tab stays inside it, wrapping at either end, as in a dialog.
     // A key held with Command or Control is the browser's, as is one held with Option
     // other than Tab, which Safari moves focus with, so the trap keeps Option-Tab.
     document.addEventListener(
@@ -1911,22 +2790,26 @@
         ) {
           return;
         }
-        if (event.key === "Escape") {
-          event.preventDefault();
-          mounted.close();
-          parts.toggle.focus();
-          return;
-        }
         if (event.key !== "Tab") {
           return;
         }
         /** @type {HTMLElement[]} */
         const stops = [
-          ...(parts.workingTree.hidden || parts.workingTree.disabled ? [] : [parts.workingTree]),
+          ...parts.currentSource.querySelectorAll("button"),
           // One stop: the group's arrow keys move within it.
           ...Object.values(parts.tabs).filter((tab) => tab.tabIndex === 0),
-          parts.filter,
-          ...rows().filter((row) => row.tabIndex === 0 && !row.disabled),
+          // The working tree's tab has its one entry, and every other its filter and rows.
+          ...(parts.workingTree.hidden || parts.workingTree.disabled ? [] : [parts.workingTree]),
+          ...(parts.filter.hidden ? [] : [parts.filter]),
+          ...(parts.list.hidden ? [] : rows().filter((row) => row.tabIndex === 0 && !row.disabled)),
+          ...(parts.origin.hidden || parts.originStatus.element.hidden
+            ? []
+            : [...parts.originStatus.element.querySelectorAll("button")].filter(
+                (button) =>
+                  !button.hidden &&
+                  !button.disabled &&
+                  button.getAttribute("aria-disabled") !== "true",
+              )),
         ];
         const at = stops.indexOf(/** @type {HTMLElement} */ (document.activeElement));
         const next = event.shiftKey
@@ -1971,59 +2854,50 @@
       },
       { signal },
     );
-    // Focus that leaves the selector for another part of the page closes the list.
-    element.addEventListener(
-      "focusout",
-      (event) => {
-        const to = /** @type {Node | null} */ (event.relatedTarget);
-        if (!parts.panel.hidden && to !== null && !element.contains(to)) {
-          mounted.close();
-        }
-      },
-      { signal },
-    );
-    // A pointer press anywhere else closes the list, as a menu closes.
-    document.addEventListener(
-      "pointerdown",
-      (event) => {
-        if (!parts.panel.hidden && !element.contains(/** @type {Node | null} */ (event.target))) {
-          mounted.close();
-        }
-      },
-      { signal },
-    );
     const handle = Object.freeze({
       ...mounted,
-      // Where the list is scrolled to now, and a function that sets it again: the page
-      // rebuilds the toolbar around the list (`renderNavFilterBar`), which takes it out of
-      // the page and puts it back at its top with no scroll event to say so, and a scroll
-      // made a moment before has not sent its event yet, so no position it named is that
-      // scroll's. Read before, set after, the scroll the page or the browser made wins.
-      holdScroll() {
-        const top = parts.list.scrollTop;
-        return () => {
-          if (top > 0 && !parts.panel.hidden) {
-            parts.list.scrollTop = top;
-            drawWindow(parts);
-          }
-        };
-      },
       // The control a key's badge marks, and what the key does: the button's path,
       // except that it opens the list rather than toggling it.
       button: parts.toggle,
       activate() {
-        closeToolbarMenu();
         const opened = mounted.open();
+        dismissal.opened();
         focusOpenFilter();
         return opened;
       },
+      close() {
+        closeActionMenu();
+        mounted.close();
+        dismissal.closed();
+      },
+      /** @param {{filesCovered?: boolean}} [options] */
+      async reread(options) {
+        if (parts.panel.hidden && element.dataset.sourceMode === "working-tree") {
+          await mounted.headChanged(options?.filesCovered);
+        } else {
+          await mounted.reread(options);
+        }
+        if (parts.panel.hidden || refreshButton?.contains(document.activeElement) !== true) {
+          return;
+        }
+        const back =
+          lastFocused?.isConnected && !lastFocused.hidden && parts.panel.contains(lastFocused)
+            ? lastFocused
+            : parts.filter.hidden
+              ? parts.workingTree
+              : parts.filter;
+        back.focus({ preventScroll: true });
+      },
       dispose() {
+        window.MetabrowserTooltip?.hide(parts.root);
+        closeActionMenu();
         parts.disposed = true;
+        dismissal.dispose();
         listening.abort();
-        stopKeeping();
+        unwatchHead();
         unbindKinds();
         mounted.dispose();
-        parts.releaseCopies?.();
+        parts.originStatus.dispose();
         parts.stale.remove();
         element.replaceChildren();
         element.hidden = true;
@@ -2045,6 +2919,7 @@
     mounted: () => mountedSelector,
     anchoredScroll,
     moveRow,
+    openKind,
     PULLS_POLL_MS,
     rowOffsets,
     rowWindow,

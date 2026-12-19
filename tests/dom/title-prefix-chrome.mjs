@@ -26,14 +26,23 @@
 // - the Commits tab's rows, by the Git panel's own rendering of a history page;
 // - a commit's page and its tooltip, by renderCommitSummary and renderCommitTooltip.
 //
+// The same Quick Search fixture accepts native input while one pull response is gated;
+// a real catalog update must publish hit-testable file rows and open the selected file
+// before that original response settles.
+//
 // On each, a title with a prefix and one with none are read, and a title cut short keeps
 // all of itself: a Pulls row's and a Commits tab row's end in an ellipsis with the whole
 // title their text, the Commits tab row still 22 px tall, and the pull request's heading
 // clamped at two lines carries the whole title in its tooltip.
 import fs from "node:fs";
 import http from "node:http";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
+
+// The SDK's age builder over the ages a fake plays (sdk-ref-fixture.js), its source
+// interpolated into a page script, so a page draws the labels the session chose.
+const { agesFrom } = createRequire(import.meta.url)("./sdk-ref-fixture.js");
 
 const root = path.resolve(import.meta.dirname, "../..");
 const STATIC = path.join(root, "src/metabrowser/static");
@@ -63,6 +72,10 @@ const SCRIPTS = [
   "navigation.js",
   "inert-html.js",
   "plugin-sdk.js",
+  // `metabrowser.menus`, the closing every menu has, which the stack menu and the
+  // views' menus use, and the shell tool it forwards to.
+  "filter-controls.js",
+  "menus.js",
   "plugin-sdk-views.js",
   "file-fuzzy-match.js",
   "known-file-catalog.js",
@@ -192,7 +205,8 @@ const MEASURE = `async (titles) => {
       return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
     };
     const nav = document.createElement("div");
-    nav.style.width = "300px";
+    // Narrow enough that the long title runs past its two lines: at 300 px it fits them.
+    nav.style.width = "200px";
     pane.replaceChildren(nav);
     const handle = panelModule.mountPullsPanel(
       nav,
@@ -223,6 +237,15 @@ const MEASURE = `async (titles) => {
     await document.fonts.ready;
     await frames();
     out.pullsRow = { prefixed: read(title(rows[0].number)), plain: read(title(rows[1].number)) };
+    // The row's run (mb-pw8t, mb-rb3n): the title, the number, and the author, wrapping in as
+    // many lines as they take, never cut short.
+    const heading = title(rows[0].number).closest(".github-pulls-heading");
+    const lineHeight = parseFloat(getComputedStyle(heading).lineHeight);
+    out.pullsHeading = {
+      clamped: heading.scrollHeight > heading.clientHeight + 1,
+      lineClamp: getComputedStyle(heading).webkitLineClamp,
+      lines: Math.round((heading.getBoundingClientRect().height / lineHeight) * 100) / 100,
+    };
     handle?.dispose?.();
   }
 
@@ -255,12 +278,19 @@ const MEASURE = `async (titles) => {
       container,
       { number: 7, tab: "", reader: { initial: { etag: null, body: envelope }, fetchAfterMs: 0 } },
       {
+        errors: mb.errors,
+        createLoadingProgress: mb.createLoadingProgress,
         perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
         ensureAsset: async () => {},
         loadKpressAssets: async () => {},
         whenIdle: mb.whenIdle,
         ensureKindAssets: async () => {},
         decorateExternalLink: mb.decorateExternalLink,
+        // The link card's SDK methods, which the page calls as it draws, replaces, and puts
+        // away its texts (static/plugin-sdk-views.js).
+        previewLink: mb.previewLink,
+        forgetPreview: mb.forgetPreview,
+        disposePreviews: mb.disposePreviews,
         refChip: mb.refChip,
         refChipHtml: mb.refChipHtml,
         mergeRefs: mb.mergeRefs,
@@ -270,7 +300,7 @@ const MEASURE = `async (titles) => {
         shortCommit: mb.shortCommit,
         countPartsNodes: mb.countPartsNodes,
         formatInteger: mb.formatInteger,
-        formatAge: () => ({ label: "2mo ago", className: "age-old" }),
+        ...(${agesFrom})(document, () => ({ label: "2mo ago", className: "age-old" })),
         formatTimestamp: (seconds) => new Date(seconds * 1000).toISOString(),
         navigation: { href: () => "/view/" },
         sourceKind: () => "filesystem",
@@ -315,7 +345,7 @@ const MEASURE = `async (titles) => {
     const menu = pageModule.createStackMenu(
       { number: 286, base_ref: "main", open: true, pulls: [6, 7, 8], titles: [PULL, PULL_PLAIN, null] },
       7,
-      { link: () => document.createElement("a"), icon: null, currentTitle: PULL_PLAIN, titleNodes: mb.titleNodes, onOpen() {} },
+      { link: () => document.createElement("a"), icon: null, currentTitle: PULL_PLAIN, titleNodes: mb.titleNodes, onOpen() {}, menus: mb.menus },
     );
     const holder = document.createElement("div");
     holder.className = "github-pull-stacks";
@@ -328,6 +358,26 @@ const MEASURE = `async (titles) => {
     const members = [...holder.querySelectorAll(".github-pull-stack-member")];
     const member = (title) => members.map((link) => link.querySelector(".github-pull-stack-member-title")).find((node) => node.textContent === title);
     out.stackMember = { prefixed: read(member(PULL)), plain: read(member(PULL_PLAIN)) };
+    // Each member's line and the shell's tip (mb-as06): one line, the long title cut short
+    // before the number, which stays whole at the line's end (mb-1kzu), and the whole title
+    // in the member's tip, which the shell shows only while it is cut.
+    out.stackMemberLines = members.map((link) => {
+      const title = link.querySelector(".github-pull-stack-member-title");
+      const number = link.querySelector(".github-pull-stack-member-number");
+      const copy = link.querySelector(".github-pull-row-copy");
+      return {
+        height: Math.round(link.getBoundingClientRect().height * 100) / 100,
+        title: title.textContent,
+        tip: link.dataset.tipText ?? null,
+        wrapped: title.getClientRects().length > 1,
+        number: number === null ? null : {
+          text: number.textContent,
+          whole: number.scrollWidth <= number.clientWidth,
+          afterTitle: copy.lastElementChild?.contains(number) === true,
+          endGap: Math.round((copy.getBoundingClientRect().right - number.getBoundingClientRect().right) * 100) / 100,
+        },
+      };
+    });
     menu.dispose();
   }
 
@@ -339,11 +389,26 @@ const MEASURE = `async (titles) => {
       { number: 454, title: PULL_PLAIN, state: "merged" },
     ];
     const search = window.MetabrowserSearch;
+    const catalog = window.MetabrowserKnownFileCatalog.create();
     const controller = search.createController();
+    controller.registerProvider(search.createLocalFileProvider({ catalog, matcher: window.MetabrowserFileFuzzyMatch }));
+    const held = Promise.withResolvers();
+    const requests = [];
+    let pending = false;
+    let signal = null;
+    let opened = null;
     controller.registerProvider(
       search.createPullProvider({
-        fetch: async (route) => {
+        fetch: async (route, init) => {
           const query = new URL(String(route), location.href).searchParams.get("q");
+          if (query === "render") {
+            requests.push(query);
+            signal = init.signal;
+            pending = true;
+            await held.promise;
+            pending = false;
+            return json({ complete: true, limited: false, refreshing: false, rows: [], truncated: false });
+          }
           const shown = query === "#ledger" ? rows.slice(0, 1) : rows;
           return json({ complete: true, limited: false, refreshing: false, rows: shown, truncated: false });
         },
@@ -353,8 +418,12 @@ const MEASURE = `async (titles) => {
       controller,
       document,
       describeOpenFailure: window.MetabrowserNavigationRoute.openFailureOutcome,
-      getCatalogSnapshot: () => ({ complete: true, observedCount: 0, truncated: false }),
-      openFile: () => ({ status: "opened" }),
+      getCatalogSnapshot: () => catalog.snapshot(),
+      subscribeCatalog: (listener) => catalog.subscribe(listener),
+      openFile: (path) => {
+        opened = { path, pending, aborted: signal?.aborted, requests: requests.slice() };
+        return { status: "opened" };
+      },
       openPull: () => ({ status: "opened" }),
       overlay: window.MetabrowserOverlay,
       shortcuts: window.MetabrowserKeyboardShortcuts.create({ document }),
@@ -380,7 +449,18 @@ const MEASURE = `async (titles) => {
       marks: [...matched.querySelectorAll("mark")].map((node) => node.textContent),
     };
     palette.close?.();
-    palette.dispose?.();
+    // Keep this production palette for the native-input check after the style reads.
+    // Its pull response stays gated until teardown.
+    window.coldFileSearch = {
+      element: palette.element,
+      grow: () => catalog.observeRecent([
+        { path: "render.js", type: "file" },
+        { path: "src/renderer.js", type: "file" },
+      ]),
+      open: () => palette.open(),
+      read: () => ({ pending, aborted: signal?.aborted, requests: requests.slice(), opened }),
+      dispose: () => { palette.dispose(); held.resolve(); },
+    };
   }
 
   // ── The Commits tab's rows, by the Git panel's own rendering of one history page.
@@ -551,12 +631,43 @@ async function main() {
           bare.rest.weight,
         );
       }
-      // A Pulls row cut short ends in an ellipsis, with all of its title its text.
+      // A Pulls row's long title wraps in its run and is never cut short, all of its title its
+      // text (mb-pw8t): it was one line, cut short by text-overflow, and then two, cut short
+      // by a line clamp's ellipsis (mb-85op).
       const row = measured.pullsRow?.prefixed;
+      const heading = measured.pullsHeading;
       check(
-        "a Pulls row's long title is cut short with an ellipsis, whole in its text",
-        row?.clipped === true && row.overflow === "ellipsis" && row.text === PULL,
-        JSON.stringify(row),
+        "a Pulls row's long title wraps in its run, never cut short, whole in its text",
+        heading?.clamped === false &&
+          heading.lineClamp === "none" &&
+          heading.lines >= 2 &&
+          Math.abs(heading.lines - Math.round(heading.lines)) < 0.01 &&
+          row?.text === PULL,
+        JSON.stringify({ row, heading }),
+      );
+      const member = measured.stackMember?.prefixed;
+      const memberLines = measured.stackMemberLines ?? [];
+      check(
+        "a stack member's long title wraps and its tooltip holds the entire title",
+        member?.text === PULL &&
+          memberLines.length === 3 &&
+          memberLines.every((line) => line.tip === line.title) &&
+          memberLines.find((line) => line.title === PULL)?.wrapped === true,
+        JSON.stringify({ member, memberLines }),
+      );
+      // Its number is never cut (mb-1kzu): whole at the line's end, after the title, the long
+      // title's too, which is cut short before it.
+      check(
+        "a stack member's number stays whole at the line's end, the long title cut short before it",
+        memberLines.length === 3 &&
+          memberLines.every(
+            (line) =>
+              /^#\d+$/.test(line.number?.text ?? "") &&
+              line.number.whole &&
+              line.number.afterTitle &&
+              Math.abs(line.number.endGap) <= 0.5,
+          ),
+        JSON.stringify(memberLines),
       );
       // The pull request's heading, clamped at two lines, carries the whole title in its tip.
       const clamped = measured.pullTitleClamped;
@@ -602,6 +713,63 @@ async function main() {
         JSON.stringify(matched?.marks) === JSON.stringify(["ledger"]),
         JSON.stringify(matched?.marks),
       );
+      // The real catalog publishes while the original pull request fetch is unresolved.
+      // Native input, hit testing, focus, and Enter establish that the new file rows are
+      // visible and actionable in Chrome, beyond the browserless state-machine checks.
+      await browser.evaluate("window.coldFileSearch.open()");
+      await browser.send("Input.insertText", { text: "render" });
+      await browser.waitFor("window.coldFileSearch.read().pending");
+      await browser.evaluate("window.coldFileSearch.grow()");
+      const currentFiles = `JSON.stringify([...window.coldFileSearch.element.querySelectorAll('[role="option"]')].map((row) => row.getAttribute("aria-label"))) === JSON.stringify(["render.js", "src/renderer.js"])`;
+      try {
+        await browser.waitFor(currentFiles);
+      } catch (error) {
+        const state = await browser.evaluate(`({
+          ...window.coldFileSearch.read(),
+          rows: [...window.coldFileSearch.element.querySelectorAll('[role="option"]')].map((row) => row.getAttribute("aria-label")),
+        })`);
+        throw new Error(
+          `file publication while the original pull response is pending: ${JSON.stringify(state)}`,
+          { cause: error },
+        );
+      }
+      const visible = await browser.evaluate(`(() => {
+        const palette = window.coldFileSearch.element;
+        const input = palette.querySelector('[role="combobox"]');
+        return document.activeElement === input && [...palette.querySelectorAll('[role="option"]')].every((row) => {
+          const box = row.getBoundingClientRect();
+          return box.width > 0 && box.height > 0 && row.getAttribute("aria-disabled") === "false" &&
+            row.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        });
+      })()`);
+      check("new file results are visible and actionable with input focus", visible);
+      for (const [key, keyCode] of [
+        ["ArrowDown", 40],
+        ["Enter", 13],
+      ]) {
+        await browser.send("Input.dispatchKeyEvent", {
+          type: "keyDown",
+          key,
+          windowsVirtualKeyCode: keyCode,
+        });
+        await browser.send("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key,
+          windowsVirtualKeyCode: keyCode,
+        });
+      }
+      await browser.waitFor("window.coldFileSearch.read().opened !== null");
+      const opened = await browser.evaluate("window.coldFileSearch.read().opened");
+      check(
+        "native selection opens the new file before the original pull response settles",
+        opened.path === "src/renderer.js" &&
+          opened.pending &&
+          opened.aborted === false &&
+          JSON.stringify(opened.requests) === JSON.stringify(["render"]),
+        JSON.stringify(opened),
+      );
+      process.stderr.write(`cold file selection: ${JSON.stringify(opened)}\n`);
+      await browser.evaluate("window.coldFileSearch.dispose()");
       if (process.env.MEASURE_OUT) {
         fs.writeFileSync(process.env.MEASURE_OUT, JSON.stringify(measured, null, 2));
       }

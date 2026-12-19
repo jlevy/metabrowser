@@ -571,9 +571,9 @@ pinned too.
 
 ## References
 
-- [Plugin Authoring](../../plugins.md) and
+- [Plugin Authoring](../../plugin-sdk-reference.md) and
   [Plugin System](../architecture/arch-plugin-system.md)
-- [Reading Agent Logs](../../working-with-agents.md#reading-agent-logs)
+- [Reading Agent Logs](../../guide-working-with-agents.md#reading-agent-logs)
 - [Live Delivery](../architecture/arch-live-delivery.md)
 - [Object Data Model and Views](../specs/active/plan-2026-11-14-object-data-model-and-views.md)
 - [Parity Registry](../architecture/arch-parity-registry.md)

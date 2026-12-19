@@ -6,15 +6,16 @@ env:
 ---
 # Golden Test: A Pulls Row’s Brief Change Line
 
-Each pull request’s row in the Pulls tab has a third line, its brief change line, “3 A,
-1 D, 243 M, 2 R · +1,093 −493”, with no file total, and the chevron for its changed
-files before it (mb-d0a3, mb-h0ml). The line is what the row’s own cached list of
-changed files sums to, the list its chevron discloses, which the server answers for
-every row the list draws in one request (`GET pull-files-summary`) from the cache alone.
-This browserless session runs the production code that decides what each row’s third
-line shows, `builtin_plugins/github/row-lines.js`, on the server’s own answers, the
-summaries `tests/test_github_pull_files_summary.py` records and the list the panel
-session replays.
+Each pull request’s row in the Pulls tab is a run and a last line: its title, its
+number, and its lines changed, with the chevron for its changed files after them, “Work
+item 106 · #106 · +1,093 −493 ›”, then its author and its age (mb-d0a3, mb-h0ml,
+mb-lqkb, mb-pw8t). The lines changed are what the row’s own cached list of changed files
+sums to, the list its chevron discloses, which the server answers for every row the list
+draws in one request (`GET pull-files-summary`) from the cache alone; the line counts no
+files by status. This browserless session runs the production code that decides what
+lines each row shows, `builtin_plugins/github/row-lines.js`, on the server’s own
+answers, the summaries `tests/test_github_pull_files_summary.py` records and the list
+the panel session replays.
 
 `lane` drives the lane alone, with the browser’s idle time and its clock in the
 session’s hands. Each step’s `shows` is what each row shows: `waiting`, the pending
@@ -31,23 +32,42 @@ listing it, waits; a read that fails shows nothing and is asked again a minute o
 server with no GitHub repository answers once for every row.
 
 `row` mounts the panel over a stand-in for the DOM with the SDK’s own painters and
-prints each row’s third line as drawn: first holding the shell’s pending placeholder,
-then with #106’s and #105’s lines arrived, drawn through the SDK’s one component for it
-(`said`), and #104 and #103 with none.
-The line’s `words`, hidden, say it in words, and its row is described by them
-(`aria-describedby`); `chevron` is the way the line’s chevron turns.
+prints each row as drawn: its `run`, the state icon, the title, the place, the number,
+and the toggle, a dot before each part after the title; its `last` line, the author and
+the age; and the text the run `shown`. First the toggle holds the shell’s pending
+placeholder after the number, then #106’s and #105’s lines changed arrive, drawn through
+the SDK’s one component for it (`said`) with no file statuses, and #104 and #103 have
+none, the run ending with the dot and the chevron in the same box.
+`spoken` is what the item says for its number and its last line, in its link’s hidden
+text, the number, the author, and the age, read with the title as the item’s name.
+The lines’ `words`, hidden, say them in words, and the row is described by them
+(`aria-describedby`); `chevron` is the way the toggle’s chevron turns.
+A press on the lines or the chevron toggles the files and opens no page, a modified or
+middle press on them does neither, and a press anywhere else on the row opens it, a
+modified one the browser’s (`tree`).
+
+`window` mounts the panel in a pane 600 px tall whose rows lay out 61 px tall, shorter
+than `ROW_ESTIMATE_PX`, with the browser’s frames, its resize notifications, and its
+idle time in the session’s hands (mb-hb4a). The first window, placed at the estimate,
+draws fewer rows than the window the rows’ heights place, and the browser is idle once
+between the frame that drew it and the next: after that frame measured its rows, or
+before it laid them out.
+Either way the lane has the panel settle its window before the read names its rows, so
+one read (`asked`) names every row the window draws.
 
 Run alone, the session holds every part’s invariants and says how many steps each took;
-`lane`, `row`, `tree`, and `focus` print each part.
+`lane`, `row`, `totals`, `tree`, `focus`, and `window` print each part.
 
 ```console
 $ node tests/dom/github-pulls-row-lines-session.js
 {
   "steps": {
-    "lane": 23,
+    "lane": 24,
     "row": 2,
-    "tree": 20,
-    "focus": 8
+    "totals": 8,
+    "tree": 27,
+    "focus": 8,
+    "window": 2
   },
   "invariants": true
 }
@@ -496,6 +516,28 @@ $ node tests/dom/github-pulls-row-lines-session.js lane
       }
     },
     {
+      "step": "read again from nothing, the window drawing #102 too once its rows are measured: one read names all five",
+      "shows": {
+        "#106": "shown 249 files: 3 added, 243 modified, 1 removed, 2 renamed; +1093 −493",
+        "#105": "shown 1 file: 1 modified; +3 −1",
+        "#104": "none",
+        "#103": "none",
+        "#102": "none"
+      },
+      "asked": [
+        "GET /api/plugin/github/pull-files-summary?numbers=106,105,104,103,102"
+      ],
+      "repainted": [
+        "106,105,104,103,102"
+      ],
+      "lane": {
+        "wanted": [],
+        "running": null,
+        "awaiting": [],
+        "refusedAll": false
+      }
+    },
+    {
       "step": "a server with no repository: one answer, and no row waits",
       "shows": {
         "#106": "none",
@@ -528,14 +570,36 @@ $ node tests/dom/github-pulls-row-lines-session.js row
   "row": {
     "steps": [
       {
-        "step": "mounted: each row's third line holds the pending placeholder; the browser is not idle yet",
+        "step": "mounted: each row's toggle holds the pending placeholder; the browser is not idle yet",
         "lines": {
           "#106": {
-            "parts": [
-              "github-pulls-toggle",
+            "run": [
+              "github-pull-state-icon",
+              "sr-only github-pull-readiness-said",
+              "github-pulls-title",
+              "github-pulls-place sr-only",
+              {
+                "github-pulls-by": [
+                  " ",
+                  "github-pull-stack-dot",
+                  " ",
+                  "actor-identity github-pull-identity"
+                ]
+              }
+            ],
+            "last": [
               "github-pulls-change-line",
+              "github-pulls-toggle",
               "github-pulls-change-words"
             ],
+            "age": "github-pulls-age age-min",
+            "end": [
+              "github-pull-stack-dot",
+              "github-pulls-readiness",
+              "github-pulls-number"
+            ],
+            "shown": "Work item 106 · ",
+            "spoken": "contributor · #106 · 1m",
             "text": "",
             "line": [
               {
@@ -552,31 +616,97 @@ $ node tests/dom/github-pulls-row-lines-session.js row
             "chevron": "collapsed"
           },
           "#105": {
-            "parts": [
-              "github-pulls-toggle",
+            "run": [
+              "github-pull-state-icon",
+              "sr-only github-pull-readiness-said",
+              "github-pulls-title",
+              "github-pulls-place sr-only",
+              {
+                "github-pulls-by": [
+                  " ",
+                  "github-pull-stack-dot",
+                  " ",
+                  "actor-identity github-pull-identity"
+                ]
+              }
+            ],
+            "last": [
               "github-pulls-change-line",
+              "github-pulls-toggle",
               "github-pulls-change-words"
             ],
+            "age": "github-pulls-age age-min",
+            "end": [
+              "github-pull-stack-dot",
+              "github-pulls-readiness",
+              "github-pulls-number"
+            ],
+            "shown": "Work item 105 · ",
+            "spoken": "contributor · #105 · 1m",
             "text": "",
             "words": "Changed files",
             "chevron": "collapsed"
           },
           "#104": {
-            "parts": [
-              "github-pulls-toggle",
+            "run": [
+              "github-pull-state-icon",
+              "sr-only github-pull-readiness-said",
+              "github-pulls-title",
+              "github-pulls-place sr-only",
+              {
+                "github-pulls-by": [
+                  " ",
+                  "github-pull-stack-dot",
+                  " ",
+                  "actor-identity github-pull-identity"
+                ]
+              }
+            ],
+            "last": [
               "github-pulls-change-line",
+              "github-pulls-toggle",
               "github-pulls-change-words"
             ],
+            "age": "github-pulls-age age-min",
+            "end": [
+              "github-pull-stack-dot",
+              "github-pulls-readiness",
+              "github-pulls-number"
+            ],
+            "shown": "Work item 104 · ",
+            "spoken": "contributor · #104 · 1m",
             "text": "",
             "words": "Changed files",
             "chevron": "collapsed"
           },
           "#103": {
-            "parts": [
-              "github-pulls-toggle",
+            "run": [
+              "github-pull-state-icon",
+              "sr-only github-pull-readiness-said",
+              "github-pulls-title",
+              "github-pulls-place sr-only",
+              {
+                "github-pulls-by": [
+                  " ",
+                  "github-pull-stack-dot",
+                  " ",
+                  "actor-identity github-pull-identity"
+                ]
+              }
+            ],
+            "last": [
               "github-pulls-change-line",
+              "github-pulls-toggle",
               "github-pulls-change-words"
             ],
+            "age": "github-pulls-age age-min",
+            "end": [
+              "github-pull-stack-dot",
+              "github-pulls-readiness",
+              "github-pulls-number"
+            ],
+            "shown": "Work item 103 · ",
+            "spoken": "contributor · #103 · 1m",
             "text": "",
             "words": "Changed files",
             "chevron": "collapsed"
@@ -588,102 +718,38 @@ $ node tests/dom/github-pulls-row-lines-session.js row
         "step": "idle: one read for the rows drawn; #106's and #105's lines arrive, and #104 and #103 have none",
         "lines": {
           "#106": {
-            "parts": [
-              "github-pulls-toggle",
+            "run": [
+              "github-pull-state-icon",
+              "sr-only github-pull-readiness-said",
+              "github-pulls-title",
+              "github-pulls-place sr-only",
+              {
+                "github-pulls-by": [
+                  " ",
+                  "github-pull-stack-dot",
+                  " ",
+                  "actor-identity github-pull-identity"
+                ]
+              }
+            ],
+            "last": [
               "github-pulls-change-line",
+              "github-pulls-toggle",
               "github-pulls-change-words"
             ],
-            "text": "3 A, 1 D, 243 M, 2 R·+1,093−493",
+            "age": "github-pulls-age age-min",
+            "end": [
+              "github-pull-stack-dot",
+              "github-pulls-readiness",
+              "github-pulls-number"
+            ],
+            "shown": "Work item 106 · ",
+            "spoken": "contributor · #106 · 1m",
+            "text": "+1,093−493",
             "line": [
               {
                 "class": "change-line",
                 "children": [
-                  {
-                    "class": "change-line-group",
-                    "children": [
-                      {
-                        "class": "change-line-statuses",
-                        "children": [
-                          {
-                            "class": "summary-status-count file-change-status",
-                            "children": [
-                              {
-                                "class": "summary-number",
-                                "children": [
-                                  "3"
-                                ]
-                              },
-                              " A"
-                            ]
-                          },
-                          {
-                            "class": "summary-punctuation",
-                            "children": [
-                              ","
-                            ]
-                          },
-                          " ",
-                          {
-                            "class": "summary-status-count file-change-status",
-                            "children": [
-                              {
-                                "class": "summary-number",
-                                "children": [
-                                  "1"
-                                ]
-                              },
-                              " D"
-                            ]
-                          },
-                          {
-                            "class": "summary-punctuation",
-                            "children": [
-                              ","
-                            ]
-                          },
-                          " ",
-                          {
-                            "class": "summary-status-count file-change-status",
-                            "children": [
-                              {
-                                "class": "summary-number",
-                                "children": [
-                                  "243"
-                                ]
-                              },
-                              " M"
-                            ]
-                          },
-                          {
-                            "class": "summary-punctuation",
-                            "children": [
-                              ","
-                            ]
-                          },
-                          " ",
-                          {
-                            "class": "summary-status-count file-change-status",
-                            "children": [
-                              {
-                                "class": "summary-number",
-                                "children": [
-                                  "2"
-                                ]
-                              },
-                              " R"
-                            ]
-                          }
-                        ]
-                      },
-                      {
-                        "class": "summary-punctuation",
-                        "aria-hidden": "true",
-                        "children": [
-                          "·"
-                        ]
-                      }
-                    ]
-                  },
                   {
                     "class": "change-line-stats",
                     "children": [
@@ -704,35 +770,101 @@ $ node tests/dom/github-pulls-row-lines-session.js row
                 ]
               }
             ],
-            "words": "Changed files: 3 added, 1 deleted, 243 modified, 2 renamed; 1,093 lines added, 493 deleted",
+            "words": "Changed files: 1,093 lines added, 493 deleted",
             "chevron": "collapsed"
           },
           "#105": {
-            "parts": [
-              "github-pulls-toggle",
+            "run": [
+              "github-pull-state-icon",
+              "sr-only github-pull-readiness-said",
+              "github-pulls-title",
+              "github-pulls-place sr-only",
+              {
+                "github-pulls-by": [
+                  " ",
+                  "github-pull-stack-dot",
+                  " ",
+                  "actor-identity github-pull-identity"
+                ]
+              }
+            ],
+            "last": [
               "github-pulls-change-line",
+              "github-pulls-toggle",
               "github-pulls-change-words"
             ],
-            "text": "1 M·+3−1",
-            "words": "Changed files: 1 modified; 3 lines added, 1 deleted",
+            "age": "github-pulls-age age-min",
+            "end": [
+              "github-pull-stack-dot",
+              "github-pulls-readiness",
+              "github-pulls-number"
+            ],
+            "shown": "Work item 105 · ",
+            "spoken": "contributor · #105 · 1m",
+            "text": "+3−1",
+            "words": "Changed files: 3 lines added, 1 deleted",
             "chevron": "collapsed"
           },
           "#104": {
-            "parts": [
-              "github-pulls-toggle",
+            "run": [
+              "github-pull-state-icon",
+              "sr-only github-pull-readiness-said",
+              "github-pulls-title",
+              "github-pulls-place sr-only",
+              {
+                "github-pulls-by": [
+                  " ",
+                  "github-pull-stack-dot",
+                  " ",
+                  "actor-identity github-pull-identity"
+                ]
+              }
+            ],
+            "last": [
               "github-pulls-change-line",
+              "github-pulls-toggle",
               "github-pulls-change-words"
             ],
+            "age": "github-pulls-age age-min",
+            "end": [
+              "github-pull-stack-dot",
+              "github-pulls-readiness",
+              "github-pulls-number"
+            ],
+            "shown": "Work item 104 · ",
+            "spoken": "contributor · #104 · 1m",
             "text": "",
             "words": "Changed files",
             "chevron": "collapsed"
           },
           "#103": {
-            "parts": [
-              "github-pulls-toggle",
+            "run": [
+              "github-pull-state-icon",
+              "sr-only github-pull-readiness-said",
+              "github-pulls-title",
+              "github-pulls-place sr-only",
+              {
+                "github-pulls-by": [
+                  " ",
+                  "github-pull-stack-dot",
+                  " ",
+                  "actor-identity github-pull-identity"
+                ]
+              }
+            ],
+            "last": [
               "github-pulls-change-line",
+              "github-pulls-toggle",
               "github-pulls-change-words"
             ],
+            "age": "github-pulls-age age-min",
+            "end": [
+              "github-pull-stack-dot",
+              "github-pulls-readiness",
+              "github-pulls-number"
+            ],
+            "shown": "Work item 103 · ",
+            "spoken": "contributor · #103 · 1m",
             "text": "",
             "words": "Changed files",
             "chevron": "collapsed"
@@ -744,8 +876,8 @@ $ node tests/dom/github-pulls-row-lines-session.js row
       }
     ],
     "said": {
-      "text": "3 A, 1 D, 243 M, 2 R · +1,093 −493",
-      "label": "3 added, 1 deleted, 243 modified, 2 renamed; 1,093 lines added, 493 deleted"
+      "text": "+1,093 −493",
+      "label": "1,093 lines added, 493 deleted"
     }
   },
   "invariants": true
@@ -753,18 +885,139 @@ $ node tests/dom/github-pulls-row-lines-session.js row
 ? 0
 ```
 
+`totals` mounts the panel afresh, twice, on rows whose line totals are zero or not
+known, and prints each row’s totals, its line as drawn (`text`), its `words`, and the
+class and text of each part its line `shows` (mb-efum).
+A total of zero is left out: a pull request that only adds lines shows “+1,093” and one
+that only deletes them “−493”, while one that does both shows both.
+A pull request that changes no lines, one that only renames a file, shows a muted “0
+lines”, said “no lines changed”.
+A total the cache does not know is still “?”, beside a known one or a zero, and both
+unknown say “line counts unknown”.
+No row shows a “+0” or a “−0”, and each draws the SDK’s one component built with
+`omitZeroTotals`.
+
+```console
+$ node tests/dom/github-pulls-row-lines-session.js totals
+{
+  "totals": [
+    {
+      "row": "#106",
+      "totals": {
+        "additions": 1093,
+        "deletions": 0
+      },
+      "text": "+1,093",
+      "words": "Changed files: 1,093 lines added",
+      "shows": [
+        "diff-stat-add: +1,093"
+      ]
+    },
+    {
+      "row": "#105",
+      "totals": {
+        "additions": 0,
+        "deletions": 493
+      },
+      "text": "−493",
+      "words": "Changed files: 493 lines deleted",
+      "shows": [
+        "diff-stat-del: −493"
+      ]
+    },
+    {
+      "row": "#104",
+      "totals": {
+        "additions": 3,
+        "deletions": 1
+      },
+      "text": "+3−1",
+      "words": "Changed files: 3 lines added, 1 deleted",
+      "shows": [
+        "diff-stat-add: +3",
+        "diff-stat-del: −1"
+      ]
+    },
+    {
+      "row": "#103",
+      "totals": {
+        "additions": 0,
+        "deletions": 0
+      },
+      "text": "0 lines",
+      "words": "Changed files: no lines changed",
+      "shows": [
+        "change-line-none: 0 lines"
+      ]
+    },
+    {
+      "row": "#106",
+      "totals": {
+        "additions": 0,
+        "deletions": null
+      },
+      "text": "−?",
+      "words": "Changed files: ? lines deleted",
+      "shows": [
+        "diff-stat-del: −?"
+      ]
+    },
+    {
+      "row": "#105",
+      "totals": {
+        "additions": null,
+        "deletions": 2
+      },
+      "text": "+?−2",
+      "words": "Changed files: ? lines added, 2 deleted",
+      "shows": [
+        "diff-stat-add: +?",
+        "diff-stat-del: −2"
+      ]
+    },
+    {
+      "row": "#104",
+      "totals": {
+        "additions": null,
+        "deletions": null
+      },
+      "text": "+?−?",
+      "words": "Changed files: line counts unknown",
+      "shows": [
+        "diff-stat-add: +?",
+        "diff-stat-del: −?"
+      ]
+    },
+    {
+      "row": "#103",
+      "totals": {
+        "additions": 1,
+        "deletions": 0
+      },
+      "text": "+1",
+      "words": "Changed files: 1 line added",
+      "shows": [
+        "diff-stat-add: +1"
+      ]
+    }
+  ],
+  "invariants": true
+}
+? 0
+```
+
 `tree` goes on in the same panel and prints, after each press and key, each item’s row
-and the change line under it: the row’s role, level, place, expansion, what it owns, and
-what describes it; the change line’s chevron; the Tab stop; and focus.
-A pull request is one item of three lines, one stop of the tree (mb-1z7j): its row, the
-link, is the tree’s item, owns its files, and alone says whether they are open.
-Its change line, the line that carries the toggle, is the pointer’s alone: no stop of
-the tree’s, and hidden from assistive technology, so the tree’s children are its rows
-and their groups, as ARIA’s tree allows.
+and its toggle: the row’s role, level, place, expansion, what it owns, and what
+describes it; the toggle’s chevron; the Tab stop; and focus.
+A pull request is one item, one stop of the tree (mb-1z7j): its row, the link, is the
+tree’s item, owns its files, and alone says whether they are open.
+Its toggle, the lines and the chevron at the end of its run, is the pointer’s alone: no
+stop of the tree’s, and hidden from assistive technology, so the tree’s children are its
+rows and their groups, as ARIA’s tree allows.
 No row’s files are open by default.
-A press on a row’s title, number’s line, or state icon opens it and expands nothing; a
-press anywhere on its change line, its chevron or its values, opens or closes its files,
-opens no page, and leaves the focus on the item: the rule for a row with a disclosure
+A press on its lines or its chevron opens or closes its files, opens no page, and leaves
+the focus on the item; a press anywhere else on it, its title, state icon, number,
+author, or age, opens it and expands nothing: the rule for a row with a disclosure
 toggle, which the invariants hold at every step (`pressed`). Up and Down walk the pull
 requests as wholes and expand nothing, whether a row’s files are open or not.
 On a row, Space opens and closes its files, Right opens them and then goes into them,
@@ -778,13 +1031,13 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
       "step": "the collapsed default: no row's files are open, and no list was read",
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · described by github-pull-change-106 · Tab stop",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ],
       "requests": []
     },
@@ -794,38 +1047,197 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
         "item": 106,
         "on": "title"
       },
+      "handled": {
+        "defaultPrevented": true
+      },
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · described by github-pull-change-106 · Tab stop",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ],
       "opened": [
         "#106"
       ]
     },
     {
-      "step": "a press on #105's number's line opens it, and its files stay closed",
+      "step": "a press on #105's number, after its title, opens it, and its files stay closed",
       "pressed": {
         "item": 105,
-        "on": "number's line"
+        "on": "number"
+      },
+      "handled": {
+        "defaultPrevented": true
       },
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105 · Tab stop",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ],
       "opened": [
         "#105"
+      ]
+    },
+    {
+      "step": "a press on #105's number opens it too",
+      "pressed": {
+        "item": 105,
+        "on": "author"
+      },
+      "handled": {
+        "defaultPrevented": true
+      },
+      "tree": [
+        "#106 · treeitem · level 1 · 1/102 · expanded false · described by github-pull-change-106",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
+        "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105 · Tab stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
+        "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
+        "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
+        "  #103's toggle · hidden · chevron collapsed · no stop"
+      ],
+      "opened": [
+        "#105"
+      ]
+    },
+    {
+      "step": "a press on #105's age opens it too",
+      "pressed": {
+        "item": 105,
+        "on": "age"
+      },
+      "handled": {
+        "defaultPrevented": true
+      },
+      "tree": [
+        "#106 · treeitem · level 1 · 1/102 · expanded false · described by github-pull-change-106",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
+        "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105 · Tab stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
+        "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
+        "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
+        "  #103's toggle · hidden · chevron collapsed · no stop"
+      ],
+      "opened": [
+        "#105"
+      ]
+    },
+    {
+      "step": "a press on #105's last line, past its toggle, opens it too",
+      "pressed": {
+        "item": 105,
+        "on": "last line"
+      },
+      "handled": {
+        "defaultPrevented": true
+      },
+      "tree": [
+        "#106 · treeitem · level 1 · 1/102 · expanded false · described by github-pull-change-106",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
+        "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105 · Tab stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
+        "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
+        "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
+        "  #103's toggle · hidden · chevron collapsed · no stop"
+      ],
+      "opened": [
+        "#105"
+      ]
+    },
+    {
+      "step": "a Cmd-press on #105's number is the browser's, a new tab: nothing opens or toggles here",
+      "pressed": {
+        "item": 105,
+        "on": "number",
+        "modifier": "metaKey"
+      },
+      "handled": {
+        "defaultPrevented": false
+      },
+      "tree": [
+        "#106 · treeitem · level 1 · 1/102 · expanded false · described by github-pull-change-106",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
+        "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105 · Tab stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
+        "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
+        "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
+        "  #103's toggle · hidden · chevron collapsed · no stop"
+      ]
+    },
+    {
+      "step": "a Ctrl-press on #105's chevron toggles nothing and opens no page",
+      "pressed": {
+        "item": 105,
+        "on": "chevron",
+        "modifier": "ctrlKey"
+      },
+      "handled": {
+        "defaultPrevented": true
+      },
+      "tree": [
+        "#106 · treeitem · level 1 · 1/102 · expanded false · described by github-pull-change-106",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
+        "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105 · Tab stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
+        "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
+        "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
+        "  #103's toggle · hidden · chevron collapsed · no stop"
+      ]
+    },
+    {
+      "step": "a middle press on #105's lines opens no tab, and toggles nothing",
+      "pressed": {
+        "item": 105,
+        "on": "lines",
+        "type": "auxclick"
+      },
+      "handled": {
+        "defaultPrevented": true
+      },
+      "tree": [
+        "#106 · treeitem · level 1 · 1/102 · expanded false · described by github-pull-change-106",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
+        "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105 · Tab stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
+        "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
+        "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
+        "  #103's toggle · hidden · chevron collapsed · no stop"
+      ]
+    },
+    {
+      "step": "a Cmd-press on #106's title is the browser's, a new tab: nothing opens here",
+      "pressed": {
+        "item": 106,
+        "on": "title",
+        "modifier": "metaKey"
+      },
+      "handled": {
+        "defaultPrevented": false
+      },
+      "tree": [
+        "#106 · treeitem · level 1 · 1/102 · expanded false · described by github-pull-change-106",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
+        "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105 · Tab stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
+        "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
+        "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ]
     },
     {
@@ -834,15 +1246,18 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
         "item": 106,
         "on": "state icon"
       },
+      "handled": {
+        "defaultPrevented": true
+      },
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · described by github-pull-change-106 · Tab stop",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ],
       "opened": [
         "#106"
@@ -854,52 +1269,61 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
         "item": 106,
         "on": "chevron"
       },
+      "handled": {
+        "defaultPrevented": true
+      },
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded true · owns github-pull-files-106 · described by github-pull-change-106 · Tab stop · focused",
-        "  #106's change line · hidden · chevron expanded · no stop",
+        "  #106's toggle · hidden · chevron expanded · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ],
       "requests": [
         "/api/plugin/github/pull-files?number=106&offset=0"
       ]
     },
     {
-      "step": "a press on the values of its change line closes them: the whole line carries the toggle",
+      "step": "a press on its lines, before the chevron, closes them: the lines are the toggle too",
       "pressed": {
         "item": 106,
-        "on": "change line"
+        "on": "lines"
+      },
+      "handled": {
+        "defaultPrevented": true
       },
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106 · Tab stop · focused",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ]
     },
     {
-      "step": "a press on the change line itself, past its values, opens them again",
+      "step": "a press on the toggle itself, between its lines and its chevron, opens them again",
       "pressed": {
         "item": 106,
-        "on": "change line"
+        "on": "toggle"
+      },
+      "handled": {
+        "defaultPrevented": true
       },
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded true · owns github-pull-files-106 · described by github-pull-change-106 · Tab stop · focused",
-        "  #106's change line · hidden · chevron expanded · no stop",
+        "  #106's toggle · hidden · chevron expanded · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ],
       "requests": [
         "/api/plugin/github/pull-files?number=106&offset=0"
@@ -909,17 +1333,20 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
       "step": "and closes them",
       "pressed": {
         "item": 106,
-        "on": "change line"
+        "on": "toggle"
+      },
+      "handled": {
+        "defaultPrevented": true
       },
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106 · Tab stop · focused",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ]
     },
     {
@@ -927,13 +1354,13 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105 · Tab stop · focused",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ],
       "opened": [
         "#105"
@@ -944,13 +1371,13 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104 · Tab stop · focused",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ],
       "opened": [
         "#104"
@@ -961,13 +1388,13 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · described by github-pull-change-105 · Tab stop · focused",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ],
       "opened": [
         "#105"
@@ -978,13 +1405,13 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded true · owns github-pull-files-105 · described by github-pull-change-105 · Tab stop · focused",
-        "  #105's change line · hidden · chevron expanded · no stop",
+        "  #105's toggle · hidden · chevron expanded · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ],
       "requests": [
         "/api/plugin/github/pull-files?number=105&offset=0"
@@ -995,27 +1422,27 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · owns github-pull-files-105 · described by github-pull-change-105 · Tab stop · focused",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ]
     },
     {
-      "step": "Enter opens #105 again, and expands nothing",
+      "step": "Enter opens #105, and expands nothing",
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · owns github-pull-files-105 · described by github-pull-change-105 · Tab stop · focused",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ],
       "opened": [
         "#105"
@@ -1026,13 +1453,13 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded true · owns github-pull-files-105 · described by github-pull-change-105 · Tab stop · focused",
-        "  #105's change line · hidden · chevron expanded · no stop",
+        "  #105's toggle · hidden · chevron expanded · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ],
       "requests": [
         "/api/plugin/github/pull-files?number=105&offset=0"
@@ -1043,13 +1470,13 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded true · owns github-pull-files-105 · described by github-pull-change-105 · Tab stop · focused",
-        "  #105's change line · hidden · chevron expanded · no stop",
+        "  #105's toggle · hidden · chevron expanded · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ],
       "requests": [
         "/api/plugin/github/pull-files?number=105&offset=0"
@@ -1060,13 +1487,13 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded true · owns github-pull-files-105 · described by github-pull-change-105",
-        "  #105's change line · hidden · chevron expanded · no stop",
+        "  #105's toggle · hidden · chevron expanded · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104 · Tab stop · focused",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ],
       "opened": [
         "#104"
@@ -1077,13 +1504,13 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded true · owns github-pull-files-105 · described by github-pull-change-105 · Tab stop · focused",
-        "  #105's change line · hidden · chevron expanded · no stop",
+        "  #105's toggle · hidden · chevron expanded · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ],
       "opened": [
         "#105"
@@ -1094,13 +1521,13 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · owns github-pull-files-105 · described by github-pull-change-105 · Tab stop · focused",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ]
     },
     {
@@ -1108,13 +1535,13 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · owns github-pull-files-105 · described by github-pull-change-105 · Tab stop · focused",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · described by github-pull-change-103",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ]
     }
   ],
@@ -1124,7 +1551,7 @@ $ node tests/dom/github-pulls-row-lines-session.js tree
 ```
 
 `focus` goes on from there.
-A press on #103’s change line focuses #103 while #105’s page is open, and each poll then
+A press on #103’s chevron focuses #103 while #105’s page is open, and each poll then
 settles the list’s Tab stop back on #105, the current pull request, and leaves the focus
 on #103. Left, Right, and Enter still act on #103, the item with focus, as Space does,
 so every key acts on the same item.
@@ -1134,20 +1561,23 @@ $ node tests/dom/github-pulls-row-lines-session.js focus
 {
   "focus": [
     {
-      "step": "a press on #103's change line opens its files and focuses #103, while #105's page is open",
+      "step": "a press on #103's chevron opens its files and focuses #103, while #105's page is open",
       "pressed": {
         "item": 103,
-        "on": "change line"
+        "on": "chevron"
+      },
+      "handled": {
+        "defaultPrevented": true
       },
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · owns github-pull-files-105 · described by github-pull-change-105",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded true · owns github-pull-files-103 · described by github-pull-change-103 · Tab stop · focused",
-        "  #103's change line · hidden · chevron expanded · no stop"
+        "  #103's toggle · hidden · chevron expanded · no stop"
       ],
       "requests": [
         "/api/plugin/github/pull-files?number=103&offset=0"
@@ -1157,13 +1587,13 @@ $ node tests/dom/github-pulls-row-lines-session.js focus
       "step": "a poll: the Tab stop goes back to #105, and focus stays on #103",
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · owns github-pull-files-105 · described by github-pull-change-105 · Tab stop",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded true · owns github-pull-files-103 · described by github-pull-change-103 · focused",
-        "  #103's change line · hidden · chevron expanded · no stop"
+        "  #103's toggle · hidden · chevron expanded · no stop"
       ]
     },
     {
@@ -1171,26 +1601,26 @@ $ node tests/dom/github-pulls-row-lines-session.js focus
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · owns github-pull-files-105 · described by github-pull-change-105",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · owns github-pull-files-103 · described by github-pull-change-103 · Tab stop · focused",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ]
     },
     {
       "step": "a poll again: the Tab stop goes back to #105",
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · owns github-pull-files-105 · described by github-pull-change-105 · Tab stop",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded false · owns github-pull-files-103 · described by github-pull-change-103 · focused",
-        "  #103's change line · hidden · chevron collapsed · no stop"
+        "  #103's toggle · hidden · chevron collapsed · no stop"
       ]
     },
     {
@@ -1198,13 +1628,13 @@ $ node tests/dom/github-pulls-row-lines-session.js focus
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · owns github-pull-files-105 · described by github-pull-change-105",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded true · owns github-pull-files-103 · described by github-pull-change-103 · Tab stop · focused",
-        "  #103's change line · hidden · chevron expanded · no stop"
+        "  #103's toggle · hidden · chevron expanded · no stop"
       ],
       "requests": [
         "/api/plugin/github/pull-files?number=103&offset=0"
@@ -1214,13 +1644,13 @@ $ node tests/dom/github-pulls-row-lines-session.js focus
       "step": "a poll again",
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · owns github-pull-files-105 · described by github-pull-change-105 · Tab stop",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded true · owns github-pull-files-103 · described by github-pull-change-103 · focused",
-        "  #103's change line · hidden · chevron expanded · no stop"
+        "  #103's toggle · hidden · chevron expanded · no stop"
       ]
     },
     {
@@ -1228,13 +1658,13 @@ $ node tests/dom/github-pulls-row-lines-session.js focus
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · owns github-pull-files-105 · described by github-pull-change-105",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded true · owns github-pull-files-103 · described by github-pull-change-103 · Tab stop · focused",
-        "  #103's change line · hidden · chevron expanded · no stop"
+        "  #103's toggle · hidden · chevron expanded · no stop"
       ],
       "opened": [
         "#103"
@@ -1245,19 +1675,63 @@ $ node tests/dom/github-pulls-row-lines-session.js focus
       "handled": true,
       "tree": [
         "#106 · treeitem · level 1 · 1/102 · expanded false · owns github-pull-files-106 · described by github-pull-change-106",
-        "  #106's change line · hidden · chevron collapsed · no stop",
+        "  #106's toggle · hidden · chevron collapsed · no stop",
         "#105 · treeitem · level 1 · 2/102 · expanded false · owns github-pull-files-105 · described by github-pull-change-105",
-        "  #105's change line · hidden · chevron collapsed · no stop",
+        "  #105's toggle · hidden · chevron collapsed · no stop",
         "#104 · treeitem · level 1 · 3/102 · expanded false · described by github-pull-change-104",
-        "  #104's change line · hidden · chevron collapsed · no stop",
+        "  #104's toggle · hidden · chevron collapsed · no stop",
         "#103 · treeitem · level 1 · 4/102 · expanded true · owns github-pull-files-103 · described by github-pull-change-103 · Tab stop · focused",
-        "  #103's change line · hidden · chevron expanded · no stop"
+        "  #103's toggle · hidden · chevron expanded · no stop"
       ],
       "opened": [
         "#103"
       ]
     }
   ],
+  "invariants": true
+}
+? 0
+```
+
+```console
+$ node tests/dom/github-pulls-row-lines-session.js window
+{
+  "window": [
+    {
+      "idle": "after the frame that measured the first window's rows, before the next",
+      "drawn at the estimate": "#106 to #59, 48 rows",
+      "drawn at the rows' heights": "#106 to #57, 50 rows",
+      "asked": [
+        "#106 to #57, 50 rows"
+      ],
+      "oneRead": true
+    },
+    {
+      "idle": "before the first window's rows were laid out",
+      "drawn at the estimate": "#106 to #59, 48 rows",
+      "drawn at the rows' heights": "#106 to #57, 50 rows",
+      "asked": [
+        "#106 to #57, 50 rows"
+      ],
+      "oneRead": true
+    }
+  ],
+  "invariants": true
+}
+? 0
+```
+
+A summary transport that never answers stops its placeholders at the metadata deadline.
+The existing retry delay still applies.
+
+```console
+$ node tests/dom/github-pulls-row-lines-session.js timeouts
+{
+  "timeouts": {
+    "deadlineMs": 10000,
+    "timedOutPlaceholdersCleared": 4,
+    "retryWaits": true
+  },
   "invariants": true
 }
 ? 0

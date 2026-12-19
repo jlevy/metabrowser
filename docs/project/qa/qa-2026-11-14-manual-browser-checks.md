@@ -4,8 +4,8 @@
 
 These are the checks only a person in a real browser can judge.
 Each behavior with a deterministic contract also has an automated test, as
-[End-to-End Testing](../../e2e-testing.md) describes; a check here never stands in for
-one.
+[End-to-End Testing](../../dev-e2e-testing.md) describes; a check here never stands in
+for one.
 
 ## The Manual Corpus
 
@@ -42,7 +42,7 @@ Open a long Markdown file with a table of contents in the built-in browser.
 
 - The document card border starts at the leftmost tab’s outer edge.
   In Source, check the pane gutter and the line-number column.
-- At a preview width of 75 rem or more, the table of contents sits to the right of the
+- At a preview width of 70 rem or more, the table of contents sits to the right of the
   prose, and a heading link follows.
   A thumbnail and a wide table sit where they should beside the rail.
 - Narrow the preview through tablet and phone widths.
@@ -110,7 +110,7 @@ After Git discovery:
   browser tabs;
 - in a plain folder, `F` still opens Files and `P` and `H` leave the selection alone.
 
-[Keyboard Shortcuts](../../keyboard-shortcuts.md) has the full scheme.
+[Keyboard Shortcuts](../../reference-keyboard-shortcuts.md) has the full scheme.
 
 ## Pulls Watch and Reconnect
 

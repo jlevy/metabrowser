@@ -1,0 +1,65 @@
+Experiment exp-149: CLI 0.17.0 candidate after the shell asset performance change
+
+Purpose
+
+Qualify source 491b1ed959a74c6b4c8f3934b5b4295bb6e31225, tree b37f6a99ccdbc2f9323a8037f5b74bd40c0f6abf, against the published
+Metabrowser 0.16.0 wheel. This is a new release comparison after a runtime
+change, not a repeat of exp-147's candidate. Exp-147's first-byte result and
+its hold remain in the record. Exp-148 measured the work removed in
+the candidate. The candidate also recovers a pending pull-request reveal when its list window
+changes generation. This separate interactive case has a deterministic
+controller test. The complete browser comparison here decides whether the new
+candidate is adequate for release.
+
+Frozen products and machinery
+
+Control source 86902f246ac4d6b2ca93155d17d38fd1f3d42bb6, tag v0.16.0.
+Use the published, non-yanked metabrowser-0.16.0-py3-none-any.whl with
+SHA-256 4187401ec5a87f78d3727206bfedc311e39b09a247420e79fa15facccff99795.
+The driver refetches the official PyPI metadata before downloading the
+verified wheel over HTTPS from files.pythonhosted.org.
+
+Reuse the exp-147 hosted driver at 5c690909ca0d3591203d5349e9f87beea3760ec7.
+Changes are limited to the experiment number, isolated branch and runner
+path, candidate and source-tree checks, and retained protocol reference.
+The locked Python dependencies and runtime harness must match the exp-147
+candidate; the backend and analysis helpers are unchanged. The installed
+browser arms switch only the attested Metabrowser wheel in a shared locked
+environment, compiling bytecode on each switch; the backend arms install the
+two products into separate locked environments. Record hashes of both wheels
+and all driver and harness inputs.
+
+Registered driver fingerprints
+
+Workflow .github/workflows/cli-0170-performance.yml SHA-256: e7ba487ba3fd8a79e29ffa919e8f30a121eca3693d853afc67849104bfc327fa.
+Backend helper .github/cli-0170-backend.py SHA-256:
+74b857d1bee5c3df9e249224097f4b083f876969716d92e0638dd3f0baee1b8e.
+Pair analysis .github/cli-0170-pairs.py SHA-256:
+6aea84357a34a245ef6c3b0f6495ede9013645023bcf8561d06a2a8dcf60e6d6.
+
+Method and decision rules
+
+Preserve exp-147's frozen inputs, actions, uv and Node versions, budgets,
+public project-10 corpus, five alternating complete browser pairs, and
+five alternating backend pairs. Record complete and refused attempts,
+isolated retries, independent stock comparison, and exact installed source
+identities. Browser deciding metrics remain first byte, FCP, first row,
+interaction p95, and initial inventory completion. Backend metrics remain
+spawn to serving, first row, inventory completion, and tally under concurrent
+reads. All candidate runs must meet the hard gate. Preserve the 1.3x paired
+rough cut, isolated-crossing retry and its refusal caps, and the rule that
+repeated original crossings hold release. Do not pool or retry campaigns to
+obtain an acceptable result.
+
+Keep ordered-row/tally equivalence and required-field checks. The intentional
+file-type registry metadata change named in the candidate's changelog is to be
+read explicitly if the comparator identifies it. Do not amend any result or
+signature to make a comparison valid.
+
+Evidence and authority
+
+Retain source and driver identity, registered protocol and helpers, two wheel
+hashes, host/build/dependency identity, corpus marker, all raw attempts,
+backend reports, browser ledgers, stock verdict, pair analysis, and member
+hashes. The workflow runs in an isolated branch with contents: read,
+checkout credential persistence disabled, and no publication needs.

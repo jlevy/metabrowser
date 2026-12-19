@@ -13,8 +13,9 @@
 // value, and gap, and the font of the longest label. Which only a browser computes. This
 // reads, at each width in each font set, with Details closed and open and with Files and
 // Bytes, where every row's label column ends and its bar starts, whether the Documentation
-// heading and the Markdown row fit it on one line, what a label longer than the column does
-// to the rows, and how the legend's entries wrap.
+// heading and the Markdown row fit it on one line, how category, family, and extension
+// labels nest, what a label longer than the column does to the rows, and how the legend's
+// entries wrap.
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
@@ -105,7 +106,8 @@ const READ = `(() => {
     const cellBox = cell.getBoundingClientRect();
     return {
       lines: new Set(rects.map((rect) => Math.round(rect.top))).size,
-      inside: rects.every((rect) => rect.right <= cellBox.right + 0.5),
+      inside: rects.length > 0 && rects.every((rect) => rect.left >= cellBox.left - 0.5 && rect.right <= cellBox.right + 0.5),
+      textLeft: round(Math.min(...rects.map((rect) => rect.left)) - cellBox.left),
       contentRight: round(Math.max(...rects.map((rect) => rect.right)) - cellBox.left),
     };
   };
@@ -116,6 +118,22 @@ const READ = `(() => {
     .find((heading) => heading.querySelector("button span")?.textContent.trim() === label);
   const noExtension = special("No extension");
   const otherTypes = special("Other types");
+  const hierarchy = details ? [...details.querySelectorAll(".file-type-summary-group")].flatMap((group) => {
+    const heading = group.querySelector(".file-type-summary-group-row th");
+    const categoryLeft = lines(heading, heading.lastElementChild).textLeft;
+    let parentLeft = categoryLeft;
+    return [...group.querySelectorAll("tr[data-type-key]")].map((row) => {
+      const cell = row.querySelector("th");
+      const name = row.querySelector("button:not([hidden]) span") || row.querySelector(".file-type-summary-type-content > span:nth-child(2)");
+      const label = lines(cell, name);
+      const child = row.classList.contains("file-type-summary-child-row");
+      const reading = { name: name.textContent, child, parentLeft: child ? parentLeft : categoryLeft, ...label };
+      if (!child) {
+        parentLeft = label.textLeft;
+      }
+      return reading;
+    });
+  }) : [];
   const entries = [...document.querySelectorAll(".file-type-summary-legend-item")].map((item) => {
     const box = item.getBoundingClientRect();
     const dot = item.querySelector(".file-type-summary-legend-swatch").getBoundingClientRect();
@@ -148,6 +166,7 @@ const READ = `(() => {
     markdown: lines(markdown, markdown?.querySelector("button span")),
     noExtension: lines(noExtension, noExtension?.querySelector("button span")),
     otherTypes: lines(otherTypes, otherTypes?.querySelector("button span")),
+    hierarchy,
     legend: { left: round(legendBox.left), right: round(legendBox.right), scroll: [legend.scrollWidth, legend.clientWidth], entries },
   };
 })()`;
@@ -200,6 +219,15 @@ try {
     if ((await detailsOpen()) !== open) {
       await chrome.evaluate(`document.querySelector(".file-type-summary-details-toggle").click()`);
       await settle(200);
+    }
+    if (open) {
+      await chrome.evaluate(`(() => {
+        const family = document.querySelector('tr[data-type-key="family:markdown"] button');
+        if (family.getAttribute("aria-expanded") !== "true") {
+          family.click();
+        }
+      })()`);
+      await chrome.waitFor(`!document.querySelector(".file-type-summary-row-motion")`, 10000);
     }
   };
   const setMeasure = async (name) => {

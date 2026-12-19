@@ -10,7 +10,12 @@ Findings are folded into the brief as options and constraints; nothing is decide
 **Scope:** The first draft of
 [Collection Documents](../research/research-2026-11-20-collection-documents.md),
 reviewed against the object model plans on `claude/object-model-plan-revision` and the
-code they describe. That draft was rewritten in response and is not in the history.
+code they describe. Those draft plans, pull request #570, closed on 2026-12-19, replaced
+by the revised
+[Object Data Model and Views](../specs/active/plan-2026-11-14-object-data-model-and-views.md);
+the decision numbers below are the draft’s, and links to its documents now lead to the
+matching sections of the revision.
+That draft was rewritten in response and is not in the history.
 The code claims were rechecked against `main` on 2026-11-22, after the table view, file
 watches, declared plugin dependencies, and the plugin cache directory landed; the
 findings below say where that changed the answer.
@@ -32,10 +37,10 @@ Short names used below:
 | Name | Document |
 | --- | --- |
 | Object Model | [Object Data Model and Views](../specs/active/plan-2026-11-14-object-data-model-and-views.md) |
-| Plugin Authoring | [Plugin Authoring](../specs/active/plan-2026-11-18-plugin-authoring-objects-views.md) |
-| View Model | [View Model and View State](../specs/active/plan-2026-11-18-view-model-and-view-state.md) |
-| Recent | [The Recent Tab](../specs/active/plan-2026-11-18-recent-tab-updates-and-events.md) |
-| Tabular | [Tabular Data and Live SQLite](../specs/active/plan-2026-11-19-tabular-data-and-live-sqlite.md) |
+| Plugin Authoring | [Plugin Authoring](../specs/active/plan-2026-11-14-object-data-model-and-views.md#plugin-authoring-surface) |
+| View Model | [View Model and View State](../specs/active/plan-2026-11-14-object-data-model-and-views.md#view-state-and-agent-control) |
+| Recent | [The Recent Tab](../specs/active/plan-2026-11-14-object-data-model-and-views.md#unified-activity-composition) |
+| Tabular | [Tabular Data and Live SQLite](../specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md) |
 
 ## Verdict
 
@@ -336,13 +341,13 @@ Authoring’s type index.
 ### 8. Board Write-Back
 
 **Not feasible on the cited plan.** The
-[trusted local editing plan](../specs/active/plan-2026-07-16-trusted-local-file-editing.md)
+[trusted local editing plan](../specs/paused/plan-2026-07-16-trusted-local-file-editing.md)
 says no built-in write route consumes the mutations capability, its goals are rename,
 move, and trash, and its non-goals include in-browser text editing and plugin-defined
 mutations.
 
 **The editor contract does not help yet.** The
-[editor plugin contract](../specs/active/plan-2026-07-17-editor-plugin-editing-contract.md)
+[editor plugin contract](../specs/paused/plan-2026-07-17-editor-plugin-editing-contract.md)
 is a draft with nothing implemented.
 Its first save is whole-file replacement, and structural patches are an open question.
 

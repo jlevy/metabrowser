@@ -1,3 +1,4 @@
+const { withOperationalRequests } = require("./operational-requests-fixture.js");
 // A replacement list reaches the production controller and paint. Removing a focused
 // element makes BODY active, as in a browser, so focus recovery has to happen after paint.
 const assert = require("node:assert/strict");
@@ -111,7 +112,7 @@ async function run() {
     pathToFileURL(
       path.resolve(__dirname, "../../src/metabrowser/builtin_plugins/github/pull-files-view.js"),
     ).href
-  );
+  ).then(withOperationalRequests);
   const results = [];
   for (const scenario of [
     "survivor",
@@ -158,6 +159,7 @@ async function run() {
       shown: true,
       scrollRoot: document.body,
       chevron: () => null,
+      changeLineNodes: require("./changed-files-tree-fixture.js").shellPainters().changeLineNodes,
       href: (file) => `/${file}`,
       request: async (_method, route) => {
         if (scenario.startsWith("retry")) {
@@ -290,28 +292,31 @@ async function run() {
     view.dispose();
   }
   await walkClaims(mountFileTree);
+  await scrollAnchoringAndHighlights(mountFileTree);
   results.push({ scenario: "refreshing", paints: await refreshingPaint(mountFileTree) });
-  results.push({ scenario: "offer pressed", ...(await offerFocus(mountFileTree, 0)) });
-  results.push({ scenario: "offer clicked", ...(await offerFocus(mountFileTree, 1)) });
+  results.push({
+    scenario: "late page auto-updates",
+    ...(await latePageAutoUpdate(mountFileTree)),
+  });
   return results;
 }
 
 /**
- * A list's first page comes late into the expanded, empty tree and is drawn, with no offer
- * painted; its second page comes late too and is offered on the tree's line, since rows are
- * drawn now. Pressing the offer draws them and leaves focus on the tree's anchor, never on the
- * document body. Only a press from the keyboard, a click whose `detail` is 0, scrolls to the
- * anchor: a pointer pressed the offer where it is.
+ * A list's first page comes late into the expanded tree and draws; its second page comes a
+ * second later with no user input and draws automatically in place, highlighting the newly
+ * arrived row, preserving the reader's focus, and never rendering a manual offer button.
  *
  * @param {Function} mountFileTree
- * @param {number} detail The click's count of pointer presses.
  */
-async function offerFocus(mountFileTree, detail) {
+async function latePageAutoUpdate(mountFileTree) {
   const realNow = Date.now;
   let now = 0;
   Date.now = () => now;
   const timers = new Map();
+  const highlighted = [];
+  let scrollAnchorCalls = 0;
   try {
+    const liveSdk = require("./changed-files-tree-fixture.js").liveUpdateSdk();
     globalThis.window = {
       setTimeout(callback, delay) {
         const id = Symbol();
@@ -321,6 +326,15 @@ async function offerFocus(mountFileTree, detail) {
       clearTimeout: (id) => timers.delete(id),
       requestAnimationFrame: () => 1,
       cancelAnimationFrame() {},
+      metabrowser: {
+        highlightChange(element) {
+          highlighted.push(element.dataset.id);
+        },
+        preserveScrollAnchor(scroller, readAnchor, mutate) {
+          scrollAnchorCalls += 1;
+          liveSdk.preserveScrollAnchor(scroller, readAnchor, mutate);
+        },
+      },
     };
     document.body = new Element("body");
     document.activeElement = document.body;
@@ -330,7 +344,6 @@ async function offerFocus(mountFileTree, detail) {
     owner.dataset.id = "owner";
     document.body.append(parent);
     parent.append(owner, changeLine);
-    /** The reads of the list not yet answered, oldest first. */
     const reads = [];
     const view = mountFileTree({
       decorateExternalLink:
@@ -343,6 +356,7 @@ async function offerFocus(mountFileTree, detail) {
       shown: true,
       scrollRoot: document.body,
       chevron: () => null,
+      changeLineNodes: require("./changed-files-tree-fixture.js").shellPainters().changeLineNodes,
       href: (file) => `/${file}`,
       request: () =>
         new Promise((resolve) => {
@@ -353,14 +367,7 @@ async function offerFocus(mountFileTree, detail) {
       open() {},
       leave: () => owner.focus(),
       focusedIn() {},
-      lastInput: () => 0,
     });
-    /**
-     * One page of a two-page list GitHub fills.
-     *
-     * @param {string[]} files
-     * @param {number} offset
-     */
     const page = (files, offset) => {
       const complete = offset > 0;
       return {
@@ -403,7 +410,6 @@ async function offerFocus(mountFileTree, detail) {
     view.attach(parent, owner, changeLine);
     view.controller.expand();
     await settle();
-    // The opening's bound passes: the tree opens on its loading line, and the list comes late.
     now = 150;
     for (const [id, timer] of [...timers]) {
       timers.delete(id);
@@ -412,8 +418,8 @@ async function offerFocus(mountFileTree, detail) {
     const line = view.group.children.find(
       (element) => element.getAttribute("class") === "github-pull-files-line",
     );
-    const offer = () =>
-      view.group.children.concat(line.children).find((each) => each.tagName === "BUTTON");
+    const hasButton = () =>
+      view.group.children.concat(line.children).some((each) => each.tagName === "BUTTON");
     const drawnNames = () =>
       view.group.children
         .find((element) => element.getAttribute("class") === "github-pull-files-rows")
@@ -421,8 +427,12 @@ async function offerFocus(mountFileTree, detail) {
     now = 2000;
     reads.shift()(page(["a.py", "b.py"], 0));
     await settle();
-    const first = { drawn: drawnNames(), offer: offer().hidden ? null : offer().textContent };
-    // The next poll, a second later with no input since, brings the second page.
+    const first = drawnNames();
+    const firstRow = view.group.children
+      .find((element) => element.getAttribute("class") === "github-pull-files-rows")
+      .children.find((row) => row.dataset.id === "a.py");
+    firstRow.focus();
+    // Second page arrives 1 s later with no user input: draws automatically in place.
     now = 3000;
     for (const [id, timer] of [...timers]) {
       timers.delete(id);
@@ -431,18 +441,11 @@ async function offerFocus(mountFileTree, detail) {
     await settle();
     reads.shift()(page(["c.py"], 2));
     await settle();
-    assert.equal(offer().hidden, false, "a late change to drawn rows is offered");
-    const offered = offer().textContent;
-    offer().focus();
-    scrolled.length = 0;
-    offer().listeners.get("click")({ detail });
-    await settle();
-    assert.notEqual(document.activeElement, document.body, "focus stays in the tree");
-    const focused = document.activeElement.dataset.id;
-    const scrolls = scrolled.length;
+    assert.equal(hasButton(), false, "late page draws automatically without an offer button");
     const drawn = drawnNames();
+    const focused = document.activeElement.dataset.id;
     view.dispose();
-    return { first, offered, focus: focused, scrolls, drawn };
+    return { first, drawn, focus: focused, highlighted, scrollAnchored: scrollAnchorCalls > 0 };
   } finally {
     Date.now = realNow;
   }
@@ -552,6 +555,7 @@ async function refreshingPaint(mountFileTree) {
     shown: true,
     scrollRoot: document.body,
     chevron: () => null,
+    changeLineNodes: require("./changed-files-tree-fixture.js").shellPainters().changeLineNodes,
     href: (file) => `/${file}`,
     request: (method) =>
       method === "POST"
@@ -586,15 +590,21 @@ async function refreshingPaint(mountFileTree) {
   };
   const asked = painted();
   // A folder row ends with the line counts of its files, rolled up, in the shell's number
-  // format, and says them to a screen reader (mb-epw2).
+  // format, and says them to a screen reader (mb-epw2), as the shell's brief change line
+  // paints them: each total but a zero one (mb-ox6a).
   const folder = list.children.find((row) => row.dataset.id === "src/");
   const stats = folder?.children.find((part) => part.classes.has("github-pull-file-stats"));
+  /** @param {Painted} node @returns {string[]} */
+  const sides = (node) =>
+    node.className === "diff-stat-add" || node.className === "diff-stat-del"
+      ? [node.textContent]
+      : node.children.flatMap(sides);
   assert.deepEqual(
-    stats?.children.map((part) => part.children.map((text) => text.textContent).join("")),
-    ["+2", "\u22120"],
-    "a folder row shows its files' line counts rolled up",
+    stats === undefined ? null : sides(stats),
+    ["+2"],
+    "a folder row shows its files' line counts rolled up, a zero total left out",
   );
-  assert.equal(folder?.getAttribute("aria-label"), "src, 2 files, 2 added, 0 deleted");
+  assert.equal(folder?.getAttribute("aria-label"), "src, 2 files, 2 lines added");
   answerAsk({ status: 202, etag: null, body: { files: listing("stale", true, false) } });
   await settle();
   const running = painted();
@@ -641,6 +651,7 @@ async function walkClaims(mountFileTree) {
     shown: true,
     scrollRoot: document.body,
     chevron: () => null,
+    changeLineNodes: require("./changed-files-tree-fixture.js").shellPainters().changeLineNodes,
     // As the route's encoder answers: no address for a segment with a backslash.
     href: (file) => (file.includes("\\") ? null : `/${file}`),
     request: async () => ({
@@ -702,6 +713,368 @@ async function walkClaims(mountFileTree) {
     ["c\\d.py", false],
   ]);
   view.dispose();
+}
+
+/**
+ * Regression checks for A2 (0->N arrival, chrome height changes, >FILE_ROWS_OVERSCAN inserts),
+ * A3 (folder toggle does not flash highlightChange), and B4 (deleted/renamed top anchor falls
+ * back to next surviving visible row).
+ *
+ * @param {Function} mountFileTree
+ */
+async function scrollAnchoringAndHighlights(mountFileTree) {
+  const ROW_H = 28;
+  const CHROME_LINE_H = 24;
+  const liveSdk = require("./changed-files-tree-fixture.js").liveUpdateSdk();
+  const prevElement = globalThis.Element;
+  const prevHTMLElement = globalThis.HTMLElement;
+  const prevGetComputedStyle = globalThis.getComputedStyle;
+
+  class GeoElement extends Element {
+    constructor(tag) {
+      super(tag);
+      this.classes = new Set();
+      this.classList = {
+        toggle: (name, on) => {
+          const want = on ?? !this.classes.has(name);
+          if (want) {
+            this.classes.add(name);
+          } else {
+            this.classes.delete(name);
+          }
+          return want;
+        },
+        contains: (name) => this.classes.has(name),
+      };
+    }
+    setAttribute(name, value) {
+      super.setAttribute(name, value);
+      if (name === "class") {
+        this.classes = new Set(String(value).split(" ").filter(Boolean));
+      }
+    }
+    contains(other) {
+      let cur = other;
+      while (cur) {
+        if (cur === this) {
+          return true;
+        }
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+  }
+
+  const mkEnvelope = (files, generation, { complete = true, additions = 1 } = {}) => ({
+    status: 200,
+    body: {
+      state: "current",
+      reason: null,
+      number: 7,
+      listed_from: "github",
+      source: "https://github.com/octo/demo",
+      generation: String(generation).padStart(32, "0"),
+      fetched_at: "2026-11-03T00:00:00Z",
+      reader: "gh:test",
+      head: `h${generation}`,
+      base: "b0",
+      fresh_for_s: 60,
+      refreshing: !complete,
+      last_refresh: null,
+      fetched: files.length,
+      pages: 1,
+      last_page: complete ? null : 2,
+      complete,
+      capped: false,
+      truncated: false,
+      offset: 0,
+      limit: 3000,
+      rows: files.map((file) => ({
+        path: file,
+        display: file,
+        previous_path: null,
+        previous_display: null,
+        status: "modified",
+        additions: typeof additions === "function" ? additions(file) : additions,
+        deletions: 0,
+      })),
+    },
+  });
+
+  try {
+    // 1) A3: user-initiated folder expansion must NOT flash disclosed child rows, while a real
+    // live refresh adding or updating files DOES flash only the new/changed visible rows.
+    {
+      const highlighted = [];
+      const timers = new Map();
+      globalThis.Element = GeoElement;
+      globalThis.HTMLElement = GeoElement;
+      globalThis.window = {
+        setTimeout(callback, delay) {
+          const id = Symbol();
+          timers.set(id, { callback, delay });
+          return id;
+        },
+        clearTimeout: (id) => timers.delete(id),
+        requestAnimationFrame: () => 1,
+        cancelAnimationFrame() {},
+        metabrowser: {
+          preserveScrollAnchor: liveSdk.preserveScrollAnchor,
+          highlightChange(element) {
+            highlighted.push(element.dataset.id);
+          },
+        },
+      };
+      globalThis.document = {
+        visibilityState: "visible",
+        createElement: (tag) => new GeoElement(tag),
+      };
+      document.body = new GeoElement("body");
+      document.activeElement = document.body;
+      const scroller = new GeoElement("div");
+      scroller.scrollTop = 0;
+      scroller.getBoundingClientRect = () => ({ top: 0, bottom: 400 });
+      scroller.querySelectorAll = () => [];
+      const parent = new GeoElement("li");
+      const owner = new GeoElement("a");
+      const changeLine = new GeoElement("div");
+      scroller.append(parent);
+      parent.append(owner, changeLine);
+      document.body.append(scroller);
+
+      let reply = mkEnvelope(["src/a.py", "src/b.py"], 1);
+      const view = mountFileTree({
+        decorateExternalLink:
+          require("./sdk-ref-fixture.js").refHelpers(document).decorateExternalLink,
+        tree: require("./changed-files-tree-fixture.js").changedFilesTree(),
+        formatCount: (count) => count.toLocaleString("en-US"),
+        changeLineNodes: require("./changed-files-tree-fixture.js").shellPainters().changeLineNodes,
+        chevron: () => new GeoElement("span"),
+        scrollRoot: scroller,
+        number: 7,
+        autoExpandFiles: 0,
+        href: (file) => `/pull/7/files/${file}`,
+        request: async () => reply,
+        formatTime: (value) => value,
+        page: () => null,
+        open() {},
+        leave() {},
+        focusedIn() {},
+      });
+      view.attach(parent, owner, changeLine);
+      view.controller.expand();
+      await settle();
+      assert.deepEqual(highlighted, [], "A3: initial mount does not flash rows");
+
+      // Expand folder "src/" by user action: disclosed children must NOT flash.
+      view.controller.activate("src/");
+      await settle();
+      assert.deepEqual(highlighted, [], "A3: user folder expansion does not flash child rows");
+
+      // Live refresh adds src/c.py and updates src/a.py stats: only those two flash (not src/b.py).
+      reply = mkEnvelope(["src/a.py", "src/b.py", "src/c.py"], 2, {
+        additions: (f) => (f === "src/a.py" ? 9 : 1),
+      });
+      for (const [id, timer] of [...timers]) {
+        timers.delete(id);
+        timer.callback();
+      }
+      await settle();
+      assert.equal(highlighted.includes("src/c.py"), true, "A3: newly arrived file flashes");
+      assert.equal(highlighted.includes("src/a.py"), true, "A3: stat-changed file flashes");
+      assert.equal(highlighted.includes("src/b.py"), false, "A3: unchanged sibling does not flash");
+      view.dispose();
+    }
+
+    // 2) A2 (0->N arrival + chrome height delta + >40-row insert) & B4 (deleted top anchor).
+    {
+      const timers = new Map();
+      globalThis.Element = GeoElement;
+      globalThis.HTMLElement = GeoElement;
+      globalThis.getComputedStyle = () => ({ getPropertyValue: () => `${ROW_H}px` });
+      globalThis.window = {
+        setTimeout(callback, delay) {
+          const id = Symbol();
+          timers.set(id, { callback, delay });
+          return id;
+        },
+        clearTimeout: (id) => timers.delete(id),
+        requestAnimationFrame: () => 1,
+        cancelAnimationFrame() {},
+        metabrowser: {
+          preserveScrollAnchor: liveSdk.preserveScrollAnchor,
+          highlightChange() {},
+        },
+      };
+      globalThis.document = {
+        visibilityState: "visible",
+        createElement: (tag) => new GeoElement(tag),
+      };
+      document.body = new GeoElement("body");
+      document.activeElement = document.body;
+
+      const scroller = new GeoElement("div");
+      scroller.scrollTop = 0;
+      const parent = new GeoElement("li");
+      const owner = new GeoElement("a");
+      owner.setAttribute("class", "github-pulls-row");
+      const changeLine = new GeoElement("div");
+      const siblingRow = new GeoElement("a");
+      siblingRow.setAttribute("class", "github-pulls-row");
+      siblingRow.dataset.id = "sibling-row";
+      parent.append(owner, changeLine);
+      scroller.append(parent, siblingRow);
+      document.body.append(scroller);
+
+      const reads = [];
+      const view = mountFileTree({
+        decorateExternalLink:
+          require("./sdk-ref-fixture.js").refHelpers(document).decorateExternalLink,
+        tree: require("./changed-files-tree-fixture.js").changedFilesTree(),
+        formatCount: (count) => count.toLocaleString("en-US"),
+        changeLineNodes: require("./changed-files-tree-fixture.js").shellPainters().changeLineNodes,
+        chevron: () => new GeoElement("span"),
+        scrollRoot: scroller,
+        number: 7,
+        autoExpandFiles: 500,
+        href: (file) => `/pull/7/files/${file}`,
+        request: () => new Promise((resolve) => reads.push(resolve)),
+        formatTime: (value) => value,
+        page: () => null,
+        open() {},
+        leave() {},
+        focusedIn() {},
+      });
+      view.attach(parent, owner, changeLine);
+
+      const lineEl = view.group.children.find((el) => el.classes.has("github-pull-files-line"));
+      const rowsEl = view.group.children.find((el) => el.classes.has("github-pull-files-rows"));
+
+      const chromeHeight = () =>
+        view.group.classes.has("tree-children-collapsed") || lineEl.hidden ? 0 : CHROME_LINE_H;
+      const rowsHeight = () =>
+        view.group.classes.has("tree-children-collapsed")
+          ? 0
+          : Number.parseFloat(rowsEl.style.height || "0") || 0;
+      const listDocTop = () => 40 + chromeHeight();
+
+      scroller.getBoundingClientRect = () => ({ top: 0, bottom: 280 });
+      owner.getBoundingClientRect = () => ({
+        top: 0 - scroller.scrollTop,
+        bottom: 40 - scroller.scrollTop,
+      });
+      rowsEl.getBoundingClientRect = () => ({
+        top: listDocTop() - scroller.scrollTop,
+        bottom: listDocTop() + rowsHeight() - scroller.scrollTop,
+      });
+      siblingRow.getBoundingClientRect = () => ({
+        top: listDocTop() + rowsHeight() - scroller.scrollTop,
+        bottom: listDocTop() + rowsHeight() + 40 - scroller.scrollTop,
+      });
+
+      const attachRowRects = () => {
+        for (const row of rowsEl.children) {
+          row.getBoundingClientRect = () => {
+            if (view.group.classes.has("tree-children-collapsed")) {
+              return { top: 0, bottom: 0 };
+            }
+            const y = listDocTop() + (Number.parseFloat(row.style.top || "0") || 0);
+            return { top: y - scroller.scrollTop, bottom: y + ROW_H - scroller.scrollTop };
+          };
+        }
+      };
+      const origInsertBefore = rowsEl.insertBefore.bind(rowsEl);
+      rowsEl.insertBefore = (child, before) => {
+        const res = origInsertBefore(child, before);
+        attachRowRects();
+        return res;
+      };
+      scroller.querySelectorAll = () => {
+        attachRowRects();
+        return [owner, ...rowsEl.children, siblingRow];
+      };
+
+      // Expand tree; open timer expires showing loading line (0 rows).
+      view.controller.expand();
+      await settle();
+      for (const [id, timer] of [...timers]) {
+        timers.delete(id);
+        timer.callback();
+      }
+      await settle();
+
+      // Reader scrolls down to sibling PR row below the loading tree.
+      scroller.scrollTop = 64;
+      const siblingTopBefore0toN = siblingRow.getBoundingClientRect().top;
+      // First page arrives (0 -> 20 files, and loading line hides: +20*28 - 24 = +536px).
+      const initial20 = Array.from({ length: 20 }, (_, i) => `f${String(i).padStart(2, "0")}.py`);
+      reads.shift()(mkEnvelope(initial20, 1, { complete: true }));
+      await settle();
+      assert.equal(
+        siblingRow.getBoundingClientRect().top,
+        siblingTopBefore0toN,
+        "A2: 0->N first-page arrival + chrome height change keeps sibling row stationary",
+      );
+
+      // A2 >40-row (FILE_ROWS_OVERSCAN) insertion inside the same tree:
+      // Scroll to f10.py inside the 20-file tree, then insert 60 files above it.
+      scroller.scrollTop = listDocTop() + 10 * ROW_H;
+      const f10Before = rowsEl.children.find((r) => r.dataset.id === "f10.py");
+      assert.ok(f10Before, "f10.py mounted before large insert");
+      const f10TopBefore = f10Before.getBoundingClientRect().top;
+      for (const [id, timer] of [...timers]) {
+        timers.delete(id);
+        timer.callback();
+      }
+      await settle();
+      const prefix60 = Array.from({ length: 60 }, (_, i) => `a${String(i).padStart(2, "0")}.py`);
+      reads.shift()(mkEnvelope([...prefix60, ...initial20], 2));
+      await settle();
+      const f10After = rowsEl.children.find((r) => r.dataset.id === "f10.py");
+      assert.ok(f10After, "A2: f10.py remains mounted in re-painted window after >40-row insert");
+      assert.equal(
+        f10After.getBoundingClientRect().top,
+        f10TopBefore,
+        "A2: >40-row insertion above visible anchor keeps anchor stationary",
+      );
+
+      // B4: deleting the single first visible row (f10.py) while inserting 5 rows above it
+      // falls back to the next surviving visible row (f11.py) and adjusts scrollTop by +4*ROW_H.
+      const topBeforeDelete = scroller.scrollTop;
+      const f11Before = rowsEl.children.find((r) => r.dataset.id === "f11.py");
+      assert.ok(f11Before, "f11.py mounted before anchor deletion");
+      const f11TopBefore = f11Before.getBoundingClientRect().top;
+      for (const [id, timer] of [...timers]) {
+        timers.delete(id);
+        timer.callback();
+      }
+      await settle();
+      const extra5 = Array.from({ length: 5 }, (_, i) => `00_${i}.py`);
+      const withoutF10 = [...extra5, ...prefix60, ...initial20.filter((f) => f !== "f10.py")];
+      reads.shift()(mkEnvelope(withoutF10, 3));
+      await settle();
+      assert.equal(
+        scroller.scrollTop,
+        topBeforeDelete + 4 * ROW_H,
+        "B4: deleting top anchor row shifts scrollTop by net surviving delta (+4 rows)",
+      );
+      const f11After = rowsEl.children.find((r) => r.dataset.id === "f11.py");
+      assert.equal(
+        f11After.getBoundingClientRect().top,
+        f11TopBefore,
+        "B4: surviving row f11.py stays stationary when f10.py is deleted",
+      );
+      view.dispose();
+    }
+  } finally {
+    globalThis.Element = prevElement;
+    if (prevHTMLElement === undefined) {
+      delete globalThis.HTMLElement;
+    } else {
+      globalThis.HTMLElement = prevHTMLElement;
+    }
+    globalThis.getComputedStyle = prevGetComputedStyle;
+  }
 }
 run()
   .then((result) => process.stdout.write(`${JSON.stringify(result)}\n`))

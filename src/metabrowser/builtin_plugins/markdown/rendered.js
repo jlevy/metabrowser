@@ -1,6 +1,6 @@
 import { enhanceRenderedLinks } from "./link-enhancer.js";
 import { acquireMarkdownWorkerClient } from "./markdown-worker-client.js";
-import { drawDiagrams, placeRendered } from "./place-rendered.js";
+import { drawDiagrams, isFrontmatterError, placeRendered } from "./place-rendered.js";
 import { holdLightPrintTheme, mountPrintIndicator } from "./print-indicator.js";
 import { kpressTocConfig } from "./toc-toggle.js";
 import { transclusionKey } from "./transclusion.js";
@@ -23,43 +23,78 @@ const MARKDOWN_LINK_LIMIT_DIAGNOSTIC = Object.freeze({
   severity: "warning",
 });
 
-/** @param {Array<unknown>} diagnostics @param {(value: string) => string} escapeHtml */
-export function renderKpressDiagnosticsHtml(diagnostics, escapeHtml) {
+/** @param {Document} doc @param {Array<unknown>} diagnostics */
+function buildDiagnosticsNode(doc, diagnostics) {
   if (!diagnostics.length) {
-    return "";
-  }
-  const rows = diagnostics
-    .map((diagnostic) => {
-      if (typeof diagnostic === "string") {
-        return `<dt>message</dt><dd>${escapeHtml(diagnostic)}</dd>`;
-      }
-      if (!diagnostic || typeof diagnostic !== "object") {
-        return "";
-      }
-      const value = /** @type {Record<string, unknown>} */ (diagnostic);
-      return ["code", "type", "message", "severity"]
-        .filter((key) => value[key])
-        .map((key) => `<dt>${key}</dt><dd>${escapeHtml(String(value[key]))}</dd>`)
-        .join("");
-    })
-    .join("");
-  return `<details class="kpress-frontmatter metabrowser-kpress-diagnostics kpress-no-print"><summary class="section-disclosure-trigger disclosure-toggle">Diagnostics</summary><dl>${rows}</dl></details>`;
-}
-
-/** @param {Array<unknown>} diagnostics @param {MetabrowserPublicSdk} mb */
-export function buildDiagnosticsNode(diagnostics, mb) {
-  const html = renderKpressDiagnosticsHtml(diagnostics, mb.escapeHtml);
-  if (!html) {
     return null;
   }
-  const temporary = document.createElement("div");
-  temporary.innerHTML = html;
-  return temporary.firstElementChild;
+  const table = doc.createElement("table");
+  table.className = "data-grid structured-node-grid";
+  const head = doc.createElement("thead");
+  const header = doc.createElement("tr");
+  for (const label of ["Field", "Value"]) {
+    const cell = doc.createElement("th");
+    cell.setAttribute("scope", "col");
+    cell.textContent = label;
+    header.append(cell);
+  }
+  head.append(header);
+  const body = doc.createElement("tbody");
+  /** @param {string} name @param {string} value */
+  function addRow(name, value) {
+    const row = doc.createElement("tr");
+    const field = doc.createElement("th");
+    field.setAttribute("scope", "row");
+    const key = doc.createElement("div");
+    key.className = "structured-row-content tok-key";
+    key.textContent = name;
+    field.append(key);
+    const cell = doc.createElement("td");
+    const text = doc.createElement("div");
+    text.className = "structured-row-content tok-string";
+    text.textContent = value;
+    cell.append(text);
+    row.append(field, cell);
+    body.append(row);
+  }
+  for (const diagnostic of diagnostics) {
+    if (typeof diagnostic === "string") {
+      addRow("message", diagnostic);
+    } else if (diagnostic && typeof diagnostic === "object") {
+      const fields = /** @type {Record<string, unknown>} */ (diagnostic);
+      for (const name of ["code", "type", "message", "severity"]) {
+        if (fields[name]) {
+          addRow(name, String(fields[name]));
+        }
+      }
+    }
+  }
+  table.append(head, body);
+  const details = doc.createElement("details");
+  details.className =
+    "kpress-frontmatter metabrowser-kpress-diagnostics kpress-no-print disclosure-native";
+  const summary = doc.createElement("summary");
+  summary.className = "section-disclosure-trigger disclosure-toggle";
+  summary.textContent = "Diagnostics";
+  const content = doc.createElement("div");
+  content.append(table);
+  details.append(summary, content);
+  return details;
 }
 
-/** @param {HTMLElement} container @param {Array<unknown>} diagnostics @param {MetabrowserPublicSdk} mb */
-export function injectDiagnostics(container, diagnostics, mb) {
-  const node = buildDiagnosticsNode(diagnostics, mb);
+/**
+ * Gather a placed document's preamble -- KPress's Frontmatter error notice and
+ * Frontmatter disclosure -- with a Diagnostics disclosure of *diagnostics* at the top of
+ * its prose. A front-matter error is left out of the disclosure: the document shows it
+ * as its notice (`isFrontmatterError`).
+ *
+ * @param {HTMLElement} container @param {Array<unknown>} diagnostics
+ */
+export function injectDiagnostics(container, diagnostics) {
+  const node = buildDiagnosticsNode(
+    container.ownerDocument,
+    diagnostics.filter((diagnostic) => !isFrontmatterError(diagnostic)),
+  );
   const article = container.querySelector("article.kpress");
   const layout = article?.querySelector(":scope > .kpress-doc-layout");
   const prose = layout?.querySelector(":scope > .kpress-prose");
@@ -82,7 +117,13 @@ export function injectDiagnostics(container, diagnostics, mb) {
   }
 }
 
-/** @param {unknown} error @param {MetabrowserPublicSdk} mb */
+/**
+ * A failed render's notice: the answer's reader sentence, or the fixed one, and the one
+ * remedy. The answer's `detail`, `diagnostics`, and status, and any exception, go to the
+ * console (docs/design-system-messages.md, "Where the Detail Goes").
+ *
+ * @param {unknown} error @param {MetabrowserPublicSdk} mb
+ */
 export function renderKpressError(error, mb) {
   const value =
     error && typeof error === "object" ? /** @type {Record<string, unknown>} */ (error) : {};
@@ -90,10 +131,12 @@ export function renderKpressError(error, mb) {
     value.payload && typeof value.payload === "object"
       ? /** @type {Record<string, unknown>} */ (value.payload)
       : {};
-  const diagnostics = Array.isArray(payload.diagnostics) ? payload.diagnostics : [];
-  const detail = payload.detail || (error instanceof Error ? error.message : "");
-  const message = `${payload.error || "The renderer reported an error"}${detail ? `: ${detail}` : ""}`;
-  return `<div class="notice metabrowser-kpress-render-error" data-severity="error" role="alert"><strong>Could not render this document.</strong><pre class="metabrowser-kpress-error-detail">${mb.escapeHtml(String(message))}</pre>${renderKpressDiagnosticsHtml(diagnostics, mb.escapeHtml)}</div>`;
+  console.error("metabrowser: the document could not be rendered", error);
+  const said =
+    typeof payload.error === "string" && payload.error.trim()
+      ? payload.error.trim()
+      : "Could not render this document.";
+  return `<div class="notice metabrowser-kpress-render-error" data-severity="error" role="alert"><strong>${mb.escapeHtml(said)}</strong> The Source tab shows its text.</div>`;
 }
 
 /**
@@ -179,6 +222,8 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
     '<div class="loading mb-delayed-loading"><div class="spinner"></div>' +
     '<span class="sr-only">Loading document…</span></div>';
   async function render() {
+    // Start the optional resolver beside the render. The shared loader limits the wait.
+    const repositoryLinks = mb.loadRepositoryLinks?.() ?? null;
     try {
       const raw =
         ctx.raw && typeof ctx.raw === "object"
@@ -227,8 +272,24 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
       if (disposed || controller.signal.aborted) {
         return;
       }
+      const linkRuntime = await repositoryLinks;
+      if (disposed || controller.signal.aborted) {
+        return;
+      }
       const path = ctx.path;
       const pagePath = options.pagePath ?? path;
+      const fences = rendered.structured_fences;
+      const fenceRevision = rendered.fence_revision;
+      const fencedViews =
+        path && !options.wrapSource && fences?.length && fenceRevision
+          ? await import("./fenced-views.js").catch((error) => {
+              console.warn("Could not enhance structured code fences", error);
+              return null;
+            })
+          : null;
+      if (controller.signal.aborted) {
+        return;
+      }
       const { enhanced: links, inert: inertRender } = await placeRendered(
         container,
         rendered,
@@ -237,6 +298,7 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
           ? (root) =>
               enhanceRenderedLinks(root, path, mb, {
                 pagePath,
+                repositoryLinks: linkRuntime,
                 rawVersions: rendered.raw_versions,
                 signal: controller.signal,
                 workerClient,
@@ -244,6 +306,17 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
                 // itself is a cycle at the first embed rather than the second.
                 transclusionChain: Object.freeze([transclusionKey(path)]),
               })
+          : null,
+        path && fencedViews && fences && fenceRevision
+          ? (root) =>
+              fencedViews.attachFencedViews(
+                root,
+                path,
+                fenceRevision,
+                fences,
+                mb,
+                controller.signal,
+              )
           : null,
       );
       if (disposed || controller.signal.aborted) {
@@ -261,7 +334,24 @@ export function mountRenderedMarkdown(container, ctx, mb, options = {}) {
           diagnostics.push(MARKDOWN_LINK_LIMIT_DIAGNOSTIC);
         }
       }
-      injectDiagnostics(container, diagnostics, mb);
+      if (
+        path &&
+        !options.wrapSource &&
+        raw.frontmatter &&
+        typeof raw.frontmatter === "object" &&
+        !diagnostics.some(isFrontmatterError)
+      ) {
+        await import("./frontmatter-view.js")
+          .then(({ attachFrontmatter }) => {
+            attachFrontmatter(container, path, raw, mb, controller.signal);
+          })
+          .catch((error) => console.warn("Could not enhance frontmatter", error));
+        if (controller.signal.aborted) {
+          return;
+        }
+      }
+      injectDiagnostics(container, diagnostics);
+
       // An inert render's table of contents is the page's own; a trusted one's is KPress's.
       const inert = inertRender?.inertArticle(container);
       disposeToc =

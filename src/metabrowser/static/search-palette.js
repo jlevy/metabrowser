@@ -3,6 +3,11 @@
 (() => {
   /** Default DOM cap for the transient result list. */
   const DEFAULT_MAX_ROWS = 100;
+  // How long a pull request stays selected before the Pulls list warms its page for
+  // Enter (`MetabrowserPullsNav.pickPull`), the rows' rest before a peek (PEEK_MS,
+  // pulls-panel.js): a selection typing passes through warms nothing. Asked here rather
+  // than through an option from app.js, whose eager bytes the shell's budget holds.
+  const PULL_PICK_REST_MS = 60;
   // The registry events that change what the hint row shows, the rule the
   // navigation strip in keyboard-help.js follows: a registration adds or drops
   // a command, and a scope change shows or hides the active ones.
@@ -15,6 +20,7 @@
    * @typedef {object} PaletteSearchState
    * @property {"idle" | "searching" | "complete"} phase
    * @property {Readonly<{query: string}> | null} request
+   * @property {number} requestId
    * @property {readonly PaletteResult[]} results
    * @property {readonly string[]} errors
    * @property {string} statusMessage
@@ -24,6 +30,7 @@
   /**
    * @typedef {object} PaletteController
    * @property {() => void} cancel
+   * @property {(requestId: number, revision: number) => Promise<PaletteSearchState | null> | undefined} refreshFiles
    * @property {(request: {target: "all" | "file", match: "fuzzy", query: string}) =>
    *   Promise<PaletteSearchState | null>} search
    * @property {(listener: (state: PaletteSearchState) => void) => () => void} subscribe
@@ -100,7 +107,7 @@
    *   controller: PaletteController,
    *   describeOpenFailure: (error: unknown) => {message: string, status: "error" | "unreachable"},
    *   document?: Document,
-   *   getCatalogSnapshot: () => {complete: boolean, observedCount: number, truncated: boolean},
+   *   getCatalogSnapshot: () => {complete: boolean, observedCount: number, revision: number, truncated: boolean},
    *   subscribeCatalog?: (listener: () => void) => () => void,
    *   getFileIcon?: (path: string) => {cls?: string, svg?: string},
    *   maxRows?: number,
@@ -232,39 +239,14 @@
     // The query whose results are currently painted. Diverges from input.value
     // only while rows are held through a pending search.
     let renderedQuery = "";
+    let renderedRequestId = 0;
+    /** @type {{immediate: boolean, timer: ReturnType<typeof setTimeout> | null} | null} */
+    let catalogRefresh = null;
     /** @type {ReturnType<typeof setTimeout> | null} */
-    let catalogRefreshTimer = null;
-    let catalogRefreshPending = false;
-
-    // File coverage can change in bursts. Coalesce them, and let a mixed
-    // search finish its PR reads before replacing its file snapshot.
+    let pickTimer = null;
+    // Coalesce bursts while users can already act on file results. With no
+    // actionable files, the first results only wait for this turn's updates.
     const CATALOG_REFRESH_WINDOW_MS = 150;
-
-    function searchHoldsCatalogRefresh() {
-      return includesPulls && searchState?.phase === "searching";
-    }
-
-    function scheduleCatalogRefresh() {
-      if (!catalogRefreshPending || catalogRefreshTimer !== null || searchHoldsCatalogRefresh()) {
-        return;
-      }
-      catalogRefreshTimer = setTimeout(() => {
-        catalogRefreshTimer = null;
-        if (disposed || overlay.hidden || opening) {
-          catalogRefreshPending = false;
-          return;
-        }
-        if (searchHoldsCatalogRefresh()) {
-          return;
-        }
-        catalogRefreshPending = false;
-        if (input.value.trim()) {
-          runSearch(true);
-        } else {
-          renderStatus();
-        }
-      }, CATALOG_REFRESH_WINDOW_MS);
-    }
 
     function onCatalogChanged() {
       if (
@@ -275,16 +257,49 @@
       ) {
         return;
       }
-      catalogRefreshPending = true;
-      scheduleCatalogRefresh();
+      const query = input.value;
+      const immediate =
+        Boolean(query.trim()) && !(rowsMatchQuery() && results.some((row) => row.kind === "file"));
+      if (catalogRefresh && (catalogRefresh.immediate || !immediate)) {
+        return;
+      }
+      clearCatalogRefresh();
+      /** @type {NonNullable<typeof catalogRefresh>} */
+      const scheduled = { immediate, timer: null };
+      catalogRefresh = scheduled;
+      const refresh = () => {
+        if (catalogRefresh !== scheduled) {
+          return;
+        }
+        catalogRefresh = null;
+        if (disposed || overlay.hidden || opening) {
+          return;
+        }
+        if (searchState?.request?.query === query && input.value === query) {
+          const requestId = searchState.requestId;
+          options.controller
+            .refreshFiles(requestId, options.getCatalogSnapshot().revision)
+            ?.catch((error) => {
+              if (requestId === searchState?.requestId) {
+                showSearchFailure(error, query);
+              }
+            });
+        } else if (!input.value.trim()) {
+          renderStatus();
+        }
+      };
+      if (immediate) {
+        queueMicrotask(refresh);
+      } else {
+        scheduled.timer = setTimeout(refresh, CATALOG_REFRESH_WINDOW_MS);
+      }
     }
 
     function clearCatalogRefresh() {
-      catalogRefreshPending = false;
-      if (catalogRefreshTimer !== null) {
-        clearTimeout(catalogRefreshTimer);
-        catalogRefreshTimer = null;
+      if (catalogRefresh && catalogRefresh.timer !== null) {
+        clearTimeout(catalogRefresh.timer);
       }
+      catalogRefresh = null;
     }
 
     /** Rendered rows describe the query in the box, so acting on them is safe. */
@@ -311,16 +326,26 @@
     // announcing it would only flash a line of text that is immediately
     // replaced. Mirrors LOADING_INDICATOR_DELAY_MS in app.js.
     const SEARCHING_STATUS_DELAY_MS = 120;
+    // The quiet period counts from when the search does its work. A search that includes
+    // pull requests first pauses for the reader's typing (search-controller.js,
+    // PULL_QUERY_DELAY_MS), and counting that pause as slowness put "Searching…" up the
+    // moment the lookup was sent: `#` alone, answered 17 ms later, flashed the spinner for
+    // one frame in the gui-demo audit of 2026-12-01, and it showed while a number was still
+    // being typed.
+    const searchingQuietMs =
+      SEARCHING_STATUS_DELAY_MS +
+      (includesPulls ? window.MetabrowserSearch.PULL_QUERY_DELAY_MS : 0);
 
+    /** Start the quiet period over for the query just sent, as the lookup's pause does. */
     function scheduleSearchingStatus() {
       if (searchingStatusTimer !== null) {
-        return;
+        clearTimeout(searchingStatusTimer);
       }
       searchingStatusTimer = setTimeout(() => {
         searchingStatusTimer = null;
         announceSearching = true;
         renderStatus();
-      }, SEARCHING_STATUS_DELAY_MS);
+      }, searchingQuietMs);
     }
 
     function clearSearchingStatus() {
@@ -344,14 +369,19 @@
         const coverage = snapshot.complete
           ? ""
           : snapshot.truncated
-            ? " Indexing stopped at the file limit."
+            ? " Some files are not indexed."
             : " Scanning continues.";
         status.textContent = includesPulls
-          ? `Search includes ${scope} and cached pull requests.${coverage}`
+          ? `Search includes ${scope} and the pull requests already loaded.${coverage}`
           : `Search includes ${scope}.${coverage}`;
         return;
       }
-      if (!searchState || searchState.phase === "searching") {
+      // Results of this query already shown are never covered by progress: a mixed search
+      // whose files have answered says what it shows while its pull requests are checked,
+      // which with no match can take a catalog read, 1.9 s of spinner over the files'
+      // rows in the gui-demo audit of 2026-11-30.
+      const shown = (searchState?.results.length ?? 0) > 0 && rowsMatchQuery();
+      if (!searchState || (searchState.phase === "searching" && !shown)) {
         // Leave the previous line in place until the search is slow enough to
         // be worth reporting; scheduleSearchingStatus re-renders if it is.
         if (!announceSearching) {
@@ -391,6 +421,19 @@
         }
       });
       const activeResult = results[activeIndex];
+      if (pickTimer !== null) {
+        clearTimeout(pickTimer);
+        pickTimer = null;
+      }
+      if (activeResult?.kind === "pull" && includesPulls) {
+        const { number } = activeResult;
+        pickTimer = setTimeout(() => {
+          pickTimer = null;
+          if (!disposed && !overlay.hidden) {
+            window.MetabrowserPullsNav?.pickPull?.(number);
+          }
+        }, PULL_PICK_REST_MS);
+      }
       if (activeResult) {
         selectedResultId = activeResult.id;
         input.setAttribute("aria-activedescendant", optionId(activeIndex));
@@ -473,7 +516,9 @@
       option.classList.add("search-palette-option-pull");
       const number = `#${result.number}`;
       const state = result.state[0].toUpperCase() + result.state.slice(1);
-      option.setAttribute("aria-label", `Pull request ${number}, ${result.label}, ${state}`);
+      // Said in the order it shows, the title, then the number, as every row of a pull request's
+      // fields keeps them (docs/design-system.md, "One Order for a Pull Request's Fields").
+      option.setAttribute("aria-label", `${result.label}, pull request ${number}, ${state}`);
 
       const text = hostDocument.createElement("span");
       text.className = "search-palette-option-text";
@@ -527,13 +572,23 @@
       if (overlay.hidden || state === searchState || state.request?.query !== input.value) {
         return;
       }
-      searchState = state;
-      const sameQuery = rowsMatchQuery();
-      const previousSelection = selectedResultId;
-      // Hold the painted rows through the empty first composition. On a
-      // same-query refresh, also keep the selection while its provider waits.
       if (
         state.phase === "searching" &&
+        searchState?.phase === "complete" &&
+        state.requestId === searchState.requestId
+      ) {
+        scheduleSearchingStatus();
+      }
+      searchState = state;
+      const sameQuery = rowsMatchQuery();
+      const sameRequest = state.requestId === renderedRequestId;
+      const previousSelection = selectedResultId;
+      // Hold painted rows through a new request's empty first composition.
+      // Within one request the controller retains each batch until replaced,
+      // so a missing selection in that request really has gone away.
+      if (
+        state.phase === "searching" &&
+        !sameRequest &&
         results.length > 0 &&
         (state.results.length === 0 ||
           (includesPulls &&
@@ -546,18 +601,22 @@
       }
       if (state.phase === "complete") {
         clearSearchingStatus();
-        scheduleCatalogRefresh();
       }
       const previousIndex = sameQuery ? activeIndex : -1;
+      const keepEmptySelection = sameRequest && results.length > 0 && activeIndex < 0;
       const scrollTop = sameQuery ? listbox.scrollTop : 0;
       results = state.results.slice(0, maxRows);
       renderedQuery = state.request?.query ?? "";
+      renderedRequestId = state.requestId;
       activeIndex = previousSelection
         ? results.findIndex((result) => result.id === previousSelection)
-        : results.length > 0
-          ? 0
-          : -1;
-      if (activeIndex < 0 && results.length > 0) {
+        : -1;
+      if (
+        activeIndex < 0 &&
+        results.length > 0 &&
+        !keepEmptySelection &&
+        !(sameRequest && previousSelection)
+      ) {
         activeIndex = 0;
       }
       renderResults();
@@ -569,6 +628,16 @@
         syncActiveOption(true);
       }
       renderStatus();
+    }
+
+    /** @param {unknown} error @param {string} query */
+    function showSearchFailure(error, query) {
+      if (!overlay.hidden && input.value === query) {
+        clearSearchingStatus();
+        console.warn("Quick Search search failed", error);
+        actionStatus = "Could not complete the search. Try again.";
+        renderStatus();
+      }
     }
 
     /** @param {boolean} [preserveActionStatus] */
@@ -583,6 +652,7 @@
         searchState = null;
         results = [];
         renderedQuery = query;
+        renderedRequestId = 0;
         activeIndex = -1;
         selectedResultId = null;
         renderResults();
@@ -594,18 +664,7 @@
       renderStatus();
       options.controller
         .search({ match: "fuzzy", query, target: includesPulls ? "all" : "file" })
-        .then((state) => {
-          if (state) {
-            consumeState(state);
-          }
-        })
-        .catch((error) => {
-          if (!overlay.hidden && input.value === query) {
-            console.warn("Quick Search search failed", error);
-            actionStatus = "Could not complete the search. Try again.";
-            renderStatus();
-          }
-        });
+        .catch((error) => showSearchFailure(error, query));
     }
 
     /** @param {number} index */
@@ -712,13 +771,19 @@
       input.removeAttribute("aria-activedescendant");
     }
 
-    /** @param {HTMLElement | null} [trigger] */
-    function open(trigger = null) {
+    /** @param {HTMLElement | null} [trigger] @param {string} [initialQuery] */
+    function open(trigger = null, initialQuery = "") {
       if (disposed) {
         return;
       }
       modal?.open(trigger);
-      input.select();
+      if (initialQuery) {
+        input.value = initialQuery;
+        input.setSelectionRange(initialQuery.length, initialQuery.length);
+        runSearch();
+      } else {
+        input.select();
+      }
     }
 
     /** @param {boolean} [restoreFocus] */
@@ -745,9 +810,7 @@
       if (/** @type {{isComposing?: boolean}} */ (event).isComposing) {
         return;
       }
-      if (includesPulls) {
-        clearCatalogRefresh();
-      }
+      clearCatalogRefresh();
       runSearch();
     }
 
@@ -777,7 +840,7 @@
           control: modal?.control,
           copy: {
             action: "Quick Search",
-            description: "Find and open a file or, on GitHub, a cached pull request.",
+            description: "Find and open a file or, on GitHub, a pull request.",
             hint: "Quick Search",
           },
           group: "anywhere",
@@ -864,6 +927,27 @@
     const unsubscribe = options.controller.subscribe(consumeState);
     const unsubscribeCatalog = options.subscribeCatalog?.(onCatalogChanged) || (() => {});
     const unregisterCommands = registerCommands();
+    if (includesPulls) {
+      unregisterCommands.push(
+        options.shortcuts.register({
+          bindings: [{ key: "#" }],
+          copy: {
+            action: "Search Pull Requests",
+            description: "Open Quick Search with the pull request prefix.",
+            hint: "Search Pull Requests",
+          },
+          group: "anywhere",
+          handler: () => {
+            open(null, "#");
+            return true;
+          },
+          id: "quick-file.open-pull",
+          order: 21,
+          scope: "global",
+          surfaces: { help: "always" },
+        }),
+      );
+    }
     const unsubscribeHints = options.shortcuts.subscribe((event) => {
       const kinds = event.kind === "batch" ? event.kinds || [] : [event.kind];
       if (kinds.some((kind) => HINT_EVENT_KINDS.has(kind))) {

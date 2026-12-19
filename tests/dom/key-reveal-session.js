@@ -46,6 +46,7 @@ const MODULES = [
   "pull-route.js",
   "filter-controls.js",
   "main-tabs.js",
+  "menus.js",
   "keyboard-shortcuts.js",
   "overlay-layer.js",
   "keyboard-help.js",
@@ -73,6 +74,10 @@ const MOTION_REVEAL = /^\s*--motion-reveal:\s*([^;]+);/m.exec(
 )[1];
 // The navigation pane's width in the stand-in, which lays nothing out: the slide runs it.
 const NAV_PANE_WIDTH = 300;
+// A centered reading column's inset with the pane hidden, `--reading-inset` in styles.css,
+// which the stand-in, laying nothing out, sets as the stylesheet would: the content's glide
+// runs it.
+const READING_INSET = 415;
 const liftApp = (name) => {
   const match = appSource.match(new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`));
   if (!match) {
@@ -94,7 +99,7 @@ const viewHeader = (() => {
   return page.MetabrowserViewHeader.create({
     esc,
     servedRoot: notDrawnHere,
-    pathBaseName: notDrawnHere,
+    servedRootName: notDrawnHere,
     ownedControlAttr: () => "",
     mirrorHeading: notDrawnHere,
     getFileIcon: notDrawnHere,
@@ -215,6 +220,13 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
     if (node === frame) {
       return Object.assign(Object.create(style), { transform: frameTransform() });
     }
+    if (node === column) {
+      const inset = app.hasAttribute("data-nav-collapsed") ? READING_INSET : 0;
+      return Object.assign(Object.create(style), {
+        getPropertyValue: (name) => (name === "--reading-inset" ? `${inset}px` : ""),
+        transform: glideTransform(),
+      });
+    }
     if (!node.hasAttribute?.("aria-keyshortcuts")) {
       return style;
     }
@@ -228,6 +240,11 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
       },
       get direction() {
         return style.direction;
+      },
+      // A toggle reads where a box in the main view is laid out and drawn.
+      getPropertyValue: (name) => style.getPropertyValue(name),
+      get transform() {
+        return style.transform;
       },
     };
   };
@@ -328,7 +345,8 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
   }
   const hints = element(document, "div", { class: "nav-shortcut-hints", id: "nav-shortcut-hints" });
   // The nav's header as server.py writes it: the folder's name, which is Home and `0`'s
-  // target, labelled "Home:" and its own text, in a header that anchors the badge.
+  // target, labelled "Home:" and its own text, and the navigation's Refresh, an icon button
+  // the keymap numbers first, in a header that anchors the badges.
   const navHeader = element(
     document,
     "header",
@@ -337,14 +355,21 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
       document,
       "a",
       {
-        "aria-labelledby": "header-home-label header-home",
+        "aria-labelledby": "header-home-label header-home-name",
         class: "header-path",
         href: "/view/",
         id: "header-home",
       },
-      "squares",
+      element(document, "span", { class: "header-home-name", id: "header-home-name" }, "squares"),
     ),
     element(document, "span", { hidden: "", id: "header-home-label" }, "Home:"),
+    element(document, "button", {
+      "aria-label": "Refresh",
+      class: "icon-btn nav-refresh",
+      "data-tip-text": "Refresh",
+      id: "nav-refresh",
+      type: "button",
+    }),
   );
   const navPane = element(
     document,
@@ -368,6 +393,10 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
     id: "nav-collapse-toggle",
     type: "button",
   });
+  // A reading column in the main view's body, which the stylesheet centers with the pane
+  // hidden, and which static/nav-collapse.js finds by its place in the main view.
+  const column = element(document, "article", { class: "kpress-doc" });
+  preview.append(element(document, "div", { class: "content-body" }, column));
   const frame = element(document, "div", { class: "preview-frame" }, preview, navToggleButton);
   const app = element(document, "div", { class: "app" }, navPane, selectorHost, frame);
   document.body.append(app);
@@ -379,7 +408,12 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
   const slides = [];
   const offsetOf = (keyframe) =>
     Number.parseFloat(/translate3d\((-?[\d.]+)px/.exec(keyframe.transform)?.[1] ?? "0");
-  frame.animate = (keyframes, timing) => {
+  /**
+   * Web Animations' `animate`, held at the share of its way the session sets.
+   *
+   * @param {any[]} list
+   */
+  const animator = (list) => (keyframes, timing) => {
     let resolve = () => {};
     let reject = () => {};
     const slide = {
@@ -387,6 +421,7 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
       to: offsetOf(keyframes.at(-1)),
       duration: timing.duration,
       easing: timing.easing,
+      fill: timing.fill ?? "none",
       progress: 0,
       state: "running",
       finished: new Promise((onFinish, onCancel) => {
@@ -405,15 +440,30 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
         resolve(slide);
       },
     };
-    slides.push(slide);
+    // Web Animations marks a cancelled animation's `finished` promise handled, so cancelling
+    // one that nothing awaits, as a glide is, raises nothing.
+    slide.finished.catch(() => {});
+    list.push(slide);
     return slide;
   };
+  frame.animate = animator(slides);
+  // The column's glide beside the frame's slide, which static/nav-collapse.js runs on what
+  // app.js names as the content a centered column moves.
+  /** @type {any[]} */
+  const glides = [];
+  column.animate = animator(glides);
   const runningSlide = () => slides.find((slide) => slide.state === "running") ?? null;
-  function frameTransform() {
-    const slide = runningSlide();
-    return slide
-      ? `matrix(1, 0, 0, 1, ${slide.from + (slide.to - slide.from) * slide.progress}, 0)`
+  const runningGlide = () => glides.find((glide) => glide.state === "running") ?? null;
+  /** @param {any} animation */
+  const matrixAt = (animation) =>
+    animation
+      ? `matrix(1, 0, 0, 1, ${animation.from + (animation.to - animation.from) * animation.progress}, 0)`
       : "none";
+  function frameTransform() {
+    return matrixAt(runningSlide());
+  }
+  function glideTransform() {
+    return matrixAt(runningGlide());
   }
   const navCollapse = context.MetabrowserNavCollapse.create({
     button: navToggleButton,
@@ -429,9 +479,10 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
     },
     pane: navPane,
   });
-  /** The slide running now, as its ends and timing, or null. */
+  /** The slide running now, as its ends and timing, and the column's glide, or null. */
   function slide() {
     const running = runningSlide();
+    const glide = runningGlide();
     return (
       running && {
         from: running.from,
@@ -439,19 +490,27 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
         duration: running.duration,
         easing: running.easing,
         cancelled: slides.filter((each) => each.state === "cancelled").length,
+        glide: glide && {
+          from: glide.from,
+          to: glide.to,
+          duration: glide.duration,
+          fill: glide.fill,
+          cancelled: glides.filter((each) => each.state === "cancelled").length,
+        },
       }
     );
   }
-  /** Move the running slide to a share of its way. */
+  /** Move the running slide and glide to a share of their way. */
   function slideTo(progress) {
-    const running = runningSlide();
-    if (running) {
-      running.progress = progress;
+    for (const running of [runningSlide(), runningGlide()]) {
+      if (running) {
+        running.progress = progress;
+      }
     }
   }
-  /** End every running slide, as the time passing would, and let it settle. */
+  /** End every running slide and glide, as the time passing would, and let them settle. */
   async function finishSlides() {
-    for (const running of slides.filter((each) => each.state === "running")) {
+    for (const running of [...slides, ...glides].filter((each) => each.state === "running")) {
       running.finish();
     }
     await settle();
@@ -546,14 +605,18 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
   /** renderFolderHeader and renderFileHeader, through app.js's own builders. */
   function header(data) {
     const segments = data.path ? data.path.split("/") : [];
-    // The eyebrow's address: the root, then each folder above the item.
+    // The eyebrow's address: the root's crumb, then each folder above the item, each
+    // followed by its separator.
+    const separator = '<span class="folder-crumb-sep">/</span>';
     const crumbs =
-      segments.length === 0 ? "" : '<button class="folder-crumb" data-nav-dir="">/</button>';
+      segments.length === 0
+        ? ""
+        : `<button class="folder-crumb folder-crumb-root" data-nav-dir=""><bdi>~/wrk/project</bdi></button>${separator}`;
     const folders = segments
       .slice(0, -1)
       .map(
         (segment, index) =>
-          `<button class="folder-crumb" data-nav-dir="${segments.slice(0, index + 1).join("/")}">${segment}</button>`,
+          `<button class="folder-crumb" data-nav-dir="${segments.slice(0, index + 1).join("/")}">${segment}</button>${separator}`,
       )
       .join("");
     const copy =
@@ -609,6 +672,8 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
       );
     }
     staging.append(bar);
+    // The file's body, which holds the page's reading column.
+    staging.append(element(document, "div", { class: "content-body" }, column));
     preview.append(staging);
     return {
       commit() {
@@ -1324,16 +1389,17 @@ const PARTS = {
     steps.push(plain.record("a plain folder shows Files only"));
     // The trigger's own path opens the menu, and focus goes to its checked row, so the
     // menu's arrow keys work next; Escape closes it through the same path.
-    // The filters are situational, numbered by their place: Group by is 1 on the row,
-    // Any age 2 and Any type 3, on stand-ins beside the chevron while the drawer is closed.
-    // A filter's number opens the drawer with its menu.
+    // The filters are situational, numbered by their place after the navigation's Refresh,
+    // which is 1 in the header above them: Group by is 2 on the row, Any age 3 and Any type
+    // 4, on stand-ins beside the chevron while the drawer is closed. A filter's number opens
+    // the drawer with its menu.
     const drawerBefore = plain.drawerOpen();
     steps.push(
       plain.record(
-        "3 opens the closed drawer and the file type filter, and focuses its checked row",
+        "4 opens the closed drawer and the file type filter, and focuses its checked row",
         {
           drawerBefore,
-          pressed: { key: "3", handled: plain.press("3") },
+          pressed: { key: "4", handled: plain.press("4") },
           drawerAfter: plain.drawerOpen(),
           focus: plain.menuFocus(),
         },
@@ -1362,7 +1428,7 @@ const PARTS = {
     // controls' one path: a number, a trigger's click (Enter and Space click it), and ↓ on
     // the trigger; Escape, a second click, and a choice that closes it give focus back to
     // the trigger (docs/design-system.md, "Keys in a Menu").
-    plain.press("2");
+    plain.press("3");
     const byNumber = plain.filterFocus();
     plain.press("Escape");
     const byNumberEscaped = plain.filterFocus();
@@ -1398,9 +1464,9 @@ const PARTS = {
         menus: plain.helpGroup("menus"),
       }),
     );
-    plain.press("1");
+    plain.press("2");
     steps.push(
-      plain.record("1 opens Group by and focuses its checked row, whose letters are live", {
+      plain.record("2 opens Group by and focuses its checked row, whose letters are live", {
         focus: plain.filterFocus(),
       }),
     );
@@ -1424,29 +1490,31 @@ const PARTS = {
       }),
     );
     plain.press("Escape");
-    plain.press("1");
+    plain.press("2");
     const checkedAge = plain.filterFocus();
     const chooseType = { key: "t", handled: plain.press("t") };
     steps.push(
-      plain.record("1 focuses By age, the checked row, and T chooses By file type", {
+      plain.record("2 focuses By age, the checked row, and T chooses By file type", {
         focus: checkedAge,
         pressed: chooseType,
         trigger: plain.groupTrigger(),
       }),
     );
-    // Focus outside the open menu: its letters wait, and T is Quick Search's.
-    plain.press("1");
-    plain.document.body.focus();
+    // Focus gone from the open menu to nothing, as when its focused row is removed: its
+    // letters wait, and T is Quick Search's, whose box taking focus closes the menu
+    // (docs/design-system.md, "Every Menu Closes Alike").
+    plain.press("2");
+    plain.document.activeElement.blur();
     const outsideT = { key: "t", handled: plain.press("t") };
     steps.push(
-      plain.record("with focus outside the open menu, T is Quick Search", {
+      plain.record("with focus outside the open menu, T is Quick Search, which closes it", {
         pressed: outsideT,
         focus: plain.document.activeElement.getAttribute("role"),
         trigger: plain.groupTrigger(),
       }),
     );
     plain.press("Escape");
-    plain.press("1");
+    plain.press("2");
     const chooseNone = { key: "n", handled: plain.press("n") };
     plain.document.body.focus();
     steps.push(
@@ -1757,7 +1825,7 @@ const PARTS = {
     );
     // A menu the pane holds would stay open under the frame with its trigger inert, so
     // hiding the pane closes it.
-    page.press("1");
+    page.press("2");
     const opened = page.filterOpenMenu;
     const closing = { key: "\\", handled: page.press("\\", { code: "Backslash" }) };
     await page.finishSlides();
@@ -1794,6 +1862,7 @@ const PARTS = {
       Command: { metaKey: true },
       "Shift-Command": { metaKey: true, shiftKey: true },
       Control: { ctrlKey: true },
+      "Control-Command": { ctrlKey: true, metaKey: true },
       Option: { altKey: true },
     };
     const walked = ["moved toward the stack's top", "moved toward its base"];
@@ -1803,8 +1872,8 @@ const PARTS = {
       ["a tree row", page, () => page.rows[0].focus()],
       ["Quick Search's field", page, () => page.press("t")],
       ["Help", page, () => page.press("?", { shiftKey: true })],
-      ["the file type filter's open menu", page, () => page.press("3")],
-      ["the Group by menu, whose rows have letters", page, () => page.press("1")],
+      ["the file type filter's open menu", page, () => page.press("4")],
+      ["the Group by menu, whose rows have letters", page, () => page.press("2")],
       [
         "a pull request in a stack",
         stacked,
@@ -1856,7 +1925,7 @@ const PARTS = {
     const toFiles = repo.press("F", { shiftKey: true });
     steps.push(
       repo.record(
-        "F during the reveal shows the filter bar, and Group by and its filters gain 1 to 3",
+        "F during the reveal shows the filter bar, and Group by and its filters gain 2 to 4",
         {
           pressed: { key: "f", handled: toFiles },
           active: repo.mainTabs.active(),
@@ -2025,9 +2094,9 @@ const PARTS = {
     pinned.build();
     pinned.mountSelector();
     steps.push(
-      pinned.record("a mirror's pin has W, Group by is 1, and its one filter is 2", {
+      pinned.record("a mirror's pin has W, Group by is 2, and its one filter is 3", {
         pressed: { key: "w", handled: pinned.press("w") },
-        three: pinned.press("3"),
+        four: pinned.press("4"),
       }),
     );
     pinned.press("Escape");

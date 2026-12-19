@@ -1,24 +1,25 @@
 # Native macOS App Architecture
 
-**Status:** Built: an alpha AppKit and `WKWebView` shell in `apps/macos/`, built from
-source. `.github/workflows/macos-app.yml` builds and tests it on each push and pull
-request that its path filter matches, a change to the app among them; its release
-pipeline has run only with an ad hoc signature.
-Planned: host mode, the agent front door, a signed and notarized release, and updates,
-in the [native macOS app plan](../specs/active/plan-2026-11-10-native-macos-app.md).
-The WebKit measurement gate failed on 2026-11-11 (`mb-gvtw`), and its rerun is open
-(`mb-76nv`).
+**Status:** The AppKit and `WKWebView` shell runs from a source build.
+The native alpha was qualified against CLI 0.16.0 in #1036. The CLI can hand a target to
+the app with `metab --present`. A reply identifying the window that opened it, host
+mode, and updates are [planned](#planned).
+App CI builds and tests the shell and rehearses packaging with an ad hoc signature.
+The [release runbook](../../../apps/macos/README.md#building-a-release) covers Developer
+ID signing and notarization.
+The full [WebKit performance gate](#measured-in-webkit) failed its first run and awaits
+a rerun (`mb-76nv`).
 
 The app finds a command-line install of `metab`, starts one server per folder or GitHub
-repository the user opens, and shows each in a native window or tab.
-Everything a window shows comes from that server, apart from its web pane, the popover
-View on GitHub opens ([Web Panes and View on GitHub](#web-panes-and-view-on-github)):
-the page talks to the server over HTTP and server-sent events and never calls into the
-app, so any shell can replace another.
+repository the user opens, and shows each in a native window of its own.
+The web view loads the browser shell from that server and receives changes over
+server-sent events. For native actions such as opening a PDF in Preview, the app handles
+a marked link through its [Open File bridge](#open-links-and-the-host-descriptor).
+A separate [View on GitHub web pane](#web-panes-and-view-on-github) loads GitHub’s page.
 The app adds what a browser tab cannot: a Dock icon, folders opened with Open With or
-dropped on it, native menus, windows, and tabs, a session that comes back at the next
-launch, and server lifetimes it controls.
-[Using the app](../../macos-app.md) is a user guide, and building, testing, and
+dropped on it, native menus and windows, a session that comes back at the next launch,
+and server lifetimes it controls.
+[Using the app](../../guide-macos-app.md) is a user guide, and building, testing, and
 releasing it is [the app’s README](../../../apps/macos/README.md).
 
 ## Modules
@@ -30,7 +31,7 @@ Paths are under `apps/macos/`.
 | `Sources/ShellCore/Supervision/` | Spawning a server, what it says as it starts, recognizing it as ready, checking its health, and stopping it |
 | `Sources/ShellCore/Runtime/` | Finding `metab`, settling which one runs, and the child environment |
 | `Sources/ShellCore/Setup/` | The version floor, the first-run discovery status, the doctor’s report for Check Setup…, file watches, the restart offer after an upgrade, and the launch notice |
-| `Sources/ShellCore/Logs/`, `Folders/`, `Web/` | Server logs; folder identity, titles, files opened inside folders, GitHub links, their failures, and File > Open URL…, tab placement, and the saved session; the navigation policy, web view configuration, tab discards, reloads, downloads, and the web panes’ sites, policy, state, popover layout, and data store |
+| `Sources/ShellCore/Logs/`, `Folders/`, `Web/` | Server logs; folder identity, titles, files opened inside folders, GitHub links, their failures, and File > Open URL…, and the saved session; the navigation policy, web view configuration, background page discards, reloads, downloads, the host descriptor, Open links and the files they open, and the web panes’ sites, policy, state, popover layout, and data store |
 | `Sources/ShellCore/App/` | Which build is running (`AppIdentity`), and the title-bar mark |
 | `Sources/ShellViews/` | `DropAwareWebView` and `WebContainerView`, a library of their own so that the WebKit gate’s driver builds the same views, and `TitleLineMenuItem`, the chooser’s menu item, which the tests reach here because `ShellCore` imports no AppKit |
 | `Sources/Metabrowser/` | The AppKit app: lifecycle, menus, folder sessions, windows, and the SwiftUI status and settings views |
@@ -48,7 +49,7 @@ before one exists, windows, menus, the Dock, and file events.
 
 1. **Open.** File > Open Folder…, Open Recent, the Dock menu, a drop, Open With,
    `open -a`, and the restore all reach one `FolderSession` per folder, keyed by its
-   canonical path, so a root has one server however many windows and tabs show it.
+   canonical path, so a root has one server however many windows show it.
    That path is also the folder’s key among the
    [recent targets](arch-recent-targets.md).
    [Open Modes](arch-open-modes.md#what-keys-on-the-root) designs that key as the open
@@ -178,8 +179,8 @@ and the server, which resolves the link against its mirror, announces the right 
   starts again, and the link opens once it is ready.
   A restart of a ready server waits for the launch gate before it stops anything
   (`ServerSupervisor.restart`), so while another repository’s first clone holds the gate
-  the repository’s other tabs go on with the old server, and the window that asked for
-  the restart says it waits instead of showing the old revision (`RestartWait`): the
+  the repository’s other windows go on with the old server, and the window that asked
+  for the restart says it waits instead of showing the old revision (`RestartWait`): the
   window File > Restart Server was chosen in, or the front window for an upgrade’s
   restart. The supervisor reports only its first waiter (`onGateWait`), so a restart
   asked for while another waits shows its window at once.
@@ -189,23 +190,14 @@ and the server, which resolves the link against its mirror, announces the right 
   `SourceLink.attempts` times, and then the link route once more with `"fetch": false`,
   which opens the page or answers `404`. A link the mirror still lacks is said in the
   burst’s alert (`LinkAlert.linkNotFound`), and the window stays where it was.
-- **Beside an open checkout.** A new session’s window joins the window of an open
-  checkout of the same repository as a tab (`CheckoutWindow`,
-  `FolderWindows.place(_:besides:)`), whatever the placement preference says, since the
-  link names the repository that window shows; with none, it is placed as a new
-  folder’s. A checkout’s repository is the `repository` its server reports in
-  `GET /api/identity`, the GitHub repository its `origin` names, compared with the
-  plan’s `root`; a folder name never decides it.
-  Of several matches the one shown most recently wins (`OpenFolders.byRecency`), and its
-  window shown most recently among its own.
-  A checkout with no window on screen, or no answer yet, is passed over.
-  The checkout’s `.git/config` can name any repository, so a planted one can at most
-  choose which window a mirror’s tab joins; what the tab serves is still the mirror.
-- **Asking before a clone.** A link that would start a new session asks first unless
-  `metab`’s cache holds the repository (`RepositoryCache`), which the app learns from
-  `metab FOLDER --api /api/cache/sources --format json`, page by page, run in the app’s
-  support folder; a published source whose `identity.display_url` is the root, with no
-  problems, is one `metab URL` serves from without cloning.
+- **A window of its own.** A new session’s window is placed as any new folder’s
+  (`FolderWindows.place`), also while a window shows a checkout of the same repository.
+  An earlier build put it in a tab of that checkout’s window, which no window takes now.
+- **Asking before a clone.** An external link that would start a new session asks first
+  unless `metab`’s cache holds the repository (`RepositoryCache`), which the app learns
+  from `metab FOLDER --api /api/cache/sources --format json`, page by page, run in the
+  app’s support folder; a published source whose `identity.display_url` is the root,
+  with no problems, is one `metab URL` serves from without cloning.
   An answer it cannot read asks; `tests/test_macos_app_pins.py` holds the keys and the
   value the app reads to what the route prints.
   The confirmation names the repository and says that it clones and reads with the
@@ -217,6 +209,9 @@ and the server, which resolves the link against its mirror, announces the right 
   A repository found or agreed to is not asked about again while the app runs; one
   declined is not asked about again until the burst ends, and the links it turned away
   are counted in the burst’s alert.
+  A submitted Open URL… or a selected recent repository opens directly.
+  When its window is shown, it supersedes an older question about the same repository
+  without authorizing a later external request.
 - **A burst.** One `metab` resolves at a time, a link equal to one waiting or being
   resolved is dropped, and past `LinkQueue.limit` waiting links the rest are counted, as
   are links past `CloneQuestions.limit` repositories waiting for a question and past
@@ -281,7 +276,7 @@ and the server, which resolves the link against its mirror, announces the right 
   A network failure can come minutes into a first clone’s fetch (`timed_out`), which a
   retry would start again from zero while holding the repository launch gate; a rate
   limit asks for fewer requests; a server error is GitHub’s to fix; and without `gh`
-  nothing changes until Find Again, which restarts nothing.
+  nothing changes until Refresh in Settings > Setup, which restarts nothing.
   The recheck runs the start again, since no route reports the sign-in yet, so each
   switch back to the app while a not-found failure stands costs GitHub that failure’s
   requests: the provider’s size check, when `gh` is found, and the probe of the origin,
@@ -292,9 +287,8 @@ and the server, which resolves the link against its mirror, announces the right 
 - **Titles.** Until the server answers `/api/identity`, the window is named for the
   repository (`FolderIdentity.repository`), a cached mirror.
   Only a local folder’s window gets a path menu, whatever identity its port answers.
-- **Not restored.** `FolderWindows.snapshot` leaves a repository’s tabs out of the saved
-  session, whose roots are paths that the restore admits again (`RootAdmission`); a tab
-  group whose shown tab is a repository’s is saved showing its first folder tab.
+- **Not restored.** `FolderWindows.snapshot` leaves a repository’s windows out of the
+  saved session, whose roots are paths that the restore admits again (`RootAdmission`).
 - **The version floor.** `RuntimeDiscovery.validate` probes `--present` with
   `--exit-on-eof`, so a `metab` without it is too old at setup
   ([The Version Floor](#the-version-floor)).
@@ -330,24 +324,22 @@ only shows its state and passes on edits, Open, and Cancel.
   may not show, such as U+3164 HANGUL FILLER, are refused, as `metab` refuses them.
   `LiveMetabTests` gives `metab` both the text as typed and the link the panel sends,
   and expects one plan.
-- **`metab` decides.** Open runs the dry run `resolveLink` runs (`askMetab`), outside
-  the link queue, so that a refusal is said in the panel and not in the alert that ends
-  a burst. A plan closes the panel and goes to `open(_:with:)`, so from there it is a
-  link sent to the app: the question before a clone, one window per repository, and
-  always the mirror, never a checkout.
-  A refusal shows `refusal.message`; an answer the app cannot read names the `metab` and
-  the reason, never its output, which goes to the app’s log.
-  Either way the panel stays open with the text.
-- **One dry run at a time.** An edit, Cancel, or closing the panel drops the answer
-  still awaited, and the app cancels the task that awaits it
-  (`stopCheckingEnteredLink`), which kills the dry run’s process group at once
-  (`CommandRunner.finish`). So the panel has at most one `metab` running, and Open,
-  enabled again by the edit, starts the next.
-- **With no `metab` the app can run now,** as while it finds `metab` or checks it again
-  after its file changed, the panel closes and the link goes to the link queue
-  (`requestLink`), which waits for one as it does for any link: the link is checked once
-  `metab` is ready, and a refusal comes as the alert at the end of the burst, not under
-  the field.
+- **Checking and opening.** The panel runs the same `askMetab` dry run as incoming links
+  and shows any refusal under the field.
+  An unreadable response identifies `metab` and the failure in the panel and sends its
+  output to the app log.
+  When the dry run returns a plan, the panel shows “Opening repository…” until
+  `openEntered` places a new window or brings the existing one forward.
+  The repository window shows its own progress while the server starts, clones, or
+  resolves the link.
+- **Waiting for the runtime.** When runtime discovery or verification is in progress,
+  the panel shows that it is waiting.
+  It resumes the dry run when the app adopts a usable runtime.
+  If discovery ends without one, the panel explains how to retry.
+- **One request at a time.** An edit, Cancel, or closing the panel invalidates the
+  current request. The app cancels its dry run (`stopCheckingEnteredLink`), which
+  terminates the process group (`CommandRunner.finish`). The next Open has a new request
+  identifier even when its URL is the same.
 - **Not built.** The offer of a known checkout, “borrow from the checkout” and “open the
   checkout instead”, which [Open Modes](arch-open-modes.md#the-file-menu) designs, waits
   for a way to tell that an open folder is a checkout of the URL’s repository:
@@ -401,8 +393,8 @@ orderly quit still ends with SIGKILL, and descendants in other process groups.
 
 ## Choosing a metab
 
-`RuntimeDiscovery.discover` runs on the first launch and from Settings > Find Again.
-It tries, in order, the path a previous setup saved, `METABROWSER_METAB`,
+`RuntimeDiscovery.discover` runs on the first launch and from Settings > Setup >
+Refresh. It tries, in order, the path a previous setup saved, `METABROWSER_METAB`,
 `~/.local/bin/metab`, uv’s tool bin directory, the Homebrew prefixes, and last the login
 shell’s `PATH`, which runs only when the earlier places miss `metab`, `git`, or `gh`,
 because it runs the user’s shell startup files in the app’s name.
@@ -432,9 +424,11 @@ shim and no `gh`, and nothing from a Terminal launch’s `UV_*`, `VIRTUAL_ENV`, 
 ### The Version Floor
 
 `MetabRequirement.minimumRelease` in `Sources/ShellCore/Setup/MetabVersion.swift` is the
-oldest `metab` the app runs: the first release with `GET /api/identity`,
-`--exit-on-eof`, `--present`, and `--recent` (`MetabRequirement.requiredFlags`). A
-development build of that release counts as it, or no checkout would run, so the number
+oldest `metab` the app runs.
+The app needs the [Open File bridge](#open-links-and-the-host-descriptor): the server
+marks files it can open and supplies the media type for a downloaded copy.
+The app also uses `GET /api/identity`, `--exit-on-eof`, `--present`, and `--recent`. A
+development build of the minimum counts as it, or no checkout would run, so the number
 alone does not prove the flags, and `RuntimeDiscovery.validate` runs
 `metab --exit-on-eof --present --recent --version`. A printed version decides by its
 number; exit status 2 naming any of the flags means a build that predates it, which is
@@ -447,10 +441,9 @@ as `MetabrowserMinimumMetab`, which the same test holds to `minimumRelease`, so 
 doctor in a terminal can compare its `metab` with the app `--present` would open, and
 Check Setup… with the app that runs it.
 
-The floor is a minor release, raised as
-[Choosing a Version](../../publishing.md#choosing-a-version) says.
-`accepts` compares only the release segments, so a checkout’s development build of the
-floor, `X.Y.0.devN`, counts as `X.Y.0`.
+During alpha, each app release uses the latest published CLI as its floor, as described
+in [Choosing a Version](../../dev-publishing.md#choosing-a-version).
+`accepts` compares the release segments, so a development build can meet the floor.
 
 The app notices an upgrade by the executable’s fingerprint (`FileFingerprint`: device,
 inode, size, modification time, and mode), compared every `SetupWatch.interval` and when
@@ -463,7 +456,7 @@ running servers’ environment before the app notices.
 
 ### First Run
 
-When a search finds no usable `metab`, Settings shows the required version, any
+When a search finds no usable `metab`, Settings > Setup shows the required version, any
 discovery issues, and a link to the README (`SetupGuide` and `ProjectLinks`). The app
 asks a uv that passes `ExecutableTrust` where `metab` will appear (`uv tool dir --bin`),
 watches there and every place discovery looks, and when `metab` appears searches again
@@ -471,31 +464,33 @@ and opens the folders that were waiting.
 
 ### Check Setup…
 
-Help > Check Setup…, and Settings’ button of the same name, run `metab --doctor --json`
-from the accepted runtime in a server’s environment (`DoctorRun`, `ChildEnvironment`),
-bounded by `RuntimeDiscovery.doctorTimeout`, and show the report as rows
-(`DoctorReport`): each entry of `checks`, the plugins and `open_in` among them, then the
-`github` object, whose shapes `cli/doctor.py` documents.
-The app decodes these objects and their `remedy` fields using `CodingKeys`. The runtime
-row uses the README link for setup.
-The report window also offers that link when a check cannot run or an older runtime
-provides no checks. `DoctorRun.spec` names the app’s own bundle in
-`METABROWSER_DOCTOR_APP`, so the `metab` row compares with this build’s floor rather
-than the app LaunchServices finds first.
+Help > Check Setup… opens Settings at its Check Setup tab, and each time that tab comes
+on screen it runs `metab --doctor --json` from the accepted runtime in a server’s
+environment (`DoctorRun`, `ChildEnvironment`), bounded by
+`RuntimeDiscovery.doctorTimeout`. It reads the report as rows (`DoctorReport`): each
+entry of `checks`, the plugins and `open_in` among them, then the `github` object, whose
+shapes `cli/doctor.py` documents.
+The app decodes these objects and their `remedy` fields using `CodingKeys`. The view
+shows the selected runtime and exact command and formats each row with its status,
+summary, details, and remedy.
+The user can copy the report for investigation, and the pane shows available process
+output when there is no usable report.
+`DoctorRun.spec` names the app’s own bundle in `METABROWSER_DOCTOR_APP`, so the `metab`
+row compares with this build’s floor rather than the app LaunchServices finds first.
 The doctor reads only that bundle’s `Info.plist`; the `open_in` row keeps a terminal’s
 lookup.
 The app reads `gh`’s and `git`’s path, version, and minimum only from the report,
 which ran with the tool directories first on `PATH`, so they are the tools its servers
 run; it never runs either itself.
-The window adds what only the app knows: its build, its floor, and the `metab` it ran
-and how it found it, which head Copy Report’s text.
+The tab adds what only the app knows: its build, its floor, and the `metab` it ran and
+how it found it, which head the report’s text.
 
 - **Unknown keys** are ignored and an unknown state is shown as named, so a newer
   `metab`’s report still reads.
 - **An entry that does not decode,** a check or `github`, is one unreadable row with its
   `id` when it has one, and the rest of the report still shows.
 - **No `checks`:** a development build of the floor from before the setup checks meets
-  the floor, so the window lists its `problems` as it words them in one row, says the
+  the floor, so the tab lists its `problems` as it words them in one row, says the
   checks are missing, and links to the README.
 - **No report:** a `metab` that cannot start, runs out the deadline, or prints no single
   JSON object (`JSONAnswer`) is shown with the reason and its output.
@@ -538,8 +533,8 @@ Applications.
   `NSWindow`. The page left behind stays in the background, or closes if its folder has
   another page (`SwitchedAwayPage`), so a folder has at most one background page.
   Every switch goes through `switchWindow`, which `FolderSwitch` decides: a window with
-  a sheet open keeps its page, and a tab hidden behind another of its group switches
-  without counting its new folder as shown until the tab is selected.
+  a sheet open keeps its page, and a minimized window switches without counting its new
+  folder as shown until it is brought forward.
   File > Close Folder switches each window showing the folder to the next background
   folder, the one shown most recently first, or closes it, then closes the folder’s
   pages (`OpenFolders.closing`); a sheet open on any of those windows holds it all up,
@@ -554,18 +549,42 @@ Applications.
   and from the path until then (`FolderIdentity.localFolder`). `window.title` is the
   short name too, or the full name while two open folders share a short name
   (`WindowTitle.windowTitles`). The page’s own `<title>` is for a browser’s tab.
-- **Size.** `NewWindowFrame` sizes a new window as a share of its screen’s visible frame
-  and cascades the next one from the window placed last.
+- **Size.** `NewWindowFrame` sizes new windows to 92% of the screen’s visible height and
+  cascades the next window from the window placed last.
+- **Settings.** One window (`SettingsWindowController`) whose `NSTabViewController`
+  shows Setup, Plugins, and Check Setup as toolbar tabs (`SettingsTab`), each a SwiftUI
+  pane in its own hosting controller.
+  AppKit owns the resizable viewport; the hosting controllers do not propagate their
+  preferred content sizes.
+  `SettingsWindowController.initialContentSize` and `minimumContentSize` define the
+  first presentation and normal lower bounds, capped to the usable display.
+  Changing tabs, loading content, and reopening the window keep the chosen frame.
+  Each pane has one body scroller; Check Setup uses its structured body or its
+  selectable raw report, with actions below.
+  `PathText` keeps path values on one line with middle truncation while retaining the
+  full displayed value for native selection, copying, help tags, and accessibility.
+  It uses `DoctorRun.display` for invisible characters.
+  Settings… shows the tab it showed last; Help > Check Setup… and a status view’s Setup…
+  open their corresponding tabs.
+  The Plugins pane runs `metab --plugins --json` (`PluginInventory`) when it first shows
+  a runtime and on Refresh, and keeps the answer while other tabs show
+  (`PluginListModel`). `SettingsWindowTests` opens the window, presses its tabs through
+  accessibility, checks actual frame and scroll behavior, and copies full paths and part
+  of the setup report.
 - **Navigation.** `NavigationPolicy` keeps the server’s origin in the window.
   A clicked link to another `http`, `https`, or `mailto` URL opens in the default
   browser; the same URL reached by script, redirect, or history is cancelled, and so are
   `file://` and other schemes.
-  A link the page marks for a web pane, as View on GitHub’s is, is the one link the app
-  answers itself, with a popover
-  ([Web Panes and View on GitHub](#web-panes-and-view-on-github)).
+  A link the page marks for a web pane, as View on GitHub’s is, and a link it marks to
+  open a file in its default app, as a PDF’s Open is, are the links the app answers
+  itself, with a popover ([Web Panes and View on GitHub](#web-panes-and-view-on-github))
+  or with Launch Services
+  ([Open Links and the Host Descriptor](#open-links-and-the-host-descriptor)).
 - **Downloads.** `WKDownload` with a save panel.
-  A confirmed Replace downloads to a staging file on the same volume and renames it over
-  the original only when it finishes (`StagedDownload`).
+  An Open link’s copy of a file with no folder on disk downloads without one, into the
+  app’s caches (`OpenFileDownloads`). A confirmed Replace downloads to a staging file on
+  the same volume and renames it over the original only when it finishes
+  (`StagedDownload`).
 - **Crashes.** If the web content process dies, the window reloads within
   `RecoveryBudget.webContent`, and then shows the status view.
 - **Reload.** Command-R reloads in every state a folder window can be in (`PageReload`,
@@ -573,17 +592,33 @@ Applications.
   server, as Retry does.
   A sheet the page opened is cancelled first (`PageSheets`).
 
-### Tabs, Files, and Recents
+### Windows, Files, and Recents
 
-- **Tabs.** Every folder window shares one tabbing identifier, so Merge All Windows and
-  tab dragging combine any folders.
-  `FolderPlacement` puts a new folder in a tab, a window, or as System Settings prefers.
-- **Background tabs.** Each window’s shown tab keeps its page, and so do the most
-  recently shown background pages, of tabs and of folders in the background, up to
-  [`TabDiscardPolicy`](../../../apps/macos/Sources/ShellCore/Web/TabDiscardPolicy.swift)’s
+- **A window per folder.** Every way a folder opens reaches `AppDelegate.showOpened`,
+  which brings an open folder’s window forward, switches the window the user chose, or
+  places a new window (`FolderWindows.place`): File > Open Folder…, `open -a`, a Dock
+  drop, Open With, `metab --present`, a sent GitHub link, File > Open URL…, Open Recent,
+  the Dock menu, and the folder chooser and Switch Folder panel.
+  Three ways a window appears open no folder and do not pass through it: the restore
+  puts the saved windows back (`FolderWindows.restore`), a Dock click with no window on
+  screen brings an open folder forward, and a page’s Command-click or `target=_blank`
+  opens another window of the same folder, sharing its server
+  (`FolderSession.openWindow(at:)`). Every new window but the restore’s is placed by
+  `FolderWindows.place`, alone.
+- **No tabs.** Each folder window sets `tabbingMode = .disallowed` and names no tabbing
+  identifier, and the app sets `NSWindow.allowsAutomaticWindowTabbing` to false before
+  it builds its menus (`BrowserWindowController.refuseTabs`), so AppKit offers no Merge
+  All Windows, tab bar, or tab items, and System Settings’ “Prefer tabs when opening
+  documents” does not apply.
+  No code adds a tabbed window (`NoFolderTabsSourceTests`); `FolderWindowTests` pins the
+  windows on screen. An earlier build saved a placement preference, `newFolderPlacement`,
+  in the app’s user defaults, which nothing reads now.
+- **Background pages.** Each window keeps its page, minimized or not, and so do the most
+  recently shown pages of folders in the background, up to
+  [`PageDiscardPolicy`](../../../apps/macos/Sources/ShellCore/Web/PageDiscardPolicy.swift)’s
   limit, whose comment holds its measurement.
-  Every other background tab gives up its web view, which ends its WebContent process,
-  and reloads from the running server when shown, keeping only its address.
+  Every other background page gives up its web view, which ends its WebContent process,
+  and reloads from the running server when a window shows it, keeping only its address.
 - **Files.** A file opens in the most specific open folder that contains it, or else in
   its own folder, as `metab FILE` does (`OpenTarget`), at the view route `metab` spells
   (`PageAddress.view`). A page requested while the server is not ready loads once it is
@@ -591,16 +626,17 @@ Applications.
   repository root, and a file with no such folder opens its open root
   ([Open Modes](arch-open-modes.md#what-keys-on-the-root)).
 - **Recents.** File > Open Recent, and the folder chooser’s Recent section, list
-  `metab`’s [recent targets](arch-recent-targets.md#the-macos-app), which every server
-  records as it starts, so the app decides nothing about the list and keeps none of its
-  own. The Dock menu lists the same targets (`applicationDockMenu`), and a restored
-  folder’s server, like any restart, is told not to record.
+  `metab`’s [recent targets](arch-recent-targets.md#the-macos-app).
+  The app keeps none of its own: it records each open once, as `showOpened` shows it,
+  with `metab ROOT --recent-add`, and tells every server it starts not to record, so a
+  restored folder, a restart, and a server nobody opened leave the list as it was.
+  The Dock menu lists the same targets (`applicationDockMenu`).
 
 ### Session Restore
 
-`SessionStore` saves the folder windows, front first, with each window’s tabs, shown
-tab, and frame and each tab’s folder and page, then the folders open in the background
-with their pages, the one shown most recently first, to `session.json` in
+`SessionStore` saves the folder windows, front first, then the minimized ones, with each
+window’s frame, folder, and page, then the folders open in the background with their
+pages, the one shown most recently first, to `session.json` in
 `AppIdentity.supportDirectory`, `FolderWindows.saveDelay` after a change and at quit
 before the servers stop.
 Each save renames a private temporary file over the old one, so a launch after a crash
@@ -610,15 +646,19 @@ A launch reads the file once, as a regular file of at most `SessionStore.byteLim
 rebuilds at most
 [`RestoreBudget.standard`](../../../apps/macos/Sources/ShellCore/Folders/SavedSession.swift),
 whose comment holds its measurement.
-Only each window’s shown tab loads its page.
+The file keeps an earlier build’s names for a window’s pages, `tabs` and `selected`
+(`SavedWindow`), so the same reader reads a window that an earlier build saved with
+several folder tabs: it reopens as a window per tab, the one it showed at the saved
+frame and in front, and only that one loads its page at launch; each of the others loads
+when it is brought forward.
 A folder in the background reopens with its page and no window, and its server waits, as
 a protected folder’s does, until a window shows it.
 A session with background folders and no window, as a quit after the last window closed
 saves, shows the first of them in a window of its own (`SavedSession.withFrontWindow`),
 so a launch never opens to nothing.
 Servers start one at a time, each after the one before is ready or has failed: the front
-tab’s first, then the tabs the other windows show, then the rest (`RestoreQueue`,
-`RestoreRun`). A tab selected meanwhile starts next.
+window’s first, then the other windows’ shown pages, then the rest (`RestoreQueue`,
+`RestoreRun`). A window brought forward meanwhile starts next.
 
 The file may have been edited, and a folder on a path replaced or relinked, so every
 root is admitted again before anything starts (`RootAdmission`). Only a root whose
@@ -626,14 +666,14 @@ identity is certain warms in the background: a walk from `/` opens each componen
 `O_NOFOLLOW`, enters no mount but the system’s and the Data volume’s, and never opens a
 protected location (`ProtectedLocations`); the folder it reaches must be on the home
 folder’s volume, and the kernel’s name for it is the root’s identity.
-Anything less certain waits for its tab under its saved spelling, and selecting the tab
-resolves the path then (`RootActivation`), moving its tabs to the folder it now leads
-to; its page in the background moves too, unless that folder has one or is shown
-(`MovedPage`). A folder in a protected location starts only when one of its tabs is
-selected, so a launch raises no privacy prompt for a folder nobody is looking at.
-A background root is admitted again at its turn and just before its server spawns; a
-process that changes the path after that check can still win, and macOS enforces its
-privacy grants regardless.
+Anything less certain waits for its window to be brought forward under its saved
+spelling, which resolves the path then (`RootActivation`), moving its pages to the
+folder it now leads to; its page in the background moves too, unless that folder has one
+or is shown (`MovedPage`). A folder in a protected location starts only when one of its
+windows is brought forward, so a launch raises no privacy prompt for a folder nobody is
+looking at. A background root is admitted again at its turn and just before its server
+spawns; a process that changes the path after that check can still win, and macOS
+enforces its privacy grants regardless.
 
 ### Web Panes and View on GitHub
 
@@ -652,22 +692,18 @@ pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
   always opens in the browser `data-web-view="external"`. The View on GitHub button
   marks its main link `open` and its menu’s Open in Browser `external`, and its root
   `data-view-on-github`, which names the button.
-  Only the `open` link is the app’s: Copy Link is the page’s own, and the `external`
-  link is a link to another site, which `NavigationPolicy` opens in the default browser.
-  The marker names no site; the link’s host chooses it.
-- **Only the marked link.** `WebViewRequests` installs a user script in the page’s main
-  frame, in the app’s own content world, that takes a trusted primary click with no
-  modifier key on an `open` link, cancels the link’s new window, and posts its `href`,
-  its client rectangle, and the viewport’s width to a handler in that world, which the
-  page’s scripts cannot reach.
-  It takes only an `href` the window opens as it is (`WebViewRequests.opensHere`, built
-  from every known site’s page hosts), and leaves any other, such as one longer than
-  `WebSite.maximumPageLength` or on a site the app does not know, to the link, which
-  opens in the default browser, rather than cancel a click the window would drop.
-  The window opens the pane only for the main frame of a document of the server’s own
-  origin (`WebViewRequests.allows`, the check the page’s Print button has) and only for
-  an `https` page on a known site’s page hosts (`WebSite.page`). A modified click on the
-  link, and any other link to a site in a page, opens in the default browser.
+  `NavigationPolicy` opens the `external` link in the default browser.
+  The `open` link’s host identifies its site.
+- **Web link clicks.** `WebViewRequests` installs a user script in the page’s main frame
+  in the app’s own content world.
+  A trusted primary click with no modifier key on an eligible link sends its URL and
+  client rectangle to the handler.
+  The window accepts requests from the main frame of the server’s origin
+  (`WebViewRequests.allows`). A marked `open` link to a known site opens its pane
+  (`WebSite.page`). For an ordinary HTTP or HTTPS link to another origin,
+  `WindowPreferences.previewsExternalLinks` determines whether the window opens a
+  preview or sends the link to the default browser.
+  Explicit browser links and modified clicks use the default browser.
 - **The inverse direction.** A github.com link handed to the app (`open -b`, File > Open
   URL…, `metab --present`) resolves to the Metabrowser view of its repository
   ([GitHub Links](#github-links)), never to the pane, and closes the popover of the page
@@ -684,13 +720,15 @@ pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
   the pane, and Print and Find are off rather than acting on the hidden page.
 - **The popover.** `WebPopover` hosts the pane in a transient `NSPopover`, which Escape,
   Command-W, or a click outside closes.
-  Each folder page (`FolderPage`) has its own, made at a marked link’s first use, which
-  closes when the page leaves its window, as a window switched to another folder does.
-  It points at the link: `WebPopoverLayout.anchor` scales the link’s CSS rectangle by
-  the web view’s width over the viewport’s, which takes in page zoom, and clips it to
-  the web view. It takes most of the window, and no less than
-  `WebPopoverLayout.minimumSize` where the screen allows (`contentSize`); `NSPopover`
-  has no resize handle, so the size follows the window’s each time it opens.
+  Each folder page (`FolderPage`) creates its popover on first use and closes it when
+  the page leaves its window.
+  **Open in Browser** in an external preview opens the original link with the system
+  browser. It points at the link: `WebPopoverLayout.anchor` scales the link’s CSS
+  rectangle by the web view’s width over the viewport’s, which takes in page zoom, and
+  clips it to the web view.
+  It takes most of the window, and no less than `WebPopoverLayout.minimumSize` where the
+  screen allows (`contentSize`); `NSPopover` has no resize handle, so the size follows
+  the window’s each time it opens.
   `NSPopover` keeps itself on the screen, not in its window, so a popover from the
   window’s upper right extends past the window’s right edge, with its arrow on the link.
 - **Its web view.** `WebConfiguration.makeWebPaneView` makes a plain `WKWebView`, not a
@@ -708,12 +746,15 @@ pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
   Pages (`github.io`) runs anyone’s script and is not one of them.
   A link clicked or a form sent to anything else opens in the default browser, and the
   same URL reached by script is cancelled.
-  A `target=_blank` link to the site loads in place, and a download opens in the default
-  browser rather than as a save panel over a popover.
-- **One store, as a browser profile.** Every pane’s web view, for every site, uses
-  `WebDataStore.shared`, one persistent `WKWebsiteDataStore` named by a fixed
-  identifier, the one GitHub’s popover had, so signing in to a site once holds in every
-  window and tab and after a relaunch.
+  An ordinary external preview keeps main-frame navigation on its original origin.
+  `WebViewPolicy` cancels automatic handoffs to the browser, and `WebViewUI` dismisses
+  JavaScript dialogs in these previews.
+  The native **Open in Browser** control opens the original URL, including when the
+  preview encounters an off-origin redirect or a download.
+- **Website data.** Ordinary external previews use temporary website data.
+  Panes for known sites use `WebDataStore.shared`, a persistent `WKWebsiteDataStore`
+  with a fixed identifier.
+  A sign-in to a known site holds in every window and after a relaunch.
   WebKit keeps each site’s cookies and storage apart within it, as a browser does.
   The pages keep the default store, whose host-only cookies hold Metabrowser’s
   preferences across ports and whose local storage stays per origin, so a page a
@@ -737,7 +778,7 @@ pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
   nothing without a committed page.
   The `NSPopover` holds its content, the pane, so `WebPopover` makes one each time the
   popover opens and lets it go when it closes, and a closed page frees both.
-  The pane’s WebContent process is outside `TabDiscardPolicy`. Unsent text keeps it
+  The pane’s WebContent process is outside `PageDiscardPolicy`. Unsent text keeps it
   again and again, so time alone does not bound it: there is at most one per live page,
   as a page the policy discards, or that closes, lets its pane’s web view go.
   The constant’s comment holds what one github.com page costs, measured, and notes that
@@ -755,6 +796,94 @@ pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
   it is; and the page cannot see the handler.
   [The hand checks](../qa/qa-macos-app-hand-checks.md#view-on-github) cover the popover
   and signing in.
+
+### Open Links and the Host Descriptor
+
+A page can ask the app to open a file in the app macOS assigns to its type, as the `pdf`
+plugin’s Open does for a PDF, which opens in Preview unless the user chose another
+([the PDF plan](../specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)).
+The page asks for a download, which a browser carries out by its own rule for the type,
+and never asks which host it is in.
+
+- **The host descriptor.** `HostDescriptor` installs a user script in the page’s own
+  world and main frame that defines `window.metabrowserHost`, frozen and neither
+  writable nor configurable, which lists the actions the app’s handlers answer:
+  `open-file` (`OpenFileRequests.action`) while `OpenFileRequests` is installed.
+  The SDK’s `mb.host.supports(action)` reads it, and a browser defines none.
+  It names actions, never the host, and a document with an opaque origin, such as a
+  sandboxed `/raw` document, gets none.
+  It is a hint for what the page draws; each handler checks every request itself.
+- **The page’s contract.** A page marks an Open link `data-metabrowser-open-file`, with
+  the file’s `/raw?path=<identity>` as its `href`, the file’s name as its `download`,
+  and its subject as the marker’s value: `filesystem` for a path relative to the folder,
+  or `git_revision` for a pinned revision’s or a mirror’s identity.
+  Everywhere else it is a download.
+  The [contract](arch-app-contract.md) declares it as the behavior `open-file-link`.
+- **Only the marked link.** `OpenFileRequests` installs a capture-phase click listener
+  in the app’s own content world, as `WebViewRequests` does, that takes a trusted
+  primary click with no modifier key on a marked link in a document whose origin is not
+  opaque, cancels the link’s download, and posts its `href`, subject, and name to a
+  handler the page’s scripts cannot reach.
+  The window answers only the main frame of the server’s own origin, for an `href` on
+  that origin (`OpenFileRequests.allows`). A modified click, a scripted one, and a click
+  in a sandboxed document are left to the link, and a `download` link without the marker
+  always goes to the save panel.
+- **What opens.** `OpenFilePlan` decides from what the window serves (`SessionRoot`),
+  which only the app knows.
+  A `filesystem` path in a folder’s window opens the file itself, once its real path is
+  a regular file inside the folder’s real path, so no `..` or symbolic link reaches
+  outside the folder. A `git_revision` path, or any path in a repository’s window, which
+  has no file on disk, opens a copy (`OpenFileDownloads`): the page’s own web view
+  downloads the `href`, with the page’s cookies, to
+  `Caches/<bundle identifier>/Opened/<unique>/<name>`, and the copy is quarantined as a
+  web download and made read-only.
+  The app sets no `LSFileQuarantineEnabled`, so it marks each copy itself.
+  Each launch removes copies older than `OpenFileDownloads.kept`.
+- **A copy’s name.** The copy is named by the link, and by the `Content-Type` `/raw`
+  answers where the link’s name gives no type or another one (`OpenFileTypes.copyName`):
+  the name keeps its own extension when it agrees with the served type and otherwise
+  takes the served type’s after it, so a PDF named `untitled`, which `/raw` types by its
+  leading bytes, is kept as `untitled.pdf`. A served type the app does not open, or one
+  the system does not know, never renames a copy.
+  The [contract](arch-app-contract.md) declares this reading of `/raw` as the behavior
+  `raw-media-type`.
+- **Which types.** A file opens only if its type conforms to PDF, image, or audiovisual
+  content and is not SVG (`OpenFileTypes`): the default handler of a script, an
+  application, an installer package, a disk image, or an internet location runs or
+  mounts something, and an SVG’s is often a browser, which runs its scripts.
+  A copy is checked before it downloads by the link’s name, when that name gives a type
+  the system knows, and after by the type Launch Services gives the name it is kept
+  under. Any other type is refused with an alert, which offers Reveal in Finder for a
+  file on disk, and every other failure shows an alert that names the file and why.
+- **Opening, or saving to Downloads.** Launch Services opens the file
+  (`NSWorkspace.open`) when an app is assigned to its type
+  (`NSWorkspace.urlForApplication(toOpen:)`, decided in `OpenFileHandoff`). Where none
+  is, opening it would only fail, so the app saves a copy in the user’s Downloads folder
+  instead (`OpenFileSaves`), as a browser downloads what it cannot show.
+  The copy takes the file’s name, or the first free one of `name 2`, `name 3`, and so
+  on, up to `OpenFileSaves.attempts`; each is created exclusively, so no file is
+  replaced. It keeps the file’s quarantine, and its owner may write it.
+  A short alert names the copy and offers Show in Finder.
+  The copy is made off the main thread, and the first write to Downloads raises macOS’s
+  privacy prompt in the app’s name, which `NSDownloadsFolderUsageDescription` explains;
+  a refusal’s alert says where to allow it.
+- **Tests.** `OpenFileTests` cover the message’s shape, the origin check, the plan
+  against a real folder (`..`, a link out of the folder, a folder, a missing file, an
+  absolute path, a repository, a pinned revision, a name that gives no type), the type
+  policy, a copy’s name from its served type (an extensionless PDF, an agreeing name, a
+  disagreeing one, an unknown type, a refused type, a name too long), sealing a copy,
+  the sweep, the handoff with and without a default app, and a save to a folder standing
+  in for Downloads (a taken name, every name taken, quarantine kept, the copy by bytes,
+  a folder it cannot write, and the privacy refusal’s wording); `OpenFileWebKitTests`
+  cover, in a real `WKWebView`, a user’s click reaching the handler with no download, a
+  Command-click, the Download link, and a scripted click left to the link, a sandboxed
+  `/raw` document’s marked link and a message posted from it refused, the handler out of
+  the page’s reach, the descriptor frozen in the page and absent from a frame, a
+  sandboxed document, and a configuration without the handler, and a copy quarantined
+  and read-only, a server’s error, a refused type, an extensionless copy named by its
+  served type, and a copy served as a page left its name and removed.
+  `tests/test_macos_app_pins.py` holds the attribute, the action, and the link’s shape
+  to the plugin’s.
 
 ## The Title-Bar Accessory
 
@@ -866,6 +995,11 @@ The page is the one any browser opens, and the app handles what WebKit does diff
   github.com, which the app sends to the default browser, so a user script in the app’s
   own content world takes the user’s click on it and opens the pane’s popover instead
   (`WebViewRequests`).
+- **A link marked to open a file in its default app**, as a PDF’s Open is, is a download
+  in WebKit as in any browser, and no web API reaches a native handler, so a user script
+  in the app’s own content world takes the user’s click on it and the app opens the file
+  with Launch Services (`OpenFileRequests`). The page learns that it may draw the link
+  from a descriptor the app defines (`HostDescriptor`), which no browser has.
 - **A dropped file** would make WebKit navigate to its `file://` URL, so
   `DropAwareWebView` takes file and folder drops before WebKit sees them and hands them
   to the app (`FileDrop`).
@@ -878,13 +1012,17 @@ The page is the one any browser opens, and the app handles what WebKit does diff
 
 The [packaging brief](../research/research-2026-11-08-macos-app-packaging.md) keeps the
 `WKWebView` shell only if WebKit holds the large-content bounds that
-[rendering large content](../../large-content-rendering.md) sets in Chrome, within 1.3
-times Chrome in every back-to-back pair on one machine.
+[rendering large content](../../arch-large-content-rendering.md) sets in Chrome, within
+1.3 times Chrome in every back-to-back pair on one machine.
 `make macos-webkit-gate` measures that.
 Its run of 2026-11-11 failed: layout is where WebKit falls behind, most in the source
 and binary views.
 [QA: WebKit Measurement Gate](../qa/qa-2026-11-11-webkit-measurement-gate.md) records
 the method, every figure, and the print and drop checks.
+Its treemap case, first run on 2026-11-23 and recorded in that document’s addendum, held
+the Treemap’s layout within 1.3 times Chrome at every cell cap and failed its family
+hover, at 1.4 to 2.6 times; with palette keys looked up once an extension a layout, a
+second run that day passed every metric.
 
 ## Why It Lives in This Repository
 

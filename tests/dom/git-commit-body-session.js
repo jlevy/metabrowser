@@ -95,6 +95,36 @@ class HTMLElement extends StandInNode {
   getAttribute(name) {
     return name === "class" ? this.className || null : (this.attributes.get(name) ?? null);
   }
+  removeAttribute(name) {
+    this.attributes.delete(name);
+  }
+  // What static/repository-links.js gives a link it makes open in place.
+  addEventListener(type, listener) {
+    this.listeners ??= [];
+    this.listeners.push({ type, listener });
+  }
+  // A primary click, plain or with *modifiers*: whether a listener kept the browser from
+  // following the link.
+  click(modifiers = {}) {
+    const event = {
+      altKey: false,
+      button: 0,
+      ctrlKey: false,
+      defaultPrevented: false,
+      metaKey: false,
+      shiftKey: false,
+      ...modifiers,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+    };
+    for (const { type, listener } of this.listeners ?? []) {
+      if (type === "click") {
+        listener(event);
+      }
+    }
+    return event.defaultPrevented;
+  }
   append(...nodes) {
     for (const given of nodes) {
       const node = typeof given === "string" ? new Text(given) : given;
@@ -300,8 +330,11 @@ sandbox.metabrowser = {
       throw new Error("the stylesheets did not load");
     }
   },
+  // The SDK marks an outside destination only, and an in-app link not at all.
   decorateExternalLink: (anchor) => {
-    anchor.dataset.decorated = "external";
+    if (/^https?:\/\//.test(anchor.getAttribute("href") ?? "")) {
+      anchor.dataset.decorated = "external";
+    }
     return anchor;
   },
   // What a preparation asks of the SDK for the diff beside the body.
@@ -314,12 +347,38 @@ sandbox.metabrowser = {
   changeSizeLineHtml: () => '<span class="change-size-line"></span>',
   icons: { copy: "" },
 };
+// The link cards, which the panel registers a body's links for through the SDK
+// (`metabrowser.previewLink`, static/plugin-sdk-views.js), directly or through the resolver:
+// a recording stand-in. A card is its link's, by identity, with its root and target; a
+// disposal forgets its root's.
+const cards = new Map();
+Object.assign(sandbox.metabrowser, {
+  previewLink(root, anchor, target) {
+    cards.set(anchor, { root, target });
+    return true;
+  },
+  forgetPreview(anchor) {
+    cards.delete(anchor);
+  },
+  disposePreviews(root) {
+    for (const [anchor, card] of cards) {
+      if (card.root === root) {
+        cards.delete(anchor);
+      }
+    }
+  },
+});
 vm.createContext(sandbox);
 for (const file of [
   "formatters.js",
   "git-graph.js",
   "git-history-window.js",
   "inert-html.js",
+  // What a body's links open, which the SDK's loader answers on a page with a repository
+  // identity (`loadRepositoryLinks` below); the stand-in loads nothing, so it is here
+  // from the start.
+  "git-path.js",
+  "repository-links.js",
   "git-panel.js",
 ]) {
   const filename = path.join(staticDir, file);
@@ -341,6 +400,8 @@ const SHARED = "3".repeat(40);
 const PREFETCHED = "4".repeat(40);
 const BUSY = "5".repeat(40);
 const ABANDONED = "6".repeat(40);
+const LINKED = "7".repeat(40);
+const UNLINKED = "8".repeat(39) + "0";
 
 const ASSETS = {
   schema_version: "kpress-asset-manifest-v2",
@@ -393,6 +454,15 @@ answers.set(route(DEADLINE), {
   },
 });
 answers.set(route(OFFLINE), new TypeError("Failed to fetch"));
+// A body with links into the served repository, `acme/widgets`, as the route sends them: a
+// pull request's page, a commit's, the list of pull requests, a file on the served branch,
+// a relative reference, which the route's `about:blank` base leaves with no address, and
+// another site.
+const LINKED_COMMIT = "9".repeat(40);
+const LINKED_HTML = `\n<div><div><p>See <a href="https://github.com/acme/widgets/pull/12" target="_blank" rel="noopener noreferrer">the pull request</a>, <a href="https://github.com/acme/widgets/commit/${LINKED_COMMIT}" target="_blank" rel="noopener noreferrer">a commit</a>, <a href="https://github.com/acme/widgets/pulls" target="_blank" rel="noopener noreferrer">the pull requests</a>, <a href="https://github.com/acme/widgets/blob/main/docs/guide.md" target="_blank" rel="noopener noreferrer">the guide</a>, <a>a relative one</a>, and <a href="https://example.com/doc" target="_blank" rel="noopener noreferrer">another site</a>.</p></div></div>`;
+answers.set(route(LINKED), rendered(LINKED, LINKED_HTML, ""));
+// The same body in a repository with no GitHub identity, whose page has no resolver.
+answers.set(route(UNLINKED), rendered(UNLINKED, LINKED_HTML, ""));
 answers.set(
   route(PREFETCHED),
   rendered(PREFETCHED, "\n<div><div><p>prefetched</p></div></div>", ""),
@@ -643,6 +713,176 @@ async function step(label, revision, body, before = null) {
   options.inertFails = true;
   Object.assign(transcript, await step("an allowlist that cannot load", NO_ALLOWLIST, "x"));
   options.inertFails = false;
+
+  // In a repository with no GitHub identity, whose page asks for no resolver, a body's links
+  // stay as the message wrote them, and each, the ones to github.com among them, has the
+  // card that says where it goes, with the body's article as its root.
+  Object.assign(
+    transcript,
+    await step("a body's links in a repository with no GitHub identity", UNLINKED, "linked"),
+  );
+  {
+    const unlinked = transcript["a body's links in a repository with no GitHub identity"];
+    assert(!unlinked.assets.includes("repository-links"), "no identity, no resolver");
+    const placed = summary(UNLINKED, "linked");
+    await internals.placeCommitBody(placed, detail(UNLINKED, "linked"));
+    const article = placed.querySelector(".kpress-inert");
+    unlinked.cards = placed.querySelectorAll("a").map((anchor) => {
+      const card = cards.get(anchor);
+      if (card === undefined) {
+        return `${anchor.textContent}: none`;
+      }
+      assert(card.root === article, "a link's card has the body's article as its root");
+      assert(
+        card.target.kind === "external" && card.target.url === anchor.getAttribute("href"),
+        "a link's card is the outside card of its own address",
+      );
+      return `${anchor.textContent}: ${card.target.kind}`;
+    });
+    assert(
+      JSON.stringify(unlinked.cards) ===
+        JSON.stringify([
+          "the pull request: external",
+          "a commit: external",
+          "the pull requests: external",
+          "the guide: external",
+          "a relative one: none",
+          "another site: external",
+        ]),
+      "each link of a body with no resolver has the card of where it goes",
+    );
+    sandbox.MetabrowserGitPanel.cancelPending();
+  }
+
+  // On a page with the served repository's identity, a body's links into it open its pages
+  // here (static/repository-links.js, run whole): a same-repository pull request's page, a
+  // commit's, and the list are their routes, which a plain click has the shell open in
+  // place (`navigation.openRoute`), and a file on the served branch its `/view/` address,
+  // which a plain click opens through the navigation; a modified click on any of them is
+  // the browser's. A relative reference stays text, as on github.com, where a commit's
+  // message is not Markdown, and another site stays an outside link.
+  const navigated = [];
+  sandbox.metabrowser.repository = {
+    host: "github.com",
+    owner: "acme",
+    name: "widgets",
+    branch: "main",
+    revision: "8".repeat(40),
+    served_prefix: "",
+  };
+  sandbox.metabrowser.sourceKind = () => "filesystem";
+  // As static/plugin-sdk-views.js answers it on a repository's page: the resolver, which
+  // the transcript lists among what the panel asked for.
+  sandbox.metabrowser.loadRepositoryLinks = async () => {
+    assetLoads.push("repository-links");
+    return sandbox.MetabrowserRepositoryLinks;
+  };
+  sandbox.metabrowser.navigation = {
+    href: (target) => `/view/${target.path}`,
+    open: async (target) => {
+      navigated.push(`/view/${target.path}`);
+    },
+    openRoute(href) {
+      navigated.push(`the shell opens ${href}`);
+      return true;
+    },
+  };
+  Object.assign(
+    transcript,
+    await step("a body's links into the served repository", LINKED, "linked"),
+  );
+  {
+    const linked = transcript["a body's links into the served repository"];
+    assert(linked.assets.includes("repository-links"), "the panel asks for what links open");
+    const box = JSON.stringify(linked.box);
+    assert(
+      box.includes("a[href=/pull/12 data-metabrowser-github-localization=pull]"),
+      "a same-repository pull request opens its page here, in this tab, unmarked",
+    );
+    assert(box.includes('{"a":"a relative one"}'), "a relative reference stays text");
+    assert(
+      box.includes(
+        "a[href=https://example.com/doc target=_blank rel=noopener noreferrer data-decorated=external]",
+      ),
+      "another site stays an outside link",
+    );
+    // What a plain click on each link does: the page opens a `/view/` address itself, the
+    // shell a route, and the browser follows another site, as it follows every modified
+    // click.
+    const placed = summary(LINKED, "linked");
+    await internals.placeCommitBody(placed, detail(LINKED, "linked"));
+    const clicked = (anchor, modifiers) => {
+      const opened = anchor.click(modifiers);
+      const said = navigated.splice(0);
+      assert(opened === said.length > 0, "a click opens in place exactly when it says so");
+      return `${anchor.textContent}: ${opened ? said.join(", ") : "the browser follows it"}`;
+    };
+    linked.clicks = [
+      ...placed.querySelectorAll("a[href]").map((anchor) => clicked(anchor)),
+      ...placed
+        .querySelectorAll("a[href]")
+        .map((anchor) => `Command-click ${clicked(anchor, { metaKey: true })}`),
+    ];
+    assert(
+      JSON.stringify(linked.clicks) ===
+        JSON.stringify([
+          "the pull request: the shell opens /pull/12",
+          `a commit: the shell opens /commit/${LINKED_COMMIT}`,
+          "the pull requests: the shell opens /pulls",
+          "the guide: /view/docs/guide.md",
+          "another site: the browser follows it",
+          "Command-click the pull request: the browser follows it",
+          "Command-click a commit: the browser follows it",
+          "Command-click the pull requests: the browser follows it",
+          "Command-click the guide: the browser follows it",
+          "Command-click another site: the browser follows it",
+        ]),
+      "a plain click opens an in-app page in place, and a modified click is the browser's",
+    );
+    // Each link has its card, for its own address, with the body's article as its root: one
+    // that opens here says what it opens, and one to another site where it goes. No link has
+    // a tooltip of its own; when another page has the pane, the panel puts the body's cards
+    // away.
+    const article = placed.querySelector(".kpress-inert");
+    const bodyLinks = placed.querySelectorAll("a[href]");
+    linked.cards = bodyLinks.map((anchor) => {
+      assert(anchor.getAttribute("data-tip-text") === null, "a link has no tooltip of its own");
+      const card = cards.get(anchor);
+      if (card === undefined) {
+        return `${anchor.textContent}: none`;
+      }
+      const { root, target } = card;
+      assert(root === article, "a link's card has the body's article as its root");
+      let opens = target.href;
+      if (target.kind === "view") {
+        opens = `/view/${target.target.path}`;
+      } else if (target.kind === "external") {
+        opens = target.url;
+      }
+      assert(opens === anchor.getAttribute("href"), "a link's card is for its own address");
+      return `${anchor.textContent}: ${target.kind}${target.kind === "view" ? ` ${target.localization}` : ""}`;
+    });
+    sandbox.MetabrowserGitPanel.cancelPending();
+    linked["cards left once another page has the pane"] = bodyLinks.filter((anchor) =>
+      cards.has(anchor),
+    ).length;
+  }
+  sandbox.MetabrowserSourcePinGuard = { hasChanged: () => true };
+  const staleCommit = summary(LINKED, "linked");
+  await internals.placeCommitBody(staleCommit, detail(LINKED, "linked"));
+  const staleGuide = staleCommit
+    .querySelectorAll("a[href]")
+    .find((anchor) => anchor.textContent === "the guide");
+  assert(
+    staleGuide?.getAttribute("href") ===
+      "https://github.com/acme/widgets/blob/main/docs/guide.md" && !staleGuide.click(),
+    "commit prose in a stale shell keeps the authored GitHub document link",
+  );
+  delete sandbox.MetabrowserSourcePinGuard;
+  delete sandbox.metabrowser.repository;
+  delete sandbox.metabrowser.sourceKind;
+  delete sandbox.metabrowser.loadRepositoryLinks;
+  delete sandbox.metabrowser.navigation;
 
   Object.assign(transcript, await step("a commit with no body", NO_BODY, ""));
   assert(transcript["a commit with no body"].requests.length === 0, "no body, no request");

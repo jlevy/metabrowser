@@ -23,6 +23,16 @@ class FakeElement {
   get childNodes() {
     return this.children;
   }
+  get firstChild() {
+    return this.children[0] ?? null;
+  }
+  insertBefore(node, before) {
+    node.remove();
+    node.parentNode = this;
+    const index = before === null ? this.children.length : this.children.indexOf(before);
+    this.children.splice(index, 0, node);
+    return node;
+  }
 
   get nodeType() {
     return this.tagName === "#TEXT" ? 3 : 1;

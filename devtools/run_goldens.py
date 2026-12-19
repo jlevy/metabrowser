@@ -7,18 +7,23 @@ goldens kept one of a CI runner's four processors busy for 3.3 to 4.3 minutes
 ``tryscript run <file>`` for each file the patterns match, from a queue of ``--jobs``
 workers:
 
-    python -m devtools.run_goldens --jobs 4 'tests/golden/*.tryscript.md' -- <tryscript>
+    python -m devtools.run_goldens --jobs 4 'tests/golden/*.tryscript.md' -- <tryscript> run
 
 ``--shard I/N`` runs the Ith of N disjoint parts of the matched files, so CI can split the
-goldens across runners as it does the pytest tiers (``make test-goldens SHARD=1/2``):
-files are dealt largest first, by size, each to the part with the least so far. A file's
-size stands in for its time, which a run cannot know before it starts: on the 119 files
-of run 44788663205's four jobs, the parts of two held 356 and 316 s of mean file time by
-size, against 336 and 336 by the time itself and 341 and 331 by alternate name. The same
-files always make the same parts, and every file is in exactly one.
+goldens across runners as it does the pytest tiers (``make test-goldens SHARD=1/2``).
+``devtools/shard_weights.py`` deals them by the seconds CI measured for each file:
+heaviest first, each to the part with the least so far. The same files always make the
+same parts, and every file is in exactly one. Until run 45062416967 a file's size stood
+in for its time, which had tracked it over the 119 files of run 44788663205 and no longer
+did: one part of two held 568 s of the 844 s of golden time.
 
-Everything after ``--`` is the tryscript command. The ``Makefile``'s ``TRYSCRIPT`` holds
-it with its environment, so ``make golden-update`` and this run the same command.
+Everything after ``--`` is the command, and each file's path is added to its end: the
+``Makefile``'s ``TRYSCRIPT``, ``devtools/tryscript.sh``, which holds the goldens'
+environment, then ``run`` to check them or ``run --update`` to rewrite them, as
+``make golden-update`` does. A file tryscript rewrote reports ``FAIL``, as tryscript
+itself does.
+Every pattern must match a file before sharding. ``--check-patterns PATTERN...`` applies
+the same check before ``golden-update`` runs a recorder or rewrites a transcript.
 
 Each file's output is printed whole when the file finishes, then one line that
 ``devtools/suite_report.py`` reads:
@@ -38,11 +43,13 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
+
+from devtools import shard_weights
 
 # The start of the line printed for each file, and of the summary lines.
 PREFIX: Final = "golden:"
@@ -77,11 +84,27 @@ class Result:
         return f"{PREFIX} {shown} {self.seconds:.1f} s {self.path}"
 
 
-def matched(patterns: Sequence[str]) -> list[str]:
-    """The files the patterns match, relative to the working directory, each once."""
+def matched(patterns: Sequence[str], *, require_each: bool = False) -> list[str]:
+    """The files the patterns match, each once. With *require_each*, reject unmatched patterns."""
 
-    found = {name for pattern in patterns for name in glob.glob(pattern)}
-    return sorted(name for name in found if Path(name).is_file())
+    found: set[str] = set()
+    unmatched: list[str] = []
+    for pattern in patterns:
+        files = {name for name in glob.glob(pattern) if name in found or Path(name).is_file()}
+        found.update(files)
+        if not files:
+            unmatched.append(pattern)
+    if require_each and unmatched:
+        raise ValueError(f"no file matches {' '.join(unmatched)}")
+    return sorted(found)
+
+
+def _checked_paths(patterns: Sequence[str]) -> list[str] | None:
+    try:
+        return matched(patterns, require_each=True)
+    except ValueError as exc:
+        print(f"{PREFIX} {exc}", file=sys.stderr)
+        return None
 
 
 def parse_shard(value: str) -> tuple[int, int]:
@@ -95,17 +118,24 @@ def parse_shard(value: str) -> tuple[int, int]:
     return int(match[1]), int(match[2])
 
 
-def dealt(paths: Sequence[str], index: int, count: int) -> list[str]:
-    """The files of part *index* of *count*, dealt largest first to the lightest part."""
+def _measured_name(path: str) -> str:
+    """*path* as the weights name it: from the repository's root, if it is under it."""
 
-    sizes = {path: Path(path).stat().st_size for path in paths}
-    loads = [0] * count
-    part_of: dict[str, int] = {}
-    for path in sorted(paths, key=lambda path: (-sizes[path], path)):
-        part = min(range(count), key=lambda part: (loads[part], part))
-        part_of[path] = part
-        loads[part] += sizes[path]
-    return [path for path in paths if part_of[path] == index - 1]
+    try:
+        return Path(path).resolve().relative_to(shard_weights.ROOT).as_posix()
+    except ValueError:
+        return path
+
+
+def dealt(
+    paths: Sequence[str], index: int, count: int, seconds: Mapping[str, float] | None = None
+) -> list[str]:
+    """The files of part *index* of *count*, weighed by *seconds* or else as measured."""
+
+    measured = shard_weights.load(shard_weights.GOLDENS) if seconds is None else seconds
+    names = {path: _measured_name(path) for path in paths}
+    part_of = shard_weights.parts(names.values(), count, measured)
+    return [path for path in paths if part_of[names[path]] == index - 1]
 
 
 def read_output(path: str, output: str) -> tuple[str, int]:
@@ -126,7 +156,7 @@ def run_one(command: Sequence[str], path: str) -> Result:
     started = time.monotonic()
     try:
         completed = subprocess.run(
-            [*command, "run", path],
+            [*command, path],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -160,9 +190,11 @@ def _jobs(value: str) -> int:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     given = list(sys.argv[1:] if arguments is None else arguments)
+    if given[:1] == ["--check-patterns"]:
+        return 1 if _checked_paths(given[1:]) is None else 0
     if "--" not in given or given.index("--") == len(given) - 1:
         print(
-            "usage: python -m devtools.run_goldens [--jobs N] PATTERN... -- TRYSCRIPT...",
+            "usage: python -m devtools.run_goldens [--jobs N] PATTERN... -- COMMAND...",
             file=sys.stderr,
         )
         return 2
@@ -175,9 +207,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument("patterns", nargs="+", help="golden files or glob patterns")
     args = parser.parse_args(given[:split])
     command = given[split + 1 :]
-    paths = matched(args.patterns)
-    if not paths:
-        print(f"{PREFIX} no file matches {' '.join(args.patterns)}", file=sys.stderr)
+    paths = _checked_paths(args.patterns)
+    if paths is None:
         return 1
     if args.shard is not None:
         paths = dealt(paths, *args.shard)

@@ -70,7 +70,7 @@ inventory and navigation prerequisites.
 
 | Capability | Current State | Consequence |
 | --- | --- | --- |
-| Server inventory | The inventory engine’s Python provider asynchronously tracks up to 500,000 files (`INVENTORY_MAX_FILES`) with no depth limit and can snapshot `all-known` entries | A server provider can search filenames without another crawl |
+| Server inventory | The Python inventory provider discovers files asynchronously up to the effective [`inventory_max_files`](../../../reference-cli.md#global-settings) budget, without a depth limit, and can snapshot `all-known` entries | A server provider can search filenames without another crawl |
 | Initial browser inventory | `/api/events?scope=root-depth-2` replaces `FileStore` with entries through depth two | `FileStore` is a partial candidate source, not a complete filename catalog |
 | Lazy navigation | `/api/tree` returns the initial tree and lazy subtree responses; direct children are mounted in pages of 200 | Files encountered through navigation are known to the browser even though they are not added to `FileStore` |
 | Recent files | `/api/recent` returns up to 2,000 files from the all-known inventory into `recentBaseEntries` | Recent files are another useful bounded candidate source |
@@ -332,10 +332,16 @@ Every ranking change updates the fixture and the spike report at
 `docs/project/research/research-2026-07-31-fuzzy-file-ranking.md` with the affected
 before-and-after examples.
 
-The provider evaluates every locally known file but retains only a bounded top result
-set. Small catalogs use a synchronous fast path.
-Larger catalogs evaluate in cancellable chunks and yield between chunks so one query
-cannot monopolize the browser event loop.
+The file provider prepares the query once and scans the resident catalog while retaining
+only the best results.
+An ordered-subsequence check rejects a basename or full path before the matcher
+allocates highlight offsets or scores an alignment.
+Eligible candidates keep the same ranking and match ranges.
+
+Small catalogs use a synchronous fast path.
+Larger catalogs scan in cancellable chunks and yield through the same posted-task
+scheduler as catalog updates.
+This avoids the browser’s nested timer delay between chunks.
 Measurements, rather than candidate count alone, decide whether a Web Worker is needed.
 
 ### Provider Selection and Fallback
@@ -600,19 +606,20 @@ Known limits:
 Two consequences of a catalog that is now complete and live, rather than a shallow set
 that rarely moved.
 
-- [x] Give the catalog a change subscription and re-run the palette’s active query when
+- [x] Give the catalog a change subscription and update the palette’s file results when
   coverage moves underneath it (`mb-lzvb`)
 - [x] Make batched removal cost independent of the number of removed paths (`mb-r8yg`)
 
-**Convergence.** The palette subscribes to the search controller only, and the
-controller publishes only in response to a keystroke, so a query typed while the bulk
-feed is still arriving keeps its original results after coverage completes.
-The catalog gains the subscriber list `fileStore` already has in `app.js`, and the
-palette re-runs the active query, coalesced, when the revision moves.
-This is safe because the machinery it rides is already tested: superseded searches
-cancel, selection is preserved by result id, a re-run of an unchanged query repaints
-through the held-rows path without flicker, and the query text never changes so rows
-never go inert. The idle status line refreshes off the same signal.
+**Convergence.** The palette subscribes to catalog changes and asks the active query to
+rescan only its file provider.
+A query with no actionable file rows coalesces updates in the same turn so new matches
+can appear as soon as coverage arrives.
+Once it has file matches, it coalesces further changes in the catalog-refresh window.
+A rescan keeps the query ID and any outstanding PR lookup.
+It leaves the selected result in place by ID when that result still exists and clears
+the selection when it disappears.
+A superseding query cancels the old work.
+The idle status line uses the same catalog notification.
 
 The notification carries **invalidation only** — no snapshot, not even the revision.
 That is load-bearing rather than stylistic.
@@ -776,7 +783,7 @@ Closed since:
   max-files cap.
 - a query used one catalog snapshot, so files observed while it stayed open appeared
   only after the next input change or a reopen.
-  Phase 2.1 re-runs the active query, coalesced, when coverage moves underneath it.
+  Phase 2.1 refreshes the active query’s file results as its catalog coverage changes.
 
 Still open, deliberate or evidence-gated:
 
@@ -822,9 +829,9 @@ Still open, deliberate or evidence-gated:
 
 ## References
 
-- [Core architecture](../../../architecture.md)
+- [Core architecture](../../../metabrowser-architecture.md)
 - [Design system](../../../design-system.md)
-- [Scanning state and recent directories](plan-2026-07-16-scanning-state-and-recent-directories.md)
+- [Scanning state and recent directories](../paused/plan-2026-07-16-scanning-state-and-recent-directories.md)
 - [VS Code Quick Access provider](https://github.com/microsoft/vscode/blob/main/src/vs/platform/quickinput/browser/pickerQuickAccess.ts)
 - [VS Code file and text search service](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/services/search/common/search.ts)
 - [IntelliJ IDEA Search Everywhere](https://www.jetbrains.com/help/idea/searching-everywhere.html)

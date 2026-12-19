@@ -24,7 +24,8 @@ while they are the pull request's as last known: the newer of the record and the
 list row, by ``updated_at``. A comment, a review, or a label changes neither. When the list
 or that newer source names no head, the list is current while the pull request's
 ``updated_at`` is no newer than the list's ``fetched_at``, because any push updates it, and
-with neither known it ages by the refresh coordinator's window. A list another account
+with neither known it ages by ``FULL_REFRESH_S``, the interval at which what a view shows
+is read in full when nothing reports its change. A list another account
 read, or one whose last refresh ended ``account_changed``, is stale, as a list of pull
 requests is. ``fetched_at`` is this machine's clock and ``updated_at`` GitHub's, so under
 that fallback a clock behind GitHub's can make a new list stale; the window holds such a
@@ -48,11 +49,9 @@ import asyncio
 import contextlib
 import hashlib
 import json
-import os
 import re
-import stat
 import threading
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import timedelta
@@ -60,7 +59,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Final, Literal, TypedDict
 
-from metabrowser.builtin_plugins.github import pull_list
+from metabrowser.builtin_plugins.github import gh_budget, pull_list
 from metabrowser.builtin_plugins.github.gh_lists import PullDataError, utc_stamp
 from metabrowser.builtin_plugins.github.pull_list import (
     MAX_PULL_FILES,
@@ -69,6 +68,7 @@ from metabrowser.builtin_plugins.github.pull_list import (
     ListedRepository,
     LocalComparison,
     PullFileList,
+    pull_files_stamp,
     rate_limit_holds,
     read_files_refresh,
     read_pull_files,
@@ -86,7 +86,9 @@ from metabrowser.builtin_plugins.github.pull_record import (
     RecordAbsence,
 )
 from metabrowser.builtin_plugins.github.pull_route import cached_pull_record, pull_host
-from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, source_pull_files
+from metabrowser.builtin_plugins.github.served_pull import FULL_REFRESH_S
+from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
+from metabrowser.cache.provider_blobs import BlobStamp
 from metabrowser.http_caching import build_scoped_etag
 from metabrowser.invisible_chars import display_segment
 from metabrowser.mirror_refresh import (
@@ -271,30 +273,29 @@ def _wire_rows(listed: PullFileList) -> list[FileRowWire]:
 
 @dataclass(frozen=True, slots=True)
 class _Parsed:
-    stamp: tuple[int, int, int]
+    stamp: BlobStamp
     listed: PullFileList
     rows: list[FileRowWire]
 
 
-# File lists parsed for this route, by home, slug, and number, each with the inode,
-# modification time, and size it was read at, as the list route keeps its lists. A list is
-# replaced atomically, page by page while it fills, so each page is parsed once.
+# File lists parsed for this route, by home, slug, and number, each keyed on
+# ``blob_meta``'s ``(revision, blob_sha256, byte_size)`` stamp. A list advances its
+# revision page by page while it fills, so each page is parsed once.
 _PARSED: dict[tuple[str, str, int], _Parsed] = {}
 _PARSED_LOCK: Final = threading.Lock()
 _MAX_PARSED: Final = 16
 
 
-def list_file_stamp(home: Path, slug: str, number: int) -> tuple[int, int, int] | None:
-    """The cached list file's inode, modification time in nanoseconds, and size, which an
-    atomic replacement changes, or ``None`` with no regular file. One stat."""
+def _clear_parsed_for_source(home: str, slug: str) -> None:
+    with _PARSED_LOCK:
+        for key in [k for k in _PARSED if k[0] == home and k[1] == slug]:
+            _PARSED.pop(key, None)
 
-    try:
-        status = os.lstat(home / source_pull_files(slug, number))
-    except OSError:
-        return None
-    if not stat.S_ISREG(status.st_mode):
-        return None
-    return status.st_ino, status.st_mtime_ns, status.st_size
+
+def list_file_stamp(home: Path, slug: str, number: int) -> BlobStamp | None:
+    """Return ``(revision, blob_sha256, byte_size)`` of *number*'s cached file list."""
+
+    return pull_files_stamp(home, slug, number)
 
 
 def _cached_files(
@@ -397,10 +398,14 @@ def _head_moved(listed: PullFileList, facts: _Facts) -> bool | None:
 def _state(listed: PullFileList, stamp: PullRefreshStamp | None, facts: _Facts) -> FilesState:
     if listed.listed_from == "comparison":
         if listed.base_ref is not None:
-            # Listed from an open pull request's head and base branch as the list of pull
-            # requests named them, not from a record's comparison: current while those are
-            # still the newest known and it is still open, since a merge moves its base.
-            current = (listed.head, listed.base_ref) == facts.known_head and facts.open is True
+            # Listed from the head and base branch the list of pull requests named, not from
+            # a record's comparison: from the mirror's base branch while it was open, or
+            # from its `base.sha` once closed (`list_source`). Current while those are still
+            # the newest known, open or not: the merge base of a head that has not moved
+            # stays where it was as its branch moves on, a merge into it included, so the
+            # list stays GitHub's. Only making one from the branch needs it open, since
+            # after a merge the branch holds the head and the merge base is the head.
+            current = (listed.head, listed.base_ref) == facts.known_head
             return "current" if current else "stale"
         comparison = facts.record.comparison if facts.record is not None else None
         current = (
@@ -418,7 +423,11 @@ def _state(listed: PullFileList, stamp: PullRefreshStamp | None, facts: _Facts) 
     if facts.updated_at is not None:
         fresh = pull_list.parse_stamp(facts.updated_at) <= fetched
     else:
-        fresh = pull_list.utc_now() - fetched <= timedelta(seconds=FRESHNESS_WINDOW_S)
+        # Nothing reports this list's change, so it is read in full every FULL_REFRESH_S
+        # while something shows it. A list the catalog's row or the record vouches for is
+        # not read again on a clock: it is a function of the head and base it names, and
+        # is read at once when either moves.
+        fresh = pull_list.utc_now() - fetched <= timedelta(seconds=FULL_REFRESH_S)
     return "current" if fresh else "stale"
 
 
@@ -550,8 +559,8 @@ def files_envelope(
     }
 
 
-def files_file_stamp(view: FilesView) -> tuple[int, int, int] | None:
-    """The list file's inode, modification time in nanoseconds, and size."""
+def files_file_stamp(view: FilesView) -> BlobStamp | None:
+    """The cached file list's ``(revision, blob_sha256, byte_size)`` stamp."""
 
     repository = view.repository
     if repository is None:
@@ -559,7 +568,7 @@ def files_file_stamp(view: FilesView) -> tuple[int, int, int] | None:
     return list_file_stamp(repository.home, repository.slug, view.number)
 
 
-def envelope_etag(envelope: PullFilesEnvelope, stamp: tuple[int, int, int] | None) -> str:
+def envelope_etag(envelope: PullFilesEnvelope, stamp: BlobStamp | None) -> str:
     """An entity tag for *envelope* that never serializes its rows; see the list route's."""
 
     fields: dict[str, Any] = {name: value for name, value in envelope.items() if name != "rows"}
@@ -581,16 +590,20 @@ def _still_known(prepared: LocalComparison, facts: _Facts) -> bool:
     return (prepared.head, prepared.base_ref) == facts.known_head
 
 
-def list_source(home: Path, slug: str, number: int) -> Literal["record"] | tuple[str, str] | None:
+def list_source(
+    home: Path, slug: str, number: int
+) -> Literal["record"] | tuple[str, str, str | None] | None:
     """Where the store would list *number*'s changed files from. Blocking and bounded: the
-    record and the catalog row through their parse caches.
+    record, the catalog row, and the cached core through their parse caches.
 
     ``None`` when its cached list is whole and current, so there is nothing to list;
-    ``"record"`` when the record's comparison is of the newest known head; otherwise, for a
-    pull request whose newest known source says it is open and names its head and base
-    branch, those two, which the prefetch fetches together for many pull requests, with the
-    base branches, and lists each from the mirror's base branch (:mod:`.pull_prefetch`);
-    ``None`` when none of these holds.
+    ``"record"`` when the record's comparison is of the newest known head; otherwise the
+    newest known head and base branch, which the prefetch fetches together for many pull
+    requests, with the base branches (:mod:`.pull_prefetch`), and the commit to compare the
+    head with: ``None`` for an open pull request, listed from the mirror's base branch, and
+    for a closed or merged one its ``base.sha``, as the record or the cached core of that
+    head names it, which GitHub's list of it is compared from. ``None`` when none of these
+    holds.
     """
 
     facts = _facts(home, slug, number)
@@ -606,9 +619,32 @@ def list_source(home: Path, slug: str, number: int) -> Literal["record"] | tuple
     comparison = facts.record.comparison if facts.record is not None else None
     if comparison is not None and comparison.head == head:
         return "record"
-    if head is None or base_ref is None or facts.open is not True:
+    if head is None or base_ref is None or facts.open is None:
         return None
-    return head, base_ref
+    if facts.open:
+        return head, base_ref, None
+    base_sha = _closed_base(home, slug, number, head, facts.record)
+    return None if base_sha is None else (head, base_ref, base_sha)
+
+
+def _closed_base(
+    home: Path, slug: str, number: int, head: str, record: PullRecord | None
+) -> str | None:
+    """The ``base.sha`` of a closed pull request at *head*: the record's, else the cached
+    core's, each only when it names that head. Blocking and bounded."""
+
+    if record is not None and record.pull.head.sha == head:
+        return record.pull.base.sha
+    from metabrowser.builtin_plugins.github.pull_core_cache import read_cached_core
+
+    core = read_cached_core(home, slug, number)
+    if core is None:
+        return None
+    pull = core["pull"]
+    if pull.get("head", {}).get("sha") != head:
+        return None
+    base = pull.get("base", {}).get("sha")
+    return base if isinstance(base, str) else None
 
 
 def files_refresh_wanted(
@@ -670,6 +706,15 @@ def files_refresh_wanted(
             seconds=FRESHNESS_WINDOW_S
         )
         return due, local
+    if isinstance(listed, PullFileList) and listed.complete and stamp is not None:
+        # A whole list from GitHub, read again because it aged or its pull request changed
+        # with its head where it was: automatic work, admitted as background work is, and
+        # five minutes apart over the process's own ceiling.
+        apart = gh_budget.full_read_interval(FRESHNESS_WINDOW_S, now=now)
+        if not gh_budget.admission(
+            ("core",), now=now, ceiling=False
+        ).admitted or now - pull_list.parse_stamp(stamp.at) <= timedelta(seconds=apart):
+            return False, local
     return refresh_is_due(stamp, now=now), local
 
 
@@ -685,6 +730,7 @@ def start_files_refresh(
     wanted: bool,
     local: LocalComparison | None,
     background: bool = False,
+    fallback: Callable[[], Awaitable[bool]] | None = None,
 ) -> FilesRefreshStart:
     """Start the refresh *ask* names, join the one running, or say why it starts none.
 
@@ -694,7 +740,10 @@ def start_files_refresh(
     Like the pull-request jobs, at most :data:`MAX_PULL_JOBS` may be queued or running,
     since the numbers are request text; past it a request is refused, ``too_many``, and
     starts nothing. A *background* job, a prefetch's, counts toward no bound and holds no
-    network slot for its requests; a reader's request that joins it makes it count.
+    network slot for its requests; a reader's request that joins it makes it count. Its
+    *fallback* says whether GitHub's list may be read when *local* gives none, which the
+    job asks only then (:func:`~.pull_files_refresh.refresh_pull_files`); once a reader's
+    request has joined the job, the list is read without asking it.
     """
 
     repository, coordinator = view.repository, view.coordinator
@@ -711,8 +760,22 @@ def start_files_refresh(
         if len(_FILE_JOBS) >= MAX_PULL_JOBS:
             return "too_many"
         _FILE_JOBS.add(key)
+    else:
+        # No job runs under the key, so a reader's mark an earlier one left is not this one's.
+        _FILE_JOBS.discard(key)
+    admits = fallback
+    if fallback is not None:
+        asked = fallback
+
+        async def joined_or_asked() -> bool:
+            # A reader who joined waits on this job for the list, which their own request
+            # would have read from GitHub had the job not been running; refused, they had
+            # none until their tree asked again (review D3 of #737).
+            return key in _FILE_JOBS or await asked()
+
+        admits = joined_or_asked
     slot: _Slot = _no_slot if background else coordinator.slot
-    work = partial(_run_files_refresh, repository, ask.number, local, slot)
+    work = partial(_run_files_refresh, repository, ask.number, local, slot, admits)
     return coordinator.start(key, work, network=False)
 
 
@@ -732,9 +795,13 @@ async def _run_files_refresh(
     number: int,
     local: LocalComparison | None,
     slot: _Slot,
+    fallback: Callable[[], Awaitable[bool]] | None = None,
 ) -> None:
     # Here, not at the top: answering from the cache starts no gh, and loads none of it.
-    from metabrowser.builtin_plugins.github.pull_files_refresh import refresh_pull_files
+    from metabrowser.builtin_plugins.github.pull_files_refresh import (
+        FallbackRefused,
+        refresh_pull_files,
+    )
 
     try:
         await refresh_pull_files(
@@ -743,9 +810,14 @@ async def _run_files_refresh(
             local=local,
             slot=slot,
             known_head=partial(known_head, repository.home, repository.slug, number),
+            fallback=fallback,
         )
     except PullDataError:
         # Its stamp says how it ended, and the route reports that.
+        return
+    except FallbackRefused:
+        # Nothing was asked of GitHub, so no stamp says anything; the caller that refused
+        # it reports why.
         return
     except Exception:
         # A bug, which no stamp names; keep one, as the list's job does.

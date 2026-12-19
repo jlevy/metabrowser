@@ -482,18 +482,18 @@ above. No color literals outside the token blocks, no font-family, no font-size 
 
 ### Documentation
 
-- `docs/plugins.md` — note that a built-in plugin may own a bounded chunked data hook,
-  using the binary route as the worked example.
-- `docs/e2e-testing.md` — the manual browser checklist already names the binary view;
-  extend it to cover loading more and the oversize state.
+- `docs/plugin-sdk-reference.md` — note that a built-in plugin may own a bounded chunked
+  data hook, using the binary route as the worked example.
+- `docs/dev-e2e-testing.md` — the manual browser checklist already names the binary
+  view; extend it to cover loading more and the oversize state.
 - `docs/project/README.md` — the plan is already linked from Active Feature Plans.
 
 No dependency is required.
 
 ## Testing Strategy
 
-Coverage follows the layering in `docs/e2e-testing.md`: this repository has Python route
-tests and Node `vm` contract tests, and deliberately has no automated browser or
+Coverage follows the layering in `docs/dev-e2e-testing.md`: this repository has Python
+route tests and Node `vm` contract tests, and deliberately has no automated browser or
 visual-regression layer.
 
 ### Python — `tests/test_binary_preview_sidekick.py` — new
@@ -586,9 +586,9 @@ evaluated separately after the fallback has real-world use.
 
 ## References
 
-- [Plugin system](../../../plugins.md)
-- [Development guide](../../../development.md)
-- [End-to-end testing](../../../e2e-testing.md)
+- [Plugin system](../../../plugin-sdk-reference.md)
+- [Development guide](../../../dev-workflow.md)
+- [End-to-end testing](../../../dev-e2e-testing.md)
 - [Design system](../../../design-system.md)
 - [Unicode Control Pictures names list](https://www.unicode.org/charts/nameslist/n_2400.html)
 - [Unicode Control Pictures chart](https://www.unicode.org/charts/PDF/U2400.pdf)

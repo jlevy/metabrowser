@@ -449,7 +449,7 @@ def test_golden_refusals_name_their_repair(tmp_path: Path, monkeypatch: pytest.M
     session.note("A home written by a newer release is refused before anything is written.")
     layout = home / "layout.yml"
     layout.write_text(
-        layout.read_text(encoding="utf-8").replace("format: f03", "format: f04", 1),
+        layout.read_text(encoding="utf-8").replace("format: f04", "format: f05", 1),
         encoding="utf-8",
     )
     before = _snapshot(home)

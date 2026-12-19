@@ -5,27 +5,39 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import sqlite3
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
+from metabrowser.builtin_plugins.github import gh_budget, pulls
 from metabrowser.builtin_plugins.github.gh import GhError, gh_graphql
-from metabrowser.builtin_plugins.github.gh_lists import UnreadableItemError, as_dict
+from metabrowser.builtin_plugins.github.gh_lists import (
+    UnreadableItemError,
+    as_dict,
+    asked_repository,
+)
+from metabrowser.builtin_plugins.github.pull_catalog import (
+    NewerCatalogError,
+    UnknownCatalogError,
+    catalog_blob_store,
+)
 from metabrowser.builtin_plugins.github.pull_record import (
+    PULL_RECORD_BLOB_KIND,
     PullRecord,
     Timestamp,
     cut_text,
-    ensure_pulls_directory,
 )
 from metabrowser.builtin_plugins.github.pull_route import cached_pull_record
 from metabrowser.builtin_plugins.github.served_pull import ServedPulls
 from metabrowser.builtin_plugins.github.urls import parse_repository_url
-from metabrowser.cache.atomic import RecordError, read_bytes_bounded
-from metabrowser.cache.locks import run_lock_section, source_alias_lock
-from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, source_pull_timeline
-from metabrowser.home import PrivateStorageError, write_private_file_atomic
+from metabrowser.cache.locks import run_lock_section
+from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
+from metabrowser.cache.provider_blobs import BlobMeta, select_blob_meta
+from metabrowser.home import PrivateStorageError
+from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
 
 # Public timeline samples and the 50/100 request comparison are in the Pulls plan.
 PAGE_SIZE: Final = 100
@@ -34,11 +46,18 @@ MAX_PROVIDER_BYTES: Final = 96 * 1024
 MAX_SIDECAR_BYTES: Final = 128 * 1024
 MAX_SUBJECT_BYTES: Final = 240
 TIMEOUT_S: Final = 12
+# How long a page waits before it asks again for a timeline the budget refused. The
+# refusal costs GitHub nothing, so the wait only bounds the page's own asks: a freshness
+# window, since the process's ceiling frees a minute's spending at a time, and a hold or
+# the floor lifts at a reset the page need not know. At most an hour, which the answer's
+# schema and the page both bound it to.
+HELD_RETRY_S: Final = int(FRESHNESS_WINDOW_S)
 _GRAPHQL_MAX_NUMBER: Final = (1 << 31) - 1
 
 _QUERY: Final = """
 query MetabrowserPullTimeline($owner: String!, $name: String!, $number: Int!, $cursor: String) {
   viewer { login }
+  rateLimit { cost }
   repository(owner: $owner, name: $name) {
     nameWithOwner
     pullRequest(number: $number) {
@@ -91,6 +110,11 @@ class _Timeline(_Model):
     state: Literal["complete", "partial", "unavailable"]
     events: tuple[_Event, ...] = Field(default=(), max_length=PAGE_SIZE * MAX_PAGES)
     retryable: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Set when the budget refused the read: how long the page waits before it asks again,
+    # which it does for as long as the answer says so (:data:`HELD_RETRY_S`).
+    retry_after_s: int | None = Field(
+        default=None, ge=1, le=3600, exclude_if=lambda value: value is None
+    )
 
 
 class _StoredTimeline(_Model):
@@ -113,8 +137,18 @@ def _discussion_revision(record: PullRecord) -> str:
     return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
 
 
-def unavailable(ask: TimelineRequest, *, retryable: Literal[True] | None = None) -> _Timeline:
-    return _Timeline(record_revision=ask.record_revision, state="unavailable", retryable=retryable)
+def unavailable(
+    ask: TimelineRequest,
+    *,
+    retryable: Literal[True] | None = None,
+    retry_after_s: int | None = None,
+) -> _Timeline:
+    return _Timeline(
+        record_revision=ask.record_revision,
+        state="unavailable",
+        retryable=retryable,
+        retry_after_s=retry_after_s,
+    )
 
 
 def _event(raw: object) -> _Event | None:
@@ -142,19 +176,15 @@ def _event(raw: object) -> _Event | None:
 
 
 def _page(
-    data: dict[str, Any],
-    owner: str,
-    name: str,
-    record: PullRecord,
-    cursor: str | None,
+    data: dict[str, Any], record: PullRecord, cursor: str | None
 ) -> tuple[list[_Event], str | None]:
     repository = as_dict(data["repository"])
     request = as_dict(repository["pullRequest"])
-    repository_name = repository["nameWithOwner"]
+    # GitHub's answer for the name is the repository, renamed or not; the pull request's
+    # base and head are the record's.
     if (
         f"gh:{as_dict(data['viewer'])['login']}" != record.reader
-        or not isinstance(repository_name, str)
-        or repository_name.casefold() != f"{owner}/{name}".casefold()
+        or not asked_repository(repository, None)
         or type(request["number"]) is not int
         or request["number"] != record.number
         or request["baseRefName"] != record.pull.base.ref
@@ -206,7 +236,7 @@ async def _project(
                 events=tuple(events),
                 retryable=True,
             )
-        page, cursor = _page(data, owner, name, record, cursor)
+        page, cursor = _page(data, record, cursor)
         for event in page:
             key = (event.kind, event.oid if isinstance(event, _Commit) else event.id)
             if key not in seen:
@@ -232,15 +262,23 @@ def _current_record(home: Path, slug: str, source: str, ask: TimelineRequest) ->
     return None
 
 
+PULL_TIMELINE_BLOB_KIND: Final = "pull_timeline"
+
+
 def _read_sidecar(
     home: Path, slug: str, ask: TimelineRequest, record: PullRecord
 ) -> _Timeline | None:
+    found = catalog_blob_store(home, slug).read_bytes(
+        PULL_TIMELINE_BLOB_KIND,
+        str(ask.number),
+        max_bytes=MAX_SIDECAR_BYTES,
+        shared="refuse",
+    )
+    if found.status != "ok" or found.data is None:
+        return None
     try:
-        data = read_bytes_bounded(
-            home, source_pull_timeline(slug, ask.number), max_bytes=MAX_SIDECAR_BYTES
-        )
-        stored = _StoredTimeline.model_validate_json(data)
-    except (OSError, RecordError, PrivateStorageError, ValidationError):
+        stored = _StoredTimeline.model_validate_json(found.data)
+    except ValidationError:
         return None
     if (
         stored.timeline.state == "unavailable"
@@ -261,19 +299,44 @@ def _snapshot(
 def _publish(
     home: Path, slug: str, source: str, ask: TimelineRequest, timeline: _Timeline
 ) -> _Timeline:
-    with source_alias_lock(home, slug):
-        record, cached = _snapshot(home, slug, source, ask)
-        if record is None:
+    record, cached = _snapshot(home, slug, source, ask)
+    if record is None:
+        return unavailable(ask)
+    if cached is not None:
+        return cached
+    store = catalog_blob_store(home, slug, source_label=source)
+    entity_key = str(ask.number)
+    rec_meta = store.read_meta(PULL_RECORD_BLOB_KIND, entity_key)
+    if rec_meta is None:
+        return unavailable(ask)
+    disc_rev = _discussion_revision(record)
+    stored = _StoredTimeline(discussion_revision=disc_rev, timeline=timeline)
+    data = stored.model_dump_json().encode("utf-8")
+    if len(data) > MAX_SIDECAR_BYTES:
+        return timeline
+
+    def still_matches(db: sqlite3.Connection, current: BlobMeta | None) -> bool:
+        live_rec = select_blob_meta(db, PULL_RECORD_BLOB_KIND, entity_key)
+        if live_rec is None or live_rec.blob_sha256 != rec_meta.blob_sha256:
+            return False
+        return not (current is not None and current.revision == disc_rev)
+
+    committed, _ = store.put(
+        PULL_TIMELINE_BLOB_KIND,
+        entity_key,
+        data,
+        revision=disc_rev,
+        reader=record.reader,
+        observed_at=record.fetched_at,
+        meta_json=json.dumps({"discussion_revision": disc_rev}, separators=(",", ":")),
+        precondition=still_matches,
+    )
+    if not committed:
+        record_after, cached_after = _snapshot(home, slug, source, ask)
+        if record_after is None:
             return unavailable(ask)
-        if cached is not None:
-            return cached
-        stored = _StoredTimeline(
-            discussion_revision=_discussion_revision(record), timeline=timeline
-        )
-        data = stored.model_dump_json().encode("utf-8")
-        if len(data) <= MAX_SIDECAR_BYTES:
-            ensure_pulls_directory(home, slug)
-            write_private_file_atomic(home, source_pull_timeline(slug, ask.number), data)
+        if cached_after is not None:
+            return cached_after
     return timeline
 
 
@@ -287,6 +350,12 @@ async def read_timeline(served: ServedPulls, ask: TimelineRequest, gate: asyncio
         return cached
     if ask.cached_only or record is None or ask.number > _GRAPHQL_MAX_NUMBER:
         return unavailable(ask)
+    if not gh_budget.admission(("graphql",), now=pulls.utc_now()).admitted:
+        # The page asks for this by itself, once for each revision of the record: automatic
+        # work, held as the budget holds any, and asked for again later. The answer says
+        # when, and the page asks again then for as long as the budget refuses, where a
+        # transient failure is retried once.
+        return unavailable(ask, retryable=True, retry_after_s=HELD_RETRY_S)
     deadline = asyncio.get_running_loop().time() + TIMEOUT_S
     try:
         async with asyncio.timeout_at(deadline):
@@ -315,10 +384,13 @@ async def read_timeline(served: ServedPulls, ask: TimelineRequest, gate: asyncio
     except (
         GhError,
         KeyError,
+        NewerCatalogError,
         OSError,
         PrivateStorageError,
+        UnknownCatalogError,
         UnreadableItemError,
         ValueError,
+        sqlite3.Error,
     ):
         return unavailable(ask)
     finally:

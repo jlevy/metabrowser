@@ -63,7 +63,7 @@ _TABLES: dict[str, tuple[str, list[str]]] = {
 
 
 def _check(tmp_path: Path, table: str, spec: ArtifactContractSpec) -> list[str]:
-    document = tmp_path / "architecture.md"
+    document = tmp_path / "metabrowser-architecture.md"
     document.write_text(f"# Architecture\n\n{table}\n", encoding="utf-8")
     return check_artifact_contracts.check(
         contracts=build_contract_registry((spec,)), architecture_doc=document

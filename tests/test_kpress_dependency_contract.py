@@ -148,11 +148,13 @@ def test_markdown_uses_the_kpress_toc_only_when_the_document_has_one(
     )
     assert rules[f"{layout} > .thumbnail"]["grid-area"] == "thumbnail"
     table = rules[f'{document} .kpress-table-wrap[data-kpress-table-scale="wide"]']
+    assert rules[f".preview-pane > {layout} > .kpress-long-text > .kpress-table-wrap"] == table
     assert table["width"] == "max-content"
     assert table["min-width"] == "100%"
     assert (
         " ".join(table["max-width"].split())
-        == "calc(100cqw - 2 * (var(--content-padding-x) + var(--kpress-column-inset)))"
+        == "calc( 100cqw - 2 * (var(--content-padding-x) + var(--kpress-column-inset)) -"
+        " var(--reading-inset, 0px) - var(--markdown-table-toc-space, 0px) )"
     )
 
 
@@ -172,7 +174,8 @@ def test_embedded_readme_keeps_wide_tables_inside_the_panel() -> None:
     assert rules[embedded]["max-width"] == "100%"
     with_toc = (
         ".metabrowser-markdown-document > .kpress-doc "
-        '> .kpress-doc-layout:has(> .kpress-toc) .kpress-table-wrap[data-kpress-table-scale="wide"]'
+        "> .kpress-doc-layout:where(:has(> .kpress-toc)) "
+        '.kpress-table-wrap[data-kpress-table-scale="wide"]'
     )
     assert rules[with_toc]["max-width"] == "100%"
 
@@ -281,6 +284,38 @@ def test_pinned_kpress_owns_the_toc_insets() -> None:
                 if _is_toc_entry(selector) and inset.search(declarations):
                     restated.append(f"{path.relative_to(PROJECT_FILE.parent)}: {selector.strip()}")
     assert restated == []
+
+
+def test_file_overviews_legend_rail_copies_the_kpress_toc_inset() -> None:
+    """File Overview's legend rail restates KPress's table-of-contents inset, so a release
+    that moves it fails here.
+
+    On a wide pane the legend shares the contents' track and lines up with its entries:
+    the rail takes `.kpress-toc`'s inline padding, and each name's gap past its swatch
+    takes the entries' 2px mark and 0.75rem level-1 inset (`folder/overview.css`). CSS
+    cannot read another element's padding, and KPress exposes none of these as a custom
+    property, so the copy is pinned on both sides.
+    `tests/test_overview_readme_toc_chrome.py` measures the alignment in Chrome.
+    """
+
+    components = get_static_asset("css/components.css").content.decode("utf-8")
+    assert _kpress_values(components, ".kpress-toc", "padding") == ["0.5rem 0.7rem 1rem 1.2rem"]
+    assert _kpress_values(components, ".kpress-toc a", "border-inline-start") == [
+        "2px solid transparent"
+    ]
+    assert _kpress_values(components, ".kpress-toc-level-1 > a", "padding-inline-start") == [
+        "0.75rem"
+    ]
+
+    overview = (SOURCE_DIR / "builtin_plugins" / "folder" / "overview.css").read_text(
+        encoding="utf-8"
+    )
+    rail = ".file-overview-body .file-type-summary-share"
+    item = ".file-overview-body .file-type-summary-legend-item"
+    assert _kpress_values(overview, rail, "padding-inline") == ["1.2rem 0.7rem"]
+    assert _kpress_values(overview, item, "gap") == [
+        "calc(2px + 0.75rem - var(--mb-distribution-track-height))"
+    ]
 
 
 def test_the_app_owns_the_palette_and_corners_of_every_kpress_fragment() -> None:

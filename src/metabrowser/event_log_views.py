@@ -123,12 +123,17 @@ _FROM_START: Final = 3
 
 
 class ViewError(ValueError):
-    """A request the views cannot answer; ``code`` says why, for the route's answer."""
+    """A request the views cannot answer; ``code`` says why, for the route's answer.
 
-    def __init__(self, message: str, code: str, status: int = 400) -> None:
+    The message is what the view shows; *detail*, when given, is what an agent needs
+    beyond it, such as the span ID a request named.
+    """
+
+    def __init__(self, message: str, code: str, status: int = 400, *, detail: str = "") -> None:
         super().__init__(message)
         self.code = code
         self.status = status
+        self.detail = detail
 
 
 @dataclass(slots=True)
@@ -710,7 +715,12 @@ def timeline(
     """
 
     if parent is not None and parent not in table.spans:
-        raise ViewError(f"no span {parent} in this log", "span_missing", status=404)
+        raise ViewError(
+            "This span is not in this log.",
+            "span_missing",
+            status=404,
+            detail=f"no span {parent} in this log",
+        )
     kept = _kept(table, query)
     below = _counted(table, kept)
 
@@ -826,7 +836,13 @@ def _outcome_of(item: Item) -> str:
     return item.outcome or "none"
 
 
-def _statistics(times: list[float]) -> dict[str, Any]:
+def time_statistics(times: list[float]) -> dict[str, Any]:
+    """The median, 95th percentile (nearest rank), longest, and total of *times*, in ms.
+
+    By kind uses it, and so does the GitHub plugin's request report, so a median means one
+    thing in both.
+    """
+
     ordered = sorted(times)
     return {
         "p50_ms": _percentile(ordered, 50),
@@ -868,7 +884,7 @@ def by_kind(table: Table, query: Query) -> dict[str, Any]:
                     "failed": sum(
                         1 for item in named if item.unfinished or item.outcome in FAILURE_OUTCOMES
                     ),
-                    **_statistics(named_times),
+                    **time_statistics(named_times),
                 }
             )
         names.sort(key=lambda row: (-row["total_ms"], -row["count"], row["name"]))
@@ -878,7 +894,7 @@ def by_kind(table: Table, query: Query) -> dict[str, Any]:
                 "count": len(members),
                 "timed": len(times),
                 "outcomes": dict(sorted(outcomes.items(), key=lambda pair: (-pair[1], pair[0]))),
-                **_statistics(times),
+                **time_statistics(times),
                 "histogram": _histogram(times),
                 "names": names[:NAMES_SHOWN],
                 "names_more": max(0, len(names) - NAMES_SHOWN),
@@ -996,5 +1012,6 @@ __all__ = [
     "remember",
     "remembered",
     "slowest",
+    "time_statistics",
     "timeline",
 ]

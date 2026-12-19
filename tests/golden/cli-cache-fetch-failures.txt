@@ -52,10 +52,10 @@ api: /api/cache/layout
 status: 200
 {
   "home": "present",
-  "supported_format": "f03",
+  "supported_format": "f04",
   "state": "current",
   "layout": {
-    "format": "f03",
+    "format": "f04",
     "created_by": "<VERSION>"
   },
   "config": {
@@ -75,7 +75,7 @@ api: /api/cache/sources
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "sources": [
     {
       "slug": "<SLUG-A>",
@@ -110,7 +110,7 @@ api: /api/cache/stores
 status: 200
 {
   "home": "present",
-  "layout_format": "f03",
+  "layout_format": "f04",
   "stores": [
     {
       "key": "<STORE_KEY-A>",

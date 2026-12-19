@@ -1,0 +1,141 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const directory = process.argv[2];
+assert.ok(directory, 'Pass the verified browser-hypotheses artifact member directory');
+const read = (name) => JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8'));
+const report = read('campaign.json');
+assert.equal(report.status, 'completed-diagnostic');
+assert.equal(report.diagnostic_only, true);
+assert.equal(report.capability.browser.revision, '@0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e');
+assert.deepEqual(report.corpus.before, report.corpus.after);
+assert.equal(report.arms.length, 8);
+
+const round = (value) => Math.round(value * 1000) / 1000;
+const interval = (start, end) => round((end - start) / 1e6);
+function percentile(values, fraction) {
+  assert.ok(values.length > 0);
+  const ordered = values.toSorted((left, right) => left - right);
+  return ordered[Math.min(ordered.length - 1, Math.floor(fraction * ordered.length))];
+}
+
+function workOf(thread) {
+  return {
+    queueMs: interval(thread.submit_ns, thread.worker_start_ns),
+    wallMs: interval(thread.worker_start_ns, thread.worker_end_ns),
+    cpuMs: round(thread.thread_cpu_ns / 1e6),
+    resumeMs: interval(thread.worker_end_ns, thread.resume_ns),
+  };
+}
+
+function summarizeCapture(capture) {
+  assert.equal(capture.status, 'retained');
+  const stem = capture.stem;
+  const raw = read(`${stem}.json`);
+  const server = read(`${stem}.server.json`).body;
+  const trace = read(`${stem}.analysis.json`);
+  const receipts = read(`${stem}.receipts.json`);
+  const network = read(`${stem}.json.network.json`);
+  for (const nonce of [raw.measurement_run_id, trace.nonce, receipts.nonce]) {
+    assert.equal(nonce, capture.nonce);
+  }
+  assert.equal(receipts.population, raw.interaction_inputs);
+  assert.equal(trace.groups, raw.interactions);
+  assert.equal(trace.rounded['95'], raw.interaction_p95_ms);
+  assert.equal(network.dropped, 0);
+  assert.equal(network.page.resources_dropped, 0);
+  assert.equal(network.page.navigation.length, 1);
+  assert.ok(!server.identity.request_overflow);
+  const navigation = network.page.navigation[0];
+  const shellRows = server.rows.filter((entry) =>
+    entry.path === '/view/' && new URLSearchParams(entry.query).get('measurement_run_id') === capture.nonce);
+  assert.equal(shellRows.length, 1);
+  const [shell] = shellRows;
+  const navigationResponse = network.events.find((event) =>
+    event.method === 'Network.responseReceived' && event.response.url === navigation.name);
+  assert.equal(String(navigationResponse.response.headers['x-mb-diagnostic-request']), String(shell.request));
+  assert.equal(shell.thread_overflow, 0);
+  assert.equal(shell.coordinator_overflow, 0);
+  const metadata = shell.threads.find((entry) => entry.function === '_working_tree_shell_metadata');
+  const providerRead = shell.threads.find((entry) => entry.provider != null);
+  assert.ok(metadata && providerRead);
+  const marks = shell.marks_ns;
+  const exact = receipts.gestures.map((gesture) => gesture.selected.exact_ms);
+  const fixed = receipts.gestures.filter((gesture) => capture.regime === 'startup'
+    ? gesture.ordinal <= 24
+    : gesture.ordinal >= 5 && gesture.ordinal <= 20);
+  assert.equal(fixed.length, capture.regime === 'startup' ? 24 : 16);
+  const fixedP95 = percentile(fixed.map((gesture) => gesture.selected.exact_ms), 0.95);
+  assert.equal(fixedP95, capture.fixed_population.p95_ms);
+  const observerP95 = trace.percentile_events['95'];
+  const observedReceipt = observerP95 === null ? null : receipts.gestures.find((gesture) =>
+    gesture.interaction_id === observerP95.gesture);
+  assert.ok(observerP95 === null || observedReceipt, 'Observer p95 must have a trusted input receipt');
+  const rootTotals = network.page.resources.filter((entry) => {
+    const url = new URL(entry.name);
+    return url.pathname === '/api/tree' && url.searchParams.get('depth') === '0' && !url.searchParams.has('path');
+  });
+  const latestTotals = rootTotals.at(-1);
+  const tail = receipts.gestures.slice(-12);
+  return {
+    regime: capture.regime,
+    ttfb: {
+      navigationMs: round(navigation.responseStart),
+      requestStartMs: round(navigation.requestStart),
+      asgiMs: interval(shell.asgi_enter_ns, shell.response_start_ns),
+      assetMs: interval(marks.assets_start, marks.assets_end),
+      metadata: workOf(metadata),
+      inventoryReadMs: interval(marks.inventory_start, marks.inventory_end),
+      inventoryThread: workOf(providerRead),
+      rowsVisited: providerRead.provider.work.rows_visited,
+      entriesObserved: providerRead.provider.progress.entries_observed,
+      completeCoverage: providerRead.provider.coverage_complete,
+    },
+    input: {
+      trustedCount: raw.interaction_inputs,
+      observerCount: raw.interactions,
+      reportedP95Ms: raw.interaction_p95_ms,
+      fixedNativeP95Ms: fixedP95,
+      fixedPopulation: fixed.length,
+      allNativeP95Ms: percentile(exact, 0.95),
+      allNativeP50Ms: percentile(exact, 0.50),
+      observerNativeP95: observerP95 && {
+        ordinal: observedReceipt.ordinal,
+        startMs: observerP95.start_ms,
+        durationMs: observerP95.exact_ms,
+        inputDelayMs: observerP95.input_ms,
+        handlingMs: observerP95.handler_ms,
+        afterHandlingMs: observerP95.after_processing_ms,
+        endpoint: observerP95.endpoint,
+        coincidentPresentation: observerP95.coincident_animation_frame_presentation,
+        largestRecordedPostHandlingOverlapMs: observerP95.trace_overlaps.reduce(
+          (largest, event) => Math.max(largest, event.post_processing_overlap_ms), 0,
+        ),
+      },
+      lastRootTotals: latestTotals && {
+        requestStartMs: round(latestTotals.startTime),
+        responseEndMs: round(latestTotals.responseEnd),
+      },
+      finalTwelve: tail.map((gesture) => ({
+        ordinal: gesture.ordinal,
+        startMs: round(gesture.selected.start_ms),
+        durationMs: gesture.selected.exact_ms,
+      })),
+    },
+  };
+}
+
+const arms = report.arms.map((arm) => {
+  assert.deepEqual(arm.captures.map((capture) => capture.regime), ['startup', 'settled']);
+  return {
+    arm: arm.arm,
+    pair: arm.pair,
+    mode: arm.mode,
+    condition: arm.condition,
+    captures: arm.captures.map(summarizeCapture),
+  };
+});
+console.log(JSON.stringify({schema: 'cli-browser-attribution-summary/v1', diagnosticOnly: true, arms}, null, 2));

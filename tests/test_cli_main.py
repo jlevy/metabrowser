@@ -678,7 +678,7 @@ def test_serve_prepares_kpress_assets_before_uvicorn_can_start() -> None:
     assert body, "run_serve moved or was renamed"
 
     server_import = body.index("from metabrowser import kpress_adapter, server")
-    prepare = body.index("kpress_adapter.prepare_browser_assets()")
+    prepare = body.index("kpress_adapter.prepare_browser_assets(precompress=not local_delivery)")
     port_selection = body.index("listen_on_available_local_port")
     uvicorn_start = body.index("_QuietForceExitServer(")
 
