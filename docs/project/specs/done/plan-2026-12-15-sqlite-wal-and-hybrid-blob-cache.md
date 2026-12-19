@@ -31,11 +31,11 @@ and provider blob cache before larger data-heavy features land.
 Pull-request browsing benefits immediately from contention-free concurrent reads and
 writes, faster search and ref-chooser lookups, and a much smaller on-disk cache
 footprint. Downstream efforts—in particular
-[Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](plan-2026-12-14-repository-pulse-and-overview.md)
+[Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](../active/plan-2026-12-14-repository-pulse-and-overview.md)
 (including phased GitHub Issues) and
-[Object Data Model and Views](plan-2026-11-14-object-data-model-and-views.md)—then build
-on one shared, contention-free, `flock`-free provider storage foundation instead of
-duplicating fragile locks and per-entity sidecars.
+[Object Data Model and Views](../active/plan-2026-11-14-object-data-model-and-views.md)—then
+build on one shared, contention-free, `flock`-free provider storage foundation instead
+of duplicating fragile locks and per-entity sidecars.
 
 ## Goals
 
@@ -84,7 +84,8 @@ duplicating fragile locks and per-entity sidecars.
 - **Building Repository Pulse tables or GitHub Issues views in this plan.** This spec
   establishes the shared `cache/local_sqlite.py` engine, `ProviderBlobStore`, and
   `catalog.sqlite3` schema pattern that
-  [Repository Pulse](plan-2026-12-14-repository-pulse-and-overview.md) extends.
+  [Repository Pulse](../active/plan-2026-12-14-repository-pulse-and-overview.md)
+  extends.
 
 ## Background
 
@@ -596,9 +597,10 @@ and deterministic cleanup on `_reset` and `cache_use_scope` exit.
   `LocalSqlitePool` entry per repository, one WAL checkpoint budget, and one teardown
   path in `clear_pulls`. Separate files avoid schema version coordination between
   features at the cost of multiplied connections, `-wal`/`-shm` sidecars, and in-Python
-  cross-store joins. [Repository Pulse](plan-2026-12-14-repository-pulse-and-overview.md)
-  already aligns its draft with Option A, revisiting separate databases only if Option B
-  is chosen.
+  cross-store joins.
+  [Repository Pulse](../active/plan-2026-12-14-repository-pulse-and-overview.md) already
+  aligns its draft with Option A, revisiting separate databases only if Option B is
+  chosen.
 
 ### SC-2: Kernel `flock` Boundary for Core Git-Cache Locks
 
@@ -821,9 +823,9 @@ goldens, dependency audits, and wheel smoke tests) before merge.
   ref-chooser lookups, or automatic local cache placement on NFS `$HOME`) adds one
   fragment to `changelog.d/`.
 - **Downstream handoff:** Once Phases 1 through 3 land,
-  [Repository Pulse](plan-2026-12-14-repository-pulse-and-overview.md) and
-  [Object Data Model and Views](plan-2026-11-14-object-data-model-and-views.md) target
-  `cache/local_sqlite.py`, `catalog.sqlite3`, and `ProviderBlobStore` directly.
+  [Repository Pulse](../active/plan-2026-12-14-repository-pulse-and-overview.md) and
+  [Object Data Model and Views](../active/plan-2026-11-14-object-data-model-and-views.md)
+  target `cache/local_sqlite.py`, `catalog.sqlite3`, and `ProviderBlobStore` directly.
 
 ## Open Questions
 
@@ -849,10 +851,10 @@ goldens, dependency audits, and wheel smoke tests) before merge.
 ## References
 
 - [fsqlite#12: Flock-Free Local SQLite and Hybrid Blob Storage Research](https://github.com/jlevy/fsqlite/pull/12)
-- [Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](plan-2026-12-14-repository-pulse-and-overview.md)
-- [Object Data Model and Views](plan-2026-11-14-object-data-model-and-views.md)
-- [Tabular Data and Live SQLite](../done/plan-2026-11-19-tabular-data-and-live-sqlite.md)
-- [Cache Cleanup CLI](../done/plan-2026-12-01-cache-cleanup-cli.md)
+- [Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](../active/plan-2026-12-14-repository-pulse-and-overview.md)
+- [Object Data Model and Views](../active/plan-2026-11-14-object-data-model-and-views.md)
+- [Tabular Data and Live SQLite](plan-2026-11-19-tabular-data-and-live-sqlite.md)
+- [Cache Cleanup CLI](plan-2026-12-01-cache-cleanup-cli.md)
 - [Repository Cache](../../architecture/arch-repository-cache.md)
 - [GitHub Plugin Architecture](../../architecture/arch-plugin-github.md)
 - [Recent Targets](../../architecture/arch-recent-targets.md)

@@ -9,8 +9,8 @@ Verified against `main` at `5f6b81064` (CLI `0.18.0`). This specification replac
 seven-document draft in pull request
 [#570](https://github.com/jlevy/metabrowser/pull/570) with one self-contained plan
 reflecting current `main`, decoupling Host Mode (`mb-ycjx`), and aligning natively with
-Repository Pulse, Contributors, Activity Feed, and phased GitHub Issues
-(`plan-2026-12-14-repository-pulse-and-overview.md`). All eight decisions under
+[Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](plan-2026-12-14-repository-pulse-and-overview.md).
+All eight decisions under
 [Settled Decisions (2026-12-19)](#settled-decisions-2026-12-19) (`OD-1`–`OD-8`) are
 settled as Option A (with `OD-8` assigning `I` globally to `Issues`, `D` to
 `sqlite`/`fsqlite` `Info`, and `L` to folder `Files`), and **Track Order A** is
@@ -363,9 +363,9 @@ One `ref` object serves commit ref chips, the branch/tag chooser, Active Branche
 
 **GitHub Issues surface and shared infrastructure reuse:** Full GitHub issue browsing is
 phased after core Repository Pulse (Phases 4 and 5 in
-`plan-2026-12-14-repository-pulse-and-overview.md`), while its `issue` type
-(`metabrowser.github:Issue/v1`), collection, and shared UI primitives fit natively into
-this data model with zero rework:
+[Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](plan-2026-12-14-repository-pulse-and-overview.md)),
+while its `issue` type (`metabrowser.github:Issue/v1`), collection, and shared UI
+primitives fit natively into this data model with zero rework:
 
 - **Main navigation tab beside `Pulls`:** On GitHub mirrors and GitHub checkouts, the
   sidebar tab order is `Files` (`F`), `Pulls` (`P`), **`Issues`**, `Commits` (`H`) (and
@@ -760,9 +760,9 @@ persists exclusively through Metabrowser’s standard cache infrastructure.
   `pull_record.py`). Rather than adding flat JSON snapshots, a separate issues SQLite
   database, or thousands of tiny `<n>.refresh.json` sidecar files, provider persistence
   follows the three-tier placement rules from
-  `plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md` (Phases 1–3 already live on
-  `main` at `5f6b81064` in pull requests #1126, #1127, and #1129; `mb-vzw0` closed,
-  optional Phase 4 tracked as `mb-9jfz`):
+  [Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)
+  (Phases 1–3 already live on `main` at `5f6b81064` in pull requests #1126, #1127, and
+  #1129; `mb-vzw0` closed, optional Phase 4 tracked as `mb-9jfz`):
   - **Tier 0 — Flat atomic JSON (`<= 512 KiB` to `1 MiB`, `<= ~1,000` rows):** small
     bounded configs and isolated whole-set records written atomically (`tmp`, `fsync`,
     `os.replace`).
@@ -1277,23 +1277,23 @@ Work is organized into **four clean phases**, each bounded to at most seven revi
 pull requests. No phase carries speculative compatibility layers.
 
 **Prerequisite storage foundation (live on `main`):**
-`plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md` Phases 1–3 already shipped on
-`main` (`5f6b81064`; pull requests #1126, #1127, and #1129; `mb-vzw0` closed, optional
-Phase 4 tracked as `mb-9jfz`). `cache/local_sqlite.py`, `cache/provider_blobs.py`
-(`ProviderBlobStore`), and flock-free WAL `catalog.sqlite3` at **`CATALOG_SCHEMA = 6`**
-(all 11 tiny sidecars consolidated into `pull_ops` and `repo_ops`, `pulls_fts`, warm RAM
-overlay, post-backfill `VACUUM`, and zero GitHub `source_alias_lock` or
-`PROCESS_HANDLES`) are already live.
+[Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)
+Phases 1–3 already shipped on `main` (`5f6b81064`; pull requests #1126, #1127, and
+#1129; `mb-vzw0` closed, optional Phase 4 tracked as `mb-9jfz`).
+`cache/local_sqlite.py`, `cache/provider_blobs.py` (`ProviderBlobStore`), and flock-free
+WAL `catalog.sqlite3` at **`CATALOG_SCHEMA = 6`** (all 11 tiny sidecars consolidated
+into `pull_ops` and `repo_ops`, `pulls_fts`, warm RAM overlay, post-backfill `VACUUM`,
+and zero GitHub `source_alias_lock` or `PROCESS_HANDLES`) are already live.
 New Repository Pulse and Issues tables extend `catalog.sqlite3` starting at
 **`CATALOG_SCHEMA = 7+`**.
 
 **Confirmed delivery order (Track Order A):** Under
 [OD-7](#od-7-first-implementation-slice-and-alignment-with-repository-pulse), **Track
 Order A** is confirmed: Phase 1 of this plan (`objects/`, `mb.objects`,
-`mb.objects.projection`, `mb.objects.mountList`, and `/pulls`) lands first so Repository
-Pulse (`plan-2026-12-14-repository-pulse-and-overview.md`, Phases 1–3) and phased Issues
-build natively on `mb.objects`, `mb.objects.projection`, and `mb.objects.mountList` from
-day one with zero transitional `pulse-store.js`.
+`mb.objects.projection`, `mb.objects.mountList`, and `/pulls`) lands first so
+[Repository Pulse](plan-2026-12-14-repository-pulse-and-overview.md) (Phases 1–3) and
+phased Issues build natively on `mb.objects`, `mb.objects.projection`, and
+`mb.objects.mountList` from day one with zero transitional `pulse-store.js`.
 
 ### Phase 1: Shared Primitives, Browser Store, and Pull Requests Page
 
@@ -1507,7 +1507,7 @@ approved redesign simplifies and updates it as follows:
 | --- | --- |
 | **Preserved** | Shared `{type, id}` identity and header; required summary plus atomic keyed facets; `{rows, next_after, complete, truncated, generation}` collection envelope; UTC-second timestamps; normalized four-valued PR `state`; closed host shapes with pure named `describe` and host-framed `paint`; single `mb.objects` store and `mountList` host; server-side UTC-span `update`/`event` clumping; manifest-declared plugin structure; page-authoritative `ViewState` and single `present` verb; CLI-complete agent surface without MCP |
 | **Simplified** | Collapsed seven companion plans and eighteen modified files into **one cohesive specification** (touching only this spec and `docs/project/README.md`); removed all brittle line-number citations in favor of module and symbol names; replaced the sprawling multi-letter dependency graph with **four bounded phases**; adopted **tiered contracts** (Pydantic and compiled JSON Schema for ephemeral JSON wire objects, keeping SoftSchema for durable and cross-process YAML artifacts) instead of forcing `pure-yaml` SoftSchema ceremony onto internal JSON rows |
-| **Added for Repository Pulse, Issues, and `main` through v0.18.0** | Added **Projection** (`mb.objects.projection`) as the third data primitive generalizing `folder/rollup-projection.js` and `repository_snapshot.py`; promoted **`contributor`** (with `Actor.contributor_id`), **`ref`** (unifying `GitRef` and `SourceRef`), singleton **`repository`** (core Git summary and plugin `standing` facet), **`pull-stack`**, **`issue`** (phased `Issues` main tab beside `Pulls` reusing `mountList`, shared `conversation-view.js`, and unified `sources/<slug>/pulls/` caching), and **`release`** to first-class types; mapped the four-tier immutability taxonomy and three-tier cache placement over the shipped flock-free WAL `catalog.sqlite3` (`CATALOG_SCHEMA = 6` via `cache/local_sqlite.py`, with `pull_ops`, `repo_ops`, `pulls_fts`, warm RAM overlay, and post-backfill `VACUUM`) and `ProviderBlobStore` (`cache/provider_blobs.py`) plain blobs, keeping `flock` strictly for core Git-cache locks (aligned with `plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md`, Phases 1–3 live on `main` in pull requests #1126, #1127, and #1129); added the pull-request **`readiness`** facet over `pull_status` and `pulls_updated_number`, with Repository Pulse and Issues extending `catalog.sqlite3` at `CATALOG_SCHEMA = 7+`; extended the unified activity composer with GitHub `/activity`, releases, events, `issues`, and squash-merge pairing; added **compact Overview slices** (`density: "compact"`); avoided the existing `GET /api/activity` and `GET /api/recent` collisions via `GET /api/updates` |
+| **Added for Repository Pulse, Issues, and `main` through v0.18.0** | Added **Projection** (`mb.objects.projection`) as the third data primitive generalizing `folder/rollup-projection.js` and `repository_snapshot.py`; promoted **`contributor`** (with `Actor.contributor_id`), **`ref`** (unifying `GitRef` and `SourceRef`), singleton **`repository`** (core Git summary and plugin `standing` facet), **`pull-stack`**, **`issue`** (phased `Issues` main tab beside `Pulls` reusing `mountList`, shared `conversation-view.js`, and unified `sources/<slug>/pulls/` caching), and **`release`** to first-class types; mapped the four-tier immutability taxonomy and three-tier cache placement over the shipped flock-free WAL `catalog.sqlite3` (`CATALOG_SCHEMA = 6` via `cache/local_sqlite.py`, with `pull_ops`, `repo_ops`, `pulls_fts`, warm RAM overlay, and post-backfill `VACUUM`) and `ProviderBlobStore` (`cache/provider_blobs.py`) plain blobs, keeping `flock` strictly for core Git-cache locks (aligned with [Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md), Phases 1–3 live on `main` in pull requests #1126, #1127, and #1129); added the pull-request **`readiness`** facet over `pull_status` and `pulls_updated_number`, with Repository Pulse and Issues extending `catalog.sqlite3` at `CATALOG_SCHEMA = 7+`; extended the unified activity composer with GitHub `/activity`, releases, events, `issues`, and squash-merge pairing; added **compact Overview slices** (`density: "compact"`); avoided the existing `GET /api/activity` and `GET /api/recent` collisions via `GET /api/updates` |
 | **Decoupled or deferred** | Decoupled **Host Mode** (`mb-ycjx`: server registry, boot IDs, sticky ports, control sockets, auth tokens, `--live`, `--present` round trip, VS Code host) completely out of this specification; kept the `Recent` (`R`) main tab and existing-surface migrations as clean additive follow-ups over the same composer and store rather than blocking initial delivery |
 
 ## Open Questions
@@ -1553,11 +1553,11 @@ approved redesign simplifies and updates it as follows:
   [Git Status and Working-Tree Diffs](plan-2026-08-26-git-status-and-working-tree-diffs.md),
   [Plugin Sources and Isolation](plan-2026-11-12-plugin-sources.md),
   [Operational Views of Claude Code and Codex](plan-2026-11-19-agent-operations-views.md),
-  [Native macOS App](plan-2026-11-10-native-macos-app.md), the draft Repository Pulse
-  plan (`plan-2026-12-14-repository-pulse-and-overview.md`), and the completed local
-  SQLite WAL and hybrid blob cache plan
-  (`plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md`, Phases 1–3 live on `main` in
-  pull requests #1126, #1127, and #1129)
+  [Native macOS App](plan-2026-11-10-native-macos-app.md),
+  [Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](plan-2026-12-14-repository-pulse-and-overview.md),
+  and the completed
+  [Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)
+  (Phases 1–3 live on `main` in pull requests #1126, #1127, and #1129)
 - Earlier draft superseded by this revision: pull request
   [#570](https://github.com/jlevy/metabrowser/pull/570)
 - [SoftSchema](https://github.com/jlevy/softschema)

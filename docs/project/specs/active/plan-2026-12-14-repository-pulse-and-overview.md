@@ -1,20 +1,26 @@
 # Feature: Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews
 
-**Date:** 2026-12-14
+**Date:** 2026-12-14 (revised 2026-12-19)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft, for the maintainer’s review (epic `mb-6xlj`). Every item under
-[Key Decisions](#key-decisions) is open, and nothing here is built.
-Written against `main` at `e40bb64ee` (CLI `0.17.0`, macOS app `0.1.0`), building on the
-prerequisite storage cleanup in
-[Local SQLite WAL and Hybrid Blob Provider Cache](plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)
-(epic `mb-vzw0`, informed by [fsqlite#12](https://github.com/jlevy/fsqlite/pull/12)),
-aligned natively with the redesigned Object Data Model plan
-([Object Data Model, Views, and View State](plan-2026-11-14-object-data-model-and-views.md),
-epic `mb-g5d8`, superseding pull request
-[#570](https://github.com/jlevy/metabrowser/pull/570)), and audited against
-Metabrowser’s existing architecture and design documentation.
+**Status:** Approved for implementation (2026-12-19; epic `mb-6xlj`). Verified against
+`main` at `c02c532b8` (CLI `0.18.0`, macOS app `0.1.0`). All platform decisions
+(`OD-1`–`OD-8`) are settled in
+[Object Data Model, Views, and View State](plan-2026-11-14-object-data-model-and-views.md)
+(epic `mb-g5d8`, pull request [#1125](https://github.com/jlevy/metabrowser/pull/1125)),
+all Pulse feature decisions (`RP-1`–`RP-5`) are settled under
+[Settled Decisions (2026-12-19)](#settled-decisions-2026-12-19), and the prerequisite
+storage foundation
+([Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md),
+epic `mb-vzw0` closed, `CATALOG_SCHEMA = 6`) is already live on `main` (pull requests
+[#1126](https://github.com/jlevy/metabrowser/pull/1126),
+[#1127](https://github.com/jlevy/metabrowser/pull/1127), and
+[#1129](https://github.com/jlevy/metabrowser/pull/1129)). Under confirmed **Track Order
+A**
+([OD-7](plan-2026-11-14-object-data-model-and-views.md#od-7-first-implementation-slice-and-alignment-with-repository-pulse)),
+Object Model Phase 1 lands first so Phases 1–5 here build natively on `mb.objects`,
+`mb.objects.projection`, and `mb.objects.mountList` with zero transitional adapter.
 
 ## Overview
 
@@ -71,29 +77,18 @@ immediately visible:
   `Contributors`, Quick Search, and `#N` cross-links to open issues in-app.
 - **Consistent object model, flock-free SQLite WAL storage, and cache-first async
   refresh:** every new surface—root standing, `Overview` `Repository Pulse`, `Activity`,
-  `Contributors`, Contributor Profiles, and `Issues`—consumes the unified `Object` /
-  `Collection` / `Projection` data model (`repository`, `contributor`, `ref`, `release`,
-  `commit`, `pull-request`, `issue`, `update`, `event`). Data is explicitly separated
-  into inherently immutable facts (commit OIDs, commit→GitHub-user attribution,
-  incremental `old..new` Git aggregates, content-keyed inert Markdown renders) and
-  mutable provider snapshots, persisted on the prerequisite flock-free local SQLite WAL
-  and hybrid blob cache
-  ([Local SQLite WAL and Hybrid Blob Provider Cache](plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)):
-  one per-source WAL `sources/<slug>/pulls/catalog.sqlite3` (`CATALOG_SCHEMA = 4+` via
-  `cache/local_sqlite.py`) for catalogs, indexes, and compact operational/pulse tables,
-  paired with `ProviderBlobStore` (Model 3 write-ahead atomic blobs plus short
-  `BEGIN IMMEDIATE` pointer commits) for `>= 4–16 KiB` detail payloads, while core
-  Git-store `flock` stays honestly scoped to `repos/<store key>/`. Every `GET` draws
-  from cache first with zero side effects on quiescent or read-only caches, and every
-  background `POST` refresh performs an idempotent atomic update that seamlessly
+  `Contributors`, Contributor Profiles, and `Issues`—builds natively on the settled
+  `Object` / `Collection` / `Projection` data model in
+  [Object Data Model, Views, and View State](plan-2026-11-14-object-data-model-and-views.md)
+  (`mb.objects`, `mb.objects.projection`, `mb.objects.mountList`) and the shipped
+  flock-free WAL + hybrid blob storage layer
+  ([Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)):
+  extending `sources/<slug>/pulls/catalog.sqlite3` from live `CATALOG_SCHEMA = 6` to
+  `CATALOG_SCHEMA = 7+` via `cache/local_sqlite.py` paired with Model 3
+  `ProviderBlobStore` (`cache/provider_blobs.py`) for `>= 4–16 KiB` detail payloads.
+  Every `GET` draws from cache first with zero side effects on quiescent or read-only
+  caches, and every background `POST` refresh performs an idempotent atomic update that
   re-renders mounted surfaces in place without layout shift or blanking images.
-- **Aligned with—not blocked on—the Object Data Model rollout:** every new route and
-  view adopts the unified object model’s settled wire conventions from day one
-  (`{rows, next_after, complete, truncated, generation}`, UTC-second timestamps, `actor`
-  with `contributor_id`, `changes` sub-objects, deterministic `update`/`event` clumping
-  on `GET /api/updates`, shared ref-counted projections, and pure `describe`/`paint`
-  splits), so Repository Pulse and the Object Data Model can ship in either order with
-  zero throwaway code.
 
 ## Goals
 
@@ -102,8 +97,10 @@ immediately visible:
   commits, history span, commit tempo, contributors with profiles, and recent activity
   across commits, pull requests, branches, tags, and releases—presented at least as
   clearly as on github.com.
-- Keep the `README` effortlessly visible near the top of `Overview` on a standard laptop
-  viewport without burying codebase composition (`File Overview`) below long READMEs.
+- Present both `Repository Pulse` and `File Overview` cleanly above `README` (both
+  expanded by default and collapsible by the reader, uniform with subfolders under
+  [RP-1](#rp-1-overview-layout-and-readme-visibility)) without burying codebase
+  composition below long READMEs.
 - Reuse Metabrowser’s existing strengths rather than duplicating them: commit history
   drills into the existing `Commits` (`H`) tab, pull requests drill into `Pulls` (`P`),
   and hierarchy drills into `Treemap` (`M`).
@@ -147,12 +144,10 @@ immediately visible:
   diffs across thousands of commits exceed request-path budgets; Pulse reports net
   window churn from a single tree diff on bounded windows, and lifetime line-churn
   charts wait for a dedicated measurement gate.
-- **Rebasing or implementing the Object Data Model plan as a prerequisite.** This spec
-  sits on current `main` and builds on shipped `main` infrastructure while adopting the
-  Object Data Model’s exact wire and projection contracts so either plan can land first
-  with zero rework.
 - **Replacing the `Files`, `Pulls`, or `Commits` main navigation tabs.** Phase 4 adds
-  `Issues` beside `Pulls` on GitHub repositories without disturbing `Files`, `Pulls`, or
+  `Issues` (`I`, per
+  [OD-8](plan-2026-11-14-object-data-model-and-views.md#od-8-shortcut-keys-for-issues-and-the-folder-files-view))
+  beside `Pulls` on GitHub repositories without disturbing `Files`, `Pulls`, or
   `Commits`; the sidebar `Recent` tab (`R`) remains an additive follow-up in the Object
   Data Model plan and shares this plan’s `GET /api/updates` server composer.
 
@@ -182,7 +177,7 @@ Metabrowser already builds, and where each piece belongs in this design.
 | **Code → Branches** (`.../branches`) | Which branches exist, which are active, and which have PRs? | Ref chooser (`GET /api/source/refs`) with cached PR badges (`ref_pulls.py`), sorted newest first | Branch count in `Overview`, **Active Branches** strip in `Activity`, and branch creation/deletion events in the Activity News Feed; local `for-each-ref` + `ref_pulls.py` + GitHub `/activity` |
 | **Code → Releases and Tags** (`.../releases`, `.../tags`) | What is the latest release, what is the release cadence, and what shipped? | Local Git tags in ref chooser only; no GitHub Releases (`arch-plugin-github.md`) | Latest release and total count in root header / About; **Recent Releases** strip (with expandable KPress release notes) and `Releases` filter in `Activity` tab; GraphQL `releases` snapshot with local `refs/tags/*` fallback |
 | **Code → Activity** (`.../activity`) | What ref-level mutations occurred recently: pushes, force-pushes, PR merges, branch creations/deletions? | None | Authoritative GitHub source (`GET repos/{o}/{r}/activity`) feeding the **`Activity` (`Y`)** News Feed and `Overview`’s Recent Activity digest |
-| **Pull requests** (`.../pulls`) | What PRs are open, ready to merge, stacked, or recently merged? | `Pulls` (`P`) main tab, `/pulls`, `/pull/<n>`, `/stack/<n>`, merge readiness (`pull_status`), guided reviews, SQLite catalog (`CATALOG_SCHEMA = 3` with `updated_at` indexes, upgraded in Phase 0 to flock-free WAL `CATALOG_SCHEMA = 4`) | Open/ready/merged summary counts on `Overview` and PR velocity + PR events in `Activity`, all drilling directly into **existing `Pulls` (`P`) / `/pull/<n>` / `/stack/<n>`**; read from cached `catalog.sqlite3` at zero extra API cost |
+| **Pull requests** (`.../pulls`) | What PRs are open, ready to merge, stacked, or recently merged? | `Pulls` (`P`) main tab, `/pulls`, `/pull/<n>`, `/stack/<n>`, merge readiness (`pull_status`), guided reviews, flock-free WAL SQLite catalog (`CATALOG_SCHEMA = 6` with `pulls_fts`, indexed columns, `pull_ops`/`repo_ops`, warm RAM overlay, and `ProviderBlobStore`) | Open/ready/merged summary counts on `Overview` and PR velocity + PR events in `Activity`, all drilling directly into **existing `Pulls` (`P`) / `/pull/<n>` / `/stack/<n>`**; read from cached `catalog.sqlite3` at zero extra API cost |
 | **Issues** (`.../issues`) | How large is the issue backlog, what issues are open, and what is the discussion? | None (`mb-9rrc` deferred prior provider-store plan) | **Phases 1–3:** exact non-PR open-issue count from GraphQL `issues(states: OPEN)` (fixing REST’s misleading `open_issues_count`, which mixes PRs and issues) in `Overview` and `Activity` Pulse, plus bounded `/events` issue events linking to GitHub. **Phases 4–5:** full read-only **`Issues`** main tab next to `Pulls`, `/issues` list, `/issue/<n>` page reusing PR’s Conversation view, `issues` and `issues_fts` tables inside unified WAL `catalog.sqlite3` paired with `ProviderBlobStore` `issue-<n>.json` blobs, Quick Search, and bi-directional PR↔Issue links |
 | **Actions** (`.../actions`) | Is the default branch green? | PR head checks and readiness only | Default-branch latest commit `statusCheckRollup.state` badge in root header / `Overview` (included free in the 1-point `RepoPulseMeta` GraphQL query); full runs stay on GitHub |
 | **Insights → Pulse** (`.../pulse`) | What happened in the last 24h / 7d / 30d: PRs merged vs opened, issues closed vs opened, commits pushed, active authors, net files/lines changed? | None | **Pulse Header Band** at the top of the **`Activity` (`Y`)** tab (with flexible `24h` / `7d` / `30d` / `90d` / `1y` / `All` windows) + compact KPIs on `Overview`; local Git + cached `catalog.sqlite3` + GitHub snapshots |
@@ -205,16 +200,17 @@ than merely imitate it:
    large histories. Metabrowser can compute exact commit counts, time frames, cadence
    histograms, and uncapped contributor rankings locally from Git, offline, for every
    Git repository.
-2. **An indexed local WAL catalog with hybrid blob storage.** `catalog.sqlite3`
-   (`CATALOG_SCHEMA = 3` in `src/metabrowser/builtin_plugins/github/pull_catalog.py`,
-   upgraded in prerequisite Phase 0 to flock-free WAL `CATALOG_SCHEMA = 4` via
-   `cache/local_sqlite.py`) indexes pull requests by `(updated_at DESC, number DESC)`
-   and `(state, updated_at DESC, number DESC)`, holds operational readiness in
-   `pull_status`, folds tiny `< 4 KiB` operational metadata out of block-wasting JSON
-   sidecars, and pairs with lock-free `ProviderBlobStore` files for `>= 4–16 KiB` detail
-   blobs. PR pulse counts, recent PR events, per-contributor PR counts, Pulse tables, and
-   Phase 4–5 Issues all share one fast per-source WAL database with zero extra GitHub
-   API calls.
+2. **An indexed local WAL catalog with hybrid blob storage.** `catalog.sqlite3` (live on
+   `main` at `CATALOG_SCHEMA = 6` via `cache/local_sqlite.py` and `pull_catalog.py`)
+   indexes pull requests by `(updated_at DESC, number DESC)`,
+   `(state, updated_at DESC, number DESC)`, `head_repository`, `author`, and
+   `pulls_fts`, holds operational readiness in `pull_status` and consolidated sidecars
+   in `pull_ops`/`repo_ops`, serves hot queries through a warm RAM overlay, and pairs
+   with lock-free Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`) for
+   `>= 4–16 KiB` detail blobs.
+   PR pulse counts, recent PR events, per-contributor PR counts, Pulse tables, and Phase
+   4–5 Issues all share one fast per-source WAL database (`CATALOG_SCHEMA = 7+`) with
+   zero extra GitHub API calls.
 3. **One-point GraphQL enrichment.** Verified on 2026-12-14 against `api.github.com`
    (`jlevy/metabrowser`):
    - One GraphQL query (`RepoPulseMeta`, reported `rateLimit.cost = 1`) fetches
@@ -280,10 +276,10 @@ shape the design:
   `_views_for_directory`). `tests/test_keymap.py` enforces unique single-letter keys
   across all declared `folder` views (`o`, `m`, `a`, `s` are taken; `f`, `p`, `h`, `t`,
   `j`, `k`, `u`, `w` are globally reserved; `r` is reserved for the Object Data Model’s
-  `Recent` main tab; `i` is currently declared by `sqlite` and `fsqlite` `Info` views,
-  making the `Issues` main-tab letter an explicit keymap choice in
-  [RP-7](#rp-7-keyboard-shortcut-for-the-issues-main-navigation-tab)). **`C`**
-  (`Contributors`) and **`Y`** (`Activity`) are free with zero collisions.
+  `Recent` main tab; `i` is reserved globally for `Issues` in Phase 4 while `sqlite` and
+  `fsqlite` `Info` move to `D` and the planned folder `Files` view takes `L` per
+  [OD-8](plan-2026-11-14-object-data-model-and-views.md#od-8-shortcut-keys-for-issues-and-the-folder-files-view)).
+  **`C`** (`Contributors`) and **`Y`** (`Activity`) are free with zero collisions.
 - **Design-system and refresh invariants.** Square corners (`--radius-chrome: 0`), OKLCH
   tokens only, `--status-*-text` for colored text, `--font-sans` with
   `--tabular-numerals` for chrome, no native `title` tooltips (`mb.tooltip` only), no
@@ -315,125 +311,19 @@ shape the design:
   `http_caching.build_scoped_etag`
   (`tests/test_http_caching.py::test_no_module_builds_its_own_validator`).
 
-## Relationship to the Object Data Model
-
-The Object Data Model effort (epic `mb-g5d8`, task `mb-aumr`, originally drafted across
-seven specs in pull request [#570](https://github.com/jlevy/metabrowser/pull/570) and
-redesigned fresh on current `main` in
-[Object Data Model, Views, and View State](plan-2026-11-14-object-data-model-and-views.md))
-defines three primitives beside Metabrowser’s existing
-`address -> kind -> model -> view` selection pipeline: **Object** (`{type, id}` header,
-required summary, optional atomic keyed facets), **Collection**
-(`{rows, next_after, complete, truncated, generation}`), and **Projection** (ref-counted
-read-only aggregate snapshot shared across summary and detail surfaces).
-
-### Branch and Sequencing Recommendation: Do Not Stack on Pull Request #570’s Branch
-
-1. **Keep this spec on `main`, not on `claude/object-model-plan-revision`.** Pull
-   request #570 is a docs-only design branch last updated on 2026-11-23 (`e21631586`)
-   against `main` at `ec2b5422f`. It is 2,006 commits behind `main` (`9be96cd39`) and
-   has six merge conflicts across refactored documentation paths and
-   `arch-parity-registry.md`. Stacking this spec on #570 would pin it to pre-refactor
-   doc paths and stale assumptions (for example, #570’s `Recent` plan assumed
-   `catalog.sqlite3` lacked an `updated_at` index, whereas `CATALOG_SCHEMA = 2` and `3`
-   have since shipped on `main`).
-2. **Compose cleanly with both the prerequisite SQLite WAL storage cleanup and the
-   redesigned Object Data Model.** Prerequisite Phase 0
-   ([Local SQLite WAL and Hybrid Blob Provider Cache](plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md))
-   establishes `cache/local_sqlite.py`, WAL `catalog.sqlite3` (`CATALOG_SCHEMA = 4`),
-   and `ProviderBlobStore` first so Repository Pulse, Issues, and the Object Data Model
-   all build on the same clean, flock-free provider storage layer.
-   Once Phase 0 lands, Repository Pulse can ship immediately on shipped `main`
-   primitives (`mb.folderOverview`, `[[view]]` `offer`/`before`, `git/routes.py`,
-   `cache/local_sqlite.py`, `ProviderBlobStore`, `gh_budget.py`, WAL `catalog.sqlite3`),
-   or directly on top of Phase 1 of the redesigned Object Data Model (`mb.objects`,
-   `mb.objects.projection`, `mb.objects.mountList`). To guarantee zero throwaway work
-   either way, every route and view in this plan adopts the unified data model’s
-   contracts from day one:
-   - **Collection envelope:** `{rows, next_after, complete, truncated, generation}` with
-     opaque cursor `?after=` and opaque equality-only `generation`.
-   - **Shared object header:** `{type, id, href, title, updated_at, actor?}` using
-     canonical lowercase hyphenated type tokens (`repository`, `contributor`, `ref`,
-     `release`, `commit`, `pull-request`, `pull-stack`, `issue`, `update`, `event`).
-   - **UTC-second timestamps:** fixed-width `YYYY-MM-DDTHH:MM:SSZ` strings on all new
-     pulse, contributor, release, and update wires.
-   - **Summary and whole facets:** every row and header draws from its summary without
-     extra round trips; optional facets (`standing`, `profile`, `pulls`, `areas`,
-     `identities`, `changes`, `readiness`) arrive whole with their revision or
-     generation key and fill reserved slots.
-   - **Shared projections:** summary-to-detail pairs (`Overview` ↔ `Activity`,
-     `Overview` ↔ `Contributors`, root header ↔ `Overview`) read through one ref-counted
-     projection handle (`pulse-store.js` converging onto `mb.objects.projection`),
-     seeding embedded top-N objects into the object store.
-   - **Pure `describe` and `paint`:** every panel, row, and chart model separates a
-     named pure `describe(object, context)` function (with `context.density` for compact
-     Overview slices, pinned by browserless DOM sessions) from host-framed DOM painting.
-   - **Unified `update`/`event` clumping:** the Activity News Feed uses the exact same
-     server-side UTC-aligned span and gap clumping model (`GET /api/updates`) shared by
-     `Overview`, `Activity` (`Y`), and the future `Recent` (`R`) main tab.
-
-### Seven Enhancements Folded Into the Redesigned Object Data Model
-
-Designing Repository Pulse and phased Issue Tracking end to end revealed seven real gaps
-in pull request #570’s original model, all of which are now incorporated into the fresh
-Object Data Model redesign (`plan-2026-11-14-object-data-model-and-views.md`):
-
-1. **Promote `contributor` to a first-class object type
-   (`metabrowser.objects:Contributor/v1`).** In #570, `actor` was an identity-less
-   sub-object (`{name, login?, avatar_url?}`). Contributors need stable identity
-   (`"gh:<login>"` or `"git:<short-hash>"`), summary metrics (`commits`,
-   `coauthored_commits`, `share`, `first_commit_at`, `last_commit_at`, `sparkline`,
-   `is_bot`), and optional facets (`profile`, `pulls`, `areas`, `identities`). Carrying
-   optional `Actor.contributor_id` enables click-any-author-anywhere drill-down from any
-   commit, pull request, release, or activity row straight to that person’s Contributor
-   Profile.
-2. **Add `ref` (`branch`/`tag`) and `release` to the registered type vocabulary.** #570
-   left `branch`/`tag` in its Extension Path (noting `GitRef` vs `SourceRef`
-   duplication) and omitted `release`. Promoting `metabrowser.objects:Ref/v1` (core,
-   unifying `GitRef` and `SourceRef`) and `metabrowser.github:Release/v1` (GitHub
-   plugin) gives branches, tags, and releases first-class identities across Overview,
-   the ref selector, the Activity feed, and the future `Recent` tab.
-3. **Add a singleton `{type: "repository", id: "root"}` companion object beside
-   `folder`.** `/view/` continues to select `{type: "folder", id: ""}` so there is no
-   second root address space, while `{type: "repository", id: "root"}` holds core Git
-   summary facts and a GitHub-supplied `standing` facet (stars, forks, watchers,
-   visibility, archived/fork, license, topics, description, default branch, CI state,
-   latest release, open issue and PR counts).
-   That keeps `folder` strictly about directory contents and gives repository-wide
-   collections a clear `parent`.
-4. **Extend the unified activity composer (`GET /api/updates`) with GitHub Activity,
-   Releases, Issues, and squash-merge pairing.** #570’s `Recent` plan left two Open
-   Questions: *“Where do ref moves come from on a mirror?”* (mirrors have no reflog) and
-   *“A squash merge yields a merged event and a commit event for one act.”* Adding
-   conditional-ETag `GET repos/{o}/{r}/activity` (pushes, force-pushes, branch
-   creations/deletions, PR merges), cached `releases`, bounded `repos/{o}/{r}/events`,
-   and squash-merge pairing into one shared `updates/` composer directly solves both
-   while avoiding collision with `main`’s existing `GET /api/activity` and
-   `GET /api/recent`.
-5. **Formalize `Projection` (`mb.objects.projection`) as the third data primitive.**
-   Overview-to-detail pairs (`File Overview` ↔ `Treemap`, `Repository Pulse` ↔
-   `Activity`, `Top Contributors` ↔ `Contributors`, `Agents` ↔ `Sessions`) share
-   read-only aggregate projections—windowed KPI totals, cadence series, and top-N object
-   references—held by one ref-counted handle (generalizing `folder/rollup-projection.js`
-   and client caching over the unified WAL operational snapshot tables and
-   `ProviderBlobStore`) with zero duplicate fetches.
-6. **Support bounded compact slices of a collection inside Overview panels
-   (`density: "compact"`, `windowed: false` on `mountList`).** Keeping the closed
-   four-shape host contract (`nav-row`, `wide-row`, `card`, `page`) while giving
-   `wide-row` a compact slice mode lets `Repository Pulse` embed Top Contributors and
-   Recent Activity directly inside `Overview` without creating a second scroll owner or
-   duplicating row renderers.
-7. **Promote `issue` (`metabrowser.github:Issue/v1`) beside `pull-request` for phased
-   Issue Tracking (Phases 4–5).** Modeling `issue` as a first-class GitHub plugin type
-   (`id` = issue number, `href` = `/issue/<n>`, summary with `state`, `state_reason`,
-   `labels`, `assignees`, `milestone`, `comments_count`, `locked`, and optional
-   `description` and `conversation` facets with `linked_pulls` references) lets the
-   `Issues` sidebar panel and `/issues` page mount directly on `mb.objects.mountList`,
-   lets `GET /api/updates` plug in an `issues` `[[collection_source]]` reading from the
-   unified WAL `catalog.sqlite3` (`issues` table), and lets `ViewState` / `present`
-   intents address `{type: "issue", id: "<n>"}` seamlessly.
-
 ## Design
+
+All shared data primitives (`Object`, `Collection`, `Projection`), canonical type
+contracts (`repository`, `contributor`, `ref`, `release`, `issue`, `update`, `event`),
+unified `GET /api/updates` clumping rules, `mb.objects` / `mb.objects.projection` /
+`mb.objects.mountList` browser primitives, four-tier immutability taxonomy, and
+cross-cutting platform decisions (`OD-1`–`OD-8`) are owned canonically by
+[Object Data Model, Views, and View State](plan-2026-11-14-object-data-model-and-views.md).
+This specification focuses on the Repository Pulse, Contributors, Activity, and phased
+GitHub Issues user experience, routes, storage tables, and delivery phases built on top
+of those settled platform primitives and the shipped SQLite WAL + `ProviderBlobStore`
+cache
+([Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)).
 
 ### First-Principles Information Architecture
 
@@ -450,8 +340,7 @@ A reader opening a repository root wants five questions answered in order:
 5. **Narrative and codebase:** What does the `README` say, and how are the files
    structured?
 
-To answer all five without burying the `README` or multiplying tabs, the design uses
-three clean levels:
+To answer all five cleanly without multiplying tabs, the design uses three clean levels:
 
 ```text
 /view/ (repository root)
@@ -461,12 +350,12 @@ three clean levels:
 │
 ├── Tab Bar (root only: 4 peer views; subfolders keep Overview + Treemap)
 │   ├── Overview (O)  [default]
-│   │   ├── Repository Pulse (compact summary, ~210–250 px, collapsible)
+│   │   ├── Repository Pulse (compact summary, ~210–250 px, expanded & collapsible)
 │   │   │   ├── About line (description, homepage, topics; docked in 15 rem rail on wide panes)
 │   │   │   ├── History & Tempo band: commits (branch + all), time frame, branches/tags/PRs/issues + sparkline
 │   │   │   └── 2-column digest: Top 5 Contributors (→ C)  |  5 Recent Changes (→ Y)
-│   │   ├── File Overview (compact 1-line totals + stacked type bar at root, expandable in place; → M)
-│   │   └── README (KPress rendered document, immediately visible above the fold)
+│   │   ├── File Overview (existing full summary & compact treemap, expanded & collapsible; → M)
+│   │   └── README (KPress rendered document with TOC and Print)
 │   │
 │   ├── Activity (Y)  [offered at Git/GitHub repo root, before Treemap]
 │   │   ├── Window & Scope toolbar (24h | 7d | 30d | 90d | 1y | All · Default | All branches)
@@ -482,10 +371,10 @@ three clean levels:
 │   └── Treemap (M)  [existing]
 │
 └── Main Nav Tabs (always beside the pane)
-    ├── Files (F)    — directory tree + ref switcher (W)
-    ├── Pulls (P)    — PR list, stacks, merge readiness, guided reviews
-    ├── Issues (I*)  — GitHub issues catalog, list, and shared Conversation view (Phases 4–5; *see RP-7)
-    └── Commits (H)  — full commit DAG graph + commit diff pages
+    ├── Files (F)   — directory tree + ref switcher (W)
+    ├── Pulls (P)   — PR list, stacks, merge readiness, guided reviews
+    ├── Issues (I)  — GitHub issues catalog, list, and shared Conversation view (Phases 4–5; OD-8)
+    └── Commits (H) — full commit DAG graph + commit diff pages
 ```
 
 Why this organization works from first principles:
@@ -496,12 +385,11 @@ Why this organization works from first principles:
   **Pulse and Activity** (`Activity`, `Y`) and **Contributors and Profiles**
   (`Contributors`, `C`)—get peer folder tabs, matching `File Overview` ↔ `Treemap`
   (`M`).
-- **The `README` stays above the fold.** By keeping `Repository Pulse` to one tightly
-  composed ~210–250 px surface and rendering `File Overview` as a compact one-line
-  expandable summary strip at repository roots (Decision
-  [RP-1](#rp-1-overview-layout-and-readme-visibility)), total summary height above the
-  `README` stays under ~300 px—showing all five pillars AND the opening of the `README`
-  on first paint of a standard laptop screen.
+- **Uniform, collapsible Overview summaries above `README`.** Under
+  [RP-1](#rp-1-overview-layout-and-readme-visibility), both `Repository Pulse` (~210–250
+  px) and full `File Overview` start expanded above `README`—matching subfolder behavior
+  with zero special-case root rules in `arch-interface-files.md`—and each remains
+  individually collapsible by the reader.
 - **No collision with KPress’s TOC rail.** In `overview.css` at
   `@container kpress-doc (width >= 70rem)`, the 15 rem right rail beside `README`
   belongs to KPress’s table of contents, and the rail beside `File Overview` holds the
@@ -740,12 +628,12 @@ GitHub Issue tracking mirrors Pull Request viewing end to end so readers get fas
 offline browsing, searching, and reading without rebuilding any presentation or cache
 machinery:
 
-- **Sidebar placement and open-mode rules:** **`Issues`** sits directly beside `Pulls`
-  in `MAIN_TABS` (`Files` · `Pulls` · `Issues` · `Commits`, key settled in
-  [RP-7](#rp-7-keyboard-shortcut-for-the-issues-main-navigation-tab)). The server draws
-  the tab only when the served root is a GitHub mirror or GitHub checkout (the exact
-  condition `Pulls` uses in `static/pulls-nav.js`), adding zero startup cost on plain
-  folders or non-GitHub Git repositories.
+- **Sidebar placement and open-mode rules:** **`Issues`** (`I`) sits directly beside
+  `Pulls` in `MAIN_TABS` (`Files` · `Pulls` · `Issues` · `Commits`, key settled in
+  [OD-8](plan-2026-11-14-object-data-model-and-views.md#od-8-shortcut-keys-for-issues-and-the-folder-files-view)).
+  The server draws the tab only when the served root is a GitHub mirror or GitHub
+  checkout (the exact condition `Pulls` uses in `static/pulls-nav.js`), adding zero
+  startup cost on plain folders or non-GitHub Git repositories.
 - **Address space, URL routing, and Quick Search:**
   - `/issues`
     (`?state=open|closed|all&label=&assignee=&author=&milestone=&sort=updated|created|comments`)
@@ -804,12 +692,12 @@ machinery:
 
 | Layer | New / updated modules | Responsibility |
 | --- | --- | --- |
-| Prerequisite storage foundation (Phase 0) | `src/metabrowser/cache/local_sqlite.py`, `src/metabrowser/cache/provider_blobs.py` (new), `src/metabrowser/home.py`, `src/metabrowser/builtin_plugins/github/pull_catalog.py` (`CATALOG_SCHEMA = 4`), `pull_record.py` | Flock-free local SQLite WAL connection manager (`BEGIN IMMEDIATE`, `busy_timeout = 5000`, jittered `SQLITE_BUSY` retry, four-case RO and zero-side-effect `GET` matrix, FD-free `PrivateDirectory.verify_entry`, `pulls_fts`, warm RAM overlay, post-backfill `VACUUM`), Model 3 `ProviderBlobStore` (lock-free atomic blob write + short `BEGIN IMMEDIATE` pointer/CAS commit in `blob_meta`), and retirement of `sqlite_access.PROCESS_HANDLES`, GitHub `source_alias_lock` writes, and all 11 tiny `< 4 KiB` JSON sidecars ([Local SQLite WAL and Hybrid Blob Provider Cache](plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md), epic `mb-vzw0`) |
+| Prerequisite storage foundation (Phase 0 — Shipped) | `src/metabrowser/cache/local_sqlite.py`, `src/metabrowser/cache/provider_blobs.py`, `src/metabrowser/home.py`, `src/metabrowser/builtin_plugins/github/pull_catalog.py` (`CATALOG_SCHEMA = 6`), `pull_record.py` | Live on `main` (pull requests #1126, #1127, and #1129): flock-free local SQLite WAL pool (`BEGIN IMMEDIATE`, `busy_timeout = 5000`, jittered retry, four-case RO/zero-side-effect `GET` matrix, FD-free `PrivateDirectory.verify_entry`, `pulls_fts`, warm RAM overlay, post-backfill `VACUUM`), Model 3 `ProviderBlobStore` (`blob_meta`), consolidated `pull_ops`/`repo_ops`, and zero GitHub `source_alias_lock` or `PROCESS_HANDLES` ([Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md), `mb-vzw0` closed) |
 | Core Git analytics | `src/metabrowser/git/pulse.py` (new), `src/metabrowser/git/routes.py`, `src/metabrowser/git/wire.py` | Bounded single-flight background history indexer (`PulseIndexService`), single-pass `git log` header aggregation, net window `git diff --shortstat`, contributor ranking and shared-axis sparklines, bounded per-contributor recent commits and touched directories, `ref_state` memoization, and `/api/git/{pulse,contributors,contributor}` routes |
 | Core activity composer | `src/metabrowser/updates/` (new: `clump.py`, `composer.py`, `sources.py`, `routes.py`) | Pure deterministic UTC-span clumping function, squash-merge pairing, core `commits` and `refs` sources, plugin source registration seam (forward-compatible with `[[collection_source]]`), and `GET /api/updates` plus `GET /api/updates/item` |
-| GitHub plugin snapshots (Phases 1–3) | `src/metabrowser/builtin_plugins/github/repo_metadata.py`, `contributors.py`, `activity.py` (new), `avatars.py`, `sidekick.py`, `manifest.toml`, `urls.py`, `src/metabrowser/cache/paths.py` | Offline-read / async-refresh tables inside unified WAL `sources/<slug>/pulls/catalog.sqlite3` (`repo_metadata`, append-only `commit_attributions`, `contributor_profiles`, `repo_activity`) plus `ProviderBlobStore` for large release notes, over `cache/local_sqlite.py` and `gh_budget.py`: `RepoPulseMeta` 1-point GraphQL snapshot, batched commit→user GraphQL contributor resolver + `pulls` join, conditional-ETag `/activity` + bounded `/events` snapshot, avatar size support (`40` and `80`), `cache-clear` (`clear_pulls`) wiring, and optional GitHub URL routing for `/pulse`, `/activity`, `/graphs/contributors` |
-| GitHub plugin Issues and shared Conversation (Phases 4–5) | `src/metabrowser/builtin_plugins/github/issue_catalog.py`, `issue_record.py`, `issue_list_refresh.py`, `issue_route.py`, `issue_markdown.py`, `conversation-view.js`, `issue-page.js`, `issues-panel.js` (new), `pull-page.js`, `urls.py`, `manifest.toml`; `src/metabrowser/static/issues-nav.js`, `issue-route.js`, `main-tabs.js`, `refresh-plan.js`; `src/metabrowser/view_routes.py`, `keymap.py`, `counterpart.py` | `issue_checkpoint`, `issues`, `issues_fts`, and `issue_refresh_stamps` tables inside unified WAL `sources/<slug>/pulls/catalog.sqlite3` (via `cache/local_sqlite.py`), per-issue `ProviderBlobStore` records (`issue-<n>.json` reusing `pull_record.py` models and `pull_text_render.py` with zero per-issue `.refresh.json` sidecars), extracted shared `conversation-view.js` used by both PRs and Issues, `Issues` main tab beside `Pulls`, `/issues` and `/issue/<n>` address space, Quick Search provider, `updates` `issues` source, and bi-directional `#N` link resolution |
-| Folder and repo UI | `src/metabrowser/builtin_plugins/folder/` (`repo-pulse-panel.js`, `activity-view.js`, `activity-model.js`, `contributors-view.js`, `contributors-model.js`, `pulse-store.js`, `pulse.css`), `src/metabrowser/static/view-header.js`, `src/metabrowser/static/refresh-plan.js`, `src/metabrowser/counterpart.py` | Root header standing line, shared client `pulse-store` (converging onto `mb.objects` / `mb.objects.projection` so header, `Overview`, `Activity`, and `Contributors` share cached objects and projections with zero duplicate fetches), `repo.pulse` Overview panel, compact repo-root `File Overview` strip, lazy-loaded `Activity` (`Y`) and `Contributors` (`C`) folder views, single navigation Refresh integration, pure DOM-free `*-model.js` modules, and counterpart URLs |
+| GitHub plugin snapshots (Phases 1–3) | `src/metabrowser/builtin_plugins/github/repo_metadata.py`, `contributors.py`, `activity.py` (new), `avatars.py`, `sidekick.py`, `manifest.toml`, `urls.py`, `src/metabrowser/cache/paths.py` | Offline-read / async-refresh tables inside unified WAL `sources/<slug>/pulls/catalog.sqlite3` (`CATALOG_SCHEMA = 7+`: `repo_metadata`, append-only `commit_attributions`, `contributor_profiles`, `repo_activity`) plus `ProviderBlobStore` for large release notes, over `cache/local_sqlite.py` and `gh_budget.py`: `RepoPulseMeta` 1-point GraphQL snapshot, batched commit→user GraphQL contributor resolver + `pulls` join, conditional-ETag `/activity` + bounded `/events` snapshot, avatar size support (`40` and `80`), `cache-clear` (`clear_pulls`) wiring, and optional GitHub URL routing for `/pulse`, `/activity`, `/graphs/contributors` |
+| GitHub plugin Issues and shared Conversation (Phases 4–5) | `src/metabrowser/builtin_plugins/github/issue_catalog.py`, `issue_record.py`, `issue_list_refresh.py`, `issue_route.py`, `issue_markdown.py`, `conversation-view.js`, `issue-page.js`, `issues-panel.js` (new), `pull-page.js`, `urls.py`, `manifest.toml`; `src/metabrowser/static/issues-nav.js`, `issue-route.js`, `main-tabs.js`, `refresh-plan.js`; `src/metabrowser/view_routes.py`, `keymap.py`, `counterpart.py` | `issue_checkpoint`, `issues`, `issues_fts`, and `issue_refresh_stamps` tables inside unified WAL `sources/<slug>/pulls/catalog.sqlite3` (via `cache/local_sqlite.py`), per-issue `ProviderBlobStore` records (`issue-<n>.json` reusing `pull_record.py` models and `pull_text_render.py` with zero per-issue `.refresh.json` sidecars), extracted shared `conversation-view.js` used by both PRs and Issues, `Issues` (`I`) main tab beside `Pulls`, `/issues` and `/issue/<n>` address space, Quick Search provider, `updates` `issues` source, and bi-directional `#N` link resolution |
+| Folder and repo UI | `src/metabrowser/builtin_plugins/folder/` (`repo-pulse-panel.js`, `activity-view.js`, `activity-model.js`, `contributors-view.js`, `contributors-model.js`, `pulse.css`), `src/metabrowser/static/view-header.js`, `src/metabrowser/static/refresh-plan.js`, `src/metabrowser/counterpart.py` | Root header standing line, native consumption of `mb.objects`, `mb.objects.projection`, and `mb.objects.mountList` (Track Order A — zero duplicate fetches or transitional store), `repo.pulse` Overview panel above expanded `File Overview` (RP-1), lazy-loaded `Activity` (`Y`) and `Contributors` (`C`) folder views, single navigation Refresh integration, pure DOM-free `*-model.js` modules, and counterpart URLs |
 
 ### API Changes and Wire Contracts
 
@@ -847,19 +735,17 @@ registered in `tests/test_github_route_table.py` and
 | `issue-refresh` (Phase 5) | `POST` | `ProviderBlobStore` (`issue-<n>.json`) + `catalog.sqlite3` (`issue_refresh_stamps`) | Single-flight conditional `If-None-Match` refresh of issue details, comments, and timeline events under `gh_budget`, published via Model 3 `ProviderBlobStore` (lock-free atomic blob write + short `BEGIN IMMEDIATE` pointer/CAS stamp commit). Preserves last-known-good record on failure; returns `202` immediately. |
 | `issue-markdown` (Phase 5) | `GET` | `ProviderBlobStore` (`issue-<n>.json`) | Renders `body` or `issue_comment/<id>` as inert HTML through `pull_text_render.render_text` in the shared `markdown_projection_worker` child (content-keyed cache, never calling `gh`). |
 
-All GitHub provider state lives inside one unified per-source WAL database
-(`sources/<slug>/pulls/catalog.sqlite3`, `CATALOG_SCHEMA = 4+` managed by
-`cache/local_sqlite.py` with zero `flock`, zero `sqlite_access.PROCESS_HANDLES`,
-`BEGIN IMMEDIATE`, `busy_timeout = 5000`, jittered `SQLITE_BUSY` retry, FD-free
-`fstatat`/`acl_get_link_np` privacy checks, and the four-case RO/zero-side-effect `GET`
-reader matrix) paired with Model 3 `ProviderBlobStore` atomic files under
-`sources/<slug>/pulls/` (spelled in `cache/paths.py`) for `>= 4–16 KiB` detail payloads
-(`<n>.json`, `issue-<n>.json`, and oversized release notes).
+All GitHub provider state lives inside the unified per-source WAL database
+(`sources/<slug>/pulls/catalog.sqlite3`, already live on `main` at `CATALOG_SCHEMA = 6`
+and extended at **`CATALOG_SCHEMA = 7+`** via `cache/local_sqlite.py` with zero `flock`,
+zero `PROCESS_HANDLES`, `BEGIN IMMEDIATE`, `busy_timeout = 5000`, jittered retry,
+FD-free `PrivateDirectory.verify_entry`, and the four-case RO/zero-side-effect `GET`
+reader matrix) paired with Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`) under
+`sources/<slug>/pulls/` for `>= 4–16 KiB` detail payloads (`<n>.json`, `issue-<n>.json`,
+and oversized release notes).
 Every table and blob is scoped to `reader = "gh:<login>"`, bounded by measured caps, and
-deleted automatically by `POST /api/plugin/github/cache-clear` (`clear_pulls`). Because
-already-shipped `pull_catalog.py:_admit` inspects `header[60:64]` (`user_version`)
-before rejecting WAL headers, bumping `CATALOG_SCHEMA` from `3` to `4` gives free
-cross-release safety without changing `layout.yml` (`f04`).
+deleted automatically by `POST /api/plugin/github/cache-clear` (`clear_pulls`),
+preserving `layout.yml` (`f04`) and fail-closed `user_version` cross-release safety.
 
 ### Identity Merging and Privacy Rules
 
@@ -888,130 +774,31 @@ The merge pipeline is deterministic and transparent:
    trailers are parsed into `coauthored_commits` when `include_coauthors=1` rather than
    double-counting primary commit totals by default.
 
-### Consistent Object Model, Immutability, and Cache-First Async Refresh
+### Platform Store, Caching, and Measured Bounds
 
-Every new surface in this plan—repository standing, `Overview` `Repository Pulse`,
-`Activity`, `Contributors`, and Contributor Profiles—is built on one unified data and
-caching contract rather than ad-hoc per-panel fetches or bespoke cache files.
+The four-tier immutability taxonomy, three-tier storage placement, and universal
+cache-first idempotent async re-render loop (`GET` strictly offline and
+zero-side-effect, single-flight `POST` refresh behind `RefreshCoordinator`,
+`gh_budget.py`, and `static/refresh-plan.js`, automatic in-place patching with
+`preserveScrollAnchor` / `anchoredScrollTop` per
+[Automatic Live Updates](../../../design-system.md#automatic-live-updates), preserved
+avatar `<img>` nodes, and `SourcePinGuard` pin scoping) are defined canonically in
+[Caching, Immutability, and Async Re-Rendering](plan-2026-11-14-object-data-model-and-views.md#caching-immutability-and-async-re-rendering)
+and
+[Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md).
 
-#### 1. Canonical Object, Collection, and Projection Consumption
+The table below maps every Repository Pulse and Issues surface onto those shared
+primitives and `CATALOG_SCHEMA = 7+` tables:
 
-All surfaces read canonical objects, collections, and projections from one shared client
-store (`pulse-store.js`, converging onto `mb.objects` in `static/object-store.js`):
-
-| Surface | Reads from shared store | Canonical objects / facets / projections |
+| Surface | Shared `mb.objects` handles | Backing storage and durability tier |
 | --- | --- | --- |
-| Root `.view-header` | `{type: "repository", id: "root"}` + `folder` totals | `repository.standing` (stars, forks, watchers, visibility, license, CI, latest release) and `release` reference |
-| `Overview` (`O`) — `Repository Pulse` | `projection("git-pulse", {window: "all", scope: "default"})`, `{type: "repository", id: "root"}`, compact `wide-row` slices of `contributors` and `updates` | `repository`, `contributor` summaries, `update` and `event` summaries, `commit` reference (`latest_commit`), `release` reference |
-| `Activity` (`Y`) | `projection("git-pulse", {window, scope})`, `collection("updates", …)`, `collection("releases")`, `collection("refs")` | `repository`, `update`, `event`, `release` (plus `notes` facet on expand), `ref` (with linked `pull-request` references), `commit`, `pull-request` |
-| `Contributors` (`C`) and Profile panel | `collection("contributors", {window, scope, sort, q, …})`, single `contributor` detail with facets | `contributor` summaries + atomic `profile`, `pulls`, `areas`, and `identities` facets; linked `commit`, `pull-request`, and (Phase 4+) `issue` references |
-| `Issues` main tab, `/issues`, and `/issue/<n>` (Phases 4–5) | `collection("issues", {state, label, assignee, author, milestone, sort, q})`, single `issue` object with facets | `issue` summaries (in `nav-row` and `wide-row` on `mb.objects.mountList`) + atomic `description` and `conversation` facets; linked `pull-request` and `commit` references |
+| Root `.view-header` | `{type: "repository", id: "root"}` + `folder` totals | Tier C: `catalog.sqlite3` (`repo_metadata`) + `ProviderBlobStore` for oversized release notes (TTL/ETag, content-derived `revision`) |
+| `Overview` (`O`) — `Repository Pulse` | `mb.objects.projection("git-pulse", {window: "all", scope: "default"})`, `{type: "repository", id: "root"}`, compact `wide-row` slices (`density: "compact"`) of `contributors` and `updates` | Tier B: in-memory `PulseIndexService` / `git/route_memo.py` under `(scope, ref_state)` with fast-forward `old_tip..new_tip` incremental updates (plus optional `repos/<store key>/pulse-cache/` on bare mirrors, preserving local-folder cache isolation) |
+| `Activity` (`Y`) | `mb.objects.projection("git-pulse", {window, scope})`, `collection("updates", …)`, `collection("releases")`, `collection("refs")` | Tier B Git pulse + Tier C `catalog.sqlite3` (`repo_activity`, `pulls`, `repo_metadata`, `issues`) with conditional `If-None-Match` (`304` spends 0 points) |
+| `Contributors` (`C`) and Profile panel | `collection("contributors", {window, scope, sort, q, …})`, single `contributor` detail with `profile`, `pulls`, `areas`, `identities` facets | Tier A: append-only `commit_attributions(oid PK, login, email_hash)` in `catalog.sqlite3` (fetched once per OID); Tier B: Git contributor tallies/sparklines; Tier C: `contributor_profiles(login PK, …)` in `catalog.sqlite3` cached with TTL/ETag and refreshed asynchronously via `POST contributors-refresh` + `refresh-plan.js` |
+| `Issues` (`I`), `/issues`, and `/issue/<n>` (Phases 4–5) | `collection("issues", …)` on `mb.objects.mountList`, single `issue` object with `description` and `conversation` facets | Tier A: content-keyed `pull_text_render.py` inert HTML renders; Tier C: `issue_checkpoint`, `issues`, `issues_fts`, and `issue_refresh_stamps` in `catalog.sqlite3` + Tier 2 `ProviderBlobStore` (`issue-<n>.json`); closed issues vouched fresh by `issues.updated_at` |
 
-When a projection response carries embedded top-N objects (`top_contributors`,
-`latest_commit`, `latest_release`), the store adapter seeds them into the object tables
-immediately so switching from `Overview` to `Activity`, `Contributors`, or a Contributor
-Profile paints on the first frame from held state.
-
-#### 2. Immutability Versus Mutability Taxonomy and Three-Tier Storage Placement
-
-Metabrowser’s cache architecture already separates **repo-derived Git facts**
-(`repos/<store key>/`, derived purely from Git objects) from **provider observations**
-(`sources/<slug>/pulls/`, what GitHub said to a specific signed-in reader; see
-[Repository Cache](../../architecture/arch-repository-cache.md#layout)). Prerequisite
-Phase 0
-([Local SQLite WAL and Hybrid Blob Provider Cache](plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md),
-synthesized from [fsqlite#12](https://github.com/jlevy/fsqlite/pull/12) and local cache
-benchmarks) adds an explicit **three-tier physical placement rule** inside
-`sources/<slug>/pulls/`: **Tier 0** small bounded atomic JSON (`<= 512 KiB–1 MiB` /
-`<= 1,000` rows), **Tier 1** compact WAL SQLite tables inside `catalog.sqlite3` for
-unbounded catalogs (`> 1,000` rows, multi-filter pagination, FTS5) and tiny `< 4 KiB`
-operational metadata (eliminating 40x APFS block waste from thousands of tiny sidecar
-files), and **Tier 2** plain atomic per-entity `ProviderBlobStore` files for
-`>= 4–16 KiB` detail blobs (`<n>.json`, `issue-<n>.json`, heavy release notes) where
-direct file reads outperform SQLite blobs and avoid overflow-page bloat.
-Every data item in Repository Pulse and Issues falls into one of four durability tiers:
-
-| Tier | What belongs here | Standard cache location and physical tier | Refresh and invalidation rule |
-| --- | --- | --- | --- |
-| **A. Inherently immutable** (content- and OID-addressed) | Git commit headers, commit diffs, `change-sizes/`, pinned-revision `file_ages`, prepared comparison manifests, per-commit header records, verified `commit_oid -> gh_login` attribution entries, and content-keyed inert Markdown renders (`sha256(part + link_base + body)` in `pull_text_render.py`) | Git-derived items live in memory on local folders and under `repos/<store key>/` on bare stores (keyed by OID and reading version, surviving app upgrades); `commit_oid -> gh_login` entries live in the append-only Tier 1 table `commit_attributions(oid PK, login, email_hash)` inside reader-scoped `sources/<slug>/pulls/catalog.sqlite3`; inert Markdown renders memoize by content hash | Compute or fetch **once** and reuse indefinitely under its key; never re-query resolved commit OIDs until explicit `cache-clear`, and never re-render unchanged PR or issue comment bodies. OID-addressed routes may carry `http_caching.immutable_headers`. |
-| **B. Incrementally immutable historical aggregates** (keyed by `(scope, ref_state)`) | `PulseIndexService` commit totals, history timeframe, cadence histograms, weekday counts, contributor commit tallies and sparklines, and bounded net window churn | In-memory LRU and `git/route_memo.py` under `ref_state` for every repository (preserving `test_local_browsing_in_process_never_calls_the_application_cache` so local folders never touch the cache root); optional store-side `repos/<store key>/pulse-cache/` only for already-published bare stores | Strictly deterministic for one `ref_state`. On a fast-forward branch move (`git merge-base --is-ancestor old_tip new_tip`), walk only `old_tip..new_tip` and merge additively into the cached `old_tip` aggregate; on a non-ancestor move (force-push or rewind), recompute cleanly. Conditional HTTP `ETag` via `http_caching.build_scoped_etag` (`304` on match). |
-| **C. Periodically mutable provider snapshots and records** (reader-scoped, TTL and ETag) | Tier 1 rows in `catalog.sqlite3`: `repo_metadata`, `contributor_profiles`, `repo_activity`, `pulls`/`pulls_fts`/`pull_status`, operational refresh/probe stamps, and (Phases 4–5) `issue_checkpoint`/`issues`/`issues_fts`/`issue_refresh_stamps`; Tier 2 blobs in `ProviderBlobStore`: `<n>.json`, `issue-<n>.json`, and oversized release notes; Tier 0 bounded snapshots (`labels.json`, `stacks.json` or folded operational rows) | Unified per-source WAL `sources/<slug>/pulls/catalog.sqlite3` (`CATALOG_SCHEMA = 4+` via `cache/local_sqlite.py`) + Model 3 `ProviderBlobStore` under `sources/<slug>/pulls/` (spelled in `cache/paths.py`, scoped to `reader = "gh:<login>"`, cleared by `POST cache-clear`, zero GitHub `source_alias_lock` or `PROCESS_HANDLES`) | Budgeted async `POST` under `gh_budget.py` and `rate_hold`, using `If-None-Match` (`304` spends 0 points). Each snapshot or record computes a **content-derived `revision`** (SHA-256 of canonical payload excluding `fetched_at` and upstream ETags, matching `record_revision` in `pull_record.py`); unchanged closed issues are vouched fresh by `catalog.sqlite3`’s `issues` table without per-issue refetches. |
-| **D. Live working-tree state** | `file`, `folder`, directory totals, folder rollups, and future `working-tree-changes` (`/status`) | Process memory (`InventoryProvider`, `_ROLLUP_BODY_CACHE`) | Driven by `/api/events` SSE (`fs.change`, `file.changed`) and `http_caching.build_scoped_etag`. |
-
-**Critical storage invariants upheld by construction:**
-
-- **Local folders never touch the application cache.** Serving a plain folder or local
-  Git checkout without a GitHub refresh never resolves or creates the cache directory
-  (`arch-repository-cache.md`, `arch-git.md#change-sizes`). Even on a GitHub checkout,
-  `GET` routes create nothing; only an async GitHub `POST` refresh publishes an
-  unattached source and writes into `sources/<slug>/pulls/`.
-- **Zero `f04` layout migration and clean cross-release safety.** Keeping all unified
-  WAL tables inside `sources/<slug>/pulls/catalog.sqlite3` and all Tier 2 blobs inside
-  `sources/<slug>/pulls/` preserves `layout.yml` (`f04`) and automatic `clear_pulls`
-  cleanup. Bumping `CATALOG_SCHEMA` from `3` to `4` lets already-shipped releases inspect
-  `user_version` first in `pull_catalog.py:_admit` and cleanly report `newer_cache`
-  without touching the WAL database.
-- **Honest `flock` boundary.** GitHub provider writes eliminate `source_alias_lock` and
-  `sqlite_access.PROCESS_HANDLES` in favor of WAL `BEGIN IMMEDIATE` and Model 3
-  `ProviderBlobStore`, while core Git-cache locks (`store_fetch_lock`,
-  `staging_entry_lock`, and `use.lock`) keep `flock` where FD inheritance into `git`
-  child processes and `O_RDONLY` shared reads are required.
-
-#### 3. Idempotent Cache Updates and Seamless Cache-First Async Re-Render Loop
-
-Every Repository Pulse and Issues surface extends Metabrowser’s existing
-[Drawn From Disk](../../architecture/arch-plugin-github.md#drawn-from-disk) invariant
-(`tests/test_github_drawn_from_disk.py`) into one uniform read-refresh-reconcile cycle:
-
-1. **Render from cache first (`GET` is strictly offline, lock-free, and
-   zero-side-effect).** Every `GET` route answers immediately from disk cache, local Git
-   store, or memory without acquiring `flock` or starting network work.
-   SQLite reads go through `cache/local_sqlite.py`’s four-case WAL reader matrix (reuse
-   active in-process pooled connection; quiescent DB via `?mode=ro&immutable=1` with
-   pre/post `stat` verification so zero `-wal`/`-shm` files are created and `chmod 500`
-   read-only cache roots keep passing; live `-wal`+`-shm` via `?mode=ro`; or bounded
-   private `$TMPDIR` copy for a crashed `-wal` on a read-only directory), while Tier 2
-   detail records read directly from atomic `ProviderBlobStore` files.
-   Cold or in-progress items return explicit readiness states (`absent`, `pending`,
-   `indexing`), never fabricated zeros
-   ([Placeholders Are Not Measurements](../../architecture/arch-live-delivery.md#placeholders-are-not-measurements)).
-2. **Idempotent, single-flight async refresh (`POST`).** Background and reader-asked
-   refreshes coalesce in `RefreshCoordinator`, run all network and Git work outside any
-   SQLite transaction or hierarchy lock (`require_no_hierarchy_locks`), check
-   `gh_budget` and `rate_hold`, and publish via short WAL `BEGIN IMMEDIATE` transactions
-   (with `busy_timeout = 5000` and jittered `SQLITE_BUSY` retry) or Model 3
-   `ProviderBlobStore` (lock-free atomic blob write followed by a short
-   `BEGIN IMMEDIATE` pointer/CAS revision commit that rejects superseded writers).
-   - **Idempotency:** re-running a refresh when upstream data has not changed (via `304`
-     or identical payload) updates only `last_refresh` and preserves the exact same
-     content-derived `revision` / `generation`.
-   - **Last-known-good preservation:** a failed, offline, or rate-limited refresh
-     records failure state in the operational stamp table (or in `Unwritten` if the
-     cache is read-only), keeping the previously cached snapshot and blob intact so
-     rendered data never disappears on transient errors.
-3. **Seamless in-place re-render from cache.** When a refresh completes or `ref_state`
-   moves, the browser re-reads the cache `GET` route with `If-None-Match` (receiving a
-   cheap `304` when `revision` did not move).
-   When `revision` or `generation` advances, `pulse-store.js` / `mb.objects` updates
-   canonical objects and facets atomically and notifies mounted views to patch in place
-   via `update(next)`:
-   - Preserves scroll position (using `preserveScrollAnchor` / `anchoredScrollTop` per
-     [Automatic Live Updates](../../../design-system.md#automatic-live-updates) so ready
-     updates apply automatically in place without withholding behind “new rows”
-     buttons), keyboard focus, expanded disclosures, reserved line-unit box heights
-     (`Regions Keep Their Boxes`), and unchanged avatar `<img>` nodes
-     (`A Repaint Keeps Its Images`, using `loading="eager"` for windowed rows on
-     WebKit/`WKWebView`).
-   - Clock-triggered background refreshes run quietly without spinner noise or “may be
-     out of date” copy (`Refreshing Content`); reader-initiated refreshes flow through
-     the shell’s single navigation **Refresh** (`static/refresh-plan.js`).
-   - Revision-dependent Git projections scope to the active pin/subject generation
-     (`SourcePinGuard` / `409 pin_changed` in
-     [Source Sessions and Pins](../../architecture/arch-source-sessions-and-pins.md)),
-     while repository-level GitHub snapshots scope to `(source_slug, reader)` and
-     survive pin switches without re-fetching.
-
-#### 4. Measured Bounds, Zero Chart.js Overhead, and Rate-Limit Discipline
+#### Measured Bounds, Zero Chart.js Overhead, and Rate-Limit Discipline
 
 - **Measure before bounding.** Every cap (`PULSE_MAX_COMMITS`, `PULSE_PREFIX_COMMITS`,
   `PULSE_CHURN_MAX_COMMITS`, `CONTRIBUTOR_PROFILE_BATCH_SIZE`,
@@ -1046,147 +833,91 @@ documentation updates each implementation phase makes when it lands:
 | --- | --- |
 | [Metabrowser Concepts](../../../metabrowser-concepts.md) and [System Design](../../../metabrowser-system-design.md) | Consistent: reinforces separate lifetimes for immutable Git revisions vs. separately refreshed GitHub data, shortening the path from overview to evidence, and preserving the reader’s place during async updates. |
 | [Repository Cache](../../architecture/arch-repository-cache.md) and [Mirror Acquisition and Refresh](../../architecture/arch-mirror-acquisition-and-refresh.md) | Consistent: local folders never touch the cache; GitHub provider tables and blobs stay inside `sources/<slug>/pulls/`; store-derived caches stay under `repos/<store key>/`; Phase 0 moves GitHub provider writes off `source_alias_lock` and `PROCESS_HANDLES` onto `cache/local_sqlite.py` WAL + `ProviderBlobStore` while keeping core Git-cache `flock` (`store_fetch_lock`, `staging_entry_lock`, `use.lock`) and `LockOrder` intact. Phase 0 updates `arch-repository-cache.md`; Phase 1/2 updates it if `repos/<store key>/pulse-cache/` is enabled. |
-| [GitHub Plugin Architecture](../../architecture/arch-plugin-github.md) | Consistent: all new GitHub routes follow offline `GET` / async `POST`, `cache/local_sqlite.py` WAL (`CATALOG_SCHEMA = 4+`), `ProviderBlobStore`, `gh_budget.py`, `clear_pulls`, `tests/test_github_route_table.py`, and `tests/test_github_drawn_from_disk.py`. Phase 0 upgrades `catalog.sqlite3` to WAL and folds tiny sidecars; Phases 1–3 add the `repo_metadata`, `commit_attributions`, `contributor_profiles`, and `repo_activity` tables plus six routes; Phases 4–5 add `issue_checkpoint`, `issues`, `issues_fts`, `issue_refresh_stamps`, `ProviderBlobStore` `issue-<n>.json` blobs, the five Issues routes, and the shared Conversation architecture. |
+| [GitHub Plugin Architecture](../../architecture/arch-plugin-github.md) | Consistent: all new GitHub routes follow offline `GET` / async `POST`, `cache/local_sqlite.py` WAL (`CATALOG_SCHEMA = 6` live -> `7+`), `ProviderBlobStore`, `gh_budget.py`, `clear_pulls`, `tests/test_github_route_table.py`, and `tests/test_github_drawn_from_disk.py`. Phases 1–3 add the `repo_metadata`, `commit_attributions`, `contributor_profiles`, and `repo_activity` tables plus six routes; Phases 4–5 add `issue_checkpoint`, `issues`, `issues_fts`, `issue_refresh_stamps`, `ProviderBlobStore` `issue-<n>.json` blobs, the five Issues routes, and the shared Conversation architecture. |
 | [Git Reading and History](../../architecture/arch-git.md) | Consistent: all Git commands run via `git/process.py` (`_STORE_READ_COMMANDS`, `GIT_DISABLE_MAILMAP_ARGS`); `PulseIndexService` mirrors `FileAgesService` and `git/route_memo.py`. Phases 1–2 add `/api/git/{pulse,contributors,contributor}` to `GIT_ROUTES` and its table (`tests/test_git_arch_doc.py`). |
 | [Live Delivery](../../architecture/arch-live-delivery.md) and [Server and Content](../../architecture/arch-server-and-content.md) | Consistent: provisional states remain explicitly typed (never zero-filled); every HTTP validator uses `http_caching.build_scoped_etag`; untrusted Markdown rules apply to rendered release notes (`inert_html.py`). |
 | [Source Sessions and Pins](../../architecture/arch-source-sessions-and-pins.md) and [Open Modes](../../architecture/arch-open-modes.md) | Consistent: respects exact-root gate, `SourcePinGuard` (`409 pin_changed`), and read-only checkout rules across local folders, checkout revisions, and mirrors. |
-| [Files and Folder Views Interface](../../architecture/arch-interface-files.md) | Consistent on panel stack alignment (`--file-tab-padding-x`), single scroll owner, and single Overview control row; **Phase 1 explicitly amends** its rule that `File Overview` starts expanded on every folder when Decision RP-1’s compact root mode lands. |
-| [Views, Models, and Routes](../../architecture/arch-views-models-routes.md), [Browser Shell](../../architecture/arch-browser-shell.md), [Parity Registry](../../architecture/arch-parity-registry.md), and [Design System](../../../design-system.md) | Consistent: avoids existing `GET /api/activity` and `GET /api/recent`; wires into single navigation Refresh (`static/refresh-plan.js`), single `View on GitHub` (`counterpart.py`), reserved line-unit boxes, image-preserving repaints, and zero eager startup scripts. Phases 1–3 update the route/view tables, parity registry, keyboard shortcuts reference, and design system; Phases 4–5 register `/issues`, `/issue/<n>`, `issue-list`, `issue`, and the `Issues` main tab key (RP-7). |
+| [Files and Folder Views Interface](../../architecture/arch-interface-files.md) | Consistent: panel stack alignment (`--file-tab-padding-x`), single scroll owner, single Overview control row, and `File Overview` remaining expanded by default on every folder including repository roots (settled [RP-1](#rp-1-overview-layout-and-readme-visibility) Option B, requiring zero root-special-case amendment). |
+| [Views, Models, and Routes](../../architecture/arch-views-models-routes.md), [Browser Shell](../../architecture/arch-browser-shell.md), [Parity Registry](../../architecture/arch-parity-registry.md), and [Design System](../../../design-system.md) | Consistent: avoids existing `GET /api/activity` and `GET /api/recent`; wires into single navigation Refresh (`static/refresh-plan.js`), single `View on GitHub` (`counterpart.py`), reserved line-unit boxes, image-preserving repaints, and zero eager startup scripts. Phases 1–3 update the route/view tables, parity registry, keyboard shortcuts reference, and design system; Phases 4–5 register `/issues`, `/issue/<n>`, `issue-list`, `issue`, and the `Issues` (`I`) main tab key ([OD-8](plan-2026-11-14-object-data-model-and-views.md#od-8-shortcut-keys-for-issues-and-the-folder-files-view)). |
 
-## Key Decisions
+## Settled Decisions (2026-12-19)
 
-Each decision states the options weighed and a recommendation for the maintainer’s
-review.
+Cross-cutting platform decisions live canonically in
+[Object Data Model, Views, and View State](plan-2026-11-14-object-data-model-and-views.md#settled-decisions-2026-12-19)
+(all settled as Option A): unified activity route at `GET /api/updates`
+([OD-3](plan-2026-11-14-object-data-model-and-views.md#od-3-unified-activity-feed-route-name)),
+Track Order A shipping Object Model Phase 1 ahead of Repository Pulse Phases 1–3
+([OD-7](plan-2026-11-14-object-data-model-and-views.md#od-7-first-implementation-slice-and-alignment-with-repository-pulse)),
+and global keymap reserving `I` for `Issues`, `D` for `sqlite`/`fsqlite` `Info`, and `L`
+for the planned folder `Files` view
+([OD-8](plan-2026-11-14-object-data-model-and-views.md#od-8-shortcut-keys-for-issues-and-the-folder-files-view)).
+The five Repository Pulse feature decisions below are settled as recorded.
 
 ### RP-1: Overview Layout and README Visibility
 
-**Question:** On a repository root, both `Repository Pulse` and `File Overview` belong
-in the summary band above `README`. If both render at full height (including
-`File Overview`’s compact treemap), `README` is pushed roughly 600–700 px down, below
-the fold on laptops.
-How should the two coexist?
+**Settled: B** — Keep both `Repository Pulse` and full `File Overview` expanded above
+`README` at repository roots, uniform with subfolders (both remain collapsible by the
+reader, and `arch-interface-files.md` needs no root-only exception).
 
-- **A. (Recommended) Keep both above `README`, with `File Overview` in a compact
-  one-line summary mode at repository roots.** `Repository Pulse` renders expanded
-  (~210–250 px), followed by `File Overview` starting collapsed with a compact inline
-  summary strip (tracked/ignored file and byte totals + proportional colored type bar +
-  `Treemap` link, ~50 px) that expands in place to the full breakdown and compact
-  treemap on click. Subfolders without `Repository Pulse` keep `File Overview` expanded
-  as today. Total height above `README` stays under ~300 px so all five repository
-  pillars AND the opening of the `README` appear above the fold.
-- **B. Keep both `Repository Pulse` and full `File Overview` expanded above `README`.**
-  Simplest and uniform with subfolders, but pushes `README` off-screen on laptop
-  viewports.
-- **C. Place `Repository Pulse` above `README` and move `File Overview` below `README`
-  (`supplemental`) at repository roots.** Maximizes `README` prominence, but hides
-  `File Overview` below long READMEs.
+- **A. (Not chosen)** Compact one-line collapsed `File Overview` strip at repository
+  roots.
+- **B. (Settled)** Keep both `Repository Pulse` and full `File Overview` expanded above
+  `README`. Simplest and uniform with subfolders; both panels remain collapsible.
+- **C. (Not chosen)** Move `File Overview` below `README` (`supplemental`).
 
 ### RP-2: Number, Names, and Keys of Additional Root Tabs
 
-**Question:** How many detail tabs should the repository root add beside `Overview`
-(`O`) and `Treemap` (`M`), and what should they be called?
+**Settled: A** — Add two peer root folder tabs: **`Activity` (`Y`)** and
+**`Contributors` (`C`)**.
 
-- **A. (Recommended) Two peer folder tabs: `Activity` (`Y`) and `Contributors` (`C`).**
-  `Overview` (`O`) · `Activity` (`Y`) · `Contributors` (`C`) · `Treemap` (`M`).
-  `Activity` unites GitHub’s `Pulse`, `Commits` cadence, `Releases`, `Branches`, and
-  `Activity` News Feed under one plain-English name (with the top band titled `Pulse`);
-  `Contributors` owns contributor rankings, timelines, and in-app profiles.
-  Existing `Commits` (`H`) and `Pulls` (`P`) main tabs remain the detail views for
-  commits and pull requests.
-  Both keys (`Y` and `C`) are free across all declared `folder` views and keep `R` free
-  for the Object Data Model’s `Recent` main tab and `I` free for its `Files` folder
-  view.
-- **B. Name the first tab `Pulse` (`L`) instead of `Activity` (`Y`).** Mirrors GitHub’s
-  “Pulse” vocabulary directly, but is less self-evident as the home of the full
-  chronological News Feed.
-- **C. Split into three new tabs: `Pulse`, `Activity`, and `Contributors`.** Expands the
-  root tab bar to five tabs (`Overview`, `Pulse`, `Activity`, `Contributors`, `Treemap`)
-  and separates the windowed summary metrics from the events that produced them.
+- **A. (Settled)** Two peer folder tabs beside `Overview` (`O`) and `Treemap` (`M`):
+  `Activity` (`Y`) (Pulse KPIs, commit cadence, Releases, Active Branches, and full News
+  Feed) and `Contributors` (`C`) (aggregate timeline, uncapped directory, and in-app
+  profiles). Existing `Commits` (`H`) and `Pulls` (`P`) remain the commit and PR detail
+  views.
+- **B. (Not chosen)** Name the first tab `Pulse` (`L`).
+- **C. (Not chosen)** Split into three new tabs (`Pulse`, `Activity`, `Contributors`).
 
 ### RP-3: Prominence of Stars, Forks, and Watchers
 
-**Question:** Where should GitHub standing metrics (`Stars`, `Forks`, `Watchers`,
-visibility, license, latest release) live?
+**Settled: A** — Surface repository standing directly in the **root `.view-header`**,
+making stars, forks, watchers, visibility, license, latest release, and default-branch
+CI immediately visible at the top of `/view/` across every root tab.
 
-- **A. (Recommended) Directly in the repository root View Header** (a dedicated compact
-  standing line under the repository title, visible across `Overview`, `Activity`,
-  `Contributors`, and `Treemap`), with extended About details (description, homepage,
-  topics, community-file links) at the top of `Overview` / wide-band right rail.
-  Matches github.com’s immediate top-of-page visibility and never disappears when
-  switching tabs or collapsing `Repository Pulse`.
-- **B. Only inside the `Repository Pulse` panel on `Overview`.** Keeps `.view-header`
-  unchanged, but hides stars/forks whenever `Repository Pulse` is collapsed or the
-  reader is on `Activity`, `Contributors`, or `Treemap`.
+- **A. (Settled)** Dedicated compact standing line in root `.view-header` visible across
+  `Overview`, `Activity`, `Contributors`, and `Treemap`, with extended About details
+  (description, homepage, topics, community links) at the top of `Overview` and its
+  wide-band right rail.
+- **B. (Not chosen)** Show standing metrics only inside `Repository Pulse` on
+  `Overview`.
 
-### RP-4: Activity Feed Route Name and Alignment With the Object Data Model
+### RP-4: Contributor Identity Merging, Caching, and Refresh Strategy
 
-**Question:** Current `main` already serves live file-write snapshots at
-`GET /api/activity` (`api_activity` in `server.py`, pinned by `cli-api-nav.tryscript.md`
-and `devtools/browser_bench.py`) and the Files tab’s `Modified within` list at
-`GET /api/recent`. Pull request #570’s earlier `Recent` plan proposed renaming
-`/api/recent` to `/api/recent-files` so the mixed feed could take `/api/recent`. What
-route should host the unified activity composer?
+**Settled: A** — Unify local Git normalized-email baselines with GitHub contributor
+identities via 1-point batched GraphQL `Commit.author.user`, caching immutable
+attributions once and refreshing mutable profiles asynchronously.
 
-- **A. (Recommended) Mount the unified composer at `GET /api/updates` (and
-  `GET /api/updates/item`).** Zero collision with existing `GET /api/activity`, zero
-  premature breaking rename of `/api/recent` and its existing goldens, and one neutral
-  route name serving `Overview`, `Activity` (`Y`), and the future `Recent` (`R`) main
-  tab (matching `OD-3` in
-  [Object Data Model, Views, and View State](plan-2026-11-14-object-data-model-and-views.md)).
-- **B. Rename `/api/recent` to `/api/recent-files` immediately in Phase 3 and mount the
-  composer at `GET /api/recent`.** Ties the route name to the `Recent` sidebar tab
-  before it ships and forces immediate Files-tab golden churn.
+- **A. (Settled)** Local Git normalized-email baseline (uncapped, offline-capable)
+  enriched by batched GraphQL `Commit.author.user` resolution: inherently immutable
+  `commit_attributions(oid PK, login, email_hash)` rows are stored once in WAL
+  `catalog.sqlite3` without redundant re-queries, while mutable
+  `contributor_profiles(login PK, …)` rows are cached with TTL/ETag and refreshed
+  asynchronously via `POST /api/plugin/github/contributors-refresh` and
+  `static/refresh-plan.js` under `gh_budget.py`.
+- **B. (Not chosen)** GitHub REST `/repos/{owner}/{repo}/contributors` and
+  `/users/{login}` (capped, N per-user calls, misses non-default branches and PR-only
+  contributors).
 
-### RP-5: Contributor Identity Merging Strategy
+### RP-5: URL Addressing for Root Tabs and Selected Contributor Profiles
 
-**Question:** How should multi-email Git authors be resolved and merged?
+**Settled: A** — Keep canonical `/view/` with programmatic `{ viewId }` switching in
+Phases 1–2 and adopt `_mb_view=activity` / `_mb_view=contributors` (`#contributor=<id>`)
+once `_mb_` query keys land.
 
-- **A. (Recommended) Local Git normalized-email baseline enriched by batched GitHub
-  GraphQL `Commit.author.user` resolution.** Gives verified GitHub identity merging
-  (automatically unifying personal, work, and `noreply` addresses), full GitHub
-  profiles, and zero cap on contributor count in 1 GraphQL point per batch, while
-  degrading cleanly offline or on non-GitHub repositories.
-- **B. Call GitHub’s REST `/repos/{owner}/{repo}/contributors` and `/users/{login}`.**
-  Simpler, but drops or fragments non-default-branch authors, requires expanding
-  `gh.py`’s `_API_PATH` allowlist to `users/`, spends N REST calls for N profiles, and
-  misses PR-only contributors.
-
-### RP-6: URL Addressing for Root Tabs and Selected Contributor Profiles
-
-**Question:** How should deep links to `Activity`, `Contributors`, or a specific
-contributor profile work before general `_mb_view` URL keys land?
-
-- **A. (Recommended) Keep canonical `/view/` with programmatic `{ viewId }` switching in
-  Phases 1–2, and adopt `_mb_view=activity` / `_mb_view=contributors` (plus fragment
-  `#contributor=<id>`) once `_mb_` query keys are wired** (or wire `_mb_view` for folder
-  views in Phase 2/3 alongside `urls.py` routing for `github.com/<o>/<r>/pulse`,
-  `/activity`, and `/graphs/contributors`). Preserves the URL grammar invariant in
-  [Views, Models, and Routes](../../architecture/arch-views-models-routes.md#browser-url-grammar)
-  without inventing a one-off address space.
-- **B. Add dedicated top-level routes `/activity` and `/contributors`.** Gives
-  standalone URLs immediately, but breaks the symmetry with `Treemap` (`M`), which is a
-  peer folder view tab under `/view/`, and introduces two new address spaces to maintain
-  in `view_routes.py`, `navigation.js`, and `counterpart.py`.
-
-### RP-7: Keyboard Shortcut for the `Issues` Main Navigation Tab
-
-**Question:** Main navigation tab letters belong to `RESERVED_SHELL_KEYS` in
-`src/metabrowser/keymap.py` and are reserved globally across every kind
-([Main Tabs](../../../design-system.md#main-tabs)). Today `F` (`Files`), `P` (`Pulls`),
-and `H` (`Commits`) are reserved, `R` is planned for `Recent`, and **`I`** is currently
-declared as the `Info` view key in `sqlite/manifest.toml` and `fsqlite/manifest.toml`
-(and was tentatively suggested for the Object Data Model’s planned folder `Files` tab).
-Which letter should open the `Issues` main tab in Phase 4?
-
-- **A. (Recommended) Reserve `I` globally for the `Issues` main tab.** Matches the
-  first-letter rule of `Files` (`F`) and `Pulls` (`P`) and GitHub’s own `g i` mnemonic
-  for a primary sidebar tab.
-  In the same commit, reassign `sqlite` and `fsqlite` `Info` to `D` (Details/Info,
-  globally free) or `N`, and give the Object Data Model’s planned folder `Files` tab the
-  free folder key `L` (List).
-- **B. Leave `I` on `sqlite` and `fsqlite` `Info` and assign `Issues` a globally free
-  letter (`N`).** Follows the zero-rename precedent of `Commits` taking `H` to leave `C`
-  on `Conversation` and `Charts`, at the cost of a less obvious letter for `Issues`.
+- **A. (Settled)** Canonical `/view/` + `_mb_view` query keys (plus `urls.py` routing
+  for `github.com/<o>/<r>/pulse`, `/activity`, and `/graphs/contributors`), preserving
+  the browser URL grammar invariant.
+- **B. (Not chosen)** Standalone top-level `/activity` and `/contributors` routes.
 
 ## Implementation Plan
 
@@ -1202,9 +933,10 @@ with full CLI parity, goldens, documentation updates, and measured performance g
 ### Phase 0 (Prerequisite Foundation — Completed): Flock-Free Local SQLite WAL and Hybrid Blob Cache
 
 Tracked in full in
-[Local SQLite WAL and Hybrid Blob Provider Cache](plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)
+[Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)
 (epic `mb-vzw0`, closed) and now merged on `main` (`CATALOG_SCHEMA = 6`), so Phases 1–5
-build directly on the live flock-free SQLite WAL and hybrid blob foundation:
+build directly on the live flock-free SQLite WAL and hybrid blob foundation (extending
+`catalog.sqlite3` at `CATALOG_SCHEMA = 7+`):
 
 - [x] **Local SQLite WAL engine, FD-free privacy check, and `CATALOG_SCHEMA = 4` (pull
   request [#1126](https://github.com/jlevy/metabrowser/pull/1126), `mb-8bfc`):** shipped
@@ -1256,22 +988,23 @@ CI status) and the concise `Repository Pulse` summary above the `README`.
   `POST /api/plugin/github/repo-metadata-refresh`; wire `cache/paths.py`, `cache-clear`
   (`clear_pulls`), `tests/test_github_route_table.py`, and
   `tests/test_github_drawn_from_disk.py`.
-- [ ] **Root View Header, `pulse-store.js`, and single Refresh wiring:** add the
+- [ ] **Root View Header, `mb.objects.projection`, and single Refresh wiring:** add the
   repository standing line (badges, stars, forks, watchers, license, latest release, CI
-  state) with reserved line-unit height in `static/view-header.js`, add the shared
-  client projection store (converging onto `mb.objects.projection` and seeding canonical
-  objects), wire into `static/refresh-plan.js`, and update `counterpart.py`.
-- [ ] **`Repository Pulse` Overview panel and compact root `File Overview`:** register
+  state) with reserved line-unit height in `static/view-header.js`, wire directly onto
+  `mb.objects` and `mb.objects.projection` (delivered by Object Model Phase 1 under
+  Track Order A, with zero transitional `pulse-store.js`), wire into
+  `static/refresh-plan.js`, and update `counterpart.py`.
+- [ ] **`Repository Pulse` Overview panel above expanded `File Overview`:** register
   `repo.pulse` in `mb.folderOverview` (About strip and wide-band right rail, commit
   count, time frame, and CSS cadence sparkline, counts linking to `Commits`/`Pulls`,
-  initial Top 5 Contributors and Recent Commits/PRs previews, zero Overview control row)
-  and implement Decision RP-1’s compact root-level `File Overview` summary bar.
+  initial Top 5 Contributors and Recent Commits/PRs previews using `density: "compact"`
+  `wide-row` slices, zero Overview control row), keeping full `File Overview` expanded
+  below it (settled [RP-1](#rp-1-overview-layout-and-readme-visibility) Option B).
 - [ ] **Parity, tests, and docs:** browserless DOM session for `repo.pulse` and root
   header `describe` functions, headless Chrome
   layout/height/no-shift/wide-rail/avatar-preservation tests in both themes, and updates
   to `arch-views-models-routes.md`, `arch-parity-registry.md`, `arch-git.md`,
-  `arch-plugin-github.md`, `arch-interface-files.md` (amending root `File Overview`
-  default expansion for RP-1), and `changelog.d/`.
+  `arch-plugin-github.md`, and `changelog.d/`.
 
 ### Phase 2: Contributors Tab and In-App Contributor Profiles
 
@@ -1335,13 +1068,9 @@ full filterable News Feed, and shared server-side activity composition on
   `Activity` contributor filtering; update `counterpart.py` and optionally
   `github/urls.py` so `github.com/<o>/<r>/pulse`, `/activity`, and
   `/graphs/contributors` open directly on the matching tab.
-- [ ] **Parity, tests, and Object-Model handoff:** browserless DOM sessions, headless
-  Chrome verification, updates to `arch-views-models-routes.md`,
-  `arch-parity-registry.md`, `arch-plugin-github.md`, and
-  `docs/reference-keyboard-shortcuts.md`, and convergence onto `mb.objects.projection`
-  and `mb.objects.mountList` once Phase 1 of
-  [Object Data Model, Views, and View State](plan-2026-11-14-object-data-model-and-views.md)
-  lands.
+- [ ] **Parity, tests, and docs:** browserless DOM sessions, headless Chrome
+  verification, and updates to `arch-views-models-routes.md`, `arch-parity-registry.md`,
+  `arch-plugin-github.md`, and `docs/reference-keyboard-shortcuts.md`.
 
 ### Phase 4: Issues Catalog, `Issues` Main Tab, and `/issues` List Page (`mb-9rrc`)
 
@@ -1360,13 +1089,15 @@ architecture.
   `{rows, next_after, complete, truncated, generation}`) and
   `POST /api/plugin/github/issues-refresh` (`202` single-flight); register in
   `tests/test_github_route_table.py` and `tests/test_github_drawn_from_disk.py`.
-- [ ] **`Issues` main navigation tab and `/issues` list view:** add `Issues` beside
-  `Pulls` in `static/main-tabs.js` (settling `RP-7` in `keymap.py` and
-  `tests/test_keymap.py`), add `static/issues-nav.js` and `static/issue-route.js`
-  (mirroring `pulls-nav.js` and `pull-route.js`, zero eager cost on plain folders), add
-  `issues` to `static/refresh-plan.js`, add `/issues` (`issue-list` kind) in
-  `view_routes.py`, `urls.py`, and `counterpart.py`, and mount sidebar `nav-row` and
-  main-pane `/issues` `wide-row` lists on `mb.objects.mountList`.
+- [ ] **`Issues` main navigation tab and `/issues` list view:** add `Issues` (`I`)
+  beside `Pulls` in `static/main-tabs.js` (applying settled
+  [OD-8](plan-2026-11-14-object-data-model-and-views.md#od-8-shortcut-keys-for-issues-and-the-folder-files-view)
+  in `keymap.py`, `sqlite`/`fsqlite` `Info` → `D`, and `tests/test_keymap.py`), add
+  `static/issues-nav.js` and `static/issue-route.js` (mirroring `pulls-nav.js` and
+  `pull-route.js`, zero eager cost on plain folders), add `issues` to
+  `static/refresh-plan.js`, add `/issues` (`issue-list` kind) in `view_routes.py`,
+  `urls.py`, and `counterpart.py`, and mount sidebar `nav-row` and main-pane `/issues`
+  `wide-row` lists on `mb.objects.mountList`.
 - [ ] **Quick Search and `GET /api/updates` `issues` source:** add an offline cached
   Issues provider to Quick Search (`T` / `/`, unified `#` lookup with PRs backed by
   `issues` and `issues_fts`) and register the `catalog.sqlite3`-backed `issues` source
@@ -1451,20 +1182,22 @@ shared renderer, with zero duplicated Markdown or comment code.
   - `devtools/check_parity.py`, `tests/test_views_models_routes.py`,
     `tests/test_git_arch_doc.py`, and `tests/test_github_route_table.py` green with zero
     gaps; `tests/test_keymap.py` verifying `Y` and `C` on `folder` and the settled
-    `Issues` main-tab key (RP-7).
+    `Issues` (`I`) main-tab key
+    ([OD-8](plan-2026-11-14-object-data-model-and-views.md#od-8-shortcut-keys-for-issues-and-the-folder-files-view)).
 - **Browserless interaction sessions (Node):**
   - Pure `describe` and state-machine sessions in `tests/dom/` for `repo-pulse-panel`,
-    `pulse-store` (ref-counting, pin-change scoping, idempotent unchanged-revision
-    no-op, in-place facet patching), `refresh-plan` ordering, `contributors-model` /
-    selection / filtering, `activity-model` / windowing / kind-filter / clumped-update
-    disclosure, and (Phases 4–5) `issues-nav`, `issue` `describe`, and shared
-    `conversation-view`.
+    `mb.objects.projection` integration (ref-counting, pin-change scoping, idempotent
+    unchanged-revision no-op, in-place facet patching), `refresh-plan` ordering,
+    `contributors-model` / selection / filtering, `activity-model` / windowing /
+    kind-filter / clumped-update disclosure, and (Phases 4–5) `issues-nav`, `issue`
+    `describe`, and shared `conversation-view`.
 - **Headless Chrome paint and layout verification:**
-  - Verify `README` above-the-fold visibility on a standard viewport, zero layout shift
-    between initial paint and GitHub snapshot arrival, preserved avatar `<img>` nodes
-    across async re-renders (`A Repaint Keeps Its Images`), wide-band 15 rem right-rail
-    alignment beside `Repository Pulse` and `README` TOC, shared X-axis alignment across
-    contributor sparklines, light/dark OKLCH contrast, reduced-motion behavior, clean
+  - Verify `Repository Pulse` + `File Overview` + `README` stack alignment and
+    collapsible toggle behavior (RP-1 Option B), zero layout shift between initial paint
+    and GitHub snapshot arrival, preserved avatar `<img>` nodes across async re-renders
+    (`A Repaint Keeps Its Images`), wide-band 15 rem right-rail alignment beside
+    `Repository Pulse` and `README` TOC, shared X-axis alignment across contributor
+    sparklines, light/dark OKLCH contrast, reduced-motion behavior, clean
     offline/local-Git degradation, and (Phases 4–5) PR and Issue visual parity on shared
     `conversation-view.js`.
 - **Performance gates:**
@@ -1515,15 +1248,12 @@ contract from day one, both plans converge seamlessly in either shipping order.
 
 ## References
 
-- [Local SQLite WAL and Hybrid Blob Provider Cache](plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)
+- [Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)
   and [fsqlite#12](https://github.com/jlevy/fsqlite/pull/12)
   (`docs/research/research-2026-12-15-flock-free-local-sqlite-and-hybrid-blobs.md`)
-- [Object Data Model and Views](plan-2026-11-14-object-data-model-and-views.md) and pull
-  request [#570](https://github.com/jlevy/metabrowser/pull/570) (`mb-aumr`,
-  `claude/object-model-plan-revision`, including
-  `plan-2026-11-18-recent-tab-updates-and-events.md`,
-  `plan-2026-11-18-plugin-authoring-objects-views.md`, and
-  `plan-2026-11-18-object-model-implementation-map.md`)
+- [Object Data Model, Views, and View State](plan-2026-11-14-object-data-model-and-views.md)
+  (epic `mb-g5d8`, pull request [#1125](https://github.com/jlevy/metabrowser/pull/1125),
+  superseding pull request [#570](https://github.com/jlevy/metabrowser/pull/570))
 - [Pull Request Merge Readiness](plan-2026-11-26-pull-request-merge-readiness.md) and
   [Pull Request Update Cadence](../done/plan-2026-11-22-pull-request-update-cadence.md)
 - [Operational Views of Claude Code and Codex](plan-2026-11-19-agent-operations-views.md)
