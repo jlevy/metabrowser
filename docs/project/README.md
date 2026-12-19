@@ -145,9 +145,12 @@ Implementation, review, and measurement work currently tracked.
   JSON line for every request, background job, and `git` or `gh` process, with latency,
   outcome, and what started it; the causes of GitHub failures in the page; browser
   reports of waits that never ended; then views of the log in Metabrowser
-- [Object data model and views](specs/active/plan-2026-11-14-object-data-model-and-views.md):
-  a draft for one modeled object per file, folder, commit, and pull request, drawn in
-  several view shapes; its key decisions are open
+- [Object data model, views, and view state](specs/active/plan-2026-11-14-object-data-model-and-views.md):
+  approved single-spec plan unifying objects, collections, shared aggregate projections,
+  server-composed activity feeds, plugin declarations, and CLI-complete agent view state
+  (Track Order A ahead of Repository Pulse and Issues, over the shipped
+  `CATALOG_SCHEMA = 6` SQLite WAL and hybrid blob cache; Host Mode decoupled under
+  `mb-ycjx`)
 - [Operational views of Claude Code and Codex](specs/active/plan-2026-11-19-agent-operations-views.md):
   agent homes, sessions, logs, and charts shipped; later usage and latency views remain
   planned.
