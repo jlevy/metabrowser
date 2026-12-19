@@ -3,14 +3,18 @@ type: is
 id: is-01ma7hwk93d07mbjt5s0bbcaxy
 title: "Object Model Phase 1.2: SDK view-header frame, mb.objects store & projection handle, and mountList host"
 kind: task
-status: open
+status: in_progress
 priority: 1
-version: 1
+version: 2
 spec_path: docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md
+delegate: antigravity-f9c9953b@192.168.2.128
 labels: []
 dependencies: []
 parent_id: is-01ma7gv250zyv2vsrrfy1982cf
+hold: null
+hold_until: null
 created_at: 2026-12-19T16:24:17.443Z
-updated_at: 2026-12-19T16:24:17.443Z
+updated_at: 2026-12-19T16:50:26.781Z
+started_at: 2026-12-19T16:50:26.769Z
 ---
 Layer 2 of mb-ihv9 formal stack: reusable SDK view-header frame (mb-7t5s), static/object-store.js (mb.objects with projection handle, SourcePinGuard pin scoping, refresh-plan registration), static/object-list.js (mountList with windowing, compact Overview slices, both keyboard contracts, automatic in-place updates preserving scroll/focus/avatars), types.d.ts, and browserless DOM sessions.
