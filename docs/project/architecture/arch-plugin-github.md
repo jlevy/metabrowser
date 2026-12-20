@@ -233,10 +233,11 @@ and layout migration alone.
   (`CATALOG_SCHEMA` in `pull_catalog.py`), a SQLite WAL database managed through
   `LOCAL_SQLITE_POOL` (`cache/local_sqlite.py`). Catalog pages commit rows, counts, and
   resume cursors in one `BEGIN IMMEDIATE` transaction; `pull_status`, `pull_ops` (per-PR
-  tiny operational state), `repo_ops` (per-repository tiny operational state), and
-  `blob_meta` (pointer rows for Tier 2 blobs) commit in short `BEGIN IMMEDIATE`
-  transactions without ever touching `checkpoint` or bumping `checkpoint.revision`.
-  `pull_catalog.py`’s docstring says when a catalog this release cannot use is replaced.
+  tiny operational state), `repo_ops` (per-repository tiny operational state),
+  `repo_metadata` (per-reader repository standing and recent releases), and `blob_meta`
+  (pointer rows for Tier 2 blobs) commit in short `BEGIN IMMEDIATE` transactions without
+  ever touching `checkpoint` or bumping `checkpoint.revision`. `pull_catalog.py`’s
+  docstring says when a catalog this release cannot use is replaced.
 - **The Tier 2 blobs** live under `sources/<slug>/pulls/blobs/<h[0:2]>/<h>.json`,
   written through Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`): Step 1 writes
   and `fsync`s a private temporary file in `blobs/.tmp/` outside any SQLite transaction
@@ -257,7 +258,8 @@ and layout migration alone.
 | `catalog.sqlite3` (`checkpoint`, `pulls`, `pulls_fts`, `pull_status`) | The repository catalog with indexed scalar columns, external-content FTS5 search index, and each pull request’s newest operational status | `pull_catalog.py` |
 | `catalog.sqlite3` (`pull_ops`) | Per-PR operational rows: `record_refresh`, `record_timing`, `files_refresh`, `status_refresh`, `check_probes`, `pull_snapshots`, and `stack_snapshots` | `pull_record.py`, `pull_list.py`, `pull_status_store.py`, `pull_snapshot_cache.py`, `pull_stack_retained.py` |
 | `catalog.sqlite3` (`repo_ops`) | Per-repository operational rows: `cores_refresh`, `list_refresh:<filter>`, `catalog_timing`, `catalog_vacuum`, and `statuses_scan` | `pull_core_cache.py`, `pull_list.py`, `pull_catalog.py`, `pull_status_scan.py` |
-| `catalog.sqlite3` (`blob_meta`) + `blobs/<h[0:2]>/<h>.json` | Content-addressed Tier 2 JSON blobs: `pull_record`, `pull_files`, `pull_checks`, `pull_core`, `pull_timeline`, `repo_stacks`, and `repo_labels` | `pull_record.py`, `pull_list.py`, `pull_status_store.py`, `pull_core_cache.py`, `pull_timeline.py`, `pull_stacks.py`, `pull_labels.py`, `repository_snapshot.py` |
+| `catalog.sqlite3` (`repo_metadata`) | Per-reader repository standing (stars, forks, watchers, visibility, license, topics, open issue and pull-request counts, default-branch CI state) and recent releases | `repo_metadata.py` |
+| `catalog.sqlite3` (`blob_meta`) + `blobs/<h[0:2]>/<h>.json` | Content-addressed Tier 2 JSON blobs: `pull_record`, `pull_files`, `pull_checks`, `pull_core`, `pull_timeline`, `repo_stacks`, `repo_labels`, and `release-notes` | `pull_record.py`, `pull_list.py`, `pull_status_store.py`, `pull_core_cache.py`, `pull_timeline.py`, `pull_stacks.py`, `pull_labels.py`, `repo_metadata.py`, `repository_snapshot.py` |
 | `repos/<store key>/github-pull-manifests/pull-<n>.json`, `github-pull-manifest-<slot>.epoch` | Each pull request’s prepared comparison manifest, and the epochs, direct-mapped by comparison | `pull_manifest.py` |
 
 `cache/paths.py` spells the source-side catalog and blob directory names.
@@ -712,14 +714,16 @@ cache. One whose versions cannot all be read safely ends `unknown_cache`. One an
 release wrote, of a version `_UPGRADES` names and with exactly its schema, is brought to
 `CATALOG_SCHEMA` (WAL) in place, preserving cached rows and needing no GitHub access, by
 the first writer in a single transaction.
-A v1 upgrade adds the activity indexes, `pull_status`, the operational and blob tables
-(`pull_ops`, `repo_ops`, `blob_meta`), and the extracted scalar columns, secondary
-indexes, and rebuilt `pulls_fts`, updates the checkpoint schema, retains the
-creation-order backfill cursor, and clears incomplete prefix coverage so each filter can
-resume in update order; v3, v4, and v5 upgrades preserve existing rows, statuses,
-operational rows, and blob metadata in place (switching v3 to WAL), backfill the scalar
-columns and `pulls_fts` from `pulls.body`, and sweep superseded legacy flat/sidecar JSON
-files in `pulls/` after commit without resetting coverage.
+A v1 upgrade adds the activity indexes, `pull_status`, the operational, metadata, and
+blob tables (`pull_ops`, `repo_ops`, `repo_metadata`, `blob_meta`), and the extracted
+scalar columns, secondary indexes, and rebuilt `pulls_fts`, updates the checkpoint
+schema, retains the creation-order backfill cursor, and clears incomplete prefix
+coverage so each filter can resume in update order; v3, v4, and v5 upgrades preserve
+existing rows, statuses, operational rows, and blob metadata in place (switching v3 to
+WAL), backfill the scalar columns and `pulls_fts` from `pulls.body`, add
+`repo_metadata`, and sweep superseded legacy flat/sidecar JSON files in `pulls/` after
+commit without resetting coverage; a v6 upgrade adds `repo_metadata` in place while
+un-upgraded v6 caches remain read-only searchable on `GET` with zero disk mutations.
 Anything else a writer cannot use is replaced with an empty catalog under the catalog’s
 `DirLock`. The module docstring gives each case, and `tests/test_github_pull_list.py`
 pins the shape each version names.
@@ -1123,6 +1127,36 @@ its stamps, its hold, and its publish step with `pull_stacks.py`
   names without a color, and `labels_pending` says the job runs while the set does not
   hold one of them.
 
+## Repository Metadata and Releases
+
+`repo_metadata.py` keeps the repository’s GitHub standing (stars, forks, watchers,
+visibility, archive/template/fork flags and parent, description, sanitized homepage URL,
+license, topics, open issue and pull-request counts, default-branch commit and status
+rollup) and recent releases in `repo_metadata` (`catalog.sqlite3`), decoupled from
+`checkpoint.revision` and isolated per `reader` (`gh:<login>`). It shares its failure
+backoff, rate-hold checks, and unwritten-cache fallback with `repository_snapshot.py`.
+
+- **One-point GraphQL read.** `REPO_PULSE_META_QUERY` fetches repository standing and
+  recent releases in a single read-only GraphQL call through `gh_graphql`, checking the
+  active account (`viewer.login`) so an account switch never writes under another
+  reader’s key. External `homepageUrl` and `url` values are restricted to `http:` and
+  `https:` (`safe_http_url`); release descriptions at or above
+  `REPO_METADATA_INLINE_RELEASE_NOTES_BYTES` spill to Tier 2 `ProviderBlobStore` blobs
+  (`RELEASE_NOTES_BLOB_KIND`), keeping an inline excerpt and blob key in
+  `repo_metadata.payload_json` while staging blobs outside any SQLite transaction.
+- **Reads never ask GitHub.** `GET repo-metadata` accepts no query parameters and reads
+  strictly from disk or in-process unwritten state with zero side effects on quiescent
+  or read-only caches.
+  Its `revision` is a deterministic SHA-256 digest of the normalized payload
+  (independent of `fetched_at`), and its scoped ETag (`envelope_etag`) leaves out the
+  `fresh_for_s` countdown.
+- **One start.** `POST repo-metadata-refresh` accepts only an optional boolean `retry`
+  and returns `refresh`, `repo_metadata`, and `status_route` (`202` on `started` or
+  `joined`, `200` on `not_due`, `409` with `not_github` on a non-GitHub root).
+  It runs single-flight per repository under `repo_metadata_job_key`, refreshes when
+  absent, past `REPO_METADATA_FRESH_FOR_S`, or forced by `retry`, respects `gh_budget`
+  and shared rate holds, and preserves the reader’s last-known-good snapshot on failure.
+
 ## Background Prefetch
 
 The
@@ -1334,6 +1368,8 @@ and the [Parity Registry](arch-parity-registry.md) names each route’s golden.
 | `stack-comparison` | `GET` | That combined comparison as a diff document |
 | `labels` | `GET` | The repository’s cached label set |
 | `labels-refresh` | `POST` | The label-set job |
+| `repo-metadata` | `GET` | The repository’s cached GitHub standing and recent releases |
+| `repo-metadata-refresh` | `POST` | The repository standing and releases job |
 | `pulls-prefetch` | `GET`, `POST` | The background lane’s report, or a new queue for it |
 | `cache-clear` | `POST` | Removal of the plugin’s records for the repository |
 | `status` | `POST` | [The GitHub status check](#the-github-status-check): `gh`, the account, its scopes, and one state |

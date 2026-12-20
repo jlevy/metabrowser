@@ -1346,6 +1346,83 @@ async def labels_refresh_handler(request: Request) -> Response:
     )
 
 
+async def repo_metadata_handler(request: Request) -> Response:
+    """``GET /api/plugin/github/repo-metadata`` — cached repository standing and releases.
+
+    Reads strictly from ``catalog.sqlite3`` (and in-process unwritten outcomes) without
+    ever invoking ``gh`` or creating disk side effects.
+    """
+
+    from metabrowser.builtin_plugins.github.repo_metadata import (
+        envelope_etag,
+        repo_metadata_envelope,
+        repo_metadata_view,
+    )
+
+    if request.query_params:
+        return _invalid_request("repository metadata has no query parameters")
+    await _resolve(request)
+    envelope = await asyncio.to_thread(repo_metadata_envelope, repo_metadata_view(request.app))
+    etag = envelope_etag(envelope)
+    headers = {**_NO_STORE, "etag": etag}
+    if matches_if_none_match(request, etag):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(dict(envelope), headers=headers)
+
+
+async def repo_metadata_refresh_handler(request: Request) -> Response:
+    """``POST /api/plugin/github/repo-metadata-refresh`` — start or join ``RepoPulseMeta`` refresh.
+
+    The body may name only an optional boolean ``retry``, a reader's own ask past the
+    snapshot's freshness window. ``202`` started or joined the single-flight job and names
+    ``status_route``; ``200`` says it was ``not_due``.
+    """
+
+    from metabrowser.builtin_plugins.github.repo_metadata import (
+        REPO_METADATA_ROUTE,
+        read_view_record,
+        refresh_wanted,
+        repo_metadata_envelope,
+        repo_metadata_view,
+        start_refresh,
+    )
+
+    body = await _json_body(request)
+    if isinstance(body, tuple):
+        return _invalid_request(*body)
+    retry = body.get("retry", False)
+    if set(body) - {"retry"} or not isinstance(retry, bool):
+        return _invalid_request(
+            'a repository metadata refresh accepts only optional boolean "retry"'
+        )
+    await _resolve(request)
+    view = repo_metadata_view(request.app)
+    if view.repository is None or view.coordinator is None:
+        return JSONResponse(
+            {"error": "this server serves no GitHub repository", "code": "not_github"},
+            status_code=409,
+            headers=_NO_STORE,
+        )
+    wanted = await asyncio.to_thread(refresh_wanted, view.repository, retry=retry)
+    # Read before starting so a fast job cannot race the pre-settlement 202 envelope.
+    found = await asyncio.to_thread(read_view_record, view)
+    with _whose(retry):
+        started = start_refresh(view, retry=retry, wanted=wanted)
+    after = repo_metadata_view(request.app)
+    if not after.refreshing:
+        found = await asyncio.to_thread(read_view_record, after)
+    envelope = repo_metadata_envelope(after, record=found, read_cache=False)
+    return JSONResponse(
+        {
+            "refresh": started,
+            "repo_metadata": dict(envelope),
+            "status_route": REPO_METADATA_ROUTE,
+        },
+        status_code=200 if started == "not_due" else 202,
+        headers=_NO_STORE,
+    )
+
+
 async def cache_clear_handler(request: Request) -> JSONResponse:
     """``POST /api/plugin/github/cache-clear`` — discard the served repository's GitHub cache.
 
@@ -1643,5 +1720,7 @@ __all__ = [
     "stacks_refresh_handler",
     "labels_handler",
     "labels_refresh_handler",
+    "repo_metadata_handler",
+    "repo_metadata_refresh_handler",
     "pulls_refresh_handler",
 ]

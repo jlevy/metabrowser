@@ -524,6 +524,25 @@ def _reset_label_sets() -> Generator[None, None, None]:  # pyright: ignore[repor
 
 
 @pytest.fixture(autouse=True)
+def _reset_repo_metadata() -> Generator[None, None, None]:  # pyright: ignore[reportUnusedFunction]
+    """Start every test with no unwritten repository-metadata outcome, as a new process.
+
+    ``repo_metadata`` keeps refused-write outcomes per process by home and source, and
+    the fixtures share one source, so a refusal one test remembered would reach the next.
+    A process that never imported it holds none, and is not made to import it here.
+    """
+
+    def forget() -> None:
+        loaded = sys.modules.get("metabrowser.builtin_plugins.github.repo_metadata")
+        if loaded is not None:
+            loaded.forget()
+
+    forget()
+    yield
+    forget()
+
+
+@pytest.fixture(autouse=True)
 def _reset_probe_turns() -> Generator[None, None, None]:  # pyright: ignore[reportUnusedFunction]
     """Start every test with no probe in flight and none refused, as a new process.
 

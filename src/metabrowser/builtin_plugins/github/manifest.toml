@@ -136,6 +136,19 @@ route = "labels-refresh"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:labels_refresh_handler"
 methods = ["POST"]
 
+# Cached repository standing metadata (stars, forks, watchers, visibility, license, topics,
+# exact open issue/PR counts, default-branch CI state) and recent release summaries. Reads
+# strictly from catalog.sqlite3 and never contacts GitHub; only repo-metadata-refresh fetches.
+[[data_hook]]
+route = "repo-metadata"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:repo_metadata_handler"
+methods = ["GET"]
+
+[[data_hook]]
+route = "repo-metadata-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:repo_metadata_refresh_handler"
+methods = ["POST"]
+
 # One pull request's changed files, from the local comparison or GitHub's list, with a
 # typed absent, pending, current, or stale state and an honest count while it fills.
 # Answers from the cache alone; only a refresh lists them.

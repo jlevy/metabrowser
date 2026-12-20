@@ -2716,7 +2716,7 @@ def test_each_catalog_shape_is_pinned_to_the_version_that_names_it() -> None:
         ),
         "rows, CATALOG_PROJECTION": (CATALOG_PROJECTION, _shape(PullListRow.model_json_schema())),
     } == {
-        "tables, CATALOG_SCHEMA": (6, "236abe27b464814b"),
+        "tables, CATALOG_SCHEMA": (7, "cee87f15d0dfbf47"),
         "checkpoint, CHECKPOINT_SCHEMA": (2, "4de1321ec0ef518d"),
         "rows, CATALOG_PROJECTION": (2, "327ef662914d936d"),
     }
@@ -2766,7 +2766,7 @@ def test_v3_rollback_catalog_upgrades_in_place_to_v4_wal_preserving_rows_and_sta
     LOCAL_SQLITE_POOL.close_all()
     with contextlib.closing(sqlite3.connect(_path(repository))) as db:
         assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
-        assert db.execute("PRAGMA user_version").fetchone() == (6,)
+        assert db.execute("PRAGMA user_version").fetchone() == (pull_catalog.CATALOG_SCHEMA,)
         assert db.execute("SELECT COUNT(*) FROM pulls").fetchone() == (2,)
         assert db.execute("SELECT COUNT(*) FROM pull_status").fetchone() == (1,)
     assert read_catalog(repository.home, repository.slug) == initial
@@ -2782,11 +2782,11 @@ def test_older_release_header_check_refuses_v4_wal_catalog_as_newer_cache(
     header = _path(repository).read_bytes()[:100]
     assert header[18:20] == b"\x02\x02"
     found_user_version = int.from_bytes(header[60:64])
-    assert found_user_version == 6
+    assert found_user_version == pull_catalog.CATALOG_SCHEMA
     # Replicate shipped 0.17.0 _admit order: header[18:20] != b"\x01\x01" checks user_version <= 3 FIRST.
     with pytest.raises(
         pull_catalog.NewerCatalogError,
-        match="catalog schema 6, where this release reads up to 3",
+        match=f"catalog schema {pull_catalog.CATALOG_SCHEMA}, where this release reads up to 3",
     ):
         pull_catalog._refuse_newer("catalog schema", found_user_version, 3)  # pyright: ignore[reportPrivateUsage]
 

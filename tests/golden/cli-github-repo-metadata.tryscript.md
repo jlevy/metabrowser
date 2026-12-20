@@ -1,0 +1,544 @@
+---
+sandbox: true
+path:
+  - ../fixtures/github-pull/no-gh
+  - ../../.venv/bin
+env:
+  TERM: "dumb"
+  TZ: "UTC"
+  METABROWSER_PLUGINS_DIRS: ""
+  METABROWSER_LOG_LEVEL: "WARNING"
+  GIT_CONFIG_GLOBAL: "/dev/null"
+  GIT_CONFIG_SYSTEM: "/dev/null"
+patterns:
+  TIMESTAMP: '\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z'
+  FRESH_FOR: '\d+(?:\.\d+)?'
+before: >-
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE GIT_CEILING_DIRECTORIES &&
+  mkdir -p plainroot checkout &&
+  printf 'plain folder\n' > plainroot/notes.txt &&
+  git -C checkout init -q --initial-branch=main . &&
+  printf '# Demo\n' > checkout/README.md &&
+  git -C checkout add README.md &&
+  GIT_AUTHOR_NAME='Alice' GIT_AUTHOR_EMAIL='alice@example.com' GIT_COMMITTER_NAME='Alice' GIT_COMMITTER_EMAIL='alice@example.com' GIT_AUTHOR_DATE='2026-09-16T18:00:00Z' GIT_COMMITTER_DATE='2026-09-16T18:00:00Z' git -C checkout commit -q -m 'initial commit' &&
+  git -C checkout remote add origin https://github.com/octo/demo.git &&
+  printf '{}\n' > empty.json &&
+  uv --config-file "$TRYSCRIPT_TEST_DIR/../../uv.toml" run --frozen --no-sync
+  --project "$TRYSCRIPT_TEST_DIR/../.." python "$TRYSCRIPT_TEST_DIR/../github_pull_fixture.py" . --repo-metadata-fake-gh
+---
+# Golden tests: GitHub repository standing and releases
+
+`GET /api/plugin/github/repo-metadata` answers repository standing and recent releases
+from disk alone with no network or `gh` calls.
+`POST /api/plugin/github/repo-metadata-refresh` starts a single-flight 1-point GraphQL
+(`RepoPulseMeta`) job and settles the cache row in `catalog.sqlite3` (`repo_metadata`).
+
+`tests/fixtures/github-pull/no-gh` sits first on `PATH`, so every bare `metab` command
+below fails immediately if it attempts to invoke `gh`. Only the explicit refresh call
+prepends `$PWD/fake-gh-bin` (installed by
+`github_pull_fixture.py --repo-metadata-fake-gh`) to replay the synthetic `octo/demo`
+GraphQL response.
+
+## Test: non-GitHub folder returns `not_github` on GET and 409 on POST
+
+```console
+$ metab --cache-dir home --config-dir config plainroot --api /api/plugin/github/repo-metadata
+api: /api/plugin/github/repo-metadata
+status: 200
+{
+  "state": "not_github",
+  "reason": "not_github",
+  "freshness": "absent",
+  "source": null,
+  "reader": null,
+  "fetched_at": null,
+  "fresh_for_s": 0.0,
+  "revision": null,
+  "refreshing": false,
+  "last_refresh": null,
+  "repository": null,
+  "releases": [],
+  "releases_total": null
+}
+? 0
+```
+
+```console
+$ metab --cache-dir home --config-dir config plainroot --api /api/plugin/github/repo-metadata-refresh --data empty.json
+api: /api/plugin/github/repo-metadata-refresh
+status: 409
+{
+  "error": "this server serves no GitHub repository",
+  "code": "not_github"
+}
+Error: /api/plugin/github/repo-metadata-refresh returned HTTP 409
+? 1
+```
+
+## Test: offline GET before any refresh answers `absent` without calling `gh`
+
+```console
+$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/repo-metadata
+api: /api/plugin/github/repo-metadata
+status: 200
+{
+  "state": "absent",
+  "reason": "not_cached",
+  "freshness": "absent",
+  "source": "https://github.com/octo/demo",
+  "reader": null,
+  "fetched_at": null,
+  "fresh_for_s": 0.0,
+  "revision": null,
+  "refreshing": false,
+  "last_refresh": null,
+  "repository": null,
+  "releases": [],
+  "releases_total": null
+}
+? 0
+```
+
+## Test: POST refresh fetches 1-point GraphQL standing and recent releases
+
+```console
+$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab --cache-dir home --config-dir config checkout --api /api/plugin/github/repo-metadata-refresh --data empty.json
+api: /api/plugin/github/repo-metadata-refresh
+status: 202
+{
+  "refresh": "started",
+  "repo_metadata": {
+    "state": "absent",
+    "reason": "not_cached",
+    "freshness": "absent",
+    "source": "https://github.com/octo/demo",
+    "reader": null,
+    "fetched_at": null,
+    "fresh_for_s": 0.0,
+    "revision": null,
+    "refreshing": true,
+    "last_refresh": null,
+    "repository": null,
+    "releases": [],
+    "releases_total": null
+  },
+  "status_route": "/api/plugin/github/repo-metadata"
+}
+after: /api/plugin/github/repo-metadata
+status: 200
+{
+  "state": "current",
+  "reason": null,
+  "freshness": "current",
+  "source": "https://github.com/octo/demo",
+  "reader": "gh:octo-reader",
+  "fetched_at": "[TIMESTAMP]",
+  "fresh_for_s": [FRESH_FOR],
+  "revision": "95d3d026335e4cce57903b4194c076fed8bc48b5d503bfdced2ec39b6d135d74",
+  "refreshing": false,
+  "last_refresh": {
+    "outcome": "succeeded",
+    "message": null,
+    "reset_at": null,
+    "at": "[TIMESTAMP]"
+  },
+  "repository": {
+    "type": "repository",
+    "id": "root",
+    "href": "/view/",
+    "title": "octo/demo",
+    "updated_at": "2026-09-16T18:00:00Z",
+    "actor": null,
+    "url": "https://github.com/octo/demo",
+    "standing": {
+      "stars": 42,
+      "forks": 7,
+      "watchers": 12,
+      "visibility": "public",
+      "is_private": false,
+      "is_archived": false,
+      "is_template": false,
+      "is_fork": false,
+      "parent": null,
+      "description": "A small demonstration repository.",
+      "homepage_url": "https://example.com/demo",
+      "license": {
+        "spdx_id": "MIT",
+        "name": "MIT License"
+      },
+      "topics": [
+        "git",
+        "python"
+      ],
+      "open_issues": 5,
+      "open_pull_requests": 2,
+      "default_branch": "topic",
+      "default_branch_head_oid": "c691256511d05858850bc7684ae062fea0d41132",
+      "default_branch_ci_state": "success",
+      "latest_release": {
+        "type": "release",
+        "id": "RE_kwDOdemo0002",
+        "href": "https://github.com/octo/demo/releases/tag/v1.2.0",
+        "title": "Demo 1.2.0",
+        "updated_at": "2026-09-16T15:00:00Z",
+        "actor": {
+          "name": "maintainer",
+          "login": "maintainer",
+          "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+          "is_bot": false,
+          "contributor_id": "gh:maintainer"
+        },
+        "tag_name": "v1.2.0",
+        "is_prerelease": false,
+        "is_draft": false,
+        "published_at": "2026-09-16T15:00:00Z",
+        "url": "https://github.com/octo/demo/releases/tag/v1.2.0",
+        "notes_excerpt": "Bug fixes and polish.",
+        "notes_blob_key": null
+      },
+      "releases_total": 2
+    }
+  },
+  "releases": [
+    {
+      "type": "release",
+      "id": "RE_kwDOdemo0002",
+      "href": "https://github.com/octo/demo/releases/tag/v1.2.0",
+      "title": "Demo 1.2.0",
+      "updated_at": "2026-09-16T15:00:00Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "tag_name": "v1.2.0",
+      "is_prerelease": false,
+      "is_draft": false,
+      "published_at": "2026-09-16T15:00:00Z",
+      "url": "https://github.com/octo/demo/releases/tag/v1.2.0",
+      "notes_excerpt": "Bug fixes and polish.",
+      "notes_blob_key": null
+    },
+    {
+      "type": "release",
+      "id": "RE_kwDOdemo0001",
+      "href": "https://github.com/octo/demo/releases/tag/v1.1.0",
+      "title": "Demo 1.1.0",
+      "updated_at": "2026-08-20T10:30:00Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "tag_name": "v1.1.0",
+      "is_prerelease": false,
+      "is_draft": false,
+      "published_at": "2026-08-20T10:30:00Z",
+      "url": "https://github.com/octo/demo/releases/tag/v1.1.0",
+      "notes_excerpt": "Initial public preview.",
+      "notes_blob_key": null
+    }
+  ],
+  "releases_total": 2
+}
+? 0
+```
+
+## Test: offline GET reads cached standing and releases from disk
+
+```console
+$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/repo-metadata
+api: /api/plugin/github/repo-metadata
+status: 200
+{
+  "state": "current",
+  "reason": null,
+  "freshness": "current",
+  "source": "https://github.com/octo/demo",
+  "reader": "gh:octo-reader",
+  "fetched_at": "[TIMESTAMP]",
+  "fresh_for_s": [FRESH_FOR],
+  "revision": "95d3d026335e4cce57903b4194c076fed8bc48b5d503bfdced2ec39b6d135d74",
+  "refreshing": false,
+  "last_refresh": {
+    "outcome": "succeeded",
+    "message": null,
+    "reset_at": null,
+    "at": "[TIMESTAMP]"
+  },
+  "repository": {
+    "type": "repository",
+    "id": "root",
+    "href": "/view/",
+    "title": "octo/demo",
+    "updated_at": "2026-09-16T18:00:00Z",
+    "actor": null,
+    "url": "https://github.com/octo/demo",
+    "standing": {
+      "stars": 42,
+      "forks": 7,
+      "watchers": 12,
+      "visibility": "public",
+      "is_private": false,
+      "is_archived": false,
+      "is_template": false,
+      "is_fork": false,
+      "parent": null,
+      "description": "A small demonstration repository.",
+      "homepage_url": "https://example.com/demo",
+      "license": {
+        "spdx_id": "MIT",
+        "name": "MIT License"
+      },
+      "topics": [
+        "git",
+        "python"
+      ],
+      "open_issues": 5,
+      "open_pull_requests": 2,
+      "default_branch": "topic",
+      "default_branch_head_oid": "c691256511d05858850bc7684ae062fea0d41132",
+      "default_branch_ci_state": "success",
+      "latest_release": {
+        "type": "release",
+        "id": "RE_kwDOdemo0002",
+        "href": "https://github.com/octo/demo/releases/tag/v1.2.0",
+        "title": "Demo 1.2.0",
+        "updated_at": "2026-09-16T15:00:00Z",
+        "actor": {
+          "name": "maintainer",
+          "login": "maintainer",
+          "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+          "is_bot": false,
+          "contributor_id": "gh:maintainer"
+        },
+        "tag_name": "v1.2.0",
+        "is_prerelease": false,
+        "is_draft": false,
+        "published_at": "2026-09-16T15:00:00Z",
+        "url": "https://github.com/octo/demo/releases/tag/v1.2.0",
+        "notes_excerpt": "Bug fixes and polish.",
+        "notes_blob_key": null
+      },
+      "releases_total": 2
+    }
+  },
+  "releases": [
+    {
+      "type": "release",
+      "id": "RE_kwDOdemo0002",
+      "href": "https://github.com/octo/demo/releases/tag/v1.2.0",
+      "title": "Demo 1.2.0",
+      "updated_at": "2026-09-16T15:00:00Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "tag_name": "v1.2.0",
+      "is_prerelease": false,
+      "is_draft": false,
+      "published_at": "2026-09-16T15:00:00Z",
+      "url": "https://github.com/octo/demo/releases/tag/v1.2.0",
+      "notes_excerpt": "Bug fixes and polish.",
+      "notes_blob_key": null
+    },
+    {
+      "type": "release",
+      "id": "RE_kwDOdemo0001",
+      "href": "https://github.com/octo/demo/releases/tag/v1.1.0",
+      "title": "Demo 1.1.0",
+      "updated_at": "2026-08-20T10:30:00Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "tag_name": "v1.1.0",
+      "is_prerelease": false,
+      "is_draft": false,
+      "published_at": "2026-08-20T10:30:00Z",
+      "url": "https://github.com/octo/demo/releases/tag/v1.1.0",
+      "notes_excerpt": "Initial public preview.",
+      "notes_blob_key": null
+    }
+  ],
+  "releases_total": 2
+}
+? 0
+```
+
+## Test: POST refresh while fresh returns 200 `not_due` without calling `gh`
+
+```console
+$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/repo-metadata-refresh --data empty.json
+api: /api/plugin/github/repo-metadata-refresh
+status: 200
+{
+  "refresh": "not_due",
+  "repo_metadata": {
+    "state": "current",
+    "reason": null,
+    "freshness": "current",
+    "source": "https://github.com/octo/demo",
+    "reader": "gh:octo-reader",
+    "fetched_at": "[TIMESTAMP]",
+    "fresh_for_s": [FRESH_FOR],
+    "revision": "95d3d026335e4cce57903b4194c076fed8bc48b5d503bfdced2ec39b6d135d74",
+    "refreshing": false,
+    "last_refresh": {
+      "outcome": "succeeded",
+      "message": null,
+      "reset_at": null,
+      "at": "[TIMESTAMP]"
+    },
+    "repository": {
+      "type": "repository",
+      "id": "root",
+      "href": "/view/",
+      "title": "octo/demo",
+      "updated_at": "2026-09-16T18:00:00Z",
+      "actor": null,
+      "url": "https://github.com/octo/demo",
+      "standing": {
+        "stars": 42,
+        "forks": 7,
+        "watchers": 12,
+        "visibility": "public",
+        "is_private": false,
+        "is_archived": false,
+        "is_template": false,
+        "is_fork": false,
+        "parent": null,
+        "description": "A small demonstration repository.",
+        "homepage_url": "https://example.com/demo",
+        "license": {
+          "spdx_id": "MIT",
+          "name": "MIT License"
+        },
+        "topics": [
+          "git",
+          "python"
+        ],
+        "open_issues": 5,
+        "open_pull_requests": 2,
+        "default_branch": "topic",
+        "default_branch_head_oid": "c691256511d05858850bc7684ae062fea0d41132",
+        "default_branch_ci_state": "success",
+        "latest_release": {
+          "type": "release",
+          "id": "RE_kwDOdemo0002",
+          "href": "https://github.com/octo/demo/releases/tag/v1.2.0",
+          "title": "Demo 1.2.0",
+          "updated_at": "2026-09-16T15:00:00Z",
+          "actor": {
+            "name": "maintainer",
+            "login": "maintainer",
+            "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+            "is_bot": false,
+            "contributor_id": "gh:maintainer"
+          },
+          "tag_name": "v1.2.0",
+          "is_prerelease": false,
+          "is_draft": false,
+          "published_at": "2026-09-16T15:00:00Z",
+          "url": "https://github.com/octo/demo/releases/tag/v1.2.0",
+          "notes_excerpt": "Bug fixes and polish.",
+          "notes_blob_key": null
+        },
+        "releases_total": 2
+      }
+    },
+    "releases": [
+      {
+        "type": "release",
+        "id": "RE_kwDOdemo0002",
+        "href": "https://github.com/octo/demo/releases/tag/v1.2.0",
+        "title": "Demo 1.2.0",
+        "updated_at": "2026-09-16T15:00:00Z",
+        "actor": {
+          "name": "maintainer",
+          "login": "maintainer",
+          "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+          "is_bot": false,
+          "contributor_id": "gh:maintainer"
+        },
+        "tag_name": "v1.2.0",
+        "is_prerelease": false,
+        "is_draft": false,
+        "published_at": "2026-09-16T15:00:00Z",
+        "url": "https://github.com/octo/demo/releases/tag/v1.2.0",
+        "notes_excerpt": "Bug fixes and polish.",
+        "notes_blob_key": null
+      },
+      {
+        "type": "release",
+        "id": "RE_kwDOdemo0001",
+        "href": "https://github.com/octo/demo/releases/tag/v1.1.0",
+        "title": "Demo 1.1.0",
+        "updated_at": "2026-08-20T10:30:00Z",
+        "actor": {
+          "name": "maintainer",
+          "login": "maintainer",
+          "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+          "is_bot": false,
+          "contributor_id": "gh:maintainer"
+        },
+        "tag_name": "v1.1.0",
+        "is_prerelease": false,
+        "is_draft": false,
+        "published_at": "2026-08-20T10:30:00Z",
+        "url": "https://github.com/octo/demo/releases/tag/v1.1.0",
+        "notes_excerpt": "Initial public preview.",
+        "notes_blob_key": null
+      }
+    ],
+    "releases_total": 2
+  },
+  "status_route": "/api/plugin/github/repo-metadata"
+}
+? 0
+```
+
+## Test: cache-clear removes cached standing and returns GET to `absent`
+
+```console
+$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/cache-clear --data empty.json
+api: /api/plugin/github/cache-clear
+status: 200
+{
+  "cleared": 1,
+  "source": "https://github.com/octo/demo"
+}
+? 0
+```
+
+```console
+$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/repo-metadata
+api: /api/plugin/github/repo-metadata
+status: 200
+{
+  "state": "absent",
+  "reason": "not_cached",
+  "freshness": "absent",
+  "source": "https://github.com/octo/demo",
+  "reader": null,
+  "fetched_at": null,
+  "fresh_for_s": 0.0,
+  "revision": null,
+  "refreshing": false,
+  "last_refresh": null,
+  "repository": null,
+  "releases": [],
+  "releases_total": null
+}
+? 0
+```

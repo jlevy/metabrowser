@@ -935,6 +935,21 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/plugin/github/repo-metadata",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/repo-metadata-refresh",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/plugin/github/stack",
       "methods": [
         "GET",
@@ -1255,7 +1270,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 107
+  "count": 109
 }
 ? 0
 ```
