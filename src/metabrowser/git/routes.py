@@ -385,8 +385,9 @@ async def api_git_pulse(request: Request) -> Response:
     elif window is PulseWindow.all:
         now_s = int(time.time())
     else:
-        # Quantize relative windows to the minute so ETag identity and body match exactly.
-        now_s = (int(time.time()) // 60) * 60
+        # Ceiling-quantize relative windows to the end of the current minute so ETag
+        # identity and body match while commits made earlier in the same minute stay included.
+        now_s = min(_MAX_PULSE_NOW_EPOCH, ((int(time.time()) // 60) + 1) * 60)
 
     if state is None:
         key: tuple[str, ...] | None = None

@@ -1450,8 +1450,9 @@ def test_relative_window_quantizes_now_for_etag_and_skips_memoizing_transient_ch
     repo = _init_repo(tmp_path / "repo")
     _commit(repo, "a.txt", "a\n", "c1", when="2024-12-20T10:00:00Z")
 
-    # Part 1: omitted `now` on a relative window quantizes both clock_key and bucket boundaries.
-    fake_now = [1735689605.0]  # 2025-01-01T00:00:05Z
+    # Part 1: omitted `now` on a relative window ceiling-quantizes both clock_key and buckets
+    # so ETag/body match inside the minute and fresh commits earlier in the minute stay included.
+    fake_now = [1735689605.0]  # 2025-01-01T00:00:05Z -> ceiling 2025-01-01T00:01:00Z
     monkeypatch.setattr("metabrowser.git.routes.time.time", lambda: fake_now[0])
 
     with _serving(repo) as client:
@@ -1459,7 +1460,7 @@ def test_relative_window_quantizes_now_for_etag_and_skips_memoizing_transient_ch
         assert r1.status_code == 200
         etag1 = r1.headers["etag"]
         body1 = r1.json()
-        assert body1["cadence"]["buckets"][-1]["end"] == "2025-01-01T00:00:00Z"
+        assert body1["cadence"]["buckets"][-1]["end"] == "2025-01-01T00:01:00Z"
 
         # Evict GIT_ANSWERS and advance 50s inside the same minute (:55Z): body & ETag match!
         GIT_ANSWERS.clear()
@@ -1477,7 +1478,24 @@ def test_relative_window_quantizes_now_for_etag_and_skips_memoizing_transient_ch
         r4 = client.get("/api/git/pulse?window=30d&sync=1")
         assert r4.status_code == 200
         assert r4.headers["etag"] != etag1
-        assert r4.json()["cadence"]["buckets"][-1]["end"] == "2025-01-01T00:01:00Z"
+        assert r4.json()["cadence"]["buckets"][-1]["end"] == "2025-01-01T00:02:00Z"
+
+    # Part 1b: a fresh commit made earlier in the current minute (:20Z queried at :45Z)
+    # is included in every relative window and net window churn without passing explicit `now=`.
+    fresh_repo = _init_repo(tmp_path / "fresh-minute-repo")
+    _commit(fresh_repo, "fresh.txt", "hello\n", "fresh commit", when="2025-01-01T00:00:20Z")
+    fake_now[0] = 1735689645.0  # 2025-01-01T00:00:45Z -> ceiling 2025-01-01T00:01:00Z
+    with _serving(fresh_repo) as client:
+        for win in ("24h", "7d", "30d", "90d", "1y"):
+            resp = client.get(f"/api/git/pulse?window={win}&include_churn=1&sync=1")
+            assert resp.status_code == 200, win
+            data = resp.json()
+            assert data["totals"]["commits_default"] == 1, win
+            assert data["totals"]["commits_window"] == 1, win
+            assert len(data["top_contributors"]) == 1, win
+            assert data["churn"]["state"] == "ready", win
+            assert data["churn"]["files"] == 1, win
+            assert data["churn"]["additions"] == 1, win
 
     # Part 2: transient churn failures (too_costly / git_failed) are NEVER memoized in GIT_ANSWERS.
     real_run_git_at = pulse_module.run_git_at
