@@ -316,6 +316,15 @@ $ node tests/dom/repo-pulse-session.js
     {
       "step": "B1-B2: failed refresh on unsettled snapshots preserves Retry/quiet fallback and maxPolls fails cleanly",
       "afterRetryStill500": {
+        "calls": {
+          "git": 2,
+          "metaGet": 1,
+          "metaPost": 2
+        },
+        "pulseFreshness": "stale",
+        "pulseErrorHas500": true,
+        "metaFreshness": "stale",
+        "metaErrorHas500": true,
         "standingMode": "quiet",
         "hasMetaNotice": true,
         "metaRetryText": "Retry",
@@ -324,11 +333,27 @@ $ node tests/dom/repo-pulse-session.js
         "pulseRetryText": "Retry"
       },
       "afterRefreshPoll500": {
+        "calls": {
+          "git": 3,
+          "metaGet": 2,
+          "metaPost": 3
+        },
+        "metaFreshness": "stale",
+        "metaErrorHas500": true,
         "standingMode": "quiet",
         "hasMetaNotice": true,
         "metaRetryText": "Retry"
       },
       "afterMaxPolls": {
+        "calls": {
+          "git": 3,
+          "metaGet": 3,
+          "metaPost": 0
+        },
+        "pulseFreshness": "error",
+        "pulseErrorTimedOut": true,
+        "metaFreshness": "error",
+        "metaErrorTimedOut": true,
         "standingMode": "quiet",
         "hasLoadingSkeleton": false,
         "hasPulseError": true,
@@ -337,6 +362,13 @@ $ node tests/dom/repo-pulse-session.js
         "metaRetryText": "Retry"
       },
       "afterRefreshMaxPolls": {
+        "calls": {
+          "git": 3,
+          "metaGet": 5,
+          "metaPost": 1
+        },
+        "metaFreshness": "stale",
+        "metaErrorTimedOut": true,
         "standingMode": "quiet",
         "hasMetaNotice": true,
         "metaRetryText": "Retry"

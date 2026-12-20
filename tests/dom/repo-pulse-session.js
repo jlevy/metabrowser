@@ -1939,12 +1939,16 @@ async function main() {
     // B1 Path 3: repo-metadata refresh() POST returns 202 refreshing:true, poll GET 500s -> standing quiet & panel Retry.
     let metaStage = "cold_post_500";
     let gitStage = "indexing_then_500";
-    const b1Store = storeApi.createObjectStore({ scope: { root: "/repo", revision: "rev-b1" } });
+    const b1Calls = { git: 0, metaGet: 0, metaPost: 0 };
+    const b1Store = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-b1", repository: "github.com/octo/demo" }),
+    });
     storeApi.registerPulseProjections(b1Store, {
-      fetcher: async (url, init) => {
+      fetch: async (url, init) => {
         const u = String(url);
         const method = init?.method ?? "GET";
         if (u.startsWith("/api/git/pulse")) {
+          b1Calls.git += 1;
           if (gitStage === "indexing_then_500") {
             gitStage = "fail_500";
             return makeResponse(200, {
@@ -1953,6 +1957,11 @@ async function main() {
             });
           }
           return makeResponse(500, { error: "git pulse boom" });
+        }
+        if (method === "POST") {
+          b1Calls.metaPost += 1;
+        } else {
+          b1Calls.metaGet += 1;
         }
         if (metaStage === "cold_post_500") {
           if (method === "POST") {
@@ -2010,6 +2019,11 @@ async function main() {
       b1PanelMb,
       {},
     );
+    const b1PulseProbe = b1Store.projection({
+      name: "git-pulse",
+      params: { window: "all", scope: "default", include_churn: "0", sync: "0" },
+    });
+    const b1MetaProbe = b1Store.projection({ name: "repo-metadata" });
     await new Promise((r) => setTimeout(r, 30));
     await turn();
 
@@ -2017,6 +2031,11 @@ async function main() {
     await b1PanelHandle.refresh();
     await turn();
     const afterRetryStill500 = {
+      calls: { ...b1Calls },
+      pulseFreshness: b1PulseProbe.freshness(),
+      pulseErrorHas500: String(b1PulseProbe.error()?.message ?? "").includes("500"),
+      metaFreshness: b1MetaProbe.freshness(),
+      metaErrorHas500: String(b1MetaProbe.error()?.message ?? "").includes("500"),
       standingMode: b1StandingEl.getAttribute("data-standing-mode"),
       hasMetaNotice: Boolean(b1PanelEl.querySelector(".repo-pulse-notice")),
       metaRetryText:
@@ -2032,26 +2051,40 @@ async function main() {
     await b1PanelHandle.refresh();
     await turn();
     const afterRefreshPoll500 = {
+      calls: { ...b1Calls },
+      metaFreshness: b1MetaProbe.freshness(),
+      metaErrorHas500: String(b1MetaProbe.error()?.message ?? "").includes("500"),
       standingMode: b1StandingEl.getAttribute("data-standing-mode"),
       hasMetaNotice: Boolean(b1PanelEl.querySelector(".repo-pulse-notice")),
       metaRetryText:
         b1PanelEl.querySelector(".repo-pulse-notice")?.querySelector("button")?.textContent ?? null,
     };
 
+    b1PulseProbe.release();
+    b1MetaProbe.release();
     b1StandingHandle.dispose();
     b1PanelHandle.dispose();
 
     // B2: maxPolls exhaustion calls controls.fail() on git-pulse and repo-metadata so Retry appears.
-    const b2Store = storeApi.createObjectStore({ scope: { root: "/repo", revision: "rev-b2" } });
+    const b2Calls = { git: 0, metaGet: 0, metaPost: 0 };
+    const b2Store = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-b2", repository: "github.com/octo/demo" }),
+    });
     storeApi.registerPulseProjections(b2Store, {
-      fetcher: async (url, init) => {
+      fetch: async (url, init) => {
         const u = String(url);
         const method = init?.method ?? "GET";
         if (u.startsWith("/api/git/pulse")) {
+          b2Calls.git += 1;
           return makeResponse(200, {
             is_repo: true,
             progress: { state: "indexing", commits_scanned: 1, truncated: false },
           });
+        }
+        if (method === "POST") {
+          b2Calls.metaPost += 1;
+        } else {
+          b2Calls.metaGet += 1;
         }
         const refreshingEnv = {
           state: "absent",
@@ -2091,10 +2124,20 @@ async function main() {
       b2PanelMb,
       {},
     );
-    await new Promise((r) => setTimeout(r, 60));
+    const b2PulseProbe = b2Store.projection({
+      name: "git-pulse",
+      params: { window: "all", scope: "default", include_churn: "0", sync: "0" },
+    });
+    const b2MetaProbe = b2Store.projection({ name: "repo-metadata" });
+    await new Promise((r) => setTimeout(r, 80));
     await turn();
 
     const afterMaxPolls = {
+      calls: { ...b2Calls },
+      pulseFreshness: b2PulseProbe.freshness(),
+      pulseErrorTimedOut: String(b2PulseProbe.error()?.message ?? "").includes("timed out."),
+      metaFreshness: b2MetaProbe.freshness(),
+      metaErrorTimedOut: String(b2MetaProbe.error()?.message ?? "").includes("timed out."),
       standingMode: b2StandingEl.getAttribute("data-standing-mode"),
       hasLoadingSkeleton: Boolean(b2PanelEl.querySelector(".repo-pulse-loading")),
       hasPulseError: Boolean(b2PanelEl.querySelector(".repo-pulse-error")),
@@ -2105,16 +2148,21 @@ async function main() {
         b2PanelEl.querySelector(".repo-pulse-notice")?.querySelector("button")?.textContent ?? null,
     };
 
-    // Explicit refresh() hitting maxPolls also rejects and keeps Retry visible.
-    await b2PanelHandle.refresh();
+    // Explicit refresh() hitting maxPolls also rejects (freshness="stale", error="...timed out.") and keeps Retry visible.
+    await b2MetaProbe.refresh().catch(() => {});
     await turn();
     const afterRefreshMaxPolls = {
+      calls: { ...b2Calls },
+      metaFreshness: b2MetaProbe.freshness(),
+      metaErrorTimedOut: String(b2MetaProbe.error()?.message ?? "").includes("timed out."),
       standingMode: b2StandingEl.getAttribute("data-standing-mode"),
       hasMetaNotice: Boolean(b2PanelEl.querySelector(".repo-pulse-notice")),
       metaRetryText:
         b2PanelEl.querySelector(".repo-pulse-notice")?.querySelector("button")?.textContent ?? null,
     };
 
+    b2PulseProbe.release();
+    b2MetaProbe.release();
     b2StandingHandle.dispose();
     b2PanelHandle.dispose();
 

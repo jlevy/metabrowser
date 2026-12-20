@@ -259,6 +259,11 @@ def test_unsettled_refresh_failure_and_max_polls_exhaustion(
         "B1-B2: failed refresh on unsettled snapshots preserves Retry/quiet fallback and maxPolls fails cleanly"
     ]
     assert step["afterRetryStill500"] == {
+        "calls": {"git": 2, "metaGet": 1, "metaPost": 2},
+        "pulseFreshness": "stale",
+        "pulseErrorHas500": True,
+        "metaFreshness": "stale",
+        "metaErrorHas500": True,
         "standingMode": "quiet",
         "hasMetaNotice": True,
         "metaRetryText": "Retry",
@@ -267,11 +272,19 @@ def test_unsettled_refresh_failure_and_max_polls_exhaustion(
         "pulseRetryText": "Retry",
     }
     assert step["afterRefreshPoll500"] == {
+        "calls": {"git": 3, "metaGet": 2, "metaPost": 3},
+        "metaFreshness": "stale",
+        "metaErrorHas500": True,
         "standingMode": "quiet",
         "hasMetaNotice": True,
         "metaRetryText": "Retry",
     }
     assert step["afterMaxPolls"] == {
+        "calls": {"git": 3, "metaGet": 3, "metaPost": 0},
+        "pulseFreshness": "error",
+        "pulseErrorTimedOut": True,
+        "metaFreshness": "error",
+        "metaErrorTimedOut": True,
         "standingMode": "quiet",
         "hasLoadingSkeleton": False,
         "hasPulseError": True,
@@ -280,6 +293,9 @@ def test_unsettled_refresh_failure_and_max_polls_exhaustion(
         "metaRetryText": "Retry",
     }
     assert step["afterRefreshMaxPolls"] == {
+        "calls": {"git": 3, "metaGet": 5, "metaPost": 1},
+        "metaFreshness": "stale",
+        "metaErrorTimedOut": True,
         "standingMode": "quiet",
         "hasMetaNotice": True,
         "metaRetryText": "Retry",
