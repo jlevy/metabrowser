@@ -305,6 +305,16 @@ in `/`, so neither draws a folder icon.
 | `arrowUpRight`, Lucide `arrow-up-right` | View bundle | Browser and GitHub menu actions and external-link tooltips | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `layers`, Lucide `layers` | Registry | A stack of pull requests: a stack’s row, the page’s stack button, another stack a member is in, and a link card’s stack | `static/icons.js` | `--muted` on a row, the button’s text ink on the stack button, the tooltip’s muted ink in a link card | `--icon-glyph`; the text’s `1em` in a member’s place |
 | `PERSON_GLYPH`, Lucide `circle-user-round` | View bundle | A person with no avatar, in an actor identity’s box | `static/plugin-sdk-views.js` | `--muted` | `--actor-avatar-size`, the avatar it stands in for |
+| `star`, Lucide `star` | View bundle | Repository star count in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `gitFork`, Lucide `git-fork` | View bundle | Repository fork count in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `eye`, Lucide `eye` | View bundle | Repository watcher count in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `scale`, Lucide `scale` | View bundle | Repository license indicator in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `tag`, Lucide `tag` | View bundle | Repository release or tag mark in the root view header standing line and Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `gitCommitHorizontal`, Lucide `git-commit-horizontal` | View bundle | Commit activity row mark in Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `gitBranch`, Lucide `git-branch` | View bundle | Branch activity row mark in Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `circleCheck`, Lucide `circle-check` | View bundle | Passing default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-success-text` | `--icon-glyph` |
+| `circleX`, Lucide `circle-x` | View bundle | Failing default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-error-text` | `--icon-glyph` |
+| `clock`, Lucide `clock` | View bundle | Pending default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-warning-text` | `--icon-glyph` |
 
 A pull request’s state glyph is one module’s, `pullStateIcon` in `pull-state.js`, so a
 Pulls row and its page cannot disagree

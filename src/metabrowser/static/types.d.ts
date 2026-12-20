@@ -2277,6 +2277,8 @@ type MetabrowserSdk = {
   /** Run *callback* when the page is idle, no later than *timeout* ms; returns its cancel. */
   /** Shared object store, collections, projections, views, and list host (`mb.objects`). */
   objects: MetabrowserObjectsApi;
+  /** On-demand SVG glyph for repository standing and pulse surfaces (static/plugin-sdk-views.js). */
+  pulseGlyph(name: string): string;
   /** Mount the shared SDK view-header frame (`mb-7t5s`, on-demand `view-header` bundle). */
   mountViewHeaderFrame(
     container: HTMLElement,
@@ -4065,7 +4067,52 @@ declare global {
     title: string;
     /** The metadata line's markup. */
     line: string;
+    /** Optional reserved repository standing row markup (GitHub repository root only). */
+    standingHtml?: string;
+    /** Whether to emit the reserved `.view-header-standing` row slot. */
+    hasStanding?: boolean;
   };
+  type MetabrowserRepoStandingBadge = Readonly<{
+    kind: "visibility" | "archived" | "template";
+    label: string;
+    tone: "muted" | "warning";
+  }>;
+  type MetabrowserRepoStandingCounter = Readonly<{
+    key: "stars" | "forks" | "watchers";
+    icon: "star" | "gitFork" | "eye";
+    label: string;
+    count: number;
+    display: string;
+    exact: string;
+    tooltip: string | null;
+  }>;
+  type MetabrowserRepoStandingDescription = Readonly<{
+    visible: boolean;
+    mode: "ready" | "pending" | "quiet" | "hidden";
+    badges: readonly MetabrowserRepoStandingBadge[];
+    forkParent: Readonly<{ name: string; url: string | null }> | null;
+    counters: readonly MetabrowserRepoStandingCounter[];
+    license: Readonly<{
+      label: string;
+      spdxId: string | null;
+      href: string | null;
+      tooltip: string | null;
+    }> | null;
+    latestRelease: Readonly<{
+      tagName: string;
+      title: string;
+      publishedAt: string | null;
+      publishedEpoch: number | null;
+      href: string | null;
+      isPrerelease: boolean;
+    }> | null;
+    ci: Readonly<{
+      state: string;
+      label: string;
+      tone: "success" | "error" | "warning";
+      icon: "circleCheck" | "circleX" | "clock";
+    }> | null;
+  }>;
   /** Parts for the standalone SDK view-header frame (`mb-7t5s`). */
   type MetabrowserViewHeaderFrameParts = {
     className?: string;
@@ -4164,6 +4211,9 @@ declare global {
     readonly name: string;
     readonly params?: Record<string, string> | null;
   }
+  interface MetabrowserProjectionControls {
+    update(snapshot: unknown, options?: { freshness?: MetabrowserFreshness }): void;
+  }
   interface MetabrowserProjectionSource {
     scope?: MetabrowserObjectScope;
     initial?(): unknown;
@@ -4171,6 +4221,7 @@ declare global {
     refresh?(): Promise<unknown> | unknown;
     seedObjects?(snapshot: unknown, store: MetabrowserObjectsApi): void;
     onIdle?(): void;
+    onInvalidate?(): void;
     dispose?(): void;
   }
   interface MetabrowserProjectionHandle {
@@ -4185,6 +4236,7 @@ declare global {
   type MetabrowserProjectionFactory = (
     ref: MetabrowserProjectionRef,
     store: MetabrowserObjectsApi,
+    controls?: MetabrowserProjectionControls,
   ) => MetabrowserProjectionSource;
   interface MetabrowserObjectViewContext {
     readonly shape: MetabrowserObjectShape;
@@ -6152,6 +6204,28 @@ declare global {
         container: HTMLElement,
         parts: MetabrowserViewHeaderFrameParts,
       ): MetabrowserViewHeaderFrameHandle;
+      isGithubRepoRoot(repoContext?: Window["METABROWSER_REPOSITORY_CONTEXT"]): boolean;
+      formatCompactCount(value: number, formatInteger?: (n: number) => string): string;
+      describeRepoStanding(
+        snapshot: unknown,
+        repoContext?: Window["METABROWSER_REPOSITORY_CONTEXT"],
+        options?: {
+          formatInteger?: (n: number) => string;
+          licensePath?: string | null;
+          nowMs?: number;
+        },
+      ): MetabrowserRepoStandingDescription;
+      renderRepoStandingHtml(
+        description: MetabrowserRepoStandingDescription,
+        helpers?: {
+          pulseGlyph?: (name: string) => string;
+          ageLabelHtml?: (
+            secondsSinceEpoch: number | null | undefined,
+            options?: MetabrowserAgeLabelOptions,
+          ) => string;
+          countPartsHtml?: (parts: MetabrowserCountParts) => string;
+        },
+      ): string;
     }>;
     /** Object store factory exposed by static/plugin-sdk-views.js. */
     MetabrowserObjectStore?: Readonly<{
@@ -6162,6 +6236,25 @@ declare global {
         provideRefreshPart?: (id: MetabrowserRefreshPart, fn: () => unknown) => () => void;
         maxIdleProjections?: number;
       }): MetabrowserObjectsApi;
+      registerPulseProjections(
+        store: MetabrowserObjectsApi,
+        deps?: {
+          fetch?: typeof fetch;
+          setTimeout?: typeof setTimeout;
+          clearTimeout?: typeof clearTimeout;
+          gitPollIntervalMs?: number;
+          metadataPollIntervalMs?: number;
+          maxPolls?: number;
+        },
+      ): void;
+      mountRepoStanding(
+        element: HTMLElement,
+        options?: {
+          store?: MetabrowserObjectsApi;
+          repoContext?: Window["METABROWSER_REPOSITORY_CONTEXT"];
+          fileCatalog?: MetabrowserPublicSdk["fileCatalog"] | null;
+        },
+      ): Readonly<{ dispose(): void }>;
       canonicalObjectKey(ref: MetabrowserObjectRef): string;
       canonicalParameterizedKey(ref: {
         name: string;

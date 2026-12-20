@@ -1,0 +1,409 @@
+/* Repository Pulse Overview panel (RP-1 = B).
+   Shares the Overview reading column (`--folder-overview-card-width` / `--folder-overview-text-inset`)
+   and docks its About rail into the same 15 rem wide-band track as File Overview's legend
+   and KPress's README table of contents (`overview.css`). */
+
+.repo-pulse-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: var(--body-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+}
+
+.repo-pulse-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.repo-pulse-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.repo-pulse-about {
+  min-height: var(--ui-row-height);
+}
+
+.repo-pulse-description {
+  margin: 0;
+  color: var(--text);
+  line-height: var(--ui-row-height);
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.repo-pulse-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.repo-pulse-loading > .recent-loading {
+  height: calc(var(--ui-row-height) * 4);
+  margin: 0;
+}
+
+.repo-pulse-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.repo-pulse-empty {
+  margin: 0;
+  color: var(--muted);
+}
+
+.repo-pulse-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  color: var(--muted);
+}
+
+.repo-pulse-commits-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.repo-pulse-meta-item {
+  color: var(--muted);
+}
+
+.repo-pulse-shallow-badge {
+  background: var(--viz-surface);
+  color: var(--status-warning-text);
+}
+
+.repo-pulse-counts-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  color: var(--muted);
+}
+
+.repo-pulse-count-link {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.repo-pulse-count-link:hover {
+  color: var(--link);
+  text-decoration: underline;
+}
+
+.repo-pulse-count-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.repo-pulse-count-chip {
+  color: var(--text);
+}
+
+/* Compact CSS commit-cadence sparkline (~36px tall, zero Chart.js).
+   Hover highlights the target bar without dimming neighbors (docs/design-system.md, "Charts"). */
+.repo-pulse-sparkline {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 36px;
+  padding-block: 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+.repo-pulse-spark-slot {
+  flex: 1 1 0;
+  min-width: 2px;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+
+.repo-pulse-spark-bar {
+  display: block;
+  width: 100%;
+  height: var(--bar-height, 0%);
+  border-radius: var(--radius-chrome);
+  background: var(--chart-series-info);
+  transition:
+    transform var(--viz-hover-duration) var(--viz-hover-ease),
+    filter var(--viz-hover-duration) var(--viz-hover-ease);
+}
+
+.repo-pulse-spark-bar-zero {
+  height: 2px;
+  background: var(--border);
+}
+
+.repo-pulse-spark-slot:hover > .repo-pulse-spark-bar-active {
+  transform: scaleY(1.08);
+  transform-origin: bottom;
+  filter: brightness(1.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .repo-pulse-spark-bar {
+    transition: none;
+  }
+  .repo-pulse-spark-slot:hover > .repo-pulse-spark-bar-active {
+    transform: none;
+  }
+}
+
+/* Two-column digest: Top Contributors | Recent Activity (50/50 at wide/regular, stacked narrow). */
+.repo-pulse-digest {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+  padding-block-start: 10px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+@container kpress-doc (width < 48rem) {
+  .repo-pulse-digest {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.repo-pulse-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.repo-pulse-subheading {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  color: var(--label-color);
+}
+
+.repo-pulse-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.repo-pulse-contributor-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px auto auto;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--ui-row-height);
+  padding-inline: 4px;
+  border-radius: var(--radius-chrome);
+}
+
+.repo-pulse-contributor-row:hover {
+  background: var(--hover-bg);
+}
+
+.repo-pulse-contributor-actor {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repo-pulse-share-track {
+  display: block;
+  height: 4px;
+  width: 100%;
+  background: var(--viz-surface);
+  border-radius: var(--radius-chrome);
+  overflow: hidden;
+}
+
+.repo-pulse-share-fill {
+  display: block;
+  height: 100%;
+  width: var(--share-width, 0%);
+  background: var(--chart-series-info);
+}
+
+.repo-pulse-contributor-commits {
+  color: var(--text);
+  text-align: end;
+  white-space: nowrap;
+}
+
+.repo-pulse-contributor-age {
+  color: var(--muted);
+  text-align: end;
+  white-space: nowrap;
+}
+
+.repo-pulse-activity-item {
+  min-width: 0;
+}
+
+.repo-pulse-activity-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--ui-row-height);
+  padding-inline: 4px;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: var(--radius-chrome);
+}
+
+.repo-pulse-activity-row:hover {
+  background: var(--hover-bg);
+}
+
+.repo-pulse-activity-row:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.repo-pulse-inline-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+  color: var(--muted);
+}
+
+.repo-pulse-inline-icon > svg {
+  width: 100%;
+  height: 100%;
+}
+
+.repo-pulse-activity-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repo-pulse-activity-actor {
+  flex: 0 1 auto;
+  max-width: 10ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.repo-pulse-activity-age {
+  flex: none;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Secondary About details: inline compact strip below 70 rem; aligned 15 rem right rail at >= 70 rem. */
+.repo-pulse-rail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding-block-start: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  min-width: 0;
+}
+
+.repo-pulse-rail-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.repo-pulse-rail-label {
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  color: var(--label-color);
+}
+
+.repo-pulse-rail-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text);
+}
+
+.repo-pulse-rail-link {
+  color: var(--link);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.repo-pulse-rail-link:hover {
+  text-decoration: underline;
+}
+
+.repo-pulse-rail-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.repo-pulse-topic {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--viz-border);
+  border-radius: var(--radius-tag);
+  background: var(--viz-surface);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+@media screen {
+  @container kpress-doc (width >= 70rem) {
+    .repo-pulse-body {
+      position: relative;
+      overflow-x: visible;
+    }
+
+    .repo-pulse-body .repo-pulse-rail {
+      position: absolute;
+      inset-block-start: 0;
+      inset-inline-start: calc(100% + 3rem);
+      box-sizing: border-box;
+      width: 15rem;
+      padding-inline: 1.2rem 0.7rem;
+      padding-block-start: 0;
+      border-top: 0;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 8px;
+    }
+
+    .repo-pulse-body .repo-pulse-rail-group {
+      width: 100%;
+    }
+  }
+}

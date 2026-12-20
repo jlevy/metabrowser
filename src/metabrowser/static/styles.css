@@ -5323,6 +5323,97 @@ a.tab-btn {
 .view-header-item > .view-header-sep {
   margin-inline-end: 8px;
 }
+/* Repository standing line below the root heading on GitHub repositories (RP-3 = A):
+   reserves one fixed line-unit row (`--page-header-row-height`, sharing `.page-header`'s
+   font-relative envelope) from first paint so async standing arrival never shifts the tab
+   bar or README. Never uses baseline alignment on `.view-header*` so row-baseline invariants
+   hold cleanly. */
+.view-header-standing {
+  --view-header-standing-gap: 6px;
+  --page-header-row-height: max(
+    calc(1lh + 2 * var(--btn-padding-y) + 2 * var(--btn-border-width)),
+    calc(1.5 * var(--body-font-size)),
+    var(--ui-row-height)
+  );
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 4px;
+  margin-block-start: var(--view-header-standing-gap);
+  padding-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px))
+    var(--content-padding-x);
+  min-width: 0;
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+}
+.view-header-standing-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.view-header-standing-badge-muted {
+  background: var(--viz-surface);
+  color: var(--muted);
+}
+.view-header-standing-badge-warning {
+  background: var(--viz-surface);
+  color: var(--status-warning-text);
+}
+.view-header-standing-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.view-header-standing-counter {
+  color: var(--text);
+}
+.view-header-standing-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+  color: var(--muted);
+}
+.view-header-standing-icon > svg {
+  width: 100%;
+  height: 100%;
+}
+.view-header-standing-link {
+  color: inherit;
+  text-decoration: none;
+}
+.view-header-standing-link:hover {
+  color: var(--link);
+  text-decoration: underline;
+}
+.view-header-standing-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.view-header-standing-ci-success,
+.view-header-standing-ci-success > .view-header-standing-icon {
+  color: var(--status-success-text);
+}
+.view-header-standing-ci-error,
+.view-header-standing-ci-error > .view-header-standing-icon {
+  color: var(--status-error-text);
+}
+.view-header-standing-ci-warning,
+.view-header-standing-ci-warning > .view-header-standing-icon {
+  color: var(--status-warning-text);
+}
+.view-header-standing-pending {
+  --loading-block-inline-size: min(100%, 18rem);
+}
+.view-header-standing-pending > .recent-loading {
+  height: var(--ui-row-height);
+  margin: 0;
+}
 /* A page's external counterpart, its View on GitHub button (plugin-sdk-views.js,
    `counterpartButton`; docs/design-system.md, "View on GitHub"): a split button, a joined
    chip group of the link, the provider's mark and label, and a chevron that opens a menu

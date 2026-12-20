@@ -97,9 +97,9 @@ const MEASURE = `(() => {
       }),
     { name: "Details", x: textX(view.querySelector(".file-type-summary-details-toggle")) },
   ];
-  const headings = [...view.querySelectorAll(".folder-overview-panel-heading")].map(
-    (heading) => heading.getBoundingClientRect().x,
-  );
+  const headings = [
+    ...view.querySelectorAll(".folder-overview-panel:not([hidden]) > .folder-overview-panel-heading"),
+  ].map((heading) => heading.getBoundingClientRect().x);
   const card = view.querySelector(".folder-overview-panel-document .kpress-doc");
   return {
     paneX: pane.getBoundingClientRect().x,

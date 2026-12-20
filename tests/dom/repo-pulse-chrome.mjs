@@ -1,0 +1,689 @@
+// Root `.view-header-standing` (RP-3 = A) and `Repository Pulse` Overview panel (RP-1 = B)
+// verified in real headless Chrome against live `metab` servers (GitHub checkout, local-only
+// Git repository, and plain folder).
+//
+//   node tests/dom/repo-pulse-chrome.mjs <profile dir> <plan json>
+//
+// Checks in both light and dark themes:
+// - Root `.view-header-standing` renders stars, forks, watchers, license, release, CI with
+//   zero layout shift of `.tab-bar` and `README` before vs after async `repo-metadata` arrival.
+// - `Repository Pulse` renders above expanded `File Overview` and `README`, both individually
+//   collapsible, aligned to `--file-tab-padding-x` / `--folder-overview-card-width`.
+// - Wide-band (`>= 70rem`) 15 rem right rail aligns with File Overview's legend rail and
+//   clears KPress's README TOC; narrow band stacks cleanly with zero horizontal overflow.
+// - Avatar `<img>` DOM identity is preserved across async projection refresh repaints.
+// - Local-only Git root degrades cleanly offline with zero GitHub metadata requests; plain
+//   folder hides `repo.pulse` with zero pulse or metadata requests.
+import assert from "node:assert/strict";
+import path from "node:path";
+
+const HERE = import.meta.dirname;
+const { launchBrowser, driver } = await import(
+  path.resolve(HERE, "../../explorations/performance-loop/transitions-recorder.mjs")
+);
+
+const [profileDir, planJson] = process.argv.slice(2);
+if (!profileDir || !planJson) {
+  throw new Error("usage: repo-pulse-chrome.mjs <profile dir> <plan json>");
+}
+
+const { githubBase, localGitBase, plainFolderBase, budgets } = JSON.parse(planJson);
+const TOLERANCE_PX = 0.5;
+const AVATAR_SVG_B64 = Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#4f6d9a"/></svg>',
+  "utf8",
+).toString("base64");
+
+function phase(name) {
+  process.stderr.write(`phase ${name} ${Math.round(performance.now())}\n`);
+}
+
+async function within(name, budget, work) {
+  const message = `phase ${name} ran out of its ${budget} s budget`;
+  let timer;
+  const expired = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), budget * 1000);
+  });
+  try {
+    const value = await Promise.race([work(message), expired]);
+    phase(name);
+    return value;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const COMMITTED_OVERVIEW = `(() => {
+  const pane = document.querySelector(".preview-pane");
+  if (!pane || pane.querySelector(":scope > .preview-file-stage")) {
+    return null;
+  }
+  const tab = pane.querySelector(":scope > .tab-bar > .tab-btn.active");
+  const view = pane.querySelector(':scope > [data-active-view="true"]');
+  return tab && view && tab.dataset.tab === view.dataset.tabContent ? { pane, tab, view } : null;
+})()`;
+
+const MEASURE_GITHUB_LAYOUT = `(() => {
+  const textX = (el) => {
+    if (!el) return null;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (n.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP),
+    });
+    const text = walker.nextNode();
+    if (!text) return null;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    return range.getClientRects()[0]?.x ?? null;
+  };
+  const shown = ${COMMITTED_OVERVIEW};
+  if (!shown) return null;
+  const { pane, tab, view } = shown;
+  const standing = pane.querySelector(":scope > .view-header .view-header-standing");
+  const tabBar = pane.querySelector(":scope > .tab-bar");
+  const visiblePanels = [...view.querySelectorAll(".folder-overview-panel")].filter((p) => !p.hidden);
+  const panelInfo = visiblePanels.map((p) => {
+    const heading = p.querySelector(":scope > .folder-overview-panel-heading");
+    const toggle = p.querySelector(":scope > .folder-overview-panel-heading .folder-overview-panel-toggle");
+    const body = p.querySelector(":scope > .folder-overview-panel-body");
+    const hRect = heading?.getBoundingClientRect();
+    const bRect = body?.getBoundingClientRect();
+    return {
+      label: toggle?.textContent?.trim() ?? "",
+      expanded: toggle?.getAttribute("aria-expanded") ?? null,
+      textX: textX(toggle),
+      headingRight: hRect ? hRect.right : null,
+      bodyHeight: bRect ? bRect.height : null,
+    };
+  });
+  const readmeProse = view.querySelector(".folder-overview-panel-document .kpress-prose");
+  const readmeCard = view.querySelector(".folder-overview-panel-document .kpress-long-text");
+  const pulseRail = view.querySelector(".repo-pulse-body .repo-pulse-rail");
+  const pulseMain = view.querySelector(".repo-pulse-body .repo-pulse-main");
+  const legendRail = view.querySelector(".file-overview-body .file-type-summary-share");
+  const readmeToc = view.querySelector(".folder-overview-panel-document .kpress-toc");
+  const standingRect = standing?.getBoundingClientRect() ?? null;
+  const tabBarRect = tabBar?.getBoundingClientRect() ?? null;
+  const readmeRect = readmeProse?.getBoundingClientRect() ?? null;
+  const cardRect = readmeCard?.getBoundingClientRect() ?? null;
+  const pulseRailRect = pulseRail && !pulseRail.hidden ? pulseRail.getBoundingClientRect() : null;
+  const pulseMainRect = pulseMain?.getBoundingClientRect() ?? null;
+  const legendRailRect = legendRail?.getBoundingClientRect() ?? null;
+  const tocRect = readmeToc?.getBoundingClientRect() ?? null;
+  const starsEl = standing?.querySelector('[data-standing-counter="stars"]');
+  const ciEl = standing?.querySelector("[data-standing-ci]");
+  const firstBar = view.querySelector(".repo-pulse-spark-bar");
+  const rootStyle = getComputedStyle(document.documentElement);
+  return {
+    theme: document.documentElement.getAttribute("data-theme") || "light",
+    paneOverflowPx: pane.scrollWidth - pane.clientWidth,
+    tabX: textX(tab),
+    standingMode: standing?.getAttribute("data-standing-mode") ?? null,
+    standingText: standing?.textContent?.replace(/\\s+/g, " ").trim() ?? "",
+    starsTip: starsEl?.getAttribute("data-tip-text") ?? null,
+    ciState: ciEl?.getAttribute("data-standing-ci") ?? null,
+    standingHeight: standingRect ? standingRect.height : null,
+    tabBarTop: tabBarRect ? tabBarRect.top : null,
+    readmeTop: readmeRect ? readmeRect.top : null,
+    cardRight: cardRect ? cardRect.right : null,
+    panels: panelInfo,
+    pulseRail: pulseRailRect
+      ? {
+          left: pulseRailRect.left,
+          right: pulseRailRect.right,
+          top: pulseRailRect.top,
+          bottom: pulseRailRect.bottom,
+          width: pulseRailRect.width,
+        }
+      : null,
+    pulseMainBottom: pulseMainRect ? pulseMainRect.bottom : null,
+    legendRail: legendRailRect
+      ? {
+          left: legendRailRect.left,
+          right: legendRailRect.right,
+          top: legendRailRect.top,
+          bottom: legendRailRect.bottom,
+          width: legendRailRect.width,
+        }
+      : null,
+    tocRail: tocRect
+      ? {
+          left: tocRect.left,
+          top: tocRect.top,
+          bottom: tocRect.bottom,
+          width: tocRect.width,
+        }
+      : null,
+    sparklineBars: view.querySelectorAll(".repo-pulse-spark-bar").length,
+    contributorRows: view.querySelectorAll(".repo-pulse-contributor-row").length,
+    recentRows: view.querySelectorAll(".repo-pulse-activity-row").length,
+    descriptionText: view.querySelector(".repo-pulse-description")?.textContent?.trim() ?? null,
+    colors: {
+      bg: getComputedStyle(document.body).backgroundColor,
+      text: getComputedStyle(document.body).color,
+      barBg: firstBar ? getComputedStyle(firstBar).backgroundColor : null,
+      ciColor: ciEl ? getComputedStyle(ciEl).color : null,
+      remPx: Number.parseFloat(rootStyle.fontSize),
+    },
+  };
+})()`;
+
+phase("imported");
+const browser = await within("chrome", budgets.chrome, () =>
+  launchBrowser({
+    profileDir,
+    width: 1920,
+    height: 900,
+    extraArgs: process.platform === "linux" ? ["--no-sandbox"] : [],
+    endpointTimeoutMs: budgets.chrome * 1000,
+  }),
+);
+const d = driver(browser);
+const cdp = browser.page;
+
+async function navigate(url) {
+  await cdp.send("Page.navigate", { url });
+}
+
+async function resize(width, height) {
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width,
+    height,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+}
+
+function reach(name, expression) {
+  return within(name, budgets[name], async (message) => {
+    const ok = await d.waitFor(expression, Math.max(1000, (budgets[name] - 2) * 1000));
+    if (!ok) {
+      const diag = await d
+        .evaluate(`(() => ({
+          url: location.href,
+          hasStage: Boolean(document.querySelector(".preview-pane > .preview-file-stage")),
+          standingMode: document.querySelector(".view-header-standing")?.getAttribute("data-standing-mode") ?? null,
+          standingHtml: document.querySelector(".view-header-standing")?.innerHTML?.slice(0, 120) ?? null,
+          repoCtx: window.METABROWSER_REPOSITORY_CONTEXT ?? null,
+          contributors: document.querySelectorAll(".repo-pulse-contributor-row").length,
+          hasLegend: Boolean(document.querySelector(".file-overview-body .file-type-summary-legend-item")),
+          hasToc: Boolean(document.querySelector(".folder-overview-panel-document .kpress-toc")),
+          hasDesc: Boolean(document.querySelector(".repo-pulse-description")),
+          hasTopic: Boolean(document.querySelector(".repo-pulse-rail:not([hidden]) .repo-pulse-topic")),
+          panels: [...document.querySelectorAll(".folder-overview-panel")].map((p) => ({
+            hidden: p.hidden,
+            label: p.querySelector(".folder-overview-panel-toggle")?.textContent?.trim() ?? null,
+          })),
+        }))()`)
+        .catch((err) => ({ evalError: String(err) }));
+      assert.fail(
+        `${message} (diag=${JSON.stringify(diag)}, exceptions=${JSON.stringify(browser.exceptions)})`,
+      );
+    }
+  });
+}
+
+let failure = null;
+const report = {};
+
+try {
+  await cdp.send("Network.enable");
+  const recordedUrls = [];
+  cdp.on("Network.requestWillBeSent", (params) => {
+    recordedUrls.push(params.request.url);
+  });
+
+  // Intercept `repo-metadata-refresh` on the first GitHub load so we capture exact layout
+  // BEFORE async standing arrives, fulfill avatars locally, and optionally augment `/api/git/pulse`
+  // during the dedicated avatar image preservation check.
+  let holdMetadataPost = true;
+  /** @type {string[]} */
+  const heldPostRequestIds = [];
+  let augmentPulseWithAvatar = false;
+  let avatarPulseRevision = 0;
+
+  cdp.on("Fetch.requestPaused", async (params) => {
+    const url = params.request.url;
+    try {
+      if (url.startsWith("https://avatars.githubusercontent.com/")) {
+        await cdp.send("Fetch.fulfillRequest", {
+          requestId: params.requestId,
+          responseCode: 200,
+          responseHeaders: [
+            { name: "content-type", value: "image/svg+xml" },
+            { name: "access-control-allow-origin", value: "*" },
+            { name: "cache-control", value: "public, max-age=3600" },
+          ],
+          body: AVATAR_SVG_B64,
+        });
+        return;
+      }
+      if (url.includes("/api/plugin/github/repo-metadata-refresh") && holdMetadataPost) {
+        heldPostRequestIds.push(params.requestId);
+        return;
+      }
+      if (url.includes("/api/git/pulse") && augmentPulseWithAvatar && params.responseStatusCode) {
+        const bodyRes = await cdp.send("Fetch.getResponseBody", {
+          requestId: params.requestId,
+        });
+        const raw = bodyRes.base64Encoded
+          ? Buffer.from(bodyRes.body, "base64").toString("utf8")
+          : bodyRes.body;
+        const parsed = JSON.parse(raw);
+        avatarPulseRevision += 1;
+        parsed.generation = `avatar-check-${avatarPulseRevision}`;
+        if (parsed.totals && typeof parsed.totals.commits_default === "number") {
+          parsed.totals.commits_default += avatarPulseRevision;
+        }
+        if (Array.isArray(parsed.top_contributors) && parsed.top_contributors.length > 0) {
+          parsed.top_contributors[0].actor = {
+            ...parsed.top_contributors[0].actor,
+            avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+          };
+          parsed.top_contributors[0].commits =
+            (parsed.top_contributors[0].commits || 1) + avatarPulseRevision;
+        }
+        await cdp.send("Fetch.fulfillRequest", {
+          requestId: params.requestId,
+          responseCode: params.responseStatusCode,
+          responseHeaders: (params.responseHeaders || []).filter(
+            (h) => !/^content-(length|encoding)$/i.test(h.name),
+          ),
+          body: Buffer.from(JSON.stringify(parsed), "utf8").toString("base64"),
+        });
+        return;
+      }
+      if (params.responseStatusCode) {
+        await cdp.send("Fetch.continueResponse", { requestId: params.requestId });
+      } else {
+        await cdp.send("Fetch.continueRequest", { requestId: params.requestId });
+      }
+    } catch {
+      // Ignore requests abandoned on navigation.
+    }
+  });
+
+  await cdp.send("Fetch.enable", {
+    patterns: [
+      { urlPattern: "https://avatars.githubusercontent.com/*", requestStage: "Request" },
+      { urlPattern: "*/api/plugin/github/repo-metadata-refresh*", requestStage: "Request" },
+      { urlPattern: "*/api/git/pulse*", requestStage: "Response" },
+    ],
+  });
+
+  // ── 1. GitHub checkout root: cold paint -> async standing arrival (zero shift) ──
+  await cdp.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-color-scheme", value: "light" }],
+  });
+  await within("github_nav", budgets.nav, () => navigate(`${githubBase}/view/`));
+  await reach(
+    "github_before_standing",
+    `(() => {
+      const shown = ${COMMITTED_OVERVIEW};
+      if (!shown) return false;
+      const standing = shown.pane.querySelector(":scope > .view-header .view-header-standing");
+      const hasStanding = Boolean(standing && standing.getAttribute("data-standing-mode") === "pending");
+      const hasPulseReady = shown.view.querySelectorAll(".repo-pulse-contributor-row").length >= 5;
+      const hasLegend = Boolean(shown.view.querySelector(".file-overview-body .file-type-summary-legend-item"));
+      const hasToc = Boolean(shown.view.querySelector(".folder-overview-panel-document .kpress-toc"));
+      return hasStanding && hasPulseReady && hasLegend && hasToc;
+    })()`,
+  );
+  await d.evaluate("document.fonts.ready");
+  await d.frames(2);
+  const beforeStanding = await d.evaluate(MEASURE_GITHUB_LAYOUT);
+  assert.ok(beforeStanding, "failed to measure GitHub layout before standing arrival");
+
+  // Release held background refresh POST and wait for live standing + rail settlement.
+  holdMetadataPost = false;
+  for (const id of heldPostRequestIds.splice(0)) {
+    await cdp.send("Fetch.continueRequest", { requestId: id });
+  }
+  await reach(
+    "github_after_standing",
+    `(() => {
+      const shown = ${COMMITTED_OVERVIEW};
+      if (!shown) return false;
+      const standing = shown.pane.querySelector(":scope > .view-header .view-header-standing");
+      const ready = standing?.getAttribute("data-standing-mode") === "ready";
+      const hasDesc = Boolean(shown.view.querySelector(".repo-pulse-description"));
+      const hasRail = Boolean(shown.view.querySelector(".repo-pulse-rail:not([hidden]) .repo-pulse-topic"));
+      return Boolean(ready && hasDesc && hasRail);
+    })()`,
+  );
+  await d.frames(2);
+  const afterLight = await d.evaluate(MEASURE_GITHUB_LAYOUT);
+  assert.ok(afterLight, "failed to measure GitHub layout after standing arrival");
+
+  // Zero layout shift assertions (standing height, tabBarTop, readmeTop).
+  assert.ok(
+    Math.abs(afterLight.standingHeight - beforeStanding.standingHeight) <= TOLERANCE_PX,
+    `standing height shifted: ${beforeStanding.standingHeight} -> ${afterLight.standingHeight}`,
+  );
+  assert.ok(
+    Math.abs(afterLight.tabBarTop - beforeStanding.tabBarTop) <= TOLERANCE_PX,
+    `tab bar shifted on standing arrival: ${beforeStanding.tabBarTop} -> ${afterLight.tabBarTop}`,
+  );
+  assert.ok(
+    Math.abs(afterLight.readmeTop - beforeStanding.readmeTop) <= TOLERANCE_PX,
+    `README shifted on standing arrival: ${beforeStanding.readmeTop} -> ${afterLight.readmeTop}`,
+  );
+
+  // Standing content checks.
+  for (const token of ["Public", "12.4k", "342", "1.1k", "MIT", "v1.2.0", "Passing"]) {
+    assert.ok(
+      afterLight.standingText.includes(token),
+      `expected standing text to contain ${token}, got: ${afterLight.standingText}`,
+    );
+  }
+  assert.equal(afterLight.starsTip, "12,400 stars");
+  assert.equal(afterLight.ciState, "success");
+
+  // Panel ordering (RP-1 = B), default expansion, and alignment checks.
+  assert.deepEqual(
+    afterLight.panels.map((p) => p.label),
+    ["Repository Pulse", "File Overview", "README"],
+  );
+  assert.equal(afterLight.panels[0].expanded, "true");
+  assert.equal(afterLight.panels[1].expanded, "true");
+  assert.ok(afterLight.panels[0].bodyHeight > 80);
+  assert.ok(afterLight.panels[1].bodyHeight > 80);
+  for (const panel of afterLight.panels) {
+    assert.ok(
+      Math.abs(panel.textX - afterLight.tabX) <= TOLERANCE_PX,
+      `${panel.label} textX ${panel.textX} drifted from tabX ${afterLight.tabX}`,
+    );
+    assert.ok(
+      Math.abs(panel.headingRight - afterLight.cardRight) <= TOLERANCE_PX,
+      `${panel.label} headingRight ${panel.headingRight} drifted from cardRight ${afterLight.cardRight}`,
+    );
+  }
+
+  // Wide-band 15 rem right rail aligns with File Overview's legend rail and clears KPress TOC.
+  assert.ok(afterLight.pulseRail && afterLight.legendRail && afterLight.tocRail);
+  const expectedRailPx = 15 * afterLight.colors.remPx;
+  assert.ok(
+    Math.abs(afterLight.pulseRail.width - expectedRailPx) <= 1.0,
+    `pulse rail width ${afterLight.pulseRail.width} != 15rem (${expectedRailPx})`,
+  );
+  assert.ok(
+    Math.abs(afterLight.pulseRail.left - afterLight.legendRail.left) <= TOLERANCE_PX,
+    `pulse rail left ${afterLight.pulseRail.left} != legend rail left ${afterLight.legendRail.left}`,
+  );
+  assert.ok(
+    Math.abs(afterLight.pulseRail.width - afterLight.legendRail.width) <= TOLERANCE_PX,
+    `pulse rail width ${afterLight.pulseRail.width} != legend rail width ${afterLight.legendRail.width}`,
+  );
+  assert.ok(
+    afterLight.pulseRail.bottom <= afterLight.tocRail.top + TOLERANCE_PX,
+    `pulse rail bottom ${afterLight.pulseRail.bottom} collided with README TOC top ${afterLight.tocRail.top}`,
+  );
+  assert.ok(afterLight.sparklineBars > 0, "expected cadence sparkline bars");
+  assert.equal(afterLight.contributorRows, 5, "expected 5 top contributors");
+
+  // ── 2. Independent collapsibility of Repository Pulse and File Overview ──
+  await within("collapse_toggle", budgets.interact, async () => {
+    await d.evaluate(`(() => {
+      const toggles = [...document.querySelectorAll(".folder-overview-panel:not([hidden]) .folder-overview-panel-toggle")];
+      toggles[0].click();
+    })()`);
+    assert.ok(
+      await d.waitFor(
+        `(() => {
+          const panels = [...document.querySelectorAll(".folder-overview-panel:not([hidden])")];
+          const b0 = panels[0].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
+          const b1 = panels[1].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
+          return panels[0].querySelector(".folder-overview-panel-toggle").getAttribute("aria-expanded") === "false" && b0 < 1 && b1 > 50;
+        })()`,
+        budgets.interact * 1000,
+      ),
+      "Repository Pulse did not collapse independently",
+    );
+    await d.evaluate(`(() => {
+      const toggles = [...document.querySelectorAll(".folder-overview-panel:not([hidden]) .folder-overview-panel-toggle")];
+      toggles[0].click();
+      toggles[1].click();
+    })()`);
+    assert.ok(
+      await d.waitFor(
+        `(() => {
+          const panels = [...document.querySelectorAll(".folder-overview-panel:not([hidden])")];
+          const b0 = panels[0].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
+          const b1 = panels[1].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
+          return panels[0].querySelector(".folder-overview-panel-toggle").getAttribute("aria-expanded") === "true" && b0 > 50 && b1 < 1;
+        })()`,
+        budgets.interact * 1000,
+      ),
+      "File Overview did not collapse independently",
+    );
+    await d.evaluate(`(() => {
+      const toggles = [...document.querySelectorAll(".folder-overview-panel:not([hidden]) .folder-overview-panel-toggle")];
+      toggles[1].click();
+    })()`);
+    assert.ok(
+      await d.waitFor(
+        `(() => {
+          const panels = [...document.querySelectorAll(".folder-overview-panel:not([hidden])")];
+          return panels[1].querySelector(".folder-overview-panel-body").getBoundingClientRect().height > 50;
+        })()`,
+        budgets.interact * 1000,
+      ),
+      "File Overview did not re-expand",
+    );
+  });
+
+  // ── 3. Standing persists across root tabs (Overview -> Treemap -> Overview) ──
+  await within("treemap_tab", budgets.interact, async () => {
+    await d.evaluate(
+      `document.querySelector('.preview-pane > .tab-bar > .tab-btn[data-tab="treemap"]')?.click()`,
+    );
+    assert.ok(
+      await d.waitFor(
+        `(() => {
+          const active = document.querySelector(".preview-pane > .tab-bar > .tab-btn.active");
+          const standing = document.querySelector(".preview-pane > .view-header .view-header-standing");
+          return active?.dataset.tab === "treemap" && standing?.textContent?.includes("12.4k");
+        })()`,
+        budgets.interact * 1000,
+      ),
+      "root standing did not stay visible on Treemap tab",
+    );
+    await d.evaluate(
+      `document.querySelector('.preview-pane > .tab-bar > .tab-btn[data-tab="overview"]')?.click()`,
+    );
+    assert.ok(
+      await d.waitFor(
+        `document.querySelector(".preview-pane > .tab-bar > .tab-btn.active")?.dataset.tab === "overview"`,
+        budgets.interact * 1000,
+      ),
+      "did not switch back to Overview tab",
+    );
+  });
+
+  // ── 4. Dark theme check & narrow-band stacking check ──
+  await cdp.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-color-scheme", value: "dark" }],
+  });
+  await d.evaluate(`(() => {
+    document.documentElement.classList.remove("theme-anim");
+    document.documentElement.setAttribute("data-theme", "dark");
+  })()`);
+  await d.frames(2);
+  const afterDark = await d.evaluate(MEASURE_GITHUB_LAYOUT);
+  assert.notEqual(
+    afterDark.colors.bg,
+    afterLight.colors.bg,
+    "dark theme background must differ from light",
+  );
+  assert.notEqual(
+    afterDark.colors.text,
+    afterLight.colors.text,
+    "dark theme text ink must differ from light",
+  );
+  assert.ok(
+    Math.abs(afterDark.pulseRail.left - afterDark.legendRail.left) <= TOLERANCE_PX,
+    "dark theme pulse rail drifted from legend rail",
+  );
+
+  // Switch back to light and check narrow-band (900px) stacking with 0 horizontal overflow.
+  await cdp.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-color-scheme", value: "light" }],
+  });
+  await d.evaluate(`document.documentElement.setAttribute("data-theme", "light")`);
+  await resize(900, 900);
+  await d.frames(2);
+  const narrow = await d.evaluate(MEASURE_GITHUB_LAYOUT);
+  assert.ok(narrow.paneOverflowPx <= 1, `narrow pane overflowed by ${narrow.paneOverflowPx}px`);
+  assert.ok(
+    narrow.pulseRail && narrow.pulseRail.top >= narrow.pulseMainBottom - 1.5,
+    `narrow pulse rail did not stack below main (${narrow.pulseRail?.top} < ${narrow.pulseMainBottom})`,
+  );
+  await resize(1920, 900);
+  await d.frames(2);
+
+  // ── 5. Avatar <img> identity preservation across async refresh repaint ──
+  await within("avatar_repaint", budgets.interact, async () => {
+    augmentPulseWithAvatar = true;
+    await d.evaluate(`(() => {
+      const h = window.metabrowser.objects.projection({
+        name: "git-pulse",
+        params: { window: "all", scope: "default", include_churn: "0", sync: "0" },
+      });
+      return h.refresh().finally(() => h.release());
+    })()`);
+    assert.ok(
+      await d.waitFor(
+        `(() => {
+          const img = document.querySelector(".repo-pulse-contributors-list img");
+          return Boolean(img && img.complete && img.naturalWidth > 0);
+        })()`,
+        budgets.interact * 1000,
+      ),
+      "contributor avatar image did not load",
+    );
+    const beforeCommitsText = await d.evaluate(`(() => {
+      window.__pulseAvatarImgBefore = document.querySelector(".repo-pulse-contributors-list img");
+      return document.querySelector(".repo-pulse-commits-btn")?.textContent?.trim() ?? "";
+    })()`);
+    await d.evaluate(`(() => {
+      const h = window.metabrowser.objects.projection({
+        name: "git-pulse",
+        params: { window: "all", scope: "default", include_churn: "0", sync: "0" },
+      });
+      return h.refresh().finally(() => h.release());
+    })()`);
+    await d.frames(2);
+    const avatarCheck = await d.evaluate(`(() => {
+      const img = document.querySelector(".repo-pulse-contributors-list img");
+      return {
+        preserved: Boolean(img && img === window.__pulseAvatarImgBefore),
+        complete: Boolean(img && img.complete && img.naturalWidth > 0),
+        afterCommitsText: document.querySelector(".repo-pulse-commits-btn")?.textContent?.trim() ?? "",
+      };
+    })()`);
+    augmentPulseWithAvatar = false;
+    assert.equal(avatarCheck.preserved, true, "avatar <img> node was recreated on repaint");
+    assert.equal(avatarCheck.complete, true, "avatar <img> lost decoded state after repaint");
+    assert.notEqual(
+      avatarCheck.afterCommitsText,
+      beforeCommitsText,
+      "commit count did not update on pulse refresh",
+    );
+    report.avatarPreserved = avatarCheck;
+  });
+
+  // ── 6. Local-only Git repo degrades cleanly offline (0 GitHub metadata requests) ──
+  recordedUrls.length = 0;
+  await within("local_git_nav", budgets.nav, () => navigate(`${localGitBase}/view/`));
+  await reach(
+    "local_git_ready",
+    `(() => {
+      const shown = ${COMMITTED_OVERVIEW};
+      if (!shown) return false;
+      const hasContributors = shown.view.querySelectorAll(".repo-pulse-contributor-row").length >= 2;
+      const hasLegend = Boolean(shown.view.querySelector(".file-overview-body .file-type-summary-legend-item"));
+      return hasContributors && hasLegend;
+    })()`,
+  );
+  const localCheck = await d.evaluate(`(() => {
+    const shown = ${COMMITTED_OVERVIEW};
+    return {
+      hasStanding: Boolean(shown.pane.querySelector(".view-header-standing")),
+      hasNotice: Boolean(shown.view.querySelector(".repo-pulse-notice")),
+      panels: [...shown.view.querySelectorAll(".folder-overview-panel:not([hidden]) .folder-overview-panel-toggle")]
+        .map((el) => el.textContent.trim()),
+      commitsText: shown.view.querySelector(".repo-pulse-commits-btn")?.textContent?.trim() ?? "",
+      sparklineBars: shown.view.querySelectorAll(".repo-pulse-spark-bar").length,
+    };
+  })()`);
+  const localGithubReqs = recordedUrls.filter((u) =>
+    u.includes("/api/plugin/github/repo-metadata"),
+  );
+  assert.equal(localCheck.hasStanding, false, "local-only Git repo should not emit standing row");
+  assert.equal(
+    localCheck.hasNotice,
+    false,
+    "local-only Git repo should show no GitHub error notice",
+  );
+  assert.deepEqual(localCheck.panels, ["Repository Pulse", "File Overview", "README"]);
+  assert.equal(
+    localGithubReqs.length,
+    0,
+    `local-only Git repo made GitHub metadata requests: ${localGithubReqs}`,
+  );
+
+  // ── 7. Plain folder hides repo.pulse with 0 pulse & 0 metadata requests ──
+  recordedUrls.length = 0;
+  await within("plain_folder_nav", budgets.nav, () => navigate(`${plainFolderBase}/view/`));
+  await reach(
+    "plain_folder_ready",
+    `(() => {
+      const shown = ${COMMITTED_OVERVIEW};
+      if (!shown) return false;
+      const hasReadme = Boolean(shown.view.querySelector(".folder-overview-panel-document .kpress-prose p"));
+      const hasRollup = Boolean(shown.view.querySelector(".file-type-summary-details-toggle"));
+      return hasReadme && hasRollup;
+    })()`,
+  );
+  const plainCheck = await d.evaluate(`(() => {
+    const shown = ${COMMITTED_OVERVIEW};
+    return {
+      hasStanding: Boolean(shown.pane.querySelector(".view-header-standing")),
+      panels: [...shown.view.querySelectorAll(".folder-overview-panel:not([hidden]) .folder-overview-panel-toggle")]
+        .map((el) => el.textContent.trim()),
+    };
+  })()`);
+  const plainPulseReqs = recordedUrls.filter(
+    (u) => u.includes("/api/git/pulse") || u.includes("/api/plugin/github/repo-metadata"),
+  );
+  assert.equal(plainCheck.hasStanding, false, "plain folder should not emit standing row");
+  assert.deepEqual(plainCheck.panels, ["File Overview", "README"]);
+  assert.equal(
+    plainPulseReqs.length,
+    0,
+    `plain folder made unexpected pulse/metadata requests: ${plainPulseReqs}`,
+  );
+
+  report.githubShift = {
+    standingHeightDelta: Math.abs(afterLight.standingHeight - beforeStanding.standingHeight),
+    tabBarTopDelta: Math.abs(afterLight.tabBarTop - beforeStanding.tabBarTop),
+    readmeTopDelta: Math.abs(afterLight.readmeTop - beforeStanding.readmeTop),
+  };
+  report.themes = { light: afterLight.colors, dark: afterDark.colors };
+  report.localCheck = localCheck;
+  report.plainCheck = plainCheck;
+  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+} catch (error) {
+  failure = error;
+} finally {
+  try {
+    await within("closed", budgets.closed, () => browser.close());
+  } catch (error) {
+    if (!failure) {
+      failure = error;
+    }
+  }
+}
+
+if (failure) {
+  throw failure;
+}

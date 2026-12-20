@@ -192,6 +192,13 @@
           > .file-overview-body
           .file-type-summary-legend:not([hidden])
       )
+      > *,
+    .preview-pane:has(
+        > .folder-overview-host[data-active-view="true"]
+          .folder-overview-panel:not(.folder-overview-panel-collapsed)
+          > .repo-pulse-body
+          .repo-pulse-rail:not([hidden])
+      )
       > * {
       --reading-unit: calc(var(--doc-measure) + 2 * 2.5rem + 3rem + 15rem);
     }

@@ -407,9 +407,23 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
         pad_top = _px(tokens["--view-header-padding-top"])
         pad_bottom = _px(tokens["--view-header-padding-bottom"])
         assert abs(heading["top"] - eyebrow["bottom"]) <= TOLERANCE_PX, name
-        assert abs(header["bottom"] - heading["bottom"] - pad_bottom) <= TOLERANCE_PX, (
-            f"{name}: heading {heading}, header {header}"
-        )
+        standing = page["standing"]
+        if result["kind"] == "root":
+            assert standing is not None, f"{name}: root GitHub header missing standing slot"
+            assert standing["height"] >= page["standingRowHeight"] - TOLERANCE_PX > 0, (
+                f"{name}: standing {standing} row {page['standingRowHeight']}"
+            )
+            assert abs(standing["top"] - heading["bottom"] - page["standingGap"]) <= TOLERANCE_PX, (
+                f"{name}: standing {standing} heading {heading} gap {page['standingGap']}"
+            )
+            assert abs(header["bottom"] - standing["bottom"] - pad_bottom) <= TOLERANCE_PX, (
+                f"{name}: standing {standing}, header {header}"
+            )
+        else:
+            assert standing is None, f"{name}: non-root header unexpectedly drew standing slot"
+            assert abs(header["bottom"] - heading["bottom"] - pad_bottom) <= TOLERANCE_PX, (
+                f"{name}: heading {heading}, header {header}"
+            )
         assert abs(bar["top"] - header["bottom"]) <= TOLERANCE_PX, name
         assert heading["top"] - TOLERANCE_PX <= line["top"], f"{name}: line {line}"
         assert line["bottom"] <= heading["bottom"] + TOLERANCE_PX, f"{name}: line {line}"
@@ -545,6 +559,12 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
                 f"{name}: {heading}"
             )
             one_line = eyebrow["height"] + pad_top + title_line + pad_bottom
+            if kind == "root":
+                assert standing is not None
+                assert abs(standing["height"] - page["standingRowHeight"]) <= TOLERANCE_PX, (
+                    f"{name}: standing {standing} row {page['standingRowHeight']}"
+                )
+                one_line += page["standingGap"] + standing["height"]
             assert abs(header["height"] - one_line) <= TOLERANCE_PX, f"{name}: {header}"
 
         # Every item is whole inside the header, the age last, after each value the session
@@ -561,7 +581,16 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
                 assert _after_name(after), f"{name} {step}: the line left the name's line"
             if not (_after_name(page) and _after_name(after)):
                 continue
-            for key in ("header", "eyebrow", "heading", "title", "end", "button", "bar"):
+            for key in (
+                "header",
+                "eyebrow",
+                "heading",
+                "standing",
+                "title",
+                "end",
+                "button",
+                "bar",
+            ):
                 moved = _moved(page[key], after[key])
                 assert moved <= TOLERANCE_PX, f"{name} {step}: {key} moved {moved} px"
             for key in ("left", "top", "height"):

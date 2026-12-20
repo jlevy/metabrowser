@@ -146,6 +146,9 @@
      */
     function viewHeaderHtml(parts) {
       const counterpart = window.METABROWSER_REPOSITORY_CONTEXT ? " data-counterpart" : "";
+      const standing = parts.hasStanding
+        ? `<div class="view-header-standing page-header-line" data-repo-standing>${parts.standingHtml ?? ""}</div>`
+        : "";
       return (
         `<div class="file-header view-header${parts.className ? ` ${parts.className}` : ""}" data-path="${esc(parts.path)}" data-kbd-badge-anchor>` +
         `<div class="view-header-eyebrow">${parts.eyebrow}</div>` +
@@ -156,6 +159,7 @@
         `<div class="view-header-line page-header-line">${parts.line}</div>` +
         "</div>" +
         "</div>" +
+        standing +
         `<span class="view-header-end"${counterpart}></span>` +
         "</div>"
       );
@@ -191,6 +195,21 @@
     function renderFolderHeader(data) {
       const path = typeof data.path === "string" ? data.path : "";
       const dir = data.dir && typeof data.dir === "object" ? data.dir : null;
+      const hasStanding = path === "" && isGithubRepoRoot(window.METABROWSER_REPOSITORY_CONTEXT);
+      let standingHtml = "";
+      if (hasStanding) {
+        const cachedRepo = window.metabrowser?.objects?.get({ type: "repository", id: "root" });
+        if (cachedRepo) {
+          const desc = describeRepoStanding(cachedRepo, window.METABROWSER_REPOSITORY_CONTEXT, {
+            formatInteger: window.metabrowser?.formatInteger,
+          });
+          standingHtml = renderRepoStandingHtml(desc, {
+            pulseGlyph: window.metabrowser?.pulseGlyph,
+            ageLabelHtml: window.metabrowser?.ageLabelHtml,
+            countPartsHtml: window.MetabrowserFormatters?.countPartsHtml,
+          });
+        }
+      }
       return viewHeaderHtml({
         className: "folder-header",
         path: path,
@@ -198,6 +217,8 @@
         iconHtml: folderGlyphHtml(path),
         title: viewHeaderName(path),
         line: `<span class="folder-header-summary">${dir ? folderHeaderSummaryHtml(dir) : ""}</span>`,
+        hasStanding,
+        standingHtml,
       });
     }
 
@@ -346,6 +367,449 @@
       .replaceAll(">", "&gt;")
       .replaceAll('"', "&quot;")
       .replaceAll("'", "&#39;");
+  }
+
+  /**
+   * Whether *repoContext* names the root of a GitHub repository (not a served subfolder).
+   *
+   * @param {Window["METABROWSER_REPOSITORY_CONTEXT"]} [repoContext]
+   * @returns {boolean}
+   */
+  function isGithubRepoRoot(repoContext) {
+    const ctx = repoContext !== undefined ? repoContext : window.METABROWSER_REPOSITORY_CONTEXT;
+    if (!ctx || typeof ctx !== "object") {
+      return false;
+    }
+    const prefix = typeof ctx.served_prefix === "string" ? ctx.served_prefix : "";
+    return (
+      prefix === "" &&
+      typeof ctx.owner === "string" &&
+      ctx.owner.length > 0 &&
+      typeof ctx.name === "string" &&
+      ctx.name.length > 0
+    );
+  }
+
+  /**
+   * Keep only absolute `http:` or `https:` URLs; reject scripts, data URIs, and control bytes.
+   *
+   * @param {unknown} raw
+   * @returns {string | null}
+   */
+  function safeHttpUrl(raw) {
+    if (typeof raw !== "string") {
+      return null;
+    }
+    const trimmed = raw.trim();
+    if (!trimmed || /\p{Cc}/u.test(trimmed)) {
+      return null;
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return null;
+      }
+      return parsed.href;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Default integer grouping when `mb.formatInteger` is not supplied (browserless tests).
+   *
+   * @param {number} value
+   * @returns {string}
+   */
+  function fallbackFormatInteger(value) {
+    const n = Math.trunc(Number.isFinite(value) ? value : 0);
+    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+
+  /**
+   * Format a non-negative integer compactly (`42`, `1.2k`, `12.4k`, `1.3M`) using the SDK's
+   * integer formatter for values under 1,000 and clean one-decimal suffixes above.
+   *
+   * @param {number} value
+   * @param {(n: number) => string} [formatInteger]
+   * @returns {string}
+   */
+  function formatCompactCount(value, formatInteger) {
+    const fmt =
+      formatInteger ?? window.MetabrowserFormatters?.formatInteger ?? fallbackFormatInteger;
+    const n = Math.max(0, Math.trunc(Number.isFinite(value) ? value : 0));
+    if (n < 1000) {
+      return fmt(n);
+    }
+    if (n < 1_000_000) {
+      const scaled = Math.round(n / 100) / 10;
+      if (scaled >= 1000) {
+        return "1M";
+      }
+      const text = scaled % 1 === 0 ? String(Math.trunc(scaled)) : scaled.toFixed(1);
+      return `${text}k`;
+    }
+    const millions = Math.round(n / 100_000) / 10;
+    const text = millions % 1 === 0 ? String(Math.trunc(millions)) : millions.toFixed(1);
+    return `${text}M`;
+  }
+
+  /** @param {unknown} raw @returns {number | null} */
+  function parseUtcEpochSeconds(raw) {
+    if (typeof raw !== "string" || !raw.trim()) {
+      return null;
+    }
+    const ms = Date.parse(raw);
+    return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+  }
+
+  /** @param {string} path */
+  function encodeRepoPath(path) {
+    return path
+      .split("/")
+      .map((segment) => encodeURIComponent(segment))
+      .join("/");
+  }
+
+  /**
+   * Pure description of the root `.view-header-standing` line (`RP-3 = A`) from either a
+   * `GET /api/plugin/github/repo-metadata` envelope or a canonical `mb.objects` repository
+   * record. Never invents zero counts when standing is absent or signed out.
+   *
+   * @param {unknown} snapshot
+   * @param {Window["METABROWSER_REPOSITORY_CONTEXT"]} [repoContext]
+   * @param {{
+   *   formatInteger?: (n: number) => string,
+   *   licensePath?: string | null,
+   *   nowMs?: number,
+   * }} [options]
+   * @returns {MetabrowserRepoStandingDescription}
+   */
+  function describeRepoStanding(snapshot, repoContext, options = {}) {
+    const fmt =
+      options.formatInteger ?? window.MetabrowserFormatters?.formatInteger ?? fallbackFormatInteger;
+    const env =
+      snapshot && typeof snapshot === "object"
+        ? /** @type {Record<string, unknown>} */ (snapshot)
+        : null;
+    /** @type {Record<string, unknown> | null} */
+    let standing = null;
+    if (env) {
+      if (env.standing && typeof env.standing === "object") {
+        standing = /** @type {Record<string, unknown>} */ (env.standing);
+      } else if (env.repository && typeof env.repository === "object") {
+        const repoObj = /** @type {Record<string, unknown>} */ (env.repository);
+        if (repoObj.standing && typeof repoObj.standing === "object") {
+          standing = /** @type {Record<string, unknown>} */ (repoObj.standing);
+        }
+      }
+    }
+
+    const githubRoot = isGithubRepoRoot(repoContext);
+    if (!githubRoot && standing === null) {
+      return Object.freeze({
+        visible: false,
+        mode: "hidden",
+        badges: Object.freeze([]),
+        forkParent: null,
+        counters: Object.freeze([]),
+        license: null,
+        latestRelease: null,
+        ci: null,
+      });
+    }
+
+    if (standing === null) {
+      const state = typeof env?.state === "string" ? env.state : "";
+      const reason = typeof env?.reason === "string" ? env.reason : "";
+      const refreshing = env?.refreshing === true;
+      const lastRefresh =
+        env?.last_refresh && typeof env.last_refresh === "object"
+          ? /** @type {Record<string, unknown>} */ (env.last_refresh)
+          : null;
+      if (state === "not_github") {
+        return Object.freeze({
+          visible: false,
+          mode: "hidden",
+          badges: Object.freeze([]),
+          forkParent: null,
+          counters: Object.freeze([]),
+          license: null,
+          latestRelease: null,
+          ci: null,
+        });
+      }
+      const pending =
+        env === null ||
+        refreshing ||
+        (state === "absent" && reason === "not_cached" && lastRefresh === null);
+      return Object.freeze({
+        visible: true,
+        mode: pending ? "pending" : "quiet",
+        badges: Object.freeze([]),
+        forkParent: null,
+        counters: Object.freeze([]),
+        license: null,
+        latestRelease: null,
+        ci: null,
+      });
+    }
+
+    /** @type {MetabrowserRepoStandingBadge[]} */
+    const badges = [];
+    const vis = typeof standing.visibility === "string" ? standing.visibility.toLowerCase() : "";
+    if (vis === "public" || vis === "private" || vis === "internal") {
+      badges.push(
+        Object.freeze({
+          kind: "visibility",
+          label: vis.charAt(0).toUpperCase() + vis.slice(1),
+          tone: "muted",
+        }),
+      );
+    } else if (typeof standing.is_private === "boolean") {
+      badges.push(
+        Object.freeze({
+          kind: "visibility",
+          label: standing.is_private ? "Private" : "Public",
+          tone: "muted",
+        }),
+      );
+    }
+    if (standing.is_archived === true) {
+      badges.push(Object.freeze({ kind: "archived", label: "Archived", tone: "warning" }));
+    }
+    if (standing.is_template === true) {
+      badges.push(Object.freeze({ kind: "template", label: "Template", tone: "muted" }));
+    }
+
+    let forkParent = null;
+    if (standing.is_fork === true && standing.parent && typeof standing.parent === "object") {
+      const parentObj = /** @type {Record<string, unknown>} */ (standing.parent);
+      const name = typeof parentObj.name === "string" ? parentObj.name.trim() : "";
+      if (name) {
+        forkParent = Object.freeze({ name, url: safeHttpUrl(parentObj.url) });
+      }
+    }
+
+    /** @type {MetabrowserRepoStandingCounter[]} */
+    const counters = [];
+    /** @type {readonly [ "stars" | "forks" | "watchers", "star" | "gitFork" | "eye", string, string ][]} */
+    const counterSpecs = [
+      ["stars", "star", "star", "stars"],
+      ["forks", "gitFork", "fork", "forks"],
+      ["watchers", "eye", "watcher", "watchers"],
+    ];
+    for (const [key, icon, singular, plural] of counterSpecs) {
+      const rawCount = standing[key];
+      if (typeof rawCount === "number" && Number.isFinite(rawCount) && rawCount >= 0) {
+        const count = Math.trunc(rawCount);
+        const label = count === 1 ? singular : plural;
+        const exact = fmt(count);
+        const display = formatCompactCount(count, fmt);
+        counters.push(
+          Object.freeze({
+            key,
+            icon,
+            label,
+            count,
+            display,
+            exact,
+            tooltip: count >= 1000 ? `${exact} ${label}` : null,
+          }),
+        );
+      }
+    }
+
+    let license = null;
+    if (standing.license && typeof standing.license === "object") {
+      const licObj = /** @type {Record<string, unknown>} */ (standing.license);
+      const rawSpdx = typeof licObj.spdx_id === "string" ? licObj.spdx_id.trim() : "";
+      const spdxId = rawSpdx && rawSpdx.toUpperCase() !== "NOASSERTION" ? rawSpdx : null;
+      const licName = typeof licObj.name === "string" ? licObj.name.trim() : "";
+      const label = spdxId ?? licName;
+      if (label) {
+        const licensePath =
+          typeof options.licensePath === "string" && options.licensePath.trim()
+            ? options.licensePath.trim()
+            : null;
+        const href = licensePath ? `/view/${encodeRepoPath(licensePath)}` : null;
+        license = Object.freeze({
+          label,
+          spdxId,
+          href,
+          tooltip: licName && licName !== label ? licName : null,
+        });
+      }
+    }
+
+    let latestRelease = null;
+    if (standing.latest_release && typeof standing.latest_release === "object") {
+      const rel = /** @type {Record<string, unknown>} */ (standing.latest_release);
+      const tagName = typeof rel.tag_name === "string" ? rel.tag_name.trim() : "";
+      if (tagName) {
+        const publishedAt =
+          typeof rel.published_at === "string" && rel.published_at
+            ? rel.published_at
+            : typeof rel.updated_at === "string" && rel.updated_at
+              ? rel.updated_at
+              : null;
+        latestRelease = Object.freeze({
+          tagName,
+          title: typeof rel.title === "string" && rel.title.trim() ? rel.title.trim() : tagName,
+          publishedAt,
+          publishedEpoch: parseUtcEpochSeconds(publishedAt),
+          href: safeHttpUrl(rel.url ?? rel.href),
+          isPrerelease: rel.is_prerelease === true,
+        });
+      }
+    }
+
+    let ci = null;
+    const rawCi =
+      typeof standing.default_branch_ci_state === "string"
+        ? standing.default_branch_ci_state.trim().toLowerCase()
+        : "";
+    if (rawCi === "success") {
+      ci = Object.freeze({
+        state: "success",
+        label: "Passing",
+        tone: /** @type {const} */ ("success"),
+        icon: /** @type {const} */ ("circleCheck"),
+      });
+    } else if (rawCi === "failure" || rawCi === "error") {
+      ci = Object.freeze({
+        state: rawCi,
+        label: "Failing",
+        tone: /** @type {const} */ ("error"),
+        icon: /** @type {const} */ ("circleX"),
+      });
+    } else if (rawCi === "pending" || rawCi === "expected") {
+      ci = Object.freeze({
+        state: rawCi,
+        label: "Pending",
+        tone: /** @type {const} */ ("warning"),
+        icon: /** @type {const} */ ("clock"),
+      });
+    }
+
+    return Object.freeze({
+      visible: true,
+      mode: "ready",
+      badges: Object.freeze(badges),
+      forkParent,
+      counters: Object.freeze(counters),
+      license,
+      latestRelease,
+      ci,
+    });
+  }
+
+  /**
+   * Render a ready repository standing description to markup for synchronous frame-0 paint
+   * when `mb.objects` already holds cached standing.
+   *
+   * @param {MetabrowserRepoStandingDescription} desc
+   * @param {{
+   *   pulseGlyph?: (name: string) => string,
+   *   ageLabelHtml?: (secondsSinceEpoch: number | null | undefined, options?: MetabrowserAgeLabelOptions) => string,
+   *   countPartsHtml?: (parts: MetabrowserCountParts) => string,
+   * }} [helpers]
+   * @returns {string}
+   */
+  function renderRepoStandingHtml(desc, helpers = {}) {
+    if (desc.mode !== "ready") {
+      return "";
+    }
+    const glyph = helpers.pulseGlyph ?? (() => "");
+    const paintCount =
+      helpers.countPartsHtml ??
+      ((parts) =>
+        parts
+          .map((part) =>
+            typeof part === "string"
+              ? escapeHtml(part)
+              : "number" in part
+                ? `<strong>${escapeHtml(part.number)}</strong>`
+                : "separator" in part
+                  ? escapeHtml(part.separator)
+                  : "punctuation" in part
+                    ? escapeHtml(part.punctuation)
+                    : "",
+          )
+          .join(""));
+    const sepHtml = `<span class="view-header-standing-sep">${paintCount([{ separator: "·", spoken: ", " }])}</span>`;
+
+    /** @type {string[]} */
+    const chunks = [];
+    if (desc.badges.length > 0) {
+      chunks.push(
+        `<span class="view-header-standing-badges">${desc.badges
+          .map(
+            (badge) =>
+              `<span class="file-header-badge view-header-standing-badge view-header-standing-badge-${escapeHtml(badge.tone)}">${escapeHtml(badge.label)}</span>`,
+          )
+          .join("")}</span>`,
+      );
+    }
+
+    /** @type {string[]} */
+    const items = [];
+    if (desc.forkParent) {
+      const parentHtml = desc.forkParent.url
+        ? `<a class="view-header-standing-link" href="${escapeHtml(desc.forkParent.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(desc.forkParent.name)}</a>`
+        : escapeHtml(desc.forkParent.name);
+      items.push(
+        `<span class="view-header-standing-item view-header-standing-fork">Forked from ${parentHtml}</span>`,
+      );
+    }
+    for (const counter of desc.counters) {
+      const tip = counter.tooltip ? ` data-tip-text="${escapeHtml(counter.tooltip)}"` : "";
+      items.push(
+        `<span class="view-header-standing-item view-header-standing-counter view-header-standing-${escapeHtml(counter.key)}" data-standing-counter="${escapeHtml(counter.key)}"${tip}>` +
+          `<span class="view-header-standing-icon" aria-hidden="true">${glyph(counter.icon)}</span>` +
+          paintCount([{ number: counter.display }, ` ${counter.label}`]) +
+          "</span>",
+      );
+    }
+    if (desc.license) {
+      const tip = desc.license.tooltip
+        ? ` data-tip-text="${escapeHtml(desc.license.tooltip)}"`
+        : "";
+      const licInner = desc.license.href
+        ? `<a class="view-header-standing-link" href="${escapeHtml(desc.license.href)}">${escapeHtml(desc.license.label)}</a>`
+        : escapeHtml(desc.license.label);
+      items.push(
+        `<span class="view-header-standing-item view-header-standing-license"${tip}>` +
+          `<span class="view-header-standing-icon" aria-hidden="true">${glyph("scale")}</span>` +
+          `${licInner}</span>`,
+      );
+    }
+    if (desc.latestRelease) {
+      const tagInner = desc.latestRelease.href
+        ? `<a class="view-header-standing-link" href="${escapeHtml(desc.latestRelease.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(desc.latestRelease.tagName)}</a>`
+        : `<span>${escapeHtml(desc.latestRelease.tagName)}</span>`;
+      const age =
+        desc.latestRelease.publishedEpoch !== null && typeof helpers.ageLabelHtml === "function"
+          ? helpers.ageLabelHtml(desc.latestRelease.publishedEpoch, { style: "relative" })
+          : "";
+      items.push(
+        '<span class="view-header-standing-item view-header-standing-release">' +
+          `<span class="view-header-standing-icon" aria-hidden="true">${glyph("tag")}</span>` +
+          `${tagInner}${age ? ` ${age}` : ""}</span>`,
+      );
+    }
+    if (desc.ci) {
+      items.push(
+        `<span class="view-header-standing-item view-header-standing-ci view-header-standing-ci-${escapeHtml(desc.ci.tone)}" data-standing-ci="${escapeHtml(desc.ci.state)}">` +
+          `<span class="view-header-standing-icon" aria-hidden="true">${glyph(desc.ci.icon)}</span>` +
+          `${escapeHtml(desc.ci.label)}</span>`,
+      );
+    }
+
+    if (chunks.length > 0 && items.length > 0) {
+      return `${chunks.join("")}${sepHtml}${items.join(sepHtml)}`;
+    }
+    return [...chunks, ...items].join(sepHtml);
   }
 
   /**
@@ -562,5 +1026,9 @@
     create,
     mountFrame,
     renderFrameHtml,
+    isGithubRepoRoot,
+    formatCompactCount,
+    describeRepoStanding,
+    renderRepoStandingHtml,
   });
 })();

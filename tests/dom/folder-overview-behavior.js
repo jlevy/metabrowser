@@ -137,11 +137,40 @@ global.window = { METABROWSER_SETTINGS: {} };
   const builtInOrder = [
     { id: "folder.readme", placement: "content" },
     { id: "folder.file-overview", placement: "summary" },
+    { id: "repo.pulse", placement: "summary", order: -10 },
   ].sort(registryModule.comparePanels);
   check(
-    "File Overview precedes content panels in deterministic panel order",
-    builtInOrder.map((panel) => panel.id).join(",") === "folder.file-overview,folder.readme",
+    "Repository Pulse precedes File Overview which precedes content panels in deterministic order",
+    builtInOrder.map((panel) => panel.id).join(",") ===
+      "repo.pulse,folder.file-overview,folder.readme",
   );
+  const tieOrder = [
+    { id: "z.panel", placement: "summary", order: 0 },
+    { id: "a.panel", placement: "summary" },
+    { id: "m.panel", placement: "summary", order: -5 },
+  ].sort(registryModule.comparePanels);
+  check(
+    "panel order sorts numerically before id tie-breaking",
+    tieOrder.map((panel) => panel.id).join(",") === "m.panel,a.panel,z.panel",
+  );
+  let badOrderRejected = 0;
+  for (const badOrder of [Number.NaN, Number.POSITIVE_INFINITY, "1"]) {
+    try {
+      registryModule.validatePanelSpec({
+        label: "Bad",
+        placement: "summary",
+        presentation: "surface",
+        order: badOrder,
+        resolve: () => null,
+        mount: () => {},
+      });
+    } catch (error) {
+      if (error instanceof TypeError) {
+        badOrderRejected += 1;
+      }
+    }
+  }
+  check("panel order rejects non-finite or non-numeric values", badOrderRejected === 3);
 
   const readmePanelSource = fs.readFileSync(
     path.join(repoRoot, "src/metabrowser/builtin_plugins/folder/readme-panel.js"),
