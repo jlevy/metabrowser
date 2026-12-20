@@ -57,6 +57,7 @@ from metabrowser.git.tree_source import git_revision_subject
 from metabrowser.home import METABROWSER_CACHE_DIR_ENV
 from metabrowser.server import app
 from metabrowser.source import attach_subject, reset_source_session
+from tests.loop_gate import held_until
 from tests.required_tools import needs_git
 
 pytestmark = needs_git
@@ -1948,7 +1949,7 @@ def test_ephemeral_ready_bounded_and_cancel_pulse_location_cross_thread(
                     served_ref="main",
                 )
                 assert resp.progress.state is PulseProgressState.indexing
-                await asyncio.to_thread(cancelled.wait, 5.0)
+                await held_until(cancelled, 5.0)
 
         try:
             asyncio.run(run_loop())
