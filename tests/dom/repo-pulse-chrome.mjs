@@ -622,6 +622,13 @@ try {
   });
 
   // ── 6. Local-only Git repo degrades cleanly offline (0 GitHub metadata requests) ──
+  // Unload `githubBase` before clearing `recordedUrls` and scope network checks to the
+  // target server origin so late SSE/refresh work from the previous origin cannot bleed in.
+  await navigate("about:blank");
+  assert.ok(
+    await d.waitFor(`location.href === "about:blank"`, budgets.nav * 1000),
+    "did not unload GitHub page to about:blank",
+  );
   recordedUrls.length = 0;
   await within("local_git_nav", budgets.nav, () => navigate(`${localGitBase}/view/`));
   await reach(
@@ -645,8 +652,8 @@ try {
       sparklineBars: shown.view.querySelectorAll(".repo-pulse-spark-bar").length,
     };
   })()`);
-  const localGithubReqs = recordedUrls.filter((u) =>
-    u.includes("/api/plugin/github/repo-metadata"),
+  const localGithubReqs = recordedUrls.filter(
+    (u) => u.startsWith(localGitBase) && u.includes("/api/plugin/github/repo-metadata"),
   );
   assert.equal(localCheck.hasStanding, false, "local-only Git repo should not emit standing row");
   assert.equal(
@@ -658,10 +665,15 @@ try {
   assert.equal(
     localGithubReqs.length,
     0,
-    `local-only Git repo made GitHub metadata requests: ${localGithubReqs}`,
+    `local-only Git repo (${localGitBase}) made GitHub metadata requests: ${localGithubReqs}`,
   );
 
   // ── 7. Plain folder hides repo.pulse with 0 pulse & 0 metadata requests ──
+  await navigate("about:blank");
+  assert.ok(
+    await d.waitFor(`location.href === "about:blank"`, budgets.nav * 1000),
+    "did not unload local Git page to about:blank",
+  );
   recordedUrls.length = 0;
   await within("plain_folder_nav", budgets.nav, () => navigate(`${plainFolderBase}/view/`));
   await reach(
@@ -683,14 +695,16 @@ try {
     };
   })()`);
   const plainPulseReqs = recordedUrls.filter(
-    (u) => u.includes("/api/git/pulse") || u.includes("/api/plugin/github/repo-metadata"),
+    (u) =>
+      u.startsWith(plainFolderBase) &&
+      (u.includes("/api/git/pulse") || u.includes("/api/plugin/github/repo-metadata")),
   );
   assert.equal(plainCheck.hasStanding, false, "plain folder should not emit standing row");
   assert.deepEqual(plainCheck.panels, ["File Overview", "README"]);
   assert.equal(
     plainPulseReqs.length,
     0,
-    `plain folder made unexpected pulse/metadata requests: ${plainPulseReqs}`,
+    `plain folder (${plainFolderBase}) made unexpected pulse/metadata requests: ${plainPulseReqs}`,
   );
 
   report.githubShift = {
