@@ -250,3 +250,37 @@ def test_topic_cap_treemap_refresh_href_tally_and_row_replacement(
         "rowOrderIds": ["git:u1", "git:u2"],
         "secondContributorImgPreserved": True,
     }
+
+
+def test_unsettled_refresh_failure_and_max_polls_exhaustion(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "B1-B2: failed refresh on unsettled snapshots preserves Retry/quiet fallback and maxPolls fails cleanly"
+    ]
+    assert step["afterRetryStill500"] == {
+        "standingMode": "quiet",
+        "hasMetaNotice": True,
+        "metaRetryText": "Retry",
+        "hasLoadingSkeleton": False,
+        "hasPulseError": True,
+        "pulseRetryText": "Retry",
+    }
+    assert step["afterRefreshPoll500"] == {
+        "standingMode": "quiet",
+        "hasMetaNotice": True,
+        "metaRetryText": "Retry",
+    }
+    assert step["afterMaxPolls"] == {
+        "standingMode": "quiet",
+        "hasLoadingSkeleton": False,
+        "hasPulseError": True,
+        "pulseRetryText": "Retry",
+        "hasMetaNotice": True,
+        "metaRetryText": "Retry",
+    }
+    assert step["afterRefreshMaxPolls"] == {
+        "standingMode": "quiet",
+        "hasMetaNotice": True,
+        "metaRetryText": "Retry",
+    }

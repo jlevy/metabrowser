@@ -312,6 +312,35 @@ $ node tests/dom/repo-pulse-session.js
         ],
         "secondContributorImgPreserved": true
       }
+    },
+    {
+      "step": "B1-B2: failed refresh on unsettled snapshots preserves Retry/quiet fallback and maxPolls fails cleanly",
+      "afterRetryStill500": {
+        "standingMode": "quiet",
+        "hasMetaNotice": true,
+        "metaRetryText": "Retry",
+        "hasLoadingSkeleton": false,
+        "hasPulseError": true,
+        "pulseRetryText": "Retry"
+      },
+      "afterRefreshPoll500": {
+        "standingMode": "quiet",
+        "hasMetaNotice": true,
+        "metaRetryText": "Retry"
+      },
+      "afterMaxPolls": {
+        "standingMode": "quiet",
+        "hasLoadingSkeleton": false,
+        "hasPulseError": true,
+        "pulseRetryText": "Retry",
+        "hasMetaNotice": true,
+        "metaRetryText": "Retry"
+      },
+      "afterRefreshMaxPolls": {
+        "standingMode": "quiet",
+        "hasMetaNotice": true,
+        "metaRetryText": "Retry"
+      }
     }
   ]
 }

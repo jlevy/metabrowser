@@ -1885,14 +1885,13 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       void pulseHandle.refresh().catch(() => {});
     }
     const pulseSnap = pulseHandle.get() ?? null;
-    const pulseError = pulseHandle.freshness() === "error" ? (pulseHandle.error() ?? true) : null;
+    const pulseError = pulseHandle.error() ?? (pulseHandle.freshness() === "error" ? true : null);
     const metaSnap =
       metadataHandle?.get() ??
       (isGithub ? (mb.objects.get({ type: "repository", id: "root" }) ?? null) : null);
-    const metadataError =
-      metadataHandle && metadataHandle.freshness() === "error"
-        ? (metadataHandle.error() ?? true)
-        : null;
+    const metadataError = metadataHandle
+      ? (metadataHandle.error() ?? (metadataHandle.freshness() === "error" ? true : null))
+      : null;
     const pullsRows = pullsHandle ? pullsHandle.rows() : [];
     const pullsSnap = pullsHandle && pullsRows.length > 0 ? { rows: pullsRows } : null;
 

@@ -1931,6 +1931,202 @@ async function main() {
     });
   }
 
+  // ── Step 9 (B1 & B2): failed refresh on unsettled snapshots preserves Retry/quiet fallback + maxPolls fails cleanly ──
+  {
+    // B1 Path 1: cold GET returns absent/not_cached, auto-POST 500s -> clicking Retry while POST still 500s
+    // leaves freshness="stale" with error set; standing must stay quiet and panel must keep Retry.
+    // B1 Path 2: git-pulse read returns indexing, explicit refresh() 500s -> panel must show error+Retry (not skeleton).
+    // B1 Path 3: repo-metadata refresh() POST returns 202 refreshing:true, poll GET 500s -> standing quiet & panel Retry.
+    let metaStage = "cold_post_500";
+    let gitStage = "indexing_then_500";
+    const b1Store = storeApi.createObjectStore({ scope: { root: "/repo", revision: "rev-b1" } });
+    storeApi.registerPulseProjections(b1Store, {
+      fetcher: async (url, init) => {
+        const u = String(url);
+        const method = init?.method ?? "GET";
+        if (u.startsWith("/api/git/pulse")) {
+          if (gitStage === "indexing_then_500") {
+            gitStage = "fail_500";
+            return makeResponse(200, {
+              is_repo: true,
+              progress: { state: "indexing", commits_scanned: 5, truncated: false },
+            });
+          }
+          return makeResponse(500, { error: "git pulse boom" });
+        }
+        if (metaStage === "cold_post_500") {
+          if (method === "POST") {
+            return makeResponse(500, { error: "post boom" });
+          }
+          return makeResponse(200, {
+            state: "absent",
+            reason: "not_cached",
+            refreshing: false,
+            last_refresh: null,
+            repository: null,
+            releases: [],
+          });
+        }
+        if (metaStage === "poll_500") {
+          if (method === "POST") {
+            return makeResponse(202, {
+              refresh: "started",
+              repo_metadata: {
+                state: "absent",
+                reason: "not_cached",
+                refreshing: true,
+                last_refresh: null,
+                repository: null,
+                releases: [],
+              },
+            });
+          }
+          return makeResponse(500, { error: "poll get boom" });
+        }
+        return makeResponse(500, { error: "unexpected" });
+      },
+      gitPollIntervalMs: 1000,
+      metadataPollIntervalMs: 5,
+    });
+
+    const b1Doc = createMiniDocument("git");
+    const b1StandingEl = b1Doc.createElement("div");
+    b1StandingEl.className = "view-header-standing page-header-line";
+    b1StandingEl.setAttribute("data-repo-standing", "");
+    const b1StandingHandle = storeApi.mountRepoStanding(b1StandingEl, {
+      store: b1Store,
+      repoContext: sandbox.METABROWSER_REPOSITORY_CONTEXT,
+      fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+    });
+    const b1PanelEl = b1Doc.createElement("div");
+    const b1PanelMb = Object.assign(Object.create(mb), {
+      objects: b1Store,
+      fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+    });
+    const b1PanelHandle = pulseMod.mountRepoPulsePanel(
+      b1PanelEl,
+      { path: "" },
+      { root: true, isGithub: true },
+      b1PanelMb,
+      {},
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    await turn();
+
+    // Trigger Retry while POST still returns 500 AND git-pulse refresh() returns 500 from indexing state.
+    await b1PanelHandle.refresh();
+    await turn();
+    const afterRetryStill500 = {
+      standingMode: b1StandingEl.getAttribute("data-standing-mode"),
+      hasMetaNotice: Boolean(b1PanelEl.querySelector(".repo-pulse-notice")),
+      metaRetryText:
+        b1PanelEl.querySelector(".repo-pulse-notice")?.querySelector("button")?.textContent ?? null,
+      hasLoadingSkeleton: Boolean(b1PanelEl.querySelector(".repo-pulse-loading")),
+      hasPulseError: Boolean(b1PanelEl.querySelector(".repo-pulse-error")),
+      pulseRetryText:
+        b1PanelEl.querySelector(".repo-pulse-error")?.querySelector("button")?.textContent ?? null,
+    };
+
+    // Path 3: POST returns 202 refreshing:true, then refresh() poll GET 500s.
+    metaStage = "poll_500";
+    await b1PanelHandle.refresh();
+    await turn();
+    const afterRefreshPoll500 = {
+      standingMode: b1StandingEl.getAttribute("data-standing-mode"),
+      hasMetaNotice: Boolean(b1PanelEl.querySelector(".repo-pulse-notice")),
+      metaRetryText:
+        b1PanelEl.querySelector(".repo-pulse-notice")?.querySelector("button")?.textContent ?? null,
+    };
+
+    b1StandingHandle.dispose();
+    b1PanelHandle.dispose();
+
+    // B2: maxPolls exhaustion calls controls.fail() on git-pulse and repo-metadata so Retry appears.
+    const b2Store = storeApi.createObjectStore({ scope: { root: "/repo", revision: "rev-b2" } });
+    storeApi.registerPulseProjections(b2Store, {
+      fetcher: async (url, init) => {
+        const u = String(url);
+        const method = init?.method ?? "GET";
+        if (u.startsWith("/api/git/pulse")) {
+          return makeResponse(200, {
+            is_repo: true,
+            progress: { state: "indexing", commits_scanned: 1, truncated: false },
+          });
+        }
+        const refreshingEnv = {
+          state: "absent",
+          reason: "not_cached",
+          refreshing: true,
+          last_refresh: null,
+          repository: null,
+          releases: [],
+        };
+        if (method === "POST") {
+          return makeResponse(202, { refresh: "started", repo_metadata: refreshingEnv });
+        }
+        return makeResponse(200, refreshingEnv);
+      },
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+      maxPolls: 2,
+    });
+    const b2Doc = createMiniDocument("git");
+    const b2StandingEl = b2Doc.createElement("div");
+    b2StandingEl.className = "view-header-standing page-header-line";
+    b2StandingEl.setAttribute("data-repo-standing", "");
+    const b2StandingHandle = storeApi.mountRepoStanding(b2StandingEl, {
+      store: b2Store,
+      repoContext: sandbox.METABROWSER_REPOSITORY_CONTEXT,
+      fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+    });
+    const b2PanelEl = b2Doc.createElement("div");
+    const b2PanelMb = Object.assign(Object.create(mb), {
+      objects: b2Store,
+      fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+    });
+    const b2PanelHandle = pulseMod.mountRepoPulsePanel(
+      b2PanelEl,
+      { path: "" },
+      { root: true, isGithub: true },
+      b2PanelMb,
+      {},
+    );
+    await new Promise((r) => setTimeout(r, 60));
+    await turn();
+
+    const afterMaxPolls = {
+      standingMode: b2StandingEl.getAttribute("data-standing-mode"),
+      hasLoadingSkeleton: Boolean(b2PanelEl.querySelector(".repo-pulse-loading")),
+      hasPulseError: Boolean(b2PanelEl.querySelector(".repo-pulse-error")),
+      pulseRetryText:
+        b2PanelEl.querySelector(".repo-pulse-error")?.querySelector("button")?.textContent ?? null,
+      hasMetaNotice: Boolean(b2PanelEl.querySelector(".repo-pulse-notice")),
+      metaRetryText:
+        b2PanelEl.querySelector(".repo-pulse-notice")?.querySelector("button")?.textContent ?? null,
+    };
+
+    // Explicit refresh() hitting maxPolls also rejects and keeps Retry visible.
+    await b2PanelHandle.refresh();
+    await turn();
+    const afterRefreshMaxPolls = {
+      standingMode: b2StandingEl.getAttribute("data-standing-mode"),
+      hasMetaNotice: Boolean(b2PanelEl.querySelector(".repo-pulse-notice")),
+      metaRetryText:
+        b2PanelEl.querySelector(".repo-pulse-notice")?.querySelector("button")?.textContent ?? null,
+    };
+
+    b2StandingHandle.dispose();
+    b2PanelHandle.dispose();
+
+    steps.push({
+      step: "B1-B2: failed refresh on unsettled snapshots preserves Retry/quiet fallback and maxPolls fails cleanly",
+      afterRetryStill500,
+      afterRefreshPoll500,
+      afterMaxPolls,
+      afterRefreshMaxPolls,
+    });
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

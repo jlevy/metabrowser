@@ -5623,7 +5623,13 @@
 
       /** @param {number} token */
       function schedulePoll(token) {
-        if (disposed || token !== runToken || pollCount >= maxPolls) {
+        if (disposed || token !== runToken) {
+          return;
+        }
+        if (pollCount >= maxPolls) {
+          controls?.fail?.(new Error("Repository pulse indexing timed out."), {
+            freshness: "error",
+          });
           return;
         }
         pollCount += 1;
@@ -5864,7 +5870,13 @@
 
       /** @param {number} token */
       function schedulePoll(token) {
-        if (disposed || token !== runToken || pollCount >= maxPolls) {
+        if (disposed || token !== runToken) {
+          return;
+        }
+        if (pollCount >= maxPolls) {
+          controls?.fail?.(new Error("Repository metadata refresh timed out."), {
+            freshness: hasStanding(lastSnapshot) ? "stale" : "error",
+          });
           return;
         }
         pollCount += 1;
@@ -5993,6 +6005,9 @@
               return latest;
             }
             controls?.update(latest, { freshness: "refreshing" });
+          }
+          if (!disposed && token === runToken && latest.refreshing === true) {
+            throw new Error("Repository metadata refresh timed out.");
           }
           return latest;
         },
@@ -6357,7 +6372,7 @@
         return;
       }
       const snapshot = handle.get() ?? store.get({ type: "repository", id: "root" }) ?? null;
-      const metadataError = handle.freshness() === "error" ? (handle.error() ?? true) : null;
+      const metadataError = handle.error() ?? (handle.freshness() === "error" ? true : null);
       const licensePath = findRootLicensePath(catalog);
       const desc = headerRuntime.describeRepoStanding(snapshot, repoContext, {
         formatInteger: mb.formatInteger,
