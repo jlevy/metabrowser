@@ -417,3 +417,9 @@
     }
   }
 }
+
+/* Explicit `[hidden]` override beats author `display: flex|grid` on `.repo-pulse-rail`,
+   `.repo-pulse-digest`, and every other conditional slot inside `.repo-pulse-body`. */
+.repo-pulse-body [hidden] {
+  display: none;
+}

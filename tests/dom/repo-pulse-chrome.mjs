@@ -429,6 +429,42 @@ try {
   assert.ok(afterLight.sparklineBars > 0, "expected cadence sparkline bars");
   assert.equal(afterLight.contributorRows, 5, "expected 5 top contributors");
 
+  // Invariant (E1): `[hidden]` on `.repo-pulse-rail` and `.repo-pulse-digest` must compute
+  // `display: none` with zero phantom flex-gap height shift on README when hidden -> shown.
+  const hiddenInvariant = await d.evaluate(`(() => {
+    const view = document.querySelector('.preview-pane > [data-active-view="true"]');
+    const rail = view?.querySelector(".repo-pulse-body > .repo-pulse-rail");
+    const digest = view?.querySelector(".repo-pulse-body .repo-pulse-digest");
+    const readme = view?.querySelector(".folder-overview-panel-document .kpress-prose");
+    if (!rail || !digest || !readme) return null;
+    const shownReadmeTop = readme.getBoundingClientRect().top;
+    rail.hidden = true;
+    const railHiddenDisplay = getComputedStyle(rail).display;
+    const railHiddenHeight = rail.getBoundingClientRect().height;
+    const hiddenReadmeTop = readme.getBoundingClientRect().top;
+    rail.hidden = false;
+    digest.hidden = true;
+    const digestHiddenDisplay = getComputedStyle(digest).display;
+    const digestHiddenHeight = digest.getBoundingClientRect().height;
+    digest.hidden = false;
+    return {
+      railHiddenDisplay,
+      railHiddenHeight,
+      railShiftPx: Math.abs(hiddenReadmeTop - shownReadmeTop),
+      digestHiddenDisplay,
+      digestHiddenHeight,
+    };
+  })()`);
+  assert.ok(hiddenInvariant, "failed to verify [hidden] layout invariant");
+  assert.equal(hiddenInvariant.railHiddenDisplay, "none");
+  assert.equal(hiddenInvariant.railHiddenHeight, 0);
+  assert.ok(
+    hiddenInvariant.railShiftPx <= TOLERANCE_PX,
+    `hidden .repo-pulse-rail shifted README by ${hiddenInvariant.railShiftPx}px`,
+  );
+  assert.equal(hiddenInvariant.digestHiddenDisplay, "none");
+  assert.equal(hiddenInvariant.digestHiddenHeight, 0);
+
   // ── 2. Independent collapsibility of Repository Pulse and File Overview ──
   await within("collapse_toggle", budgets.interact, async () => {
     await d.evaluate(`(() => {
