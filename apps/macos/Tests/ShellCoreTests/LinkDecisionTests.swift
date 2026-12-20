@@ -346,8 +346,8 @@ nonisolated private let failed = ServerState.failed(ServerFailure(summary: "The 
     private let link = URL(string: "https://github.com/o/r/tree/release/v1/docs")!
 
     nonisolated private static func json(_ text: String) -> Data { Data(text.utf8) }
-    nonisolated private static let opened = json(#"{"href": "/view/g1-ZG9jcw/", "kind": "tree", "changed": true, "refresh": "started", "status": {}}"#)
-    nonisolated private static let pending = json(#"{"code": "selection_pending", "kind": "tree", "refresh": "started", "status": {}}"#)
+    nonisolated private static let opened = json(#"{"href": "/view/g1-ZG9jcw/", "kind": "folder", "changed": true, "refresh": "started", "status": {}}"#)
+    nonisolated private static let pending = json(#"{"code": "selection_pending", "kind": "folder", "refresh": "started", "status": {}}"#)
     nonisolated private static func status(refreshing: Bool) -> Data {
         json(#"{"subject": "git_revision", "refreshing": \#(refreshing)}"#)
     }

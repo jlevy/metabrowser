@@ -87,6 +87,7 @@ A single view has no other tab to switch to, so Source is served without its key
 $ metab trustroot --untrusted --show page.html
 show: page.html
 route: /view/page.html
+object: file page.html
 kind: html
 views: source (default)
 model: text envelope; size=49 content_bytes=49 content_truncated=False
@@ -106,6 +107,7 @@ ever passes the profile would not catch.
 $ metab trustroot --no-active-content --show page.html
 show: page.html
 route: /view/page.html
+object: file page.html
 kind: html
 views: source (default)
 model: text envelope; size=49 content_bytes=49 content_truncated=False

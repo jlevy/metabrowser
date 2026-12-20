@@ -429,6 +429,7 @@ and the views come from the same registry `/api/file` reads.
 $ metab gitroot --show /commit/703de1c4a3360d55e60646f300ceb6c926377221
 show: /commit/703de1c4a3360d55e60646f300ceb6c926377221
 route: /commit/703de1c4a3360d55e60646f300ceb6c926377221
+object: commit 703de1c4a3360d55e60646f300ceb6c926377221
 kind: comparison
 views: diff (default)
 model: comparison envelope; comparison_id=git:6af1e10278161613 kind=content base_policy=first_parent files=2 truncated=False
@@ -441,6 +442,7 @@ model: comparison envelope; comparison_id=git:6af1e10278161613 kind=content base
 $ metab gitroot --show /commit/703de1c4a3360d55e60646f300ceb6c926377221/README.md
 show: /commit/703de1c4a3360d55e60646f300ceb6c926377221/README.md
 route: /commit/703de1c4a3360d55e60646f300ceb6c926377221/README.md
+object: commit 703de1c4a3360d55e60646f300ceb6c926377221
 kind: comparison
 views: diff (default)
 model: comparison envelope; comparison_id=git:6af1e10278161613 kind=content base_policy=first_parent files=1 truncated=False file=README.md
@@ -458,6 +460,7 @@ for comparison-file separators.
 $ metab gitroot --show '/commit/refs%2Fheads%2Fmain'
 show: /commit/refs%2Fheads%2Fmain
 route: /commit/refs%2Fheads%2Fmain
+object: commit 703de1c4a3360d55e60646f300ceb6c926377221
 kind: comparison
 views: diff (default)
 model: comparison envelope; comparison_id=git:6af1e10278161613 kind=content base_policy=first_parent files=2 truncated=False

@@ -524,5 +524,5 @@ def test_the_present_guide_names_every_delivery_code_and_kind() -> None:
 
     assert table == list(get_args(DeliveryCode.__value__)), "update the guide's code table"
     assert kinds is not None
-    named = re.findall(r"`([a-z_]+)`", kinds.group(1))
+    named = re.findall(r"`([a-z][a-z0-9_-]*)`", kinds.group(1))
     assert sorted(named) == sorted(get_args(PresentKind.__value__)), "update the kind list"

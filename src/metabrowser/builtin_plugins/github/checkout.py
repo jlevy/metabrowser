@@ -154,7 +154,7 @@ def _resolve(root: Path, home: Path) -> CheckoutRepository | None:
         f"https://github.com/{context['owner']}/{context['name']}", reducers=(GithubUrlReducer(),)
     )
     if not isinstance(classified, GitSource) or (
-        classified.selection is not None and classified.selection.kind != "repository"
+        classified.selection is not None and not classified.selection.is_root
     ):
         return None
     parsed = parse_repository_url(classified.normalized)

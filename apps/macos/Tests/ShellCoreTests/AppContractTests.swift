@@ -394,23 +394,23 @@ nonisolated enum ContractGolden {
     // MARK: - Links
 
     @Test func aLinkResolvesToEachKindTheAppKnows() throws {
-        let plans: [(String, PresentPlan.Kind, String)] = [
-            ("repository", .repository, "https://github.com/octo/demo"),
-            ("pull-request", .pullRequest, "https://github.com/octo/demo/pull/12/files"),
-            ("commit", .commit, "https://github.com/octo/demo/commit/523f476b"),
-            ("tree", .tree, "https://github.com/octo/demo/tree/main/docs"),
+        let plans: [(String, PresentPlan.Kind, Bool, String)] = [
+            ("repository", .folder, true, "https://github.com/octo/demo"),
+            ("pull-request", .pullRequest, false, "https://github.com/octo/demo/pull/12/files"),
+            ("commit", .commit, false, "https://github.com/octo/demo/commit/523f476b"),
+            ("tree", .folder, false, "https://github.com/octo/demo/tree/main/docs"),
             // Sent with a token in its query, which the handoff drops.
-            ("file", .file, "https://github.com/octo/demo/blob/main/README.md"),
+            ("file", .file, false, "https://github.com/octo/demo/blob/main/README.md"),
         ]
         #expect(Set(plans.map(\.1)) == Set(PresentPlan.Kind.allCases))
-        for (name, kind, handoff) in plans {
+        for (name, kind, isRoot, handoff) in plans {
             let block = try block("present-dry-run/\(name)")
             let sent = try #require(block.words.first)
             let link = try #require(URL(string: sent))
             #expect(GitHubLink.accepts(link))
             #expect(block.words == PresentDryRun.arguments(for: link))
             let opened = try #require(URL(string: handoff))
-            #expect(PresentDryRun.answer(block.result) == .plan(PresentPlan(kind: kind, repository: demo, link: opened)))
+            #expect(PresentDryRun.answer(block.result) == .plan(PresentPlan(kind: kind, repository: demo, link: opened, isRoot: isRoot)))
         }
     }
 

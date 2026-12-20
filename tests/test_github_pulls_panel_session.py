@@ -169,7 +169,7 @@ def _record(
         transport="https",
         form="url",
         normalized=CANONICAL,
-        selection=RepositorySelection(kind="repository"),
+        selection=RepositorySelection(kind="folder"),
     )
     published = asyncio.run(acquire_source(source, home=home))
     provider_calls = {"source acquisition": logged_gh_calls(tmp_path)}

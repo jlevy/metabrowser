@@ -21,9 +21,9 @@ private let repository = URL(string: "https://github.com/jlevy/tbd")!
     /// so they share one key and one session.
     @Test func everyLinkIntoARepositoryFindsItsOneSession() throws {
         let answers = [
-            #"{"kind": "pull_request", "root": "https://github.com/jlevy/tbd", "page": "/pull/12", "handoff": ["https://github.com/jlevy/tbd/pull/12"], "refusal": null}"#,
-            #"{"kind": "file", "root": "https://github.com/jlevy/tbd", "page": null, "handoff": ["https://github.com/jlevy/tbd/blob/a/b/README.md"], "refusal": null}"#,
-            #"{"kind": "tree", "root": "https://github.com/jlevy/tbd", "page": "/view/", "handoff": ["https://github.com/jlevy/tbd/tree/main"], "refusal": null}"#,
+            #"{"kind": "pull-request", "is_root": false, "root": "https://github.com/jlevy/tbd", "page": "/pull/12", "handoff": ["https://github.com/jlevy/tbd/pull/12"], "refusal": null}"#,
+            #"{"kind": "file", "is_root": false, "root": "https://github.com/jlevy/tbd", "page": null, "handoff": ["https://github.com/jlevy/tbd/blob/a/b/README.md"], "refusal": null}"#,
+            #"{"kind": "folder", "is_root": false, "root": "https://github.com/jlevy/tbd", "page": "/view/", "handoff": ["https://github.com/jlevy/tbd/tree/main"], "refusal": null}"#,
         ]
         var keys = Set<String>()
         for json in answers {

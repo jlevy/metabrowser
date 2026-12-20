@@ -33,6 +33,7 @@ transcripts elide those, and after the first stop before the library block.
 $ metab sqlroot --show app.db
 show: app.db
 route: /view/app.db
+object: file app.db
 kind: sqlite
 views: table (default, key V), schema (key S), info (key I)
 model: binary envelope; size=16384
@@ -129,6 +130,7 @@ database, since the magic number is checked on the bytes on disk.
 $ metab sqlroot --show History
 show: History
 route: /view/History
+object: file History
 kind: sqlite
 views: table (default, key V), schema (key S), info (key I)
 model: binary envelope; size=8192
@@ -139,6 +141,7 @@ model: binary envelope; size=8192
 $ metab sqlroot --show notes.dat
 show: notes.dat
 route: /view/notes.dat
+object: file notes.dat
 kind: sqlite
 views: table (default, key V), schema (key S), info (key I)
 model: binary envelope; size=8192
@@ -149,6 +152,7 @@ model: binary envelope; size=8192
 $ metab sqlroot --show fake.db
 show: fake.db
 route: /view/fake.db
+object: file fake.db
 kind: binary
 views: bytes (default)
 model: binary envelope; size=45
@@ -159,6 +163,7 @@ model: binary envelope; size=45
 $ metab sqlroot --show packed.sqlite.gz
 show: packed.sqlite.gz
 route: /view/packed.sqlite.gz
+object: file packed.sqlite.gz
 kind: binary
 views: bytes (default)
 model: binary envelope; size=169

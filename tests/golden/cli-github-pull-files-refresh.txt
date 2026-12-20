@@ -587,7 +587,7 @@ status: 200
   }
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---

@@ -12,6 +12,7 @@ exit: 0
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -43,6 +44,7 @@ url: http://127.0.0.1:8413/view/
 pid: 12345
 log: <ROOT>/logs/metab-present-XXXXXXXX.log
 kind: file
+is_root: false
 root: <ROOT>/notes
 page: /view/docs/guide.md
 handoff: <ROOT>/notes <ROOT>/notes/docs/guide.md
@@ -70,7 +72,8 @@ exit: 0
   "pid": 12345,
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
-    "kind": "pull_request",
+    "kind": "pull-request",
+    "is_root": false,
     "root": "https://github.com/octo/demo",
     "page": "/pull/7",
     "handoff": [
@@ -107,6 +110,7 @@ exit: 0
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -143,6 +147,7 @@ exit: 1
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -189,7 +194,8 @@ exit: 0
   "pid": 12345,
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
-    "kind": "repository",
+    "kind": "folder",
+    "is_root": true,
     "root": "https://github.com/octo/demo",
     "page": "/view/",
     "handoff": [
@@ -220,7 +226,8 @@ open_in: auto (default)
 url: (not yet)
 pid: 12345
 log: <ROOT>/logs/metab-present-XXXXXXXX.log
-kind: repository
+kind: folder
+is_root: true
 root: https://github.com/octo/demo
 page: /view/
 handoff: https://github.com/octo/demo
@@ -249,6 +256,7 @@ exit: 1
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -280,6 +288,7 @@ exit: 0
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -311,6 +320,7 @@ exit: 0
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -342,6 +352,7 @@ exit: 0
   "log": "<ROOT>/logs/metab-present-XXXXXXXX.log",
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -375,6 +386,7 @@ exit: 0
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -410,6 +422,7 @@ exit: 0
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -457,6 +470,7 @@ exit: 4
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -504,6 +518,7 @@ exit: 4
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -527,6 +542,7 @@ exit: 0
 --- stdout ---
 {
   "kind": "folder",
+  "is_root": true,
   "root": "<ROOT>/notes",
   "page": "/view/",
   "handoff": [
@@ -564,6 +580,7 @@ exit: 0
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -609,6 +626,7 @@ exit: 0
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [
@@ -674,6 +692,7 @@ exit: 0
   "log": null,
   "target": {
     "kind": "folder",
+    "is_root": true,
     "root": "<ROOT>/notes",
     "page": "/view/",
     "handoff": [

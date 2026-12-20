@@ -55,6 +55,7 @@ The `before:` block writes six operator plugins, loaded with `--plugins-dir`:
 $ metab viewroot --plugins-dir pair --show b.myk
 show: b.myk
 route: /view/b.myk
+object: file b.myk
 kind: myk
 views: main (default, key M), more
 model: text envelope; size=5 content_bytes=5 content_truncated=False
@@ -269,6 +270,7 @@ Source is served without its key.
 $ metab mdroot --plugins-dir override --show a.md
 show: a.md
 route: /view/a.md
+object: file a.md
 kind: markdown
 views: rendered (default, key S), source
 model: text envelope; size=8 content_bytes=8 content_truncated=False

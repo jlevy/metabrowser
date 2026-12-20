@@ -47,6 +47,7 @@ view losing its default or changing its key, changes this file.
 $ metab showroot --show README.md
 show: README.md
 route: /view/README.md
+object: file README.md
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=17 content_bytes=17 content_truncated=False
@@ -62,6 +63,7 @@ diagram, as GitHub’s Preview does, with its Source a key away.
 $ metab showroot --show flow.mmd
 show: flow.mmd
 route: /view/flow.mmd
+object: file flow.mmd
 kind: mermaid
 views: diagram (default, key V), source (key S)
 model: text envelope; size=23 content_bytes=23 content_truncated=False
@@ -74,6 +76,7 @@ model: text envelope; size=23 content_bytes=23 content_truncated=False
 $ metab showroot --show notes.txt
 show: notes.txt
 route: /view/notes.txt
+object: file notes.txt
 kind: text
 views: source (default)
 model: text envelope; size=11 content_bytes=11 content_truncated=False
@@ -88,6 +91,7 @@ A JSON mapping opens in Values, with Tree and Source available from the same fil
 $ metab showroot --show data.json
 show: data.json
 route: /view/data.json
+object: file data.json
 kind: structured
 views: table (default, key A), tree (key V), source (key S)
 model: text envelope; size=33 content_bytes=33 content_truncated=False
@@ -103,6 +107,7 @@ A `.csv` or `.tsv` file is one table, which the `table/*` routes serve
 $ metab showroot --show table.csv
 show: table.csv
 route: /view/table.csv
+object: file table.csv
 kind: delimited
 views: table (default, key V), source (key S)
 model: text envelope; size=13 content_bytes=13 content_truncated=False
@@ -115,6 +120,7 @@ model: text envelope; size=13 content_bytes=13 content_truncated=False
 $ metab showroot --show change.patch
 show: change.patch
 route: /view/change.patch
+object: file change.patch
 kind: diff
 views: diff (default)
 model: text envelope; size=38 content_bytes=38 content_truncated=False
@@ -127,6 +133,7 @@ model: text envelope; size=38 content_bytes=38 content_truncated=False
 $ metab showroot --show session.jsonl
 show: session.jsonl
 route: /view/session.jsonl
+object: file session.jsonl
 kind: agent-log
 views: session (default, key E), log (key V), charts (key C), raw (key S)
 model: jsonl envelope; size=66
@@ -139,6 +146,7 @@ model: jsonl envelope; size=66
 $ metab showroot --show events.jsonl
 show: events.jsonl
 route: /view/events.jsonl
+object: file events.jsonl
 kind: unknown-jsonl
 views: log (default, key V), raw (key S)
 model: jsonl envelope; size=35
@@ -151,6 +159,7 @@ model: jsonl envelope; size=35
 $ metab showroot --show blob.bin
 show: blob.bin
 route: /view/blob.bin
+object: file blob.bin
 kind: binary
 views: bytes (default)
 model: binary envelope; size=10
@@ -163,6 +172,7 @@ model: binary envelope; size=10
 $ metab showroot --show pixel.png
 show: pixel.png
 route: /view/pixel.png
+object: file pixel.png
 kind: image
 views: preview (default)
 model: image envelope; size=8
@@ -175,6 +185,7 @@ model: image envelope; size=8
 $ metab showroot --show paper.pdf
 show: paper.pdf
 route: /view/paper.pdf
+object: file paper.pdf
 kind: pdf
 views: preview (default)
 model: binary envelope; size=15
@@ -187,6 +198,7 @@ model: binary envelope; size=15
 $ metab showroot --show page.html
 show: page.html
 route: /view/page.html
+object: file page.html
 kind: html
 views: preview (default, key V), source (key S)
 model: text envelope; size=49 content_bytes=49 content_truncated=False
@@ -199,6 +211,7 @@ model: text envelope; size=49 content_bytes=49 content_truncated=False
 $ metab showroot --show card.html
 show: card.html
 route: /view/card.html
+object: file card.html
 kind: html
 views: preview (key V), source (default, key S)
 model: text envelope; size=30 content_bytes=30 content_truncated=False
@@ -211,6 +224,7 @@ model: text envelope; size=30 content_bytes=30 content_truncated=False
 $ metab showroot --show docs
 show: docs
 route: /view/docs
+object: folder docs
 kind: folder
 views: overview (default, key O), treemap (key M)
 model: folder envelope; readme_path=
@@ -224,6 +238,10 @@ $ metab showroot --show README.md --format json
 {
   "show": "README.md",
   "route": "/view/README.md",
+  "object": {
+    "type": "file",
+    "id": "README.md"
+  },
   "kind": "markdown",
   "views": [
     {
@@ -261,6 +279,7 @@ The URL grammar had no end-to-end coverage before this.
 $ metab showroot --show change.patch/x.txt
 show: change.patch/x.txt
 route: /view/change.patch/x.txt
+object: file change.patch/x.txt
 kind: diff
 views: diff (default)
 model: text envelope; size=0 content_bytes=0 content_truncated=False container=change.patch inner=x.txt
@@ -273,6 +292,7 @@ model: text envelope; size=0 content_bytes=0 content_truncated=False container=c
 $ metab showroot --show /view/README.md
 show: /view/README.md
 route: /view/README.md
+object: file README.md
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=17 content_bytes=17 content_truncated=False
@@ -288,6 +308,7 @@ literal percent as `%25`. Both inputs must select the eight-byte file on disk.
 $ metab showroot --show '%41.md'
 show: %41.md
 route: /view/%2541.md
+object: file %2541.md
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=8 content_bytes=8 content_truncated=False
@@ -298,6 +319,7 @@ model: text envelope; size=8 content_bytes=8 content_truncated=False
 $ metab showroot --show '/view/%2541.md'
 show: /view/%2541.md
 route: /view/%2541.md
+object: file %2541.md
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=8 content_bytes=8 content_truncated=False
@@ -314,6 +336,7 @@ it resolves to its own route and seventeen-byte model.
 $ metab showroot --show '%2541.md'
 show: %2541.md
 route: /view/%252541.md
+object: file %252541.md
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=17 content_bytes=17 content_truncated=False
@@ -324,6 +347,7 @@ model: text envelope; size=17 content_bytes=17 content_truncated=False
 $ metab showroot --show '/view/%252541.md'
 show: /view/%252541.md
 route: /view/%252541.md
+object: file %252541.md
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=17 content_bytes=17 content_truncated=False
@@ -336,6 +360,7 @@ model: text envelope; size=17 content_bytes=17 content_truncated=False
 $ metab showroot --show 'docs%1'
 show: docs%1
 route: /view/docs%251
+object: folder docs%251
 kind: folder
 views: overview (default, key O), treemap (key M)
 model: folder envelope; readme_path=
@@ -346,6 +371,7 @@ model: folder envelope; readme_path=
 $ metab showroot --show '/view/docs%251'
 show: /view/docs%251
 route: /view/docs%251
+object: folder docs%251
 kind: folder
 views: overview (default, key O), treemap (key M)
 model: folder envelope; readme_path=
@@ -356,6 +382,7 @@ model: folder envelope; readme_path=
 $ metab showroot --show '/view/docs%251/note%25.txt'
 show: /view/docs%251/note%25.txt
 route: /view/docs%251/note%25.txt
+object: file docs%251/note%25.txt
 kind: text
 views: source (default)
 model: text envelope; size=15 content_bytes=15 content_truncated=False

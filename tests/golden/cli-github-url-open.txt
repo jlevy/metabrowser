@@ -42,7 +42,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: tree
+selection: folder
 pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (branch release/v1)
 path: docs
 --- stderr ---
@@ -54,7 +54,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: blob
+selection: file
 pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (branch topic)
 path: README.md
 lines: L3-L4
@@ -68,7 +68,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: blob
+selection: file
 pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (tag v1.0)
 path: docs/v1.md
 lines: L1C3-L1C9
@@ -81,7 +81,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: tree
+selection: folder
 pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (tag same)
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
@@ -92,7 +92,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: tree
+selection: folder
 pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (branch 523f)
 path: docs
 --- stderr ---
@@ -115,7 +115,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: pull_request
+selection: pull-request
 pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (default branch topic)
 tab: files
 pull_request: 7 (not opened: pull request 7 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed); the pin is the default branch)
@@ -140,7 +140,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: blob
+selection: file
 pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (branch release/v1)
 path: docs/v1.md
 --- stderr ---
@@ -152,7 +152,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: blob
+selection: file
 pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (branch topic)
 path: docs/My Notes.md
 --- stderr ---
@@ -162,11 +162,12 @@ exit: 0
 --- stdout ---
 show: docs/v1.md
 route: /view/g1-ZG9jcw/g1-djEubWQ
+object: file g1-ZG9jcw/g1-djEubWQ
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=14 content_bytes=14 content_truncated=False
 --- stderr ---
-selection: blob
+selection: file
 pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (branch release/v1)
 path: docs/v1.md
 lines: L1
@@ -186,7 +187,7 @@ status: 200
   }
 }
 --- stderr ---
-selection: tree
+selection: folder
 pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (branch release/v1)
 # metab https://github.com/octo/demo/tree/v1.0 --api '/api/tree?depth=1'
 exit: 0
@@ -296,7 +297,7 @@ status: 200
   ]
 }
 --- stderr ---
-selection: tree
+selection: folder
 pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (tag v1.0)
 # metab https://github.com/octo/demo/pull/7 --api /api/git/repo
 exit: 0
@@ -314,7 +315,7 @@ status: 200
   }
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (default branch topic)
 pull_request: 7 (not opened: pull request 7 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed); the pin is the default branch)
 # metab https://github.com/octo/demo/blob/HEAD/docs/guide.md --no-serve
@@ -324,7 +325,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: blob
+selection: file
 pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (default branch topic)
 path: docs/guide.md
 --- stderr ---
@@ -336,7 +337,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: blob
+selection: file
 pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (branch topic)
 path: docs/My Notes.md
 --- stderr ---
@@ -348,7 +349,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: blob
+selection: file
 pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (branch topic)
 path: docs/My Notes.md
 --- stderr ---
@@ -360,7 +361,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: blob
+selection: file
 pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (branch topic)
 path: docs/My Notes.md
 --- stderr ---
@@ -372,7 +373,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: blob
+selection: file
 pin: 722d29ccaa40b81210e6a316f1940d90087a8a8a (branch unicode)
 path: docs/雪.md
 lines: L1
@@ -385,7 +386,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: blob
+selection: file
 pin: 722d29ccaa40b81210e6a316f1940d90087a8a8a (branch unicode)
 path: docs/雪.md
 lines: L1
@@ -398,7 +399,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: blob
+selection: file
 pin: 722d29ccaa40b81210e6a316f1940d90087a8a8a (branch unicode)
 path: docs/a�b.md
 --- stderr ---
@@ -410,7 +411,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: blob
+selection: file
 pin: 722d29ccaa40b81210e6a316f1940d90087a8a8a (branch unicode)
 path: docs/❤️.md
 --- stderr ---
@@ -422,7 +423,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
-selection: blob
+selection: file
 pin: 722d29ccaa40b81210e6a316f1940d90087a8a8a (branch unicode)
 path: docs/❤️.md
 --- stderr ---

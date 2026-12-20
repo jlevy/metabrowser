@@ -3,6 +3,7 @@ exit: 0
 --- stdout ---
 show: README.md
 route: /view/g1-UkVBRE1FLm1k
+object: file g1-UkVBRE1FLm1k
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=17 content_bytes=17 content_truncated=False
@@ -14,6 +15,7 @@ exit: 0
 --- stdout ---
 show: a/deep/nested.md
 route: /view/g1-YQ/g1-ZGVlcA/g1-bmVzdGVkLm1k
+object: file g1-YQ/g1-ZGVlcA/g1-bmVzdGVkLm1k
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=27 content_bytes=27 content_truncated=False
@@ -23,6 +25,7 @@ exit: 0
 --- stdout ---
 show: a/deep
 route: /view/g1-YQ/g1-ZGVlcA
+object: folder g1-YQ/g1-ZGVlcA
 kind: folder
 views: overview (default, key O), treemap (key M)
 model: folder envelope; readme_path=
@@ -32,6 +35,7 @@ exit: 0
 --- stdout ---
 show: links/to-readme.md
 route: /view/g1-bGlua3M/g1-dG8tcmVhZG1lLm1k
+object: file g1-bGlua3M/g1-dG8tcmVhZG1lLm1k
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=17 content_bytes=17 content_truncated=False
@@ -41,6 +45,7 @@ exit: 0
 --- stdout ---
 show: bin/glyph.png
 route: /view/g1-Ymlu/g1-Z2x5cGgucG5n
+object: file g1-Ymlu/g1-Z2x5cGgucG5n
 kind: image
 views: preview (default)
 model: image envelope; size=67
@@ -50,6 +55,7 @@ exit: 0
 --- stdout ---
 show: bin/sample.bin
 route: /view/g1-Ymlu/g1-c2FtcGxlLmJpbg
+object: file g1-Ymlu/g1-c2FtcGxlLmJpbg
 kind: binary
 views: bytes (default)
 model: binary envelope; size=8
@@ -59,6 +65,7 @@ exit: 0
 --- stdout ---
 show: g1-b2Rk/g1-bGluZQpicmVhay50eHQ
 route: /view/g1-b2Rk/g1-bGluZQpicmVhay50eHQ
+object: file g1-b2Rk/g1-bGluZQpicmVhay50eHQ
 kind: text
 views: source (default)
 model: text envelope; size=13 content_bytes=13 content_truncated=False
@@ -73,6 +80,7 @@ exit: 0
 --- stdout ---
 show: plain.md
 route: /view/g1-cGxhaW4ubWQ
+object: file g1-cGxhaW4ubWQ
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=6 content_bytes=6 content_truncated=False
@@ -84,6 +92,7 @@ exit: 0
 --- stdout ---
 show: g1-notes.md
 route: /view/g1-ZzEtbm90ZXMubWQ
+object: file g1-ZzEtbm90ZXMubWQ
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=6 content_bytes=6 content_truncated=False
@@ -93,6 +102,7 @@ exit: 0
 --- stdout ---
 show: g1-tools/x.md
 route: /view/g1-ZzEtdG9vbHM/g1-eC5tZA
+object: file g1-ZzEtdG9vbHM/g1-eC5tZA
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=5 content_bytes=5 content_truncated=False
@@ -102,6 +112,7 @@ exit: 0
 --- stdout ---
 show: g1-data/x.md
 route: /view/g1-ZzEtZGF0YQ/g1-eC5tZA
+object: file g1-ZzEtZGF0YQ/g1-eC5tZA
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=5 content_bytes=5 content_truncated=False
@@ -111,6 +122,7 @@ exit: 0
 --- stdout ---
 show: g1-data
 route: /view/g1-ZzEtZGF0YQ
+object: folder g1-ZzEtZGF0YQ
 kind: folder
 views: overview (default, key O), treemap (key M)
 model: folder envelope; readme_path=
@@ -120,6 +132,7 @@ exit: 0
 --- stdout ---
 show: /view/g1-ZzEtbm90ZXMubWQ
 route: /view/g1-ZzEtbm90ZXMubWQ
+object: file g1-ZzEtbm90ZXMubWQ
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=6 content_bytes=6 content_truncated=False
@@ -129,6 +142,7 @@ exit: 0
 --- stdout ---
 show: g1-cGxhaW4ubWQ
 route: /view/g1-cGxhaW4ubWQ
+object: file g1-cGxhaW4ubWQ
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=6 content_bytes=6 content_truncated=False
@@ -139,6 +153,10 @@ exit: 0
 {
   "show": "g1-data/x.md",
   "route": "/view/g1-ZzEtZGF0YQ/g1-eC5tZA",
+  "object": {
+    "type": "file",
+    "id": "g1-ZzEtZGF0YQ/g1-eC5tZA"
+  },
   "kind": "markdown",
   "views": [
     {

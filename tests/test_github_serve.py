@@ -121,7 +121,7 @@ def test_a_blob_url_serves_its_branch_and_opens_at_the_file_and_lines(origin: Pa
         f"Serving {REPO} at http://127.0.0.1:8411/view/{wire}#L1-L2"
     )
     assert f"Revision: {SECOND_COMMIT} (release/v1)\n" in result.stdout
-    assert "Selection: blob docs/v1.md#L1-L2\n" in result.stdout
+    assert "Selection: file docs/v1.md#L1-L2\n" in result.stdout
     with TestClient(server.app) as client:
         status = client.get("/api/source/status").json()
         assert (status["pin"], status["ref_name"]) == (SECOND_COMMIT, "release/v1")
@@ -191,12 +191,12 @@ def test_a_pull_request_it_cannot_open_serves_the_default_branch_and_says_why(
 @pytest.mark.parametrize(
     ("tail", "href", "selection"),
     [
-        ("", "/pull/7", "Selection: pull_request\n"),
-        ("/files", "/pull/7/files", "Selection: pull_request files\n"),
-        ("/files/", "/pull/7/files", "Selection: pull_request files\n"),
-        ("/checks?check_run_id=987", "/pull/7/checks", "Selection: pull_request checks\n"),
+        ("", "/pull/7", "Selection: pull-request\n"),
+        ("/files", "/pull/7/files", "Selection: pull-request files\n"),
+        ("/files/", "/pull/7/files", "Selection: pull-request files\n"),
+        ("/checks?check_run_id=987", "/pull/7/checks", "Selection: pull-request checks\n"),
         # The page has no Commits tab, so GitHub's opens the page itself.
-        ("/commits", "/pull/7", "Selection: pull_request\n"),
+        ("/commits", "/pull/7", "Selection: pull-request\n"),
         # A commit opens at its page, by the full ID the mirror resolved the short one to.
         (f"/commits/{SECOND_COMMIT[:7]}", f"/commit/{SECOND_COMMIT}", "Selection: commit\n"),
     ],
@@ -293,7 +293,7 @@ def test_a_selection_the_mirror_lacks_is_fetched_once_then_served(
     result = _serve(f"{REPO}/tree/later/docs")
     assert result.exit_code == 0, result.output
     assert f"Revision: {FIRST_COMMIT} (topic)\n" in result.stdout
-    assert "Selection: tree not in the mirror yet" in result.stdout
+    assert "Selection: folder not in the mirror yet" in result.stdout
     with TestClient(server.app) as client:
         waiting = client.get("/api/source/status").json()
         assert (waiting["selection_state"], waiting["pin"]) == ("pending", FIRST_COMMIT)

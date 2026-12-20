@@ -846,7 +846,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return request(url, into: window, as: .opened)
         }
         recheckChangedRuntime()
-        let plan = PresentPlan(kind: .repository, repository: repository, link: repository)
+        let plan = PresentPlan(kind: .folder, repository: repository, link: repository, isRoot: true)
         guard !openEntered(plan) else { return }
         _ = selection.setupForOpening(repository)
         if selection.waitingFolders.contains(repository) { waitingRecentRepositories.insert(repository) }

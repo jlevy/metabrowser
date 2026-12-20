@@ -439,7 +439,8 @@ acquire/in-terminal
 exit: 0
 --- stdout ---
 {
-  "kind": "repository",
+  "kind": "folder",
+  "is_root": true,
   "root": "https://github.com/octo/demo",
   "handoff": [
     "https://github.com/octo/demo"
@@ -453,7 +454,8 @@ present-dry-run/repository
 exit: 0
 --- stdout ---
 {
-  "kind": "pull_request",
+  "kind": "pull-request",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "handoff": [
     "https://github.com/octo/demo/pull/12/files"
@@ -468,6 +470,7 @@ exit: 0
 --- stdout ---
 {
   "kind": "commit",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "handoff": [
     "https://github.com/octo/demo/commit/523f476b"
@@ -481,7 +484,8 @@ present-dry-run/commit
 exit: 0
 --- stdout ---
 {
-  "kind": "tree",
+  "kind": "folder",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "handoff": [
     "https://github.com/octo/demo/tree/main/docs"
@@ -496,6 +500,7 @@ exit: 0
 --- stdout ---
 {
   "kind": "file",
+  "is_root": false,
   "root": "https://github.com/octo/demo",
   "handoff": [
     "https://github.com/octo/demo/blob/main/README.md"
@@ -510,6 +515,7 @@ exit: 3
 --- stdout ---
 {
   "kind": null,
+  "is_root": null,
   "root": null,
   "handoff": null,
   "refusal": {

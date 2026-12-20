@@ -25,14 +25,16 @@ import Testing
     }
 
     @Test func theMinimumIsTheSelectedAlphaRuntime() throws {
-        #expect(MetabRequirement.minimum == "0.17.0")
+        #expect(MetabRequirement.minimum == "0.19.0")
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.15.0"))))
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.15.1"))))
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.12.0.post3"))))
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.9.9"))))
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.16.0"))))
-        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.17.0"))))
-        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.17.1"))))
+        #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.17.0"))))
+        #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.18.0"))))
+        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.19.0"))))
+        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.19.1"))))
         #expect(MetabRequirement.accepts(try #require(MetabVersion("1"))))
     }
 
@@ -80,7 +82,9 @@ import Testing
         #expect(await validate("metab 0.14.0") == .tooOld(version: "0.14.0"))
         #expect(await validate("metab 0.15.0") == .tooOld(version: "0.15.0"))
         #expect(await validate("metab 0.16.0") == .tooOld(version: "0.16.0"))
-        #expect(await validate("metab 0.17.0") == .valid(version: "0.17.0"))
+        #expect(await validate("metab 0.17.0") == .tooOld(version: "0.17.0"))
+        #expect(await validate("metab 0.18.0") == .tooOld(version: "0.18.0"))
+        #expect(await validate("metab 0.19.0") == .valid(version: "0.19.0"))
         #expect(await validate("metab soon") == .rejected("--version printed a version this app cannot read: soon"))
     }
 

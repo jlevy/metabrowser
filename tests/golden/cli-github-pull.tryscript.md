@@ -54,7 +54,7 @@ head, to the head.
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull?number=7'
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/pull?number=7
@@ -358,7 +358,7 @@ document says how its base was chosen.
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base'
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base
@@ -501,7 +501,7 @@ chooser asks this route for a pull request’s files of the chosen types.
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&types=.md'
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&types=.md
@@ -593,7 +593,7 @@ request’s files from the same route its diff comes from.
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&view=types'
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&view=types
@@ -677,7 +677,7 @@ lines around its hunk from the same comparison
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&file=src/app.txt&view=lines&start=1&count=5'
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&file=src/app.txt&view=lines&start=1&count=5
@@ -701,7 +701,7 @@ status: 200
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/8 --api '/api/plugin/diff/comparison?left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=8ae27617c9c475851b67ee69433d008836d112ba&base_policy=merge_base'
-selection: pull_request
+selection: pull-request
 pin: 8ae27617c9c475851b67ee69433d008836d112ba (pull request 8 head)
 pull_request: 8 (merged; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/diff/comparison?left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=8ae27617c9c475851b67ee69433d008836d112ba&base_policy=merge_base
@@ -812,7 +812,7 @@ refresh fetched by ID.
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/9 --api '/api/plugin/github/pull?number=9'
-selection: pull_request
+selection: pull-request
 pin: 0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd (pull request 9 head)
 pull_request: 9 (closed; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/pull?number=9
@@ -999,12 +999,13 @@ status: 200
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/10/files --show docs/draft.md
-selection: pull_request
+selection: pull-request
 pin: 7a7d6596e515735d244dc1d942463c95851e139c (pull request 10 head)
 tab: files
 pull_request: 10 (draft; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 show: docs/draft.md
 route: /view/g1-ZG9jcw/g1-ZHJhZnQubWQ
+object: file g1-ZG9jcw/g1-ZHJhZnQubWQ
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=8 content_bytes=8 content_truncated=False
@@ -1024,6 +1025,7 @@ pin: f7c5a9918657080d6aeb455902615b6e17df760a (commit)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 show: /pull/7/files
 route: /pull/7/files
+object: pull-request 7
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=stale pull_state=open fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=1 reviews=2 review_comments=2 checks=pass:2,pending:1 tab=files comparison_route=/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&build=[BUILD]&store=[STORE]
@@ -1226,6 +1228,7 @@ Error: /api/plugin/github/pull-markdown?number=7&part=body returned HTTP 409
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab plain --show /pull/7
 show: /pull/7
 route: /pull/7
+object: pull-request 7
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=absent reason=not_github tab=conversation
@@ -1238,6 +1241,7 @@ A native stack’s page is in the same address space, and a folder has no stack 
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab plain --show /stack/70
 show: /stack/70
 route: /stack/70
+object: pull-stack 70
 kind: pull-stack
 views: pull-stack (default)
 model: stack envelope; state=absent reason=not_github tab=changes
@@ -1252,7 +1256,7 @@ route says why it has nothing to show.
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/14 --api '/api/plugin/github/pull?number=14'
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 14 (not opened: pull request 14 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed); the pin is the default branch)
 api: /api/plugin/github/pull?number=14
@@ -1298,7 +1302,7 @@ status: 200
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/12 --api '/api/plugin/github/pull?number=12'
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 12 (not opened: pull request 12 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed); the pin is the default branch)
 api: /api/plugin/github/pull?number=12
@@ -1344,7 +1348,7 @@ status: 200
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/13 --api '/api/plugin/github/pull?number=13'
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 13 (not opened: pull request 13 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed); the pin is the default branch)
 api: /api/plugin/github/pull?number=13
@@ -1398,7 +1402,7 @@ A one-shot command reports this and fetches nothing.
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api /api/source/status
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/source/status
@@ -1482,7 +1486,7 @@ mirror is kept.
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api /api/identity
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/identity
@@ -1519,7 +1523,7 @@ status: 200
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/tree/wip --api /api/identity
-selection: tree
+selection: folder
 pin: 7a7d6596e515735d244dc1d942463c95851e139c (branch wip)
 api: /api/identity
 status: 200
@@ -1570,7 +1574,7 @@ A refresh that completes, of a pull request whose record is cached, is in
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/14 --api /api/plugin/github/pull-refresh --data refresh.json
-selection: pull_request
+selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 14 (not opened: pull request 14 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed); the pin is the default branch)
 api: /api/plugin/github/pull-refresh
@@ -1813,7 +1817,7 @@ Error: /api/plugin/github/pull-refresh returned HTTP 400
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api /api/plugin/github/pull-refresh
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/pull-refresh
@@ -1831,11 +1835,12 @@ the record the page renders.
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --show /pull/7
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 show: /pull/7
 route: /pull/7
+object: pull-request 7
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=stale pull_state=open fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=1 reviews=2 review_comments=2 checks=pass:2,pending:1 tab=conversation
@@ -1844,11 +1849,12 @@ model: pull envelope; state=stale pull_state=open fetched_at=2026-09-17T12:00:00
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/9 --show /pull/9/files
-selection: pull_request
+selection: pull-request
 pin: 0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd (pull request 9 head)
 pull_request: 9 (closed; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 show: /pull/9/files
 route: /pull/9/files
+object: pull-request 9
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=stale pull_state=closed fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=0 reviews=0 review_comments=0 checks=pass:2,pending:1 tab=files comparison_route=/api/plugin/github/pull-comparison?number=9&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd&base_policy=merge_base&build=[BUILD]&store=[STORE]
@@ -1857,12 +1863,13 @@ model: pull envelope; state=stale pull_state=closed fetched_at=2026-09-17T12:00:
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab 'https://github.com/octo/demo/pull/7/checks?check_run_id=987' --show /pull/7/checks
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 tab: checks
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 show: /pull/7/checks
 route: /pull/7/checks
+object: pull-request 7
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=stale pull_state=open fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=1 reviews=2 review_comments=2 checks=pass:2,pending:1 readiness=checks_pending requirements=conflicts:met,checks:waiting,reviews:waiting tab=checks
@@ -1874,11 +1881,12 @@ with no record says so.
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --show /pull/8
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 show: /pull/8
 route: /pull/8
+object: pull-request 8
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=stale pull_state=merged fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=0 reviews=0 review_comments=0 checks=pass:2,skipping:1 tab=conversation
@@ -1889,6 +1897,7 @@ model: pull envelope; state=stale pull_state=merged fetched_at=2026-09-17T12:00:
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pull/7
 show: /pull/7
 route: /pull/7
+object: pull-request 7
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=stale pull_state=open fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=1 reviews=2 review_comments=2 checks=pass:2,pending:1 tab=conversation
@@ -1899,6 +1908,7 @@ model: pull envelope; state=stale pull_state=open fetched_at=2026-09-17T12:00:00
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pull/14
 show: /pull/14
 route: /pull/14
+object: pull-request 14
 kind: pull-request
 views: pull-request (default)
 model: pull envelope; state=absent reason=not_cached tab=conversation

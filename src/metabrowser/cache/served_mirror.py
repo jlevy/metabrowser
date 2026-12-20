@@ -350,8 +350,13 @@ class StoreMirror:
             None if default_ref is None else await ref_tip(self._target(), default_ref)
         )
         if default_ref is None or default_revision is None:
-            reads_default = selection.kind in {"repository", "pull_request"} or (
-                selection.kind in {"tree", "blob"} and selection.ref_and_path[:1] == (b"HEAD",)
+            reads_default = (
+                selection.is_root
+                or selection.kind == "pull-request"
+                or (
+                    selection.kind in {"folder", "file"}
+                    and selection.ref_and_path[:1] == (b"HEAD",)
+                )
             )
             if reads_default:
                 return UnresolvedSelection("ref_not_found")

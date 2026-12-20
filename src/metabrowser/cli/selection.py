@@ -174,7 +174,7 @@ async def resolve_for_cli(
     and the URL names the pull request itself, and otherwise the mirror's answer.
     """
 
-    head = None if pull is None or selection.kind != "pull_request" else pull.resolution()
+    head = None if pull is None or selection.kind != "pull-request" else pull.resolution()
     if head is not None:
         return head
     resolution = await resolve_in_mirror(published, selection)
@@ -295,7 +295,7 @@ def selection_lines(
 ) -> list[str]:
     """``key: value`` lines naming what the URL selected; none for a bare repository URL."""
 
-    if selection.kind == "repository":
+    if selection.is_root:
         return []
     lines = [f"selection: {selection.kind}", f"pin: {resolved.commit} ({_pin_label(resolved)})"]
     if resolved.path:
@@ -308,7 +308,7 @@ def selection_lines(
         lines.append(f"tab: {selection.pull_tab}")
     lines.extend(_file_lines(selection, pull, label="file", line_label="diff_line"))
     if pull is not None:
-        note = pull.note(fallback=selection.kind == "pull_request")
+        note = pull.note(fallback=selection.kind == "pull-request")
         lines.append(f"pull_request: {pull.number} ({note})")
     return lines
 
@@ -321,7 +321,7 @@ def selection_banner(
 ) -> list[str]:
     """Serve mode's banner lines for a URL selection; *resolved* is ``None`` while pending."""
 
-    if selection is None or selection.kind == "repository":
+    if selection is None or selection.is_root:
         return []
     lines: list[str] = []
     if resolved is None:
@@ -335,7 +335,7 @@ def selection_banner(
         lines.append(f"Selection: {selection.kind} {where}{anchor}".rstrip())
     lines.extend(_file_lines(selection, pull, label="File", line_label="Diff line"))
     if pull is not None:
-        note = pull.note(fallback=selection.kind == "pull_request")
+        note = pull.note(fallback=selection.kind == "pull-request")
         lines.append(f"Pull request: {pull.number} ({note})")
     return lines
 

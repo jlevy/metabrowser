@@ -5,7 +5,7 @@ acquired: <PATH>
 slug: <SLUG>
 store: <STORE>
 revision: c691256511d05858850bc7684ae062fea0d41132
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
@@ -513,7 +513,7 @@ status: 200
   }
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
@@ -782,7 +782,7 @@ status: 200
   ]
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 249c5603e265dc1ac864de29b401e0bc9da77af5 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
@@ -817,7 +817,7 @@ status: 200
   ]
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 249c5603e265dc1ac864de29b401e0bc9da77af5 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
@@ -969,7 +969,7 @@ status: 200
   ]
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 249c5603e265dc1ac864de29b401e0bc9da77af5 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
@@ -982,7 +982,7 @@ status: 400
   "code": "invalid_rendered_diff"
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 249c5603e265dc1ac864de29b401e0bc9da77af5 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=whole returned HTTP 400
@@ -996,7 +996,7 @@ status: 400
   "code": "invalid_rendered_diff"
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 249c5603e265dc1ac864de29b401e0bc9da77af5 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=5-2 returned HTTP 400
@@ -1010,7 +1010,7 @@ status: 400
   "code": "invalid_rendered_diff"
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 249c5603e265dc1ac864de29b401e0bc9da77af5 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=0-99 returned HTTP 400
@@ -1024,7 +1024,7 @@ status: 400
   "code": "invalid_rendered_diff"
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 249c5603e265dc1ac864de29b401e0bc9da77af5 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=concise&blocks=0-1 returned HTTP 400
@@ -1038,7 +1038,7 @@ status: 400
   "code": "invalid_rendered_diff"
 }
 --- stderr ---
-selection: pull_request
+selection: pull-request
 pin: 249c5603e265dc1ac864de29b401e0bc9da77af5 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=a-b returned HTTP 400

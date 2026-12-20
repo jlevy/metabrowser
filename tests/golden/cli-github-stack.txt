@@ -282,7 +282,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: <topic>
-selection: pull_request
+selection: pull-request
 pin: <merged_head> (pull request 8 head)
 pull_request: 8 (merged; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
@@ -302,7 +302,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: <topic>
-selection: pull_request
+selection: pull-request
 pin: <draft_head> (pull request 10 head)
 pull_request: 10 (draft; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
@@ -1120,7 +1120,7 @@ acquired: https://github.com/octo/demo
 slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: <topic>
-selection: pull_request
+selection: pull-request
 pin: <fork_head> (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---

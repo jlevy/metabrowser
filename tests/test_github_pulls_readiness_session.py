@@ -139,7 +139,7 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin) -> 
         transport="https",
         form="url",
         normalized=CANONICAL,
-        selection=RepositorySelection(kind="repository"),
+        selection=RepositorySelection(kind="folder"),
     )
     published = asyncio.run(acquire_source(source, home=home))
 

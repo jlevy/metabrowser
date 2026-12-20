@@ -32,19 +32,19 @@ def selection_view_href(
     what the commit route needs; without it, at the tree.
     """
 
-    if selection.kind == "pull_request" and selection.pull_request is not None:
+    if selection.kind == "pull-request" and selection.pull_request is not None:
         file = pull_file if selection.pull_tab == "files" else ""
         return format_pull_href(selection.pull_request, selection.pull_tab, file)
     if selection.kind == "commit" and commit is not None:
         return format_commit_href(commit)
-    if selection.kind not in {"tree", "blob"} or not path:
+    if selection.kind not in {"folder", "file"} or not path:
         return VIEW_ROUTE_PREFIX
     href = VIEW_ROUTE_PREFIX + GitPath(path).to_wire()
-    if selection.kind == "tree":
+    if selection.kind == "folder":
         href += "/"
-    if selection.kind == "blob" and selection.plain:
+    if selection.kind == "file" and selection.plain:
         href += "?plain=1"
-    if selection.kind == "blob" and selection.lines is not None:
+    if selection.kind == "file" and selection.lines is not None:
         href += "#" + selection.lines.fragment()
     return href
 

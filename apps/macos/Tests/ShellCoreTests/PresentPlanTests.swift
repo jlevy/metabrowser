@@ -26,7 +26,8 @@ private let repository = URL(string: "https://github.com/jlevy/tbd")!
 private nonisolated enum Fixture {
     static let pullRequest = """
         {
-          "kind": "pull_request",
+          "kind": "pull-request",
+          "is_root": false,
           "root": "https://github.com/jlevy/tbd",
           "page": "/pull/12",
           "handoff": [
@@ -39,6 +40,7 @@ private nonisolated enum Fixture {
     static let fileOnABranchWithASlash = """
         {
           "kind": "file",
+          "is_root": false,
           "root": "https://github.com/jlevy/tbd",
           "page": null,
           "handoff": [
@@ -51,6 +53,7 @@ private nonisolated enum Fixture {
     static let rawWithAToken = """
         {
           "kind": "file",
+          "is_root": false,
           "root": "https://github.com/jlevy/tbd",
           "page": "/view/g1-UkVBRE1FLm1k",
           "handoff": [
@@ -62,6 +65,7 @@ private nonisolated enum Fixture {
     static let shortCommit = """
         {
           "kind": "commit",
+          "is_root": false,
           "root": "https://github.com/jlevy/tbd",
           "page": null,
           "handoff": [
@@ -74,6 +78,7 @@ private nonisolated enum Fixture {
     static let refusal = """
         {
           "kind": null,
+          "is_root": null,
           "root": null,
           "page": null,
           "handoff": null,
@@ -83,8 +88,8 @@ private nonisolated enum Fixture {
           }
         }
         """
-    static func plan(kind: String = "repository", root: String = "https://github.com/jlevy/tbd", handoff: String = #"["https://github.com/jlevy/tbd"]"#) -> String {
-        #"{"kind": "\#(kind)", "root": "\#(root)", "page": "/view/", "handoff": \#(handoff), "refusal": null}"#
+    static func plan(kind: String = "folder", isRoot: Bool = true, root: String = "https://github.com/jlevy/tbd", handoff: String = #"["https://github.com/jlevy/tbd"]"#) -> String {
+        #"{"kind": "\#(kind)", "is_root": \#(isRoot), "root": "\#(root)", "page": "/view/", "handoff": \#(handoff), "refusal": null}"#
     }
 }
 
@@ -272,12 +277,17 @@ private nonisolated enum Fixture {
 
     @Test(arguments: [
         // Exit 0 must come with a plan.
-        (#"{"kind": null, "root": null, "page": null, "handoff": null, "refusal": null}"#, Int32(0)),
+        (#"{"kind": null, "is_root": null, "root": null, "page": null, "handoff": null, "refusal": null}"#, Int32(0)),
         // A plan must come with exit 0.
         (Fixture.plan(), Int32(1)),
-        (Fixture.plan(kind: "issue"), Int32(0)),
-        // A link resolves to a repository, never a folder on this Mac (B5).
-        (Fixture.plan(kind: "folder"), Int32(0)),
+        (Fixture.plan(kind: "issue", isRoot: false), Int32(0)),
+        // Legacy unaligned tokens and missing/contradictory is_root are refused.
+        (Fixture.plan(kind: "repository"), Int32(0)),
+        (Fixture.plan(kind: "tree", isRoot: false), Int32(0)),
+        (Fixture.plan(kind: "pull_request", isRoot: false), Int32(0)),
+        (Fixture.plan(kind: "file", isRoot: true), Int32(0)),
+        (#"{"kind": "folder", "root": "https://github.com/jlevy/tbd", "page": "/view/", "handoff": ["https://github.com/jlevy/tbd"], "refusal": null}"#, Int32(0)),
+        // A link resolves to a canonical GitHub repository, never a folder on this Mac (B5).
         (Fixture.plan(root: "/tmp/account/notes", handoff: #"["/tmp/account/notes"]"#), Int32(0)),
         (Fixture.plan(root: "relative/path"), Int32(0)),
         (Fixture.plan(root: "https://github.com/jlevy/tbd/pull/12"), Int32(0)),

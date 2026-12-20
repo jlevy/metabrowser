@@ -1247,7 +1247,7 @@ async def api_source_link(request: Request) -> JSONResponse:
         )
     changed = False
     href = selection_view_href(selection, resolution.path, commit=resolution.commit)
-    if selection.kind in {"repository", "tree", "blob"}:
+    if selection.kind in {"folder", "file"}:
         try:
             changed, _session = await mirror.switch_pin(
                 ref=None, oid=resolution.commit, under=resolution.ref

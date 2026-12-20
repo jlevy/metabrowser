@@ -222,7 +222,7 @@ def browsing(
         transport="https",
         form="url",
         normalized=CANONICAL,
-        selection=RepositorySelection(kind="repository"),
+        selection=RepositorySelection(kind="folder"),
     )
     published = asyncio.run(acquire_source(source, home=cache))
     answered.unlink(missing_ok=True)

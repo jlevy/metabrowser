@@ -75,6 +75,7 @@ status: 200
 $ METABROWSER_STATE_DIR=$PWD/state metab --event-log --show events-20261119T210201Z-p4242-000.jsonl
 show: events-20261119T210201Z-p4242-000.jsonl
 route: /view/events-20261119T210201Z-p4242-000.jsonl
+object: file events-20261119T210201Z-p4242-000.jsonl
 kind: event-log
 views: timeline (default, key V), latency (key L), kinds (key B), errors (key E), raw (key S)
 model: jsonl envelope; size=3130

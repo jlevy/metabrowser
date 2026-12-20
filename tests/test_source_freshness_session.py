@@ -335,7 +335,7 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         shutil.move(away, origin)
         _git(origin, "branch", "later", recorded["refreshed"]["latest"])
         selection = RepositorySelection(
-            kind="blob", ref_and_path=(b"later", b"README.md"), lines=LineSelection(1, 1)
+            kind="file", ref_and_path=(b"later", b"README.md"), lines=LineSelection(1, 1)
         )
         serve_mirror(
             StoreMirror.from_published(published),
@@ -351,7 +351,7 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         for name, key in (("never", "selection_not_found"), ("gone", "selection_fetch_failed")):
             if key == "selection_fetch_failed":
                 shutil.move(origin, away)
-            missing = RepositorySelection(kind="tree", ref_and_path=(name.encode(),))
+            missing = RepositorySelection(kind="folder", ref_and_path=(name.encode(),))
             serve_mirror(
                 StoreMirror.from_published(published),
                 pending_selection=pending_selection_opener(published, missing),

@@ -35,6 +35,7 @@ checkout to the next and the transcripts elide it.
 $ metab listroot --show people.json
 show: people.json
 route: /view/people.json
+object: file people.json
 kind: structured
 views: table (default, key A), tree (key V), source (key S)
 model: text envelope; size=[..] content_bytes=[..] content_truncated=False
@@ -45,6 +46,7 @@ model: text envelope; size=[..] content_bytes=[..] content_truncated=False
 $ metab listroot --show cities.yaml
 show: cities.yaml
 route: /view/cities.yaml
+object: file cities.yaml
 kind: structured
 views: table (default, key A), tree (key V), source (key S)
 model: text envelope; size=[..] content_bytes=[..] content_truncated=False
@@ -57,6 +59,7 @@ model: text envelope; size=[..] content_bytes=[..] content_truncated=False
 $ metab listroot --show package.json
 show: package.json
 route: /view/package.json
+object: file package.json
 kind: structured
 views: table (default, key A), tree (key V), source (key S)
 model: text envelope; size=[..] content_bytes=[..] content_truncated=False
@@ -69,6 +72,7 @@ model: text envelope; size=[..] content_bytes=[..] content_truncated=False
 $ metab listroot --show mixed.json
 show: mixed.json
 route: /view/mixed.json
+object: file mixed.json
 kind: structured
 views: table (default, key A), tree (key V), source (key S)
 model: text envelope; size=[..] content_bytes=[..] content_truncated=False
@@ -79,6 +83,7 @@ model: text envelope; size=[..] content_bytes=[..] content_truncated=False
 $ metab listroot --show broken.json
 show: broken.json
 route: /view/broken.json
+object: file broken.json
 kind: structured
 views: table (default, key A), tree (key V), source (key S)
 model: text envelope; size=[..] content_bytes=[..] content_truncated=False

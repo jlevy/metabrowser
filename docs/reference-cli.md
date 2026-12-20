@@ -470,14 +470,17 @@ To script several such routes over a large tree, one `--walk` is cheaper than re
 $ metab ./notes --show README.md
 show: README.md
 route: /view/README.md
+object: file README.md
 kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=13386 content_bytes=13386 content_truncated=False
 ```
 
-The four lines are the layers a selection passes through: its address, its kind, the
-view tabs a reader sees with their keys, and a summary of the data behind them.
-`--format json` prints them as an object.
+The five lines after `show:` are the layers a selection passes through: its browser
+route, its object identity (`<type> <id>`, or `none` for list addresses such as
+`/pulls`), its kind, the view tabs a reader sees with their keys, and a summary of the
+data behind them. `--format json` prints them as an object
+(`"object": {"type": ..., "id": ...}` or `null`).
 
 `--show` accepts browser addresses as well as paths, which checks that a URL resolves as
 you expect:
@@ -682,7 +685,8 @@ starting no server; it looks the app up unless the preference is `browser`. With
 ```console
 $ metab https://github.com/owner/repo/pull/123/files --present --dry-run --format json
 {
-  "kind": "pull_request",
+  "kind": "pull-request",
+  "is_root": false,
   "root": "https://github.com/owner/repo",
   "page": "/pull/123/files",
   "handoff": [
@@ -702,9 +706,11 @@ $ metab https://github.com/owner/repo/pull/123/files --present --dry-run --forma
 }
 ```
 
-- **`kind`:** `folder`, `file`, `repository`, `tree`, `commit`, or `pull_request`. A
-  file is a `file` locally and on GitHub, while a folder is a `folder` locally and a
-  `tree` on GitHub; `root` tells the two apart.
+- **`kind`:** `folder`, `file`, `commit`, or `pull-request`. A file is a `file` locally
+  and on GitHub, and a folder is a `folder` locally and on GitHub (both the repository
+  root and a named `tree` URL); `root` tells local folders from GitHub URLs.
+- **`is_root`:** true when the target is the served folder root or a bare GitHub
+  repository URL, and false for a subfolder, a named `tree` URL, or any other kind.
 - **`root`:** the absolute folder `metab` would serve, or the repository’s canonical
   URL, which never names a branch or commit, since the app keys a session by its
   repository.

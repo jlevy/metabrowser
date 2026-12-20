@@ -642,7 +642,7 @@ def test_a_served_commit_url_opens_at_the_commit_it_resolved_to() -> None:
     assert selection_view_href(in_pull, (), commit=_FULL_ID) == f"/commit/{_FULL_ID}"
     assert selection_view_href(short, ()) == "/view/"
     # Only a commit's selection opens at a commit, whatever the pin resolved to.
-    tree = RepositorySelection(kind="tree", ref_and_path=(b"main", b"docs"))
+    tree = RepositorySelection(kind="folder", ref_and_path=(b"main", b"docs"))
     assert selection_view_href(tree, (b"docs",), commit=_FULL_ID).startswith("/view/")
 
 
@@ -653,9 +653,9 @@ def test_a_served_changes_url_opens_at_the_file_its_anchor_resolved_to() -> None
     # The file its anchor names, once the provider has resolved it, each segment encoded;
     # without one, the Changes tab itself. A file belongs to the Changes tab only.
     anchored = RepositorySelection(
-        kind="pull_request", pull_request=7, pull_tab="files", pull_file=FileAnchor(_DIGEST)
+        kind="pull-request", pull_request=7, pull_tab="files", pull_file=FileAnchor(_DIGEST)
     )
-    checks = RepositorySelection(kind="pull_request", pull_request=7, pull_tab="checks")
+    checks = RepositorySelection(kind="pull-request", pull_request=7, pull_tab="checks")
 
     assert selection_view_href(anchored, (), pull_file="docs/a b.md") == (
         "/pull/7/files/docs/a%20b.md"
@@ -912,7 +912,11 @@ def _notes(tmp_path: Path) -> tuple[Presentable, str]:
 
 
 _DEMO = Presentable(
-    "repository", "https://github.com/octo/demo", "/view/", ("https://github.com/octo/demo",)
+    "folder",
+    "https://github.com/octo/demo",
+    "/view/",
+    ("https://github.com/octo/demo",),
+    is_root=True,
 )
 
 

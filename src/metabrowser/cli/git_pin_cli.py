@@ -196,7 +196,7 @@ async def _select(
     if serving and pull_number is not None:
         then = f"reading pull request {pull_number}"
     published = await acquire_for_cli(source, announce_hit=serving, then=then, checkout=checkout)
-    if selection is None or selection.kind == "repository":
+    if selection is None or selection.is_root:
         return _Selected(
             published, published.default_revision, published.default_remote_ref, None, False
         )
@@ -204,7 +204,7 @@ async def _select(
     if selection.pull_request is not None:
         number = selection.pull_request
         fetch: PullRequestFetch = "if_missing"
-        if selection.kind != "pull_request":
+        if selection.kind != "pull-request":
             # A commit inside the pull request that the mirror lacks can be newer than
             # the cached record, and only a refresh fetches refs/pull/<n>/head, which
             # brings it: the one refresh this open makes either way.
@@ -220,7 +220,7 @@ async def _select(
             pull = await open_pull_for_cli(
                 published, number, fetch=fetch, anchor=selection.pull_file
             )
-        head = pull.resolution() if selection.kind == "pull_request" else None
+        head = pull.resolution() if selection.kind == "pull-request" else None
         if head is not None:
             return _Selected(published, head.commit, head.ref, head, False, pull)
     resolution = await resolve_in_mirror(published, selection)

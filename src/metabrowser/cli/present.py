@@ -18,8 +18,9 @@ which ``test_present_dry_run_loads_little_beyond_version`` in
   inside it, at that folder's address;
 - a file, or a folder with ``--path`` naming a file, is ``file``, rooted at the folder
   ``metab`` would serve, at the file's address;
-- a GitHub URL is ``repository``, ``tree``, ``file`` (a ``blob`` or raw URL),
-  ``commit``, or ``pull_request``, rooted at the canonical repository URL, which never
+- a GitHub URL is ``folder`` (with ``is_root: true`` for the repository root, or
+  ``is_root: false`` for a ``tree`` URL), ``file`` (a ``blob`` or raw URL),
+  ``commit``, or ``pull-request``, rooted at the canonical repository URL, which never
   names a ref, because the app keys a session by its repository.
 
 ``page`` is the address a server of the root opens, or ``None`` where only the mirror
@@ -152,9 +153,10 @@ OPEN_TIMEOUT_S: Final = 30.0
 # start with a letter or a digit, so no value can read as an option after `open -b`.
 _BUNDLE_ID: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$")
 
-type PresentKind = Literal["folder", "file", "repository", "pull_request", "commit", "tree"]
-"""What a target is. A file is ``file`` locally and on GitHub, a folder ``folder``
-locally and ``tree`` on GitHub; ``root`` tells the two apart."""
+type PresentKind = Literal["folder", "file", "pull-request", "commit"]
+"""What a target is: canonical object type tokens matching ``SelectionKind`` and
+``objects/common.py``. ``is_root`` distinguishes a served root or bare repository URL
+from a subfolder or named tree."""
 
 type AppRefusalCode = Literal[
     "not_macos",
@@ -261,14 +263,6 @@ SERVER_LOG_READ_BYTES: Final = 1024 * 1024
 # (AGENTS.md, Durable Storage); a restart that empties it has stopped the server too.
 SERVER_LOG_PREFIX: Final = "metab-present-"
 
-_SOURCE_KINDS: Final[dict[str, PresentKind]] = {
-    "repository": "repository",
-    "tree": "tree",
-    "blob": "file",
-    "commit": "commit",
-    "pull_request": "pull_request",
-}
-
 
 @dataclass(frozen=True, slots=True)
 class Presentable:
@@ -281,10 +275,14 @@ class Presentable:
     handoff: tuple[str, ...] | None
     """What ``open -b <id>`` is given: absolute paths, or the canonical web URL; ``None``
     for a folder inside the root, which no handoff makes the app select."""
+    is_root: bool = False
+    """True when the target is the served folder root or a bare repository URL rather than
+    a subfolder or named tree."""
 
     def as_json(self) -> dict[str, object]:
         return {
             "kind": self.kind,
+            "is_root": self.is_root,
             "root": self.root,
             "page": self.page,
             "handoff": list(self.handoff) if self.handoff is not None else None,
@@ -302,6 +300,7 @@ class Refusal:
     def as_json(self) -> dict[str, object]:
         return {
             "kind": None,
+            "is_root": None,
             "root": None,
             "page": None,
             "handoff": None,
@@ -379,7 +378,7 @@ def _resolve_local(value: str, path: str) -> Presentable | Refusal:
         )
     root = str(resolved)
     if not path:
-        return Presentable("folder", root, "/view/", (root,))
+        return Presentable("folder", root, "/view/", (root,), is_root=True)
     selected = (resolved / path).resolve()
     if not selected.is_relative_to(resolved):
         return Refusal(
@@ -395,11 +394,11 @@ def _resolve_local(value: str, path: str) -> Presentable | Refusal:
     logical = selected.relative_to(resolved).as_posix()
     if selected.is_dir():
         if not logical or logical == ".":
-            return Presentable("folder", root, "/view/", (root,))
+            return Presentable("folder", root, "/view/", (root,), is_root=True)
         page = _view_href(logical + "/")
         if isinstance(page, Refusal):
             return page
-        return Presentable("folder", root, page, None)
+        return Presentable("folder", root, page, None, is_root=False)
     page = _view_href(logical)
     if isinstance(page, Refusal):
         return page
@@ -465,7 +464,7 @@ def _source_page(selection: RepositorySelection) -> str | None:
         if commit is None or not is_full_revision(commit):
             return None
         return selection_view_href(selection, (), commit=commit)
-    if selection.kind in {"tree", "blob"}:
+    if selection.kind in {"folder", "file"} and not selection.is_root:
         path = _unambiguous_path(selection)
         return None if path is None else selection_view_href(selection, path)
     if selection.pull_file is not None:
@@ -508,10 +507,11 @@ def _resolve_source(value: str, path: str) -> Presentable | Refusal:
             "present the URL of the file or folder itself",
         )
     return Presentable(
-        _SOURCE_KINDS[selection.kind],
+        selection.kind,
         classified.normalized,
         _source_page(selection),
         (handoff,),
+        is_root=selection.is_root,
     )
 
 
@@ -1597,6 +1597,7 @@ def _target_lines(target: Presentable) -> list[str]:
     )
     return [
         f"kind: {target.kind}",
+        f"is_root: {'true' if target.is_root else 'false'}",
         f"root: {_shown(target.root)}",
         f"page: {page}",
         f"handoff: {handoff}",
