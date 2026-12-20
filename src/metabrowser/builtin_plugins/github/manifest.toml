@@ -149,6 +149,19 @@ route = "repo-metadata-refresh"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:repo_metadata_refresh_handler"
 methods = ["POST"]
 
+# Cached GitHub contributor commit-to-login attributions, user profiles, and SQLite PR
+# counts/recent pull requests. Reads strictly from catalog.sqlite3 and never contacts
+# GitHub; only contributors-refresh fetches batched 1-point GraphQL profiles.
+[[data_hook]]
+route = "contributors"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:contributors_handler"
+methods = ["GET"]
+
+[[data_hook]]
+route = "contributors-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:contributors_refresh_handler"
+methods = ["POST"]
+
 # One pull request's changed files, from the local comparison or GitHub's list, with a
 # typed absent, pending, current, or stale state and an honest count while it fills.
 # Answers from the cache alone; only a refresh lists them.
