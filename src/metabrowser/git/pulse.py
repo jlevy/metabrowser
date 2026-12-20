@@ -77,9 +77,13 @@ from metabrowser.objects.common import (
 )
 from metabrowser.paths_safe import register_root_callback
 from metabrowser.settings import (
+    CONTRIBUTOR_AREAS_MAX_COMMITS,
+    CONTRIBUTOR_AREAS_TOP_LIMIT,
+    CONTRIBUTOR_RECENT_COMMITS_DEFAULT_LIMIT,
     GIT_SUBPROCESS_TIMEOUT_S,
     OVERVIEW_TOP_CONTRIBUTORS,
     PULSE_CHURN_MAX_COMMITS,
+    PULSE_CONTRIBUTORS_DEFAULT_LIMIT,
     PULSE_MAX_COMMITS,
     PULSE_MAX_CONCURRENT_READS,
     PULSE_PREFIX_COMMITS,
@@ -88,13 +92,40 @@ from metabrowser.settings import (
 
 log = logging.getLogger(__name__)
 
+# Current PulseIndex serialization schema version (v2: packed first-parent columns + co-authors).
+PULSE_INDEX_SCHEMA_VERSION: Final[int] = 2
+
 # Field separator inside one commit / ref record (C0 Unit Separator).
 _FIELD_SEP: Final = "\x1f"
+# Separator between multiple ``Co-authored-by:`` trailer values and between area commit headers.
+_TRAILER_SEP: Final = "\x1e"
+_AREA_RECORD_SEP: Final = "\x1e"
 # Single-pass streaming log format: %H (oid), %P (parents), %at (author unix),
-# %ct (committer unix), %an (author name), %ae (author email), %s (subject, last).
+# %ct (committer unix), %an (author name), %ae (author email), Co-authored-by trailers,
+# %s (subject, last so literal \x1f inside subjects stays intact).
 # Uses explicit `%` atoms and zero signature (`%G`) atoms.
-_PULSE_LOG_FORMAT: Final = _FIELD_SEP.join(("%H", "%P", "%at", "%ct", "%an", "%ae", "%s"))
-_PULSE_LOG_FIELD_COUNT: Final = 7
+_PULSE_LOG_FORMAT: Final = _FIELD_SEP.join(
+    (
+        "%H",
+        "%P",
+        "%at",
+        "%ct",
+        "%an",
+        "%ae",
+        "%(trailers:key=Co-authored-by,valueonly=true,unfold=true,separator=%x1e)",
+        "%s",
+    )
+)
+_PULSE_LOG_FIELD_COUNT: Final = 8
+# Bounded per-contributor recent-commit log format (subject last).
+_RECENT_COMMIT_FORMAT: Final = _FIELD_SEP.join(("%H", "%P", "%at", "%ct", "%an", "%ae", "%s"))
+_RECENT_COMMIT_FIELD_COUNT: Final = 7
+_COAUTHOR_RE: Final = re.compile(r"^(?P<name>.*?)\s*<(?P<email>[^<>]*)>$")
+_CONTRIBUTOR_CURSOR_RE: Final = re.compile(r"\Av1:([0-9a-f]{16}):([1-9][0-9]{0,8})\Z")
+_LOCAL_CONTRIBUTOR_ID_RE: Final = re.compile(r"\Agit:[0-9a-f]{12}\Z")
+MAX_CONTRIBUTOR_DETAIL_IDS: Final[int] = 16
+MAX_CONTRIBUTOR_QUERY_LEN: Final[int] = 200
+_ACTIVE_30D_SECONDS: Final[int] = 30 * 86400
 
 # Streaming pipe chunk size (64 KiB, matching the 2026-12-20 streaming benchmark).
 _STREAM_CHUNK_BYTES: Final = 64 * 1024
@@ -174,6 +205,53 @@ class PulseWindow(StrEnum):
     d90 = "90d"
     y1 = "1y"
     all = "all"
+
+
+class ContributorWindow(StrEnum):
+    """Time window for ``GET /api/git/contributors``."""
+
+    all = "all"
+    y1 = "1y"
+    d90 = "90d"
+    d30 = "30d"
+
+
+class ContributorSort(StrEnum):
+    """Sort order for ``GET /api/git/contributors``."""
+
+    commits = "commits"
+    recent = "recent"
+    # `name_` because a StrEnum member named `name` shadows Enum.name;
+    # the wire value is still "name".
+    name_ = "name"
+
+
+class InvalidContributorsCursorError(ValueError):
+    """Raised when an ``after`` cursor on ``GET /api/git/contributors`` is malformed."""
+
+
+class StaleContributorsCursorError(ValueError):
+    """Raised when an ``after`` cursor names a superseded contributor generation."""
+
+
+def is_local_contributor_id(value: str) -> bool:
+    """Return True iff *value* is a canonical local-Git contributor ID ``git:<12-hex>``."""
+    return bool(_LOCAL_CONTRIBUTOR_ID_RE.match(value))
+
+
+def parse_contributors_cursor(raw: str) -> tuple[str, int]:
+    """Decode ``v1:<16-hex-generation>:<positive-offset>``, or raise on malformed input."""
+    match = _CONTRIBUTOR_CURSOR_RE.match(raw)
+    if match is None:
+        raise InvalidContributorsCursorError("invalid contributors cursor")
+    return match.group(1), int(match.group(2))
+
+
+def format_contributors_cursor(generation: str, offset: int) -> str:
+    """Encode an opaque pagination cursor for ``GET /api/git/contributors``."""
+    if offset <= 0:
+        raise ValueError("cursor offset must be positive")
+    return f"v1:{generation}:{offset}"
 
 
 class PulseProgressState(StrEnum):
@@ -376,52 +454,289 @@ class GitPulseResponse(_PulseModel):
         return self
 
 
+class ContributorAxis(_PulseModel):
+    """Shared time axis for ``GET /api/git/contributors`` timeline and per-row sparklines."""
+
+    start: UtcTimestamp | None = None
+    end: UtcTimestamp | None = None
+    unit: PulseCadenceUnit
+    bucket_count: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def _validate_bounds(self) -> ContributorAxis:
+        if self.bucket_count == 0:
+            if self.start is not None or self.end is not None:
+                raise ValueError("empty contributor axis must keep start and end null")
+        else:
+            if self.start is None or self.end is None:
+                raise ValueError("non-empty contributor axis requires start and end")
+        return self
+
+
+class GitContributorsTotals(_PulseModel):
+    """Repository and filter counts for ``GET /api/git/contributors`` (null while indexing)."""
+
+    contributors_total: int | None = Field(default=None, ge=0)
+    contributors_matching: int | None = Field(default=None, ge=0)
+    contributors_active_30d: int | None = Field(default=None, ge=0)
+    commits_default: int | None = Field(default=None, ge=0)
+    commits_all: int | None = Field(default=None, ge=0)
+    commits_window: int | None = Field(default=None, ge=0)
+
+
+class GitContributorRow(ObjectHeader):
+    """Canonical ``contributor`` directory row with shared-axis sparkline (zero raw emails)."""
+
+    type: ObjectTypeToken = Field(default="contributor", pattern=r"^contributor$")
+    id: ContributorId
+    commits: int = Field(ge=0)
+    coauthored_commits: int = Field(default=0, ge=0)
+    share: float = Field(ge=0.0, le=1.0)
+    first_commit_at: UtcTimestamp
+    last_commit_at: UtcTimestamp
+    is_bot: bool = False
+    emails_count: int = Field(default=1, ge=1)
+    sample_commit_oid: CommitSha
+    sparkline: tuple[int, ...] = ()
+
+    @model_validator(mode="after")
+    def _validate_row(self) -> GitContributorRow:
+        if self.actor is None:
+            raise ValueError("contributor row requires an actor")
+        if any(count < 0 for count in self.sparkline):
+            raise ValueError("contributor sparkline counts must be non-negative")
+        return self
+
+
+class GitContributorsResponse(_PulseModel):
+    """Collection envelope response for ``GET /api/git/contributors`` when ``is_repo`` is true."""
+
+    # Five canonical collection envelope keys.
+    rows: tuple[GitContributorRow, ...] = ()
+    next_after: str | None = None
+    complete: bool
+    truncated: bool = False
+    generation: str = Field(min_length=1)
+    # Route metadata beside the collection envelope.
+    is_repo: Literal[True] = True
+    scope: PulseScope
+    window: ContributorWindow
+    default_branch: str | None = None
+    served_ref: str | None = None
+    shallow: bool = False
+    shallow_since: UtcTimestamp | None = None
+    progress: PulseProgress
+    totals: GitContributorsTotals
+    axis: ContributorAxis
+    timeline: tuple[PulseCadenceBucket, ...] = ()
+
+    @model_validator(mode="after")
+    def _validate_invariants(self) -> GitContributorsResponse:
+        if len(self.timeline) != self.axis.bucket_count:
+            raise ValueError("timeline length must match axis.bucket_count")
+        for row in self.rows:
+            if len(row.sparkline) != self.axis.bucket_count:
+                raise ValueError("every contributor row sparkline must match axis.bucket_count")
+        if self.progress.state is PulseProgressState.ready:
+            if not self.complete:
+                raise ValueError("ready contributors response must set complete=True")
+            for name in (
+                "contributors_total",
+                "contributors_matching",
+                "contributors_active_30d",
+                "commits_window",
+            ):
+                if getattr(self.totals, name) is None:
+                    raise ValueError(f"ready contributors response requires totals.{name}")
+        else:
+            if self.complete:
+                raise ValueError("non-ready contributors response must set complete=False")
+            if self.rows or self.next_after is not None:
+                raise ValueError("non-ready contributors response must not emit rows or cursors")
+            for field_name in GitContributorsTotals.model_fields:
+                if getattr(self.totals, field_name) is not None:
+                    raise ValueError(
+                        f"non-ready contributors response must not fabricate totals.{field_name}"
+                    )
+        return self
+
+
+class GitAuthorIdentityDisclosure(_PulseModel):
+    """Explicit opt-in Git author identity disclosure (only when ``include_identities=1``)."""
+
+    contributor_id: ContributorId
+    name: str
+    email: str | None = None
+    commits: int = Field(ge=0)
+
+
+class ContributorArea(_PulseModel):
+    """One top-level directory touched by a contributor's non-merge commits."""
+
+    path: str = Field(min_length=1)
+    commits: int = Field(ge=1)
+    share: float = Field(ge=0.0, le=1.0)
+
+
+class GitContributorDetail(ObjectHeader):
+    """Single (or multi-ID merged) ``contributor`` summary for ``GET /api/git/contributor``."""
+
+    type: ObjectTypeToken = Field(default="contributor", pattern=r"^contributor$")
+    id: ContributorId
+    commits: int = Field(ge=0)
+    coauthored_commits: int = Field(default=0, ge=0)
+    commits_default: int | None = Field(default=None, ge=0)
+    commits_all: int | None = Field(default=None, ge=0)
+    share: float = Field(ge=0.0, le=1.0)
+    first_commit_at: UtcTimestamp
+    last_commit_at: UtcTimestamp
+    is_bot: bool = False
+    emails_count: int = Field(default=1, ge=1)
+    sample_commit_oid: CommitSha
+    identities: tuple[GitAuthorIdentityDisclosure, ...] = ()
+
+    @model_validator(mode="after")
+    def _require_actor(self) -> GitContributorDetail:
+        if self.actor is None:
+            raise ValueError("contributor detail requires an actor")
+        return self
+
+
+class GitContributorDetailResponse(_PulseModel):
+    """Response envelope for ``GET /api/git/contributor`` when ``is_repo`` is true."""
+
+    is_repo: Literal[True] = True
+    generation: str = Field(min_length=1)
+    scope: PulseScope
+    default_branch: str | None = None
+    served_ref: str | None = None
+    shallow: bool = False
+    shallow_since: UtcTimestamp | None = None
+    progress: PulseProgress
+    contributor: GitContributorDetail | None = None
+    recent_commits: tuple[PulseCommitSummary, ...] = ()
+    areas: tuple[ContributorArea, ...] = ()
+    areas_commits_scanned: int = Field(default=0, ge=0)
+    areas_truncated: bool = False
+    areas_unavailable_reason: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_state_honesty(self) -> GitContributorDetailResponse:
+        if self.progress.state is PulseProgressState.ready:
+            if self.contributor is None:
+                raise ValueError("ready contributor detail response requires a contributor")
+        else:
+            if self.contributor is not None:
+                raise ValueError("non-ready contributor detail response must keep contributor null")
+            if (
+                self.recent_commits
+                or self.areas
+                or self.areas_commits_scanned
+                or self.areas_truncated
+            ):
+                raise ValueError("non-ready contributor detail must not emit commits or areas")
+        return self
+
+
 # ── Internal Index Representation (JSON-Serializable) ────────────────────────
+
+
+def _oid_stride(object_format: ObjectFormat) -> int:
+    """Raw byte width of one object ID: 20 for SHA-1, 32 for SHA-256."""
+    return 32 if object_format == "sha256" else 20
+
+
+def _first_parent_oid_at(oids: bytes, stride: int, idx: int) -> str:
+    start = idx * stride
+    return oids[start : start + stride].hex()
 
 
 @dataclass(frozen=True, slots=True)
 class _AuthorRecord:
     key: str
     contributor_id: str
+    has_email: bool
     display_name: str
     display_name_ts: int
     display_name_oid: str
+    coauthor_display_name: str
+    coauthor_display_name_ts: int
+    coauthor_display_name_oid: str
     sample_commit_oid: str
     sample_commit_ts: int
+    coauthor_sample_oid: str
+    coauthor_sample_ts: int
     is_bot: bool
     commits: int
-    first_commit_at: int
-    last_commit_at: int
+    first_commit_at: int | None
+    last_commit_at: int | None
+    coauthored_commits: int = 0
+    first_coauthored_at: int | None = None
+    last_coauthored_at: int | None = None
+
+    @property
+    def primary_name(self) -> str:
+        return self.display_name or "Unknown"
+
+    @property
+    def effective_name(self) -> str:
+        return self.display_name or self.coauthor_display_name or "Unknown"
+
+    @property
+    def effective_sample_oid(self) -> str:
+        return self.sample_commit_oid or self.coauthor_sample_oid
 
     def to_json_dict(self) -> dict[str, Any]:
         return {
             "key": self.key,
             "contributor_id": self.contributor_id,
+            "has_email": self.has_email,
             "display_name": self.display_name,
             "display_name_ts": self.display_name_ts,
             "display_name_oid": self.display_name_oid,
+            "coauthor_display_name": self.coauthor_display_name,
+            "coauthor_display_name_ts": self.coauthor_display_name_ts,
+            "coauthor_display_name_oid": self.coauthor_display_name_oid,
             "sample_commit_oid": self.sample_commit_oid,
             "sample_commit_ts": self.sample_commit_ts,
+            "coauthor_sample_oid": self.coauthor_sample_oid,
+            "coauthor_sample_ts": self.coauthor_sample_ts,
             "is_bot": self.is_bot,
             "commits": self.commits,
             "first_commit_at": self.first_commit_at,
             "last_commit_at": self.last_commit_at,
+            "coauthored_commits": self.coauthored_commits,
+            "first_coauthored_at": self.first_coauthored_at,
+            "last_coauthored_at": self.last_coauthored_at,
         }
 
     @classmethod
     def from_json_dict(cls, raw: Mapping[str, Any]) -> _AuthorRecord:
+        first_at = raw.get("first_commit_at")
+        last_at = raw.get("last_commit_at")
+        first_co = raw.get("first_coauthored_at")
+        last_co = raw.get("last_coauthored_at")
         return cls(
             key=str(raw["key"]),
             contributor_id=str(raw["contributor_id"]),
+            has_email=bool(raw["has_email"]),
             display_name=str(raw["display_name"]),
             display_name_ts=int(raw["display_name_ts"]),
             display_name_oid=str(raw["display_name_oid"]),
+            coauthor_display_name=str(raw["coauthor_display_name"]),
+            coauthor_display_name_ts=int(raw["coauthor_display_name_ts"]),
+            coauthor_display_name_oid=str(raw["coauthor_display_name_oid"]),
             sample_commit_oid=str(raw["sample_commit_oid"]),
             sample_commit_ts=int(raw["sample_commit_ts"]),
+            coauthor_sample_oid=str(raw["coauthor_sample_oid"]),
+            coauthor_sample_ts=int(raw["coauthor_sample_ts"]),
             is_bot=bool(raw["is_bot"]),
             commits=int(raw["commits"]),
-            first_commit_at=int(raw["first_commit_at"]),
-            last_commit_at=int(raw["last_commit_at"]),
+            first_commit_at=None if first_at is None else int(first_at),
+            last_commit_at=None if last_at is None else int(last_at),
+            coauthored_commits=int(raw.get("coauthored_commits", 0)),
+            first_coauthored_at=None if first_co is None else int(first_co),
+            last_coauthored_at=None if last_co is None else int(last_co),
         )
 
 
@@ -485,7 +800,13 @@ class _RefSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class PulseIndex:
-    """In-memory, JSON-serializable pulse snapshot for one ``(location, scope)``."""
+    """In-memory, JSON-serializable pulse snapshot for one ``(location, scope)``.
+
+    First-parent spine entries are stored as two packed parallel columns
+    (``first_parent_oids`` at 20 B for SHA-1 / 32 B for SHA-256 and
+    ``first_parent_timestamps`` as ``array('q')``), reducing 100k-commit RAM by ~85%
+    (17.9 MiB -> 2.7 MiB, measured 2026-12-20).
+    """
 
     schema_version: int
     scope: PulseScope
@@ -506,8 +827,11 @@ class PulseIndex:
     commit_timestamps: array.array[int]
     commit_authors: array.array[int]
     commit_is_merge: bytearray
+    coauthor_commit_indices: array.array[int]
+    coauthor_author_indices: array.array[int]
     authors: tuple[_AuthorRecord, ...]
-    first_parent_chain: tuple[tuple[str, int], ...]
+    first_parent_oids: bytes
+    first_parent_timestamps: array.array[int]
     first_parent_complete: bool
     refs: _RefSnapshot
     graph_clean: bool = False
@@ -538,8 +862,11 @@ class PulseIndex:
             "commit_timestamps": list(self.commit_timestamps),
             "commit_authors": list(self.commit_authors),
             "commit_is_merge": list(self.commit_is_merge),
+            "coauthor_commit_indices": list(self.coauthor_commit_indices),
+            "coauthor_author_indices": list(self.coauthor_author_indices),
             "authors": [author.to_json_dict() for author in self.authors],
-            "first_parent_chain": [[oid, ts] for oid, ts in self.first_parent_chain],
+            "first_parent_oids": self.first_parent_oids.hex(),
+            "first_parent_timestamps": list(self.first_parent_timestamps),
             "first_parent_complete": self.first_parent_complete,
             "refs": self.refs.to_json_dict(),
             "graph_clean": self.graph_clean,
@@ -548,12 +875,27 @@ class PulseIndex:
     @classmethod
     def from_json_dict(cls, raw: Mapping[str, Any]) -> PulseIndex:
         """Restore a :class:`PulseIndex` serialized by :meth:`to_json_dict`."""
+        version = int(raw["schema_version"])
+        if version != PULSE_INDEX_SCHEMA_VERSION:
+            raise ValueError(f"unsupported PulseIndex schema_version: {version}")
         boundary_raw = raw.get("shallow_boundary")
         boundary = None if boundary_raw is None else frozenset(str(x) for x in boundary_raw)
         latest_raw = raw.get("latest_commit")
         obj_fmt: ObjectFormat = "sha256" if raw.get("object_format") == "sha256" else "sha1"
+        fp_oids = bytes.fromhex(str(raw["first_parent_oids"]))
+        fp_ts = array.array("q", (int(x) for x in raw["first_parent_timestamps"]))
+        stride = _oid_stride(obj_fmt)
+        if len(fp_oids) != len(fp_ts) * stride:
+            raise ValueError(
+                f"packed first_parent_oids length ({len(fp_oids)}) does not match "
+                f"{len(fp_ts)} * {stride}"
+            )
+        co_commits = array.array("I", (int(x) for x in raw["coauthor_commit_indices"]))
+        co_authors = array.array("I", (int(x) for x in raw["coauthor_author_indices"]))
+        if len(co_commits) != len(co_authors):
+            raise ValueError("coauthor index arrays must have identical length")
         return cls(
-            schema_version=int(raw["schema_version"]),
+            schema_version=version,
             scope=PulseScope(str(raw["scope"])),
             generation=str(raw["generation"]),
             state_token=raw.get("state_token"),
@@ -572,8 +914,11 @@ class PulseIndex:
             commit_timestamps=array.array("q", (int(x) for x in raw["commit_timestamps"])),
             commit_authors=array.array("I", (int(x) for x in raw["commit_authors"])),
             commit_is_merge=bytearray(int(x) for x in raw["commit_is_merge"]),
+            coauthor_commit_indices=co_commits,
+            coauthor_author_indices=co_authors,
             authors=tuple(_AuthorRecord.from_json_dict(a) for a in raw["authors"]),
-            first_parent_chain=tuple((str(oid), int(ts)) for oid, ts in raw["first_parent_chain"]),
+            first_parent_oids=fp_oids,
+            first_parent_timestamps=fp_ts,
             first_parent_complete=bool(raw["first_parent_complete"]),
             refs=_RefSnapshot.from_json_dict(raw["refs"]),
             graph_clean=bool(raw.get("graph_clean", False)),
@@ -594,29 +939,47 @@ class _InProgress:
 class _MutableAuthor:
     key: str
     contributor_id: str
+    has_email: bool
     display_name: str
     display_name_ts: int
     display_name_oid: str
+    coauthor_display_name: str
+    coauthor_display_name_ts: int
+    coauthor_display_name_oid: str
     sample_commit_oid: str
     sample_commit_ts: int
+    coauthor_sample_oid: str
+    coauthor_sample_ts: int
     is_bot: bool
     commits: int
-    first_commit_at: int
-    last_commit_at: int
+    first_commit_at: int | None
+    last_commit_at: int | None
+    coauthored_commits: int = 0
+    first_coauthored_at: int | None = None
+    last_coauthored_at: int | None = None
 
     def freeze(self) -> _AuthorRecord:
         return _AuthorRecord(
             key=self.key,
             contributor_id=self.contributor_id,
+            has_email=self.has_email,
             display_name=self.display_name,
             display_name_ts=self.display_name_ts,
             display_name_oid=self.display_name_oid,
+            coauthor_display_name=self.coauthor_display_name,
+            coauthor_display_name_ts=self.coauthor_display_name_ts,
+            coauthor_display_name_oid=self.coauthor_display_name_oid,
             sample_commit_oid=self.sample_commit_oid,
             sample_commit_ts=self.sample_commit_ts,
+            coauthor_sample_oid=self.coauthor_sample_oid,
+            coauthor_sample_ts=self.coauthor_sample_ts,
             is_bot=self.is_bot,
             commits=self.commits,
             first_commit_at=self.first_commit_at,
             last_commit_at=self.last_commit_at,
+            coauthored_commits=self.coauthored_commits,
+            first_coauthored_at=self.first_coauthored_at,
+            last_coauthored_at=self.last_coauthored_at,
         )
 
 
@@ -625,6 +988,8 @@ class _WalkResult:
     commit_timestamps: array.array[int]
     commit_authors: array.array[int]
     commit_is_merge: bytearray
+    coauthor_commit_indices: array.array[int]
+    coauthor_author_indices: array.array[int]
     authors: tuple[_AuthorRecord, ...]
     parent_map: dict[str, tuple[str | None, int]]
     head_commit: _CommitHead | None
@@ -710,13 +1075,33 @@ def _make_commit_summary(head: _CommitHead, author: _AuthorRecord) -> PulseCommi
         title=head.subject,
         updated_at=format_utc_timestamp(head.authored_at),
         actor=Actor(
-            name=author.display_name,
+            name=author.primary_name,
             login=None,
             avatar_url=None,
             is_bot=author.is_bot,
             contributor_id=author.contributor_id,
         ),
     )
+
+
+def _parse_coauthors(raw: str) -> list[tuple[str, str]]:
+    """Parse ``\\x1e``-delimited ``Co-authored-by:`` trailer values into ``(name, email)`` pairs."""
+    if not raw:
+        return []
+    result: list[tuple[str, str]] = []
+    for part in raw.split(_TRAILER_SEP):
+        item = part.strip()
+        if not item:
+            continue
+        match = _COAUTHOR_RE.match(item)
+        if match is not None:
+            name = match.group("name").strip()
+            email = match.group("email").strip()
+            if name or email:
+                result.append((name, email))
+        else:
+            result.append((item, ""))
+    return result
 
 
 def _compute_generation(*parts: object) -> str:
@@ -729,10 +1114,92 @@ def _compute_generation(*parts: object) -> str:
     return digest.hexdigest()[:16]
 
 
-def _default_cadence_unit(window: PulseWindow) -> PulseCadenceUnit:
-    if window is PulseWindow.all:
+def _default_cadence_unit(window: PulseWindow | ContributorWindow) -> PulseCadenceUnit:
+    if window.value == "all":
         return PulseCadenceUnit.week
     return PulseCadenceUnit(_BOUNDED_WINDOWS[window.value][1])
+
+
+@dataclass(frozen=True, slots=True)
+class _WindowGrid:
+    """Shared bucket grid used verbatim by ``project_pulse`` and ``project_contributors``."""
+
+    unit: PulseCadenceUnit
+    buckets: tuple[tuple[int, int], ...]
+    cutoff: int | None
+    step_s: int | None
+    starts: tuple[int, ...]
+
+
+def _build_window_grid(
+    index: PulseIndex,
+    *,
+    window: PulseWindow | ContributorWindow,
+    now: int,
+) -> _WindowGrid:
+    """Build exact UTC bucket boundaries shared by ``/api/git/pulse`` and ``/api/git/contributors``."""
+    total_scanned = len(index.commit_timestamps)
+    if window.value == "all":
+        if total_scanned == 0 or index.first_commit_at is None or index.last_commit_at is None:
+            return _WindowGrid(
+                unit=PulseCadenceUnit.week,
+                buckets=(),
+                cutoff=None,
+                step_s=None,
+                starts=(),
+            )
+        unit, grid = _build_all_cadence_grid(index.first_commit_at, index.last_commit_at)
+        buckets = tuple(grid)
+        return _WindowGrid(
+            unit=unit,
+            buckets=buckets,
+            cutoff=None,
+            step_s=None,
+            starts=tuple(s for s, _e in buckets),
+        )
+
+    duration_s, unit_name, bucket_count, step_s = _BOUNDED_WINDOWS[window.value]
+    cutoff = max(0, now - duration_s)
+    unit = PulseCadenceUnit(unit_name)
+    if total_scanned == 0:
+        return _WindowGrid(unit=unit, buckets=(), cutoff=cutoff, step_s=step_s, starts=())
+    if now >= duration_s:
+        buckets = tuple(
+            (cutoff + b * step_s, cutoff + (b + 1) * step_s) for b in range(bucket_count)
+        )
+    elif now == 0:
+        buckets = ((0, 0),)
+    else:
+        effective_count = min(bucket_count, math.ceil(now / step_s))
+        buckets = tuple((b * step_s, min(now, (b + 1) * step_s)) for b in range(effective_count))
+    return _WindowGrid(
+        unit=unit,
+        buckets=buckets,
+        cutoff=cutoff,
+        step_s=step_s,
+        starts=tuple(s for s, _e in buckets),
+    )
+
+
+def _bucket_index(grid: _WindowGrid, ts: int) -> int:
+    """Resolve the bucket index for *ts* inside a non-empty :class:`_WindowGrid`."""
+    n_buckets = len(grid.buckets)
+    if grid.step_s is not None and grid.cutoff is not None:
+        bidx = (ts - grid.cutoff) // grid.step_s
+        if bidx < 0:
+            return 0
+        if bidx >= n_buckets:
+            return n_buckets - 1
+        return bidx
+    starts = grid.starts
+    lo, hi = 0, n_buckets - 1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if starts[mid] <= ts:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
 
 
 def _weekday_index(epoch_s: int) -> int:
@@ -810,11 +1277,12 @@ def _parse_shortstat(raw: bytes) -> tuple[int, int, int]:
 
 def _build_first_parent_chain(
     head_oid: str | None, parent_map: Mapping[str, tuple[str | None, int]]
-) -> tuple[tuple[tuple[str, int], ...], bool]:
-    """Trace first-parent chain from *head_oid* regardless of log traversal order."""
+) -> tuple[bytes, array.array[int], bool]:
+    """Trace packed first-parent columns from *head_oid* regardless of log traversal order."""
     if head_oid is None:
-        return (), True
-    chain: list[tuple[str, int]] = []
+        return b"", array.array("q"), True
+    oids_buf = bytearray()
+    ts_arr: array.array[int] = array.array("q")
     cursor = head_oid
     seen: set[str] = set()
     complete = False
@@ -824,12 +1292,13 @@ def _build_first_parent_chain(
             break
         seen.add(cursor)
         first_parent, committed_at = entry
-        chain.append((cursor, committed_at))
+        oids_buf.extend(bytes.fromhex(cursor))
+        ts_arr.append(committed_at)
         if first_parent is None:
             complete = True
             break
         cursor = first_parent
-    return tuple(chain), complete
+    return bytes(oids_buf), ts_arr, complete
 
 
 # ── Git Subprocess Operations (Strictly via run_git_at / spawn_git_at) ───────
@@ -1096,6 +1565,8 @@ async def _stream_log_walk(
             commit_timestamps=array.array("q"),
             commit_authors=array.array("I"),
             commit_is_merge=bytearray(),
+            coauthor_commit_indices=array.array("I"),
+            coauthor_author_indices=array.array("I"),
             authors=(),
             parent_map={},
             head_commit=None,
@@ -1121,6 +1592,8 @@ async def _stream_log_walk(
     timestamps: array.array[int] = array.array("q")
     author_indices: array.array[int] = array.array("I")
     is_merges = bytearray()
+    coauthor_commit_indices: array.array[int] = array.array("I")
+    coauthor_author_indices: array.array[int] = array.array("I")
     authors_by_key: dict[str, int] = {}
     authors_list: list[_MutableAuthor] = []
     parent_map: dict[str, tuple[str | None, int]] = {}
@@ -1143,7 +1616,16 @@ async def _stream_log_walk(
         fields = text.split(_FIELD_SEP, _PULSE_LOG_FIELD_COUNT - 1)
         if len(fields) != _PULSE_LOG_FIELD_COUNT:
             return
-        oid, parents_raw, authored_raw, committed_raw, author_name, author_email, subject = fields
+        (
+            oid,
+            parents_raw,
+            authored_raw,
+            committed_raw,
+            author_name,
+            author_email,
+            trailers_raw,
+            subject,
+        ) = fields
         if not is_full_revision(oid):
             return
 
@@ -1164,6 +1646,7 @@ async def _stream_log_walk(
 
         key = _contributor_key(author_name, author_email)
         cleaned_name = author_name.strip()
+        has_email = bool(author_email.strip())
         bot = is_bot_author(author_name, author_email)
         idx = authors_by_key.get(key)
         if idx is None:
@@ -1174,11 +1657,17 @@ async def _stream_log_walk(
                 _MutableAuthor(
                     key=key,
                     contributor_id=cid,
-                    display_name=cleaned_name if cleaned_name else "Unknown",
+                    has_email=has_email,
+                    display_name=cleaned_name,
                     display_name_ts=authored_at if cleaned_name else _NO_NAME_TS,
                     display_name_oid=oid if cleaned_name else "",
+                    coauthor_display_name="",
+                    coauthor_display_name_ts=_NO_NAME_TS,
+                    coauthor_display_name_oid="",
                     sample_commit_oid=oid,
                     sample_commit_ts=authored_at,
+                    coauthor_sample_oid="",
+                    coauthor_sample_ts=_NO_NAME_TS,
                     is_bot=bot,
                     commits=1,
                     first_commit_at=authored_at,
@@ -1188,9 +1677,11 @@ async def _stream_log_walk(
         else:
             entry = authors_list[idx]
             entry.commits += 1
-            if authored_at < entry.first_commit_at:
+            if has_email:
+                entry.has_email = True
+            if entry.first_commit_at is None or authored_at < entry.first_commit_at:
                 entry.first_commit_at = authored_at
-            if authored_at > entry.last_commit_at:
+            if entry.last_commit_at is None or authored_at > entry.last_commit_at:
                 entry.last_commit_at = authored_at
             if (authored_at, oid) > (entry.sample_commit_ts, entry.sample_commit_oid):
                 entry.sample_commit_ts = authored_at
@@ -1205,9 +1696,82 @@ async def _stream_log_walk(
             if bot:
                 entry.is_bot = True
 
+        commit_idx = len(timestamps)
         timestamps.append(authored_at)
         author_indices.append(idx)
         is_merges.append(is_merge)
+
+        if trailers_raw:
+            seen_co_keys: set[str] = {key}
+            for co_name, co_email in _parse_coauthors(trailers_raw):
+                co_key = _contributor_key(co_name, co_email)
+                if co_key in seen_co_keys:
+                    continue
+                seen_co_keys.add(co_key)
+                co_cleaned = co_name.strip()
+                co_has_email = bool(co_email.strip())
+                co_bot = is_bot_author(co_name, co_email)
+                co_idx = authors_by_key.get(co_key)
+                if co_idx is None:
+                    co_idx = len(authors_list)
+                    authors_by_key[co_key] = co_idx
+                    co_cid = f"git:{hashlib.sha256(co_key.encode('utf-8')).hexdigest()[:12]}"
+                    authors_list.append(
+                        _MutableAuthor(
+                            key=co_key,
+                            contributor_id=co_cid,
+                            has_email=co_has_email,
+                            display_name="",
+                            display_name_ts=_NO_NAME_TS,
+                            display_name_oid="",
+                            coauthor_display_name=co_cleaned,
+                            coauthor_display_name_ts=authored_at if co_cleaned else _NO_NAME_TS,
+                            coauthor_display_name_oid=oid if co_cleaned else "",
+                            sample_commit_oid="",
+                            sample_commit_ts=_NO_NAME_TS,
+                            coauthor_sample_oid=oid,
+                            coauthor_sample_ts=authored_at,
+                            is_bot=co_bot,
+                            commits=0,
+                            first_commit_at=None,
+                            last_commit_at=None,
+                            coauthored_commits=1,
+                            first_coauthored_at=authored_at,
+                            last_coauthored_at=authored_at,
+                        )
+                    )
+                else:
+                    co_entry = authors_list[co_idx]
+                    co_entry.coauthored_commits += 1
+                    if co_has_email:
+                        co_entry.has_email = True
+                    if (
+                        co_entry.first_coauthored_at is None
+                        or authored_at < co_entry.first_coauthored_at
+                    ):
+                        co_entry.first_coauthored_at = authored_at
+                    if (
+                        co_entry.last_coauthored_at is None
+                        or authored_at > co_entry.last_coauthored_at
+                    ):
+                        co_entry.last_coauthored_at = authored_at
+                    if (authored_at, oid) > (
+                        co_entry.coauthor_sample_ts,
+                        co_entry.coauthor_sample_oid,
+                    ):
+                        co_entry.coauthor_sample_ts = authored_at
+                        co_entry.coauthor_sample_oid = oid
+                    if co_cleaned and (authored_at, oid) > (
+                        co_entry.coauthor_display_name_ts,
+                        co_entry.coauthor_display_name_oid,
+                    ):
+                        co_entry.coauthor_display_name = co_cleaned
+                        co_entry.coauthor_display_name_ts = authored_at
+                        co_entry.coauthor_display_name_oid = oid
+                    if co_bot:
+                        co_entry.is_bot = True
+                coauthor_commit_indices.append(commit_idx)
+                coauthor_author_indices.append(co_idx)
 
         if first_commit_at is None or authored_at < first_commit_at:
             first_commit_at = authored_at
@@ -1295,6 +1859,8 @@ async def _stream_log_walk(
         commit_timestamps=timestamps,
         commit_authors=author_indices,
         commit_is_merge=is_merges,
+        coauthor_commit_indices=coauthor_commit_indices,
+        coauthor_author_indices=coauthor_author_indices,
         authors=frozen_authors,
         parent_map=parent_map,
         head_commit=head_commit,
@@ -1359,6 +1925,22 @@ async def _measure_window_churn(
 # ── Index Assembly, Fast-Forward Merge, and Window Projection ────────────────
 
 
+def _min_opt(a: int | None, b: int | None) -> int | None:
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return a if a < b else b
+
+
+def _max_opt(a: int | None, b: int | None) -> int | None:
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return a if a > b else b
+
+
 def _merge_authors(
     base: Sequence[_AuthorRecord], delta: Sequence[_AuthorRecord]
 ) -> tuple[tuple[_AuthorRecord, ...], dict[int, int]]:
@@ -1386,6 +1968,16 @@ def _merge_authors(
                 sample_oid = existing.sample_commit_oid
                 sample_ts = existing.sample_commit_ts
 
+            if (incoming.coauthor_sample_ts, incoming.coauthor_sample_oid) > (
+                existing.coauthor_sample_ts,
+                existing.coauthor_sample_oid,
+            ):
+                co_sample_oid = incoming.coauthor_sample_oid
+                co_sample_ts = incoming.coauthor_sample_ts
+            else:
+                co_sample_oid = existing.coauthor_sample_oid
+                co_sample_ts = existing.coauthor_sample_ts
+
             if (incoming.display_name_ts, incoming.display_name_oid) > (
                 existing.display_name_ts,
                 existing.display_name_oid,
@@ -1398,18 +1990,43 @@ def _merge_authors(
                 display_name_ts = existing.display_name_ts
                 display_name_oid = existing.display_name_oid
 
+            if (incoming.coauthor_display_name_ts, incoming.coauthor_display_name_oid) > (
+                existing.coauthor_display_name_ts,
+                existing.coauthor_display_name_oid,
+            ):
+                co_display_name = incoming.coauthor_display_name
+                co_display_name_ts = incoming.coauthor_display_name_ts
+                co_display_name_oid = incoming.coauthor_display_name_oid
+            else:
+                co_display_name = existing.coauthor_display_name
+                co_display_name_ts = existing.coauthor_display_name_ts
+                co_display_name_oid = existing.coauthor_display_name_oid
+
             merged[existing_idx] = _AuthorRecord(
                 key=existing.key,
                 contributor_id=existing.contributor_id,
+                has_email=existing.has_email or incoming.has_email,
                 display_name=display_name,
                 display_name_ts=display_name_ts,
                 display_name_oid=display_name_oid,
+                coauthor_display_name=co_display_name,
+                coauthor_display_name_ts=co_display_name_ts,
+                coauthor_display_name_oid=co_display_name_oid,
                 sample_commit_oid=sample_oid,
                 sample_commit_ts=sample_ts,
+                coauthor_sample_oid=co_sample_oid,
+                coauthor_sample_ts=co_sample_ts,
                 is_bot=existing.is_bot or incoming.is_bot,
                 commits=existing.commits + incoming.commits,
-                first_commit_at=min(existing.first_commit_at, incoming.first_commit_at),
-                last_commit_at=max(existing.last_commit_at, incoming.last_commit_at),
+                first_commit_at=_min_opt(existing.first_commit_at, incoming.first_commit_at),
+                last_commit_at=_max_opt(existing.last_commit_at, incoming.last_commit_at),
+                coauthored_commits=existing.coauthored_commits + incoming.coauthored_commits,
+                first_coauthored_at=_min_opt(
+                    existing.first_coauthored_at, incoming.first_coauthored_at
+                ),
+                last_coauthored_at=_max_opt(
+                    existing.last_coauthored_at, incoming.last_coauthored_at
+                ),
             )
             delta_remap[delta_idx] = existing_idx
 
@@ -1419,27 +2036,41 @@ def _merge_authors(
 def _splice_first_parent_chain(
     new_tip: str,
     delta_parent_map: Mapping[str, tuple[str | None, int]],
-    old_chain: Sequence[tuple[str, int]],
+    old_oids: bytes,
+    old_timestamps: array.array[int],
     old_complete: bool,
-) -> tuple[tuple[tuple[str, int], ...], bool] | None:
-    """Splice *new_tip*'s first-parent prefix onto *old_chain*, or return ``None`` to fall back."""
-    old_pos = {oid: i for i, (oid, _ts) in enumerate(old_chain)}
-    prefix: list[tuple[str, int]] = []
+    *,
+    object_format: ObjectFormat,
+) -> tuple[bytes, array.array[int], bool] | None:
+    """Splice *new_tip*'s packed first-parent prefix onto *old_oids*/*old_timestamps*."""
+    stride = _oid_stride(object_format)
+    old_count = len(old_timestamps)
+    old_pos: dict[bytes, int] = {
+        old_oids[i * stride : (i + 1) * stride]: i for i in range(old_count)
+    }
+    prefix_oids = bytearray()
+    prefix_ts: array.array[int] = array.array("q")
     seen: set[str] = set()
     cursor = new_tip
 
     while cursor not in seen:
-        if cursor in old_pos:
-            return tuple(prefix) + tuple(old_chain[old_pos[cursor] :]), old_complete
+        cursor_bytes = bytes.fromhex(cursor)
+        pos = old_pos.get(cursor_bytes)
+        if pos is not None:
+            combined_oids = bytes(prefix_oids) + old_oids[pos * stride :]
+            combined_ts = array.array("q", prefix_ts)
+            combined_ts.extend(old_timestamps[pos:])
+            return combined_oids, combined_ts, old_complete
         entry = delta_parent_map.get(cursor)
         if entry is None:
             # First-parent chain entered old_tip's reachability off old_tip's first-parent spine.
             return None
         seen.add(cursor)
         first_parent, committed_at = entry
-        prefix.append((cursor, committed_at))
+        prefix_oids.extend(cursor_bytes)
+        prefix_ts.append(committed_at)
         if first_parent is None:
-            return tuple(prefix), True
+            return bytes(prefix_oids), prefix_ts, True
         cursor = first_parent
     return None
 
@@ -1478,11 +2109,11 @@ def _index_generation(
 def _find_window_base(
     index: PulseIndex, *, cutoff: int, now: int
 ) -> tuple[str | None, str | None, int, PulseChurnReason | None]:
-    """Resolve ``(base_oid, tip_oid)`` on the default/served branch first-parent chain.
+    """Resolve ``(base_oid, tip_oid)`` on the default/served branch first-parent spine.
 
-    Uses committer timestamps (``%ct``) stored on :attr:`PulseIndex.first_parent_chain` so
-    rebased, cherry-picked, and fast-forwarded commits whose author dates predate *cutoff*
-    still measure the net change that landed during ``[cutoff, now]``.
+    Uses committer timestamps (``%ct``) stored in :attr:`PulseIndex.first_parent_timestamps`
+    so rebased, cherry-picked, and fast-forwarded commits whose author dates predate
+    *cutoff* still measure the net change that landed during ``[cutoff, now]``.
 
     Returns ``(base_oid, tip_oid, spine_commits, None)`` when diffable (where
     ``base_oid == tip_oid`` means zero commits landed on the first-parent chain inside
@@ -1493,26 +2124,30 @@ def _find_window_base(
         return None, None, 0, None
     if index.shallow:
         return None, None, 0, PulseChurnReason.history_unavailable
-    if not index.first_parent_chain:
+    fp_timestamps = index.first_parent_timestamps
+    fp_count = len(fp_timestamps)
+    if fp_count == 0:
         return None, None, 0, PulseChurnReason.history_unavailable
 
     first_in_window: int | None = None
     last_in_window: int | None = None
-    for idx, (_oid, ts) in enumerate(index.first_parent_chain):
+    for idx, ts in enumerate(fp_timestamps):
         if cutoff <= ts <= now:
             if first_in_window is None:
                 first_in_window = idx
             last_in_window = idx
 
     if first_in_window is None or last_in_window is None:
-        if not index.first_parent_complete and index.first_parent_chain[-1][1] > now:
+        if not index.first_parent_complete and fp_timestamps[-1] > now:
             return None, None, 0, PulseChurnReason.history_unavailable
         return index.head_oid, index.head_oid, 0, None
 
-    tip_oid = index.first_parent_chain[first_in_window][0]
+    stride = _oid_stride(index.object_format)
+    tip_oid = _first_parent_oid_at(index.first_parent_oids, stride, first_in_window)
     spine_commits = last_in_window - first_in_window + 1
-    if last_in_window + 1 < len(index.first_parent_chain):
-        return index.first_parent_chain[last_in_window + 1][0], tip_oid, spine_commits, None
+    if last_in_window + 1 < fp_count:
+        base_oid = _first_parent_oid_at(index.first_parent_oids, stride, last_in_window + 1)
+        return base_oid, tip_oid, spine_commits, None
     if not index.first_parent_complete:
         return None, None, spine_commits, PulseChurnReason.history_unavailable
     return empty_tree_oid(index.object_format), tip_oid, spine_commits, None
@@ -1548,24 +2183,20 @@ def project_pulse(
         ),
     )
 
+    grid = _build_window_grid(index, window=window, now=now)
+    n_buckets = len(grid.buckets)
+    bucket_commits = [0] * n_buckets
+    bucket_authors: list[set[int]] = [set() for _ in range(n_buckets)]
     weekday_counts = [0, 0, 0, 0, 0, 0, 0]
     commits_window = 0
     non_merge_window = 0
     window_author_commits: dict[int, int] = {}
     window_author_first: dict[int, int] = {}
     window_author_last: dict[int, int] = {}
+    primary_authors = [a for a in index.authors if a.commits > 0]
 
     if window is PulseWindow.all:
-        if total_scanned == 0 or index.first_commit_at is None or index.last_commit_at is None:
-            cadence = PulseCadence(unit=PulseCadenceUnit.week, buckets=())
-        else:
-            unit, grid = _build_all_cadence_grid(index.first_commit_at, index.last_commit_at)
-            bucket_commits = [0] * len(grid)
-            bucket_authors: list[set[int]] = [set() for _ in range(len(grid))]
-            # Precompute start timestamps for binary search (<= 52 entries).
-            starts = [s for s, _e in grid]
-            n_buckets = len(grid)
-
+        if n_buckets > 0:
             for i in range(total_scanned):
                 ts = timestamps[i]
                 aidx = author_ids[i]
@@ -1573,46 +2204,38 @@ def project_pulse(
                 if not merges[i]:
                     non_merge_window += 1
                 weekday_counts[_weekday_index(ts)] += 1
+                bidx = _bucket_index(grid, ts)
+                bucket_commits[bidx] += 1
+                bucket_authors[bidx].add(aidx)
 
-                # Find bucket via binary search over starts (grid <= 52 buckets).
-                lo, hi = 0, n_buckets - 1
-                while lo < hi:
-                    mid = (lo + hi + 1) // 2
-                    if starts[mid] <= ts:
-                        lo = mid
-                    else:
-                        hi = mid - 1
-                bucket_commits[lo] += 1
-                bucket_authors[lo].add(aidx)
+        cadence = PulseCadence(
+            unit=grid.unit,
+            buckets=tuple(
+                PulseCadenceBucket(
+                    start=format_utc_timestamp(start_s),
+                    end=format_utc_timestamp(end_s),
+                    commits=bucket_commits[b],
+                    authors=len(bucket_authors[b]),
+                )
+                for b, (start_s, end_s) in enumerate(grid.buckets)
+            ),
+        )
 
-            cadence = PulseCadence(
-                unit=unit,
-                buckets=tuple(
-                    PulseCadenceBucket(
-                        start=format_utc_timestamp(start_s),
-                        end=format_utc_timestamp(end_s),
-                        commits=bucket_commits[b],
-                        authors=len(bucket_authors[b]),
-                    )
-                    for b, (start_s, end_s) in enumerate(grid)
-                ),
-            )
-
-        # Lifetime contributor tallies are already exact on ``index.authors``.
-        contributors_window = len(index.authors)
+        # Lifetime primary-author tallies stay strictly primary-only for /api/git/pulse parity.
+        contributors_window = len(primary_authors)
         ranked_all = sorted(
-            index.authors,
-            key=lambda a: (-a.commits, -a.last_commit_at, a.contributor_id),
+            primary_authors,
+            key=lambda a: (-a.commits, -(a.last_commit_at or 0), a.contributor_id),
         )[:OVERVIEW_TOP_CONTRIBUTORS]
         top_contributors = tuple(
             PulseContributorSummary(
                 type="contributor",
                 id=a.contributor_id,
                 href=f"/view/#contributor={a.contributor_id}",
-                title=a.display_name,
-                updated_at=format_utc_timestamp(a.last_commit_at),
+                title=a.primary_name,
+                updated_at=format_utc_timestamp(a.last_commit_at or 0),
                 actor=Actor(
-                    name=a.display_name,
+                    name=a.primary_name,
                     login=None,
                     avatar_url=None,
                     is_bot=a.is_bot,
@@ -1620,8 +2243,8 @@ def project_pulse(
                 ),
                 commits=a.commits,
                 share=round(a.commits / commits_window, 4) if commits_window > 0 else 0.0,
-                first_commit_at=format_utc_timestamp(a.first_commit_at),
-                last_commit_at=format_utc_timestamp(a.last_commit_at),
+                first_commit_at=format_utc_timestamp(a.first_commit_at or 0),
+                last_commit_at=format_utc_timestamp(a.last_commit_at or 0),
                 is_bot=a.is_bot,
                 emails_count=1,
                 sample_commit_oid=a.sample_commit_oid,
@@ -1629,63 +2252,46 @@ def project_pulse(
             for a in ranked_all
         )
     else:
-        duration_s, unit_name, bucket_count, step_s = _BOUNDED_WINDOWS[window.value]
-        cutoff = max(0, now - duration_s)
-        unit = PulseCadenceUnit(unit_name)
-        if now >= duration_s:
-            grid = [(cutoff + b * step_s, cutoff + (b + 1) * step_s) for b in range(bucket_count)]
-        elif now == 0:
-            grid = [(0, 0)]
-        else:
-            effective_count = min(bucket_count, math.ceil(now / step_s))
-            grid = [(b * step_s, min(now, (b + 1) * step_s)) for b in range(effective_count)]
-        effective_buckets = len(grid)
-        bucket_commits = [0] * effective_buckets
-        bucket_authors = [set() for _ in range(effective_buckets)]
+        assert grid.cutoff is not None
+        cutoff = grid.cutoff
+        if n_buckets > 0:
+            for i in range(total_scanned):
+                ts = timestamps[i]
+                if ts < cutoff or ts > now:
+                    continue
+                aidx = author_ids[i]
+                commits_window += 1
+                if not merges[i]:
+                    non_merge_window += 1
+                weekday_counts[_weekday_index(ts)] += 1
+                bidx = _bucket_index(grid, ts)
+                bucket_commits[bidx] += 1
+                bucket_authors[bidx].add(aidx)
 
-        for i in range(total_scanned):
-            ts = timestamps[i]
-            if ts < cutoff or ts > now:
-                continue
-            aidx = author_ids[i]
-            commits_window += 1
-            if not merges[i]:
-                non_merge_window += 1
-            weekday_counts[_weekday_index(ts)] += 1
-
-            bidx = (ts - cutoff) // step_s
-            if bidx >= effective_buckets:
-                bidx = effective_buckets - 1
-            bucket_commits[bidx] += 1
-            bucket_authors[bidx].add(aidx)
-
-            prev = window_author_commits.get(aidx)
-            if prev is None:
-                window_author_commits[aidx] = 1
-                window_author_first[aidx] = ts
-                window_author_last[aidx] = ts
-            else:
-                window_author_commits[aidx] = prev + 1
-                if ts < window_author_first[aidx]:
+                prev = window_author_commits.get(aidx)
+                if prev is None:
+                    window_author_commits[aidx] = 1
                     window_author_first[aidx] = ts
-                if ts > window_author_last[aidx]:
                     window_author_last[aidx] = ts
+                else:
+                    window_author_commits[aidx] = prev + 1
+                    if ts < window_author_first[aidx]:
+                        window_author_first[aidx] = ts
+                    if ts > window_author_last[aidx]:
+                        window_author_last[aidx] = ts
 
-        if total_scanned == 0:
-            cadence = PulseCadence(unit=unit, buckets=())
-        else:
-            cadence = PulseCadence(
-                unit=unit,
-                buckets=tuple(
-                    PulseCadenceBucket(
-                        start=format_utc_timestamp(start_s),
-                        end=format_utc_timestamp(end_s),
-                        commits=bucket_commits[b],
-                        authors=len(bucket_authors[b]),
-                    )
-                    for b, (start_s, end_s) in enumerate(grid)
-                ),
-            )
+        cadence = PulseCadence(
+            unit=grid.unit,
+            buckets=tuple(
+                PulseCadenceBucket(
+                    start=format_utc_timestamp(start_s),
+                    end=format_utc_timestamp(end_s),
+                    commits=bucket_commits[b],
+                    authors=len(bucket_authors[b]),
+                )
+                for b, (start_s, end_s) in enumerate(grid.buckets)
+            ),
+        )
 
         contributors_window = len(window_author_commits)
         ranked_window = sorted(
@@ -1701,10 +2307,10 @@ def project_pulse(
                 type="contributor",
                 id=index.authors[aidx].contributor_id,
                 href=f"/view/#contributor={index.authors[aidx].contributor_id}",
-                title=index.authors[aidx].display_name,
+                title=index.authors[aidx].primary_name,
                 updated_at=format_utc_timestamp(window_author_last[aidx]),
                 actor=Actor(
-                    name=index.authors[aidx].display_name,
+                    name=index.authors[aidx].primary_name,
                     login=None,
                     avatar_url=None,
                     is_bot=index.authors[aidx].is_bot,
@@ -1748,7 +2354,7 @@ def project_pulse(
             non_merge_window=non_merge_window,
             branches=index.refs.branches_count,
             tags=index.refs.tags_count,
-            contributors_total=len(index.authors),
+            contributors_total=len(primary_authors),
             contributors_window=contributors_window,
         ),
         timeframe=timeframe,
@@ -1766,6 +2372,695 @@ def project_pulse(
         active_branches=index.refs.active_branches,
         top_contributors=top_contributors,
         churn=churn,
+    )
+
+
+def project_contributors(
+    index: PulseIndex,
+    *,
+    window: ContributorWindow,
+    sort: ContributorSort,
+    q: str,
+    include_bots: bool,
+    include_coauthors: bool,
+    after: str | None,
+    limit: int,
+    now: int,
+    served_ref: str | None,
+) -> GitContributorsResponse:
+    """Project a settled :class:`PulseIndex` into one paginated :class:`GitContributorsResponse`."""
+    offset = 0
+    if after is not None:
+        cursor_gen, offset = parse_contributors_cursor(after)
+        if cursor_gen != index.generation:
+            raise StaleContributorsCursorError("contributor index changed; refresh required")
+
+    total_scanned = len(index.commit_timestamps)
+    timestamps = index.commit_timestamps
+    commit_authors = index.commit_authors
+    co_commits = index.coauthor_commit_indices
+    co_authors = index.coauthor_author_indices
+    authors = index.authors
+
+    grid = _build_window_grid(index, window=window, now=now)
+    n_buckets = len(grid.buckets)
+    bucket_commits = [0] * n_buckets
+    bucket_authors: list[set[int]] = [set() for _ in range(n_buckets)]
+
+    cutoff = grid.cutoff
+    cutoff_30d = max(0, now - _ACTIVE_30D_SECONDS)
+    commits_window = 0
+    active_30d_indices: set[int] = set()
+
+    # Window per-author tallies (for window=all we also verify exact totals in one pass).
+    author_primary: dict[int, int] = {}
+    author_coauthored: dict[int, int] = {}
+    author_first: dict[int, int] = {}
+    author_last: dict[int, int] = {}
+
+    if cutoff is None:
+        # window=all: scan primary commits once for timeline + 30d active set.
+        if n_buckets > 0:
+            for i in range(total_scanned):
+                ts = timestamps[i]
+                aidx = commit_authors[i]
+                commits_window += 1
+                bidx = _bucket_index(grid, ts)
+                bucket_commits[bidx] += 1
+                bucket_authors[bidx].add(aidx)
+                if cutoff_30d <= ts <= now:
+                    active_30d_indices.add(aidx)
+        if include_coauthors:
+            for j in range(len(co_commits)):
+                ts = timestamps[co_commits[j]]
+                if cutoff_30d <= ts <= now:
+                    active_30d_indices.add(co_authors[j])
+        for aidx, author in enumerate(authors):
+            if author.commits > 0:
+                author_primary[aidx] = author.commits
+                assert author.first_commit_at is not None and author.last_commit_at is not None
+                author_first[aidx] = author.first_commit_at
+                author_last[aidx] = author.last_commit_at
+            if include_coauthors and author.coauthored_commits > 0:
+                author_coauthored[aidx] = author.coauthored_commits
+                assert (
+                    author.first_coauthored_at is not None and author.last_coauthored_at is not None
+                )
+                prev_first = author_first.get(aidx)
+                author_first[aidx] = (
+                    author.first_coauthored_at
+                    if prev_first is None
+                    else min(prev_first, author.first_coauthored_at)
+                )
+                prev_last = author_last.get(aidx)
+                author_last[aidx] = (
+                    author.last_coauthored_at
+                    if prev_last is None
+                    else max(prev_last, author.last_coauthored_at)
+                )
+    else:
+        for i in range(total_scanned):
+            ts = timestamps[i]
+            aidx = commit_authors[i]
+            if cutoff_30d <= ts <= now:
+                active_30d_indices.add(aidx)
+            if ts < cutoff or ts > now:
+                continue
+            commits_window += 1
+            if n_buckets > 0:
+                bidx = _bucket_index(grid, ts)
+                bucket_commits[bidx] += 1
+                bucket_authors[bidx].add(aidx)
+            author_primary[aidx] = author_primary.get(aidx, 0) + 1
+            prev_first = author_first.get(aidx)
+            if prev_first is None or ts < prev_first:
+                author_first[aidx] = ts
+            prev_last = author_last.get(aidx)
+            if prev_last is None or ts > prev_last:
+                author_last[aidx] = ts
+
+        if include_coauthors:
+            for j in range(len(co_commits)):
+                ts = timestamps[co_commits[j]]
+                aidx = co_authors[j]
+                if cutoff_30d <= ts <= now:
+                    active_30d_indices.add(aidx)
+                if ts < cutoff or ts > now:
+                    continue
+                author_coauthored[aidx] = author_coauthored.get(aidx, 0) + 1
+                prev_first = author_first.get(aidx)
+                if prev_first is None or ts < prev_first:
+                    author_first[aidx] = ts
+                prev_last = author_last.get(aidx)
+                if prev_last is None or ts > prev_last:
+                    author_last[aidx] = ts
+
+    def _is_eligible(author: _AuthorRecord) -> bool:
+        if not include_bots and author.is_bot:
+            return False
+        if not include_coauthors and author.commits <= 0:
+            return False
+        return (author.commits + (author.coauthored_commits if include_coauthors else 0)) > 0
+
+    contributors_total = sum(1 for a in authors if _is_eligible(a))
+    contributors_active_30d = sum(1 for aidx in active_30d_indices if _is_eligible(authors[aidx]))
+
+    needle = q.strip().casefold()
+    # Build matching candidate tuples: (aidx, display_name, commits, coauthored, first_ts, last_ts)
+    candidates: list[tuple[int, str, int, int, int, int]] = []
+    for aidx, author in enumerate(authors):
+        if not _is_eligible(author):
+            continue
+        p_count = author_primary.get(aidx, 0)
+        c_count = author_coauthored.get(aidx, 0) if include_coauthors else 0
+        if p_count + c_count <= 0:
+            continue
+        display_name = author.effective_name if include_coauthors else author.primary_name
+        if needle and not (
+            needle in display_name.casefold()
+            or needle in author.key.casefold()
+            or needle in author.contributor_id.casefold()
+        ):
+            continue
+        candidates.append(
+            (aidx, display_name, p_count, c_count, author_first[aidx], author_last[aidx])
+        )
+
+    if sort is ContributorSort.commits:
+        candidates.sort(
+            key=lambda item: (
+                -(item[2] + item[3]),
+                -item[2],
+                -item[5],
+                authors[item[0]].contributor_id,
+            )
+        )
+    elif sort is ContributorSort.recent:
+        candidates.sort(
+            key=lambda item: (
+                -item[5],
+                -(item[2] + item[3]),
+                authors[item[0]].contributor_id,
+            )
+        )
+    else:
+        candidates.sort(key=lambda item: (item[1].casefold(), authors[item[0]].contributor_id))
+
+    contributors_matching = len(candidates)
+    page_items = candidates[offset : offset + limit]
+    next_offset = offset + len(page_items)
+    next_after = (
+        format_contributors_cursor(index.generation, next_offset)
+        if next_offset < contributors_matching
+        else None
+    )
+
+    # Materialize per-row sparklines ONLY for the <= limit rows on this page.
+    sparklines: list[list[int]] = [[0] * n_buckets for _ in range(len(page_items))]
+    if page_items and n_buckets > 0:
+        page_pos_by_author = {item[0]: pos for pos, item in enumerate(page_items)}
+        for i in range(total_scanned):
+            row_pos = page_pos_by_author.get(commit_authors[i])
+            if row_pos is None:
+                continue
+            ts = timestamps[i]
+            if cutoff is not None and (ts < cutoff or ts > now):
+                continue
+            sparklines[row_pos][_bucket_index(grid, ts)] += 1
+        if include_coauthors:
+            for j in range(len(co_commits)):
+                row_pos = page_pos_by_author.get(co_authors[j])
+                if row_pos is None:
+                    continue
+                ts = timestamps[co_commits[j]]
+                if cutoff is not None and (ts < cutoff or ts > now):
+                    continue
+                sparklines[row_pos][_bucket_index(grid, ts)] += 1
+
+    rows = tuple(
+        GitContributorRow(
+            type="contributor",
+            id=authors[aidx].contributor_id,
+            href=f"/view/#contributor={authors[aidx].contributor_id}",
+            title=display_name,
+            updated_at=format_utc_timestamp(last_ts),
+            actor=Actor(
+                name=display_name,
+                login=None,
+                avatar_url=None,
+                is_bot=authors[aidx].is_bot,
+                contributor_id=authors[aidx].contributor_id,
+            ),
+            commits=p_count,
+            coauthored_commits=c_count,
+            share=round(p_count / commits_window, 4) if commits_window > 0 else 0.0,
+            first_commit_at=format_utc_timestamp(first_ts),
+            last_commit_at=format_utc_timestamp(last_ts),
+            is_bot=authors[aidx].is_bot,
+            emails_count=1,
+            sample_commit_oid=authors[aidx].effective_sample_oid,
+            sparkline=tuple(sparklines[pos]),
+        )
+        for pos, (aidx, display_name, p_count, c_count, first_ts, last_ts) in enumerate(page_items)
+    )
+
+    timeline = tuple(
+        PulseCadenceBucket(
+            start=format_utc_timestamp(start_s),
+            end=format_utc_timestamp(end_s),
+            commits=bucket_commits[b],
+            authors=len(bucket_authors[b]),
+        )
+        for b, (start_s, end_s) in enumerate(grid.buckets)
+    )
+    axis = ContributorAxis(
+        start=None if n_buckets == 0 else format_utc_timestamp(grid.buckets[0][0]),
+        end=None if n_buckets == 0 else format_utc_timestamp(grid.buckets[-1][1]),
+        unit=grid.unit,
+        bucket_count=n_buckets,
+    )
+
+    return GitContributorsResponse(
+        rows=rows,
+        next_after=next_after,
+        complete=True,
+        truncated=index.truncated,
+        generation=index.generation,
+        is_repo=True,
+        scope=index.scope,
+        window=window,
+        default_branch=index.refs.default_branch,
+        served_ref=served_ref,
+        shallow=index.shallow,
+        shallow_since=(
+            None if index.shallow_since is None else format_utc_timestamp(index.shallow_since)
+        ),
+        progress=PulseProgress(
+            state=PulseProgressState.ready,
+            commits_scanned=total_scanned,
+            truncated=index.truncated,
+            covers_since=(
+                None if index.covers_since is None else format_utc_timestamp(index.covers_since)
+            ),
+            reason=None,
+        ),
+        totals=GitContributorsTotals(
+            contributors_total=contributors_total,
+            contributors_matching=contributors_matching,
+            contributors_active_30d=contributors_active_30d,
+            commits_default=index.commits_default,
+            commits_all=index.commits_all,
+            commits_window=commits_window,
+        ),
+        axis=axis,
+        timeline=timeline,
+    )
+
+
+def _provisional_contributors_response(
+    *,
+    state: PulseProgressState,
+    scope: PulseScope,
+    window: ContributorWindow,
+    served_ref: str | None,
+    head_oid: str | None,
+    commits_scanned: int,
+    reason: str | None = None,
+) -> GitContributorsResponse:
+    """Honest provisional envelope for ``GET /api/git/contributors`` while indexing or failed."""
+    generation = _compute_generation(
+        state.value,
+        scope.value,
+        head_oid or "",
+        commits_scanned,
+        reason or "",
+    )
+    return GitContributorsResponse(
+        rows=(),
+        next_after=None,
+        complete=False,
+        truncated=False,
+        generation=generation,
+        is_repo=True,
+        scope=scope,
+        window=window,
+        default_branch=served_ref,
+        served_ref=served_ref,
+        shallow=False,
+        shallow_since=None,
+        progress=PulseProgress(
+            state=state,
+            commits_scanned=commits_scanned,
+            truncated=False,
+            covers_since=None,
+            reason=reason,
+        ),
+        totals=GitContributorsTotals(),
+        axis=ContributorAxis(
+            start=None,
+            end=None,
+            unit=_default_cadence_unit(window),
+            bucket_count=0,
+        ),
+        timeline=(),
+    )
+
+
+def _provisional_contributor_detail_response(
+    *,
+    state: PulseProgressState,
+    scope: PulseScope,
+    served_ref: str | None,
+    head_oid: str | None,
+    commits_scanned: int,
+    reason: str | None = None,
+) -> GitContributorDetailResponse:
+    """Honest provisional envelope for ``GET /api/git/contributor`` while indexing or failed."""
+    generation = _compute_generation(
+        state.value,
+        scope.value,
+        head_oid or "",
+        commits_scanned,
+        reason or "",
+    )
+    return GitContributorDetailResponse(
+        is_repo=True,
+        generation=generation,
+        scope=scope,
+        default_branch=served_ref,
+        served_ref=served_ref,
+        shallow=False,
+        shallow_since=None,
+        progress=PulseProgress(
+            state=state,
+            commits_scanned=commits_scanned,
+            truncated=False,
+            covers_since=None,
+            reason=reason,
+        ),
+        contributor=None,
+        recent_commits=(),
+        areas=(),
+        areas_commits_scanned=0,
+        areas_truncated=False,
+        areas_unavailable_reason=None,
+    )
+
+
+async def build_unborn_contributors(
+    location: GitLocation,
+    *,
+    scope: PulseScope,
+    window: ContributorWindow,
+    after: str | None,
+    served_ref: str | None,
+    state: str | None = None,
+) -> GitContributorsResponse:
+    """Ready empty contributors envelope for a repository whose HEAD is unborn."""
+    refs = await _read_refs_snapshot(location, served_ref=served_ref)
+    commits_all: int | None = 0
+    if refs.branches_count > 0 or refs.tags_count > 0:
+        try:
+            all_scope = await current_history_scope(location, wants_all=True, state=state)
+        except GitError:
+            commits_all = None
+        else:
+            commits_all = await _rev_list_count(location, all_scope.arguments)
+    gen_parts: list[object] = [
+        "unborn",
+        scope.value,
+        refs.default_branch or "",
+        refs.branches_count,
+        refs.tags_count,
+    ]
+    if commits_all:
+        gen_parts.append(commits_all)
+    generation = _compute_generation(*gen_parts)
+    if after is not None:
+        cursor_gen, _offset = parse_contributors_cursor(after)
+        if cursor_gen != generation:
+            raise StaleContributorsCursorError("contributor index changed; refresh required")
+    return GitContributorsResponse(
+        rows=(),
+        next_after=None,
+        complete=True,
+        truncated=False,
+        generation=generation,
+        is_repo=True,
+        scope=scope,
+        window=window,
+        default_branch=refs.default_branch,
+        served_ref=served_ref,
+        shallow=False,
+        shallow_since=None,
+        progress=PulseProgress(
+            state=PulseProgressState.ready,
+            commits_scanned=0,
+            truncated=False,
+            covers_since=None,
+            reason=None,
+        ),
+        totals=GitContributorsTotals(
+            contributors_total=0,
+            contributors_matching=0,
+            contributors_active_30d=0,
+            commits_default=0,
+            commits_all=commits_all,
+            commits_window=0,
+        ),
+        axis=ContributorAxis(
+            start=None,
+            end=None,
+            unit=_default_cadence_unit(window),
+            bucket_count=0,
+        ),
+        timeline=(),
+    )
+
+
+def _author_filter_args(records: Sequence[_AuthorRecord]) -> list[str]:
+    """Build safe ``--author=...`` patterns for ``git log --fixed-strings -i``."""
+    patterns: list[str] = []
+    seen: set[str] = set()
+    for record in records:
+        if record.commits <= 0:
+            continue
+        candidates: tuple[str, ...]
+        if record.has_email:
+            candidates = (f"<{record.key}>",)
+        elif record.key == "unknown":
+            candidates = ("<>", "unknown")
+        else:
+            candidates = (record.key,)
+        for pat in candidates:
+            if "\x00" not in pat and pat not in seen:
+                seen.add(pat)
+                patterns.append(f"--author={pat}")
+    return patterns
+
+
+async def _read_contributor_recent_commits(
+    location: GitLocation,
+    *,
+    stdin_revisions: Sequence[str],
+    records: Sequence[_AuthorRecord],
+    commits_limit: int,
+    max_commits: int,
+) -> tuple[PulseCommitSummary, ...]:
+    """Fetch up to *commits_limit* recent commits strictly matching *records*' normalized keys."""
+    if not stdin_revisions or commits_limit <= 0:
+        return ()
+    author_args = _author_filter_args(records)
+    if not author_args:
+        return ()
+
+    author_by_key = {r.key: r for r in records if r.commits > 0}
+    target_keys = frozenset(author_by_key)
+    all_have_email = all(r.has_email for r in records if r.commits > 0)
+    # Angle-bracket email patterns avoid substring false positives; non-email names allow
+    # modest headroom before strict post-filtering.
+    fetch_limit = (
+        commits_limit + 8
+        if all_have_email
+        else min(max_commits, max(commits_limit * 4, commits_limit + 64))
+    )
+    args = [
+        *_mailmap_args(location),
+        "log",
+        *GIT_NO_DRIVER_ARGS,
+        "-z",
+        "--fixed-strings",
+        "-i",
+        *author_args,
+        f"-n{fetch_limit}",
+        f"--format={_RECENT_COMMIT_FORMAT}",
+        "--stdin",
+    ]
+    stdin_payload = ("\n".join(stdin_revisions) + "\n").encode("ascii")
+    raw = await run_git_at(args, location, stdin_bytes=stdin_payload)
+
+    summaries: list[PulseCommitSummary] = []
+    for raw_record in raw.split(b"\x00"):
+        if not raw_record:
+            continue
+        text = raw_record.decode("utf-8", errors="replace")
+        fields = text.split(_FIELD_SEP, _RECENT_COMMIT_FIELD_COUNT - 1)
+        if len(fields) != _RECENT_COMMIT_FIELD_COUNT:
+            continue
+        oid, _parents, authored_raw, _committed_raw, author_name, author_email, subject = fields
+        if not is_full_revision(oid):
+            continue
+        key = _contributor_key(author_name, author_email)
+        if key not in target_keys:
+            continue
+        rec = author_by_key[key]
+        authored_at = _parse_git_timestamp(authored_raw)
+        summaries.append(
+            PulseCommitSummary(
+                type="commit",
+                id=oid,
+                href=f"/commit/{oid}",
+                title=subject,
+                updated_at=format_utc_timestamp(authored_at),
+                actor=Actor(
+                    name=rec.effective_name,
+                    login=None,
+                    avatar_url=None,
+                    is_bot=rec.is_bot,
+                    contributor_id=rec.contributor_id,
+                ),
+            )
+        )
+        if len(summaries) >= commits_limit:
+            break
+    return tuple(summaries)
+
+
+def _parse_area_header(token: bytes) -> tuple[str, str, str] | None:
+    if not token.startswith(b"\x1e"):
+        return None
+    parts = token[1:].decode("utf-8", errors="replace").split(_FIELD_SEP, 2)
+    if len(parts) != 3 or not is_full_revision(parts[0]):
+        return None
+    return parts[0], parts[1], parts[2]
+
+
+def _parse_contributor_areas(
+    raw: bytes,
+    *,
+    target_keys: frozenset[str],
+    shallow_boundary: frozenset[str],
+    max_commits: int,
+    top_limit: int,
+) -> tuple[tuple[ContributorArea, ...], int, bool, str | None]:
+    """Parse ``git log -z --name-only --no-merges`` bytes into top touched directories."""
+    dir_counts: dict[str, int] = {}
+    scanned = 0
+    truncated = False
+    skipped_shallow = 0
+
+    current_matched = False
+    current_is_shallow = False
+    expecting_first_path = False
+    current_dirs: set[str] = set()
+
+    def flush_commit() -> None:
+        nonlocal scanned, truncated, skipped_shallow
+        if not current_matched:
+            current_dirs.clear()
+            return
+        if current_is_shallow:
+            skipped_shallow += 1
+            current_dirs.clear()
+            return
+        if scanned >= max_commits:
+            truncated = True
+            current_dirs.clear()
+            return
+        scanned += 1
+        for top_dir in current_dirs:
+            dir_counts[top_dir] = dir_counts.get(top_dir, 0) + 1
+        current_dirs.clear()
+
+    for token in raw.split(b"\x00"):
+        if not token:
+            continue
+        header = _parse_area_header(token)
+        if header is not None:
+            flush_commit()
+            if truncated:
+                break
+            oid, author_name, author_email = header
+            current_matched = _contributor_key(author_name, author_email) in target_keys
+            current_is_shallow = oid in shallow_boundary
+            expecting_first_path = True
+            continue
+        if not current_matched or current_is_shallow:
+            expecting_first_path = False
+            continue
+        if expecting_first_path:
+            expecting_first_path = False
+            if token.startswith(b"\n"):
+                token = token[1:]
+            if not token:
+                continue
+        path = token.decode("utf-8", errors="replace")
+        top_dir = path.split("/", 1)[0] if "/" in path else "(root)"
+        current_dirs.add(top_dir)
+
+    if not truncated:
+        flush_commit()
+
+    if scanned == 0 and skipped_shallow > 0:
+        return (), 0, False, "history_unavailable"
+
+    ranked = sorted(dir_counts.items(), key=lambda item: (-item[1], item[0]))[:top_limit]
+    areas = tuple(
+        ContributorArea(
+            path=path,
+            commits=count,
+            share=round(count / scanned, 4) if scanned > 0 else 0.0,
+        )
+        for path, count in ranked
+    )
+    return areas, scanned, truncated, None
+
+
+async def _read_contributor_areas(
+    location: GitLocation,
+    *,
+    stdin_revisions: Sequence[str],
+    records: Sequence[_AuthorRecord],
+    shallow_boundary: frozenset[str] | None,
+    max_commits: int,
+    top_limit: int = CONTRIBUTOR_AREAS_TOP_LIMIT,
+) -> tuple[tuple[ContributorArea, ...], int, bool, str | None]:
+    """Compute bounded top touched top-level directories for *records* via one ``git log``."""
+    if shallow_boundary is None:
+        return (), 0, False, "history_unavailable"
+    if not stdin_revisions:
+        return (), 0, False, None
+    author_args = _author_filter_args(records)
+    if not author_args:
+        return (), 0, False, None
+
+    target_keys = frozenset(r.key for r in records if r.commits > 0)
+    args = [
+        *_mailmap_args(location),
+        "log",
+        *GIT_NO_DRIVER_ARGS,
+        "-z",
+        "--no-renames",
+        "--name-only",
+        "--no-merges",
+        "--fixed-strings",
+        "-i",
+        *author_args,
+        f"-n{max_commits + 1}",
+        f"--format={_AREA_RECORD_SEP}%H{_FIELD_SEP}%an{_FIELD_SEP}%ae",
+        "--stdin",
+    ]
+    stdin_payload = ("\n".join(stdin_revisions) + "\n").encode("ascii")
+    try:
+        raw = await run_git_at(args, location, stdin_bytes=stdin_payload)
+    except GitTimeoutError:
+        return (), 0, False, "too_costly"
+    except GitCommandError as exc:
+        summary = exc.stderr_summary.lower()
+        if any(marker in summary for marker in _MISSING_OBJECT_MARKERS):
+            return (), 0, False, "objects_unavailable"
+        log.warning("contributor areas log failed: %s", failure_detail(exc))
+        return (), 0, False, "git_failed"
+    except GitError as exc:
+        log.warning("contributor areas log error: %s", failure_detail(exc))
+        return (), 0, False, "git_failed"
+
+    return _parse_contributor_areas(
+        raw,
+        target_keys=target_keys,
+        shallow_boundary=shallow_boundary,
+        max_commits=max_commits,
+        top_limit=top_limit,
     )
 
 
@@ -1949,8 +3244,20 @@ def _can_reuse_prior(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _IndexLookup:
+    """Result of one shared :meth:`PulseIndexService.get_index` probe."""
+
+    index: PulseIndex | None
+    state: PulseProgressState
+    head_oid: str | None
+    commits_scanned: int = 0
+    latest_commit: PulseCommitSummary | None = None
+    reason: str | None = None
+
+
 class PulseIndexService:
-    """Bounded, single-flight background history indexer for ``GET /api/git/pulse``."""
+    """Bounded, single-flight background history indexer for pulse and contributors routes."""
 
     def __init__(
         self,
@@ -1958,6 +3265,7 @@ class PulseIndexService:
         max_commits: int = PULSE_MAX_COMMITS,
         prefix_commits: int = PULSE_PREFIX_COMMITS,
         churn_max_commits: int = PULSE_CHURN_MAX_COMMITS,
+        areas_max_commits: int = CONTRIBUTOR_AREAS_MAX_COMMITS,
         max_reads: int = PULSE_MAX_CONCURRENT_READS,
         retry_after_s: float = PULSE_RETRY_AFTER_S,
         walk_timeout_s: float = GIT_SUBPROCESS_TIMEOUT_S,
@@ -1966,6 +3274,7 @@ class PulseIndexService:
         self._max_commits = max_commits
         self._prefix_commits = prefix_commits
         self._churn_max_commits = churn_max_commits
+        self._areas_max_commits = areas_max_commits
         self._max_reads = max_reads
         self._retry_after_s = retry_after_s
         self._walk_timeout_s = walk_timeout_s
@@ -1981,6 +3290,15 @@ class PulseIndexService:
         # (failed_monotonic, state_token, reason)
         self._failures: OrderedDict[_SlotKey, tuple[float, str | None, str]] = OrderedDict()
         self._churn_cache: OrderedDict[_ChurnKey, PulseChurn] = OrderedDict()
+
+    def ready_generation(self, identity: str, scope: PulseScope, state: str | None) -> str | None:
+        """Return the generation of an already-ready index for ``(identity, scope, state)``."""
+        if state is None:
+            return None
+        ready = self._ready.get((identity, scope))
+        if ready is not None and ready.state_token == state:
+            return ready.generation
+        return None
 
     def _semaphore(self) -> asyncio.Semaphore:
         if self._gate is None:
@@ -2063,20 +3381,17 @@ class PulseIndexService:
         self._churn_cache.clear()
         self._gate = None
 
-    async def get_pulse(
+    async def get_index(
         self,
         *,
         location: GitLocation,
         context: RepoContext,
         scope: PulseScope,
-        window: PulseWindow,
-        include_churn: bool,
         sync: bool,
-        now: int,
         state: str | None,
         served_ref: str | None,
-    ) -> GitPulseResponse:
-        """Return a ready, indexing, or failed pulse snapshot for the active location."""
+    ) -> _IndexLookup:
+        """Shared single-flight lookup/wait used by pulse, contributors, and detail routes."""
         head_oid = context.head["revision"]
         slot: _SlotKey = (location.identity, scope)
 
@@ -2085,39 +3400,22 @@ class PulseIndexService:
             ready = self._ready.get(slot)
             if ready is not None and ready.state_token == state and ready.head_oid == head_oid:
                 self._ready.move_to_end(slot)
-                return await self._project_with_churn(
-                    location=location,
-                    index=ready,
-                    window=window,
-                    include_churn=include_churn,
-                    now=now,
-                    served_ref=served_ref,
-                )
+                return _IndexLookup(index=ready, state=PulseProgressState.ready, head_oid=head_oid)
         elif not sync:
             # One-shot convergence delivery for uncached (ref_state=None) sync=0 pollers.
             ephemeral = self._ephemeral_ready.pop(slot, None)
             if ephemeral is not None and ephemeral.head_oid == head_oid:
-                return await self._project_with_churn(
-                    location=location,
-                    index=ephemeral,
-                    window=window,
-                    include_churn=include_churn,
-                    now=now,
-                    served_ref=served_ref,
+                return _IndexLookup(
+                    index=ephemeral, state=PulseProgressState.ready, head_oid=head_oid
                 )
 
         # 2. Failure cooldown check (only skip respawn while state matches failed state).
         recent_failure = self._failed_recently(slot, state)
         if recent_failure is not None:
-            return _provisional_response(
+            return _IndexLookup(
+                index=None,
                 state=PulseProgressState.failed,
-                scope=scope,
-                window=window,
-                served_ref=served_ref,
                 head_oid=head_oid,
-                commits_scanned=0,
-                latest_commit=None,
-                include_churn=include_churn,
                 reason=recent_failure,
             )
 
@@ -2168,15 +3466,12 @@ class PulseIndexService:
         if not sync:
             assert progress is not None
             progress.has_async_poller = True
-            return _provisional_response(
+            return _IndexLookup(
+                index=None,
                 state=PulseProgressState.indexing,
-                scope=scope,
-                window=window,
-                served_ref=served_ref,
                 head_oid=head_oid,
                 commits_scanned=progress.commits_scanned,
                 latest_commit=progress.latest_commit,
-                include_churn=include_churn,
             )
 
         # sync=1: await the shared task through asyncio.shield so cancelling one caller
@@ -2195,15 +3490,10 @@ class PulseIndexService:
                 if replacement is not None:
                     task, progress = replacement
                     continue
-                return _provisional_response(
+                return _IndexLookup(
+                    index=None,
                     state=PulseProgressState.failed,
-                    scope=scope,
-                    window=window,
-                    served_ref=served_ref,
                     head_oid=head_oid,
-                    commits_scanned=0,
-                    latest_commit=None,
-                    include_churn=include_churn,
                     reason="cancelled",
                 )
             else:
@@ -2211,25 +3501,17 @@ class PulseIndexService:
         else:
             active_progress = self._in_progress.get(slot)
             if active_progress is not None:
-                return _provisional_response(
+                return _IndexLookup(
+                    index=None,
                     state=PulseProgressState.indexing,
-                    scope=scope,
-                    window=window,
-                    served_ref=served_ref,
                     head_oid=active_progress.head_oid,
                     commits_scanned=active_progress.commits_scanned,
                     latest_commit=active_progress.latest_commit,
-                    include_churn=include_churn,
                 )
-            return _provisional_response(
+            return _IndexLookup(
+                index=None,
                 state=PulseProgressState.failed,
-                scope=scope,
-                window=window,
-                served_ref=served_ref,
                 head_oid=head_oid,
-                commits_scanned=0,
-                latest_commit=None,
-                include_churn=include_churn,
                 reason="cancelled",
             )
 
@@ -2237,25 +3519,360 @@ class PulseIndexService:
             active_state = progress.target_token if progress is not None else state
             active_head = progress.head_oid if progress is not None else head_oid
             reason = self._failed_recently(slot, active_state) or "git_failed"
-            return _provisional_response(
+            return _IndexLookup(
+                index=None,
                 state=PulseProgressState.failed,
+                head_oid=active_head,
+                reason=reason,
+            )
+        return _IndexLookup(index=index, state=PulseProgressState.ready, head_oid=index.head_oid)
+
+    async def get_pulse(
+        self,
+        *,
+        location: GitLocation,
+        context: RepoContext,
+        scope: PulseScope,
+        window: PulseWindow,
+        include_churn: bool,
+        sync: bool,
+        now: int,
+        state: str | None,
+        served_ref: str | None,
+    ) -> GitPulseResponse:
+        """Return a ready, indexing, or failed pulse snapshot for the active location."""
+        lookup = await self.get_index(
+            location=location,
+            context=context,
+            scope=scope,
+            sync=sync,
+            state=state,
+            served_ref=served_ref,
+        )
+        if lookup.index is None:
+            return _provisional_response(
+                state=lookup.state,
                 scope=scope,
                 window=window,
                 served_ref=served_ref,
-                head_oid=active_head,
-                commits_scanned=0,
-                latest_commit=None,
+                head_oid=lookup.head_oid,
+                commits_scanned=lookup.commits_scanned,
+                latest_commit=lookup.latest_commit,
                 include_churn=include_churn,
-                reason=reason,
+                reason=lookup.reason,
             )
         return await self._project_with_churn(
             location=location,
-            index=index,
+            index=lookup.index,
             window=window,
             include_churn=include_churn,
             now=now,
             served_ref=served_ref,
         )
+
+    async def get_contributors(
+        self,
+        *,
+        location: GitLocation,
+        context: RepoContext,
+        scope: PulseScope,
+        window: ContributorWindow,
+        sort: ContributorSort,
+        q: str,
+        include_bots: bool,
+        include_coauthors: bool,
+        after: str | None,
+        limit: int = PULSE_CONTRIBUTORS_DEFAULT_LIMIT,
+        sync: bool,
+        now: int,
+        state: str | None,
+        served_ref: str | None,
+    ) -> GitContributorsResponse:
+        """Return a ready, indexing, or failed paginated contributors snapshot."""
+        lookup = await self.get_index(
+            location=location,
+            context=context,
+            scope=scope,
+            sync=sync,
+            state=state,
+            served_ref=served_ref,
+        )
+        if lookup.index is None:
+            return _provisional_contributors_response(
+                state=lookup.state,
+                scope=scope,
+                window=window,
+                served_ref=served_ref,
+                head_oid=lookup.head_oid,
+                commits_scanned=lookup.commits_scanned,
+                reason=lookup.reason,
+            )
+        return project_contributors(
+            lookup.index,
+            window=window,
+            sort=sort,
+            q=q,
+            include_bots=include_bots,
+            include_coauthors=include_coauthors,
+            after=after,
+            limit=limit,
+            now=now,
+            served_ref=served_ref,
+        )
+
+    async def get_contributor_detail(
+        self,
+        *,
+        location: GitLocation,
+        context: RepoContext,
+        contributor_ids: Sequence[str],
+        scope: PulseScope,
+        commits_limit: int = CONTRIBUTOR_RECENT_COMMITS_DEFAULT_LIMIT,
+        include_identities: bool = False,
+        sync: bool,
+        state: str | None,
+        served_ref: str | None,
+    ) -> tuple[GitContributorDetailResponse, str] | None:
+        """Return ``(detail_response, other_scope_generation)``, or ``None`` if unknown (404)."""
+        lookup = await self.get_index(
+            location=location,
+            context=context,
+            scope=scope,
+            sync=sync,
+            state=state,
+            served_ref=served_ref,
+        )
+        if lookup.index is None:
+            return (
+                _provisional_contributor_detail_response(
+                    state=lookup.state,
+                    scope=scope,
+                    served_ref=served_ref,
+                    head_oid=lookup.head_oid,
+                    commits_scanned=lookup.commits_scanned,
+                    reason=lookup.reason,
+                ),
+                "",
+            )
+
+        index = lookup.index
+        requested_set = frozenset(contributor_ids)
+        matched_pairs = [
+            (idx, a) for idx, a in enumerate(index.authors) if a.contributor_id in requested_set
+        ]
+        if not matched_pairs:
+            return None
+
+        # Sort deterministically so multi-ID merged queries are order-independent.
+        matched_pairs.sort(
+            key=lambda item: (
+                -item[1].commits,
+                -item[1].coauthored_commits,
+                -(
+                    item[1].last_commit_at
+                    if item[1].last_commit_at is not None
+                    else (item[1].last_coauthored_at or 0)
+                ),
+                item[1].contributor_id,
+            )
+        )
+        matched = [a for _idx, a in matched_pairs]
+        matched_indices = frozenset(idx for idx, _a in matched_pairs)
+        rep = matched[0]
+        total_primary = sum(a.commits for a in matched)
+        if len(matched_indices) == 1:
+            total_coauthored = rep.coauthored_commits
+        else:
+            # Deduplicate co-authored commits across merged identities and never count a commit
+            # authored by any merged identity as its own co-authored commit.
+            merged_co_commits: set[int] = set()
+            for j in range(len(index.coauthor_commit_indices)):
+                if index.coauthor_author_indices[j] in matched_indices:
+                    cidx = index.coauthor_commit_indices[j]
+                    if index.commit_authors[cidx] not in matched_indices:
+                        merged_co_commits.add(cidx)
+            total_coauthored = len(merged_co_commits)
+        total_scope_commits = len(index.commit_timestamps)
+        share = round(total_primary / total_scope_commits, 4) if total_scope_commits > 0 else 0.0
+
+        if total_primary > 0:
+            first_ts = min(a.first_commit_at for a in matched if a.first_commit_at is not None)
+            last_ts = max(a.last_commit_at for a in matched if a.last_commit_at is not None)
+        else:
+            first_ts = min(
+                a.first_coauthored_at for a in matched if a.first_coauthored_at is not None
+            )
+            last_ts = max(a.last_coauthored_at for a in matched if a.last_coauthored_at is not None)
+
+        # Pick newest non-empty primary display name across merged IDs, then co-author fallback.
+        best_primary_name = max(
+            (a for a in matched if a.display_name),
+            key=lambda a: (a.display_name_ts, a.display_name_oid),
+            default=None,
+        )
+        if best_primary_name is not None:
+            display_name = best_primary_name.display_name
+        else:
+            best_co_name = max(
+                (a for a in matched if a.coauthor_display_name),
+                key=lambda a: (a.coauthor_display_name_ts, a.coauthor_display_name_oid),
+                default=None,
+            )
+            display_name = (
+                best_co_name.coauthor_display_name if best_co_name is not None else "Unknown"
+            )
+
+        best_primary_sample = max(
+            (a for a in matched if a.sample_commit_oid),
+            key=lambda a: (a.sample_commit_ts, a.sample_commit_oid),
+            default=None,
+        )
+        if best_primary_sample is not None:
+            sample_oid = best_primary_sample.sample_commit_oid
+        else:
+            best_co_sample = max(
+                (a for a in matched if a.coauthor_sample_oid),
+                key=lambda a: (a.coauthor_sample_ts, a.coauthor_sample_oid),
+                default=rep,
+            )
+            sample_oid = best_co_sample.effective_sample_oid
+
+        is_bot = any(a.is_bot for a in matched)
+        identities: tuple[GitAuthorIdentityDisclosure, ...] = ()
+        if include_identities:
+            identities = tuple(
+                GitAuthorIdentityDisclosure(
+                    contributor_id=a.contributor_id,
+                    name=a.effective_name,
+                    email=a.key if a.has_email else None,
+                    commits=a.commits,
+                )
+                for a in matched
+            )
+
+        # Populate commits_default / commits_all honestly without spawning an extra full walk.
+        other_scope = PulseScope.all if index.scope is PulseScope.default else PulseScope.default
+        other_index = (
+            self._ready.get((location.identity, other_scope)) if state is not None else None
+        )
+        if other_index is not None and other_index.state_token != state:
+            other_index = None
+        used_other_gen = other_index.generation if other_index is not None else ""
+        scopes_equal = (
+            not index.truncated
+            and index.commits_default is not None
+            and index.commits_all is not None
+            and index.commits_default == index.commits_all
+        )
+        if index.scope is PulseScope.default:
+            commits_default: int | None = total_primary
+            if other_index is not None:
+                commits_all: int | None = sum(
+                    a.commits for a in other_index.authors if a.contributor_id in requested_set
+                )
+            elif scopes_equal:
+                commits_all = total_primary
+            else:
+                commits_all = None
+        else:
+            commits_all = total_primary
+            if other_index is not None:
+                commits_default = sum(
+                    a.commits for a in other_index.authors if a.contributor_id in requested_set
+                )
+            elif scopes_equal:
+                commits_default = total_primary
+            else:
+                commits_default = None
+
+        recent_commits: tuple[PulseCommitSummary, ...] = ()
+        areas: tuple[ContributorArea, ...] = ()
+        areas_commits_scanned = 0
+        areas_truncated = False
+        areas_unavailable_reason: str | None = (
+            "history_unavailable" if index.shallow_boundary is None else None
+        )
+
+        if total_primary > 0:
+            if index.scope is PulseScope.default:
+                stdin_revisions: Sequence[str] = (
+                    (index.head_oid,) if index.head_oid is not None else ()
+                )
+            else:
+                all_scope = await current_history_scope(location, wants_all=True, state=state)
+                stdin_revisions = all_scope.arguments
+
+            recent_commits, areas_result = await asyncio.gather(
+                _read_contributor_recent_commits(
+                    location,
+                    stdin_revisions=stdin_revisions,
+                    records=matched,
+                    commits_limit=commits_limit,
+                    max_commits=self._max_commits,
+                ),
+                _read_contributor_areas(
+                    location,
+                    stdin_revisions=stdin_revisions,
+                    records=matched,
+                    shallow_boundary=index.shallow_boundary,
+                    max_commits=self._areas_max_commits,
+                    top_limit=CONTRIBUTOR_AREAS_TOP_LIMIT,
+                ),
+            )
+            areas, areas_commits_scanned, areas_truncated, areas_unavailable_reason = areas_result
+
+        detail = GitContributorDetail(
+            type="contributor",
+            id=rep.contributor_id,
+            href=f"/view/#contributor={rep.contributor_id}",
+            title=display_name,
+            updated_at=format_utc_timestamp(last_ts),
+            actor=Actor(
+                name=display_name,
+                login=None,
+                avatar_url=None,
+                is_bot=is_bot,
+                contributor_id=rep.contributor_id,
+            ),
+            commits=total_primary,
+            coauthored_commits=total_coauthored,
+            commits_default=commits_default,
+            commits_all=commits_all,
+            share=share,
+            first_commit_at=format_utc_timestamp(first_ts),
+            last_commit_at=format_utc_timestamp(last_ts),
+            is_bot=is_bot,
+            emails_count=len(matched),
+            sample_commit_oid=sample_oid,
+            identities=identities,
+        )
+        response = GitContributorDetailResponse(
+            is_repo=True,
+            generation=index.generation,
+            scope=index.scope,
+            default_branch=index.refs.default_branch,
+            served_ref=served_ref,
+            shallow=index.shallow,
+            shallow_since=(
+                None if index.shallow_since is None else format_utc_timestamp(index.shallow_since)
+            ),
+            progress=PulseProgress(
+                state=PulseProgressState.ready,
+                commits_scanned=total_scope_commits,
+                truncated=index.truncated,
+                covers_since=(
+                    None if index.covers_since is None else format_utc_timestamp(index.covers_since)
+                ),
+                reason=None,
+            ),
+            contributor=detail,
+            recent_commits=recent_commits,
+            areas=areas,
+            areas_commits_scanned=areas_commits_scanned,
+            areas_truncated=areas_truncated,
+            areas_unavailable_reason=areas_unavailable_reason,
+        )
+        return response, used_other_gen
 
     async def _project_with_churn(
         self,
@@ -2531,7 +4148,7 @@ class PulseIndexService:
             )
             return (
                 PulseIndex(
-                    schema_version=1,
+                    schema_version=PULSE_INDEX_SCHEMA_VERSION,
                     scope=PulseScope.default,
                     generation=generation,
                     state_token=state,
@@ -2550,8 +4167,11 @@ class PulseIndexService:
                     commit_timestamps=prior.commit_timestamps,
                     commit_authors=prior.commit_authors,
                     commit_is_merge=prior.commit_is_merge,
+                    coauthor_commit_indices=prior.coauthor_commit_indices,
+                    coauthor_author_indices=prior.coauthor_author_indices,
                     authors=prior.authors,
-                    first_parent_chain=prior.first_parent_chain,
+                    first_parent_oids=prior.first_parent_oids,
+                    first_parent_timestamps=prior.first_parent_timestamps,
                     first_parent_complete=prior.first_parent_complete,
                     refs=refs,
                     graph_clean=graph_clean,
@@ -2586,18 +4206,29 @@ class PulseIndexService:
                     spliced = _splice_first_parent_chain(
                         head_oid,
                         delta.parent_map,
-                        prior.first_parent_chain,
+                        prior.first_parent_oids,
+                        prior.first_parent_timestamps,
                         prior.first_parent_complete,
+                        object_format=object_format,
                     )
                     if spliced is not None:
-                        fp_chain, fp_complete = spliced
+                        fp_oids, fp_ts, fp_complete = spliced
                         merged_authors, remap = _merge_authors(prior.authors, delta.authors)
+                        base_commit_count = len(prior.commit_timestamps)
                         merged_ts = array.array("q", prior.commit_timestamps)
                         merged_ts.extend(delta.commit_timestamps)
                         merged_auth = array.array("I", prior.commit_authors)
                         merged_auth.extend(remap[idx] for idx in delta.commit_authors)
                         merged_merges = bytearray(prior.commit_is_merge)
                         merged_merges.extend(delta.commit_is_merge)
+                        merged_co_commits = array.array("I", prior.coauthor_commit_indices)
+                        merged_co_commits.extend(
+                            base_commit_count + cidx for cidx in delta.coauthor_commit_indices
+                        )
+                        merged_co_authors = array.array("I", prior.coauthor_author_indices)
+                        merged_co_authors.extend(
+                            remap[aidx] for aidx in delta.coauthor_author_indices
+                        )
 
                         head_commit = (
                             None
@@ -2649,7 +4280,7 @@ class PulseIndexService:
                         )
                         return (
                             PulseIndex(
-                                schema_version=1,
+                                schema_version=PULSE_INDEX_SCHEMA_VERSION,
                                 scope=PulseScope.default,
                                 generation=generation,
                                 state_token=state,
@@ -2668,8 +4299,11 @@ class PulseIndexService:
                                 commit_timestamps=merged_ts,
                                 commit_authors=merged_auth,
                                 commit_is_merge=merged_merges,
+                                coauthor_commit_indices=merged_co_commits,
+                                coauthor_author_indices=merged_co_authors,
                                 authors=merged_authors,
-                                first_parent_chain=fp_chain,
+                                first_parent_oids=fp_oids,
+                                first_parent_timestamps=fp_ts,
                                 first_parent_complete=fp_complete,
                                 refs=refs,
                                 graph_clean=graph_clean,
@@ -2689,7 +4323,7 @@ class PulseIndexService:
             on_first_commit=on_first,
             on_checkpoint=on_checkpoint,
         )
-        fp_chain, fp_complete = _build_first_parent_chain(head_oid, walk.parent_map)
+        fp_oids, fp_ts, fp_complete = _build_first_parent_chain(head_oid, walk.parent_map)
         shallow_since = walk.min_boundary_ts
         if shallow and shallow_since is None and boundary:
             shallow_since = await _probe_shallow_since(location, boundary)
@@ -2720,7 +4354,7 @@ class PulseIndexService:
         )
         return (
             PulseIndex(
-                schema_version=1,
+                schema_version=PULSE_INDEX_SCHEMA_VERSION,
                 scope=PulseScope.default,
                 generation=generation,
                 state_token=state,
@@ -2739,8 +4373,11 @@ class PulseIndexService:
                 commit_timestamps=walk.commit_timestamps,
                 commit_authors=walk.commit_authors,
                 commit_is_merge=walk.commit_is_merge,
+                coauthor_commit_indices=walk.coauthor_commit_indices,
+                coauthor_author_indices=walk.coauthor_author_indices,
                 authors=walk.authors,
-                first_parent_chain=fp_chain,
+                first_parent_oids=fp_oids,
+                first_parent_timestamps=fp_ts,
                 first_parent_complete=fp_complete,
                 refs=refs,
                 graph_clean=graph_clean,
@@ -2775,7 +4412,7 @@ class PulseIndexService:
             on_first_commit=on_first,
             on_checkpoint=on_checkpoint,
         )
-        fp_chain, fp_complete = _build_first_parent_chain(head_oid, walk.parent_map)
+        fp_oids, fp_ts, fp_complete = _build_first_parent_chain(head_oid, walk.parent_map)
         shallow_since = walk.min_boundary_ts
         if shallow and shallow_since is None and boundary:
             shallow_since = await _probe_shallow_since(location, boundary)
@@ -2809,7 +4446,7 @@ class PulseIndexService:
         )
         return (
             PulseIndex(
-                schema_version=1,
+                schema_version=PULSE_INDEX_SCHEMA_VERSION,
                 scope=PulseScope.all,
                 generation=generation,
                 state_token=state,
@@ -2828,8 +4465,11 @@ class PulseIndexService:
                 commit_timestamps=walk.commit_timestamps,
                 commit_authors=walk.commit_authors,
                 commit_is_merge=walk.commit_is_merge,
+                coauthor_commit_indices=walk.coauthor_commit_indices,
+                coauthor_author_indices=walk.coauthor_author_indices,
                 authors=walk.authors,
-                first_parent_chain=fp_chain,
+                first_parent_oids=fp_oids,
+                first_parent_timestamps=fp_ts,
                 first_parent_complete=fp_complete,
                 refs=refs,
                 graph_clean=graph_clean,
@@ -2952,9 +4592,23 @@ register_root_callback(clear_pulse_cache)
 
 
 __all__ = [
+    "MAX_CONTRIBUTOR_DETAIL_IDS",
+    "MAX_CONTRIBUTOR_QUERY_LEN",
     "PULSE_ACTIVE_BRANCHES_LIMIT",
+    "PULSE_INDEX_SCHEMA_VERSION",
     "PULSE_SERVICE",
+    "ContributorArea",
+    "ContributorAxis",
+    "ContributorSort",
+    "ContributorWindow",
+    "GitAuthorIdentityDisclosure",
+    "GitContributorDetail",
+    "GitContributorDetailResponse",
+    "GitContributorRow",
+    "GitContributorsResponse",
+    "GitContributorsTotals",
     "GitPulseResponse",
+    "InvalidContributorsCursorError",
     "PulseBranchSummary",
     "PulseCadence",
     "PulseCadenceBucket",
@@ -2972,13 +4626,19 @@ __all__ = [
     "PulseTimeframe",
     "PulseTotals",
     "PulseWindow",
+    "StaleContributorsCursorError",
+    "build_unborn_contributors",
     "build_unborn_pulse",
     "cancel_pulse_location",
     "clear_pulse_cache",
     "contributor_id_for",
     "current_pulse_service",
+    "format_contributors_cursor",
     "is_bot_author",
+    "is_local_contributor_id",
     "lifespan_pulse_service",
+    "parse_contributors_cursor",
+    "project_contributors",
     "project_pulse",
     "short_ref_name",
 ]

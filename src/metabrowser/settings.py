@@ -673,6 +673,26 @@ OVERVIEW_TOP_CONTRIBUTORS: Final[int] = 5
 # with ``OVERVIEW_TOP_CONTRIBUTORS`` in the 50/50 Overview digest grid.
 OVERVIEW_RECENT_ITEMS: Final[int] = 5
 
+# Page size defaults and cap for ``GET /api/git/contributors``.
+# Measured 2026-12-20: 50 rows with 52–90 bucket sparklines serialize to 35–41 KB JSON
+# (0.26–0.30 ms); 200 rows serialize to 141–164 KB (~1 ms, well under route_memo's 2 MiB
+# entry cap) while eliminating GitHub's 100-contributor ceiling.
+PULSE_CONTRIBUTORS_DEFAULT_LIMIT: Final[int] = 50
+PULSE_CONTRIBUTORS_MAX_LIMIT: Final[int] = 200
+
+# Recent commit bounds for ``GET /api/git/contributor``. Measured 2026-12-20 on
+# jlevy/metabrowser (7,270 commits): limit=10..50 takes 16–60 ms for active authors and
+# 132–136 ms worst-case for 1-commit authors; default 10 matches the profile panel spec.
+CONTRIBUTOR_RECENT_COMMITS_DEFAULT_LIMIT: Final[int] = 10
+CONTRIBUTOR_RECENT_COMMITS_MAX_LIMIT: Final[int] = 50
+
+# Non-merge commits scanned by ``git log --no-renames --name-only --no-merges`` for
+# ``GET /api/git/contributor`` top touched directories. Measured 2026-12-20 on
+# jlevy/metabrowser: N=50 -> 60–92 ms (22–26 KB), N=200 -> 139–199 ms (87–139 KB, top-4
+# dirs match N=1000), N=500 -> 312–369 ms (203–234 KB), N=1000 -> 409–598 ms (391–424 KB).
+CONTRIBUTOR_AREAS_MAX_COMMITS: Final[int] = 200
+CONTRIBUTOR_AREAS_TOP_LIMIT: Final[int] = 10
+
 
 # ── Remote images ────────────────────────────────────────────
 
@@ -770,6 +790,10 @@ __all__ = [
     "ACTIVE_TRACKER_QUIET_POLLS",
     "ACTIVE_TRACKER_SWEEP_FILES",
     "BLOCK_REMOTE_IMAGES_COOKIE",
+    "CONTRIBUTOR_AREAS_MAX_COMMITS",
+    "CONTRIBUTOR_AREAS_TOP_LIMIT",
+    "CONTRIBUTOR_RECENT_COMMITS_DEFAULT_LIMIT",
+    "CONTRIBUTOR_RECENT_COMMITS_MAX_LIMIT",
     "DEFAULT_BROWSER_PORT",
     "DEFAULT_EXECUTOR_WORKERS",
     "DOC_MAX_CHARS_DEFAULT",
@@ -816,6 +840,8 @@ __all__ = [
     "PENDING_TALLY_DIAGNOSTIC_MAX_BODY_BYTES",
     "PENDING_TALLY_DIAGNOSTIC_SAMPLE_LIMIT",
     "PULSE_CHURN_MAX_COMMITS",
+    "PULSE_CONTRIBUTORS_DEFAULT_LIMIT",
+    "PULSE_CONTRIBUTORS_MAX_LIMIT",
     "PULSE_MAX_COMMITS",
     "PULSE_MAX_CONCURRENT_READS",
     "PULSE_PREFIX_COMMITS",

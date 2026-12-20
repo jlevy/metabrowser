@@ -50,6 +50,16 @@ from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
 if TYPE_CHECKING:
     from metabrowser.git.pulse import (
+        ContributorArea,
+        ContributorAxis,
+        ContributorSort,
+        ContributorWindow,
+        GitAuthorIdentityDisclosure,
+        GitContributorDetail,
+        GitContributorDetailResponse,
+        GitContributorRow,
+        GitContributorsResponse,
+        GitContributorsTotals,
         GitPulseResponse,
         PulseBranchSummary,
         PulseCadence,
@@ -635,6 +645,16 @@ def validate_git_change_size(size: Mapping[str, Any], *, _where: str = "") -> No
 
 _PULSE_WIRE_EXPORTS: frozenset[str] = frozenset(
     {
+        "ContributorArea",
+        "ContributorAxis",
+        "ContributorSort",
+        "ContributorWindow",
+        "GitAuthorIdentityDisclosure",
+        "GitContributorDetail",
+        "GitContributorDetailResponse",
+        "GitContributorRow",
+        "GitContributorsResponse",
+        "GitContributorsTotals",
         "GitPulseResponse",
         "PulseBranchSummary",
         "PulseCadence",
@@ -665,13 +685,23 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
+    "ContributorArea",
+    "ContributorAxis",
+    "ContributorSort",
+    "ContributorWindow",
     "GitAuthor",
+    "GitAuthorIdentityDisclosure",
     "GitChangeSize",
     "GitChangeSizeReason",
     "GitCommit",
     "GitCommitDetail",
     "GitCommitSize",
     "GitCommitStats",
+    "GitContributorDetail",
+    "GitContributorDetailResponse",
+    "GitContributorRow",
+    "GitContributorsResponse",
+    "GitContributorsTotals",
     "GitFileChange",
     "GitGraphCheckpoint",
     "GitGraphLane",
