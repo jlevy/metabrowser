@@ -12,9 +12,9 @@ tiny operational sidecar metadata, and ``blob_meta`` indexes Tier 2
 any catalog row, checkpoint, or generation.
 
 A catalog an earlier release wrote, at a version :data:`_UPGRADES` names and with exactly
-its schema, is brought to this one (WAL ``CATALOG_SCHEMA = 6``) in place by the first
+its schema, is brought to this one (WAL ``CATALOG_SCHEMA = 7``) in place by the first
 writer, in its own transaction, or by the first ranked read (:func:`upgrade_catalog`), so
-its rows, statuses, operational tables, blob metadata, and checkpoint stay
+its rows, statuses, operational tables, blob metadata, repository metadata, and checkpoint stay
 (:func:`_upgrade`), scalar columns and ``pulls_fts`` are backfilled from ``pulls.body``,
 and superseded legacy JSON files beside it are swept post-commit. A catalog this release
 cannot use is
@@ -115,9 +115,11 @@ log = logging.getLogger(__name__)
 # ``pulls_author_number`` indexes, and the external-content FTS5 virtual table
 # ``pulls_fts`` maintained explicitly inside ``_commit``'s ``BEGIN IMMEDIATE``
 # transaction (zero schema triggers, deterministic under ``SQLITE_DBCONFIG_DEFENSIVE`` +
-# ``PRAGMA trusted_schema = OFF`` across every SQLite release). Earlier catalogs (1, 3,
-# 4, and 5) are brought to 6 in place (:data:`_UPGRADES`).
-CATALOG_SCHEMA = 6
+# ``PRAGMA trusted_schema = OFF`` across every SQLite release); 7 added ``repo_metadata``,
+# strictly decoupled from ``checkpoint.revision``, to persist the repository's standing
+# metadata and recent release summaries scoped by ``reader``. Earlier catalogs (1, 3, 4,
+# 5, and 6) are brought to 7 in place (:data:`_UPGRADES`).
+CATALOG_SCHEMA = 7
 # Version 2 separates each tab's activity cursor from the creation-order backfill.
 CHECKPOINT_SCHEMA = 2
 # 2 added each row's head commit, which a cached record and file list are checked against.
@@ -336,7 +338,7 @@ _FTS_SHADOW_TABLES: Final[tuple[_SchemaEntry, ...]] = (
     ),
 )
 _FTS_SHADOW_NAMES: Final[frozenset[str]] = frozenset(name for _, name, _, _ in _FTS_SHADOW_TABLES)
-_SCHEMA: Final[tuple[_SchemaEntry, ...]] = (
+_SCHEMA_V6: Final[tuple[_SchemaEntry, ...]] = (
     _SCHEMA_V1[0],
     _PULLS_TABLE_V6,
     *_ACTIVITY_INDEXES,
@@ -346,11 +348,28 @@ _SCHEMA: Final[tuple[_SchemaEntry, ...]] = (
     *_STATUS_TABLE,
     *_PHASE2_SCHEMA,
 )
+_REPO_METADATA_TABLE: Final[tuple[_SchemaEntry, ...]] = (
+    (
+        "table",
+        "repo_metadata",
+        "repo_metadata",
+        "CREATE TABLE repo_metadata("
+        "reader TEXT NOT NULL PRIMARY KEY, "
+        "source TEXT NOT NULL, "
+        "revision TEXT NOT NULL, "
+        "payload_json TEXT NOT NULL, "
+        "stamp_json TEXT NOT NULL, "
+        "observed_at TEXT NOT NULL)",
+    ),
+    ("index", "sqlite_autoindex_repo_metadata_1", "repo_metadata", None),
+)
+_SCHEMA: Final[tuple[_SchemaEntry, ...]] = _SCHEMA_V6 + _REPO_METADATA_TABLE
 _EXPECTED_SCHEMAS: Final[dict[int, frozenset[_SchemaEntry]]] = {
     1: frozenset(_SCHEMA_V1),
     3: frozenset(_SCHEMA_V4),
     4: frozenset(_SCHEMA_V4),
     5: frozenset(_SCHEMA_V5),
+    6: frozenset(_SCHEMA_V6),
     CATALOG_SCHEMA: frozenset(_SCHEMA),
 }
 # SQLite's own internal query-planner statistics table created by ``PRAGMA optimize`` on
@@ -637,7 +656,7 @@ def _state(db: sqlite3.Connection, *, allow_previous: bool = False) -> CatalogSt
         why = _DAMAGED_VERSIONS if _damaged(exc) else f"its versions could not be read: {exc}"
         raise UnknownCatalogError(why) from exc
     if version != CATALOG_SCHEMA and not (
-        version in (3, 4, 5) or (allow_previous and version in _UPGRADES)
+        version in (3, 4, 5, 6) or (allow_previous and version in _UPGRADES)
     ):
         raise CatalogUnusableError("unknown catalog schema")
     user_schema = frozenset(schema) - _SQLITE_INTERNAL_SCHEMA
@@ -699,12 +718,13 @@ _PHASE3_UPGRADE_STATEMENTS: Final[tuple[str, ...]] = (
 # The schema each earlier version declares that is brought to this one in place, and the
 # statements that do: 1 ordered by creation and had no ``pull_status``, so its creation
 # index gives way to the activity indexes, ``pull_status``, the v5 operational/blob
-# tables, and the v6 scalar columns, indexes, and ``pulls_fts``; 3 (rollback) and 4 (WAL)
-# add the v5 tables plus the v6 columns, indexes, and ``pulls_fts`` while advancing to WAL
-# mode + ``user_version = 6``; 5 preserves ``checkpoint``, ``pulls``, ``pull_status``,
-# ``pull_ops``, ``repo_ops``, and ``blob_meta`` while adding and backfilling the v6 scalar
-# columns, indexes, and ``pulls_fts``. A catalog an earlier release wrote keeps its rows,
-# statuses, operational rows, blob metadata, and checkpoint, and its list is not read again.
+# tables, the v6 scalar columns, indexes, and ``pulls_fts``, and the v7 ``repo_metadata``
+# table; 3 (rollback) and 4 (WAL) add v5/v6/v7 while advancing to WAL mode +
+# ``user_version = 7``; 5 preserves ``checkpoint``, ``pulls``, ``pull_status``,
+# ``pull_ops``, ``repo_ops``, and ``blob_meta`` while adding v6 + v7; 6 preserves all v6
+# tables, indexes, and ``pulls_fts`` while adding ``repo_metadata``. A catalog an earlier
+# release wrote keeps its rows, statuses, operational rows, blob metadata, and checkpoint,
+# and its list is not read again.
 _UPGRADES: Final[dict[int, tuple[frozenset[_SchemaEntry], tuple[str, ...]]]] = {
     1: (
         frozenset(_SCHEMA_V1),
@@ -712,11 +732,25 @@ _UPGRADES: Final[dict[int, tuple[frozenset[_SchemaEntry], tuple[str, ...]]]] = {
             "DROP INDEX pulls_state_number",
             *_ddl(_ACTIVITY_INDEXES + _STATUS_TABLE + _PHASE2_SCHEMA),
             *_PHASE3_UPGRADE_STATEMENTS,
+            *_ddl(_REPO_METADATA_TABLE),
         ),
     ),
-    3: (frozenset(_SCHEMA_V4), (*_ddl(_PHASE2_SCHEMA), *_PHASE3_UPGRADE_STATEMENTS)),
-    4: (frozenset(_SCHEMA_V4), (*_ddl(_PHASE2_SCHEMA), *_PHASE3_UPGRADE_STATEMENTS)),
-    5: (frozenset(_SCHEMA_V5), _PHASE3_UPGRADE_STATEMENTS),
+    3: (
+        frozenset(_SCHEMA_V4),
+        (*_ddl(_PHASE2_SCHEMA), *_PHASE3_UPGRADE_STATEMENTS, *_ddl(_REPO_METADATA_TABLE)),
+    ),
+    4: (
+        frozenset(_SCHEMA_V4),
+        (*_ddl(_PHASE2_SCHEMA), *_PHASE3_UPGRADE_STATEMENTS, *_ddl(_REPO_METADATA_TABLE)),
+    ),
+    5: (
+        frozenset(_SCHEMA_V5),
+        (*_PHASE3_UPGRADE_STATEMENTS, *_ddl(_REPO_METADATA_TABLE)),
+    ),
+    6: (
+        frozenset(_SCHEMA_V6),
+        _ddl(_REPO_METADATA_TABLE),
+    ),
 }
 
 
@@ -923,7 +957,7 @@ def write_catalog_refresh_timing(
 
 
 def upgrade_catalog(repository: ListedRepository) -> bool:
-    """Prepare an existing v1/v3/v4 cache locally. Return whether the current schema is ready."""
+    """Prepare an existing v1/v3/v4/v5/v6 cache locally. Return whether the current schema is ready."""
     try:
 
         def inspect(db: sqlite3.Connection) -> tuple[bool, bool]:
@@ -1480,7 +1514,7 @@ def catalog_search(repository: ListedRepository | None, query: str) -> PullSearc
                     (_SEARCH_RESULT_LIMIT + 1,),
                 )
             ]
-        elif version != CATALOG_SCHEMA:
+        elif type(version) is not int or version < 6:
             return empty
         else:
             limited = state.cached["all"] > _SEARCH_TITLE_ROWS
@@ -1572,7 +1606,7 @@ def catalog_heads(
         if state is None or state.source != repository.source:
             return None, False, None, None, None
         version = db.execute("PRAGMA main.user_version").fetchone()[0]
-        if version != CATALOG_SCHEMA:
+        if type(version) is not int or version < 6:
             return None, False, None, None, None
         limited = state.cached["all"] > _HEADS_SCAN_ROWS
         if known == (state.epoch, state.revision):
@@ -1894,6 +1928,42 @@ def catalog_read_v5[T](
     """Run *fn* read-only on v5 tables with zero disk mutations; return *default* if absent."""
     try:
         return _read_v5_strict(home, slug, fn, read_opcodes=read_opcodes)
+    except FileNotFoundError:
+        return default
+    except (PrivateStorageError, OSError, sqlite3.Error, ValueError):
+        if strict:
+            raise
+        return default
+
+
+def _read_v7_strict[T](
+    home: Path, slug: str, fn: Callable[[sqlite3.Connection], T], *, read_opcodes: int = 100_000
+) -> T:
+    """Run *fn* read-only on a v7+ catalog; raise ``FileNotFoundError`` if absent or ``< v7``."""
+
+    def query(db: sqlite3.Connection) -> T:
+        db.execute("BEGIN")
+        _state(db, allow_previous=True)
+        version = db.execute("PRAGMA main.user_version").fetchone()[0]
+        if type(version) is not int or version < 7:
+            raise FileNotFoundError("the catalog has not upgraded to repository metadata yet")
+        return fn(db)
+
+    return _read(home, slug, query, read_opcodes=read_opcodes)
+
+
+def catalog_read_v7[T](
+    home: Path,
+    slug: str,
+    fn: Callable[[sqlite3.Connection], T],
+    *,
+    default: T,
+    strict: bool = False,
+    read_opcodes: int = 100_000,
+) -> T:
+    """Run *fn* read-only on v7 tables with zero disk mutations; return *default* if absent."""
+    try:
+        return _read_v7_strict(home, slug, fn, read_opcodes=read_opcodes)
     except FileNotFoundError:
         return default
     except (PrivateStorageError, OSError, sqlite3.Error, ValueError):

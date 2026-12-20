@@ -366,6 +366,7 @@ def _build(root: Path, origin: Origin) -> Built:
         lone = run_metab([CANONICAL, "--api", f"{ROUTES}/stack?number={LONE_STACK}"]).payload()
         assert lone["state"] == "current", lone
         _post(root, f"{ROUTES}/labels-refresh", {})
+        _post(root, f"{ROUTES}/repo-metadata-refresh", {})
         envelope = run_metab([CANONICAL, "--api", f"{ROUTES}/pull?number=7"]).payload()
         timeline = "graphql:timeline:7:start"
         api[timeline] = ok(timeline, {"data": _timeline_page(origin, envelope["record"])})
@@ -574,6 +575,15 @@ def _labels(_built: Built, result: Invocation) -> None:
     assert [label["name"] for label in labels["labels"]] == ["enhancement", "invalid", "bug"]
 
 
+def _repo_metadata(_built: Built, result: Invocation) -> None:
+    meta = answer(result)
+    assert meta["state"] in {"current", "stale"} and meta["freshness"] in {"current", "stale"}
+    assert meta["revision"] and meta["releases_total"] == 2
+    standing = meta["repository"]["standing"]
+    assert standing["stars"] == 42 and standing["default_branch_ci_state"] == "success"
+    assert [r["tag_name"] for r in meta["releases"]] == ["v1.2.0", "v1.1.0"]
+
+
 def _markdown(built: Built, result: Invocation) -> None:
     rendered = answer(result)
     assert (rendered["record_revision"], rendered["part"]) == (built.revision, "body")
@@ -684,6 +694,13 @@ ELEMENTS: Final[tuple[Drawn, ...]] = (
     # and a label a record names without a color from the envelope's `repository_labels`.
     Drawn("Label set", "CLI", "labels", _fixed(""), _labels),
     Drawn(
+        "Repository standing and releases",
+        "Repository header",
+        "repo-metadata",
+        _fixed(""),
+        _repo_metadata,
+    ),
+    Drawn(
         "Description Markdown", "PR page", "pull-markdown", _fixed("number=7&part=body"), _markdown
     ),
     Drawn("Conversation timeline", "PR page", "pull-timeline", _fixed(""), _timeline),
@@ -770,6 +787,7 @@ JOBS: Final[dict[str, str]] = {
     "pull-files-refresh": "starts a changed-files list's refresh",
     "stacks-refresh": "starts the stack snapshot's read",
     "labels-refresh": "starts the label set's read",
+    "repo-metadata-refresh": "starts the repository metadata snapshot's read",
     "pulls-prefetch": "reports or replaces the background lane's queue, from memory",
     "cache-clear": "removes the plugin's files for the repository",
     "status": "runs gh auth status, the GitHub status check, which reads no repository",

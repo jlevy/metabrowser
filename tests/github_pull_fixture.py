@@ -171,6 +171,8 @@ if args[:1] == ["api"]:
     if path == "graphql":
         if fields.get("query", "").startswith("query PullCore("):
             path = "graphql:core:" + fields.get("number", "missing")
+        elif fields.get("query", "").lstrip().startswith("query RepoPulseMeta("):
+            path = "graphql:repo-metadata"
         elif fields.get("query", "").lstrip().startswith("query MetabrowserPullTimeline("):
             path = "graphql:timeline:" + fields.get("number", "missing") + ":" + fields.get("cursor", "start")
         elif fields.get("query", "").startswith("query PullStatus("):
@@ -742,6 +744,9 @@ def logged_gh_calls(directory: Path) -> list[str]:
             fields = dict(arg.split("=", 1) for arg in args if "=" in arg)
             if fields.get("query", "").startswith("query PullCore("):
                 calls.append(f"gh api graphql core number={fields.get('number', 'missing')}")
+                continue
+            if fields.get("query", "").lstrip().startswith("query RepoPulseMeta("):
+                calls.append("gh api graphql repo-metadata")
                 continue
             if fields.get("query", "").lstrip().startswith("query MetabrowserPullTimeline("):
                 calls.append(
@@ -1704,6 +1709,7 @@ def make_released_catalog(repository: ListedRepository, **updates: object) -> No
     path = repository.home / relative
     with contextlib.closing(sqlite3.connect(path)) as db, db:
         db.execute("PRAGMA journal_mode=DELETE")
+        db.execute("DROP TABLE IF EXISTS repo_metadata")
         db.execute("DROP TABLE IF EXISTS pull_ops")
         db.execute("DROP TABLE IF EXISTS repo_ops")
         db.execute("DROP TABLE IF EXISTS blob_meta")
@@ -1732,6 +1738,7 @@ def make_v3_catalog(repository: ListedRepository) -> None:
     with contextlib.closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
         with db:
+            db.execute("DROP TABLE IF EXISTS repo_metadata")
             db.execute("DROP TABLE IF EXISTS pull_ops")
             db.execute("DROP TABLE IF EXISTS repo_ops")
             db.execute("DROP TABLE IF EXISTS blob_meta")
@@ -1753,6 +1760,7 @@ def make_v4_catalog(repository: ListedRepository) -> None:
     with contextlib.closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
         with db:
+            db.execute("DROP TABLE IF EXISTS repo_metadata")
             db.execute("DROP TABLE IF EXISTS pull_ops")
             db.execute("DROP TABLE IF EXISTS repo_ops")
             db.execute("DROP TABLE IF EXISTS blob_meta")
@@ -1774,8 +1782,27 @@ def make_v5_catalog(repository: ListedRepository) -> None:
     with contextlib.closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
         with db:
+            db.execute("DROP TABLE IF EXISTS repo_metadata")
             _downgrade_pulls_to_pre_v6(db, keep_activity_indexes=True)
             db.execute("PRAGMA user_version=5")
+
+
+def make_v6_catalog(repository: ListedRepository) -> None:
+    """Downgrade a catalog to the schema-6 WAL format (before v7 ``repo_metadata``)."""
+    import sqlite3
+
+    from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
+    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+
+    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    clear_warm_overlay()
+    path = repository.home / relative
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        with db:
+            db.execute("DROP TABLE IF EXISTS repo_metadata")
+            db.execute("PRAGMA user_version=6")
 
 
 def seed_catalog(
@@ -1858,12 +1885,113 @@ def label_entries() -> dict[str, Any]:
     return {path: ok(path, labels)}
 
 
+def repo_metadata_data(
+    origin: Origin | None = None,
+    *,
+    reader: str = READER,
+    repository_id: str = "R_demo",
+    stars: int = 42,
+    forks: int = 7,
+    watchers: int = 12,
+    open_issues: int = 5,
+    open_pull_requests: int = 2,
+    ci_state: str | None = "SUCCESS",
+    release_notes: str = "Bug fixes and polish.",
+) -> dict[str, Any]:
+    """Synthetic ``RepoPulseMeta`` GraphQL ``data`` payload for ``octo/demo``."""
+    head_oid = origin["topic"] if origin is not None else "c691256511d05858850bc7684ae062fea0d41132"
+    latest = {
+        "id": "RE_kwDOdemo0002",
+        "tagName": "v1.2.0",
+        "name": "Demo 1.2.0",
+        "isPrerelease": False,
+        "isDraft": False,
+        "publishedAt": "2026-09-16T15:00:00Z",
+        "url": f"{CANONICAL}/releases/tag/v1.2.0",
+        "author": {
+            "login": "maintainer",
+            "avatarUrl": "https://avatars.githubusercontent.com/u/9919?s=40",
+        },
+    }
+    older = {
+        "id": "RE_kwDOdemo0001",
+        "tagName": "v1.1.0",
+        "name": "Demo 1.1.0",
+        "isPrerelease": False,
+        "isDraft": False,
+        "publishedAt": "2026-08-20T10:30:00Z",
+        "url": f"{CANONICAL}/releases/tag/v1.1.0",
+        "description": "Initial public preview.",
+        "author": {
+            "login": "maintainer",
+            "avatarUrl": "https://avatars.githubusercontent.com/u/9919?s=40",
+        },
+    }
+    return {
+        "rateLimit": {"cost": 1},
+        "viewer": {"login": reader},
+        "repository": {
+            "id": repository_id,
+            "nameWithOwner": "octo/demo",
+            "description": "A small demonstration repository.",
+            "homepageUrl": "https://example.com/demo",
+            "url": CANONICAL,
+            "visibility": "PUBLIC",
+            "isPrivate": False,
+            "isArchived": False,
+            "isTemplate": False,
+            "isFork": False,
+            "parent": None,
+            "stargazerCount": stars,
+            "forkCount": forks,
+            "watchers": {"totalCount": watchers},
+            "licenseInfo": {"spdxId": "MIT", "key": "mit", "name": "MIT License"},
+            "repositoryTopics": {
+                "nodes": [
+                    {"topic": {"name": "git"}},
+                    {"topic": {"name": "python"}},
+                ]
+            },
+            "openIssues": {"totalCount": open_issues},
+            "openPullRequests": {"totalCount": open_pull_requests},
+            "defaultBranchRef": {
+                "name": DEFAULT_BRANCH,
+                "target": {
+                    "oid": head_oid,
+                    "committedDate": "2026-09-16T18:00:00Z",
+                    "statusCheckRollup": {"state": ci_state} if ci_state is not None else None,
+                },
+            },
+            "latestRelease": latest,
+            "releases": {
+                "totalCount": 2,
+                "nodes": [
+                    {**latest, "description": release_notes},
+                    older,
+                ],
+            },
+        },
+    }
+
+
+def repo_metadata_entries(origin: Origin | None = None, *, reader: str = READER) -> dict[str, Any]:
+    """Fake-gh API entry for ``RepoPulseMeta``."""
+    key = "graphql:repo-metadata"
+    return {key: ok(key, {"data": repo_metadata_data(origin, reader=reader)})}
+
+
 def scenario(origin: Origin) -> dict[str, Any]:
     """Signed in as :data:`READER`, answering every read of pull requests 7 to 10."""
 
     lists = list_entries(origin)
     items = [*lists[list_page("all")]["body"], *lists[list_page("all", 2)]["body"]]
-    answers = {**api_entries(origin), **lists, **catalog_entries(items), **label_entries()}
+    answers = {
+        **api_entries(origin),
+        **lists,
+        **catalog_entries(items),
+        **label_entries(),
+        **repo_metadata_entries(origin),
+    }
     return {"auth": account(), "api": answers, "api_failure": None}
 
 
@@ -2514,6 +2642,11 @@ def run_files_refresh(args: list[str]) -> None:
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--files-refresh":
         run_files_refresh(sys.argv[2:])
+    elif len(sys.argv) == 3 and sys.argv[2] == "--repo-metadata-fake-gh":
+        install_fake_gh(
+            Path(sys.argv[1]).resolve(),
+            {"auth": account(), "api": repo_metadata_entries(), "api_failure": None},
+        )
     elif len(sys.argv) == 3 and sys.argv[2] == "--checkout":
         build_checkout_home(Path(sys.argv[1]).resolve())
     elif (
