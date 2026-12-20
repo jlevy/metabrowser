@@ -5,7 +5,7 @@ title: "Pulse Phase 1 Layer 1: Measurement gate, PulseIndexService, and GET /api
 kind: feature
 status: in_progress
 priority: 1
-version: 5
+version: 6
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
@@ -19,10 +19,11 @@ dependencies:
 parent_id: is-01ma7gv679da694p7ks1j1987b
 child_order_hints:
   - is-01ma8vc7ehe8fvc8a6w9z25c80
+  - is-01ma91bz2zhn6qn423rdrt95xd
 hold: null
 hold_until: null
 created_at: 2026-12-20T01:32:32.903Z
-updated_at: 2026-12-20T04:29:21.232Z
+updated_at: 2026-12-20T06:14:04.126Z
 started_at: 2026-12-20T01:32:49.386Z
 ---
 Benchmark single-pass git log header walks and net git diff --shortstat across small/medium/large repos; implement src/metabrowser/git/pulse.py (PulseIndexService single-flight background indexer with fast-forward old_tip..new_tip incremental updates, ref_state memoization, build_scoped_etag, shallow detection, default vs all-branch tallies, cadence buckets, weekday array, active branches, top contributors, bounded net churn) and mount GET /api/git/pulse with sync=1, goldens, parity rows, and arch-git.md updates.
