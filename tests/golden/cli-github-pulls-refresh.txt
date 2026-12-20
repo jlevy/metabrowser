@@ -168,42 +168,70 @@ status: 200
   "next_after": 7,
   "rows": [
     {
-      "number": 10,
+      "type": "pull-request",
+      "id": "10",
+      "href": "/pull/10",
       "title": "WIP: draft the next page",
-      "state": "open",
-      "draft": true,
-      "merged_at": null,
-      "author": "maintainer",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "number": 10,
+      "state": "draft",
+      "created_at": "2026-09-16T10:57:23Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "wip",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "7a7d6596e515735d244dc1d942463c95851e139c",
-      "merged": false
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "wip",
+        "sha": "7a7d6596e515735d244dc1d942463c95851e139c",
+        "repository": "octo/demo"
+      },
+      "labels": []
     },
     {
-      "number": 7,
+      "type": "pull-request",
+      "id": "7",
+      "href": "/pull/7",
       "title": "Count to two in the app",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "forker",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
+      "actor": {
+        "name": "forker",
+        "login": "forker",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:forker"
+      },
+      "number": 7,
+      "state": "open",
+      "created_at": "2026-09-16T10:57:23Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "count-to-two",
-      "head_repository": "forker/demo",
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "count-to-two",
+        "sha": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a",
+        "repository": "forker/demo"
+      },
       "labels": [
-        "enhancement"
-      ],
-      "head_oid": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a",
-      "merged": false
+        {
+          "name": "enhancement",
+          "color": null,
+          "description": null
+        }
+      ]
     }
   ],
   "refresh_timing": {
@@ -221,84 +249,7 @@ exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=2&after=605
 status: 200
-{
-  "state": "current",
-  "reason": null,
-  "source": "https://github.com/octo/demo",
-  "list": "open",
-  "fetched_at": "2026-09-17T12:00:00Z",
-  "checked_at": null,
-  "reader": "gh:octo-reader",
-  "fresh_for_s": 60.0,
-  "probe_every_s": 10.0,
-  "refreshing": false,
-  "last_refresh": {
-    "outcome": "succeeded",
-    "message": null,
-    "reset_at": null,
-    "at": "2026-09-17T12:00:00Z"
-  },
-  "total": 598,
-  "repository_total": 600,
-  "filter_totals": {
-    "all": 600,
-    "open": 598,
-    "closed": 2
-  },
-  "count_at": "2026-09-17T12:00:00Z",
-  "catalog_fetched": 600,
-  "generation": "<CATALOG_EPOCH_1>:0",
-  "fetched": 598,
-  "complete": true,
-  "truncated": false,
-  "limit": 2,
-  "next_after": 603,
-  "rows": [
-    {
-      "number": 604,
-      "title": "Work item 604",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T12:10:04Z",
-      "updated_at": "2026-09-16T12:10:04Z",
-      "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-604",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
-    },
-    {
-      "number": 603,
-      "title": "Work item 603",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T12:10:03Z",
-      "updated_at": "2026-09-16T12:10:03Z",
-      "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-603",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
-    }
-  ],
-  "refresh_timing": {
-    "finished_at": "2026-09-17T12:00:00Z",
-    "duration_ms": 300,
-    "provider": "github_cli",
-    "request_count": 12,
-    "response_body_bytes": 492533
-  }
-}
+{"list": "open", "total": 598, "fetched": 598, "complete": true, "rows": 2, "first": 604, "last": 603, "next_after": 603}
 --- stderr ---
 --- gh ---
 # metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=2&after=10'
@@ -306,86 +257,7 @@ exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=2&after=10
 status: 200
-{
-  "state": "current",
-  "reason": null,
-  "source": "https://github.com/octo/demo",
-  "list": "open",
-  "fetched_at": "2026-09-17T12:00:00Z",
-  "checked_at": null,
-  "reader": "gh:octo-reader",
-  "fresh_for_s": 60.0,
-  "probe_every_s": 10.0,
-  "refreshing": false,
-  "last_refresh": {
-    "outcome": "succeeded",
-    "message": null,
-    "reset_at": null,
-    "at": "2026-09-17T12:00:00Z"
-  },
-  "total": 598,
-  "repository_total": 600,
-  "filter_totals": {
-    "all": 600,
-    "open": 598,
-    "closed": 2
-  },
-  "count_at": "2026-09-17T12:00:00Z",
-  "catalog_fetched": 600,
-  "generation": "<CATALOG_EPOCH_1>:0",
-  "fetched": 598,
-  "complete": true,
-  "truncated": false,
-  "limit": 2,
-  "next_after": 606,
-  "rows": [
-    {
-      "number": 7,
-      "title": "Count to two in the app",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "forker",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
-      "updated_at": "2026-09-16T17:39:01Z",
-      "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "count-to-two",
-      "head_repository": "forker/demo",
-      "labels": [
-        "enhancement"
-      ],
-      "head_oid": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a",
-      "merged": false
-    },
-    {
-      "number": 606,
-      "title": "Work item 606",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T12:10:06Z",
-      "updated_at": "2026-09-16T12:10:06Z",
-      "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-606",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
-    }
-  ],
-  "refresh_timing": {
-    "finished_at": "2026-09-17T12:00:00Z",
-    "duration_ms": 300,
-    "provider": "github_cli",
-    "request_count": 12,
-    "response_body_bytes": 492533
-  }
-}
+{"list": "open", "total": 598, "fetched": 598, "complete": true, "rows": 2, "first": 7, "last": 606, "next_after": 606}
 --- stderr ---
 --- gh ---
 # metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
@@ -536,42 +408,64 @@ status: 200
   "next_after": null,
   "rows": [
     {
-      "number": 9,
+      "type": "pull-request",
+      "id": "9",
+      "href": "/pull/9",
       "title": "spam",
-      "state": "closed",
-      "draft": false,
-      "merged_at": null,
-      "author": null,
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
+      "actor": null,
+      "number": 9,
+      "state": "closed",
+      "created_at": "2026-09-16T10:57:23Z",
       "closed_at": "2026-09-16T19:00:00Z",
-      "base_ref": "topic",
-      "head_ref": "spam",
-      "head_repository": null,
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "spam",
+        "sha": "0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd",
+        "repository": null
+      },
       "labels": [
-        "invalid"
-      ],
-      "head_oid": "0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd",
-      "merged": false
+        {
+          "name": "invalid",
+          "color": null,
+          "description": null
+        }
+      ]
     },
     {
-      "number": 8,
+      "type": "pull-request",
+      "id": "8",
+      "href": "/pull/8",
       "title": "Say more in the guide",
-      "state": "closed",
-      "draft": false,
-      "merged_at": "2026-09-16T18:00:00Z",
-      "author": "maintainer",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "number": 8,
+      "state": "merged",
+      "created_at": "2026-09-16T10:57:23Z",
       "closed_at": "2026-09-16T18:00:00Z",
-      "base_ref": "topic",
-      "head_ref": "guide-more",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "8ae27617c9c475851b67ee69433d008836d112ba",
-      "merged": true
+      "merged_at": "2026-09-16T18:00:00Z",
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "guide-more",
+        "sha": "8ae27617c9c475851b67ee69433d008836d112ba",
+        "repository": "octo/demo"
+      },
+      "labels": []
     }
   ],
   "refresh_timing": {
@@ -693,74 +587,7 @@ exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?q=work+item+5
 status: 200
-{
-  "rows": [
-    {
-      "number": 599,
-      "title": "Work item 599",
-      "state": "open"
-    },
-    {
-      "number": 598,
-      "title": "Work item 598",
-      "state": "open"
-    },
-    {
-      "number": 597,
-      "title": "Work item 597",
-      "state": "open"
-    },
-    {
-      "number": 596,
-      "title": "Work item 596",
-      "state": "open"
-    },
-    {
-      "number": 595,
-      "title": "Work item 595",
-      "state": "open"
-    },
-    {
-      "number": 594,
-      "title": "Work item 594",
-      "state": "open"
-    },
-    {
-      "number": 593,
-      "title": "Work item 593",
-      "state": "open"
-    },
-    {
-      "number": 592,
-      "title": "Work item 592",
-      "state": "open"
-    },
-    {
-      "number": 591,
-      "title": "Work item 591",
-      "state": "open"
-    },
-    {
-      "number": 590,
-      "title": "Work item 590",
-      "state": "open"
-    },
-    {
-      "number": 589,
-      "title": "Work item 589",
-      "state": "open"
-    },
-    {
-      "number": 588,
-      "title": "Work item 588",
-      "state": "open"
-    }
-  ],
-  "complete": true,
-  "limited": false,
-  "truncated": true,
-  "refreshing": false
-}
+{"rows": [[599, "open"], [598, "open"], [597, "open"], [596, "open"], [595, "open"], [594, "open"], [593, "open"], [592, "open"], [591, "open"], [590, "open"], [589, "open"], [588, "open"]], "complete": true, "limited": false, "truncated": true, "refreshing": false}
 --- stderr ---
 --- gh ---
 ## The clock moves on 61 s, to 2026-09-17T12:01:01Z.
@@ -870,84 +697,7 @@ exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=2
 status: 200
-{
-  "state": "current",
-  "reason": null,
-  "source": "https://github.com/octo/demo",
-  "list": "open",
-  "fetched_at": "2026-09-17T12:01:01Z",
-  "checked_at": null,
-  "reader": "gh:octo-reader",
-  "fresh_for_s": 60.0,
-  "probe_every_s": 10.0,
-  "refreshing": false,
-  "last_refresh": {
-    "outcome": "succeeded",
-    "message": null,
-    "reset_at": null,
-    "at": "2026-09-17T12:01:01Z"
-  },
-  "total": 599,
-  "repository_total": 601,
-  "filter_totals": {
-    "all": 601,
-    "open": 599,
-    "closed": 2
-  },
-  "count_at": "2026-09-17T12:01:01Z",
-  "catalog_fetched": 601,
-  "generation": "<CATALOG_EPOCH_1>:1",
-  "fetched": 599,
-  "complete": true,
-  "truncated": false,
-  "limit": 2,
-  "next_after": 10,
-  "rows": [
-    {
-      "number": 607,
-      "title": "Work item 607",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T12:01:01Z",
-      "updated_at": "2026-09-17T12:01:01Z",
-      "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-607",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
-    },
-    {
-      "number": 10,
-      "title": "Retitled after catalog backfill",
-      "state": "open",
-      "draft": true,
-      "merged_at": null,
-      "author": "maintainer",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
-      "updated_at": "2026-09-17T12:01:01Z",
-      "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "wip",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "7a7d6596e515735d244dc1d942463c95851e139c",
-      "merged": false
-    }
-  ],
-  "refresh_timing": {
-    "finished_at": "2026-09-17T12:01:01Z",
-    "duration_ms": 300,
-    "provider": "github_cli",
-    "request_count": 2,
-    "response_body_bytes": 44905
-  }
-}
+{"list": "open", "total": 599, "fetched": 599, "complete": true, "rows": 2, "first": 607, "last": 10, "next_after": 10}
 --- stderr ---
 --- gh ---
 # metab https://github.com/octo/demo --api '/api/plugin/github/pulls?after=10&limit=2'
@@ -955,86 +705,7 @@ exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?after=10&limit=2
 status: 200
-{
-  "state": "current",
-  "reason": null,
-  "source": "https://github.com/octo/demo",
-  "list": "open",
-  "fetched_at": "2026-09-17T12:01:01Z",
-  "checked_at": null,
-  "reader": "gh:octo-reader",
-  "fresh_for_s": 60.0,
-  "probe_every_s": 10.0,
-  "refreshing": false,
-  "last_refresh": {
-    "outcome": "succeeded",
-    "message": null,
-    "reset_at": null,
-    "at": "2026-09-17T12:01:01Z"
-  },
-  "total": 599,
-  "repository_total": 601,
-  "filter_totals": {
-    "all": 601,
-    "open": 599,
-    "closed": 2
-  },
-  "count_at": "2026-09-17T12:01:01Z",
-  "catalog_fetched": 601,
-  "generation": "<CATALOG_EPOCH_1>:1",
-  "fetched": 599,
-  "complete": true,
-  "truncated": false,
-  "limit": 2,
-  "next_after": 606,
-  "rows": [
-    {
-      "number": 7,
-      "title": "Count to two in the app",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "forker",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
-      "updated_at": "2026-09-16T17:39:01Z",
-      "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "count-to-two",
-      "head_repository": "forker/demo",
-      "labels": [
-        "enhancement"
-      ],
-      "head_oid": "85fcb2fa9e77eb5db485ffef445cbbc645d6db4a",
-      "merged": false
-    },
-    {
-      "number": 606,
-      "title": "Work item 606",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T12:10:06Z",
-      "updated_at": "2026-09-16T12:10:06Z",
-      "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-606",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
-    }
-  ],
-  "refresh_timing": {
-    "finished_at": "2026-09-17T12:01:01Z",
-    "duration_ms": 300,
-    "provider": "github_cli",
-    "request_count": 2,
-    "response_body_bytes": 44905
-  }
-}
+{"list": "open", "total": 599, "fetched": 599, "complete": true, "rows": 2, "first": 7, "last": 606, "next_after": 606}
 --- stderr ---
 --- gh ---
 # metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=all&at=10&limit=2'
@@ -1076,22 +747,34 @@ status: 200
   "next_after": null,
   "rows": [
     {
-      "number": 10,
+      "type": "pull-request",
+      "id": "10",
+      "href": "/pull/10",
       "title": "Retitled after catalog backfill",
-      "state": "open",
-      "draft": true,
-      "merged_at": null,
-      "author": "maintainer",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-17T12:01:01Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "number": 10,
+      "state": "draft",
+      "created_at": "2026-09-16T10:57:23Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "wip",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "7a7d6596e515735d244dc1d942463c95851e139c",
-      "merged": false
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "wip",
+        "sha": "7a7d6596e515735d244dc1d942463c95851e139c",
+        "repository": "octo/demo"
+      },
+      "labels": []
     }
   ],
   "position": 1,

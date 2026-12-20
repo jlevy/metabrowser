@@ -318,3 +318,89 @@ def test_objects_module_loads_no_schema_libraries() -> None:
         [sys.executable, "-c", script], check=False, capture_output=True, text=True
     )
     assert proc.returncode == 0, proc.stderr
+
+
+def test_project_pull_list_row_conforms_to_pull_request_summary() -> None:
+    from metabrowser.builtin_plugins.github.pull_list import (
+        PullListRow,
+        PullRequestSummary,
+        project_pull_list_row,
+    )
+
+    row = PullListRow(
+        number=42,
+        title="feat: unify object model",
+        state="open",
+        draft=True,
+        merged_at=None,
+        author="dependabot[bot]",
+        author_avatar_url="https://avatars.githubusercontent.com/in/29110?v=4",
+        created_at="2026-12-19T10:00:00Z",
+        updated_at="2026-12-19T12:00:00Z",
+        closed_at=None,
+        base_ref="main",
+        head_ref="feat/objects",
+        head_repository="octo/fork",
+        labels=("bug", "priority"),
+        head_oid="a" * 40,
+    )
+    projected = project_pull_list_row(row)
+    validated = PullRequestSummary.model_validate(projected)
+    assert validated.type == "pull-request"
+    assert validated.id == "42"
+    assert validated.href == "/pull/42"
+    assert validated.state == "draft"
+    assert validated.actor is not None
+    assert validated.actor.is_bot is True
+    assert validated.actor.contributor_id == "gh:dependabot[bot]"
+    assert validated.head.sha == "a" * 40
+    assert validated.head.repository == "octo/fork"
+    assert validated.base.ref == "main"
+    assert [label.name for label in validated.labels] == ["bug", "priority"]
+    assert validated.model_dump(mode="json") == projected
+
+    ghost = PullListRow(
+        number=7,
+        title="Old merged item",
+        state="closed",
+        draft=False,
+        merged_at="2026-12-18T09:00:00Z",
+        author=None,
+        author_avatar_url=None,
+        created_at="2026-12-17T08:00:00Z",
+        updated_at="2026-12-18T09:00:00Z",
+        closed_at="2026-12-18T09:00:00Z",
+        base_ref="main",
+        head_ref="old-branch",
+        head_repository=None,
+        labels=(),
+        head_oid=None,
+    )
+    ghost_projected = project_pull_list_row(ghost)
+    ghost_validated = PullRequestSummary.model_validate(ghost_projected)
+    assert ghost_validated.state == "merged"
+    assert ghost_validated.actor is None
+    assert ghost_validated.model_dump(mode="json") == ghost_projected
+
+    # A13: empty-string label names in cached PullListRow are filtered so PullRequestSummary validates.
+    empty_labels_row = PullListRow(
+        number=8,
+        title="Row with blank label",
+        state="open",
+        draft=False,
+        merged_at=None,
+        author="ada",
+        author_avatar_url=None,
+        created_at="2026-12-17T08:00:00Z",
+        updated_at="2026-12-18T09:00:00Z",
+        closed_at=None,
+        base_ref="main",
+        head_ref="feat/labels",
+        head_repository=None,
+        labels=("", "bug", ""),
+        head_oid=None,
+    )
+    empty_labels_projected = project_pull_list_row(empty_labels_row)
+    empty_labels_validated = PullRequestSummary.model_validate(empty_labels_projected)
+    assert [label.name for label in empty_labels_validated.labels] == ["bug"]
+    assert empty_labels_validated.model_dump(mode="json") == empty_labels_projected

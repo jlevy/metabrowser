@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, ClassVar, Final, Literal, Self
+from typing import Annotated, Any, ClassVar, Final, Literal, Self
 
 from pydantic import (
     BaseModel,
@@ -52,6 +52,15 @@ from metabrowser.home import (
     SharedEntryPolicy,
 )
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
+from metabrowser.objects.common import (
+    BranchSide,
+    Label,
+    ObjectHeader,
+    ObjectTypeToken,
+    PullRequestState,
+    UtcTimestamp,
+    derive_pull_request_state,
+)
 
 log = logging.getLogger(__name__)
 
@@ -145,6 +154,64 @@ class PullListRow(_Model):
     @property
     def merged(self) -> bool:
         return self.merged_at is not None
+
+
+class PullRequestSummary(ObjectHeader):
+    """Canonical ``pull-request`` object summary served by ``/api/plugin/github/pulls``."""
+
+    type: ObjectTypeToken = Field(default="pull-request", pattern=r"^pull-request$")
+    number: PullNumber
+    state: PullRequestState
+    created_at: UtcTimestamp
+    closed_at: UtcTimestamp | None = None
+    merged_at: UtcTimestamp | None = None
+    base: BranchSide
+    head: BranchSide
+    labels: tuple[Label, ...] = ()
+
+
+def project_pull_list_row(row: PullListRow) -> dict[str, Any]:
+    """Project one cached :class:`PullListRow` to a canonical ``pull-request`` object summary.
+
+    Constructs the exact wire representation validated by :class:`PullRequestSummary` without
+    per-row Pydantic overhead on the hot catalog-window read path.
+    """
+
+    actor: dict[str, Any] | None = (
+        None
+        if row.author is None
+        else {
+            "name": row.author,
+            "login": row.author,
+            "avatar_url": row.author_avatar_url,
+            "is_bot": row.author.endswith("[bot]"),
+            "contributor_id": f"gh:{row.author}",
+        }
+    )
+    return {
+        "type": "pull-request",
+        "id": str(row.number),
+        "href": f"/pull/{row.number}",
+        "title": row.title,
+        "updated_at": row.updated_at,
+        "actor": actor,
+        "number": row.number,
+        "state": derive_pull_request_state(
+            state=row.state, draft=row.draft, merged_at=row.merged_at
+        ),
+        "created_at": row.created_at,
+        "closed_at": row.closed_at,
+        "merged_at": row.merged_at,
+        "base": {"ref": row.base_ref, "sha": None, "repository": None},
+        "head": {
+            "ref": row.head_ref,
+            "sha": row.head_oid,
+            "repository": row.head_repository,
+        },
+        "labels": [
+            {"name": name, "color": None, "description": None} for name in row.labels if name
+        ],
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -622,7 +689,9 @@ __all__ = [
     "PullFileList",
     "PullFileRow",
     "PullListRow",
+    "PullRequestSummary",
     "parse_stamp",
+    "project_pull_list_row",
     "pull_files_stamp",
     "pull_files_stamps",
     "rate_limit_holds",

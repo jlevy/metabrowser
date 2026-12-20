@@ -1328,7 +1328,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "pulls"
     ],
     "the list's part while the list loads": "asks nothing",
-    "landing": "Select a pull request.",
+    "landing": "shared github-pulls-page",
     "filter tallies": [
       "Open 100",
       "Closed 2",

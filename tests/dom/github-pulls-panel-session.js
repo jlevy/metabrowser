@@ -604,16 +604,20 @@ async function run() {
   });
 
   const hostile = panel.describeRow({
+    type: "pull-request",
+    id: "7",
+    href: "/pull/7",
     number: 7,
     title: '<img src=x onerror="alert(1)"> & "quotes"',
-    state: "closed",
-    draft: false,
-    merged: true,
-    author: null,
+    state: "merged",
+    actor: null,
+    created_at: "2026-09-17T12:00:00Z",
     updated_at: "2026-09-17T12:00:00Z",
-    base_ref: "main",
-    head_ref: "<b>topic</b>",
-    head_repository: null,
+    closed_at: "2026-09-17T12:00:00Z",
+    merged_at: "2026-09-17T12:00:00Z",
+    base: { ref: "main", sha: null, repository: null },
+    head: { ref: "<b>topic</b>", sha: null, repository: null },
+    labels: [],
   });
   return {
     steps,
@@ -1335,9 +1339,9 @@ async function paintStory(panel, selection = false, visibility = false) {
     // test is how a title is painted, and every title GitHub sends is a user's text.
     const first = structuredClone(recorded.more_done);
     first.body.rows[0].title = '<img src=x onerror="alert(1)"> & <b>bold</b>';
-    first.body.rows[0].base_ref = "release/←base";
-    first.body.rows[0].head_ref = "feature/←<literal>";
-    first.body.rows[0].head_repository = "fork/demo";
+    first.body.rows[0].base.ref = "release/←base";
+    first.body.rows[0].head.ref = "feature/←<literal>";
+    first.body.rows[0].head.repository = "fork/demo";
     const container = new FakeElement("div");
     if (selection) {
       document.body = container;
@@ -1436,12 +1440,18 @@ async function paintStory(panel, selection = false, visibility = false) {
     const loading = pending.getAttribute("aria-label");
     const pane = new FakeElement("div");
     const beforeLanding = answers.length;
-    panel.mountPullsLanding(pane);
-    await settle();
-    assert(
-      pane.textContent === "Select a pull request." && answers.length === beforeLanding,
-      "the neutral landing uses no independent status read",
+    const pullsPageModule = await import(
+      pathToFileURL(path.join(path.dirname(panelPath), "pulls-page.js")).href
     );
+    const landingHandle = pullsPageModule.mountPullsPage(pane, {}, mb);
+    await settle();
+    const landingMounted =
+      pane.firstElementChild?.classList?.contains("github-pulls-page") === true;
+    assert(
+      landingMounted && answers.length === beforeLanding,
+      "the /pulls page shares the Pulls tab session with no independent list read",
+    );
+    landingHandle.dispose();
     const filters = container.childNodes.find((node) =>
       node.classList?.contains("github-pulls-filters"),
     );
@@ -1830,10 +1840,8 @@ async function paintStory(panel, selection = false, visibility = false) {
     );
     const identity = child(by, "github-pull-identity");
     const authorLabel = child(identity, "github-pulls-author");
-    assert(
-      authorLabel?.textContent === first.body.rows[0].author,
-      "the identity preserves the login",
-    );
+    const firstAuthor = first.body.rows[0].actor?.login ?? first.body.rows[0].actor?.name;
+    assert(authorLabel?.textContent === firstAuthor, "the identity preserves the login");
     assert(child(identity, "actor-avatar"), "the avatar follows the bullet");
     assert(by.getAttribute("aria-hidden") === "true", "the row supplies the author’s name");
     // The number holds its text alone, and the last line is the toggle, the lines, then the
@@ -1874,7 +1882,7 @@ async function paintStory(panel, selection = false, visibility = false) {
     );
     assert(
       numberLabel.firstChild.textContent === `#${first.body.rows[0].number}` &&
-        by.textContent.includes(first.body.rows[0].author),
+        by.textContent.includes(firstAuthor),
       "the summary line shows the number and the heading holds the author identity",
     );
     assert(
@@ -1883,7 +1891,7 @@ async function paintStory(panel, selection = false, visibility = false) {
     );
     assert(
       child(row(hostile), "sr-only").textContent.startsWith(
-        `${first.body.rows[0].author} · #${first.body.rows[0].number}`,
+        `${firstAuthor} · #${first.body.rows[0].number}`,
       ),
       "the link says the number, the author, and the age, which its run shows hidden",
     );
@@ -1919,7 +1927,7 @@ async function paintStory(panel, selection = false, visibility = false) {
       "loading status": loading,
       "lent to the one Refresh": lentWhileLoading,
       "the list's part while the list loads": listPartWhileLoading,
-      landing: pane.textContent,
+      landing: landingMounted ? "shared github-pulls-page" : "missing",
       "filter tallies": filterTallies,
       "both counts are bold": [...lead.childNodes, ...scope.childNodes].map((node) => ({
         node: node.nodeName,

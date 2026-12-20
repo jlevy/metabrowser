@@ -897,8 +897,8 @@ try {
     "/pulls",
     "pulls",
     null,
-    // The list is the Pulls tab's; the pane, which shows no pull request, says to choose one.
-    paneShows("pull-request", ".preview-empty", "Select a pull request."),
+    // `/pulls` mounts the wide-row pull requests page inside the shared SDK view header.
+    paneShows("pull-request", ".github-pulls-page .view-header-title", "Pull Requests"),
   );
   await shot("route-links");
 

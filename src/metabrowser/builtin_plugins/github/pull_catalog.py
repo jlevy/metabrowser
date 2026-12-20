@@ -58,7 +58,12 @@ from typing import Any, Final, Literal, Self, TypedDict
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from metabrowser.builtin_plugins.github.pull_list import ListedRepository, PullListRow, parse_stamp
+from metabrowser.builtin_plugins.github.pull_list import (
+    ListedRepository,
+    PullListRow,
+    parse_stamp,
+    project_pull_list_row,
+)
 from metabrowser.builtin_plugins.github.pull_record import (
     ensure_pulls_directory,
 )
@@ -87,6 +92,7 @@ from metabrowser.cache.paths import (
 )
 from metabrowser.cache.provider_blobs import BLOB_META_SCHEMA, ProviderBlobStore
 from metabrowser.home import PrivateStorageError, private_directory_is_writable
+from metabrowser.objects.common import derive_pull_request_state
 from metabrowser.storage_lease import (
     CacheUseScope,
     cache_use_epoch,
@@ -956,7 +962,7 @@ def upgrade_catalog(repository: ListedRepository) -> bool:
 
 
 def _row_wire(row: PullListRow) -> dict[str, Any]:
-    return row.model_dump(mode="json") | {"merged": row.merged}
+    return project_pull_list_row(row)
 
 
 # ── Process-local (epoch, revision) warm RAM overlay ────────────────────────────
@@ -1103,15 +1109,24 @@ def _clear_warm_overlay_for_source(home: str, slug: str) -> None:
     _WARM_OVERLAY.clear_source(home, slug)
 
 
+def _copy_wire_row(row: dict[str, Any]) -> dict[str, Any]:
+    return row | {
+        "actor": None if row["actor"] is None else dict(row["actor"]),
+        "base": dict(row["base"]),
+        "head": dict(row["head"]),
+        "labels": [dict(label) for label in row["labels"]],
+    }
+
+
 def _freeze_window_rows(wire: Sequence[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
-    return tuple(row | {"labels": list(row["labels"])} for row in wire)
+    return tuple(_copy_wire_row(row) for row in wire)
 
 
 def _copy_window_result(
     frozen: _FrozenWindow,
 ) -> tuple[CatalogState, list[dict[str, Any]], int | None]:
     state, rows, next_after = frozen
-    return state, [row | {"labels": list(row["labels"])} for row in rows], next_after
+    return state, [_copy_wire_row(row) for row in rows], next_after
 
 
 def _copy_search_envelope(envelope: PullSearchEnvelope) -> PullSearchEnvelope:
@@ -1281,9 +1296,7 @@ def _search_row_from_scalars(
 ) -> PullSearchRow | None:
     if type(number) is not int or status not in ("open", "closed") or not isinstance(title, str):
         return None
-    shown: Literal["open", "closed", "merged", "draft"] = (
-        "merged" if merged else "draft" if status == "open" and draft else status
-    )
+    shown = derive_pull_request_state(state=status, draft=bool(draft), merged=bool(merged))
     return {"number": number, "title": title, "state": shown}
 
 
@@ -1292,8 +1305,8 @@ def _search_row_from_body(body: str) -> PullSearchRow:
     return {
         "number": row.number,
         "title": row.title,
-        "state": (
-            "merged" if row.merged else "draft" if row.state == "open" and row.draft else row.state
+        "state": derive_pull_request_state(
+            state=row.state, draft=row.draft, merged_at=row.merged_at
         ),
     }
 
@@ -1619,9 +1632,7 @@ def catalog_heads(
             or not head_ref
         ):
             continue
-        shown: Literal["open", "draft", "merged", "closed"] = (
-            "merged" if merged else "draft" if status == "open" and draft else status
-        )
+        shown = derive_pull_request_state(state=status, draft=bool(draft), merged=bool(merged))
         pulls.append(HeadPull(number, title, shown, head_ref))
     result = CatalogHeads(state, tuple(pulls), limited)
     if overlay_key is not None:

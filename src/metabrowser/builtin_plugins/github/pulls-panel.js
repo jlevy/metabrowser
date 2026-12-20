@@ -90,11 +90,18 @@ import { displayState, noteListed, PULL_STATES } from "./pull-state.js";
 import { createPullsWindow } from "./pulls-window.js";
 import {
   createRowLines,
+  documentRowLines,
   PULL_FILES_SUMMARY_ROUTE,
   rowLineHint,
   rowLineInput,
+  rowLineKey,
 } from "./row-lines.js";
-import { createRowReadiness, PULL_STATUSES_ROUTE } from "./row-readiness.js";
+import {
+  createRowReadiness,
+  documentReadiness,
+  PULL_STATUSES_ROUTE,
+  readinessKey,
+} from "./row-readiness.js";
 import { createStackFileList } from "./stack-files.js";
 import { createStackLines, STACK_CHANGE_ROUTE, stackLineInput } from "./stack-lines.js";
 import { PULLS_RUN, stackMemberRow } from "./stack-member-row.js";
@@ -330,6 +337,8 @@ const CHECKOUT_NOT_LISTED =
  *   refreshingRows?: number[],
  *   empty: string | null,
  *   progress: { count: string | null } | null,
+ *   canLoadMore: boolean,
+ *   loadingMore: boolean,
  *   github: string | null,
  *   live: string,
  *   stacks: StackGrouping,
@@ -374,20 +383,25 @@ export function repositoryName(source) {
  */
 export function describeRow(row) {
   const state = displayState(row);
-  const author = text(row.author) || "ghost";
+  const actor = row.actor && typeof row.actor === "object" ? row.actor : null;
+  const author = text(actor?.login ?? actor?.name) || "ghost";
+  const headSha =
+    row.head && typeof row.head === "object" && typeof row.head.sha === "string"
+      ? row.head.sha
+      : null;
   return {
     number: row.number,
-    href: `/pull/${row.number}`,
+    href: typeof row.href === "string" ? row.href : `/pull/${row.number}`,
     state,
     stateLabel: PULL_STATES[state].label,
     title: text(row.title),
     author,
-    avatar: avatarUrl(row.author_avatar_url),
+    avatar: avatarUrl(actor?.avatar_url),
     updatedAt: typeof row.updated_at === "string" ? row.updated_at : null,
     meta: `${author} · #${row.number}`,
     // The head commit the catalog reported, which the row's change line (row-lines.js) and
     // its stack's (stack-lines.js) are read again for when it moves; it is not shown.
-    head: typeof row.head_oid === "string" ? row.head_oid : null,
+    head: headSha,
   };
 }
 
@@ -515,6 +529,7 @@ export function describeOperationalStatus(connection, holding) {
  *   formatTime: (iso: string) => string,
  *   formatCount: (count: number) => string,
  *   more: boolean,
+ *   displayLimit?: number,
  *   error: string | null,
  *   checkout?: boolean,
  *   online?: boolean,
@@ -544,6 +559,8 @@ export function describePulls(envelope, page) {
     advisory: envelope?.truncated ? "Some pull requests are not listed." : null,
     empty: null,
     progress: null,
+    canLoadMore: false,
+    loadingMore: Boolean(page.more),
     github: null,
     live: "",
     stacks: page.stacks ?? NO_GROUPING,
@@ -662,6 +679,22 @@ export function describePulls(envelope, page) {
           : null,
     };
   }
+  // Mirror `extendDisplay`'s exact admission bound so "Load more" is shown iff clicking it
+  // extends past `displayLimit` (A5).
+  const displayLimit = page.displayLimit ?? DISPLAY_ROWS;
+  const loadFailure = envelope.refreshing ? null : failure;
+  const cacheOnly =
+    envelope.complete || !online || watchPaused(envelope) || heldByRate || loadFailure !== null;
+  const nextLimit = Math.min(
+    displayLimit + WINDOW_ROWS,
+    envelope.total ?? Number.POSITIVE_INFINITY,
+    cacheOnly ? envelope.fetched : Number.POSITIVE_INFINITY,
+  );
+  model.canLoadMore =
+    page.error === null &&
+    !page.more &&
+    page.rows.length >= displayLimit &&
+    nextLimit > page.rows.length;
   return model;
 }
 
@@ -751,6 +784,7 @@ function pinChanged(response) {
  * A row's record as one read answered it, and when that answer landed, by `now()`.
  * @typedef {{etag: string | null, body: unknown, verified: string | null, at: number}} RecordAnswer
  * @typedef {{
+ *   objects?: MetabrowserObjectsApi | null,
  *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request(
  *     method: "GET" | "POST",
@@ -868,8 +902,70 @@ function contentOf(envelope) {
  * @param {{filter?: string, current?: number | null, checkout?: boolean}} [options]
  */
 export function createPullsController(deps, options = {}) {
+  const objects = deps.objects ?? null;
   const requests = deps.requests ?? browserRequests;
   const checkout = options.checkout === true;
+  /** Canonical pull-request object summaries keyed by PR number.
+   * @type {Map<number, Record<string, any>>} */
+  const objectsByNumber = new Map();
+  /** Subscribers notified whenever the controller renders a new model or arrivals.
+   * @type {Set<() => void>} */
+  const listeners = new Set();
+  /** Extra mounted surfaces (such as `/pulls`) keeping polling live while the Pulls tab is hidden. */
+  let extraHolders = 0;
+
+  /**
+   * Store canonical `pull-request` object summaries in memory and in `mb.objects`, seeding
+   * any already-cached `changes` or `readiness` facets for the same repository source and
+   * scoping feed names per filter so independent per-filter generations never collide.
+   *
+   * @param {readonly Record<string, any>[]} rawRows
+   * @param {string} feedName
+   * @param {string | null} generation
+   * @param {string | null} source
+   */
+  function ingestObjects(rawRows, feedName, generation, source) {
+    /** @type {number[]} */
+    const numbers = [];
+    for (const raw of rawRows) {
+      if (raw && typeof raw === "object" && typeof raw.number === "number") {
+        objectsByNumber.set(raw.number, raw);
+        numbers.push(raw.number);
+        if (objects && raw.type === "pull-request" && typeof raw.id === "string") {
+          try {
+            objects.put(/** @type {MetabrowserObjectRecord} */ (raw), {
+              feed: feedName,
+              ...(generation !== null ? { generation } : {}),
+            });
+          } catch {
+            // Leave store untouched on unexpected malformed rows.
+          }
+        }
+      }
+    }
+    if (objects && numbers.length > 0) {
+      publishPullFacets(objects, source, numbers, (number) => objectsByNumber.get(number) ?? null);
+    }
+  }
+
+  /** Evict stale PR numbers from `objectsByNumber` once no held list or stack extra cites them. */
+  function pruneObjectsByNumber() {
+    if (objectsByNumber.size === 0) {
+      return;
+    }
+    for (const number of objectsByNumber.keys()) {
+      let referenced = false;
+      for (const entry of lists.values()) {
+        if (entry.keys.has(number)) {
+          referenced = true;
+          break;
+        }
+      }
+      if (!referenced && !grouped?.extra.has(number)) {
+        objectsByNumber.delete(number);
+      }
+    }
+  }
   /** @type {Map<string, HeldList>} */
   const lists = new Map(LISTS.map((name) => [name, emptyList()]));
   let filter = LISTS.includes(options.filter ?? "")
@@ -1132,6 +1228,7 @@ export function createPullsController(deps, options = {}) {
     if (partial && through) {
       for (const row of stackLeaders(stackIndex, identity, filter, through, listUpdatedAt)) {
         if (!list.keys.has(row.number)) {
+          ingestObjects([row], "pulls-stacks", null, identity?.source ?? null);
           extra.set(row.number, describeRow(row));
         }
       }
@@ -1191,18 +1288,19 @@ export function createPullsController(deps, options = {}) {
 
   const visible = () => !parked && deps.isVisible();
   const online = () => deps.isOnline?.() !== false;
+  const active = () => shown || extraHolders > 0;
 
   function live() {
-    return shown && !disposed && visible();
+    return active() && !disposed && visible();
   }
 
   function wake() {
     if (live() || ((warming || warmIdentity !== null) && visible() && !disposed)) {
-      readAhead = readAhead || (!shown && warming);
+      readAhead = readAhead || (!active() && warming);
       warmPaused = false;
       probeOnWake = true;
       render();
-      void poll(!shown);
+      void poll(!active());
     }
   }
 
@@ -1791,6 +1889,7 @@ export function createPullsController(deps, options = {}) {
       formatTime: deps.formatTime,
       formatCount: deps.formatCount,
       more: list.more,
+      displayLimit: list.displayLimit,
       error: list.error,
       checkout,
       online: online(),
@@ -1818,6 +1917,13 @@ export function createPullsController(deps, options = {}) {
     if (key !== painted || arrivals.length > 0) {
       painted = key;
       deps.render(next, identity, arrivals);
+      for (const listener of [...listeners]) {
+        try {
+          listener();
+        } catch (error) {
+          console.error("pulls controller subscriber error", error);
+        }
+      }
     } else {
       deps.retellAges?.();
     }
@@ -1950,11 +2056,14 @@ export function createPullsController(deps, options = {}) {
    * @param {HeldList} list
    * @param {Record<string, any>[]} rows
    * @param {string | null} source
+   * @param {string} name
+   * @param {string | null} generation
    */
-  function holdRows(list, rows, source) {
+  function holdRows(list, rows, source, name, generation) {
+    ingestObjects(rows, `pulls-list:${name}`, generation, source);
     const next = rows.map((row) => describeRow(row));
     if (source !== null) {
-      noteListed(source, filter, next);
+      noteListed(source, name, next);
     }
     const same =
       next.length === list.rows.length &&
@@ -1962,9 +2071,13 @@ export function createPullsController(deps, options = {}) {
     if (same) {
       return;
     }
+    const hadRows = list.rows.length > 0;
     list.rows = next;
     list.keys = new Map(next.map((row, index) => [row.number, index]));
     list.version += 1;
+    if (hadRows) {
+      pruneObjectsByNumber();
+    }
   }
 
   /**
@@ -2464,7 +2577,7 @@ export function createPullsController(deps, options = {}) {
       return false;
     }
     const previousIdentity = list.envelope === null ? null : coreCatalogIdentity(list.envelope);
-    holdRows(list, rows, top.source);
+    holdRows(list, rows, top.source, name, top.generation ?? null);
     list.nextAfter = after;
     list.content = content;
     peeked.clear();
@@ -2702,7 +2815,8 @@ export function createPullsController(deps, options = {}) {
   function askWhenDue(probing) {
     const list = held();
     const envelope = list.envelope;
-    const wanted = shown || readAhead;
+    const isActive = active();
+    const wanted = isActive || readAhead;
     readAhead = false;
     if (
       !wanted ||
@@ -2716,7 +2830,7 @@ export function createPullsController(deps, options = {}) {
     ) {
       return false;
     }
-    const priority = shown && prioritizeFilter;
+    const priority = isActive && prioritizeFilter;
     prioritizeFilter = false;
     if (rateHoldMs(envelope, deps.now()) > 0) {
       return false;
@@ -2746,7 +2860,7 @@ export function createPullsController(deps, options = {}) {
     // running. Its asks keep the probe's interval, not the window.
     const probeIntervalMs =
       probing &&
-      shown &&
+      isActive &&
       typeof envelope.probe_every_s === "number" &&
       envelope.probe_every_s > 0 &&
       !envelope.refreshing &&
@@ -3330,7 +3444,7 @@ export function createPullsController(deps, options = {}) {
    * ahead of the tab is followed too, so the lines it lists are read again.
    */
   async function readPrefetch() {
-    if (!coreLive()) {
+    if ((!live() && !coreLive()) || !online()) {
       return;
     }
     /** @type {{running?: {kind?: string, number?: number} | null, queued?: unknown[], recent?: {kind?: string, number?: number, outcome?: string, at?: string}[], governor?: {admits?: unknown}, files?: {per_hour?: unknown, hour_used?: unknown}} | null} */
@@ -3536,6 +3650,12 @@ export function createPullsController(deps, options = {}) {
           }
           return;
         }
+        ingestObjects(
+          response.body.rows,
+          `pulls-list:${name}`,
+          response.body.generation ?? list.envelope?.generation ?? null,
+          response.body.source,
+        );
         const fresh = response.body.rows
           .map((row) => describeRow(row))
           .filter((row) => !list.keys.has(row.number))
@@ -3886,7 +4006,7 @@ export function createPullsController(deps, options = {}) {
     cancelReads();
     filter = name;
     landed = true;
-    prioritizeFilter = shown;
+    prioritizeFilter = active();
     settleAnchor(true);
     painted = null;
     render();
@@ -4084,7 +4204,7 @@ export function createPullsController(deps, options = {}) {
      */
     start(how = {}) {
       shown = how.shown === true;
-      prioritizeFilter = shown;
+      prioritizeFilter = active();
       readAhead = how.refreshAhead === true;
       warming = readAhead;
       primeHeldCores = warming;
@@ -4098,11 +4218,13 @@ export function createPullsController(deps, options = {}) {
         return;
       }
       shown = visible;
-      prioritizeFilter = visible;
+      prioritizeFilter = active();
       if (!visible) {
-        clearTimer();
-        clearProbeTimer();
-        cancelReads();
+        if (!live()) {
+          clearTimer();
+          clearProbeTimer();
+          cancelReads();
+        }
         queueCores();
         stopWarming();
         return;
@@ -4428,6 +4550,158 @@ export function createPullsController(deps, options = {}) {
       warmedReads.clear();
       seek(null);
       peeked.clear();
+      listeners.clear();
+      objectsByNumber.clear();
+    },
+    /**
+     * Read the latest canonical `pull-request` object (with any merged `readiness` and
+     * `changes` facets from `mb.objects`) for *number*.
+     *
+     * @param {number} number
+     * @returns {Record<string, any> | null}
+     */
+    object(number) {
+      const stored = objects?.get({ type: "pull-request", id: String(number) });
+      if (stored !== undefined) {
+        return stored;
+      }
+      return objectsByNumber.get(number) ?? null;
+    },
+    /**
+     * Ordered canonical `pull-request` objects for *name* (defaults to the active filter).
+     *
+     * @param {string} [name]
+     * @returns {Record<string, any>[]}
+     */
+    objects(name = filter) {
+      const list = lists.get(name);
+      if (!list) {
+        return [];
+      }
+      return list.rows.flatMap((row) => {
+        const stored = objects?.get({ type: "pull-request", id: String(row.number) });
+        const found = stored ?? objectsByNumber.get(row.number);
+        return found ? [found] : [];
+      });
+    },
+    /**
+     * Per-filter status snapshot for *name* (defaults to the active filter) so
+     * parameterized `mb.objects` collection handles report their own list's freshness
+     * instead of borrowing the active filter's `model()`.
+     *
+     * @param {string} [name]
+     * @returns {{
+     *   filter: string,
+     *   active: boolean,
+     *   known: boolean,
+     *   status: "absent" | "loading" | "pending" | "current" | "stale" | "unavailable",
+     *   rowsCount: number,
+     *   refreshing: boolean,
+     * }}
+     */
+    listStatus(name = filter) {
+      const list = lists.get(name);
+      if (!list) {
+        return {
+          filter: name,
+          active: false,
+          known: false,
+          status: "absent",
+          rowsCount: 0,
+          refreshing: false,
+        };
+      }
+      const isActive = name === filter;
+      const envelope = list.envelope;
+      if (envelope === null) {
+        if (!isActive) {
+          return {
+            filter: name,
+            active: false,
+            known: false,
+            status: list.error === null ? "absent" : "unavailable",
+            rowsCount: list.rows.length,
+            refreshing: false,
+          };
+        }
+        const working = online() && (list.error === null || refreshReads.size > 0);
+        return {
+          filter: name,
+          active: true,
+          known: false,
+          status: list.error === null ? "loading" : "unavailable",
+          rowsCount: list.rows.length,
+          refreshing: working,
+        };
+      }
+      const unhydratedRows = list.rows.length === 0 && envelope.fetched > 0;
+      const requesting = isActive && refreshReads.size > 0;
+      const refreshing =
+        online() &&
+        (envelope.refreshing ||
+          requesting ||
+          (isActive &&
+            envelope.reason !== "not_github" &&
+            (envelope.state === "pending" || envelope.state === "absent")));
+      /** @type {"absent" | "loading" | "pending" | "current" | "stale" | "unavailable"} */
+      const status =
+        list.error !== null
+          ? "unavailable"
+          : unhydratedRows
+            ? isActive
+              ? "pending"
+              : "absent"
+            : envelope.state;
+      return {
+        filter: name,
+        active: isActive,
+        known: true,
+        status,
+        rowsCount: list.rows.length,
+        refreshing,
+      };
+    },
+    /** Current controller model snapshot (totals, filter, refreshing, operational state). */
+    model,
+    /** Canonical GitHub repository URL (`https://github.com/owner/repo`) from the active envelope. */
+    source: () => held().envelope?.source ?? null,
+    /**
+     * Subscribe to controller model and row updates.
+     *
+     * @param {() => void} listener
+     * @returns {() => void}
+     */
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    /**
+     * Keep the shared controller live while another surface (such as `/pulls`) is mounted,
+     * even when the Pulls sidebar tab is hidden.
+     *
+     * @returns {() => void}
+     */
+    attachSurface() {
+      let active = true;
+      const wasLive = live();
+      extraHolders += 1;
+      if (!wasLive && live()) {
+        wake();
+      }
+      return () => {
+        if (!active) {
+          return;
+        }
+        active = false;
+        extraHolders = Math.max(0, extraHolders - 1);
+        if (!live()) {
+          clearTimer();
+          clearProbeTimer();
+          cancelReads();
+        }
+      };
     },
     /**
      * The envelope of *number*'s record as a peek read it, waiting for one on its way, or
@@ -6379,6 +6653,7 @@ export function mountPullsPanel(container, ctx, mb) {
 
   const controller = createPullsController(
     {
+      objects: mb.objects ?? null,
       requests,
       request: (method, route, options) =>
         request(mb.perf, method, route, {
@@ -6611,7 +6886,14 @@ export function mountPullsPanel(container, ctx, mb) {
           settle: settleWindow,
           isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
-          changed: () => queueWindow(),
+          changed(numbers) {
+            if (mb.objects) {
+              const source = controller.source();
+              const targets = numbers ?? controller.model().rows.map((row) => row.number);
+              publishPullFacets(mb.objects, source, targets, (number) => controller.object(number));
+            }
+            queueWindow();
+          },
         });
 
   // Each open row's readiness, the server's verdict on its operational status
@@ -6634,7 +6916,14 @@ export function mountPullsPanel(container, ctx, mb) {
           settle: settleWindow,
           isVisible: () => document.visibilityState === "visible",
           now: () => Date.now(),
-          changed: () => queueWindow(),
+          changed(numbers) {
+            if (mb.objects) {
+              const source = controller.source();
+              const targets = numbers ?? controller.model().rows.map((row) => row.number);
+              publishPullFacets(mb.objects, source, targets, (number) => controller.object(number));
+            }
+            queueWindow();
+          },
         });
 
   const unbindFilters = controls.bind(filters, {
@@ -6961,6 +7250,17 @@ export function mountPullsPanel(container, ctx, mb) {
   const unwatchPage = tab.onPageChange(followCurrentFile);
   followCurrentFile();
 
+  /** @type {ActivePullsPanel} */
+  const sharedSession = Object.freeze({
+    controller,
+    rowLines,
+    rowReadiness,
+    stacks,
+    requests,
+    open: tab.open,
+  });
+  setActivePullsPanel(sharedSession);
+
   return Object.freeze({
     topPull: () => controller.topPull(),
     /** Quick Search selected this pull request (`pick`). @param {number} number */
@@ -7132,6 +7432,9 @@ export function mountPullsPanel(container, ctx, mb) {
       controller.home();
     },
     dispose() {
+      if (activePullsPanel === sharedSession) {
+        setActivePullsPanel(null);
+      }
       windowDisposed = true;
       cancelCoreSample();
       if (windowFrame !== null) {
@@ -7174,8 +7477,169 @@ export function mountPullsPanel(container, ctx, mb) {
   });
 }
 
-/** @param {HTMLElement} container */
-export function mountPullsLanding(container) {
-  container.setAttribute("data-preview-empty", "");
-  container.replaceChildren(h("div", { class: "preview-empty" }, ["Select a pull request."]));
+/**
+ * Active Pulls tab session shared with `/pulls` (`pulls-page.js`) so both surfaces reuse one
+ * live controller, filter state, `mb.objects` store, and readiness/changes facet lanes.
+ *
+ * @typedef {{
+ *   readonly controller: ReturnType<typeof createPullsController>,
+ *   readonly rowLines: ReturnType<typeof createRowLines> | null,
+ *   readonly rowReadiness: ReturnType<typeof createRowReadiness> | null,
+ *   readonly stacks: ReturnType<typeof watchStacks>,
+ *   readonly requests: import("./operational-requests.js").OperationalRequests,
+ *   readonly open: PullsDependencies["open"],
+ * }} ActivePullsPanel
+ */
+
+/** @type {ActivePullsPanel | null} */
+let activePullsPanel = null;
+/** @type {Set<(session: ActivePullsPanel | null) => void>} */
+const activePanelListeners = new Set();
+
+/** @param {ActivePullsPanel | null} next */
+function setActivePullsPanel(next) {
+  activePullsPanel = next;
+  for (const listener of [...activePanelListeners]) {
+    try {
+      listener(next);
+    } catch (error) {
+      console.error("pulls active-panel listener error", error);
+    }
+  }
+}
+
+/** Return the mounted Pulls tab session, if any. */
+export function getActivePullsPanel() {
+  return activePullsPanel;
+}
+
+/**
+ * Watch for the Pulls tab mounting or unmounting so `/pulls` seamlessly shares its live session.
+ *
+ * @param {(session: ActivePullsPanel | null) => void} listener
+ * @returns {() => void}
+ */
+export function subscribeActivePullsPanel(listener) {
+  activePanelListeners.add(listener);
+  return () => {
+    activePanelListeners.delete(listener);
+  };
+}
+
+/** Shared authenticated JSON request helper for GitHub plugin list/facet endpoints. */
+export const pullsRequest = request;
+
+/**
+ * Publish cached `changes` (`documentRowLines`) and `readiness` (`documentReadiness`) facets
+ * into `mb.objects` as atomic keyed facet lanes without overwriting pull-request summary fields.
+ *
+ * @param {MetabrowserObjectsApi} objects
+ * @param {string | null} source
+ * @param {readonly number[]} numbers
+ * @param {(number: number) => Record<string, any> | null} [fallbackObject]
+ */
+export function publishPullFacets(objects, source, numbers, fallbackObject) {
+  for (const number of numbers) {
+    const existing =
+      objects.get({ type: "pull-request", id: String(number) }) ?? fallbackObject?.(number) ?? null;
+    if (existing?.type !== "pull-request") {
+      continue;
+    }
+    /** @type {Record<string, unknown>} */
+    const facets = {};
+    /** @type {Record<string, string>} */
+    const facetRevisions = {};
+    const head =
+      existing.head && typeof existing.head === "object" && typeof existing.head.sha === "string"
+        ? existing.head.sha
+        : null;
+    const state = typeof existing.state === "string" ? existing.state : null;
+    const isJudgedState = state === "open" || state === "draft";
+
+    const lineOutcome = documentRowLines.get(rowLineKey(source, number));
+    if (
+      lineOutcome !== undefined &&
+      lineOutcome.summary !== null &&
+      lineOutcome.summary.state === "listed" &&
+      (head === null || lineOutcome.head === head)
+    ) {
+      const s = lineOutcome.summary;
+      facets.changes = {
+        files: s.files,
+        additions: s.additions,
+        deletions: s.deletions,
+        exact: s.exact,
+        statuses: s.statuses,
+        head: lineOutcome.head ?? head,
+      };
+      facetRevisions.changes = `${lineOutcome.head ?? s.head ?? ""}:${s.generation ?? ""}`;
+    } else if (existing.changes !== null && existing.changes !== undefined) {
+      const prevChangesHead =
+        typeof existing.changes === "object" && typeof existing.changes.head === "string"
+          ? existing.changes.head
+          : null;
+      const changesStale =
+        (head !== null && prevChangesHead !== null && prevChangesHead !== head) ||
+        (lineOutcome !== undefined &&
+          (lineOutcome.summary === null ||
+            lineOutcome.summary.state !== "listed" ||
+            (head !== null && lineOutcome.head !== head)));
+      if (changesStale) {
+        facets.changes = null;
+        facetRevisions.changes = `cleared:${head ?? ""}:${lineOutcome?.head ?? ""}`;
+      }
+    }
+
+    const readyOutcome = documentReadiness.get(readinessKey(source, number));
+    if (
+      isJudgedState &&
+      readyOutcome !== undefined &&
+      readyOutcome.readiness !== null &&
+      (head === null || readyOutcome.head === head) &&
+      (readyOutcome.lifecycle === null || readyOutcome.lifecycle === state)
+    ) {
+      const lifecycle = readyOutcome.lifecycle ?? state;
+      facets.readiness = {
+        verdict: readyOutcome.readiness.verdict,
+        tone: readyOutcome.readiness.tone,
+        label: readyOutcome.readiness.label,
+        head: readyOutcome.head ?? head,
+        lifecycle,
+      };
+      facetRevisions.readiness = `${readyOutcome.head ?? head ?? ""}:${lifecycle ?? ""}:${readyOutcome.readiness.verdict}:${readyOutcome.readiness.tone}:${readyOutcome.readiness.label}`;
+    } else if (existing.readiness !== null && existing.readiness !== undefined) {
+      const prevReadyHead =
+        typeof existing.readiness === "object" && typeof existing.readiness.head === "string"
+          ? existing.readiness.head
+          : null;
+      const prevLifecycle =
+        typeof existing.readiness === "object" && typeof existing.readiness.lifecycle === "string"
+          ? existing.readiness.lifecycle
+          : null;
+      const readinessStale =
+        !isJudgedState ||
+        (head !== null && prevReadyHead !== null && prevReadyHead !== head) ||
+        (state !== null && prevLifecycle !== null && prevLifecycle !== state) ||
+        (readyOutcome !== undefined &&
+          (readyOutcome.readiness === null ||
+            (head !== null && readyOutcome.head !== head) ||
+            (readyOutcome.lifecycle !== null && readyOutcome.lifecycle !== state)));
+      if (readinessStale) {
+        facets.readiness = null;
+        facetRevisions.readiness = `cleared:${head ?? ""}:${state ?? ""}`;
+      }
+    }
+
+    if (Object.keys(facets).length > 0) {
+      try {
+        objects.put(/** @type {MetabrowserObjectRecord} */ (existing), {
+          facetsOnly: true,
+          facets,
+          facetRevisions,
+        });
+      } catch {
+        // Ignore facet writes for objects not yet normalized into the store.
+      }
+    }
+  }
 }

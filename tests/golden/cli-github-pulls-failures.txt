@@ -908,22 +908,34 @@ status: 200
   "next_after": 106,
   "rows": [
     {
-      "number": 106,
+      "type": "pull-request",
+      "id": "106",
+      "href": "/pull/106",
       "title": "Work item 106",
-      "state": "open",
-      "draft": false,
-      "merged_at": null,
-      "author": "contributor",
-      "author_avatar_url": null,
-      "created_at": "2026-09-17T09:46:00Z",
       "updated_at": "2026-09-17T09:46:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 106,
+      "state": "open",
+      "created_at": "2026-09-17T09:46:00Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "work-106",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "0000000000000000000000000000000000000000",
-      "merged": false
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-106",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
+      "labels": []
     }
   ],
   "refresh_timing": {

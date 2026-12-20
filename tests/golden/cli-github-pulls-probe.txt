@@ -127,22 +127,34 @@ status: 200
   "next_after": 10,
   "rows": [
     {
-      "number": 10,
+      "type": "pull-request",
+      "id": "10",
+      "href": "/pull/10",
       "title": "Retitled between scans",
-      "state": "open",
-      "draft": true,
-      "merged_at": null,
-      "author": "maintainer",
-      "author_avatar_url": null,
-      "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-17T12:00:30Z",
+      "actor": {
+        "name": "maintainer",
+        "login": "maintainer",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:maintainer"
+      },
+      "number": 10,
+      "state": "draft",
+      "created_at": "2026-09-16T10:57:23Z",
       "closed_at": null,
-      "base_ref": "topic",
-      "head_ref": "wip",
-      "head_repository": "octo/demo",
-      "labels": [],
-      "head_oid": "7a7d6596e515735d244dc1d942463c95851e139c",
-      "merged": false
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "wip",
+        "sha": "7a7d6596e515735d244dc1d942463c95851e139c",
+        "repository": "octo/demo"
+      },
+      "labels": []
     }
   ],
   "refresh_timing": {

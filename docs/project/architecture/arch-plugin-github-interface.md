@@ -1202,6 +1202,22 @@ The new catalog row still appears with its regular controls and selection behavi
 See [Navigational Row Collections](../../design-system.md#navigational-row-collections)
 for the rows’ keys.
 
+### The `/pulls` Wide-Row Page
+
+Navigating to `/pulls` mounts `mountPullsPage` (`builtin_plugins/github/pulls-page.js`)
+in the main pane rather than a static placeholder.
+The page shares the Pulls tab’s live `createPullsController` and `mb.objects` store
+(falling back to a standalone session on a direct cold load), renders the standard
+`.view-header` frame (`mb.mountViewHeaderFrame`) with live Open / Closed / All
+`.tab-btn` filters and the View on GitHub corner button, and mounts the repository’s
+pull requests as wide rows through `mb.objects.mountList` (`static/object-list.js`).
+Each wide row displays the state icon, title (`mb.titleNodes`), pull request number,
+actor identity (`mb.actorIdentity`), `head → base` merge refs (`mb.mergeRefs`), labels
+(lazily enriched from `GET labels` when uncolored labels appear), updated age
+(`mb.ageLabel`), and reserved trailing slots for `changes` (`mb.changeLineNodes`) and
+`readiness` (`readinessIcon`) facets that fill in place without moving layout or
+replacing avatar DOM nodes ([Object Data Model](arch-object-model.md)).
+
 ## Stacks
 
 **A native GitHub stack is named, placed, and listed one way wherever it appears:** the

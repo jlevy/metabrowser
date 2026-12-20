@@ -21,7 +21,7 @@ it, may read them, and an installed plugin uses the SDK.
 
 | Area | Modules |
 | --- | --- |
-| Loading and the SDK | `asset-loader.js`, `plugin-sdk.js`, `plugin-sdk-views.js`, `perf.js` |
+| Loading and the SDK | `asset-loader.js`, `plugin-sdk.js`, `plugin-sdk-views.js` (`mb.objects`, `mb.mountViewHeaderFrame`), `object-list.js`, `perf.js` |
 | Navigation and the pane | `navigation.js` (routes and the pane’s claim lifecycle), `view-composition.js`, `view-header.js`, `view-state.js`, `nav-collapse.js` (hiding the navigation pane) |
 | Stores | `resource-context.js`, `directory-totals-store.js`, `inventory-scope.js`, `known-file-catalog.js`, `catalog-feed.js` |
 | Tree and filters | `tree-expansion.js`, `tree-keyboard-navigation.js`, `tree-filter-model.js`, `filter-state.js`, `filter-controls.js`, `pending-tally-diagnostics.js` |
@@ -61,6 +61,7 @@ the SDK on purpose.
 | `directory-totals-store.js` | Directory totals, applied before each event batch is announced | Folder views, through `mb.directoryTotals` |
 | `resource-context.js` | One live envelope per path, refreshed once per intersecting change | Folder views, through `mb.folderContext` |
 | `known-file-catalog.js` | Quick Search candidates: path, basename, logical extension | Quick Search; plugins, through `mb.fileCatalog` |
+| Object store (`mb.objects` in `plugin-sdk-views.js`) | Scope-partitioned typed objects, monotonic facet lanes, collection sources, and aggregate projections ([Object Data Model](arch-object-model.md)) | Core and plugin views through `window.metabrowser.objects` |
 | File cache (`fileCache`, `fileETags` in `app.js`) | Bounded file envelopes, revalidated by ETag | File selection and hover prefetch |
 | `filter-state.js`, `tree-filter-model.js` | The navigation filter and the presentation tree it yields | The tree, Recent, and the filter bar |
 
@@ -344,7 +345,8 @@ them; the note beside the budget says why.
 | Remote images and default diff layout preferences | On demand, when the Metabrowser menu opens | `settings-menu` in `on_demand_script_bundles` | The startup script budget surfaced the cost of binding the layout preference on every page |
 | The plugin shortcut queue | Eager, since a plugin can attach a key before the registry exists | `queueShortcut` in `plugin-sdk.js` | The comment beside it |
 | Line gutter, SDK view helpers, and the syntax service | On demand, beside the view compositor and before any plugin code | `sdk-views` | [exp-037](../../../explorations/performance-loop/experiments/exp-037-startup-imports-and-loading-tiers-for-v012.md) |
-| A file’s and a folder’s view header | On demand, beside the view compositor and the SDK view helpers | `view-header` | The comment beside the bundle in `server.py` |
+| A file’s and a folder’s view header, plus the shell-independent frame (`renderFrameHtml`, `mountFrame`) for plugin pages | On demand, beside the view compositor and the SDK view helpers | `view-header` | The comment beside the bundle in `server.py` |
+| Shared virtualized object list host (`mountList`, `createListModel`, `createVariableWindow`) | On demand, at the first `mb.objects.mountList` or `mb.objects.prefetchList` call | `object-list` (module bundle) in `on_demand_script_bundles` | The comment beside the bundle in `server.py`; adds zero bytes to folder startup |
 | A page’s file watches on its event stream | On demand, at a view’s first `metabrowser.watchFile` (a table, or a container whose children the tree read); `app.js` keeps only the stream’s connection and forwards `file.changed` | `file-watches` in `on_demand_script_bundles` | The comment beside the bundle in `server.py`; the startup budget had 295 bytes left when it was written (2026-11-20) |
 | Structured Tree renderer and preview helpers | On demand when a view requests the Tree library | `loadStructuredTree` in `plugin-sdk.js` loads the `structured-tree` script bundle and stylesheet | The shared scripts and stylesheet measured 10.0 KiB gzipped on 2026-11-26. Folder startup uses none of them. |
 | Shared structured expansion planner | On demand at the first structured Values or Tree mount | `structured-node-table.js` imports the ES module; `loadStructuredTree` imports the same canonical URL and wraps the classic renderer | 1,820 bytes gzipped on 2026-11-29. `tests/test_structured_initial_expansion_chrome.py` checks one module fetch after both modes in the file and Markdown entry points. |

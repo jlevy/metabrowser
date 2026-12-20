@@ -2097,9 +2097,14 @@ async def index(
             else '\n        <div id="tab-pulls" data-tab-content="pulls"'
             ' style="display: none"></div>'
         )
-    # The Pulls landing has no selection to load. Its spinner belongs in the sidebar.
+    # The Pulls page mounts its own wide-row view header and list immediately; keep a quiet
+    # delayed placeholder in the pane while its script hydrates (no spinner in the pane).
     if pull_list and pulls_in_front:
-        preview_loading = '<div class="preview-empty">Select a pull request.</div>'
+        preview_loading = (
+            '<div class="pull-request-list-placeholder mb-delayed-loading" role="status"'
+            ' aria-label="Loading pull requests" data-preview-empty>'
+            '<div class="recent-loading" aria-hidden="true"></div></div>'
+        )
     elif pull_page:
         # Nothing to keep on screen while the page is staged: the page's own loading state,
         # its header rows at their heights and the tab bar over a body skeleton, replaces

@@ -725,7 +725,12 @@ Anything else a writer cannot use is replaced with an empty catalog under the ca
 pins the shape each version names.
 
 **Reading.** `GET pulls` answers an indexed window of up to `MAX_WINDOW` rows below the
-`after` row. Each filter orders by descending update time and then descending PR number.
+`after` row, each projected by `project_pull_list_row` (`pull_list.py`) to the canonical
+`PullRequestSummary` object shape (`type: "pull-request"`, `id`, `href`, `title`,
+`updated_at`, `actor`, `number`, four-valued `state`, `created_at`, `closed_at`,
+`merged_at`, `base`, `head`, `labels`), shared with `POST pulls-refresh` and
+`GET stacks` leaders ([Object Data Model](arch-object-model.md)). Each filter orders by
+descending update time and then descending PR number.
 GitHub’s counts are dated by `count_at`. For an exact PR lookup, `state=all` and `at`
 return its row and its zero-based position in All, capped at `limit`. A per-filter
 `generation` changes when existing content or the leading prefix changes, not when older
