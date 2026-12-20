@@ -1411,6 +1411,451 @@ async function main() {
     });
   }
 
+  // 8. Parameterized `"pulls"` collection handles report per-filter freshness and guard
+  //    cross-filter `more()` / `refresh()` + invalid `params.state` (B1).
+  {
+    const paramStore = sandbox.MetabrowserObjectStore.createObjectStore();
+    const paramMb = { ...sandbox.metabrowser, objects: paramStore };
+    pageMod.registerPullRequestObjects(paramMb);
+
+    let invalidCollectionRejected = false;
+    try {
+      paramStore.collection({ name: "pulls", params: { state: "bogus" } });
+    } catch (error) {
+      invalidCollectionRejected = error instanceof TypeError;
+    }
+
+    let invalidSourceRejected = false;
+    try {
+      pageMod.createPullsCollectionSource(() => null, "bogus");
+    } catch (error) {
+      invalidSourceRejected = error instanceof TypeError;
+    }
+
+    const refreshTargets = [];
+    const openRows600 = Array.from({ length: 600 }, (_, idx) => makePullObject(600 - idx));
+    const paramCtrl = panelMod.createPullsController(
+      {
+        objects: paramStore,
+        request: async (method, route, options) => {
+          if (method === "POST" && route === "/api/plugin/github/pulls-refresh") {
+            refreshTargets.push(options.body?.state ?? null);
+            const state = options.body?.state ?? "open";
+            return {
+              status: 200,
+              etag: null,
+              body: {
+                refresh: "not_due",
+                pulls: makeEnvelope(state, [], {
+                  state: state === "closed" ? "stale" : "current",
+                  total: state === "closed" ? 1 : 600,
+                  fetched: state === "closed" ? 1 : 600,
+                  complete: true,
+                }),
+                status_scan: "not_due",
+              },
+            };
+          }
+          const params = new URL(route, "http://localhost").searchParams;
+          const state = params.get("state") ?? "open";
+          if (state === "closed") {
+            return {
+              status: 200,
+              etag: '"param-closed"',
+              body: makeEnvelope(
+                "closed",
+                [makePullObject(701, { state: "closed", closed_at: "2026-12-19T11:00:00Z" })],
+                {
+                  state: "stale",
+                  total: 1,
+                  fetched: 1,
+                  complete: true,
+                  generation: "4:1",
+                },
+              ),
+            };
+          }
+          if (state === "all") {
+            return {
+              status: 200,
+              etag: '"param-all-empty"',
+              body: makeEnvelope("all", [], {
+                state: "current",
+                total: 0,
+                fetched: 0,
+                complete: true,
+                generation: "4:2",
+              }),
+            };
+          }
+          const limit = Number(params.get("limit") ?? 100);
+          const afterParam = params.get("after");
+          const startIdx =
+            afterParam === null
+              ? 0
+              : openRows600.findIndex((r) => r.number === Number(afterParam)) + 1;
+          const slice = openRows600.slice(startIdx, startIdx + limit);
+          const nextAfter =
+            startIdx + slice.length < openRows600.length ? slice.at(-1).number : null;
+          return {
+            status: 200,
+            etag: '"param-open"',
+            body: makeEnvelope("open", slice, {
+              state: "current",
+              total: 600,
+              fetched: 600,
+              complete: true,
+              next_after: nextAfter,
+              generation: "4:1",
+            }),
+          };
+        },
+        schedule: () => 1,
+        cancel() {},
+        now: () => fakeNowMs,
+        isVisible: () => true,
+        isOnline: () => true,
+        formatTime: (iso) => iso,
+        formatCount: (n) => String(n),
+        render() {},
+        markCurrent() {},
+        markAnchor() {},
+        reveal() {},
+        open() {},
+        filterChanged() {},
+      },
+      { filter: "open" },
+    );
+
+    await paramCtrl.start({ shown: true });
+    await settle(16);
+
+    const openSource = pageMod.createPullsCollectionSource(() => paramCtrl, "open");
+    const closedSource = pageMod.createPullsCollectionSource(() => paramCtrl, "closed");
+    const allSource = pageMod.createPullsCollectionSource(() => paramCtrl, "all");
+
+    const openInitialCount = openSource.rows().length;
+    const openInitialFreshness = openSource.freshness();
+    const unfetchedClosedCount = closedSource.rows().length;
+    const unfetchedClosedFreshness = closedSource.freshness();
+
+    // Cross-filter `more()` and `refresh()` on `"closed"` while `"open"` is active must NOT
+    // mutate `"open"`'s displayLimit or send a refresh for `"open"`.
+    const openDisplayLimitBefore = paramCtrl.snapshot().displayLimit;
+    const refreshesBeforeCross = refreshTargets.length;
+    await closedSource.more();
+    await closedSource.refresh();
+    await settle(8);
+    const crossFilterGuarded =
+      paramCtrl.snapshot().displayLimit === openDisplayLimitBefore &&
+      refreshTargets.length === refreshesBeforeCross;
+
+    // Switch active filter to `"closed"` (returns `"stale"`, 1 row): `"closed"` reflects its own
+    // `"stale"` state while `"open"` retains its own `"current"` state and rows.
+    paramCtrl.setFilter("closed");
+    await settle(12);
+    const closedAfterSwitchCount = closedSource.rows().length;
+    const closedAfterSwitchFreshness = closedSource.freshness();
+    const openWhileClosedActiveCount = openSource.rows().length;
+    const openWhileClosedActiveFreshness = openSource.freshness();
+
+    // `openSource.refresh()` while `"closed"` is active must not refresh `"closed"`, while
+    // `closedSource.refresh()` (matching active filter) DOES target `"closed"`.
+    const refreshesBeforeOpenCall = refreshTargets.length;
+    await openSource.refresh();
+    await settle(6);
+    const openRefreshBlockedWhileClosedActive = refreshTargets.length === refreshesBeforeOpenCall;
+    await closedSource.refresh();
+    await settle(6);
+    const closedRefreshTargetedClosed =
+      refreshTargets.length === refreshesBeforeOpenCall + 1 && refreshTargets.at(-1) === "closed";
+
+    // A genuinely empty fetched filter (`state: "current", fetched: 0, total: 0`) still reports `"current"`.
+    paramCtrl.setFilter("all");
+    await settle(12);
+    const emptyFetchedAllFreshness = allSource.freshness();
+    const emptyFetchedAllCount = allSource.rows().length;
+
+    openSource.release();
+    closedSource.release();
+    allSource.release();
+    paramCtrl.dispose();
+
+    steps.push({
+      step: "parameterized pulls collection reports per-filter freshness and guards cross-filter actions",
+      invalidCollectionRejected,
+      invalidSourceRejected,
+      openInitialCount,
+      openInitialFreshness,
+      unfetchedClosedCount,
+      unfetchedClosedFreshness,
+      crossFilterGuarded,
+      closedAfterSwitchCount,
+      closedAfterSwitchFreshness,
+      openWhileClosedActiveCount,
+      openWhileClosedActiveFreshness,
+      openRefreshBlockedWhileClosedActive,
+      closedRefreshTargetedClosed,
+      emptyFetchedAllCount,
+      emptyFetchedAllFreshness,
+    });
+  }
+
+  // 9. Hidden `attachSurface()` prefetch watch completes `GET pulls-prefetch` and `listedFiles` (B2).
+  {
+    let nextTimerId = 1;
+    const timers = new Map();
+    let prefetchPosts = 0;
+    let prefetchGets = 0;
+    let isOnline = true;
+    const listingCalls = [];
+    const listedCalls = [];
+    const currentEnv = makeEnvelope("open", [makePullObject(10)], {
+      state: "current",
+      refreshing: false,
+      fetched_at: "2026-12-19T12:00:00Z",
+    });
+
+    const prefetchCtrl = panelMod.createPullsController(
+      {
+        objects: sandbox.metabrowser.objects,
+        request: async (method, route) => {
+          if (route === "/api/plugin/github/pulls-prefetch" && method === "POST") {
+            prefetchPosts += 1;
+            return { status: 202, etag: null, body: { prefetch: "started", queued: 1 } };
+          }
+          if (route === "/api/plugin/github/pulls-prefetch" && method === "GET") {
+            prefetchGets += 1;
+            return {
+              status: 200,
+              etag: null,
+              body: {
+                running: null,
+                queued: [],
+                recent: [
+                  {
+                    kind: "files",
+                    number: 10,
+                    outcome: "refreshed",
+                    at: "2026-12-19T12:00:01Z",
+                  },
+                ],
+              },
+            };
+          }
+          return { status: 200, etag: '"pf-1"', body: currentEnv };
+        },
+        schedule: (cb, delayMs, what) => {
+          const id = nextTimerId++;
+          timers.set(id, { cb, delayMs, what: what ?? "timer" });
+          return id;
+        },
+        cancel: (id) => {
+          timers.delete(id);
+        },
+        now: () => fakeNowMs,
+        isVisible: () => true,
+        isOnline: () => isOnline,
+        formatTime: (iso) => iso,
+        formatCount: (n) => String(n),
+        render() {},
+        markCurrent() {},
+        markAnchor() {},
+        reveal() {},
+        open() {},
+        filterChanged() {},
+        listingFiles(numbers) {
+          listingCalls.push([...numbers]);
+        },
+        listedFiles(numbers, idle) {
+          listedCalls.push({ numbers: [...numbers], idle });
+        },
+      },
+      { filter: "open" },
+    );
+
+    const detachPrefetchSurface = prefetchCtrl.attachSurface();
+    await prefetchCtrl.start({ shown: false, refreshAhead: false });
+    await settle(10);
+
+    // Fire the scheduled 250 ms prefetch watch timer while `shown === false` and `warming === false`.
+    const watchEntry = [...timers.entries()].find(([, t]) => t.delayMs === 250);
+    const watchScheduled = watchEntry !== undefined;
+    if (watchEntry) {
+      timers.delete(watchEntry[0]);
+      watchEntry[1].cb();
+    }
+    await settle(10);
+
+    // Going offline blocks any subsequent watch read even while surface is attached.
+    isOnline = false;
+    prefetchCtrl.onOffline();
+    const timersAfterOffline = [...timers.values()].filter((t) => t.delayMs === 250).length;
+
+    detachPrefetchSurface();
+    prefetchCtrl.dispose();
+
+    steps.push({
+      step: "hidden attachSurface prefetch watch reads GET pulls-prefetch and emits listedFiles",
+      prefetchPosts,
+      listingCalled: listingCalls.length > 0,
+      watchScheduled,
+      prefetchGets,
+      listedCalls,
+      timersAfterOffline,
+    });
+  }
+
+  // 10. Defensive panel handoff: no duplicate history push on standalone filter handoff, and
+  //     direct `activeSession1 -> activeSession2` replacement preserves listeners (B3).
+  {
+    locationObj.pathname = "/pulls";
+    locationObj.search = "";
+    pushedHrefs.length = 0;
+
+    let session2Mode = false;
+    fetchHandler = async (route) => {
+      if (route.startsWith("/api/plugin/github/labels")) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          json: async () => ({ state: "current", labels: [] }),
+        };
+      }
+      if (route.startsWith("/api/plugin/github/pulls?")) {
+        const state = new URL(route, "http://localhost").searchParams.get("state") ?? "open";
+        const rows = session2Mode
+          ? state === "closed"
+            ? [makePullObject(98, { state: "closed", closed_at: "2026-12-19T11:30:00Z" })]
+            : [makePullObject(99, { state: "open" })]
+          : state === "closed"
+            ? [makePullObject(90, { state: "closed", closed_at: "2026-12-19T11:00:00Z" })]
+            : [makePullObject(91, { state: "open" })];
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => `"etag-b3-${session2Mode ? 2 : 1}-${state}"` },
+          json: async () => makeEnvelope(state, rows),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ refresh: "not_due", pulls: null, rows: [] }),
+      };
+    };
+
+    const pageContainer = doc.createElement("div");
+    doc.body.appendChild(pageContainer);
+    const pageHandle = pageMod.mountPullsPage(pageContainer, {}, sandbox.metabrowser);
+    await settle(16);
+
+    // User clicks `"Closed"` in standalone `/pulls` (pushes `/pulls?state=closed` once).
+    const closedTab = collectByClass(pageContainer, "tab-btn").find(
+      (b) => b.dataset?.pullsFilter === "closed",
+    );
+    closedTab.dispatch("click");
+    await settle(16);
+    const pushedBeforeHandoff = [...pushedHrefs];
+
+    // Mount panel 1 with stale initial filter `"open"` (simulating pulls-nav reading location
+    // before the standalone click) and a `filterChanged` that pushes history like pulls-nav.js.
+    const panel1Container = doc.createElement("div");
+    const panel1FilterChanged = [];
+    const panel1Handle = panelMod.mountPullsPanel(
+      panel1Container,
+      {
+        pullsNav: {
+          filter: "open",
+          current: null,
+          file: null,
+          shown: true,
+          toolbar: doc.createElement("div"),
+          metadata: doc.createElement("div"),
+          operationalStatus: doc.createElement("div"),
+          refreshParts: null,
+          scrollRoot: panel1Container,
+          open: () => Promise.resolve(),
+          fileHref: () => null,
+          pageFor: () => null,
+          onPageChange: () => () => {},
+          filterChanged: (state) => {
+            panel1FilterChanged.push(state);
+            const href = state === "open" ? "/pulls" : `/pulls?state=${state}`;
+            historyObj.pushState(null, "", href);
+          },
+        },
+      },
+      sandbox.metabrowser,
+    );
+    await settle(20);
+
+    const panel1FilterAfterHandoff = panelMod.getActivePullsPanel()?.controller.model().filter;
+    const pushedAfterHandoff = [...pushedHrefs];
+    const rowsOnPanel1 = collectByClass(pageContainer, "github-pull-wide-number").map(
+      (n) => n.textContent,
+    );
+
+    // Direct `activeSession1 -> activeSession2` replacement WITHOUT an intermediate `null` dispose.
+    session2Mode = true;
+    const panel2Container = doc.createElement("div");
+    const panel2Handle = panelMod.mountPullsPanel(
+      panel2Container,
+      {
+        pullsNav: {
+          filter: "open",
+          current: null,
+          file: null,
+          shown: true,
+          toolbar: doc.createElement("div"),
+          metadata: doc.createElement("div"),
+          operationalStatus: doc.createElement("div"),
+          refreshParts: null,
+          scrollRoot: panel2Container,
+          open: () => Promise.resolve(),
+          fileHref: () => null,
+          pageFor: () => null,
+          onPageChange: () => () => {},
+          filterChanged() {},
+        },
+      },
+      sandbox.metabrowser,
+    );
+    await settle(20);
+
+    const rowsAfterDirectReplace = collectByClass(pageContainer, "github-pull-wide-number").map(
+      (n) => n.textContent,
+    );
+
+    // Disposing the superseded panel 1 must not break panel 2's binding or trigger fallback.
+    panel1Handle.dispose();
+    await settle(10);
+
+    // Switching filter on panel 2 must still reach `/pulls` (no lost listeners).
+    panelMod.getActivePullsPanel()?.controller.setFilter("closed", { fromAddress: true });
+    await settle(20);
+    const rowsAfterPanel2FilterSwitch = collectByClass(
+      pageContainer,
+      "github-pull-wide-number",
+    ).map((n) => n.textContent);
+
+    panel2Handle.dispose();
+    pageHandle.dispose();
+
+    steps.push({
+      step: "panel handoff avoids duplicate history push and handles direct activeSession replacement",
+      pushedBeforeHandoff,
+      pushedAfterHandoff,
+      panel1FilterChangedCount: panel1FilterChanged.length,
+      panel1FilterAfterHandoff,
+      rowsOnPanel1,
+      rowsAfterDirectReplace,
+      rowsAfterPanel2FilterSwitch,
+    });
+  }
+
   Date.now = RealDateNow;
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }

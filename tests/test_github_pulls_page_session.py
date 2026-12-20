@@ -169,3 +169,55 @@ def test_cold_state_handoff_deferred_collection_and_generation_isolation(
     assert step["titleUpdatedAtSameTimestamp"] is True
     assert step["titleProtectedAcrossFilterSwitch"] is True
     assert step["droppedPrunedFromFallbackMap"] is True
+
+
+def test_parameterized_pulls_collection_freshness_and_cross_filter_guards(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "parameterized pulls collection reports per-filter freshness and guards cross-filter actions"
+    ]
+    assert step["invalidCollectionRejected"] is True
+    assert step["invalidSourceRejected"] is True
+    assert step["openInitialCount"] == 500
+    assert step["openInitialFreshness"] == "current"
+    assert step["unfetchedClosedCount"] == 0
+    assert step["unfetchedClosedFreshness"] == "absent"
+    assert step["crossFilterGuarded"] is True
+    assert step["closedAfterSwitchCount"] == 1
+    assert step["closedAfterSwitchFreshness"] == "stale"
+    assert step["openWhileClosedActiveCount"] == 500
+    assert step["openWhileClosedActiveFreshness"] == "current"
+    assert step["openRefreshBlockedWhileClosedActive"] is True
+    assert step["closedRefreshTargetedClosed"] is True
+    assert step["emptyFetchedAllCount"] == 0
+    assert step["emptyFetchedAllFreshness"] == "current"
+
+
+def test_hidden_attach_surface_prefetch_watch_completes_listed_files(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "hidden attachSurface prefetch watch reads GET pulls-prefetch and emits listedFiles"
+    ]
+    assert step["prefetchPosts"] == 1
+    assert step["listingCalled"] is True
+    assert step["watchScheduled"] is True
+    assert step["prefetchGets"] == 1
+    assert step["listedCalls"] == [{"numbers": [10], "idle": True}]
+    assert step["timersAfterOffline"] == 0
+
+
+def test_panel_handoff_no_duplicate_history_and_direct_session_replacement(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "panel handoff avoids duplicate history push and handles direct activeSession replacement"
+    ]
+    assert step["pushedBeforeHandoff"] == ["/pulls?state=closed"]
+    assert step["pushedAfterHandoff"] == ["/pulls?state=closed"]
+    assert step["panel1FilterChangedCount"] == 0
+    assert step["panel1FilterAfterHandoff"] == "closed"
+    assert step["rowsOnPanel1"] == ["#90"]
+    assert step["rowsAfterDirectReplace"] == ["#99"]
+    assert step["rowsAfterPanel2FilterSwitch"] == ["#98"]

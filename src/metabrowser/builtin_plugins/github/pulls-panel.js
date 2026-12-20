@@ -3444,7 +3444,7 @@ export function createPullsController(deps, options = {}) {
    * ahead of the tab is followed too, so the lines it lists are read again.
    */
   async function readPrefetch() {
-    if (!coreLive()) {
+    if ((!live() && !coreLive()) || !online()) {
       return;
     }
     /** @type {{running?: {kind?: string, number?: number} | null, queued?: unknown[], recent?: {kind?: string, number?: number, outcome?: string, at?: string}[], governor?: {admits?: unknown}, files?: {per_hour?: unknown, hour_used?: unknown}} | null} */
@@ -4574,12 +4574,92 @@ export function createPullsController(deps, options = {}) {
      * @returns {Record<string, any>[]}
      */
     objects(name = filter) {
-      const list = lists.get(name) ?? held();
+      const list = lists.get(name);
+      if (!list) {
+        return [];
+      }
       return list.rows.flatMap((row) => {
         const stored = objects?.get({ type: "pull-request", id: String(row.number) });
         const found = stored ?? objectsByNumber.get(row.number);
         return found ? [found] : [];
       });
+    },
+    /**
+     * Per-filter status snapshot for *name* (defaults to the active filter) so
+     * parameterized `mb.objects` collection handles report their own list's freshness
+     * instead of borrowing the active filter's `model()`.
+     *
+     * @param {string} [name]
+     * @returns {{
+     *   filter: string,
+     *   active: boolean,
+     *   known: boolean,
+     *   status: "absent" | "loading" | "pending" | "current" | "stale" | "unavailable",
+     *   rowsCount: number,
+     *   refreshing: boolean,
+     * }}
+     */
+    listStatus(name = filter) {
+      const list = lists.get(name);
+      if (!list) {
+        return {
+          filter: name,
+          active: false,
+          known: false,
+          status: "absent",
+          rowsCount: 0,
+          refreshing: false,
+        };
+      }
+      const isActive = name === filter;
+      const envelope = list.envelope;
+      if (envelope === null) {
+        if (!isActive) {
+          return {
+            filter: name,
+            active: false,
+            known: false,
+            status: list.error === null ? "absent" : "unavailable",
+            rowsCount: list.rows.length,
+            refreshing: false,
+          };
+        }
+        const working = online() && (list.error === null || refreshReads.size > 0);
+        return {
+          filter: name,
+          active: true,
+          known: false,
+          status: list.error === null ? "loading" : "unavailable",
+          rowsCount: list.rows.length,
+          refreshing: working,
+        };
+      }
+      const unhydratedRows = list.rows.length === 0 && envelope.fetched > 0;
+      const requesting = isActive && refreshReads.size > 0;
+      const refreshing =
+        online() &&
+        (envelope.refreshing ||
+          requesting ||
+          (isActive &&
+            envelope.reason !== "not_github" &&
+            (envelope.state === "pending" || envelope.state === "absent")));
+      /** @type {"absent" | "loading" | "pending" | "current" | "stale" | "unavailable"} */
+      const status =
+        list.error !== null
+          ? "unavailable"
+          : unhydratedRows
+            ? isActive
+              ? "pending"
+              : "absent"
+            : envelope.state;
+      return {
+        filter: name,
+        active: isActive,
+        known: true,
+        status,
+        rowsCount: list.rows.length,
+        refreshing,
+      };
     },
     /** Current controller model snapshot (totals, filter, refreshing, operational state). */
     model,

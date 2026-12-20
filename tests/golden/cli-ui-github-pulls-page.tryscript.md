@@ -158,6 +158,60 @@ $ node tests/dom/github-pulls-page-session.js
       "titleUpdatedAtSameTimestamp": true,
       "titleProtectedAcrossFilterSwitch": true,
       "droppedPrunedFromFallbackMap": true
+    },
+    {
+      "step": "parameterized pulls collection reports per-filter freshness and guards cross-filter actions",
+      "invalidCollectionRejected": true,
+      "invalidSourceRejected": true,
+      "openInitialCount": 500,
+      "openInitialFreshness": "current",
+      "unfetchedClosedCount": 0,
+      "unfetchedClosedFreshness": "absent",
+      "crossFilterGuarded": true,
+      "closedAfterSwitchCount": 1,
+      "closedAfterSwitchFreshness": "stale",
+      "openWhileClosedActiveCount": 500,
+      "openWhileClosedActiveFreshness": "current",
+      "openRefreshBlockedWhileClosedActive": true,
+      "closedRefreshTargetedClosed": true,
+      "emptyFetchedAllCount": 0,
+      "emptyFetchedAllFreshness": "current"
+    },
+    {
+      "step": "hidden attachSurface prefetch watch reads GET pulls-prefetch and emits listedFiles",
+      "prefetchPosts": 1,
+      "listingCalled": true,
+      "watchScheduled": true,
+      "prefetchGets": 1,
+      "listedCalls": [
+        {
+          "numbers": [
+            10
+          ],
+          "idle": true
+        }
+      ],
+      "timersAfterOffline": 0
+    },
+    {
+      "step": "panel handoff avoids duplicate history push and handles direct activeSession replacement",
+      "pushedBeforeHandoff": [
+        "/pulls?state=closed"
+      ],
+      "pushedAfterHandoff": [
+        "/pulls?state=closed"
+      ],
+      "panel1FilterChangedCount": 0,
+      "panel1FilterAfterHandoff": "closed",
+      "rowsOnPanel1": [
+        "#90"
+      ],
+      "rowsAfterDirectReplace": [
+        "#99"
+      ],
+      "rowsAfterPanel2FilterSwitch": [
+        "#98"
+      ]
     }
   ]
 }

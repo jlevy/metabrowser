@@ -536,6 +536,9 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
  * @returns {MetabrowserCollectionSource}
  */
 export function createPullsCollectionSource(getController, fixedFilter = null, options = {}) {
+  if (fixedFilter !== null && !VALID_FILTERS.has(fixedFilter)) {
+    throw new TypeError(`pulls collection: invalid state ${String(fixedFilter)}`);
+  }
   /** @type {Set<() => void>} */
   const listeners = new Set();
   /** @type {(() => void) | null} */
@@ -596,42 +599,39 @@ export function createPullsCollectionSource(getController, fixedFilter = null, o
       if (!ctrl) {
         return [];
       }
-      const listFilter = fixedFilter ?? ctrl.model().filter;
-      return /** @type {MetabrowserObjectRecord[]} */ (ctrl.objects(listFilter));
+      return /** @type {MetabrowserObjectRecord[]} */ (ctrl.objects(fixedFilter ?? undefined));
     },
     freshness() {
       const ctrl = bind();
       if (!ctrl) {
         return "pending";
       }
-      const model = ctrl.model();
-      const refreshing =
-        model.connection?.refreshing === true || model.connection?.state === "working";
+      const info = ctrl.listStatus(fixedFilter ?? undefined);
       if (
-        model.rows.length === 0 &&
-        (model.status === "loading" || model.status === "pending" || refreshing)
+        info.rowsCount === 0 &&
+        (info.status === "loading" || info.status === "pending" || info.refreshing)
       ) {
         return "pending";
       }
-      if (model.status === "unavailable" || model.status === "stale") {
+      if (info.status === "unavailable" || info.status === "stale") {
         return "stale";
       }
-      if (model.status === "absent") {
+      if (info.status === "absent") {
         return "absent";
       }
-      return refreshing ? "stale" : "current";
+      return info.refreshing ? "stale" : "current";
     },
     more() {
       const ctrl = bind();
-      if (ctrl) {
-        ctrl.reachedEnd();
+      if (ctrl && (fixedFilter === null || ctrl.listStatus(fixedFilter).active)) {
+        return ctrl.reachedEnd();
       }
       return Promise.resolve();
     },
     refresh() {
       const ctrl = bind();
-      if (ctrl) {
-        ctrl.refresh();
+      if (ctrl && (fixedFilter === null || ctrl.listStatus(fixedFilter).active)) {
+        return ctrl.refresh();
       }
       return Promise.resolve();
     },
@@ -680,8 +680,11 @@ export function registerPullRequestObjects(mb) {
   });
 
   objects.registerCollection("pulls", (ref) => {
-    const requestedFilter =
-      ref.params && typeof ref.params.state === "string" ? ref.params.state : null;
+    const rawState = ref.params?.state;
+    if (rawState !== undefined && (typeof rawState !== "string" || !VALID_FILTERS.has(rawState))) {
+      throw new TypeError(`pulls collection: invalid state ${String(rawState)}`);
+    }
+    const requestedFilter = typeof rawState === "string" ? rawState : null;
     return createPullsCollectionSource(
       () => getActivePullsPanel()?.controller ?? null,
       requestedFilter,
@@ -1217,8 +1220,20 @@ export function mountPullsPage(container, _ctx, mb) {
       userChangedFilterInStandalone = false;
       activeSession = next;
       if (chosenFilter !== null && next.controller.model().filter !== chosenFilter) {
-        next.controller.setFilter(chosenFilter);
+        const locationMatches =
+          typeof window !== "undefined" &&
+          window.location?.pathname === "/pulls" &&
+          filterFromLocation() === chosenFilter;
+        next.controller.setFilter(
+          chosenFilter,
+          locationMatches ? { fromAddress: true } : undefined,
+        );
       }
+      bindController();
+      notifyControllerChanged();
+      listHandle?.sync();
+    } else if (next !== null && next !== activeSession) {
+      activeSession = next;
       bindController();
       notifyControllerChanged();
       listHandle?.sync();
