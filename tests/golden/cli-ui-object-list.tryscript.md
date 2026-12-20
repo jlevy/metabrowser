@@ -112,6 +112,14 @@ $ node tests/dom/object-list-session.js
       "childrenImmediatelyOnPending": 0,
       "nativeEnterPrevented": false,
       "parentKeysDistinct": true
+    },
+    {
+      "step": "clamping scrollTop preserves anchor and viewport on live prepend near bottom",
+      "preScrollHeight": 1000,
+      "postScrollHeight": 1250,
+      "scrollTopAfterBottomPrepend": 1100,
+      "anchorMountedAtBottom": true,
+      "bottomRowsMounted": true
     }
   ]
 }

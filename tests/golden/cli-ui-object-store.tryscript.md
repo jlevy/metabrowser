@@ -203,6 +203,28 @@ $ node tests/dom/object-store-session.js
         "commitEvicted": true,
         "pullRetained": true
       }
+    },
+    {
+      "step": "idempotent subscribe unsubscribe preserves later subscribers and pinning",
+      "sub1Calls": 0,
+      "sub2Calls": 1,
+      "liveSubRetainedUnderCap": true,
+      "evictedAfterLiveUnsub": true
+    },
+    {
+      "step": "facet revision ordering enforces epoch:seq monotonicity and rejects non-finite numbers",
+      "rejectedNotifications": 0,
+      "verdictAfterRejected": "ready",
+      "filesAfterRejected": 5,
+      "verdictAfterSeqAdvance": "needs-review",
+      "finalVerdict": "merged",
+      "finalFiles": 7,
+      "acceptedNotifications": 2
+    },
+    {
+      "step": "projection source.dispose() runs at most once on synchronous release during invalidation",
+      "zeroIdleDisposes": 1,
+      "defaultIdleDisposes": 1
     }
   ]
 }

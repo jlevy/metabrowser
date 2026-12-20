@@ -4339,23 +4339,23 @@
   }
 
   /**
-   * Decide whether *candidate* generation supersedes *current* on the same owning feed.
-   * Finite numbers and `<epoch>:<seq>` pairs are ordered monotonically; distinct opaque
-   * string tokens supersede one another.
+   * Decide whether *candidate* generation or facet revision supersedes *current*.
+   * Finite numbers and `<epoch>:<seq>` pairs are ordered monotonically, non-finite numbers
+   * (`NaN`, `Infinity`) are rejected, and distinct opaque string tokens supersede one another.
    *
    * @param {string | number | null} candidate
    * @param {string | number | null} current
    * @returns {boolean}
    */
   function isNewerGeneration(candidate, current) {
-    if (candidate === null) {
+    if (candidate === null || (typeof candidate === "number" && !Number.isFinite(candidate))) {
       return false;
     }
     if (current === null) {
       return true;
     }
     if (typeof candidate === "number" && typeof current === "number") {
-      return Number.isFinite(candidate) && Number.isFinite(current) && candidate > current;
+      return Number.isFinite(current) ? candidate > current : true;
     }
     if (typeof candidate === "string" && typeof current === "string") {
       const candMatch = GENERATION_PAIR_RE.exec(candidate);
@@ -4460,6 +4460,7 @@
      *   inFlightIsRefresh: boolean,
      *   epoch: number,
      *   invalidatedWhileHeld: boolean,
+     *   disposed: boolean,
      *   source: MetabrowserProjectionSource,
      * }} ActiveProjection
      */
@@ -4586,6 +4587,10 @@
 
     /** @param {ActiveProjection} proj */
     function disposeProjection(proj) {
+      if (proj.disposed) {
+        return;
+      }
+      proj.disposed = true;
       proj.epoch += 1;
       proj.inFlight = null;
       proj.inFlightIsRefresh = false;
@@ -4651,7 +4656,7 @@
         }
       }
 
-      for (const proj of activeProjections.values()) {
+      for (const proj of [...activeProjections.values()]) {
         if (proj.scope === targetScope) {
           proj.epoch += 1;
           proj.value = undefined;
@@ -4659,6 +4664,9 @@
           proj.error = null;
           proj.inFlight = null;
           proj.inFlightIsRefresh = false;
+          if (proj.refs > 0) {
+            proj.invalidatedWhileHeld = true;
+          }
           for (const listener of [...proj.listeners]) {
             try {
               listener();
@@ -4668,8 +4676,6 @@
           }
           if (proj.refs <= 0) {
             disposeProjection(proj);
-          } else {
-            proj.invalidatedWhileHeld = true;
           }
         }
       }
@@ -4796,27 +4802,13 @@
               ? options.facetRevisions[facetName]
               : generation;
           const prev = entry.facets.get(facetName);
-          if (prev && options.force !== true) {
-            if (revision === null) {
-              if (prev.revision !== null) {
-                // Do not clobber a versioned facet with an unversioned write unless forced.
-                continue;
-              }
-            } else if (prev.revision !== null) {
-              if (prev.revision === revision) {
-                // Identical revision token on an atomic facet lane: idempotent no-op, zero repaint.
-                continue;
-              }
-              if (
-                typeof revision === "number" &&
-                typeof prev.revision === "number" &&
-                Number.isFinite(revision) &&
-                Number.isFinite(prev.revision) &&
-                revision < prev.revision
-              ) {
-                continue;
-              }
-            }
+          if (
+            prev &&
+            options.force !== true &&
+            !(revision === null && prev.revision === null) &&
+            !isNewerGeneration(revision, prev.revision)
+          ) {
+            continue;
           }
           entry.facets.set(facetName, { value: facetValue, revision });
           changed = true;
@@ -4861,14 +4853,20 @@
         listeners = new Set();
         objectListeners.set(key, listeners);
       }
-      const wasEmpty = listeners.size === 0;
-      listeners.add(listener);
+      const bucket = listeners;
+      const wasEmpty = bucket.size === 0;
+      bucket.add(listener);
       if (wasEmpty) {
         evictableByType.get(ref.type)?.delete(key);
       }
+      let active = true;
       return () => {
-        listeners?.delete(listener);
-        if (listeners && listeners.size === 0) {
+        if (!active) {
+          return;
+        }
+        active = false;
+        bucket.delete(listener);
+        if (objectListeners.get(key) === bucket && bucket.size === 0) {
           objectListeners.delete(key);
           if (tables.get(ref.type)?.has(key)) {
             const evictable = evictableSetFor(ref.type);
@@ -5246,6 +5244,7 @@
           inFlightIsRefresh: false,
           epoch: 0,
           invalidatedWhileHeld: false,
+          disposed: false,
           source,
         };
         activeProjections.set(key, proj);

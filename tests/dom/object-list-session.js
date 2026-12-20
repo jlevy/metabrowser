@@ -28,7 +28,7 @@ class FakeNode {
     this.dataset = {};
     this.style = {};
     this.hidden = false;
-    this.scrollTop = 0;
+    this._scrollTop = 0;
     this.clientHeight = 200;
     this._text = "";
     this._classes = new Set();
@@ -55,6 +55,44 @@ class FakeNode {
   }
   set className(value) {
     this._classes = new Set(String(value).split(/\s+/).filter(Boolean));
+  }
+  get _layoutHeight() {
+    if (this.style.height) {
+      const parsed = Number.parseFloat(this.style.height);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+    if (
+      this.classList.contains("mb-object-item") ||
+      this.classList.contains("mb-object-section-heading") ||
+      this.classList.contains("mb-object-row-skeleton") ||
+      this.classList.contains("mb-object-empty")
+    ) {
+      return this._rectHeight;
+    }
+    return this.childNodes.reduce((sum, child) => sum + child._layoutHeight, 0);
+  }
+  get scrollHeight() {
+    if (this.childNodes.length === 0) {
+      return this.clientHeight;
+    }
+    return Math.max(
+      this.clientHeight,
+      this.childNodes.reduce((sum, child) => sum + child._layoutHeight, 0),
+    );
+  }
+  get scrollTop() {
+    return this._scrollTop;
+  }
+  set scrollTop(value) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) {
+      this._scrollTop = 0;
+      return;
+    }
+    const maxScrollTop = Math.max(0, this.scrollHeight - this.clientHeight);
+    this._scrollTop = Math.min(Math.max(0, numeric), maxScrollTop);
   }
   get isConnected() {
     let cur = this;
@@ -1048,6 +1086,71 @@ async function main() {
       childrenImmediatelyOnPending,
       nativeEnterPrevented,
       parentKeysDistinct,
+    });
+  }
+
+  // 9. Browser-accurate scrollTop clamping preserves live-prepend anchor near bottom (B1).
+  {
+    const doc = createFakeDocument();
+    const scroller = doc.createElement("div");
+    scroller.clientHeight = 150;
+    const container = doc.createElement("div");
+    scroller.appendChild(container);
+    doc.body.appendChild(scroller);
+    const store = createMockStore();
+    store.registerView("pull-request", "wide-row", {
+      describe: (obj) => ({ title: obj.title }),
+      paint(frame, desc) {
+        const span = frame.element.ownerDocument.createElement("span");
+        span.textContent = desc.title;
+        frame.slots.title.replaceChildren(span);
+        return {
+          update(next) {
+            span.textContent = next.title;
+          },
+          dispose() {},
+        };
+      },
+    });
+
+    const baseRows = Array.from({ length: 20 }, (_, i) => makePR(i + 1, `PR ${i + 1}`));
+    const col = createMockCollection(baseRows);
+    const handle = mod.mountList(container, {
+      collection: col,
+      store,
+      shape: "wide-row",
+      windowed: true,
+      rowEstimate: 50,
+      overscan: 1,
+      scrollRoot: scroller,
+    });
+
+    // Scroll all the way to the bottom: scrollHeight = 1000, clientHeight = 150, max scrollTop = 850.
+    // Anchor row at offset 850 is index 17 (id="18").
+    const preScrollHeight = scroller.scrollHeight;
+    scroller.scrollTop = 850;
+    scroller.dispatchEvent({ type: "scroll" });
+
+    // Prepend 5 rows (+250px): target anchored scrollTop is 1100, which exceeds old max 850.
+    // renderWindow() must grow DOM scrollHeight to 1250 BEFORE assigning scroller.scrollTop = 1100.
+    const added = Array.from({ length: 5 }, (_, i) => makePR(2000 + i, `Live ${i + 1}`));
+    col.emit([...added, ...baseRows]);
+
+    const postScrollHeight = scroller.scrollHeight;
+    const scrollTopAfterBottomPrepend = scroller.scrollTop;
+    const mountedIdsAfterBottomPrepend = handle.element.childNodes
+      .map((n) => n.dataset?.objectId)
+      .filter(Boolean);
+    handle.dispose();
+
+    steps.push({
+      step: "clamping scrollTop preserves anchor and viewport on live prepend near bottom",
+      preScrollHeight,
+      postScrollHeight,
+      scrollTopAfterBottomPrepend,
+      anchorMountedAtBottom: mountedIdsAfterBottomPrepend.includes("18"),
+      bottomRowsMounted:
+        mountedIdsAfterBottomPrepend.includes("19") && mountedIdsAfterBottomPrepend.includes("20"),
     });
   }
 

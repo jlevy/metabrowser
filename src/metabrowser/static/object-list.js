@@ -1265,11 +1265,12 @@ export function mountList(container, options) {
     return null;
   }
 
-  function readViewportBounds() {
+  /** @param {number} [scrollTopOverride] */
+  function readViewportBounds(scrollTopOverride) {
     if (!scrollRoot) {
       return { top: 0, bottom: 800 };
     }
-    const top = Math.max(0, scrollRoot.scrollTop || 0);
+    const top = Math.max(0, scrollTopOverride ?? (scrollRoot.scrollTop || 0));
     const height = scrollRoot.clientHeight > 0 ? scrollRoot.clientHeight : 600;
     return { top, bottom: top + height };
   }
@@ -1341,9 +1342,10 @@ export function mountList(container, options) {
   /**
    * Mount and reconcile the visible viewport window in O(log N + visible) using cached
    * entries and prefix sums. On scroll ticks (`patchExisting: false`), unchanged mounted rows
-   * are never re-described or re-painted.
+   * are never re-described or re-painted. When `scrollTop` is supplied, spacers and rows are
+   * reconciled first so DOM `scrollHeight` grows before `scrollRoot.scrollTop` is assigned.
    *
-   * @param {{patchExisting: boolean}} opts
+   * @param {{patchExisting: boolean, scrollTop?: number}} opts
    */
   function renderWindow(opts) {
     if (!virtualWindow || isEmptyState) {
@@ -1361,7 +1363,7 @@ export function mountList(container, options) {
     const orderedNodes = [];
 
     const state = model.state();
-    const bounds = readViewportBounds();
+    const bounds = readViewportBounds(opts.scrollTop);
     const slices = virtualWindow.range(bounds.top, bounds.bottom, [state.focused, state.current]);
     let spacerIndex = 0;
 
@@ -1416,6 +1418,13 @@ export function mountList(container, options) {
     }
 
     reconcileDomChildren(orderedNodes);
+    if (
+      opts.scrollTop !== undefined &&
+      scrollRoot &&
+      Math.abs(opts.scrollTop - scrollRoot.scrollTop) > 0.5
+    ) {
+      scrollRoot.scrollTop = opts.scrollTop;
+    }
     syncRowMarks();
 
     if (opts.patchExisting) {
@@ -1525,12 +1534,15 @@ export function mountList(container, options) {
         const entryKeys = cachedEntries.map((entry) => entry.key);
         virtualWindow.setKeys(entryKeys);
 
-        // Apply anchored `scrollTop` BEFORE computing `virtualWindow.range()` so large live
-        // prepends mount the post-anchor viewport in a single pass with zero blank frames.
+        // Compute the post-prepend anchored `scrollTop` and pass it into `renderWindow()` so
+        // DOM spacers/rows grow `scrollHeight` BEFORE `scrollRoot.scrollTop` is assigned,
+        // preventing CSSOM clamping on live prepends near the bottom of the list.
+        /** @type {number | undefined} */
+        let anchoredScrollTop;
         if (virtualAnchorKey !== null && scrollRoot) {
           const nextOff = virtualWindow.offset(virtualAnchorKey);
           if (nextOff !== null) {
-            const anchored =
+            anchoredScrollTop =
               nextOff > 0 &&
               typeof window !== "undefined" &&
               typeof window.metabrowser?.anchoredScrollTop === "function"
@@ -1541,13 +1553,10 @@ export function mountList(container, options) {
                     fallbackTop: scrollRoot.scrollTop,
                   })
                 : Math.max(0, nextOff + virtualAnchorOffset);
-            if (Math.abs(anchored - scrollRoot.scrollTop) > 0.5) {
-              scrollRoot.scrollTop = anchored;
-            }
           }
         }
 
-        renderWindow({ patchExisting: true });
+        renderWindow({ patchExisting: true, scrollTop: anchoredScrollTop });
         return;
       }
 

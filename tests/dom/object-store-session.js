@@ -1136,6 +1136,208 @@ async function main() {
     });
   }
 
+  // 10. Idempotent store.subscribe() unsubscribe preserves later live subscribers and cap pinning (B2).
+  {
+    const store = runtime.createObjectStore();
+    store.registerType("pull-request", { scope: "repository", maxEntries: 2 });
+    const pinnedItem = {
+      type: "pull-request",
+      id: "1",
+      href: "/pull/1",
+      title: "Pinned item",
+      updated_at: "2026-12-19T12:00:00Z",
+    };
+    store.put(pinnedItem);
+
+    let sub1Calls = 0;
+    let sub2Calls = 0;
+    const u1 = store.subscribe({ type: "pull-request", id: "1" }, () => {
+      sub1Calls += 1;
+    });
+    u1();
+
+    const u2 = store.subscribe({ type: "pull-request", id: "1" }, () => {
+      sub2Calls += 1;
+    });
+    // Double-calling u1() must neither delete u2's listener bucket nor mark key evictable.
+    u1();
+
+    store.put({
+      ...pinnedItem,
+      title: "Pinned item updated",
+      updated_at: "2026-12-19T12:05:00Z",
+    });
+
+    // Exceed maxEntries: 2; actively subscribed item 1 must stay pinned while unsubscribed entries evict.
+    store.put({
+      type: "pull-request",
+      id: "2",
+      href: "/pull/2",
+      title: "Item two",
+      updated_at: "2026-12-19T12:00:00Z",
+    });
+    store.put({
+      type: "pull-request",
+      id: "3",
+      href: "/pull/3",
+      title: "Item three",
+      updated_at: "2026-12-19T12:00:00Z",
+    });
+    const liveSubRetainedUnderCap = store.get({ type: "pull-request", id: "1" }) !== undefined;
+
+    // Once u2 unsubscribes, item 1 becomes evictable under cap (and double-calling u2 is a safe no-op).
+    u2();
+    u2();
+    store.put({
+      type: "pull-request",
+      id: "4",
+      href: "/pull/4",
+      title: "Item four",
+      updated_at: "2026-12-19T12:00:00Z",
+    });
+    store.put({
+      type: "pull-request",
+      id: "5",
+      href: "/pull/5",
+      title: "Item five",
+      updated_at: "2026-12-19T12:00:00Z",
+    });
+    const evictedAfterLiveUnsub = store.get({ type: "pull-request", id: "1" }) === undefined;
+
+    steps.push({
+      step: "idempotent subscribe unsubscribe preserves later subscribers and pinning",
+      sub1Calls,
+      sub2Calls,
+      liveSubRetainedUnderCap,
+      evictedAfterLiveUnsub,
+    });
+  }
+
+  // 11. Facet revision checks use isNewerGeneration() for <epoch>:<seq> ordering and NaN/Infinity rejection (B3).
+  {
+    const store = runtime.createObjectStore();
+    store.registerType("pull-request", { scope: "repository" });
+    const base = {
+      type: "pull-request",
+      id: "77",
+      href: "/pull/77",
+      title: "Facet ordering PR",
+      updated_at: "2026-12-19T12:00:00Z",
+    };
+
+    // Seed readiness via inherited `generation: "1:5"` and numeric changes at revision 5.
+    store.put(base, {
+      generation: "1:5",
+      facets: { readiness: { verdict: "ready" }, changes: { files: 5 } },
+      facetRevisions: { changes: 5 },
+    });
+
+    let notifCount = 0;
+    const unsub = store.subscribe({ type: "pull-request", id: "77" }, () => {
+      notifCount += 1;
+    });
+
+    // Stale <epoch>:<seq> (both inherited and explicit), identical pair, and NaN/Infinity must be rejected.
+    store.put(base, {
+      facetsOnly: true,
+      generation: "1:2",
+      facets: { readiness: { verdict: "stale-seq" } },
+    });
+    store.put(base, {
+      facetsOnly: true,
+      facets: { readiness: { verdict: "stale-epoch" } },
+      facetRevisions: { readiness: "0:99" },
+    });
+    store.put(base, {
+      facetsOnly: true,
+      facets: { readiness: { verdict: "same-rev" } },
+      facetRevisions: { readiness: "1:5" },
+    });
+    store.put(base, {
+      facetsOnly: true,
+      facets: { changes: { files: 999 }, readiness: { verdict: "nan-poison" } },
+      facetRevisions: { changes: Number.NaN, readiness: Number.NaN },
+    });
+    store.put(base, {
+      facetsOnly: true,
+      facets: { changes: { files: 888 } },
+      facetRevisions: { changes: Number.POSITIVE_INFINITY },
+    });
+    const afterRejected = store.get({ type: "pull-request", id: "77" });
+    const rejectedNotifications = notifCount;
+
+    // Newer <epoch>:<seq> (same epoch higher seq, then higher epoch lower seq) and higher finite number succeed.
+    store.put(base, {
+      facetsOnly: true,
+      generation: "1:6",
+      facets: { readiness: { verdict: "needs-review" } },
+    });
+    const verdictAfterSeqAdvance = store.get({ type: "pull-request", id: "77" })?.readiness
+      ?.verdict;
+    store.put(base, {
+      facetsOnly: true,
+      facets: { readiness: { verdict: "merged" }, changes: { files: 7 } },
+      facetRevisions: { readiness: "2:0", changes: 6 },
+    });
+    const afterAccepted = store.get({ type: "pull-request", id: "77" });
+    unsub();
+
+    steps.push({
+      step: "facet revision ordering enforces epoch:seq monotonicity and rejects non-finite numbers",
+      rejectedNotifications,
+      verdictAfterRejected: afterRejected?.readiness?.verdict ?? null,
+      filesAfterRejected: afterRejected?.changes?.files ?? null,
+      verdictAfterSeqAdvance,
+      finalVerdict: afterAccepted?.readiness?.verdict ?? null,
+      finalFiles: afterAccepted?.changes?.files ?? null,
+      acceptedNotifications: notifCount - rejectedNotifications,
+    });
+  }
+
+  // 12. Projection source.dispose() runs at most once even with maxIdleProjections: 0 and sync release during invalidateScope() (B4).
+  {
+    let zeroIdleDisposes = 0;
+    const zeroIdleStore = runtime.createObjectStore({ maxIdleProjections: 0 });
+    zeroIdleStore.registerProjection("ephemeral", () => ({
+      scope: "revision",
+      read: () => Promise.resolve({ ok: true }),
+      dispose() {
+        zeroIdleDisposes += 1;
+      },
+    }));
+    const hZero = zeroIdleStore.projection({ name: "ephemeral" });
+    await turn();
+    hZero.subscribe(() => {
+      hZero.release();
+    });
+    zeroIdleStore.invalidateScope("revision");
+    zeroIdleStore.invalidateScope("revision");
+    hZero.release();
+
+    let defaultIdleDisposes = 0;
+    const defaultStore = runtime.createObjectStore();
+    defaultStore.registerProjection("ephemeral", () => ({
+      scope: "revision",
+      read: () => Promise.resolve({ ok: true }),
+      dispose() {
+        defaultIdleDisposes += 1;
+      },
+    }));
+    const hDefault = defaultStore.projection({ name: "ephemeral" });
+    await turn();
+    hDefault.subscribe(() => {
+      hDefault.release();
+    });
+    defaultStore.invalidateScope("revision");
+    hDefault.release();
+
+    steps.push({
+      step: "projection source.dispose() runs at most once on synchronous release during invalidation",
+      zeroIdleDisposes,
+      defaultIdleDisposes,
+    });
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

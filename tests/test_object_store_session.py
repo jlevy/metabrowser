@@ -180,3 +180,38 @@ def test_projection_refresh_during_read_idle_eviction_collection_invalidation_an
         "commitEvicted": True,
         "pullRetained": True,
     }
+
+
+def test_subscribe_unsubscribe_is_idempotent_and_preserves_later_subscribers(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps["idempotent subscribe unsubscribe preserves later subscribers and pinning"]
+    assert step["sub1Calls"] == 0
+    assert step["sub2Calls"] == 1
+    assert step["liveSubRetainedUnderCap"] is True
+    assert step["evictedAfterLiveUnsub"] is True
+
+
+def test_facet_revision_ordering_handles_epoch_seq_and_rejects_non_finite(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "facet revision ordering enforces epoch:seq monotonicity and rejects non-finite numbers"
+    ]
+    assert step["rejectedNotifications"] == 0
+    assert step["verdictAfterRejected"] == "ready"
+    assert step["filesAfterRejected"] == 5
+    assert step["verdictAfterSeqAdvance"] == "needs-review"
+    assert step["finalVerdict"] == "merged"
+    assert step["finalFiles"] == 7
+    assert step["acceptedNotifications"] == 2
+
+
+def test_projection_dispose_is_at_most_once_on_sync_release_during_invalidation(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "projection source.dispose() runs at most once on synchronous release during invalidation"
+    ]
+    assert step["zeroIdleDisposes"] == 1
+    assert step["defaultIdleDisposes"] == 1

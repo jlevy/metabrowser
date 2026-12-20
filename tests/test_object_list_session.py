@@ -139,3 +139,14 @@ def test_interactive_target_guards_single_focus_callback_jk_pending_and_href_saf
     assert step["childrenImmediatelyOnPending"] == 0
     assert step["nativeEnterPrevented"] is False
     assert step["parentKeysDistinct"] is True
+
+
+def test_clamping_scroll_top_preserves_anchor_on_bottom_prepend(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps["clamping scrollTop preserves anchor and viewport on live prepend near bottom"]
+    assert step["preScrollHeight"] == 1000
+    assert step["postScrollHeight"] == 1250
+    assert step["scrollTopAfterBottomPrepend"] == 1100
+    assert step["anchorMountedAtBottom"] is True
+    assert step["bottomRowsMounted"] is True
