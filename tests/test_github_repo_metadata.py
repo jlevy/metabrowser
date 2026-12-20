@@ -1253,6 +1253,49 @@ def test_publish_repo_metadata_rejects_older_observed_at_writers(
     )
     assert kept_after_fail is not None and kept_after_fail.last_refresh.outcome == "succeeded"
 
+    # An expired older rate_limited stamp is rejected; an active older rate_limited stamp
+    # commits its hold without rewinding observed_at backwards.
+    expired_rate = PullRefreshStamp(
+        outcome="rate_limited",
+        message="expired hold",
+        at=older_at,
+        reset_at=utc_stamp(FETCHED_AT - timedelta(seconds=60)),
+        reader=reader,
+    )
+    assert (
+        publish_repo_metadata(
+            repository,
+            reader=reader,
+            payload=None,
+            revision="",
+            stamp=expired_rate,
+        )
+        is False
+    )
+    active_rate = PullRefreshStamp(
+        outcome="rate_limited",
+        message="active hold",
+        at=older_at,
+        reset_at=utc_stamp(FETCHED_AT + timedelta(seconds=3600)),
+        reader=reader,
+    )
+    assert (
+        publish_repo_metadata(
+            repository,
+            reader=reader,
+            payload=None,
+            revision="",
+            stamp=active_rate,
+        )
+        is True
+    )
+    kept_after_rate = read_repo_metadata(
+        repository.home, repository.slug, repository.source, reader=reader
+    )
+    assert kept_after_rate is not None
+    assert kept_after_rate.last_refresh.outcome == "rate_limited"
+    assert kept_after_rate.observed_at == newer_at
+
     # A rate_limited stamp is still honored so shared rate-limit holds are never dropped.
     rate_stamp = PullRefreshStamp(
         outcome="rate_limited",

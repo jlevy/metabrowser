@@ -976,14 +976,15 @@ def publish_repo_metadata(
                 with contextlib.suppress(ValueError):
                     existing_stamp = PullRefreshStamp.model_validate_json(existing_raw[4])
             held = _UNWRITTEN.last_refresh(home, repository.source, existing_stamp)
-            if (
-                pull_list.rate_limit_holds(held, now=pull_list.utc_now())
-                and stamp.outcome != "rate_limited"
-            ):
+            now_utc = pull_list.utc_now()
+            active_rate_hold = stamp.outcome == "rate_limited" and pull_list.rate_limit_holds(
+                stamp, now=now_utc
+            )
+            if pull_list.rate_limit_holds(held, now=now_utc) and not active_rate_hold:
                 return False, False, []
             if (
                 existing_raw is not None
-                and stamp.outcome != "rate_limited"
+                and not active_rate_hold
                 and _is_strictly_newer_timestamp(existing_raw[5], stamp.at)
             ):
                 return False, False, []
@@ -1046,6 +1047,12 @@ def publish_repo_metadata(
                 final_revision = ""
                 final_payload_json = ""
 
+            observed_at = (
+                existing_raw[5]
+                if existing_raw is not None
+                and _is_strictly_newer_timestamp(existing_raw[5], stamp.at)
+                else stamp.at
+            )
             db.execute(
                 "INSERT OR REPLACE INTO repo_metadata("
                 "reader, source, revision, payload_json, stamp_json, observed_at"
@@ -1056,7 +1063,7 @@ def publish_repo_metadata(
                     final_revision,
                     final_payload_json,
                     stamp_json,
-                    stamp.at,
+                    observed_at,
                 ),
             )
             return True, False, replaced
