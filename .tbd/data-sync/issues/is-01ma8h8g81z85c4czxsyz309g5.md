@@ -5,7 +5,7 @@ title: "Pulse Phase 1 Layer 2: GitHub repo_metadata WAL table (CATALOG_SCHEMA = 
 kind: feature
 status: in_progress
 priority: 1
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
@@ -17,10 +17,12 @@ dependencies:
   - type: blocks
     target: is-01ma8h8gqdkqwgkfrfwvynbvxd
 parent_id: is-01ma7gv679da694p7ks1j1987b
+child_order_hints:
+  - is-01ma8wpedymmp1sewnsmmc5cz7
 hold: null
 hold_until: null
 created_at: 2026-12-20T01:32:33.408Z
-updated_at: 2026-12-20T04:14:02.640Z
+updated_at: 2026-12-20T04:52:24.637Z
 started_at: 2026-12-20T02:09:59.624Z
 ---
 Extend unified WAL sources/<slug>/pulls/catalog.sqlite3 to CATALOG_SCHEMA = 7 with repo_metadata (+ ProviderBlobStore for oversized release notes); implement builtin_plugins/github/repo_metadata.py using 1-point RepoPulseMeta GraphQL query under gh_budget.py; mount offline GET /api/plugin/github/repo-metadata and async 202 POST /api/plugin/github/repo-metadata-refresh; wire clear_pulls, test_github_route_table.py, test_github_drawn_from_disk.py, goldens, parity rows, and arch-plugin-github.md.

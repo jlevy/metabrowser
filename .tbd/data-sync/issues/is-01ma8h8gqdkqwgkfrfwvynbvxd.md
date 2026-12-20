@@ -5,7 +5,7 @@ title: "Pulse Phase 1 Layer 3: Root header standing (RP-3) and Repository Pulse 
 kind: feature
 status: in_progress
 priority: 1
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
@@ -15,10 +15,12 @@ delegate: antigravity-f9c9953b@192.168.2.128
 labels: []
 dependencies: []
 parent_id: is-01ma7gv679da694p7ks1j1987b
+child_order_hints:
+  - is-01ma8xan0np5c44tz1xat5qerr
 hold: null
 hold_until: null
 created_at: 2026-12-20T01:32:33.900Z
-updated_at: 2026-12-20T04:14:03.053Z
+updated_at: 2026-12-20T05:03:26.739Z
 started_at: 2026-12-20T02:38:24.621Z
 ---
 Add repository standing line (badges, stars, forks, watchers, license, latest release, default-branch CI, reserved line-unit slot) to root .view-header; register repo.pulse in mb.folderOverview above expanded File Overview (RP-1=B) wired natively to mb.objects and mb.objects.projection, static/refresh-plan.js, and counterpart.py; add wide-band right rail, CSS cadence sparkline, Top 5 Contributors & Recent Commits/PRs compact previews, browserless DOM sessions, headless Chrome light/dark no-shift/avatar tests, 0 eager bytes added, parity rows, and changelog.
