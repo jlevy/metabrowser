@@ -5,8 +5,12 @@ title: "Pulse Phase 1 Layer 1: Measurement gate, PulseIndexService, and GET /api
 kind: feature
 status: in_progress
 priority: 1
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1134
+    at: 2026-12-20T04:14:02.224Z
 delegate: antigravity-f9c9953b@192.168.2.128
 labels: []
 dependencies:
@@ -16,7 +20,7 @@ parent_id: is-01ma7gv679da694p7ks1j1987b
 hold: null
 hold_until: null
 created_at: 2026-12-20T01:32:32.903Z
-updated_at: 2026-12-20T01:32:49.387Z
+updated_at: 2026-12-20T04:14:02.226Z
 started_at: 2026-12-20T01:32:49.386Z
 ---
 Benchmark single-pass git log header walks and net git diff --shortstat across small/medium/large repos; implement src/metabrowser/git/pulse.py (PulseIndexService single-flight background indexer with fast-forward old_tip..new_tip incremental updates, ref_state memoization, build_scoped_etag, shallow detection, default vs all-branch tallies, cadence buckets, weekday array, active branches, top contributors, bounded net churn) and mount GET /api/git/pulse with sync=1, goldens, parity rows, and arch-git.md updates.
