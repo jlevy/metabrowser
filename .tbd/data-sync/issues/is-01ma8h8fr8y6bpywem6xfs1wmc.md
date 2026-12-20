@@ -3,9 +3,9 @@ type: is
 id: is-01ma8h8fr8y6bpywem6xfs1wmc
 title: "Pulse Phase 1 Layer 1: Measurement gate, PulseIndexService, and GET /api/git/pulse"
 kind: feature
-status: in_progress
+status: closed
 priority: 1
-version: 6
+version: 7
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
@@ -22,8 +22,13 @@ child_order_hints:
   - is-01ma91bz2zhn6qn423rdrt95xd
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-20T01:32:32.903Z
-updated_at: 2026-12-20T06:14:04.126Z
+updated_at: 2026-12-20T20:22:50.269Z
 started_at: 2026-12-20T01:32:49.386Z
+closed_at: 2026-12-20T20:22:50.269Z
+close_reason: "Merged in PR #1134 via Formal Stack #1137 into main (e7f6c55)."
+resolution: null
+duplicate_of: null
 ---
 Benchmark single-pass git log header walks and net git diff --shortstat across small/medium/large repos; implement src/metabrowser/git/pulse.py (PulseIndexService single-flight background indexer with fast-forward old_tip..new_tip incremental updates, ref_state memoization, build_scoped_etag, shallow detection, default vs all-branch tallies, cadence buckets, weekday array, active branches, top contributors, bounded net churn) and mount GET /api/git/pulse with sync=1, goldens, parity rows, and arch-git.md updates.
