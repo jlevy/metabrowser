@@ -669,10 +669,17 @@ global.window = { METABROWSER_SETTINGS: {} };
     filesToggle.attributes["aria-expanded"],
   );
 
+  filesPanel.hidden = true;
   contextListener({ ...envelope, readme_search_truncated: true });
   await new Promise((resolve) => setImmediate(resolve));
   check("same-key update", updateCount === 1, String(updateCount));
   check("same-key update keeps the mounted panel active", summaryMountSignal.aborted === false);
+  check(
+    "same-key update preserves a self-hidden panel slot",
+    filesPanel.hidden === true,
+    String(filesPanel.hidden),
+  );
+  filesPanel.hidden = false;
   activeListener(false);
   contextListener({ ...envelope, readme_search_truncated: false });
   await new Promise((resolve) => setImmediate(resolve));

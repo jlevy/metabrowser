@@ -1906,13 +1906,33 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       pinStale,
     });
 
+    const slot = container.closest(".folder-overview-panel");
     if (desc.state === "not_repo") {
-      const slot = container.closest(".folder-overview-panel");
       if (slot instanceof HTMLElement) {
         slot.hidden = true;
       }
+      noticeSlot.replaceChildren();
+      noticeSlot.hidden = true;
+      aboutEl.replaceChildren();
+      aboutEl.hidden = true;
+      railEl.replaceChildren();
+      railEl.hidden = true;
+      historyEl.replaceChildren();
+      contributorsList.replaceChildren();
+      activityList.replaceChildren();
+      contributorCache.clear();
+      digestEl.hidden = true;
+      lastNoticeSig = "";
+      lastAboutSig = "";
+      lastRailSig = "";
+      lastHistorySig = "";
+      lastContributorsSig = "";
+      lastActivitySig = "";
       resolveInitial();
       return;
+    }
+    if (slot instanceof HTMLElement) {
+      slot.hidden = false;
     }
 
     paintNotice(desc.metadataStatus);
@@ -1995,6 +2015,9 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
   return Object.freeze({
     dispose,
     ready,
+    update() {
+      repaint();
+    },
     async refresh() {
       /** @type {Promise<unknown>[]} */
       const jobs = [pulseHandle.refresh().catch(() => undefined)];

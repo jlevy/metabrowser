@@ -179,7 +179,6 @@ export function mountOverview(container, initialContext, mb, registry) {
       publishPrintState(container, records, mb);
       return;
     }
-    record.slot.hidden = false;
     if (record.mounted && record.key === result.key && (!reread || record.handle?.refresh)) {
       try {
         await record.handle?.update?.(context, result.data);
@@ -193,6 +192,7 @@ export function mountOverview(container, initialContext, mb, registry) {
       }
       return;
     }
+    record.slot.hidden = false;
     disposeMount(record);
     record.body.replaceChildren();
     record.key = result.key;
