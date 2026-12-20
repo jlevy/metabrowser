@@ -5,7 +5,7 @@ version = "0.0.1"
 sdk_version = "0.8"
 # The Overview's README panel is the Markdown plugin's rendered document.
 requires = ["markdown"]
-extra_styles = ["overview.css", "file_type_summary.css"]
+extra_styles = ["overview.css", "file_type_summary.css", "pulse.css"]
 
 # `folder` is the directory kind. A manifest [[kind]] predicate cannot
 # express "the path is a directory" — the kind assignment happens in

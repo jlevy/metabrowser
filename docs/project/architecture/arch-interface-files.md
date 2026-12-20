@@ -402,10 +402,14 @@ Overview is one vertically ordered composition surface, not a fixed page templat
 Its panel registry lets a capability contribute a region without knowing which other
 regions are installed:
 
-- **File Overview** is the required panel for every folder and starts expanded.
-  It carries the rollup controls, the totals, and the detailed type distribution as one
-  section.
-- **README** is a content panel only when a direct-child README exists.
+- **Repository Pulse** (`repo.pulse`, `order: -10`) is a summary panel on Git repository
+  roots (local and GitHub) and starts expanded above File Overview.
+  It hides on plain folders and subfolders without issuing pulse or metadata requests.
+- **File Overview** (`folder.file-overview`) is the required panel for every folder and
+  starts expanded. It carries the rollup controls, the totals, and the detailed type
+  distribution as one section.
+- **README** (`folder.readme`) is a content panel only when a direct-child README
+  exists.
 - License and other future panels use the same contribution contract and appear only
   when applicable.
 
@@ -414,7 +418,9 @@ failure isolation, and disposal.
 Panels own only their data and internal rendering.
 They must not query sibling DOM, reserve ad hoc margins for another panel, or create a
 second preview scroll owner.
-Named placement bands establish broad order; stable panel IDs break ties, so
+Named placement bands (`summary`, `content`, `supplemental`) establish broad order;
+optional finite numeric `order` values (default `0`, validated in
+`overview-registry.js`) order panels within a band; and stable panel IDs break ties, so
 asynchronous resolution and plugin load timing never rearrange the page.
 
 Every contribution is a labelled semantic section.
@@ -422,8 +428,8 @@ The composer renders the label as a visible, document-aligned
 [section heading](../../design-system.md#section-headings) above the panel body.
 Collapsible headings contain the shared section-disclosure trigger, with its gray
 trailing chevron and unchanged heading typography.
-File Overview and README start expanded.
-Both collapse in place without disposing their mounted contents.
+Repository Pulse, File Overview, and README start expanded and collapse independently in
+place without disposing their mounted contents.
 File Overview uses the stable internal panel ID `folder.file-overview`. It owns the only
 Overview control row; shared state applies those choices to its own bodies and to
 Treemap.

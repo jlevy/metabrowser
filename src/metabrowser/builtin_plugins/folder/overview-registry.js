@@ -1,7 +1,7 @@
 export const PLACEMENT_ORDER = Object.freeze({ summary: 0, content: 1, supplemental: 2 });
 const PRESENTATIONS = new Set(["surface", "document"]);
 /** @typedef {{message: string, retryable: boolean}} PanelErrorClassification */
-/** @typedef {{label: string, placement: "summary" | "content" | "supplemental", presentation: "surface" | "document", resolve: (...args: Array<any>) => any, mount: (...args: Array<any>) => any, required?: boolean, printable?: boolean, collapsible?: boolean, defaultExpanded?: boolean, classifyError?: (error: unknown) => PanelErrorClassification}} PanelSpec */
+/** @typedef {{label: string, placement: "summary" | "content" | "supplemental", presentation: "surface" | "document", resolve: (...args: Array<any>) => any, mount: (...args: Array<any>) => any, order?: number, required?: boolean, printable?: boolean, collapsible?: boolean, defaultExpanded?: boolean, classifyError?: (error: unknown) => PanelErrorClassification}} PanelSpec */
 /** @typedef {Readonly<PanelSpec & {id: string}>} PanelDescriptor */
 
 /** @param {string} id */
@@ -28,6 +28,12 @@ export function validatePanelSpec(spec) {
   if (typeof spec.resolve !== "function" || typeof spec.mount !== "function") {
     throw new TypeError("panel spec requires resolve and mount functions");
   }
+  if (
+    spec.order !== undefined &&
+    (typeof spec.order !== "number" || !Number.isFinite(spec.order))
+  ) {
+    throw new TypeError("panel order must be a finite number");
+  }
   if (spec.required !== undefined && typeof spec.required !== "boolean") {
     throw new TypeError("panel required must be boolean");
   }
@@ -49,6 +55,7 @@ export function validatePanelSpec(spec) {
 export function comparePanels(left, right) {
   return (
     PLACEMENT_ORDER[left.placement] - PLACEMENT_ORDER[right.placement] ||
+    (left.order ?? 0) - (right.order ?? 0) ||
     left.id.localeCompare(right.id)
   );
 }

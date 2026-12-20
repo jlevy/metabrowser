@@ -1,0 +1,380 @@
+---
+cwd: ../..
+sandbox: false
+env:
+  TZ: "UTC"
+---
+# Golden Test: Root View-Header Repository Standing and Repository Pulse Overview Panel
+
+The root `.view-header` standing line (`RP-3 = A`, `static/view-header.js` and
+`static/plugin-sdk-views.js`) and the `Repository Pulse` Overview panel (`RP-1 = B`,
+`builtin_plugins/folder/repo-pulse-panel.js`, ordered ahead of `File Overview` via
+`overview-registry.js`) share one `"git-pulse"` (`revision`-scoped) and one
+`"repo-metadata"` (`repository`-scoped) projection in `mb.objects`. This browserless
+session pins compact count formatting, standing badge/license/release/CI description and
+provisional honesty, deterministic panel `order` sorting, pure local-Git vs GitHub pulse
+descriptions, single-POST background refresh, idempotent same-revision updates,
+image-preserving repaints, pin-switch scope isolation, and plain-folder zero-request
+exclusion on the exact production modules.
+
+```console
+$ node tests/dom/repo-pulse-session.js
+{
+  "steps": [
+    {
+      "step": "root header describeRepoStanding and compact counts",
+      "githubRootCheck": {
+        "root": true,
+        "subfolder": false,
+        "none": false
+      },
+      "compactSamples": [
+        [
+          0,
+          "0"
+        ],
+        [
+          42,
+          "42"
+        ],
+        [
+          999,
+          "999"
+        ],
+        [
+          1000,
+          "1k"
+        ],
+        [
+          12400,
+          "12.4k"
+        ],
+        [
+          1250000,
+          "1.3M"
+        ]
+      ],
+      "ready": {
+        "mode": "ready",
+        "badges": [
+          "Public:muted",
+          "Archived:warning",
+          "Template:muted"
+        ],
+        "forkParent": {
+          "name": "upstream/demo",
+          "url": "https://github.com/upstream/demo"
+        },
+        "counters": [
+          {
+            "key": "stars",
+            "display": "12.4k",
+            "label": "stars",
+            "tooltip": "12,400 stars"
+          },
+          {
+            "key": "forks",
+            "display": "342",
+            "label": "forks",
+            "tooltip": null
+          },
+          {
+            "key": "watchers",
+            "display": "1.1k",
+            "label": "watchers",
+            "tooltip": "1,050 watchers"
+          }
+        ],
+        "license": {
+          "label": "MIT",
+          "spdxId": "MIT",
+          "href": "/view/LICENSE",
+          "tooltip": "MIT License"
+        },
+        "latestReleaseTag": "v1.2.0",
+        "ci": {
+          "state": "success",
+          "label": "Passing",
+          "tone": "success",
+          "icon": "circleCheck"
+        }
+      },
+      "unsafeAndFailure": {
+        "forkUrl": null,
+        "releaseHref": null,
+        "licenseLabel": "Custom License",
+        "licenseSpdx": null,
+        "ci": {
+          "state": "failure",
+          "label": "Failing",
+          "tone": "error",
+          "icon": "circleX"
+        },
+        "singularStar": "star"
+      },
+      "pendingCiTone": "warning",
+      "provisionalModes": {
+        "pendingCold": "pending",
+        "pendingCounters": 0,
+        "quietSignedOut": "quiet",
+        "quietCounters": 0,
+        "hiddenLocal": "hidden"
+      },
+      "renderedContainsSvgAndSummaryNumber": true
+    },
+    {
+      "step": "panel order and pure describeRepoPulse (local Git vs GitHub)",
+      "ordered": [
+        "repo.pulse",
+        "folder.file-overview",
+        "folder.readme"
+      ],
+      "rejectedOrder": true,
+      "timeframeSample": {
+        "label": "Nov 2024 – Dec 2024",
+        "duration": "43 days"
+      },
+      "communityFiles": [
+        [
+          "License",
+          "/view/LICENSE"
+        ],
+        [
+          "Contributing",
+          "/view/CONTRIBUTING.md"
+        ],
+        [
+          "Security",
+          "/view/SECURITY.md"
+        ],
+        [
+          "Code of Conduct",
+          "/view/CODE_OF_CONDUCT.md"
+        ]
+      ],
+      "local": {
+        "state": "ready",
+        "commitsDefault": 10,
+        "commitsAll": 14,
+        "showAllCommits": true,
+        "shallowSince": "2024-06-01",
+        "counts": [
+          "branches:3",
+          "tags:2"
+        ],
+        "cadenceHeights": [
+          67,
+          0,
+          100
+        ],
+        "cadenceFirstTip": "Nov 11 – Nov 18, 2024: 4 commits (2 authors)",
+        "contributorCount": 5,
+        "contributorsTotal": 7,
+        "recentKinds": [
+          "commit:add pulse panel",
+          "branch:Branch feature"
+        ],
+        "metadataNotice": false
+      },
+      "github": {
+        "description": "Fast offline-first repository browser.",
+        "homepage": {
+          "url": "https://example.com/demo",
+          "label": "example.com/demo"
+        },
+        "topics": [
+          "git",
+          "python"
+        ],
+        "hasRail": true,
+        "counts": [
+          "branches:3:none",
+          "tags:2:none",
+          "releases:3:https://github.com/octo/demo/releases",
+          "pulls:2:/pulls",
+          "issues:5:https://github.com/octo/demo/issues"
+        ],
+        "recentKinds": [
+          "pull:/pull/41",
+          "commit:/commit/abcdef1234567890abcdef1234567890abcdef12",
+          "release:https://github.com/octo/demo/releases/tag/v1.2.0",
+          "branch:/commit/1111111234567890abcdef1234567890abcdef12"
+        ]
+      },
+      "failureNotice": {
+        "showNotice": true,
+        "severity": "error",
+        "actionLabel": "Retry"
+      },
+      "signedOutNotice": false
+    },
+    {
+      "step": "live shared projections, polling, idempotent repaint, image preservation, pin switch, plain folder",
+      "sharedNoDuplicatePost": true,
+      "initialGetBeforeAutoPost": true,
+      "gitPulsePolledToReady": true,
+      "idempotentSameRevisionDelta": 0,
+      "standingContains124kBefore": true,
+      "standingContains125kAfter": true,
+      "avatarImgPreserved": true,
+      "repoStillCachedAfterPin": 12500,
+      "contributorEvictedAfterPin": true,
+      "pulseRefetchedAfterPin": true,
+      "metaNotRefetchedAfterPin": true,
+      "subfolderResolved": null,
+      "plainFolderResolved": null,
+      "plainFolderExtraRequests": 0
+    },
+    {
+      "step": "A1: 409 pin_changed stops unbounded fetch loop and deduplicates pin-changed events",
+      "requestsAfterInitial409": 1,
+      "requestsAfterDuplicateEvent": 1,
+      "hasChangedFlag": true,
+      "renderedErrorWithoutLoading": true,
+      "errorHasRetryButton": false,
+      "duplicatePinInvalidationNotifications": 0
+    },
+    {
+      "step": "A2: repo-metadata refresh() wakes on cancelWork() during poll sleep and next refresh succeeds",
+      "firstOutcome": "settled",
+      "secondOutcome": "settled",
+      "starsAfterSecondRefresh": 250,
+      "freshnessAfterSecondRefresh": "current"
+    },
+    {
+      "step": "A3: onIdle()/re-acquire handles aborted read, mid-poll indexing/refreshing, and aborted cold POST",
+      "sub1Settled": {
+        "calls": 2,
+        "freshnessOnReacquire": "pending",
+        "freshnessAfterSettled": "current",
+        "commits": 10
+      },
+      "sub2Resumed": {
+        "idlePollsWhileAway": {
+          "git": 1,
+          "meta": 1
+        },
+        "gitStateAfterReturn": "ready",
+        "metaStarsAfterReturn": 777
+      },
+      "sub3Recovered": {
+        "postAttempts": 2,
+        "starsAfterReturn": 999
+      }
+    },
+    {
+      "step": "A4: HTTP 500 surfaces error+Retry on Repository Pulse and quiet fallback on standing, recovering on retry",
+      "during500": {
+        "standingMode": "quiet",
+        "hasLoadingSkeleton": false,
+        "hasPulseError": true,
+        "pulseRetryText": "Retry",
+        "hasMetaNotice": true,
+        "metaRetryText": "Retry"
+      },
+      "afterRecovery": {
+        "standingMode": "ready",
+        "standingHas124k": true,
+        "hasPulseError": false,
+        "hasMetaNotice": false,
+        "hasCommitsBtn": true
+      }
+    },
+    {
+      "step": "A5-A9: topic cap, Treemap standing refresh & coalescing, href/tally/openCount hygiene, row replacement",
+      "a7": {
+        "latestCommitFallbackHref": "/commit/deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+        "contributorFallbackHref": "/view/#contributor=git%3Au1",
+        "safePullHrefsOnly": [
+          "/pull/4"
+        ],
+        "openPullsOmittedWithoutStanding": true,
+        "contributorsHeadingHasTally": true,
+        "activityHeadingHasTally": false
+      },
+      "a5": {
+        "totalTopicChipsRendered": 7,
+        "moreChipText": "+4 more",
+        "moreChipTip": "topic-7, topic-8, topic-9, topic-10"
+      },
+      "a6": {
+        "standingBefore124k": true,
+        "standingAfter125k": true,
+        "vcRefreshOutcome": true,
+        "treemapRefreshes": 2,
+        "postsAfterTreemapOnlyRefresh": 1,
+        "coalescedAddedOnePost": true
+      },
+      "a9": {
+        "rowOrderIds": [
+          "git:u1",
+          "git:u2"
+        ],
+        "secondContributorImgPreserved": true
+      }
+    },
+    {
+      "step": "B1-B2: failed refresh on unsettled snapshots preserves Retry/quiet fallback and maxPolls fails cleanly",
+      "afterRetryStill500": {
+        "calls": {
+          "git": 2,
+          "metaGet": 1,
+          "metaPost": 2
+        },
+        "pulseFreshness": "stale",
+        "pulseErrorHas500": true,
+        "metaFreshness": "stale",
+        "metaErrorHas500": true,
+        "standingMode": "quiet",
+        "hasMetaNotice": true,
+        "metaRetryText": "Retry",
+        "hasLoadingSkeleton": false,
+        "hasPulseError": true,
+        "pulseRetryText": "Retry"
+      },
+      "afterRefreshPoll500": {
+        "calls": {
+          "git": 3,
+          "metaGet": 2,
+          "metaPost": 3
+        },
+        "metaFreshness": "stale",
+        "metaErrorHas500": true,
+        "standingMode": "quiet",
+        "hasMetaNotice": true,
+        "metaRetryText": "Retry"
+      },
+      "afterMaxPolls": {
+        "calls": {
+          "git": 3,
+          "metaGet": 3,
+          "metaPost": 0
+        },
+        "pulseFreshness": "error",
+        "pulseErrorTimedOut": true,
+        "metaFreshness": "error",
+        "metaErrorTimedOut": true,
+        "standingMode": "quiet",
+        "hasLoadingSkeleton": false,
+        "hasPulseError": true,
+        "pulseRetryText": "Retry",
+        "hasMetaNotice": true,
+        "metaRetryText": "Retry"
+      },
+      "afterRefreshMaxPolls": {
+        "calls": {
+          "git": 3,
+          "metaGet": 5,
+          "metaPost": 1
+        },
+        "metaFreshness": "stale",
+        "metaErrorTimedOut": true,
+        "standingMode": "quiet",
+        "hasMetaNotice": true,
+        "metaRetryText": "Retry"
+      }
+    }
+  ]
+}
+? 0
+```

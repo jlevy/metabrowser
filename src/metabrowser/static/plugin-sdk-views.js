@@ -2372,6 +2372,42 @@
     arrowUpRight:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>',
   };
+  /* Lucide 1.17.0 glyphs for repository standing and Repository Pulse surfaces. */
+  const pulseGlyphs = Object.freeze({
+    star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg>', // Lucide `star`
+    gitFork: // Lucide `git-fork`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg>',
+    eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>', // Lucide `eye`
+    scale: // Lucide `scale`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></svg>',
+    tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>', // Lucide `tag`
+    gitCommitHorizontal: // Lucide `git-commit-horizontal`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/></svg>',
+    gitBranch: // Lucide `git-branch`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
+    circleCheck: // Lucide `circle-check`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>',
+    circleX: // Lucide `circle-x`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>',
+    clock: // Lucide `clock`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>',
+  });
+
+  /**
+   * Look up an on-demand SVG glyph for repository standing and pulse surfaces.
+   *
+   * @param {string} name
+   * @returns {string}
+   */
+  function pulseGlyph(name) {
+    if (Object.hasOwn(pulseGlyphs, name)) {
+      return pulseGlyphs[/** @type {keyof typeof pulseGlyphs} */ (name)];
+    }
+    if (Object.hasOwn(destinationGlyphs, name)) {
+      return destinationGlyphs[/** @type {keyof typeof destinationGlyphs} */ (name)];
+    }
+    return "";
+  }
   /** @typedef {"github" | "issue" | "pull" | "file"} LinkMarkKind */
   /** @typedef {{node: HTMLElement, pair?: HTMLSpanElement, leading?: boolean, kind?: LinkMarkKind, svg?: string, supplied?: Element, href?: string | null}} LinkMark */
   /** @type {WeakMap<HTMLElement, LinkMark>} */
@@ -2902,6 +2938,16 @@
    * @returns {Promise<HTMLElement | null>}
    */
   async function mountCounterpart(corner, page) {
+    pruneDisconnectedRepoStandings();
+    const header = corner.parentElement;
+    if (header && typeof header.querySelector === "function") {
+      const standingEl = /** @type {HTMLElement | null} */ (
+        header.querySelector(".view-header-standing[data-repo-standing]")
+      );
+      if (standingEl) {
+        mountRepoStanding(standingEl);
+      }
+    }
     if (counterpartAsked.get(corner) === page) {
       return /** @type {HTMLElement | null} */ (corner.querySelector(".counterpart"));
     }
@@ -4664,6 +4710,7 @@
           proj.error = null;
           proj.inFlight = null;
           proj.inFlightIsRefresh = false;
+          proj.source.onInvalidate?.();
           if (proj.refs > 0) {
             proj.invalidatedWhileHeld = true;
           }
@@ -5223,12 +5270,49 @@
     function projection(ref) {
       const key = canonicalParameterizedKey(ref);
       let proj = activeProjections.get(key);
+      const isReused = Boolean(proj);
       if (!proj) {
         const factory = projectionFactories.get(ref.name);
         if (!factory) {
           throw new Error(`No projection registered for ${ref.name}`);
         }
-        const source = factory(ref, api);
+        /** @type {ActiveProjection | null} */
+        let target = null;
+        /** @type {MetabrowserProjectionControls} */
+        const controls = Object.freeze({
+          /** @param {unknown} snapshot @param {{freshness?: MetabrowserFreshness}} [options] */
+          update(snapshot, options = {}) {
+            if (!target || target.disposed || activeProjections.get(key) !== target) {
+              return;
+            }
+            target.value = snapshot;
+            target.freshness =
+              options.freshness && OBJECT_VALID_FRESHNESS.has(options.freshness)
+                ? options.freshness
+                : "current";
+            target.error = null;
+            target.invalidatedWhileHeld = false;
+            if (typeof target.source.seedObjects === "function") {
+              target.source.seedObjects(snapshot, api);
+            }
+            notifyProjection(target);
+          },
+          /** @param {unknown} error @param {{freshness?: MetabrowserFreshness}} [options] */
+          fail(error, options = {}) {
+            if (!target || target.disposed || activeProjections.get(key) !== target) {
+              return;
+            }
+            target.error = error;
+            target.freshness =
+              options.freshness && OBJECT_VALID_FRESHNESS.has(options.freshness)
+                ? options.freshness
+                : target.value !== undefined
+                  ? "stale"
+                  : "error";
+            notifyProjection(target);
+          },
+        });
+        const source = factory(ref, api, controls);
         const scope = source.scope ?? "revision";
         const initial = typeof source.initial === "function" ? source.initial() : undefined;
         proj = {
@@ -5247,13 +5331,17 @@
           disposed: false,
           source,
         };
+        target = proj;
         activeProjections.set(key, proj);
       }
+      const wasIdle = isReused && proj.refs === 0;
       idleProjectionKeys.delete(key);
       proj.refs += 1;
       const retained = proj;
       if (retained.freshness === "absent") {
         void runProjection(retained, false).catch(() => {});
+      } else if (wasIdle && !retained.inFlight) {
+        retained.source.onResume?.(retained.value);
       }
 
       let released = false;
@@ -5290,6 +5378,16 @@
           ownedListeners.clear();
           retained.refs = Math.max(0, retained.refs - 1);
           if (retained.refs === 0) {
+            if (retained.inFlight && typeof retained.source.onIdle === "function") {
+              // Cancel-capable projections abort active work on idle; bump epoch and clear
+              // `inFlight` first so the aborted promise never poisons freshness to `"error"`
+              // or wedges future refreshes.
+              retained.epoch += 1;
+              retained.inFlight = null;
+              retained.inFlightIsRefresh = false;
+              retained.freshness = retained.value !== undefined ? "stale" : "absent";
+              retained.error = null;
+            }
             retained.source.onIdle?.();
             if (retained.invalidatedWhileHeld || activeProjections.get(key) !== retained) {
               disposeProjection(retained);
@@ -5389,8 +5487,965 @@
     return api;
   }
 
+  // ── Repository Pulse and Standing projections ────────────────────────────────
+
+  // Bounded background poll cadence for asynchronous `/api/git/pulse` indexing and
+  // `/api/plugin/github/repo-metadata-refresh` jobs. Both stop immediately when settled,
+  // invalidated, or released (`onIdle` / `dispose`).
+  const GIT_PULSE_POLL_INTERVAL_MS = 200;
+  const REPO_METADATA_POLL_INTERVAL_MS = 250;
+  const PROJECTION_MAX_POLLS = 120;
+
+  // Outcomes that indicate an automatic background `POST` should not loop; an explicit
+  // user `refresh()` (`{ retry: true }`) still attempts a fresh read.
+  const REPO_METADATA_AUTO_HOLD = new Set([
+    "not_github",
+    "not_logged_in",
+    "gh_missing",
+    "rate_limited",
+    "failed",
+    "offline",
+    "timed_out",
+    "forbidden",
+    "not_found",
+  ]);
+
+  /**
+   * Register the canonical repository pulse object types (`repository`, `contributor`,
+   * `release`) and shared `mb.objects` projections (`"git-pulse"`, `"repo-metadata"`) on
+   * *store*. Safe to call on isolated stores in browserless sessions with injected deps.
+   *
+   * @param {MetabrowserObjectsApi} store
+   * @param {{
+   *   fetch?: typeof fetch,
+   *   setTimeout?: typeof setTimeout,
+   *   clearTimeout?: typeof clearTimeout,
+   *   gitPollIntervalMs?: number,
+   *   metadataPollIntervalMs?: number,
+   *   maxPolls?: number,
+   * }} [deps]
+   */
+  function registerPulseProjections(store, deps = {}) {
+    /** @type {typeof fetch} */
+    const fetchImpl = (input, init) => {
+      const fn = deps.fetch ?? global.fetch;
+      if (typeof fn !== "function") {
+        return Promise.reject(new Error("fetch is unavailable"));
+      }
+      return fn.call(global, input, init);
+    };
+    const setTimer =
+      deps.setTimeout ??
+      (typeof global.setTimeout === "function" ? global.setTimeout.bind(global) : setTimeout);
+    const clearTimer =
+      deps.clearTimeout ??
+      (typeof global.clearTimeout === "function" ? global.clearTimeout.bind(global) : clearTimeout);
+    const gitPollMs = deps.gitPollIntervalMs ?? GIT_PULSE_POLL_INTERVAL_MS;
+    const metadataPollMs = deps.metadataPollIntervalMs ?? REPO_METADATA_POLL_INTERVAL_MS;
+    const maxPolls = deps.maxPolls ?? PROJECTION_MAX_POLLS;
+
+    store.registerType("repository", { scope: "repository" });
+    store.registerType("contributor", { scope: "revision" });
+    store.registerType("release", { scope: "repository" });
+
+    store.registerProjection("git-pulse", (ref, _api, controls) => {
+      const params = ref.params ?? {};
+      const query = new URLSearchParams({
+        window: typeof params.window === "string" && params.window ? params.window : "all",
+        scope: typeof params.scope === "string" && params.scope ? params.scope : "default",
+        include_churn:
+          typeof params.include_churn === "string" && params.include_churn
+            ? params.include_churn
+            : "0",
+        sync: typeof params.sync === "string" && params.sync ? params.sync : "0",
+      });
+      const route = `/api/git/pulse?${query.toString()}`;
+
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let pollTimer = null;
+      /** @type {AbortController | null} */
+      let activeController = null;
+      let pollCount = 0;
+      let runToken = 0;
+      let disposed = false;
+
+      function cancelWork() {
+        runToken += 1;
+        if (pollTimer !== null) {
+          clearTimer(pollTimer);
+          pollTimer = null;
+        }
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
+        }
+        pollCount = 0;
+      }
+
+      /** @param {number} token */
+      async function fetchPulse(token) {
+        const controller = new AbortController();
+        activeController = controller;
+        try {
+          const response = await fetchImpl(route, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            throw new Error(`GET ${route} failed (${response.status})`);
+          }
+          const payload = await response.json();
+          if (disposed || token !== runToken) {
+            return payload;
+          }
+          return payload;
+        } finally {
+          if (activeController === controller) {
+            activeController = null;
+          }
+        }
+      }
+
+      /** @param {unknown} snapshot @returns {boolean} */
+      function isIndexing(snapshot) {
+        if (!snapshot || typeof snapshot !== "object") {
+          return false;
+        }
+        const rec = /** @type {Record<string, unknown>} */ (snapshot);
+        const progress =
+          rec.progress && typeof rec.progress === "object"
+            ? /** @type {Record<string, unknown>} */ (rec.progress)
+            : null;
+        return rec.is_repo === true && progress?.state === "indexing";
+      }
+
+      /** @param {number} token */
+      function schedulePoll(token) {
+        if (disposed || token !== runToken) {
+          return;
+        }
+        if (pollCount >= maxPolls) {
+          controls?.fail?.(new Error("Repository pulse indexing timed out."), {
+            freshness: "error",
+          });
+          return;
+        }
+        pollCount += 1;
+        pollTimer = setTimer(async () => {
+          pollTimer = null;
+          if (disposed || token !== runToken) {
+            return;
+          }
+          try {
+            const next = await fetchPulse(token);
+            if (disposed || token !== runToken) {
+              return;
+            }
+            controls?.update(next, { freshness: isIndexing(next) ? "refreshing" : "current" });
+            if (isIndexing(next)) {
+              schedulePoll(token);
+            }
+          } catch (error) {
+            if (disposed || token !== runToken) {
+              return;
+            }
+            // Surface non-abort poll failures while indexing so the panel exits loading with Retry.
+            controls?.fail?.(error, { freshness: "error" });
+          }
+        }, gitPollMs);
+      }
+
+      async function readOnce() {
+        cancelWork();
+        const token = runToken;
+        const snapshot = await fetchPulse(token);
+        if (!disposed && token === runToken && isIndexing(snapshot)) {
+          schedulePoll(token);
+        }
+        return snapshot;
+      }
+
+      return {
+        scope: "revision",
+        read: readOnce,
+        refresh: readOnce,
+        seedObjects(snapshot, api) {
+          if (!snapshot || typeof snapshot !== "object") {
+            return;
+          }
+          const rec = /** @type {Record<string, unknown>} */ (snapshot);
+          if (rec.is_repo !== true) {
+            return;
+          }
+          const generation =
+            typeof rec.generation === "string" && rec.generation ? rec.generation : null;
+          const contributors = Array.isArray(rec.top_contributors) ? rec.top_contributors : [];
+          for (const item of contributors) {
+            if (item && typeof item === "object" && item.type === "contributor") {
+              try {
+                api.put(item, { feed: "git-pulse", generation });
+              } catch {
+                // Skip non-canonical entries without disrupting projection delivery.
+              }
+            }
+          }
+          const latest = rec.latest_commit;
+          if (
+            latest &&
+            typeof latest === "object" &&
+            /** @type {Record<string, unknown>} */ (latest).type === "commit"
+          ) {
+            try {
+              api.put(latest, { feed: "git-pulse", generation });
+            } catch {
+              // Skip non-canonical entries.
+            }
+          }
+        },
+        onIdle: cancelWork,
+        onResume(snapshot) {
+          if (disposed) {
+            return;
+          }
+          if (isIndexing(snapshot)) {
+            schedulePoll(runToken);
+          }
+        },
+        onInvalidate: cancelWork,
+        dispose() {
+          disposed = true;
+          cancelWork();
+        },
+      };
+    });
+
+    store.registerProjection("repo-metadata", (_ref, _api, controls) => {
+      const GET_ROUTE = "/api/plugin/github/repo-metadata";
+      const POST_ROUTE = "/api/plugin/github/repo-metadata-refresh";
+
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let pollTimer = null;
+      /** @type {(() => void) | null} */
+      let pollWaiterResolve = null;
+      /** @type {AbortController | null} */
+      let activeController = null;
+      /** @type {AbortController | null} */
+      let activePostController = null;
+      let pollCount = 0;
+      let runToken = 0;
+      let disposed = false;
+      let autoRefreshAttempted = false;
+      /** @type {unknown} */
+      let lastSnapshot = null;
+
+      /** @param {unknown} snapshot @returns {boolean} */
+      function hasStanding(snapshot) {
+        if (!snapshot || typeof snapshot !== "object") {
+          return false;
+        }
+        const env = /** @type {Record<string, unknown>} */ (snapshot);
+        const repo =
+          env.repository && typeof env.repository === "object"
+            ? /** @type {Record<string, unknown>} */ (env.repository)
+            : null;
+        return Boolean(repo?.standing && typeof repo.standing === "object");
+      }
+
+      function cancelWork() {
+        runToken += 1;
+        if (pollTimer !== null) {
+          clearTimer(pollTimer);
+          pollTimer = null;
+        }
+        if (pollWaiterResolve !== null) {
+          const resolve = pollWaiterResolve;
+          pollWaiterResolve = null;
+          resolve();
+        }
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
+        }
+        pollCount = 0;
+      }
+
+      /** @param {number} token */
+      async function fetchStatus(token) {
+        const controller = new AbortController();
+        activeController = controller;
+        try {
+          const response = await fetchImpl(GET_ROUTE, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            throw new Error(`GET ${GET_ROUTE} failed (${response.status})`);
+          }
+          const payload = await response.json();
+          if (disposed || token !== runToken) {
+            return payload;
+          }
+          return payload;
+        } finally {
+          if (activeController === controller) {
+            activeController = null;
+          }
+        }
+      }
+
+      /** @param {number} token @param {boolean} retry */
+      async function postRefresh(token, retry) {
+        const controller = new AbortController();
+        activeController = controller;
+        activePostController = controller;
+        try {
+          const response = await fetchImpl(POST_ROUTE, {
+            method: "POST",
+            headers: {
+              Accept: "application/json",
+              "content-type": "application/json",
+            },
+            cache: "no-store",
+            body: JSON.stringify(retry ? { retry: true } : {}),
+            signal: controller.signal,
+          });
+          if (response.status === 409) {
+            const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
+            if (servedPin !== null) {
+              throw new Error(`POST ${POST_ROUTE} refused (409 pin_changed)`);
+            }
+            return null;
+          }
+          if (!response.ok) {
+            throw new Error(`POST ${POST_ROUTE} failed (${response.status})`);
+          }
+          const payload = await response.json();
+          if (disposed || token !== runToken) {
+            return null;
+          }
+          return payload && typeof payload === "object"
+            ? /** @type {{refresh?: string, repo_metadata?: unknown}} */ (payload)
+            : null;
+        } finally {
+          if (activePostController === controller) {
+            activePostController = null;
+          }
+          if (activeController === controller) {
+            activeController = null;
+          }
+        }
+      }
+
+      /** @param {unknown} snapshot @returns {boolean} */
+      function shouldAutoRefresh(snapshot) {
+        if (!snapshot || typeof snapshot !== "object") {
+          return false;
+        }
+        const rec = /** @type {Record<string, unknown>} */ (snapshot);
+        const state = typeof rec.state === "string" ? rec.state : "";
+        if (state !== "absent" && state !== "stale") {
+          return false;
+        }
+        if (rec.refreshing === true) {
+          return false;
+        }
+        const reason = typeof rec.reason === "string" ? rec.reason : "";
+        if (REPO_METADATA_AUTO_HOLD.has(reason)) {
+          return false;
+        }
+        const last =
+          rec.last_refresh && typeof rec.last_refresh === "object"
+            ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
+            : null;
+        const outcome = typeof last?.outcome === "string" ? last.outcome : "";
+        if (REPO_METADATA_AUTO_HOLD.has(outcome)) {
+          return false;
+        }
+        return true;
+      }
+
+      /** @param {number} token */
+      function schedulePoll(token) {
+        if (disposed || token !== runToken) {
+          return;
+        }
+        if (pollCount >= maxPolls) {
+          controls?.fail?.(new Error("Repository metadata refresh timed out."), {
+            freshness: hasStanding(lastSnapshot) ? "stale" : "error",
+          });
+          return;
+        }
+        pollCount += 1;
+        pollTimer = setTimer(async () => {
+          pollTimer = null;
+          if (disposed || token !== runToken) {
+            return;
+          }
+          try {
+            const next = await fetchStatus(token);
+            if (disposed || token !== runToken) {
+              return;
+            }
+            lastSnapshot = next;
+            const refreshing =
+              next &&
+              typeof next === "object" &&
+              /** @type {Record<string, unknown>} */ (next).refreshing === true;
+            controls?.update(next, { freshness: refreshing ? "refreshing" : "current" });
+            if (refreshing) {
+              schedulePoll(token);
+            }
+          } catch (error) {
+            if (disposed || token !== runToken) {
+              return;
+            }
+            // Keep prior cached standing intact on poll failure; clear pending when uncached.
+            controls?.fail?.(error, { freshness: hasStanding(lastSnapshot) ? "stale" : "error" });
+          }
+        }, metadataPollMs);
+      }
+
+      /** @param {number} token */
+      async function startBackgroundRefresh(token) {
+        try {
+          const started = await postRefresh(token, false);
+          if (disposed || token !== runToken || !started?.repo_metadata) {
+            return;
+          }
+          const env = /** @type {Record<string, unknown>} */ (started.repo_metadata);
+          lastSnapshot = env;
+          const refreshing = env.refreshing === true;
+          controls?.update(env, { freshness: refreshing ? "refreshing" : "current" });
+          if (refreshing) {
+            schedulePoll(token);
+          }
+        } catch (error) {
+          if (disposed || token !== runToken) {
+            return;
+          }
+          // Surface non-abort cold POST failures so standing clears pending and panel offers Retry.
+          controls?.fail?.(error, { freshness: hasStanding(lastSnapshot) ? "stale" : "error" });
+        }
+      }
+
+      return {
+        scope: "repository",
+        async read() {
+          cancelWork();
+          const token = runToken;
+          const snapshot = await fetchStatus(token);
+          if (disposed || token !== runToken) {
+            return snapshot;
+          }
+          lastSnapshot = snapshot;
+          const refreshing =
+            snapshot &&
+            typeof snapshot === "object" &&
+            /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
+          if (refreshing) {
+            schedulePoll(token);
+          } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
+            autoRefreshAttempted = true;
+            void startBackgroundRefresh(token);
+          }
+          return snapshot;
+        },
+        async refresh() {
+          cancelWork();
+          autoRefreshAttempted = true;
+          const token = runToken;
+          const started = await postRefresh(token, true);
+          if (disposed || token !== runToken) {
+            return started?.repo_metadata ?? null;
+          }
+          if (!started?.repo_metadata) {
+            const fallback = await fetchStatus(token);
+            if (!disposed && token === runToken) {
+              lastSnapshot = fallback;
+            }
+            return fallback;
+          }
+          const env = /** @type {Record<string, unknown>} */ (started.repo_metadata);
+          lastSnapshot = env;
+          if (env.refreshing !== true) {
+            return env;
+          }
+          controls?.update(env, { freshness: "refreshing" });
+          // Poll until settled so explicit callers awaiting refresh() see the updated state.
+          let latest = env;
+          while (!disposed && token === runToken && pollCount < maxPolls) {
+            pollCount += 1;
+            await new Promise((resolve) => {
+              const done = () => {
+                if (pollWaiterResolve === done) {
+                  pollWaiterResolve = null;
+                }
+                resolve(undefined);
+              };
+              pollWaiterResolve = done;
+              pollTimer = setTimer(() => {
+                pollTimer = null;
+                done();
+              }, metadataPollMs);
+            });
+            if (disposed || token !== runToken) {
+              return latest;
+            }
+            const next = await fetchStatus(token);
+            if (disposed || token !== runToken) {
+              return latest;
+            }
+            latest = /** @type {Record<string, unknown>} */ (next);
+            lastSnapshot = latest;
+            if (latest.refreshing !== true) {
+              return latest;
+            }
+            controls?.update(latest, { freshness: "refreshing" });
+          }
+          if (!disposed && token === runToken && latest.refreshing === true) {
+            throw new Error("Repository metadata refresh timed out.");
+          }
+          return latest;
+        },
+        seedObjects(snapshot, api) {
+          if (!snapshot || typeof snapshot !== "object") {
+            return;
+          }
+          const env = /** @type {Record<string, unknown>} */ (snapshot);
+          const repo =
+            env.repository && typeof env.repository === "object"
+              ? /** @type {Record<string, unknown>} */ (env.repository)
+              : null;
+          if (!repo?.standing || typeof repo.standing !== "object") {
+            return;
+          }
+          const revision = typeof env.revision === "string" && env.revision ? env.revision : null;
+          const title =
+            typeof repo.title === "string" && repo.title.trim() ? repo.title : "Repository";
+          const updatedAt = typeof repo.updated_at === "string" ? repo.updated_at : null;
+          api.put(
+            {
+              type: "repository",
+              id: "root",
+              href: "/view/",
+              title,
+              updated_at: updatedAt,
+              url: typeof repo.url === "string" ? repo.url : null,
+            },
+            {
+              feed: "repo-metadata",
+              generation: revision,
+              facets: { standing: repo.standing },
+              facetRevisions: { standing: revision },
+            },
+          );
+          const releases = Array.isArray(env.releases) ? env.releases : [];
+          for (const rel of releases) {
+            if (rel && typeof rel === "object" && rel.type === "release") {
+              try {
+                api.put(rel, { feed: "repo-metadata", generation: revision });
+              } catch {
+                // Skip non-canonical release records.
+              }
+            }
+          }
+        },
+        onIdle() {
+          if (activePostController !== null) {
+            autoRefreshAttempted = false;
+            activePostController = null;
+          }
+          cancelWork();
+        },
+        onResume(snapshot) {
+          if (disposed) {
+            return;
+          }
+          lastSnapshot = snapshot;
+          const refreshing =
+            snapshot &&
+            typeof snapshot === "object" &&
+            /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
+          const token = runToken;
+          if (refreshing) {
+            schedulePoll(token);
+          } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
+            autoRefreshAttempted = true;
+            void startBackgroundRefresh(token);
+          }
+        },
+        onInvalidate() {
+          autoRefreshAttempted = false;
+          lastSnapshot = null;
+          cancelWork();
+        },
+        dispose() {
+          disposed = true;
+          cancelWork();
+        },
+      };
+    });
+  }
+
+  const LICENSE_ROOT_NAMES = new Set([
+    "license",
+    "license.md",
+    "license.txt",
+    "licence",
+    "licence.md",
+    "licence.txt",
+    "copying",
+    "copying.md",
+    "copying.txt",
+  ]);
+
+  /**
+   * Find an in-repo root license file path from `fileCatalog` without extra requests.
+   *
+   * @param {MetabrowserPublicSdk["fileCatalog"] | null | undefined} catalog
+   * @returns {string | null}
+   */
+  function findRootLicensePath(catalog) {
+    if (!catalog || typeof catalog.snapshot !== "function") {
+      return null;
+    }
+    const files = catalog.snapshot()?.files;
+    if (!Array.isArray(files)) {
+      return null;
+    }
+    for (const file of files) {
+      if (
+        file &&
+        typeof file.path === "string" &&
+        !file.path.includes("/") &&
+        LICENSE_ROOT_NAMES.has(file.path.toLowerCase())
+      ) {
+        return file.path;
+      }
+    }
+    return null;
+  }
+
+  /** @type {WeakMap<HTMLElement, Readonly<{dispose(): void, refresh(): Promise<unknown>}>>} */
+  const mountedRepoStandings = new WeakMap();
+  /** @type {Set<{element: HTMLElement, dispose: () => void, refresh: () => Promise<unknown>}>} */
+  const activeRepoStandings = new Set();
+
+  function pruneDisconnectedRepoStandings() {
+    for (const entry of [...activeRepoStandings]) {
+      if (entry.element.isConnected === false) {
+        entry.dispose();
+      }
+    }
+  }
+
+  /**
+   * Refresh every connected root `.view-header-standing` instance (optionally scoped to *root*),
+   * coalescing through `"repo-metadata"`'s shared in-flight handle so Refresh on any root tab
+   * (Overview, Treemap, etc.) issues at most one POST.
+   *
+   * @param {ParentNode | null} [root]
+   * @returns {Promise<void>}
+   */
+  async function refreshRepoStandings(root = null) {
+    pruneDisconnectedRepoStandings();
+    /** @type {Promise<unknown>[]} */
+    const jobs = [];
+    for (const entry of [...activeRepoStandings]) {
+      if (entry.element.isConnected === false) {
+        continue;
+      }
+      if (root && typeof root.contains === "function" && !root.contains(entry.element)) {
+        continue;
+      }
+      jobs.push(entry.refresh());
+    }
+    await Promise.all(jobs);
+  }
+
+  /**
+   * Paint one described repository standing state into *element*, preserving clean box
+   * height and using the shell's count, age, icon, and loading primitives.
+   *
+   * @param {HTMLElement} element
+   * @param {MetabrowserRepoStandingDescription} desc
+   */
+  function paintRepoStanding(element, desc) {
+    const doc = element.ownerDocument ?? global.document;
+    element.setAttribute("data-standing-mode", desc.mode);
+    if (desc.mode === "hidden" || desc.mode === "quiet") {
+      element.replaceChildren();
+      return;
+    }
+    if (desc.mode === "pending") {
+      const progress = createLoadingProgress("missing", "Loading repository standing", doc);
+      progress.classList.add("view-header-standing-pending");
+      element.replaceChildren(progress);
+      return;
+    }
+
+    /** @type {Node[]} */
+    const nodes = [];
+
+    /** @param {Node} item */
+    const appendSeparated = (item) => {
+      if (nodes.length > 0) {
+        const sep = doc.createElement("span");
+        sep.className = "view-header-standing-sep";
+        sep.append(...mb.countPartsNodes([{ separator: "·", spoken: ", " }]));
+        nodes.push(sep);
+      }
+      nodes.push(item);
+    };
+
+    if (desc.badges.length > 0) {
+      const badgeCluster = doc.createElement("span");
+      badgeCluster.className = "view-header-standing-badges";
+      for (const badge of desc.badges) {
+        const span = doc.createElement("span");
+        span.className = `file-header-badge view-header-standing-badge view-header-standing-badge-${badge.tone}`;
+        span.textContent = badge.label;
+        badgeCluster.append(span);
+      }
+      nodes.push(badgeCluster);
+    }
+
+    if (desc.forkParent) {
+      const forkWrap = doc.createElement("span");
+      forkWrap.className = "view-header-standing-item view-header-standing-fork";
+      forkWrap.append(doc.createTextNode("Forked from "));
+      if (desc.forkParent.url) {
+        const link = doc.createElement("a");
+        link.className = "view-header-standing-link";
+        link.setAttribute("href", desc.forkParent.url);
+        link.setAttribute("target", "_blank");
+        link.setAttribute("rel", "noopener noreferrer");
+        link.textContent = desc.forkParent.name;
+        forkWrap.append(link);
+      } else {
+        forkWrap.append(doc.createTextNode(desc.forkParent.name));
+      }
+      appendSeparated(forkWrap);
+    }
+
+    for (const counter of desc.counters) {
+      const item = doc.createElement("span");
+      item.className = `view-header-standing-item view-header-standing-counter view-header-standing-${counter.key}`;
+      item.setAttribute("data-standing-counter", counter.key);
+      if (counter.tooltip) {
+        item.setAttribute("data-tip-text", counter.tooltip);
+      }
+      const iconWrap = doc.createElement("span");
+      iconWrap.className = "view-header-standing-icon";
+      iconWrap.setAttribute("aria-hidden", "true");
+      iconWrap.innerHTML = pulseGlyph(counter.icon);
+      item.append(iconWrap);
+      item.append(...mb.countPartsNodes([{ number: counter.display }, ` ${counter.label}`]));
+      appendSeparated(item);
+    }
+
+    if (desc.license) {
+      const licWrap = doc.createElement("span");
+      licWrap.className = "view-header-standing-item view-header-standing-license";
+      if (desc.license.tooltip) {
+        licWrap.setAttribute("data-tip-text", desc.license.tooltip);
+      }
+      const iconWrap = doc.createElement("span");
+      iconWrap.className = "view-header-standing-icon";
+      iconWrap.setAttribute("aria-hidden", "true");
+      iconWrap.innerHTML = pulseGlyph("scale");
+      licWrap.append(iconWrap);
+      if (desc.license.href) {
+        const link = doc.createElement("a");
+        link.className = "view-header-standing-link";
+        link.setAttribute("href", desc.license.href);
+        link.textContent = desc.license.label;
+        const targetPath = desc.license.href.replace(/^\/view\//, "");
+        link.addEventListener("click", (event) => {
+          const mouse = /** @type {MouseEvent} */ (event);
+          if (
+            mouse.defaultPrevented ||
+            mouse.button !== 0 ||
+            mouse.metaKey ||
+            mouse.ctrlKey ||
+            mouse.shiftKey ||
+            mouse.altKey
+          ) {
+            return;
+          }
+          if (typeof mb.navigation?.open === "function") {
+            mouse.preventDefault();
+            void mb.navigation.open({ path: decodeURIComponent(targetPath) });
+          }
+        });
+        licWrap.append(link);
+      } else {
+        licWrap.append(doc.createTextNode(desc.license.label));
+      }
+      appendSeparated(licWrap);
+    }
+
+    if (desc.latestRelease) {
+      const relWrap = doc.createElement("span");
+      relWrap.className = "view-header-standing-item view-header-standing-release";
+      const iconWrap = doc.createElement("span");
+      iconWrap.className = "view-header-standing-icon";
+      iconWrap.setAttribute("aria-hidden", "true");
+      iconWrap.innerHTML = pulseGlyph("tag");
+      relWrap.append(iconWrap);
+      if (desc.latestRelease.href) {
+        const link = doc.createElement("a");
+        link.className = "view-header-standing-link";
+        link.setAttribute("href", desc.latestRelease.href);
+        link.setAttribute("target", "_blank");
+        link.setAttribute("rel", "noopener noreferrer");
+        link.textContent = desc.latestRelease.tagName;
+        relWrap.append(link);
+      } else {
+        const tagText = doc.createElement("span");
+        tagText.textContent = desc.latestRelease.tagName;
+        relWrap.append(tagText);
+      }
+      if (desc.latestRelease.publishedEpoch !== null) {
+        const ageSpan = ageLabel(desc.latestRelease.publishedEpoch, { style: "relative" });
+        if (ageSpan.textContent) {
+          relWrap.append(doc.createTextNode(" "), ageSpan);
+        }
+      }
+      appendSeparated(relWrap);
+    }
+
+    if (desc.ci) {
+      const ciWrap = doc.createElement("span");
+      ciWrap.className = `view-header-standing-item view-header-standing-ci view-header-standing-ci-${desc.ci.tone}`;
+      ciWrap.setAttribute("data-standing-ci", desc.ci.state);
+      const iconWrap = doc.createElement("span");
+      iconWrap.className = "view-header-standing-icon";
+      iconWrap.setAttribute("aria-hidden", "true");
+      iconWrap.innerHTML = pulseGlyph(desc.ci.icon);
+      ciWrap.append(iconWrap, doc.createTextNode(desc.ci.label));
+      appendSeparated(ciWrap);
+    }
+
+    element.replaceChildren(...nodes);
+  }
+
+  /**
+   * Bind a root `.view-header-standing` element to the shared `"repo-metadata"` projection
+   * and `{ type: "repository", id: "root" }` store record. Idempotent per element; disposes
+   * automatically once detached or superseded.
+   *
+   * @param {HTMLElement} element
+   * @param {{
+   *   store?: MetabrowserObjectsApi,
+   *   repoContext?: Window["METABROWSER_REPOSITORY_CONTEXT"],
+   *   fileCatalog?: MetabrowserPublicSdk["fileCatalog"] | null,
+   * }} [options]
+   * @returns {Readonly<{dispose(): void, refresh(): Promise<unknown>}>}
+   */
+  function mountRepoStanding(element, options = {}) {
+    const existing = mountedRepoStandings.get(element);
+    if (existing) {
+      return existing;
+    }
+    const store = options.store ?? objects;
+    const repoContext =
+      options.repoContext !== undefined
+        ? options.repoContext
+        : global.METABROWSER_REPOSITORY_CONTEXT;
+    const catalog = options.fileCatalog !== undefined ? options.fileCatalog : mb.fileCatalog;
+
+    let disposed = false;
+    let lastSignature = "";
+    const handle = store.projection({ name: "repo-metadata" });
+
+    function repaint() {
+      if (disposed) {
+        return;
+      }
+      const headerRuntime = global.MetabrowserViewHeader;
+      if (!headerRuntime || typeof headerRuntime.describeRepoStanding !== "function") {
+        return;
+      }
+      const snapshot = handle.get() ?? store.get({ type: "repository", id: "root" }) ?? null;
+      const metadataError = handle.error() ?? (handle.freshness() === "error" ? true : null);
+      const licensePath = findRootLicensePath(catalog);
+      const desc = headerRuntime.describeRepoStanding(snapshot, repoContext, {
+        formatInteger: mb.formatInteger,
+        licensePath,
+        metadataError,
+      });
+      const rev =
+        snapshot &&
+        typeof snapshot === "object" &&
+        typeof (/** @type {Record<string, unknown>} */ (snapshot).revision) === "string"
+          ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (snapshot).revision)
+          : "";
+      const signature = JSON.stringify([rev, desc]);
+      if (signature === lastSignature) {
+        return;
+      }
+      lastSignature = signature;
+      paintRepoStanding(element, desc);
+    }
+
+    const scheduleCheckAndRepaint = () => {
+      if (disposed) {
+        return;
+      }
+      if (element.isConnected === false) {
+        queueMicrotask(() => {
+          if (!disposed && element.isConnected === false) {
+            dispose();
+          }
+        });
+        return;
+      }
+      repaint();
+    };
+
+    const unsubProj = handle.subscribe(scheduleCheckAndRepaint);
+    const unsubObj = store.subscribe({ type: "repository", id: "root" }, scheduleCheckAndRepaint);
+    const unsubCatalog =
+      catalog && typeof catalog.subscribe === "function"
+        ? catalog.subscribe(scheduleCheckAndRepaint)
+        : () => {};
+
+    const refresh = () =>
+      disposed ? Promise.resolve(undefined) : handle.refresh().catch(() => undefined);
+
+    /** @type {{element: HTMLElement, dispose: () => void, refresh: () => Promise<unknown>}} */
+    const record = { element, dispose, refresh };
+    activeRepoStandings.add(record);
+
+    function dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      activeRepoStandings.delete(record);
+      mountedRepoStandings.delete(element);
+      unsubCatalog();
+      unsubObj();
+      unsubProj();
+      handle.release();
+    }
+
+    const controller = Object.freeze({ dispose, refresh });
+    mountedRepoStandings.set(element, controller);
+    repaint();
+    return controller;
+  }
+
   global.MetabrowserObjectStore = Object.freeze({
     createObjectStore,
+    registerPulseProjections,
+    mountRepoStanding,
+    refreshRepoStandings,
     canonicalObjectKey,
     canonicalParameterizedKey,
     isSafeObjectHref,
@@ -5416,7 +6471,9 @@
   const objects = createObjectStore({
     getScope: readShellScope,
   });
+  registerPulseProjections(objects);
 
+  let pinChangedInvalidated = false;
   if (typeof global.addEventListener === "function") {
     global.addEventListener("metabrowser:pin-changed", (event) => {
       const detail =
@@ -5427,12 +6484,14 @@
       const nextRevision =
         typeof rawPin === "string" && rawPin.length > 0
           ? rawPin
-          : rawPin === null
+          : rawPin === null || rawPin === ""
             ? "working-tree"
             : readShellScope().revision;
       if (nextRevision !== objects.scope().revision) {
+        pinChangedInvalidated = true;
         objects.setScope({ revision: nextRevision });
-      } else {
+      } else if (!pinChangedInvalidated) {
+        pinChangedInvalidated = true;
         objects.invalidateScope("revision");
       }
     });
@@ -5457,6 +6516,7 @@
 
   Object.assign(mb, {
     objects,
+    pulseGlyph,
     mountViewHeaderFrame,
     anchoredScrollTop,
     createLoadingProgress,
