@@ -132,6 +132,14 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             unmounted="the commit row's own guard, which this PR did not change",
         ),
     ),
+    "static/object-list.js": (
+        Listener(
+            "an object list's arrows, J, K, Home, End, Enter, and group toggles",
+            _GUARD,
+            via=("onKeyDown",),
+            checks=("tests/dom/object-list-session.js",),
+        ),
+    ),
     "static/plugin-sdk-views.js": (
         Listener(
             "a source view's line gutter",

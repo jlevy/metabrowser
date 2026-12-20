@@ -338,5 +338,229 @@
     });
   }
 
-  window.MetabrowserViewHeader = Object.freeze({ create });
+  /** @param {string} value */
+  function escapeHtml(value) {
+    return String(value)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  }
+
+  /**
+   * Build the shared SDK view-header frame (mb-7t5s; docs/design-system.md, "View Headers")
+   * without requiring app.js's internal shell closures. Surfaces like `/pulls`, `/status`,
+   * commits, and pull requests mount this frame and fill or update its slots in place.
+   *
+   * @param {MetabrowserViewHeaderFrameParts} parts
+   * @returns {string}
+   */
+  function renderFrameHtml(parts) {
+    const hasCounterpart =
+      parts.counterpart === true ||
+      (parts.counterpart !== false && Boolean(window.METABROWSER_REPOSITORY_CONTEXT));
+    const counterpart = hasCounterpart ? " data-counterpart" : "";
+    const extraClass = parts.className ? ` ${escapeHtml(parts.className)}` : "";
+    const iconClass = parts.iconClass ? ` ${escapeHtml(parts.iconClass)}` : "";
+    const iconStyle = parts.iconStyle ? ` style="${escapeHtml(parts.iconStyle)}"` : "";
+    const pathAttr = parts.path !== undefined ? ` data-path="${escapeHtml(parts.path)}"` : "";
+    const hasTabs = Boolean(parts.tabsHtml);
+    const tabsMarkup = hasTabs
+      ? `<div class="tab-bar view-header-tabs" role="tablist">${parts.tabsHtml}</div>`
+      : "";
+    return (
+      `<header class="view-header view-header-frame${hasTabs ? " view-header-frame--tabbed" : " view-header-frame--ruled"}${extraClass}"${pathAttr}>` +
+      `<div class="view-header-eyebrow">${parts.eyebrowHtml ?? ""}</div>` +
+      '<div class="view-header-heading">' +
+      `<span class="view-header-icon file-identity-icon${iconClass}"${iconStyle} aria-hidden="true">${parts.iconHtml ?? ""}</span>` +
+      '<div class="view-header-title-group">' +
+      `<h1 class="view-header-title page-heading">${escapeHtml(parts.title)}</h1>` +
+      `<div class="view-header-line page-header-line">${parts.lineHtml ?? ""}</div>` +
+      "</div>" +
+      "</div>" +
+      `<span class="view-header-end"${counterpart}>${parts.endHtml ?? ""}</span>` +
+      tabsMarkup +
+      "</header>"
+    );
+  }
+
+  /**
+   * Mount the shared SDK view-header frame into *container* and return slot references plus
+   * an in-place `update(nextParts)` handle so async metadata and counterpart controls never
+   * recreate the header box or shift its geometry.
+   *
+   * @param {HTMLElement} container
+   * @param {MetabrowserViewHeaderFrameParts} initialParts
+   * @returns {MetabrowserViewHeaderFrameHandle}
+   */
+  function mountFrame(container, initialParts) {
+    let current = { ...initialParts };
+    const doc = container.ownerDocument;
+    const hasCounterpart =
+      current.counterpart === true ||
+      (current.counterpart !== false && Boolean(window.METABROWSER_REPOSITORY_CONTEXT));
+    const hasTabs = Boolean(current.tabsHtml);
+
+    const element = doc.createElement("header");
+    element.className = `view-header view-header-frame${hasTabs ? " view-header-frame--tabbed" : " view-header-frame--ruled"}${current.className ? ` ${current.className}` : ""}`;
+    if (current.path !== undefined) {
+      element.setAttribute("data-path", current.path);
+    }
+
+    const eyebrow = doc.createElement("div");
+    eyebrow.className = "view-header-eyebrow";
+    eyebrow.innerHTML = current.eyebrowHtml ?? "";
+
+    const heading = doc.createElement("div");
+    heading.className = "view-header-heading";
+
+    const icon = doc.createElement("span");
+    icon.className = `view-header-icon file-identity-icon${current.iconClass ? ` ${current.iconClass}` : ""}`;
+    icon.setAttribute("aria-hidden", "true");
+    if (current.iconStyle) {
+      icon.setAttribute("style", current.iconStyle);
+    }
+    icon.innerHTML = current.iconHtml ?? "";
+
+    const titleGroup = doc.createElement("div");
+    titleGroup.className = "view-header-title-group";
+
+    const title = doc.createElement("h1");
+    title.className = "view-header-title page-heading";
+    title.textContent = current.title;
+
+    const line = doc.createElement("div");
+    line.className = "view-header-line page-header-line";
+    line.innerHTML = current.lineHtml ?? "";
+
+    titleGroup.appendChild(title);
+    titleGroup.appendChild(line);
+    heading.appendChild(icon);
+    heading.appendChild(titleGroup);
+
+    const end = doc.createElement("span");
+    end.className = "view-header-end";
+    if (hasCounterpart) {
+      end.setAttribute("data-counterpart", "");
+    }
+    end.innerHTML = current.endHtml ?? "";
+
+    element.appendChild(eyebrow);
+    element.appendChild(heading);
+    element.appendChild(end);
+
+    /** @type {HTMLElement | null} */
+    let tabs = null;
+    if (hasTabs) {
+      tabs = doc.createElement("div");
+      tabs.className = "tab-bar view-header-tabs";
+      tabs.setAttribute("role", "tablist");
+      tabs.innerHTML = current.tabsHtml ?? "";
+      element.appendChild(tabs);
+    }
+
+    container.replaceChildren(element);
+
+    let slots = Object.freeze({ eyebrow, icon, title, line, end, tabs });
+    let disposed = false;
+
+    function syncHeaderClasses() {
+      const modeClass = tabs !== null ? "view-header-frame--tabbed" : "view-header-frame--ruled";
+      element.className = `view-header view-header-frame ${modeClass}${current.className ? ` ${current.className}` : ""}`;
+    }
+
+    /** @param {Partial<MetabrowserViewHeaderFrameParts>} next */
+    function update(next) {
+      if (disposed) {
+        return;
+      }
+      current = { ...current, ...next };
+      if ("path" in next) {
+        if (typeof current.path === "string") {
+          element.setAttribute("data-path", current.path);
+        } else {
+          element.removeAttribute("data-path");
+        }
+      }
+      if (next.title !== undefined) {
+        slots.title.textContent = current.title;
+      }
+      if (next.eyebrowHtml !== undefined) {
+        slots.eyebrow.innerHTML = current.eyebrowHtml ?? "";
+      }
+      if (next.iconHtml !== undefined) {
+        slots.icon.innerHTML = current.iconHtml ?? "";
+      }
+      if (next.iconClass !== undefined) {
+        slots.icon.className = `view-header-icon file-identity-icon${current.iconClass ? ` ${current.iconClass}` : ""}`;
+      }
+      if (next.iconStyle !== undefined) {
+        if (current.iconStyle) {
+          slots.icon.setAttribute("style", current.iconStyle);
+        } else {
+          slots.icon.removeAttribute("style");
+        }
+      }
+      if (next.lineHtml !== undefined) {
+        slots.line.innerHTML = current.lineHtml ?? "";
+      }
+      if (next.endHtml !== undefined) {
+        slots.end.innerHTML = current.endHtml ?? "";
+      }
+      if (next.counterpart !== undefined) {
+        if (current.counterpart) {
+          slots.end.setAttribute("data-counterpart", "");
+        } else {
+          slots.end.removeAttribute("data-counterpart");
+        }
+      }
+      let tabsModeChanged = false;
+      if (next.tabsHtml !== undefined) {
+        const wantsTabs = Boolean(current.tabsHtml);
+        if (wantsTabs) {
+          if (tabs === null) {
+            tabs = doc.createElement("div");
+            tabs.className = "tab-bar view-header-tabs";
+            tabs.setAttribute("role", "tablist");
+            element.appendChild(tabs);
+            slots = Object.freeze({ eyebrow, icon, title, line, end, tabs });
+            tabsModeChanged = true;
+          }
+          tabs.innerHTML = current.tabsHtml ?? "";
+        } else if (tabs !== null) {
+          tabs.remove();
+          tabs = null;
+          slots = Object.freeze({ eyebrow, icon, title, line, end, tabs });
+          tabsModeChanged = true;
+        }
+      }
+      if ("className" in next || tabsModeChanged) {
+        syncHeaderClasses();
+      }
+    }
+
+    function dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      element.remove();
+    }
+
+    return Object.freeze({
+      element,
+      get slots() {
+        return slots;
+      },
+      update,
+      dispose,
+    });
+  }
+
+  window.MetabrowserViewHeader = Object.freeze({
+    create,
+    mountFrame,
+    renderFrameHtml,
+  });
 })();

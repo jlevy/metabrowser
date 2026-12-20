@@ -2430,6 +2430,11 @@ async def index(
         # with no layout shift in the pane, in this tier as in the eager one. See
         # explorations/performance-loop/experiments/exp-037.
         "sdk-views": [{"src": plugin_sdk_views_url, "provides": "MetabrowserSourceLineAnchors"}],
+        # The shared object list host (`mb.objects.mountList`, static/object-list.js):
+        # variable-height windowing, compact Overview slices, both keyboard contracts, and
+        # automatic in-place updates. On-demand ES module, idle-prefetched once a list
+        # surface mounts, adding zero eager startup bytes.
+        "object-list": [{"module": _static_asset_url("object-list.js")}],
         # The pull-request page's routes and host, for a page that reaches a
         # pull-request address without loading there. A page that loads at one has
         # them as a startup script (PULL_PAGE_STARTUP_SCRIPTS). Measured 2026-10-01:

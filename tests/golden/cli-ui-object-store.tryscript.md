@@ -1,0 +1,232 @@
+---
+cwd: ../..
+sandbox: false
+---
+# Golden Test: Shared Object Store, Projection Handles, and SDK View-Header Frame
+
+The browser object store (`mb.objects` in `static/plugin-sdk-views.js`) holds canonical
+objects keyed by `(type, id)`, merges updates by `(feed, generation)` or `updated_at`,
+keeps per-object facet lanes independent, coalesces concurrent `ensure()` reads with
+independent per-caller cancellation, shares ref-counted collection and projection
+handles across views, isolates revision-scoped entries across pin switches while
+retaining repository-scoped entries, and bridges into `static/refresh-plan.js`. Beside
+it, `static/view-header.js` exposes `renderFrameHtml` and `mountFrame` (reached through
+`mb.mountViewHeaderFrame`) for shell-independent view headers.
+
+```console
+$ node tests/dom/object-store-session.js
+{
+  "steps": [
+    {
+      "step": "strict normalizer, merge precedence, and atomic keyed facets",
+      "rejected": [
+        {
+          "label": "missing number",
+          "error": "TypeError"
+        },
+        {
+          "label": "invalid type token",
+          "error": "TypeError"
+        },
+        {
+          "label": "non-UTC timestamp",
+          "error": "TypeError"
+        },
+        {
+          "label": "javascript href",
+          "error": "TypeError"
+        },
+        {
+          "label": "data href",
+          "error": "TypeError"
+        },
+        {
+          "label": "protocol-relative href",
+          "error": "TypeError"
+        },
+        {
+          "label": "control-padded href",
+          "error": "TypeError"
+        },
+        {
+          "label": "vbscript href",
+          "error": "TypeError"
+        }
+      ],
+      "titleAfterStale": "Initial title",
+      "idempotentDelta": 0,
+      "finalSummaryAndFacets": {
+        "title": "Updated title",
+        "readiness": {
+          "verdict": "ready"
+        },
+        "changes": {
+          "files": 3,
+          "additions": 20,
+          "deletions": 4
+        }
+      },
+      "parentKeysDistinct": true,
+      "notificationCount": 4
+    },
+    {
+      "step": "coalesced ensure with independent caller cancellation",
+      "loadCalls": 1,
+      "p1Aborted": true,
+      "abortedWhileWaiterRemains": false,
+      "company": "Analytical Engine",
+      "cachedSame": true
+    },
+    {
+      "step": "ref-counted shared projection handle and embedded object seeding",
+      "reads": 1,
+      "refreshes": 2,
+      "initialStates": [
+        "pending",
+        "current"
+      ],
+      "seededContributor": "Ada",
+      "refreshErrored": true,
+      "afterFailure": {
+        "freshness": "stale",
+        "commits": 42
+      },
+      "afterSuccess": {
+        "freshness": "current",
+        "commits": 45
+      }
+    },
+    {
+      "step": "pin scoping, repository persistence, refresh-plan bridge, and closed shapes",
+      "afterPinSwitch": {
+        "commitPresent": false,
+        "pullPresent": true
+      },
+      "afterRepoSwitch": {
+        "pullPresent": false
+      },
+      "providedParts": [
+        "pulls",
+        "released:pulls"
+      ],
+      "badShapeRejected": true,
+      "afterCursorRejected": true
+    },
+    {
+      "step": "ref-counted shared collection handle: paging, refresh, live facet propagation, and release",
+      "afterFirstPage": {
+        "opened": 1,
+        "ids": [
+          "1"
+        ],
+        "freshness": "current"
+      },
+      "afterLoadMore": {
+        "ids": [
+          "1",
+          "2"
+        ],
+        "pageCalls": 2
+      },
+      "facetNotifiedCollection": true,
+      "afterRefresh": {
+        "ids": [
+          "3",
+          "1"
+        ],
+        "refreshCalls": 1,
+        "readinessKept": "ready"
+      },
+      "releasedAfterFirst": 0,
+      "releasedAfterLast": 1
+    },
+    {
+      "step": "SDK view-header frame renders, updates in place, and disposes cleanly",
+      "htmlEscapedTitle": true,
+      "htmlHasRuled": true,
+      "initialHadRuled": true,
+      "initialCounterpart": true,
+      "slotsFrozenInitially": true,
+      "sameElementAfterUpdate": true,
+      "tabbedAfterUpdate": true,
+      "pathAndClassUpdated": true,
+      "slotsFrozenAfterTabs": true,
+      "ruledAfterClearingTabs": true,
+      "hostEmptyAfterDispose": true
+    },
+    {
+      "step": "scope-guarded async ensure and projection prevent cross-scope poisoning",
+      "firstEnsureSignalAborted": true,
+      "ensureCalls": 2,
+      "poisonedByOldEnsure": false,
+      "freshCommitTitle": "Fresh rev-2 commit",
+      "afterStaleRead": {
+        "freshness": "absent",
+        "value": null,
+        "seededCount": 0,
+        "poisonInStore": false
+      },
+      "afterStaleRejection": {
+        "freshness": "absent",
+        "error": null
+      },
+      "disposedOnInvalidatedRelease": 1
+    },
+    {
+      "step": "aborted ensure relaunches cleanly, direct load caches facets, and cap stays O(1)",
+      "p1Outcome": "AbortError",
+      "loadsAfterSecondCaller": 2,
+      "loadsAfterCacheCheck": 2,
+      "directCompany": "Compiler Lab",
+      "directCacheHit": true,
+      "pinnedSubsIntact": true,
+      "unsubsEvictedWhileOverCap": true
+    },
+    {
+      "step": "projection mid-read refresh, bounded idle eviction, collection invalidation, and pin-changed wiring",
+      "refreshInvocations": 1,
+      "refreshedVersion": 2,
+      "valueAfterSupersededRead": 2,
+      "postReleaseRefreshSkipped": true,
+      "postReleaseNotifications": 0,
+      "disposedByIdleCap": [
+        "race"
+      ],
+      "disposedAfterInvalidation": [
+        "race",
+        "a",
+        "b"
+      ],
+      "invalidatedSawEmpty": true,
+      "pinChangedResult": {
+        "revision": "sha-next",
+        "commitEvicted": true,
+        "pullRetained": true
+      }
+    },
+    {
+      "step": "idempotent subscribe unsubscribe preserves later subscribers and pinning",
+      "sub1Calls": 0,
+      "sub2Calls": 1,
+      "liveSubRetainedUnderCap": true,
+      "evictedAfterLiveUnsub": true
+    },
+    {
+      "step": "facet revision ordering enforces epoch:seq monotonicity and rejects non-finite numbers",
+      "rejectedNotifications": 0,
+      "verdictAfterRejected": "ready",
+      "filesAfterRejected": 5,
+      "verdictAfterSeqAdvance": "needs-review",
+      "finalVerdict": "merged",
+      "finalFiles": 7,
+      "acceptedNotifications": 2
+    },
+    {
+      "step": "projection source.dispose() runs at most once on synchronous release during invalidation",
+      "zeroIdleDisposes": 1,
+      "defaultIdleDisposes": 1
+    }
+  ]
+}
+? 0
+```
