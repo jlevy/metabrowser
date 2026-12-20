@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -53,8 +54,17 @@ from metabrowser.git.history import (
 from metabrowser.git.log import read_history_summary, read_refs
 from metabrowser.git.message import read_commit_message, render_commit_body
 from metabrowser.git.process import GitError, GitLocation, GitTimeoutError, failure_detail
-from metabrowser.git.ref_state import ref_state
-from metabrowser.git.repo import RepoContext, repo_info
+from metabrowser.git.pulse import (
+    PulseChurnReason,
+    PulseProgressState,
+    PulseScope,
+    PulseWindow,
+    build_unborn_pulse,
+    current_pulse_service,
+    short_ref_name,
+)
+from metabrowser.git.ref_state import owned_ref_state, ref_state
+from metabrowser.git.repo import RepoContext, repo_info, repo_info_for_refs
 from metabrowser.git.route_memo import answer_tag, keep_answer, kept_answer
 from metabrowser.git.wire import GitRepoInfo, is_full_revision
 from metabrowser.http_caching import etag_headers, matches_if_none_match
@@ -215,6 +225,223 @@ async def api_git_summary(request: Request) -> Response:
         key,
         {"is_repo": True, "commit_count": commit_count, "first_commit_at": first_commit_at},
     )
+
+
+_MAX_PULSE_NOW_EPOCH = 253_402_300_799
+
+
+def _parse_bool_param(request: Request, name: str, *, default: bool = False) -> bool | JSONResponse:
+    raw = request.query_params.get(name)
+    if raw is None or raw == "":
+        return default
+    lowered = raw.strip().lower()
+    if lowered in ("1", "true"):
+        return True
+    if lowered in ("0", "false"):
+        return False
+    return JSONResponse(
+        {"error": f"{name} must be 0 or 1", "code": "invalid_param", "param": name},
+        status_code=400,
+    )
+
+
+def _parse_pulse_params(
+    request: Request,
+) -> tuple[PulseWindow, PulseScope, bool, bool, int | None] | JSONResponse:
+    raw_window = request.query_params.get("window")
+    if not raw_window:
+        window = PulseWindow.all
+    else:
+        try:
+            window = PulseWindow(raw_window)
+        except ValueError:
+            allowed = ", ".join(member.value for member in PulseWindow)
+            return JSONResponse(
+                {
+                    "error": f"window must be one of: {allowed}",
+                    "code": "invalid_param",
+                    "param": "window",
+                },
+                status_code=400,
+            )
+
+    raw_scope = request.query_params.get("scope")
+    if not raw_scope:
+        scope = PulseScope.default
+    else:
+        try:
+            scope = PulseScope(raw_scope)
+        except ValueError:
+            allowed = ", ".join(member.value for member in PulseScope)
+            return JSONResponse(
+                {
+                    "error": f"scope must be one of: {allowed}",
+                    "code": "invalid_param",
+                    "param": "scope",
+                },
+                status_code=400,
+            )
+
+    include_churn = _parse_bool_param(request, "include_churn", default=False)
+    if isinstance(include_churn, JSONResponse):
+        return include_churn
+
+    sync = _parse_bool_param(request, "sync", default=False)
+    if isinstance(sync, JSONResponse):
+        return sync
+
+    raw_now = request.query_params.get("now")
+    explicit_now: int | None = None
+    if raw_now is not None and raw_now != "":
+        try:
+            parsed_now = int(raw_now)
+        except ValueError:
+            return JSONResponse(
+                {
+                    "error": "now must be an integer Unix timestamp in seconds",
+                    "code": "invalid_param",
+                    "param": "now",
+                },
+                status_code=400,
+            )
+        if parsed_now < 0 or parsed_now > _MAX_PULSE_NOW_EPOCH:
+            return JSONResponse(
+                {
+                    "error": "now is outside the supported UTC timestamp range",
+                    "code": "invalid_param",
+                    "param": "now",
+                },
+                status_code=400,
+            )
+        explicit_now = parsed_now
+
+    return window, scope, include_churn, sync, explicit_now
+
+
+async def api_git_pulse(request: Request) -> Response:
+    """``GET /api/git/pulse`` — repository commit totals, cadence, branches, contributors, churn.
+
+    Runs history aggregation in :class:`~metabrowser.git.pulse.PulseIndexService` off the
+    request path by default (``sync=0``), returning honest ``indexing`` progress until
+    ready, and supports ``sync=1`` for ``metab --api``, tests, and goldens. Settled
+    ``ready`` answers are memoized under :func:`~metabrowser.git.ref_state.ref_state`
+    through :mod:`~metabrowser.git.route_memo`.
+    """
+    parsed = _parse_pulse_params(request)
+    if isinstance(parsed, JSONResponse):
+        return parsed
+    window, scope, include_churn, sync, explicit_now = parsed
+
+    location = session_git_location()
+    context, info = await _resolve(location)
+    if context is None:
+        return JSONResponse(_negative_payload(info))
+
+    if location.pinned_revision is None:
+        # One ref-tree walk validates owned-repo identity (avoiding the 5 s repo_info TTL
+        # once refs move) and keys route_memo, falling back to ref_state only when unowned.
+        owned = await owned_ref_state(location)
+        state = owned if owned is not None else await ref_state(location)
+        try:
+            context, info = await repo_info_for_refs(location, owned)
+        except GitError as exc:
+            log.warning("git repository resolution failed: %s", failure_detail(exc))
+            return _git_failure_response(exc)
+        if context is None:
+            return JSONResponse(_negative_payload(info))
+    else:
+        state = await ref_state(location)
+
+    pin = as_git_revision_subject(get_source_session().subject)
+    served_ref = short_ref_name(pin.ref) if pin is not None else short_ref_name(context.head["ref"])
+
+    if context.head.get("unborn"):
+        use_unborn_shortcut = True
+        if scope is PulseScope.all:
+            try:
+                all_scope = await current_history_scope(location, wants_all=True, state=state)
+            except GitError as exc:
+                log.warning("git pulse unborn scope resolution failed: %s", failure_detail(exc))
+                return _git_failure_response(exc)
+            if all_scope.arguments:
+                use_unborn_shortcut = False
+        if use_unborn_shortcut:
+            try:
+                unborn = await build_unborn_pulse(
+                    location,
+                    scope=scope,
+                    window=window,
+                    include_churn=include_churn,
+                    served_ref=served_ref,
+                    state=state,
+                )
+            except GitError as exc:
+                log.warning("git pulse unborn failed: %s", failure_detail(exc))
+                return _git_failure_response(exc)
+            return JSONResponse(unborn.model_dump(mode="json"))
+
+    if explicit_now is not None:
+        now_s = explicit_now
+    elif window is PulseWindow.all:
+        now_s = int(time.time())
+    else:
+        # Ceiling-quantize relative windows to the end of the current minute so ETag
+        # identity and body match while commits made earlier in the same minute stay included.
+        now_s = min(_MAX_PULSE_NOW_EPOCH, ((int(time.time()) // 60) + 1) * 60)
+
+    if state is None:
+        key: tuple[str, ...] | None = None
+    else:
+        if window is PulseWindow.all:
+            clock_key = "all"
+        elif explicit_now is not None:
+            clock_key = f"now:{now_s}"
+        else:
+            clock_key = f"min:{now_s // 60}"
+        key = (
+            "pulse",
+            location.identity,
+            scope.value,
+            window.value,
+            "1" if include_churn else "0",
+            served_ref or "",
+            clock_key,
+            state,
+        )
+
+    kept = kept_answer(request, key)
+    if kept is not None:
+        return kept
+
+    try:
+        payload = await current_pulse_service().get_pulse(
+            location=location,
+            context=context,
+            scope=scope,
+            window=window,
+            include_churn=include_churn,
+            sync=sync,
+            now=now_s,
+            state=state,
+            served_ref=served_ref,
+        )
+    except GitError as exc:
+        log.warning("git pulse failed: %s", failure_detail(exc))
+        return _git_failure_response(exc)
+
+    body = payload.model_dump(mode="json")
+    transient_churn_failure = payload.churn.reason in (
+        PulseChurnReason.too_costly,
+        PulseChurnReason.git_failed,
+    )
+    if (
+        payload.progress.state is PulseProgressState.ready
+        and not transient_churn_failure
+        and key is not None
+        and await ref_state(location) == state
+    ):
+        return keep_answer(request, key, body)
+    return JSONResponse(body)
 
 
 async def prepare_initial_history() -> None:
@@ -465,6 +692,7 @@ GIT_ROUTES: list[Route] = [
     Route("/api/git/repo", api_git_repo),
     Route("/api/git/refs", api_git_refs),
     Route("/api/git/summary", api_git_summary),
+    Route("/api/git/pulse", api_git_pulse),
     Route("/api/git/log", api_git_log),
     Route("/api/git/commit/{revision}", api_git_commit),
     Route("/api/git/commit-markdown/{revision}", api_git_commit_markdown),
@@ -478,7 +706,9 @@ __all__ = [
     "api_git_commit_markdown",
     "api_git_commit_size",
     "api_git_log",
+    "api_git_pulse",
     "api_git_refs",
     "api_git_repo",
+    "api_git_summary",
     "session_git_location",
 ]

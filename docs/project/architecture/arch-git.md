@@ -30,6 +30,7 @@ rows, ref chips, and merge notation.
 | `git/file_ages.py`, `git/file_ages_service.py` | When each file of a revision last changed, from `git last-modified`, and the answers kept per commit |
 | `git/shallow.py` | What a shallow boundary leaves certain |
 | `git/change_size.py` | A change’s size as Git pushes it and as a patch, measured once and kept |
+| `git/pulse.py` | Single-pass streaming Git pulse analytics, fast-forward indexing, and window churn |
 | `git/wire.py` | The JSON shapes the routes emit, and their validators |
 | `static/git-graph.js` | Lane assignment and row SVG, ported from VS Code |
 | `static/git-history-window.js` | The browser’s page cache and virtual window |
@@ -221,6 +222,7 @@ The read-only routes, registered as `GIT_ROUTES` in `git/routes.py`:
 | `/api/git/repo` | Repository presence and `HEAD`; the gate for everything else |
 | `/api/git/refs` | Branches, remote branches, and tags |
 | `/api/git/summary` | History depth for the panel header: commit count in scope and oldest root-commit date |
+| `/api/git/pulse` | Repository commit totals, timeframe, cadence buckets, weekday counts, active branches, top contributors, and bounded net window churn |
 | `/api/git/log` | One page of a history session |
 | `/api/git/commit/{revision}` | One commit’s message, files, and counts |
 | `/api/git/commit-markdown/{revision}` | One commit’s body rendered as Markdown, with its trailers as written |
@@ -577,6 +579,27 @@ past the request deadline, which is kept for the process so it is paid once.
 hover card asks for on every row, because a first measurement takes a pack’s time.
 The pull request’s size is `GET github/pull-size`
 ([GitHub Pull Requests](arch-plugin-github.md)).
+
+## Repository Pulse
+
+`git/pulse.py` backs `/api/git/pulse` with `PulseIndexService`, a per-event-loop
+background indexer (`lifespan_pulse_service` mounted beside `lifespan_history_sessions`
+in `server.py`) bounded by `PULSE_MAX_CONCURRENT_READS` and `PULSE_MAX_COMMITS`
+(`settings.py`). Each walk streams one `git log -z` pass through `spawn_git_at` with
+`GIT_DISABLE_MAILMAP_ARGS` and `GIT_NO_DRIVER_ARGS`, publishing in-stream checkpoints
+every `PULSE_PREFIX_COMMITS` commits while keeping uncomputed totals `null` until the
+walk settles. `scope=default` walks the served/default tip and derives fast-forward
+updates over `old_tip..new_tip` after proving ancestry with `merge-base --is-ancestor`,
+falling back to a cold walk on force-pushes, shallow-boundary changes, unreadable
+shallow files, `info/grafts`, or `refs/replace/*`; `scope=all` feeds
+`current_history_scope(wants_all=True)` over `--stdin` so other worktrees’ detached
+`HEAD`s outside `ref_state` never leak.
+Bounded window churn (`include_churn=1`) selects its window base from committer
+timestamps (`%ct`) along the first-parent spine and runs at most one
+`git diff --shortstat --no-renames --submodule=short` when the repository is not shallow
+and the window stays within `PULSE_CHURN_MAX_COMMITS`. Settled `ready` answers (other
+than transient churn failures) are kept in `git/route_memo.py` under `ref_state` with
+relative-window wall clocks quantized to the same 60-second boundary as the cache key.
 
 ## Wire Models
 
