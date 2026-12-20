@@ -156,6 +156,9 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
     sparklineBars: view.querySelectorAll(".repo-pulse-spark-bar").length,
     contributorRows: view.querySelectorAll(".repo-pulse-contributor-row").length,
     recentRows: view.querySelectorAll(".repo-pulse-activity-row").length,
+    topicChips: view.querySelectorAll(".repo-pulse-rail .repo-pulse-topic").length,
+    topicMoreText:
+      view.querySelector(".repo-pulse-rail .repo-pulse-topic-more")?.textContent?.trim() ?? null,
     descriptionText: view.querySelector(".repo-pulse-description")?.textContent?.trim() ?? null,
     colors: {
       bg: getComputedStyle(document.body).backgroundColor,
@@ -414,9 +417,15 @@ try {
     `pulse rail width ${afterLight.pulseRail.width} != legend rail width ${afterLight.legendRail.width}`,
   );
   assert.ok(
+    afterLight.pulseRail.bottom <= afterLight.legendRail.top + TOLERANCE_PX,
+    `pulse rail bottom ${afterLight.pulseRail.bottom} collided with File Overview legend rail top ${afterLight.legendRail.top}`,
+  );
+  assert.ok(
     afterLight.pulseRail.bottom <= afterLight.tocRail.top + TOLERANCE_PX,
     `pulse rail bottom ${afterLight.pulseRail.bottom} collided with README TOC top ${afterLight.tocRail.top}`,
   );
+  assert.equal(afterLight.topicChips, 7, "expected 6 visible topics plus +4 more chip");
+  assert.equal(afterLight.topicMoreText, "+4 more");
   assert.ok(afterLight.sparklineBars > 0, "expected cadence sparkline bars");
   assert.equal(afterLight.contributorRows, 5, "expected 5 top contributors");
 
@@ -471,7 +480,7 @@ try {
     );
   });
 
-  // ── 3. Standing persists across root tabs (Overview -> Treemap -> Overview) ──
+  // ── 3. Standing persists across root tabs (Overview -> Treemap -> Overview) and refreshes on Treemap ──
   await within("treemap_tab", budgets.interact, async () => {
     await d.evaluate(
       `document.querySelector('.preview-pane > .tab-bar > .tab-btn[data-tab="treemap"]')?.click()`,
@@ -486,6 +495,27 @@ try {
         budgets.interact * 1000,
       ),
       "root standing did not stay visible on Treemap tab",
+    );
+    const postsBeforeTreemapRefresh = recordedUrls.filter((u) =>
+      u.includes("/api/plugin/github/repo-metadata-refresh"),
+    ).length;
+    await d.evaluate(`document.getElementById("nav-refresh")?.click()`);
+    assert.ok(
+      await d.waitFor(
+        `(() => {
+          const btn = document.getElementById("nav-refresh");
+          return Boolean(btn && !btn.dataset.refreshing && btn.getAttribute("aria-disabled") !== "true");
+        })()`,
+        budgets.interact * 1000,
+      ),
+      "shell Refresh on root Treemap did not settle cleanly",
+    );
+    const postsAfterTreemapRefresh = recordedUrls.filter((u) =>
+      u.includes("/api/plugin/github/repo-metadata-refresh"),
+    ).length;
+    assert.ok(
+      postsAfterTreemapRefresh > postsBeforeTreemapRefresh,
+      `expected shell Refresh on root Treemap to refresh repo-metadata (${postsBeforeTreemapRefresh} -> ${postsAfterTreemapRefresh})`,
     );
     await d.evaluate(
       `document.querySelector('.preview-pane > .tab-bar > .tab-btn[data-tab="overview"]')?.click()`,

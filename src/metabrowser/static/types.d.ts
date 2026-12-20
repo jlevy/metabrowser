@@ -4213,6 +4213,7 @@ declare global {
   }
   interface MetabrowserProjectionControls {
     update(snapshot: unknown, options?: { freshness?: MetabrowserFreshness }): void;
+    fail?(error: unknown, options?: { freshness?: MetabrowserFreshness }): void;
   }
   interface MetabrowserProjectionSource {
     scope?: MetabrowserObjectScope;
@@ -4221,6 +4222,7 @@ declare global {
     refresh?(): Promise<unknown> | unknown;
     seedObjects?(snapshot: unknown, store: MetabrowserObjectsApi): void;
     onIdle?(): void;
+    onResume?(snapshot: unknown): void;
     onInvalidate?(): void;
     dispose?(): void;
   }
@@ -6213,6 +6215,7 @@ declare global {
           formatInteger?: (n: number) => string;
           licensePath?: string | null;
           nowMs?: number;
+          metadataError?: unknown;
         },
       ): MetabrowserRepoStandingDescription;
       renderRepoStandingHtml(
@@ -6254,7 +6257,8 @@ declare global {
           repoContext?: Window["METABROWSER_REPOSITORY_CONTEXT"];
           fileCatalog?: MetabrowserPublicSdk["fileCatalog"] | null;
         },
-      ): Readonly<{ dispose(): void }>;
+      ): Readonly<{ dispose(): void; refresh(): Promise<unknown> }>;
+      refreshRepoStandings(root?: ParentNode | null): Promise<void>;
       canonicalObjectKey(ref: MetabrowserObjectRef): string;
       canonicalParameterizedKey(ref: {
         name: string;

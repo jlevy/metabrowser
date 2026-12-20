@@ -379,6 +379,10 @@
   white-space: nowrap;
 }
 
+.repo-pulse-topic-more {
+  border-style: dashed;
+}
+
 @media screen {
   @container kpress-doc (width >= 70rem) {
     .repo-pulse-body {
@@ -386,10 +390,18 @@
       overflow-x: visible;
     }
 
+    /* Lay the 15 rem About rail in flow in a second grid track starting at
+       `cardRight + 3rem` so `.repo-pulse-body` always expands to contain the rail
+       and never paints over File Overview's `.file-type-summary-share` legend rail. */
+    .repo-pulse-body:has(> .repo-pulse-rail:not([hidden])) {
+      display: grid;
+      grid-template-columns: 100% 15rem;
+      column-gap: calc(3rem + var(--folder-overview-text-inset));
+      row-gap: 0;
+      align-items: start;
+    }
+
     .repo-pulse-body .repo-pulse-rail {
-      position: absolute;
-      inset-block-start: 0;
-      inset-inline-start: calc(100% + 3rem);
       box-sizing: border-box;
       width: 15rem;
       padding-inline: 1.2rem 0.7rem;

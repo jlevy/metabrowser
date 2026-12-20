@@ -224,6 +224,94 @@ $ node tests/dom/repo-pulse-session.js
       "subfolderResolved": null,
       "plainFolderResolved": null,
       "plainFolderExtraRequests": 0
+    },
+    {
+      "step": "A1: 409 pin_changed stops unbounded fetch loop and deduplicates pin-changed events",
+      "requestsAfterInitial409": 1,
+      "requestsAfterDuplicateEvent": 1,
+      "hasChangedFlag": true,
+      "renderedErrorWithoutLoading": true,
+      "errorHasRetryButton": false,
+      "duplicatePinInvalidationNotifications": 0
+    },
+    {
+      "step": "A2: repo-metadata refresh() wakes on cancelWork() during poll sleep and next refresh succeeds",
+      "firstOutcome": "settled",
+      "secondOutcome": "settled",
+      "starsAfterSecondRefresh": 250,
+      "freshnessAfterSecondRefresh": "current"
+    },
+    {
+      "step": "A3: onIdle()/re-acquire handles aborted read, mid-poll indexing/refreshing, and aborted cold POST",
+      "sub1Settled": {
+        "calls": 2,
+        "freshnessOnReacquire": "pending",
+        "freshnessAfterSettled": "current",
+        "commits": 10
+      },
+      "sub2Resumed": {
+        "idlePollsWhileAway": {
+          "git": 1,
+          "meta": 1
+        },
+        "gitStateAfterReturn": "ready",
+        "metaStarsAfterReturn": 777
+      },
+      "sub3Recovered": {
+        "postAttempts": 2,
+        "starsAfterReturn": 999
+      }
+    },
+    {
+      "step": "A4: HTTP 500 surfaces error+Retry on Repository Pulse and quiet fallback on standing, recovering on retry",
+      "during500": {
+        "standingMode": "quiet",
+        "hasLoadingSkeleton": false,
+        "hasPulseError": true,
+        "pulseRetryText": "Retry",
+        "hasMetaNotice": true,
+        "metaRetryText": "Retry"
+      },
+      "afterRecovery": {
+        "standingMode": "ready",
+        "standingHas124k": true,
+        "hasPulseError": false,
+        "hasMetaNotice": false,
+        "hasCommitsBtn": true
+      }
+    },
+    {
+      "step": "A5-A9: topic cap, Treemap standing refresh & coalescing, href/tally/openCount hygiene, row replacement",
+      "a7": {
+        "latestCommitFallbackHref": "/commit/deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+        "contributorFallbackHref": "/view/#contributor=git%3Au1",
+        "safePullHrefsOnly": [
+          "/pull/4"
+        ],
+        "openPullsOmittedWithoutStanding": true,
+        "contributorsHeadingHasTally": true,
+        "activityHeadingHasTally": false
+      },
+      "a5": {
+        "totalTopicChipsRendered": 7,
+        "moreChipText": "+4 more",
+        "moreChipTip": "topic-7, topic-8, topic-9, topic-10"
+      },
+      "a6": {
+        "standingBefore124k": true,
+        "standingAfter125k": true,
+        "vcRefreshOutcome": true,
+        "treemapRefreshes": 2,
+        "postsAfterTreemapOnlyRefresh": 1,
+        "coalescedAddedOnePost": true
+      },
+      "a9": {
+        "rowOrderIds": [
+          "git:u1",
+          "git:u2"
+        ],
+        "secondContributorImgPreserved": true
+      }
     }
   ]
 }

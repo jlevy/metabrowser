@@ -148,3 +148,105 @@ def test_live_projections_idempotent_repaint_image_preservation_and_plain_folder
     assert step["subfolderResolved"] is None
     assert step["plainFolderResolved"] is None
     assert step["plainFolderExtraRequests"] == 0
+
+
+def test_pin_changed_409_does_not_loop_and_deduplicates_events(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "A1: 409 pin_changed stops unbounded fetch loop and deduplicates pin-changed events"
+    ]
+    assert step["requestsAfterInitial409"] == 1
+    assert step["requestsAfterDuplicateEvent"] == 1
+    assert step["hasChangedFlag"] is True
+    assert step["renderedErrorWithoutLoading"] is True
+    assert step["errorHasRetryButton"] is False
+    assert step["duplicatePinInvalidationNotifications"] == 0
+
+
+def test_repo_metadata_refresh_wakes_on_idle_cancel_mid_poll(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "A2: repo-metadata refresh() wakes on cancelWork() during poll sleep and next refresh succeeds"
+    ]
+    assert step["firstOutcome"] == "settled"
+    assert step["secondOutcome"] == "settled"
+    assert step["starsAfterSecondRefresh"] == 250
+    assert step["freshnessAfterSecondRefresh"] == "current"
+
+
+def test_on_idle_and_reacquire_resumes_all_three_unsettled_states(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "A3: onIdle()/re-acquire handles aborted read, mid-poll indexing/refreshing, and aborted cold POST"
+    ]
+    assert step["sub1Settled"] == {
+        "calls": 2,
+        "freshnessOnReacquire": "pending",
+        "freshnessAfterSettled": "current",
+        "commits": 10,
+    }
+    assert step["sub2Resumed"] == {
+        "idlePollsWhileAway": {"git": 1, "meta": 1},
+        "gitStateAfterReturn": "ready",
+        "metaStarsAfterReturn": 777,
+    }
+    assert step["sub3Recovered"] == {"postAttempts": 2, "starsAfterReturn": 999}
+
+
+def test_http_500_surfaces_error_retry_and_quiet_standing_fallback(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "A4: HTTP 500 surfaces error+Retry on Repository Pulse and quiet fallback on standing, recovering on retry"
+    ]
+    assert step["during500"] == {
+        "standingMode": "quiet",
+        "hasLoadingSkeleton": False,
+        "hasPulseError": True,
+        "pulseRetryText": "Retry",
+        "hasMetaNotice": True,
+        "metaRetryText": "Retry",
+    }
+    assert step["afterRecovery"] == {
+        "standingMode": "ready",
+        "standingHas124k": True,
+        "hasPulseError": False,
+        "hasMetaNotice": False,
+        "hasCommitsBtn": True,
+    }
+
+
+def test_topic_cap_treemap_refresh_href_tally_and_row_replacement(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "A5-A9: topic cap, Treemap standing refresh & coalescing, href/tally/openCount hygiene, row replacement"
+    ]
+    assert step["a7"] == {
+        "latestCommitFallbackHref": "/commit/deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+        "contributorFallbackHref": "/view/#contributor=git%3Au1",
+        "safePullHrefsOnly": ["/pull/4"],
+        "openPullsOmittedWithoutStanding": True,
+        "contributorsHeadingHasTally": True,
+        "activityHeadingHasTally": False,
+    }
+    assert step["a5"] == {
+        "totalTopicChipsRendered": 7,
+        "moreChipText": "+4 more",
+        "moreChipTip": "topic-7, topic-8, topic-9, topic-10",
+    }
+    assert step["a6"] == {
+        "standingBefore124k": True,
+        "standingAfter125k": True,
+        "vcRefreshOutcome": True,
+        "treemapRefreshes": 2,
+        "postsAfterTreemapOnlyRefresh": 1,
+        "coalescedAddedOnePost": True,
+    }
+    assert step["a9"] == {
+        "rowOrderIds": ["git:u1", "git:u2"],
+        "secondContributorImgPreserved": True,
+    }

@@ -27,6 +27,8 @@ process.emitWarning = (warning, ...rest) => {
 };
 
 const viewHeaderFile = path.join(repoRoot, "src/metabrowser/static/view-header.js");
+const sourcePinGuardFile = path.join(repoRoot, "src/metabrowser/static/source-pin-guard.js");
+const viewCompositionFile = path.join(repoRoot, "src/metabrowser/static/view-composition.js");
 const registryFile = path.join(
   repoRoot,
   "src/metabrowser/builtin_plugins/folder/overview-registry.js",
@@ -198,11 +200,27 @@ function createMiniDocument(rootKind = "git") {
       closest() {
         return null;
       },
+      contains(other) {
+        let cur = other;
+        while (cur) {
+          if (cur === node) {
+            return true;
+          }
+          cur = cur.parentNode;
+        }
+        return false;
+      },
       querySelector(selector) {
         const all = node.querySelectorAll(selector);
         return all[0] ?? null;
       },
       querySelectorAll(selector) {
+        if (selector === ':scope > [data-active-view="true"]') {
+          return node.children.filter((c) => c.getAttribute("data-active-view") === "true");
+        }
+        if (selector === ":scope > [data-plugin-view]") {
+          return node.children.filter((c) => c.hasAttribute("data-plugin-view"));
+        }
         const results = [];
         const clsMatch = /^\.([a-zA-Z0-9_-]+)$/.exec(selector);
         const tagMatch = /^[a-zA-Z]+$/.exec(selector);
@@ -1091,6 +1109,825 @@ async function main() {
       subfolderResolved,
       plainFolderResolved,
       plainFolderExtraRequests,
+    });
+  }
+
+  // ── Step 4 (A1): 409 pin_changed is strictly bounded (no infinite retry loop) ──
+  {
+    const pinDoc = createMiniDocument("git");
+    const pinListeners = new Map();
+    let pinFetchCount = 0;
+    const rawFetch = async (_url) => {
+      pinFetchCount += 1;
+      return {
+        ok: false,
+        status: 409,
+        headers: new Headers({ "x-metabrowser-pin-changed": "sha-new" }),
+        json: async () => ({ code: "pin_changed", error: "Another revision is served." }),
+      };
+    };
+    const pinSandbox = createSdkSandbox({
+      document: pinDoc,
+      Headers,
+      Request,
+      Response,
+      CustomEvent: class CustomEvent {
+        constructor(type, init = {}) {
+          this.type = type;
+          this.detail = init.detail ?? null;
+        }
+      },
+      location: { origin: "http://localhost", href: "http://localhost/view/", reload() {} },
+      METABROWSER_SOURCE_PIN: { pin: "sha-old" },
+      METABROWSER_REPOSITORY_CONTEXT: null,
+      fetch: rawFetch,
+      addEventListener(type, fn) {
+        if (!pinListeners.has(type)) {
+          pinListeners.set(type, new Set());
+        }
+        pinListeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        pinListeners.get(type)?.delete(fn);
+      },
+      dispatchEvent(event) {
+        for (const fn of [...(pinListeners.get(event.type) ?? [])]) {
+          fn(event);
+        }
+        return true;
+      },
+    });
+    // Load exact production source-pin-guard.js so window.fetch wraps rawFetch with guardFetch.
+    vm.runInContext(fs.readFileSync(sourcePinGuardFile, "utf8"), pinSandbox, {
+      filename: sourcePinGuardFile,
+    });
+    // Re-bind globalThis.window/document temporarily so repo-pulse-panel.js reads pinSandbox's guard.
+    const prevWindow = globalThis.window;
+    const prevDoc = globalThis.document;
+    globalThis.window = pinSandbox;
+    globalThis.document = pinDoc;
+    try {
+      const pinStore = pinSandbox.metabrowser.objects;
+      let duplicateNotifications = 0;
+      const pulseCheckHandle = pinStore.projection({
+        name: "git-pulse",
+        params: { window: "all", scope: "default", include_churn: "0", sync: "0" },
+      });
+      const pinPanelContainer = pinDoc.createElement("div");
+      const pinPanelHandle = pulseMod.mountRepoPulsePanel(
+        pinPanelContainer,
+        { path: "" },
+        { root: true, isGithub: false },
+        pinSandbox.metabrowser,
+        {},
+      );
+      await new Promise((r) => setTimeout(r, 40));
+      await turn();
+
+      const requestsAfterInitial409 = pinFetchCount;
+      const hasChangedFlag = pinSandbox.MetabrowserSourcePinGuard.hasChanged();
+      const errorBox = pinPanelContainer.querySelector(".repo-pulse-error");
+      const loadingBox = pinPanelContainer.querySelector(".repo-pulse-loading");
+      const retryButtons = errorBox ? errorBox.querySelectorAll("button") : [];
+
+      const unsubDup = pulseCheckHandle.subscribe(() => {
+        duplicateNotifications += 1;
+      });
+      pinSandbox.dispatchEvent(
+        new pinSandbox.CustomEvent("metabrowser:pin-changed", { detail: { pin: "sha-new" } }),
+      );
+      await turn();
+      unsubDup();
+
+      const requestsAfterDuplicateEvent = pinFetchCount;
+      pinPanelHandle.dispose();
+      pulseCheckHandle.release();
+
+      steps.push({
+        step: "A1: 409 pin_changed stops unbounded fetch loop and deduplicates pin-changed events",
+        requestsAfterInitial409,
+        requestsAfterDuplicateEvent,
+        hasChangedFlag,
+        renderedErrorWithoutLoading: Boolean(errorBox) && !loadingBox,
+        errorHasRetryButton: retryButtons.length > 0,
+        duplicatePinInvalidationNotifications: duplicateNotifications,
+      });
+    } finally {
+      globalThis.window = prevWindow;
+      globalThis.document = prevDoc;
+    }
+  }
+
+  // ── Step 5 (A2): repo-metadata refresh() wakes immediately when cancelWork() runs mid-poll ──
+  {
+    let postNum = 0;
+    let enteredSleep = null;
+    const sleepEnteredPromise = new Promise((resolve) => {
+      enteredSleep = resolve;
+    });
+    const sleepStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-a", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(sleepStore, {
+      fetch: async (url, init = {}) => {
+        const method = init.method ?? "GET";
+        if (url === "/api/plugin/github/repo-metadata" && method === "GET") {
+          return makeResponse(200, {
+            state: "current",
+            revision: "rev-1",
+            refreshing: false,
+            repository: {
+              type: "repository",
+              id: "root",
+              href: "/view/",
+              title: "octo/demo",
+              standing: { stars: 100, forks: 1, watchers: 1, visibility: "public" },
+            },
+            releases: [],
+          });
+        }
+        if (url === "/api/plugin/github/repo-metadata-refresh" && method === "POST") {
+          postNum += 1;
+          if (postNum === 1) {
+            return makeResponse(202, {
+              refresh: "started",
+              repo_metadata: {
+                state: "current",
+                revision: "rev-1",
+                refreshing: true,
+                repository: {
+                  type: "repository",
+                  id: "root",
+                  href: "/view/",
+                  title: "octo/demo",
+                  standing: { stars: 100, forks: 1, watchers: 1, visibility: "public" },
+                },
+                releases: [],
+              },
+            });
+          }
+          return makeResponse(200, {
+            refresh: "not_due",
+            repo_metadata: {
+              state: "current",
+              revision: "rev-2",
+              refreshing: false,
+              repository: {
+                type: "repository",
+                id: "root",
+                href: "/view/",
+                title: "octo/demo",
+                standing: { stars: 250, forks: 2, watchers: 3, visibility: "public" },
+              },
+              releases: [],
+            },
+          });
+        }
+        throw new Error(`Unexpected fetch ${method} ${url}`);
+      },
+      setTimeout: (fn, ms) => {
+        if (ms >= 1000 && enteredSleep) {
+          enteredSleep();
+          enteredSleep = null;
+        }
+        return setTimeout(fn, ms);
+      },
+      clearTimeout,
+      metadataPollIntervalMs: 5000,
+      maxPolls: 5,
+    });
+
+    const h1 = sleepStore.projection({ name: "repo-metadata" });
+    await turn();
+    await turn();
+    const firstRefresh = h1.refresh();
+    await sleepEnteredPromise;
+    // Navigate away while refresh() is mid-5000ms polling sleep.
+    h1.release();
+    const firstOutcome = await Promise.race([
+      firstRefresh.then(
+        () => "settled",
+        () => "rejected",
+      ),
+      new Promise((resolve) => setTimeout(() => resolve("HUNG"), 150)),
+    ]);
+
+    // Re-acquire and trigger a second refresh(); must NOT hang on wedged proj.inFlight.
+    const h2 = sleepStore.projection({ name: "repo-metadata" });
+    const secondOutcome = await Promise.race([
+      h2.refresh().then(
+        () => "settled",
+        () => "rejected",
+      ),
+      new Promise((resolve) => setTimeout(() => resolve("HUNG"), 150)),
+    ]);
+    const starsAfterSecondRefresh = h2.get()?.repository?.standing?.stars ?? null;
+    const freshnessAfterSecondRefresh = h2.freshness();
+    h2.release();
+
+    steps.push({
+      step: "A2: repo-metadata refresh() wakes on cancelWork() during poll sleep and next refresh succeeds",
+      firstOutcome,
+      secondOutcome,
+      starsAfterSecondRefresh,
+      freshnessAfterSecondRefresh,
+    });
+  }
+
+  // ── Step 6 (A3): onIdle()/re-acquire resumes aborted reads, mid-poll indexing/refreshing, and aborted cold POST ──
+  {
+    const abortableWait = (signal) =>
+      new Promise((_resolve, reject) => {
+        const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+        if (signal?.aborted) {
+          onAbort();
+          return;
+        }
+        signal?.addEventListener("abort", onAbort, { once: true });
+      });
+
+    // Sub-case 1: in-flight initial git-pulse read() aborted on idle -> never poisoned to "error", re-fetches on return.
+    let sub1Calls = 0;
+    const sub1Store = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-a", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(sub1Store, {
+      fetch: async (_url, init = {}) => {
+        sub1Calls += 1;
+        if (sub1Calls === 1) {
+          return abortableWait(init.signal);
+        }
+        return makeResponse(200, {
+          is_repo: true,
+          generation: "g-sub1",
+          progress: { state: "ready", commits_scanned: 10, truncated: false },
+          totals: {
+            commits_default: 10,
+            commits_all: 10,
+            branches: 1,
+            tags: 0,
+            contributors_total: 1,
+          },
+          cadence: { unit: "week", buckets: [] },
+          active_branches: [],
+          top_contributors: [],
+        });
+      },
+      gitPollIntervalMs: 5,
+    });
+    const sub1H1 = sub1Store.projection({ name: "git-pulse" });
+    await turn();
+    sub1H1.release();
+    await turn();
+    const sub1H2 = sub1Store.projection({ name: "git-pulse" });
+    const sub1FreshnessOnReacquire = sub1H2.freshness();
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    const sub1Settled = {
+      calls: sub1Calls,
+      freshnessOnReacquire: sub1FreshnessOnReacquire,
+      freshnessAfterSettled: sub1H2.freshness(),
+      commits: sub1H2.get()?.totals?.commits_default ?? null,
+    };
+    sub1H2.release();
+
+    // Sub-case 2: mid-poll indexing (git-pulse) and refreshing (repo-metadata) canceled on idle -> resume on return.
+    let sub2GitCalls = 0;
+    let sub2MetaCalls = 0;
+    const sub2Store = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-a", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(sub2Store, {
+      fetch: async (url) => {
+        if (url.startsWith("/api/git/pulse")) {
+          sub2GitCalls += 1;
+          if (sub2GitCalls === 1) {
+            return makeResponse(200, {
+              is_repo: true,
+              generation: "g-idx",
+              progress: { state: "indexing", commits_scanned: 1, truncated: false },
+              totals: {
+                commits_default: 0,
+                commits_all: 0,
+                branches: 1,
+                tags: 0,
+                contributors_total: 0,
+              },
+              cadence: { unit: "week", buckets: [] },
+              active_branches: [],
+              top_contributors: [],
+            });
+          }
+          return makeResponse(200, {
+            is_repo: true,
+            generation: "g-done",
+            progress: { state: "ready", commits_scanned: 8, truncated: false },
+            totals: {
+              commits_default: 8,
+              commits_all: 8,
+              branches: 1,
+              tags: 0,
+              contributors_total: 1,
+            },
+            cadence: { unit: "week", buckets: [] },
+            active_branches: [],
+            top_contributors: [],
+          });
+        }
+        if (url === "/api/plugin/github/repo-metadata") {
+          sub2MetaCalls += 1;
+          if (sub2MetaCalls === 1) {
+            return makeResponse(200, {
+              state: "absent",
+              reason: "not_cached",
+              refreshing: true,
+              last_refresh: null,
+              repository: null,
+              releases: [],
+            });
+          }
+          return makeResponse(200, {
+            state: "current",
+            revision: "meta-done",
+            refreshing: false,
+            repository: {
+              type: "repository",
+              id: "root",
+              href: "/view/",
+              title: "octo/demo",
+              standing: { stars: 777, forks: 5, watchers: 9, visibility: "public" },
+            },
+            releases: [],
+          });
+        }
+        throw new Error(`Unexpected fetch ${url}`);
+      },
+      gitPollIntervalMs: 15,
+      metadataPollIntervalMs: 15,
+    });
+    const sub2Git1 = sub2Store.projection({ name: "git-pulse" });
+    const sub2Meta1 = sub2Store.projection({ name: "repo-metadata" });
+    await turn();
+    await turn();
+    // Release both before the 15ms poll fires.
+    sub2Git1.release();
+    sub2Meta1.release();
+    await new Promise((r) => setTimeout(r, 35));
+    const idlePollsWhileAway = { git: sub2GitCalls, meta: sub2MetaCalls };
+    // Navigate back to /: onResume() restarts polling on both projections.
+    const sub2Git2 = sub2Store.projection({ name: "git-pulse" });
+    const sub2Meta2 = sub2Store.projection({ name: "repo-metadata" });
+    await new Promise((r) => setTimeout(r, 50));
+    await turn();
+    const sub2Resumed = {
+      idlePollsWhileAway,
+      gitStateAfterReturn: sub2Git2.get()?.progress?.state ?? null,
+      metaStarsAfterReturn: sub2Meta2.get()?.repository?.standing?.stars ?? null,
+    };
+    sub2Git2.release();
+    sub2Meta2.release();
+
+    // Sub-case 3: cold repo-metadata auto-POST aborted on idle -> resets autoRefreshAttempted and resumes on return.
+    let sub3Posts = 0;
+    const sub3Store = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-a", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(sub3Store, {
+      fetch: async (url, init = {}) => {
+        const method = init.method ?? "GET";
+        if (url === "/api/plugin/github/repo-metadata" && method === "GET") {
+          return makeResponse(200, {
+            state: "absent",
+            reason: "not_cached",
+            refreshing: false,
+            last_refresh: null,
+            repository: null,
+            releases: [],
+          });
+        }
+        if (url === "/api/plugin/github/repo-metadata-refresh" && method === "POST") {
+          sub3Posts += 1;
+          if (sub3Posts === 1) {
+            return abortableWait(init.signal);
+          }
+          return makeResponse(200, {
+            refresh: "not_due",
+            repo_metadata: {
+              state: "current",
+              revision: "rev-cold-recovered",
+              refreshing: false,
+              repository: {
+                type: "repository",
+                id: "root",
+                href: "/view/",
+                title: "octo/demo",
+                standing: { stars: 999, forks: 11, watchers: 22, visibility: "public" },
+              },
+              releases: [],
+            },
+          });
+        }
+        throw new Error(`Unexpected fetch ${method} ${url}`);
+      },
+      metadataPollIntervalMs: 10,
+    });
+    const sub3H1 = sub3Store.projection({ name: "repo-metadata" });
+    await turn();
+    await turn();
+    // Navigate away while first cold POST is in flight.
+    sub3H1.release();
+    await turn();
+    // Navigate back to /: onResume() re-fires cold POST and settles standing.
+    const sub3H2 = sub3Store.projection({ name: "repo-metadata" });
+    await new Promise((r) => setTimeout(r, 30));
+    await turn();
+    const sub3Recovered = {
+      postAttempts: sub3Posts,
+      starsAfterReturn: sub3H2.get()?.repository?.standing?.stars ?? null,
+    };
+    sub3H2.release();
+
+    steps.push({
+      step: "A3: onIdle()/re-acquire handles aborted read, mid-poll indexing/refreshing, and aborted cold POST",
+      sub1Settled,
+      sub2Resumed,
+      sub3Recovered,
+    });
+  }
+
+  // ── Step 7 (A4): HTTP 500 errors surface error/Retry on Repository Pulse and quiet fallback on standing ──
+  {
+    let failMode = true;
+    const errStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-a", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(errStore, {
+      fetch: async (url, init = {}) => {
+        if (failMode) {
+          return makeResponse(500, { error: "internal failure" });
+        }
+        const method = init.method ?? "GET";
+        if (url.startsWith("/api/git/pulse")) {
+          return makeResponse(200, {
+            is_repo: true,
+            generation: "g-ok",
+            default_branch: "main",
+            progress: { state: "ready", commits_scanned: 4, truncated: false },
+            totals: {
+              commits_default: 4,
+              commits_all: 4,
+              branches: 1,
+              tags: 0,
+              contributors_total: 1,
+            },
+            cadence: { unit: "week", buckets: [] },
+            active_branches: [],
+            top_contributors: [],
+          });
+        }
+        const okMeta = {
+          state: "current",
+          revision: "rev-ok",
+          refreshing: false,
+          repository: {
+            type: "repository",
+            id: "root",
+            href: "/view/",
+            title: "octo/demo",
+            standing: { stars: 12400, forks: 10, watchers: 20, visibility: "public" },
+          },
+          releases: [],
+        };
+        if (method === "POST") {
+          return makeResponse(200, { refresh: "not_due", repo_metadata: okMeta });
+        }
+        return makeResponse(200, okMeta);
+      },
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+    });
+
+    const errDoc = createMiniDocument("git");
+    const errStandingEl = errDoc.createElement("div");
+    errStandingEl.className = "view-header-standing page-header-line";
+    errStandingEl.setAttribute("data-repo-standing", "");
+    const errStandingHandle = storeApi.mountRepoStanding(errStandingEl, {
+      store: errStore,
+      repoContext: sandbox.METABROWSER_REPOSITORY_CONTEXT,
+      fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+    });
+
+    const errPanelEl = errDoc.createElement("div");
+    const errPanelMb = Object.assign(Object.create(mb), {
+      objects: errStore,
+      fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+    });
+    const errPanelHandle = pulseMod.mountRepoPulsePanel(
+      errPanelEl,
+      { path: "" },
+      { root: true, isGithub: true },
+      errPanelMb,
+      {},
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    await turn();
+
+    const during500 = {
+      standingMode: errStandingEl.getAttribute("data-standing-mode"),
+      hasLoadingSkeleton: Boolean(errPanelEl.querySelector(".repo-pulse-loading")),
+      hasPulseError: Boolean(errPanelEl.querySelector(".repo-pulse-error")),
+      pulseRetryText:
+        errPanelEl.querySelector(".repo-pulse-error")?.querySelector("button")?.textContent ?? null,
+      hasMetaNotice: Boolean(errPanelEl.querySelector(".repo-pulse-notice")),
+      metaRetryText:
+        errPanelEl.querySelector(".repo-pulse-notice")?.querySelector("button")?.textContent ??
+        null,
+    };
+
+    failMode = false;
+    await errPanelHandle.refresh();
+    await turn();
+    const afterRecovery = {
+      standingMode: errStandingEl.getAttribute("data-standing-mode"),
+      standingHas124k: errStandingEl.textContent.includes("12.4k"),
+      hasPulseError: Boolean(errPanelEl.querySelector(".repo-pulse-error")),
+      hasMetaNotice: Boolean(errPanelEl.querySelector(".repo-pulse-notice")),
+      hasCommitsBtn: Boolean(errPanelEl.querySelector(".repo-pulse-commits-btn")),
+    };
+
+    errStandingHandle.dispose();
+    errPanelHandle.dispose();
+
+    steps.push({
+      step: "A4: HTTP 500 surfaces error+Retry on Repository Pulse and quiet fallback on standing, recovering on retry",
+      during500,
+      afterRecovery,
+    });
+  }
+
+  // ── Step 8 (A5, A6, A7, A9): topic cap, Treemap standing refresh coalescing, unsafe href / tally / openCount hygiene, contributor row replacement ──
+  {
+    // A7: protocol-relative href rejection, omitted Recent Activity tally, and no paginated openCount fallback.
+    const unsafePulse = {
+      is_repo: true,
+      generation: "g-a7",
+      default_branch: "main",
+      progress: { state: "ready", commits_scanned: 3, truncated: false },
+      totals: { commits_default: 3, commits_all: 3, branches: 1, tags: 0, contributors_total: 2 },
+      latest_commit: {
+        type: "commit",
+        id: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+        href: "//evil.example/commit",
+        title: "safe title",
+        updated_at: "2024-12-28T09:00:00Z",
+      },
+      cadence: { unit: "week", buckets: [] },
+      active_branches: [],
+      top_contributors: [
+        {
+          type: "contributor",
+          id: "git:u1",
+          href: "/\\evil.example/contrib",
+          title: "User 1",
+          actor: { name: "User 1", avatar_url: null },
+          commits: 2,
+          share: 0.67,
+          last_commit_at: "2024-12-28T09:00:00Z",
+        },
+        {
+          type: "contributor",
+          id: "git:u2",
+          href: "/view/#contributor=git:u2",
+          title: "User 2",
+          actor: { name: "User 2", avatar_url: "https://avatars.githubusercontent.com/u/2?s=40" },
+          commits: 1,
+          share: 0.33,
+          last_commit_at: "2024-12-27T09:00:00Z",
+        },
+      ],
+    };
+    const a7Desc = pulseMod.describeRepoPulse(
+      unsafePulse,
+      null,
+      {
+        openCount: 50,
+        rows: [
+          {
+            id: "1",
+            title: "Bad protocol-relative PR",
+            href: "//evil.example/pr/1",
+            updated_at: "2024-12-29T00:00:00Z",
+          },
+          {
+            id: "2",
+            title: "Bad backslash PR",
+            href: "/\\evil.example/pr/2",
+            updated_at: "2024-12-29T00:00:00Z",
+          },
+          {
+            id: "3",
+            title: "Bad control char PR",
+            href: "/pull/3\n",
+            updated_at: "2024-12-29T00:00:00Z",
+          },
+          { id: "4", title: "Safe PR", href: "/pull/4", updated_at: "2024-12-29T00:00:00Z" },
+        ],
+      },
+      { isGithub: true, formatInteger: mb.formatInteger },
+    );
+
+    // A5 + A6 + A9: 10-topic rail cap, root Treemap Refresh via refreshRepoStandings + coalescing, and avatar replacement order.
+    let treemapPostCount = 0;
+    let currentStars = 12400;
+    let pulseVersion = 1;
+    const manyTopics = Array.from({ length: 10 }, (_, i) => `topic-${i + 1}`);
+    const a6Store = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-a", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(a6Store, {
+      fetch: async (url, init = {}) => {
+        const method = init.method ?? "GET";
+        if (url.startsWith("/api/git/pulse")) {
+          const u1Avatar =
+            pulseVersion >= 2 ? "https://avatars.githubusercontent.com/u/1?s=40" : null;
+          return makeResponse(200, {
+            ...unsafePulse,
+            generation: `g-v${pulseVersion}`,
+            top_contributors: [
+              {
+                ...unsafePulse.top_contributors[0],
+                actor: { name: "User 1", avatar_url: u1Avatar },
+              },
+              unsafePulse.top_contributors[1],
+            ],
+          });
+        }
+        if (method === "POST") {
+          treemapPostCount += 1;
+          currentStars += 100;
+          return makeResponse(200, {
+            refresh: "not_due",
+            repo_metadata: {
+              state: "current",
+              revision: `rev-stars-${currentStars}`,
+              refreshing: false,
+              repository: {
+                type: "repository",
+                id: "root",
+                href: "/view/",
+                title: "octo/demo",
+                standing: {
+                  stars: currentStars,
+                  forks: 10,
+                  watchers: 20,
+                  visibility: "public",
+                  topics: manyTopics,
+                },
+              },
+              releases: [],
+            },
+          });
+        }
+        return makeResponse(200, {
+          state: "current",
+          revision: `rev-stars-${currentStars}`,
+          refreshing: false,
+          repository: {
+            type: "repository",
+            id: "root",
+            href: "/view/",
+            title: "octo/demo",
+            standing: {
+              stars: currentStars,
+              forks: 10,
+              watchers: 20,
+              visibility: "public",
+              topics: manyTopics,
+            },
+          },
+          releases: [],
+        });
+      },
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+    });
+
+    const hostEl = doc.createElement("div");
+    const treemapStandingEl = doc.createElement("div");
+    treemapStandingEl.className = "view-header-standing page-header-line";
+    treemapStandingEl.setAttribute("data-repo-standing", "");
+    const treemapViewEl = doc.createElement("div");
+    treemapViewEl.setAttribute("data-plugin-view", "treemap");
+    treemapViewEl.setAttribute("data-active-view", "true");
+    hostEl.append(treemapStandingEl, treemapViewEl);
+    const treemapStandingHandle = storeApi.mountRepoStanding(treemapStandingEl, {
+      store: a6Store,
+      repoContext: sandbox.METABROWSER_REPOSITORY_CONTEXT,
+      fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+    });
+    await turn();
+    await turn();
+    const standingBeforeTreemapRefresh = treemapStandingEl.textContent;
+
+    // A6: Load production view-composition.js, mount ONLY Treemap (Overview unmounted),
+    // and run real composition.refresh(hostEl, ...) as shell Refresh (1) does on root Treemap.
+    sandbox.HTMLElement = Object;
+    vm.runInContext(fs.readFileSync(viewCompositionFile, "utf8"), sandbox, {
+      filename: viewCompositionFile,
+    });
+    const vc = sandbox.MetabrowserViewComposition;
+    let treemapRefreshes = 0;
+    const treemapRenderer = {
+      render() {
+        return {
+          dispose() {},
+          async refresh() {
+            treemapRefreshes += 1;
+            return true;
+          },
+        };
+      },
+    };
+    const views = [{ renderer: treemapRenderer, view: { id: "treemap" } }];
+    const disposers = [];
+    const ctxRef = { current: { path: "" } };
+    vc.retain(hostEl, { views, context: ctxRef }, disposers);
+    await vc.mount(treemapViewEl, treemapRenderer, ctxRef.current, disposers);
+    const vcRefreshOutcome = await vc.refresh(hostEl, views, { path: "" }, () => true);
+    await turn();
+    const standingAfterTreemapRefresh = treemapStandingEl.textContent;
+    const postsAfterTreemapOnlyRefresh = treemapPostCount;
+
+    // Mount Repository Pulse panel too: check A5 topic cap, A7 omitted Recent Activity tally, A6 coalescing, and A9 row replacement.
+    const a5PanelEl = doc.createElement("div");
+    const a5PanelMb = Object.assign(Object.create(mb), {
+      objects: a6Store,
+      fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+    });
+    const a5PanelHandle = pulseMod.mountRepoPulsePanel(
+      a5PanelEl,
+      { path: "" },
+      { root: true, isGithub: true },
+      a5PanelMb,
+      {},
+    );
+    await turn();
+    await turn();
+
+    const topicChips = a5PanelEl.querySelectorAll(".repo-pulse-topic");
+    const moreChip = a5PanelEl.querySelector(".repo-pulse-topic-more");
+    const subheadings = a5PanelEl.querySelectorAll(".repo-pulse-subheading");
+    const contributorsHeadingHasTally = (subheadings[0]?.innerHTML ?? "").includes("heading-tally");
+    const activityHeadingHasTally = (subheadings[1]?.innerHTML ?? "").includes("heading-tally");
+
+    // A9: Replace contributor #1's avatarUrl (null -> https) while keeping contributor #2's <img> node intact.
+    const u2ImgBefore = a5PanelEl.querySelectorAll("img")[0];
+    pulseVersion = 2;
+    // A6 coalescing: refreshing standing via composition + panel concurrently issues at most 1 POST.
+    await Promise.all([
+      vc.refresh(hostEl, views, { path: "" }, () => true),
+      a5PanelHandle.refresh(),
+    ]);
+    await turn();
+    const postsAfterCoalescedRefresh = treemapPostCount;
+    const contribRowsAfter = a5PanelEl.querySelectorAll(".repo-pulse-contributor-row");
+    const imgsAfter = a5PanelEl.querySelectorAll("img");
+
+    for (const d of disposers) {
+      d();
+    }
+    a5PanelHandle.dispose();
+    treemapStandingHandle.dispose();
+
+    steps.push({
+      step: "A5-A9: topic cap, Treemap standing refresh & coalescing, href/tally/openCount hygiene, row replacement",
+      a7: {
+        latestCommitFallbackHref: a7Desc.history.latestCommit?.href,
+        contributorFallbackHref: a7Desc.topContributors.rows[0]?.href,
+        safePullHrefsOnly: a7Desc.recentActivity.rows
+          .filter((r) => r.kind === "pull")
+          .map((r) => r.href),
+        openPullsOmittedWithoutStanding: !a7Desc.counts.some((c) => c.kind === "pulls"),
+        contributorsHeadingHasTally,
+        activityHeadingHasTally,
+      },
+      a5: {
+        totalTopicChipsRendered: topicChips.length,
+        moreChipText: moreChip?.textContent ?? null,
+        moreChipTip: moreChip?.getAttribute("data-tip-text") ?? null,
+      },
+      a6: {
+        standingBefore124k: standingBeforeTreemapRefresh.includes("12.4k"),
+        standingAfter125k: standingAfterTreemapRefresh.includes("12.5k"),
+        vcRefreshOutcome,
+        treemapRefreshes,
+        postsAfterTreemapOnlyRefresh,
+        coalescedAddedOnePost: postsAfterCoalescedRefresh === postsAfterTreemapOnlyRefresh + 1,
+      },
+      a9: {
+        rowOrderIds: contribRowsAfter.map((r) => r.getAttribute("data-contributor-id")),
+        secondContributorImgPreserved: imgsAfter.length === 2 && imgsAfter[1] === u2ImgBefore,
+      },
     });
   }
 

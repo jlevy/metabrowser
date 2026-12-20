@@ -482,6 +482,7 @@
    *   formatInteger?: (n: number) => string,
    *   licensePath?: string | null,
    *   nowMs?: number,
+   *   metadataError?: unknown,
    * }} [options]
    * @returns {MetabrowserRepoStandingDescription}
    */
@@ -539,10 +540,12 @@
           ci: null,
         });
       }
+      const hasError = Boolean(options.metadataError);
       const pending =
-        env === null ||
-        refreshing ||
-        (state === "absent" && reason === "not_cached" && lastRefresh === null);
+        !hasError &&
+        (env === null ||
+          refreshing ||
+          (state === "absent" && reason === "not_cached" && lastRefresh === null));
       return Object.freeze({
         visible: true,
         mode: pending ? "pending" : "quiet",

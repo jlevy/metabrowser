@@ -9,6 +9,9 @@
 // Five rows keep the two-column digest around 210–250 px so README stays visible on first paint.
 export const OVERVIEW_TOP_CONTRIBUTORS = 5;
 export const OVERVIEW_RECENT_ITEMS = 5;
+// Cap topic chips painted in the compact 15 rem Overview rail so up to 20 repository topics
+// stay concise and never push the rail taller than a typical Repository Pulse body.
+export const OVERVIEW_RAIL_MAX_TOPICS = 6;
 // Mirrors FIRST_ROLLUP_WAIT_MS in file-overview-panel.js: fast cached pulse answers paint on
 // frame 0 without growing the panel after commit; slower indexing paints the loading skeleton.
 export const FIRST_PULSE_WAIT_MS = 100;
@@ -127,6 +130,7 @@ const NOTICE_FAILURE_OUTCOMES = new Set(["failed", "offline", "timed_out", "rate
  * @typedef {Readonly<{
  *   state: "loading" | "ready" | "empty" | "not_repo" | "error",
  *   errorMessage: string | null,
+ *   errorRetryable: boolean,
  *   metadataStatus: Readonly<{
  *     state: string,
  *     pending: boolean,
@@ -206,6 +210,26 @@ function safeHttpUrl(raw) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Keep only safe root-relative internal paths (`/` excluding protocol-relative `//`, `/\`,
+ * control characters, and leading/trailing whitespace), matching `isSafeObjectHref`.
+ *
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
+function safeRelativeHref(raw) {
+  if (typeof raw !== "string" || raw.length === 0 || raw !== raw.trim()) {
+    return null;
+  }
+  if (/\p{Cc}/u.test(raw)) {
+    return null;
+  }
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) {
+    return null;
+  }
+  return raw;
 }
 
 /** @param {string} url @returns {string} */
@@ -388,9 +412,6 @@ export function detectRootKind(doc) {
   }
   if (typeof window !== "undefined") {
     const sourceKind = /** @type {unknown} */ (window.METABROWSER_SOURCE_KIND);
-    if (sourceKind === "folder") {
-      return "folder";
-    }
     if (sourceKind === "git_revision") {
       return "git";
     }
@@ -405,7 +426,7 @@ export function detectRootKind(doc) {
  *
  * @param {unknown} pulseSnapshot
  * @param {unknown} metadataSnapshot
- * @param {{rows?: readonly unknown[], openCount?: number | null} | null | undefined} [pullsSnapshot]
+ * @param {{rows?: readonly unknown[]} | null | undefined} [pullsSnapshot]
  * @param {{
  *   isGithub?: boolean,
  *   repoContext?: Window["METABROWSER_REPOSITORY_CONTEXT"],
@@ -413,6 +434,9 @@ export function detectRootKind(doc) {
  *   formatInteger?: (n: number) => string,
  *   shortCommit?: (commit: string) => string,
  *   nowMs?: number,
+ *   pulseError?: unknown,
+ *   metadataError?: unknown,
+ *   pinStale?: boolean,
  * }} [options]
  * @returns {RepoPulseDescription}
  */
@@ -490,20 +514,30 @@ export function describeRepoPulse(
   /** @type {"error" | "warning" | null} */
   let severity = null;
 
-  if (isGithub && !standing && meta && meta.refreshing !== true) {
-    const failureKind = NOTICE_FAILURE_OUTCOMES.has(lastOutcome)
-      ? lastOutcome
-      : NOTICE_FAILURE_OUTCOMES.has(metaReason)
-        ? metaReason
-        : "";
-    if (failureKind === "rate_limited") {
+  const hasMetaError = Boolean(options.metadataError);
+  const pinStale = options.pinStale === true;
+  if (isGithub && !standing) {
+    if (meta && meta.refreshing !== true) {
+      const failureKind = NOTICE_FAILURE_OUTCOMES.has(lastOutcome)
+        ? lastOutcome
+        : NOTICE_FAILURE_OUTCOMES.has(metaReason)
+          ? metaReason
+          : "";
+      if (failureKind === "rate_limited") {
+        showNotice = true;
+        noticeText = lastMessage ?? "GitHub rate limit reached for repository metadata.";
+        actionLabel = "Retry";
+        severity = "warning";
+      } else if (failureKind) {
+        showNotice = true;
+        noticeText = lastMessage ?? "Could not load GitHub repository metadata.";
+        actionLabel = "Retry";
+        severity = "error";
+      }
+    }
+    if (!showNotice && hasMetaError && !pinStale) {
       showNotice = true;
-      noticeText = lastMessage ?? "GitHub rate limit reached for repository metadata.";
-      actionLabel = "Retry";
-      severity = "warning";
-    } else if (failureKind) {
-      showNotice = true;
-      noticeText = lastMessage ?? "Could not load GitHub repository metadata.";
+      noticeText = "Could not load GitHub repository metadata.";
       actionLabel = "Retry";
       severity = "error";
     }
@@ -585,6 +619,8 @@ export function describeRepoPulse(
   const metaPending =
     isGithub &&
     !standing &&
+    !hasMetaError &&
+    !pinStale &&
     (meta === null ||
       meta.refreshing === true ||
       (metaState === "absent" && metaReason === "not_cached" && lastRefresh === null));
@@ -601,6 +637,7 @@ export function describeRepoPulse(
     return Object.freeze({
       state: "not_repo",
       errorMessage: null,
+      errorRetryable: false,
       metadataStatus,
       about,
       history: emptyHistory,
@@ -617,10 +654,41 @@ export function describeRepoPulse(
       : null;
   const progressState = typeof progress?.state === "string" ? progress.state : "";
 
+  if ((!pulse || progressState === "indexing") && pinStale) {
+    return Object.freeze({
+      state: "error",
+      errorMessage: "Another revision is now served. Reload the page to view repository pulse.",
+      errorRetryable: false,
+      metadataStatus,
+      about,
+      history: emptyHistory,
+      counts: Object.freeze([]),
+      cadence: emptyCadence,
+      topContributors: Object.freeze({ total: 0, rows: Object.freeze([]) }),
+      recentActivity: Object.freeze({ total: 0, rows: Object.freeze([]) }),
+    });
+  }
+
+  if ((!pulse || progressState === "indexing") && options.pulseError) {
+    return Object.freeze({
+      state: "error",
+      errorMessage: "Could not load repository pulse.",
+      errorRetryable: true,
+      metadataStatus,
+      about,
+      history: emptyHistory,
+      counts: Object.freeze([]),
+      cadence: emptyCadence,
+      topContributors: Object.freeze({ total: 0, rows: Object.freeze([]) }),
+      recentActivity: Object.freeze({ total: 0, rows: Object.freeze([]) }),
+    });
+  }
+
   if (!pulse || progressState === "indexing") {
     return Object.freeze({
       state: "loading",
       errorMessage: null,
+      errorRetryable: false,
       metadataStatus,
       about,
       history: emptyHistory,
@@ -639,6 +707,7 @@ export function describeRepoPulse(
     return Object.freeze({
       state: "error",
       errorMessage: reason,
+      errorRetryable: true,
       metadataStatus,
       about,
       history: emptyHistory,
@@ -697,8 +766,7 @@ export function describeRepoPulse(
   if (pulse.latest_commit && typeof pulse.latest_commit === "object") {
     const lc = /** @type {Record<string, unknown>} */ (pulse.latest_commit);
     const id = typeof lc.id === "string" ? lc.id.trim() : "";
-    const href =
-      typeof lc.href === "string" && lc.href.startsWith("/") ? lc.href : id ? `/commit/${id}` : "";
+    const href = safeRelativeHref(lc.href) ?? (id ? `/commit/${encodeURIComponent(id)}` : "");
     if (id && href) {
       const actorObj =
         lc.actor && typeof lc.actor === "object"
@@ -775,9 +843,7 @@ export function describeRepoPulse(
   const openPullsCount =
     typeof standing?.open_pull_requests === "number" && Number.isFinite(standing.open_pull_requests)
       ? Math.max(0, Math.trunc(standing.open_pull_requests))
-      : typeof pullsSnapshot?.openCount === "number" && Number.isFinite(pullsSnapshot.openCount)
-        ? Math.max(0, Math.trunc(pullsSnapshot.openCount))
-        : null;
+      : null;
   if (isGithub && openPullsCount !== null) {
     counts.push(
       Object.freeze({
@@ -913,10 +979,7 @@ export function describeRepoPulse(
         : typeof rec.updated_at === "string"
           ? rec.updated_at
           : null;
-    const href =
-      typeof rec.href === "string" && rec.href.startsWith("/")
-        ? rec.href
-        : `/view/#contributor=${encodeURIComponent(id)}`;
+    const href = safeRelativeHref(rec.href) ?? `/view/#contributor=${encodeURIComponent(id)}`;
     contributorRows.push(
       Object.freeze({
         id,
@@ -969,7 +1032,7 @@ export function describeRepoPulse(
     const rec = /** @type {Record<string, unknown>} */ (raw);
     const id = typeof rec.id === "string" ? rec.id : String(rec.number ?? "");
     const title = typeof rec.title === "string" ? rec.title.trim() : "";
-    const href = typeof rec.href === "string" && rec.href.startsWith("/") ? rec.href : null;
+    const href = safeRelativeHref(rec.href);
     if (!id || !title || !href) {
       continue;
     }
@@ -1057,7 +1120,7 @@ export function describeRepoPulse(
         title: `Branch ${name}`,
         subtitle: fmtCommit(oid),
         actorName: null,
-        href: `/commit/${oid}`,
+        href: `/commit/${encodeURIComponent(oid)}`,
         external: false,
         updatedAt,
         updatedEpoch: parseUtcEpochSeconds(updatedAt),
@@ -1079,6 +1142,7 @@ export function describeRepoPulse(
   return Object.freeze({
     state,
     errorMessage: null,
+    errorRetryable: false,
     metadataStatus,
     about,
     history,
@@ -1089,7 +1153,7 @@ export function describeRepoPulse(
       rows: Object.freeze(contributorRows),
     }),
     recentActivity: Object.freeze({
-      total: activityCandidates.length,
+      total: recentRows.length,
       rows: recentRows,
     }),
   });
@@ -1343,11 +1407,20 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     if (about.topics.length > 0) {
       const section = doc.createElement("div");
       section.className = "repo-pulse-rail-group repo-pulse-topics";
-      for (const topic of about.topics) {
+      const visibleTopics = about.topics.slice(0, OVERVIEW_RAIL_MAX_TOPICS);
+      const hiddenTopics = about.topics.slice(OVERVIEW_RAIL_MAX_TOPICS);
+      for (const topic of visibleTopics) {
         const chip = doc.createElement("span");
         chip.className = "repo-pulse-topic";
         chip.textContent = topic;
         section.append(chip);
+      }
+      if (hiddenTopics.length > 0) {
+        const moreChip = doc.createElement("span");
+        moreChip.className = "repo-pulse-topic repo-pulse-topic-more";
+        moreChip.textContent = `+${mb.formatInteger(hiddenTopics.length)} more`;
+        moreChip.setAttribute("data-tip-text", hiddenTopics.join(", "));
+        section.append(moreChip);
       }
       railNodes.push(section);
     }
@@ -1422,6 +1495,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     const sig = JSON.stringify({
       state: desc.state,
       errorMessage: desc.errorMessage,
+      errorRetryable: desc.errorRetryable,
       history: desc.history,
       counts: desc.counts,
       cadence: desc.cadence,
@@ -1444,14 +1518,17 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       alert.setAttribute("role", "alert");
       const msg = doc.createElement("span");
       msg.textContent = desc.errorMessage ?? "Could not compute repository pulse.";
-      const retry = doc.createElement("button");
-      retry.type = "button";
-      retry.className = "btn";
-      retry.textContent = "Retry";
-      retry.addEventListener("click", () => {
-        void pulseHandle.refresh().catch(() => {});
-      });
-      alert.append(msg, retry);
+      alert.append(msg);
+      if (desc.errorRetryable) {
+        const retry = doc.createElement("button");
+        retry.type = "button";
+        retry.className = "btn";
+        retry.textContent = "Retry";
+        retry.addEventListener("click", () => {
+          void pulseHandle.refresh().catch(() => {});
+        });
+        alert.append(retry);
+      }
       historyEl.replaceChildren(alert);
       return;
     }
@@ -1636,6 +1713,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       activeIds.add(item.id);
       let cached = contributorCache.get(item.id);
       if (!cached || cached.avatarUrl !== item.avatarUrl) {
+        cached?.row.remove();
         const row = doc.createElement("li");
         row.className = "repo-pulse-contributor-row";
         row.setAttribute("data-contributor-id", item.id);
@@ -1718,10 +1796,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     }
     lastActivitySig = sig;
 
-    activityHeading.innerHTML = pulseHeadingHtml(
-      "Recent Activity",
-      recent.rows.length > 0 ? mb.formatInteger(recent.total) : null,
-    );
+    activityHeading.innerHTML = pulseHeadingHtml("Recent Activity", null);
 
     /** @type {HTMLLIElement[]} */
     const rows = [];
@@ -1788,21 +1863,38 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     activityList.replaceChildren(...rows);
   }
 
+  let lastAutoPulseRevision = mb.objects.scope().revision;
+  let pinChangedEventSeen = window.MetabrowserSourcePinGuard?.hasChanged?.() === true;
+
   function repaint() {
     if (disposed) {
       return;
     }
-    // Re-fetch automatically if `metabrowser:pin-changed` invalidated our revision-scoped projection.
-    if (pulseHandle.freshness() === "absent" && pulseHandle.get() === undefined) {
+    const pinStale =
+      pinChangedEventSeen || window.MetabrowserSourcePinGuard?.hasChanged?.() === true;
+    const currentRevision = mb.objects.scope().revision;
+    // Re-fetch at most once per distinct revision when a non-stale scope switch invalidates git-pulse.
+    // Never auto-retry on a stale-pinned page (`409 pin_changed`): every guarded request would be refused.
+    if (
+      !pinStale &&
+      pulseHandle.freshness() === "absent" &&
+      pulseHandle.get() === undefined &&
+      currentRevision !== lastAutoPulseRevision
+    ) {
+      lastAutoPulseRevision = currentRevision;
       void pulseHandle.refresh().catch(() => {});
     }
     const pulseSnap = pulseHandle.get() ?? null;
+    const pulseError = pulseHandle.freshness() === "error" ? (pulseHandle.error() ?? true) : null;
     const metaSnap =
       metadataHandle?.get() ??
       (isGithub ? (mb.objects.get({ type: "repository", id: "root" }) ?? null) : null);
+    const metadataError =
+      metadataHandle && metadataHandle.freshness() === "error"
+        ? (metadataHandle.error() ?? true)
+        : null;
     const pullsRows = pullsHandle ? pullsHandle.rows() : [];
-    const pullsSnap =
-      pullsHandle && pullsRows.length > 0 ? { rows: pullsRows, openCount: pullsRows.length } : null;
+    const pullsSnap = pullsHandle && pullsRows.length > 0 ? { rows: pullsRows } : null;
 
     const desc = describeRepoPulse(pulseSnap, metaSnap, pullsSnap, {
       isGithub,
@@ -1810,6 +1902,9 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       rootFiles: currentRootFiles(),
       formatInteger: mb.formatInteger,
       shortCommit: mb.shortCommit,
+      pulseError,
+      metadataError,
+      pinStale,
     });
 
     if (desc.state === "not_repo") {
@@ -1837,6 +1932,14 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     if (desc.state !== "loading") {
       resolveInitial();
     }
+  }
+
+  const onPinChanged = () => {
+    pinChangedEventSeen = true;
+    repaint();
+  };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("metabrowser:pin-changed", onPinChanged);
   }
 
   const unsubPulse = pulseHandle.subscribe(repaint);
@@ -1868,6 +1971,9 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     disposed = true;
     clearTimeout(readyTimer);
     resolveInitial();
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("metabrowser:pin-changed", onPinChanged);
+    }
     unsubCatalog();
     unsubPulls();
     unsubRepoObj();

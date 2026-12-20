@@ -247,6 +247,23 @@ def test_root_standing_and_repository_pulse_in_chrome(tmp_path: Path, chrome_pro
         open_pull_requests=2,
         ci_state="SUCCESS",
     )
+    meta_payload["repository"]["repositoryTopics"] = {
+        "nodes": [
+            {"topic": {"name": name}}
+            for name in (
+                "git",
+                "python",
+                "javascript",
+                "performance",
+                "sqlite",
+                "browser",
+                "cli",
+                "developer-tools",
+                "markdown",
+                "diff",
+            )
+        ]
+    }
     fake_env = install_fake_gh(
         fake_dir,
         {

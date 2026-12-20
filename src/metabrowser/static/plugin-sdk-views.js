@@ -5270,6 +5270,7 @@
     function projection(ref) {
       const key = canonicalParameterizedKey(ref);
       let proj = activeProjections.get(key);
+      const isReused = Boolean(proj);
       if (!proj) {
         const factory = projectionFactories.get(ref.name);
         if (!factory) {
@@ -5296,6 +5297,20 @@
             }
             notifyProjection(target);
           },
+          /** @param {unknown} error @param {{freshness?: MetabrowserFreshness}} [options] */
+          fail(error, options = {}) {
+            if (!target || target.disposed || activeProjections.get(key) !== target) {
+              return;
+            }
+            target.error = error;
+            target.freshness =
+              options.freshness && OBJECT_VALID_FRESHNESS.has(options.freshness)
+                ? options.freshness
+                : target.value !== undefined
+                  ? "stale"
+                  : "error";
+            notifyProjection(target);
+          },
         });
         const source = factory(ref, api, controls);
         const scope = source.scope ?? "revision";
@@ -5319,11 +5334,14 @@
         target = proj;
         activeProjections.set(key, proj);
       }
+      const wasIdle = isReused && proj.refs === 0;
       idleProjectionKeys.delete(key);
       proj.refs += 1;
       const retained = proj;
       if (retained.freshness === "absent") {
         void runProjection(retained, false).catch(() => {});
+      } else if (wasIdle && !retained.inFlight) {
+        retained.source.onResume?.(retained.value);
       }
 
       let released = false;
@@ -5360,6 +5378,16 @@
           ownedListeners.clear();
           retained.refs = Math.max(0, retained.refs - 1);
           if (retained.refs === 0) {
+            if (retained.inFlight && typeof retained.source.onIdle === "function") {
+              // Cancel-capable projections abort active work on idle; bump epoch and clear
+              // `inFlight` first so the aborted promise never poisons freshness to `"error"`
+              // or wedges future refreshes.
+              retained.epoch += 1;
+              retained.inFlight = null;
+              retained.inFlightIsRefresh = false;
+              retained.freshness = retained.value !== undefined ? "stale" : "absent";
+              retained.error = null;
+            }
             retained.source.onIdle?.();
             if (retained.invalidatedWhileHeld || activeProjections.get(key) !== retained) {
               disposeProjection(retained);
@@ -5613,8 +5641,12 @@
             if (isIndexing(next)) {
               schedulePoll(token);
             }
-          } catch {
-            // Leave the prior snapshot intact if a background poll aborts or fails.
+          } catch (error) {
+            if (disposed || token !== runToken) {
+              return;
+            }
+            // Surface non-abort poll failures while indexing so the panel exits loading with Retry.
+            controls?.fail?.(error, { freshness: "error" });
           }
         }, gitPollMs);
       }
@@ -5667,6 +5699,14 @@
           }
         },
         onIdle: cancelWork,
+        onResume(snapshot) {
+          if (disposed) {
+            return;
+          }
+          if (isIndexing(snapshot)) {
+            schedulePoll(runToken);
+          }
+        },
         onInvalidate: cancelWork,
         dispose() {
           disposed = true;
@@ -5681,18 +5721,42 @@
 
       /** @type {ReturnType<typeof setTimeout> | null} */
       let pollTimer = null;
+      /** @type {(() => void) | null} */
+      let pollWaiterResolve = null;
       /** @type {AbortController | null} */
       let activeController = null;
+      /** @type {AbortController | null} */
+      let activePostController = null;
       let pollCount = 0;
       let runToken = 0;
       let disposed = false;
       let autoRefreshAttempted = false;
+      /** @type {unknown} */
+      let lastSnapshot = null;
+
+      /** @param {unknown} snapshot @returns {boolean} */
+      function hasStanding(snapshot) {
+        if (!snapshot || typeof snapshot !== "object") {
+          return false;
+        }
+        const env = /** @type {Record<string, unknown>} */ (snapshot);
+        const repo =
+          env.repository && typeof env.repository === "object"
+            ? /** @type {Record<string, unknown>} */ (env.repository)
+            : null;
+        return Boolean(repo?.standing && typeof repo.standing === "object");
+      }
 
       function cancelWork() {
         runToken += 1;
         if (pollTimer !== null) {
           clearTimer(pollTimer);
           pollTimer = null;
+        }
+        if (pollWaiterResolve !== null) {
+          const resolve = pollWaiterResolve;
+          pollWaiterResolve = null;
+          resolve();
         }
         if (activeController !== null) {
           activeController.abort();
@@ -5731,6 +5795,7 @@
       async function postRefresh(token, retry) {
         const controller = new AbortController();
         activeController = controller;
+        activePostController = controller;
         try {
           const response = await fetchImpl(POST_ROUTE, {
             method: "POST",
@@ -5743,6 +5808,10 @@
             signal: controller.signal,
           });
           if (response.status === 409) {
+            const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
+            if (servedPin !== null) {
+              throw new Error(`POST ${POST_ROUTE} refused (409 pin_changed)`);
+            }
             return null;
           }
           if (!response.ok) {
@@ -5756,6 +5825,9 @@
             ? /** @type {{refresh?: string, repo_metadata?: unknown}} */ (payload)
             : null;
         } finally {
+          if (activePostController === controller) {
+            activePostController = null;
+          }
           if (activeController === controller) {
             activeController = null;
           }
@@ -5806,6 +5878,7 @@
             if (disposed || token !== runToken) {
               return;
             }
+            lastSnapshot = next;
             const refreshing =
               next &&
               typeof next === "object" &&
@@ -5814,8 +5887,12 @@
             if (refreshing) {
               schedulePoll(token);
             }
-          } catch {
-            // Keep prior cached standing intact if a background poll fails.
+          } catch (error) {
+            if (disposed || token !== runToken) {
+              return;
+            }
+            // Keep prior cached standing intact on poll failure; clear pending when uncached.
+            controls?.fail?.(error, { freshness: hasStanding(lastSnapshot) ? "stale" : "error" });
           }
         }, metadataPollMs);
       }
@@ -5828,13 +5905,18 @@
             return;
           }
           const env = /** @type {Record<string, unknown>} */ (started.repo_metadata);
+          lastSnapshot = env;
           const refreshing = env.refreshing === true;
           controls?.update(env, { freshness: refreshing ? "refreshing" : "current" });
           if (refreshing) {
             schedulePoll(token);
           }
-        } catch {
-          // Background refresh failure stays quiet until explicit retry.
+        } catch (error) {
+          if (disposed || token !== runToken) {
+            return;
+          }
+          // Surface non-abort cold POST failures so standing clears pending and panel offers Retry.
+          controls?.fail?.(error, { freshness: hasStanding(lastSnapshot) ? "stale" : "error" });
         }
       }
 
@@ -5847,6 +5929,7 @@
           if (disposed || token !== runToken) {
             return snapshot;
           }
+          lastSnapshot = snapshot;
           const refreshing =
             snapshot &&
             typeof snapshot === "object" &&
@@ -5868,9 +5951,14 @@
             return started?.repo_metadata ?? null;
           }
           if (!started?.repo_metadata) {
-            return fetchStatus(token);
+            const fallback = await fetchStatus(token);
+            if (!disposed && token === runToken) {
+              lastSnapshot = fallback;
+            }
+            return fallback;
           }
           const env = /** @type {Record<string, unknown>} */ (started.repo_metadata);
+          lastSnapshot = env;
           if (env.refreshing !== true) {
             return env;
           }
@@ -5880,9 +5968,16 @@
           while (!disposed && token === runToken && pollCount < maxPolls) {
             pollCount += 1;
             await new Promise((resolve) => {
+              const done = () => {
+                if (pollWaiterResolve === done) {
+                  pollWaiterResolve = null;
+                }
+                resolve(undefined);
+              };
+              pollWaiterResolve = done;
               pollTimer = setTimer(() => {
                 pollTimer = null;
-                resolve(undefined);
+                done();
               }, metadataPollMs);
             });
             if (disposed || token !== runToken) {
@@ -5893,6 +5988,7 @@
               return latest;
             }
             latest = /** @type {Record<string, unknown>} */ (next);
+            lastSnapshot = latest;
             if (latest.refreshing !== true) {
               return latest;
             }
@@ -5943,9 +6039,33 @@
             }
           }
         },
-        onIdle: cancelWork,
+        onIdle() {
+          if (activePostController !== null) {
+            autoRefreshAttempted = false;
+            activePostController = null;
+          }
+          cancelWork();
+        },
+        onResume(snapshot) {
+          if (disposed) {
+            return;
+          }
+          lastSnapshot = snapshot;
+          const refreshing =
+            snapshot &&
+            typeof snapshot === "object" &&
+            /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
+          const token = runToken;
+          if (refreshing) {
+            schedulePoll(token);
+          } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
+            autoRefreshAttempted = true;
+            void startBackgroundRefresh(token);
+          }
+        },
         onInvalidate() {
           autoRefreshAttempted = false;
+          lastSnapshot = null;
           cancelWork();
         },
         dispose() {
@@ -5995,9 +6115,9 @@
     return null;
   }
 
-  /** @type {WeakMap<HTMLElement, Readonly<{dispose(): void}>>} */
+  /** @type {WeakMap<HTMLElement, Readonly<{dispose(): void, refresh(): Promise<unknown>}>>} */
   const mountedRepoStandings = new WeakMap();
-  /** @type {Set<{element: HTMLElement, dispose: () => void}>} */
+  /** @type {Set<{element: HTMLElement, dispose: () => void, refresh: () => Promise<unknown>}>} */
   const activeRepoStandings = new Set();
 
   function pruneDisconnectedRepoStandings() {
@@ -6006,6 +6126,30 @@
         entry.dispose();
       }
     }
+  }
+
+  /**
+   * Refresh every connected root `.view-header-standing` instance (optionally scoped to *root*),
+   * coalescing through `"repo-metadata"`'s shared in-flight handle so Refresh on any root tab
+   * (Overview, Treemap, etc.) issues at most one POST.
+   *
+   * @param {ParentNode | null} [root]
+   * @returns {Promise<void>}
+   */
+  async function refreshRepoStandings(root = null) {
+    pruneDisconnectedRepoStandings();
+    /** @type {Promise<unknown>[]} */
+    const jobs = [];
+    for (const entry of [...activeRepoStandings]) {
+      if (entry.element.isConnected === false) {
+        continue;
+      }
+      if (root && typeof root.contains === "function" && !root.contains(entry.element)) {
+        continue;
+      }
+      jobs.push(entry.refresh());
+    }
+    await Promise.all(jobs);
   }
 
   /**
@@ -6186,7 +6330,7 @@
    *   repoContext?: Window["METABROWSER_REPOSITORY_CONTEXT"],
    *   fileCatalog?: MetabrowserPublicSdk["fileCatalog"] | null,
    * }} [options]
-   * @returns {Readonly<{dispose(): void}>}
+   * @returns {Readonly<{dispose(): void, refresh(): Promise<unknown>}>}
    */
   function mountRepoStanding(element, options = {}) {
     const existing = mountedRepoStandings.get(element);
@@ -6213,10 +6357,12 @@
         return;
       }
       const snapshot = handle.get() ?? store.get({ type: "repository", id: "root" }) ?? null;
+      const metadataError = handle.freshness() === "error" ? (handle.error() ?? true) : null;
       const licensePath = findRootLicensePath(catalog);
       const desc = headerRuntime.describeRepoStanding(snapshot, repoContext, {
         formatInteger: mb.formatInteger,
         licensePath,
+        metadataError,
       });
       const rev =
         snapshot &&
@@ -6254,8 +6400,11 @@
         ? catalog.subscribe(scheduleCheckAndRepaint)
         : () => {};
 
-    /** @type {{element: HTMLElement, dispose: () => void}} */
-    const record = { element, dispose };
+    const refresh = () =>
+      disposed ? Promise.resolve(undefined) : handle.refresh().catch(() => undefined);
+
+    /** @type {{element: HTMLElement, dispose: () => void, refresh: () => Promise<unknown>}} */
+    const record = { element, dispose, refresh };
     activeRepoStandings.add(record);
 
     function dispose() {
@@ -6271,7 +6420,7 @@
       handle.release();
     }
 
-    const controller = Object.freeze({ dispose });
+    const controller = Object.freeze({ dispose, refresh });
     mountedRepoStandings.set(element, controller);
     repaint();
     return controller;
@@ -6281,6 +6430,7 @@
     createObjectStore,
     registerPulseProjections,
     mountRepoStanding,
+    refreshRepoStandings,
     canonicalObjectKey,
     canonicalParameterizedKey,
     isSafeObjectHref,
@@ -6308,6 +6458,7 @@
   });
   registerPulseProjections(objects);
 
+  let pinChangedInvalidated = false;
   if (typeof global.addEventListener === "function") {
     global.addEventListener("metabrowser:pin-changed", (event) => {
       const detail =
@@ -6318,12 +6469,14 @@
       const nextRevision =
         typeof rawPin === "string" && rawPin.length > 0
           ? rawPin
-          : rawPin === null
+          : rawPin === null || rawPin === ""
             ? "working-tree"
             : readShellScope().revision;
       if (nextRevision !== objects.scope().revision) {
+        pinChangedInvalidated = true;
         objects.setScope({ revision: nextRevision });
-      } else {
+      } else if (!pinChangedInvalidated) {
+        pinChangedInvalidated = true;
         objects.invalidateScope("revision");
       }
     });
