@@ -134,7 +134,7 @@ status: 200
   "reader": "gh:octo-reader",
   "fetched_at": "[TIMESTAMP]",
   "fresh_for_s": [FRESH_FOR],
-  "revision": "95d3d026335e4cce57903b4194c076fed8bc48b5d503bfdced2ec39b6d135d74",
+  "revision": "0da2b332bb4d4c5624511b9ad9fc348335fbb44cd0af4184e3ad860dfdba17ec",
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -262,7 +262,7 @@ status: 200
   "reader": "gh:octo-reader",
   "fetched_at": "[TIMESTAMP]",
   "fresh_for_s": [FRESH_FOR],
-  "revision": "95d3d026335e4cce57903b4194c076fed8bc48b5d503bfdced2ec39b6d135d74",
+  "revision": "0da2b332bb4d4c5624511b9ad9fc348335fbb44cd0af4184e3ad860dfdba17ec",
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -392,7 +392,7 @@ status: 200
     "reader": "gh:octo-reader",
     "fetched_at": "[TIMESTAMP]",
     "fresh_for_s": [FRESH_FOR],
-    "revision": "95d3d026335e4cce57903b4194c076fed8bc48b5d503bfdced2ec39b6d135d74",
+    "revision": "0da2b332bb4d4c5624511b9ad9fc348335fbb44cd0af4184e3ad860dfdba17ec",
     "refreshing": false,
     "last_refresh": {
       "outcome": "succeeded",

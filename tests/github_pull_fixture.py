@@ -1889,6 +1889,7 @@ def repo_metadata_data(
     origin: Origin | None = None,
     *,
     reader: str = READER,
+    repository_id: str = "R_demo",
     stars: int = 42,
     forks: int = 7,
     watchers: int = 12,
@@ -1930,6 +1931,7 @@ def repo_metadata_data(
         "rateLimit": {"cost": 1},
         "viewer": {"login": reader},
         "repository": {
+            "id": repository_id,
             "nameWithOwner": "octo/demo",
             "description": "A small demonstration repository.",
             "homepageUrl": "https://example.com/demo",

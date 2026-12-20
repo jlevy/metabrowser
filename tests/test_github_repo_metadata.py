@@ -35,21 +35,31 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     write_repo_op,
 )
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
-from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp, clear_pulls
+from metabrowser.builtin_plugins.github.pull_record import (
+    PullRefreshStamp,
+    clear_pulls,
+    escaped_size,
+)
 from metabrowser.builtin_plugins.github.pull_status import BUCKETS, ChecksSummary, PullStatus
 from metabrowser.builtin_plugins.github.repo_metadata import (
     RELEASE_NOTES_BLOB_KIND,
     REPO_METADATA_EXCERPT_BYTES,
     REPO_METADATA_FRESH_FOR_S,
     REPO_METADATA_INLINE_RELEASE_NOTES_BYTES,
+    REPO_METADATA_MAX_PAYLOAD_BYTES,
+    REPO_METADATA_MAX_RELEASE_NOTES_BYTES,
     REPO_METADATA_ROUTE,
     REPO_PULSE_META_QUERY,
+    RepoMetadataView,
+    envelope_etag,
     parse_repo_pulse_meta,
     publish_repo_metadata,
     read_release_notes,
     read_repo_metadata,
     refresh_repo_metadata,
     refresh_wanted,
+    release_notes_entity_key,
+    repo_metadata_envelope,
     safe_http_url,
 )
 from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
@@ -157,6 +167,11 @@ def test_repo_pulse_meta_query_is_one_read_only_query() -> None:
         ("https://example.com/demo", "https://example.com/demo"),
         ("http://example.com/path?x=1#top", "http://example.com/path?x=1#top"),
         ("HTTPS://Example.COM/Demo", "https://Example.COM/Demo"),
+        ("https://example.com:8443/path", "https://example.com:8443/path"),
+        ("https://example.com:99999/", None),
+        ("https://example.com:abc/", None),
+        ("https://example.com:-1/", None),
+        ("https://example.com:0/", None),
         ("javascript:alert(1)", None),
         ("data:text/html,<script>alert(1)</script>", None),
         ("vbscript:msgbox(1)", None),
@@ -423,7 +438,9 @@ def test_oversized_release_notes_spill_to_provider_blob_store_atomically(
     # Reading the spilled blob back is exact and zero-side-effect.
     LOCAL_SQLITE_POOL.close_all()
     before_disk = _fingerprint(repository.home)
-    blob = read_release_notes(repository.home, repository.slug, spilled_release.notes_blob_key)
+    blob = read_release_notes(
+        repository.home, repository.slug, spilled_release.notes_blob_key, reader=f"gh:{READER}"
+    )
     assert blob is not None
     assert blob.release_id == "RE_kwDOdemo0002"
     assert blob.tag_name == "v1.2.0"
@@ -432,7 +449,10 @@ def test_oversized_release_notes_spill_to_provider_blob_store_atomically(
     assert _fingerprint(repository.home) == before_disk
 
     first_blob_file = blob_path(
-        repository.home, repository.slug, RELEASE_NOTES_BLOB_KIND, spilled_release.notes_blob_key
+        repository.home,
+        repository.slug,
+        RELEASE_NOTES_BLOB_KIND,
+        release_notes_entity_key(f"gh:{READER}", spilled_release.notes_blob_key),
     )
     assert first_blob_file is not None and first_blob_file.is_file()
 
@@ -446,7 +466,7 @@ def test_oversized_release_notes_spill_to_provider_blob_store_atomically(
     )
     asyncio.run(refresh_repo_metadata(repository, retry=True))
     updated_blob = read_release_notes(
-        repository.home, repository.slug, spilled_release.notes_blob_key
+        repository.home, repository.slug, spilled_release.notes_blob_key, reader=f"gh:{READER}"
     )
     assert updated_blob is not None and updated_blob.description == updated_notes
     assert not first_blob_file.exists()
@@ -597,7 +617,10 @@ def test_clear_pulls_wipes_disk_rows_blobs_and_unwritten_cache(
     asyncio.run(refresh_repo_metadata(repository))
     assert read_repo_metadata(repository.home, repository.slug, repository.source) is not None
     assert (
-        read_release_notes(repository.home, repository.slug, "release-RE_kwDOdemo0002") is not None
+        read_release_notes(
+            repository.home, repository.slug, "release-RE_kwDOdemo0002", reader=f"gh:{READER}"
+        )
+        is not None
     )
 
     # Also seed an unwritten failure stamp to verify clear_pulls drops process memory too.
@@ -609,7 +632,12 @@ def test_clear_pulls_wipes_disk_rows_blobs_and_unwritten_cache(
     cleared = clear_pulls(repository.home, repository.slug)
     assert cleared >= 1
     assert read_repo_metadata(repository.home, repository.slug, repository.source) is None
-    assert read_release_notes(repository.home, repository.slug, "release-RE_kwDOdemo0002") is None
+    assert (
+        read_release_notes(
+            repository.home, repository.slug, "release-RE_kwDOdemo0002", reader=f"gh:{READER}"
+        )
+        is None
+    )
     assert repo_metadata.last_refresh(repository.home, repository.source, None) is None
 
 
@@ -763,21 +791,623 @@ def test_concurrent_refresh_joins_in_flight_single_flight_job(
     assert calls.count("gh api graphql repo-metadata") == 1
 
 
-def test_publish_repo_metadata_rejects_oversized_payload(repository: ListedRepository) -> None:
+def test_publish_repo_metadata_rejects_oversized_payload(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
     data = repo_metadata_data()
     payload, revision, _ = parse_repo_pulse_meta(data, expected_login=READER, fetched_at=STAMP)
     stamp = PullRefreshStamp(outcome="succeeded", at=STAMP, reader=f"gh:{READER}")
-    # Monkeypatch a tiny bound to exercise the guard cleanly.
-    orig = repo_metadata.REPO_METADATA_MAX_PAYLOAD_BYTES
+    monkeypatch.setattr(repo_metadata, "REPO_METADATA_MAX_PAYLOAD_BYTES", 32)
+    with pytest.raises(ValueError, match="cache bound"):
+        publish_repo_metadata(
+            repository,
+            reader=f"gh:{READER}",
+            payload=payload,
+            revision=revision,
+            stamp=stamp,
+        )
+
+
+# ── Review A regressions: escaping bounds, blob isolation/pruning, concurrency ─
+
+
+def test_json_escaped_release_notes_bound_spilled_changelog_and_escaped_inline(
+    repository: ListedRepository,
+) -> None:
+    # 1. A ~256 KiB multi-line changelog (262,000 raw UTF-8 bytes, 268,550 JSON-escaped bytes)
+    # must truncate by JSON-escaped size so the committed blob stays readable.
+    multiline_changelog = ("x" * 39 + "\n") * 6550
+    assert len(multiline_changelog.encode("utf-8")) == 262_000
+    assert escaped_size(multiline_changelog) > REPO_METADATA_MAX_RELEASE_NOTES_BYTES
+    data = repo_metadata_data(release_notes=multiline_changelog)
+    payload, revision, spilled = parse_repo_pulse_meta(
+        data, expected_login=READER, fetched_at=STAMP
+    )
+    assert len(spilled) == 1
+    assert len(spilled[0][1]) <= repo_metadata._RELEASE_NOTES_BLOB_MAX_BYTES  # pyright: ignore[reportPrivateUsage]
+    stamp = PullRefreshStamp(outcome="succeeded", at=STAMP, reader=f"gh:{READER}")
+    assert publish_repo_metadata(
+        repository,
+        reader=f"gh:{READER}",
+        payload=payload,
+        revision=revision,
+        stamp=stamp,
+        spilled_notes=spilled,
+    )
+    blob = read_release_notes(
+        repository.home, repository.slug, spilled[0][0], reader=f"gh:{READER}"
+    )
+    assert blob is not None
+    assert blob.truncated is True
+    assert escaped_size(blob.description) <= REPO_METADATA_MAX_RELEASE_NOTES_BYTES
+
+    # 2. Ten releases each with 4,095 raw UTF-8 bytes of control characters expand 6x in JSON
+    # (~24 KiB each): escaped sizing spills all 10 so payload_json stays well under 128 KiB.
+    heavy_escape_data = repo_metadata_data()
+    heavy_nodes = []
+    for i in range(10):
+        heavy_nodes.append(
+            {
+                "id": f"RE_escape_{i}",
+                "tagName": f"v2.{i}.0",
+                "name": f"Release 2.{i}.0",
+                "isPrerelease": False,
+                "isDraft": False,
+                "publishedAt": "2026-09-16T15:00:00Z",
+                "url": f"{CANONICAL}/releases/tag/v2.{i}.0",
+                "description": ("\x01" * 4094) + "z",
+                "author": None,
+            }
+        )
+    heavy_escape_data["repository"]["releases"] = {"totalCount": 10, "nodes": heavy_nodes}
+    heavy_escape_data["repository"]["latestRelease"] = heavy_nodes[0]
+    payload2, rev2, spilled2 = parse_repo_pulse_meta(
+        heavy_escape_data, expected_login=READER, fetched_at=STAMP
+    )
+    assert len(spilled2) == 10
+    assert len(payload2.model_dump_json().encode("utf-8")) <= REPO_METADATA_MAX_PAYLOAD_BYTES
+    assert publish_repo_metadata(
+        repository,
+        reader=f"gh:{READER}",
+        payload=payload2,
+        revision=rev2,
+        stamp=stamp,
+        spilled_notes=spilled2,
+    )
+    for blob_key, _ in spilled2:
+        found = read_release_notes(
+            repository.home, repository.slug, blob_key, reader=f"gh:{READER}"
+        )
+        assert found is not None and found.description.endswith("z")
+
+    # 3. Ten releases right below the escaped spillover threshold (escaped_size == 4095) stay
+    # inline and keep payload_json cleanly within REPO_METADATA_MAX_PAYLOAD_BYTES.
+    inline_escape_data = repo_metadata_data()
+    inline_desc = ("\x01" * 682) + "xxx"
+    assert escaped_size(inline_desc) == REPO_METADATA_INLINE_RELEASE_NOTES_BYTES - 1
+    inline_nodes = [{**node, "description": inline_desc} for node in heavy_nodes]
+    inline_escape_data["repository"]["releases"] = {"totalCount": 10, "nodes": inline_nodes}
+    inline_escape_data["repository"]["latestRelease"] = inline_nodes[0]
+    payload3, rev3, spilled3 = parse_repo_pulse_meta(
+        inline_escape_data, expected_login=READER, fetched_at=STAMP
+    )
+    assert spilled3 == []
+    assert len(payload3.model_dump_json().encode("utf-8")) <= REPO_METADATA_MAX_PAYLOAD_BYTES
+    assert publish_repo_metadata(
+        repository,
+        reader=f"gh:{READER}",
+        payload=payload3,
+        revision=rev3,
+        stamp=stamp,
+        spilled_notes=spilled3,
+    )
+
+    # 4. Pre-stage byte-cap check refuses any oversized serialized ReleaseNotesBlob before disk I/O.
+    oversized_blob = b"x" * (repo_metadata._RELEASE_NOTES_BLOB_MAX_BYTES + 1)  # pyright: ignore[reportPrivateUsage]
+    with pytest.raises(ValueError, match="release notes blob exceeds its cache bound"):
+        publish_repo_metadata(
+            repository,
+            reader=f"gh:{READER}",
+            payload=payload3,
+            revision=rev3,
+            stamp=stamp,
+            spilled_notes=[("release-RE_oversized", oversized_blob)],
+        )
+
+
+def test_release_notes_blob_isolation_across_readers_and_stale_pruning(
+    repository: ListedRepository,
+) -> None:
+    reader_a = f"gh:{READER}"
+    reader_b = f"gh:{ANOTHER_READER}"
+    notes_a_v1 = "A" * (REPO_METADATA_INLINE_RELEASE_NOTES_BYTES + 100)
+    notes_a_draft = "D" * (REPO_METADATA_INLINE_RELEASE_NOTES_BYTES + 200)
+    notes_b_v2 = "B" * (REPO_METADATA_INLINE_RELEASE_NOTES_BYTES + 300)
+
+    # Reader A commits two spilled releases (including a draft release).
+    data_a = repo_metadata_data(reader=READER, release_notes=notes_a_v1)
+    data_a["repository"]["releases"]["nodes"][1]["description"] = notes_a_draft
+    data_a["repository"]["releases"]["nodes"][1]["isDraft"] = True
+    payload_a, rev_a, spilled_a = parse_repo_pulse_meta(
+        data_a, expected_login=READER, fetched_at=STAMP
+    )
+    assert len(spilled_a) == 2
+    stamp_a = PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader_a)
+    assert publish_repo_metadata(
+        repository,
+        reader=reader_a,
+        payload=payload_a,
+        revision=rev_a,
+        stamp=stamp_a,
+        spilled_notes=spilled_a,
+    )
+    blob_a_rel1 = blob_path(
+        repository.home,
+        repository.slug,
+        RELEASE_NOTES_BLOB_KIND,
+        release_notes_entity_key(reader_a, "release-RE_kwDOdemo0002"),
+    )
+    blob_a_draft = blob_path(
+        repository.home,
+        repository.slug,
+        RELEASE_NOTES_BLOB_KIND,
+        release_notes_entity_key(reader_a, "release-RE_kwDOdemo0001"),
+    )
+    assert blob_a_rel1 is not None and blob_a_rel1.is_file()
+    assert blob_a_draft is not None and blob_a_draft.is_file()
+
+    # Reader B commits updated v2 notes for RE_kwDOdemo0002 and cannot see the draft release.
+    data_b = repo_metadata_data(reader=ANOTHER_READER, release_notes=notes_b_v2)
+    data_b["repository"]["releases"]["nodes"] = [data_b["repository"]["releases"]["nodes"][0]]
+    data_b["repository"]["releases"]["totalCount"] = 1
+    payload_b, rev_b, spilled_b = parse_repo_pulse_meta(
+        data_b, expected_login=ANOTHER_READER, fetched_at=STAMP
+    )
+    stamp_b = PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader_b)
+    assert publish_repo_metadata(
+        repository,
+        reader=reader_b,
+        payload=payload_b,
+        revision=rev_b,
+        stamp=stamp_b,
+        spilled_notes=spilled_b,
+    )
+    blob_b_rel1 = blob_path(
+        repository.home,
+        repository.slug,
+        RELEASE_NOTES_BLOB_KIND,
+        release_notes_entity_key(reader_b, "release-RE_kwDOdemo0002"),
+    )
+    assert blob_b_rel1 is not None and blob_b_rel1.is_file()
+
+    # Per-reader isolation: Reader A still reads v1 and draft; Reader B reads v2 and NOT A's draft.
+    got_a1 = read_release_notes(
+        repository.home, repository.slug, "release-RE_kwDOdemo0002", reader=reader_a
+    )
+    got_a_draft = read_release_notes(
+        repository.home, repository.slug, "release-RE_kwDOdemo0001", reader=reader_a
+    )
+    got_b1 = read_release_notes(
+        repository.home, repository.slug, "release-RE_kwDOdemo0002", reader=reader_b
+    )
+    got_b_draft = read_release_notes(
+        repository.home, repository.slug, "release-RE_kwDOdemo0001", reader=reader_b
+    )
+    assert got_a1 is not None and got_a1.description == notes_a_v1
+    assert got_a_draft is not None and got_a_draft.description == notes_a_draft
+    assert got_b1 is not None and got_b1.description == notes_b_v2
+    assert got_b_draft is None
+
+    # Reader A's release 1 shrinks inline and draft release retires -> both stale blob_meta rows
+    # are pruned inside BEGIN IMMEDIATE and their unreferenced blobs are removed without touching B.
+    data_a_shrunk = repo_metadata_data(reader=READER, release_notes="Short inline notes.")
+    data_a_shrunk["repository"]["releases"]["nodes"] = [
+        data_a_shrunk["repository"]["releases"]["nodes"][0]
+    ]
+    data_a_shrunk["repository"]["releases"]["totalCount"] = 1
+    payload_a2, rev_a2, spilled_a2 = parse_repo_pulse_meta(
+        data_a_shrunk, expected_login=READER, fetched_at=STAMP
+    )
+    assert spilled_a2 == []
+    assert publish_repo_metadata(
+        repository,
+        reader=reader_a,
+        payload=payload_a2,
+        revision=rev_a2,
+        stamp=stamp_a,
+        spilled_notes=spilled_a2,
+    )
+    assert (
+        read_release_notes(
+            repository.home, repository.slug, "release-RE_kwDOdemo0002", reader=reader_a
+        )
+        is None
+    )
+    assert (
+        read_release_notes(
+            repository.home, repository.slug, "release-RE_kwDOdemo0001", reader=reader_a
+        )
+        is None
+    )
+    assert not blob_a_rel1.exists()
+    assert not blob_a_draft.exists()
+
+    # Reader B's row and blob remain intact; orphan sweep confirms zero leaked rows for Reader A.
+    with contextlib.closing(sqlite3.connect(_catalog_path(repository))) as db:
+        rows = db.execute(
+            "SELECT reader, entity_key FROM blob_meta WHERE kind = ?",
+            (RELEASE_NOTES_BLOB_KIND,),
+        ).fetchall()
+    assert rows == [(reader_b, release_notes_entity_key(reader_b, "release-RE_kwDOdemo0002"))]
+    assert blob_b_rel1.is_file()
+    assert catalog_blob_store(repository.home, repository.slug).sweep_orphans(grace_s=0) == 0
+    got_b1_after = read_release_notes(
+        repository.home, repository.slug, "release-RE_kwDOdemo0002", reader=reader_b
+    )
+    assert got_b1_after is not None and got_b1_after.description == notes_b_v2
+
+    # Defense in depth: even if a blob_meta row under reader_b's entity_key carried another
+    # reader column, read_release_notes refuses it.
+    with contextlib.closing(sqlite3.connect(_catalog_path(repository))) as db:
+        db.execute(
+            "UPDATE blob_meta SET reader = ? WHERE kind = ? AND entity_key = ?",
+            (
+                reader_a,
+                RELEASE_NOTES_BLOB_KIND,
+                release_notes_entity_key(reader_b, "release-RE_kwDOdemo0002"),
+            ),
+        )
+        db.commit()
+    LOCAL_SQLITE_POOL.close_all()
+    assert (
+        read_release_notes(
+            repository.home, repository.slug, "release-RE_kwDOdemo0002", reader=reader_b
+        )
+        is None
+    )
+
+
+def test_step3_blob_unlink_fails_closed_on_transient_sqlite_error(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Both Reader A and Reader B point to the exact same content-addressed blob (v1).
+    shared_notes = "S" * (REPO_METADATA_INLINE_RELEASE_NOTES_BYTES + 64)
+    reader_a = f"gh:{READER}"
+    reader_b = f"gh:{ANOTHER_READER}"
+    stamp_a = PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader_a)
+    stamp_b = PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader_b)
+
+    payload_a1, rev_a1, spilled_a1 = parse_repo_pulse_meta(
+        repo_metadata_data(reader=READER, release_notes=shared_notes),
+        expected_login=READER,
+        fetched_at=STAMP,
+    )
+    payload_b1, rev_b1, spilled_b1 = parse_repo_pulse_meta(
+        repo_metadata_data(reader=ANOTHER_READER, release_notes=shared_notes),
+        expected_login=ANOTHER_READER,
+        fetched_at=STAMP,
+    )
+    assert publish_repo_metadata(
+        repository,
+        reader=reader_a,
+        payload=payload_a1,
+        revision=rev_a1,
+        stamp=stamp_a,
+        spilled_notes=spilled_a1,
+    )
+    assert publish_repo_metadata(
+        repository,
+        reader=reader_b,
+        payload=payload_b1,
+        revision=rev_b1,
+        stamp=stamp_b,
+        spilled_notes=spilled_b1,
+    )
+    shared_blob_file = blob_path(
+        repository.home,
+        repository.slug,
+        RELEASE_NOTES_BLOB_KIND,
+        release_notes_entity_key(reader_a, spilled_a1[0][0]),
+    )
+    assert shared_blob_file is not None and shared_blob_file.is_file()
+
+    # Simulate transient SQLite contention inside _read_v5_strict during Step 3 _is_referenced
+    # lookup when Reader A replaces v1 with v2: catalog_read_v5(..., strict=True) must
+    # propagate the error so unlink_unreferenced_blob_best_effort fails closed and keeps v1!
+    def _locked_v5_read(*_args: object, **_kwargs: object) -> object:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(pull_catalog, "_read_v5_strict", _locked_v5_read)
+    payload_a2, rev_a2, spilled_a2 = parse_repo_pulse_meta(
+        repo_metadata_data(
+            reader=READER, release_notes="T" * (REPO_METADATA_INLINE_RELEASE_NOTES_BYTES + 64)
+        ),
+        expected_login=READER,
+        fetched_at=STAMP,
+    )
+    assert publish_repo_metadata(
+        repository,
+        reader=reader_a,
+        payload=payload_a2,
+        revision=rev_a2,
+        stamp=stamp_a,
+        spilled_notes=spilled_a2,
+    )
+    assert shared_blob_file.is_file()
+
+
+def test_compute_content_revision_changes_when_spilled_notes_change_past_excerpt(
+    repository: ListedRepository,
+) -> None:
+    prefix = "P" * (REPO_METADATA_EXCERPT_BYTES + 512)
+    notes_v1 = prefix + ("1" * REPO_METADATA_INLINE_RELEASE_NOTES_BYTES)
+    notes_v2 = prefix + ("2" * REPO_METADATA_INLINE_RELEASE_NOTES_BYTES)
+    later_stamp = utc_stamp(FETCHED_AT + timedelta(seconds=600))
+
+    p1, rev1, spilled1 = parse_repo_pulse_meta(
+        repo_metadata_data(release_notes=notes_v1), expected_login=READER, fetched_at=STAMP
+    )
+    p1_later, rev1_later, _ = parse_repo_pulse_meta(
+        repo_metadata_data(release_notes=notes_v1), expected_login=READER, fetched_at=later_stamp
+    )
+    p2, rev2, spilled2 = parse_repo_pulse_meta(
+        repo_metadata_data(release_notes=notes_v2), expected_login=READER, fetched_at=STAMP
+    )
+    assert p1.releases[0] == p2.releases[0]
+    assert p1_later.fetched_at != p1.fetched_at
+    assert rev1 == rev1_later
+    assert rev1 != rev2
+
+    reader = f"gh:{READER}"
+    stamp = PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader)
+    assert publish_repo_metadata(
+        repository,
+        reader=reader,
+        payload=p1,
+        revision=rev1,
+        stamp=stamp,
+        spilled_notes=spilled1,
+    )
+    view = RepoMetadataView(repository=repository, coordinator=None, refreshing=False)
+    etag1 = envelope_etag(repo_metadata_envelope(view))
+
+    assert publish_repo_metadata(
+        repository,
+        reader=reader,
+        payload=p2,
+        revision=rev2,
+        stamp=stamp,
+        spilled_notes=spilled2,
+    )
+    etag2 = envelope_etag(repo_metadata_envelope(view))
+    assert etag1 != etag2
+
+
+def test_publish_repo_metadata_rejects_older_observed_at_writers(
+    repository: ListedRepository,
+) -> None:
+    reader = f"gh:{READER}"
+    older_at = utc_stamp(FETCHED_AT)
+    newer_at = utc_stamp(FETCHED_AT + timedelta(seconds=120))
+    notes_new = "N" * (REPO_METADATA_INLINE_RELEASE_NOTES_BYTES + 64)
+    notes_old = "O" * (REPO_METADATA_INLINE_RELEASE_NOTES_BYTES + 64)
+
+    payload_new, rev_new, spilled_new = parse_repo_pulse_meta(
+        repo_metadata_data(stars=100, release_notes=notes_new),
+        expected_login=READER,
+        fetched_at=newer_at,
+    )
+    stamp_new = PullRefreshStamp(outcome="succeeded", at=newer_at, reader=reader)
+    assert publish_repo_metadata(
+        repository,
+        reader=reader,
+        payload=payload_new,
+        revision=rev_new,
+        stamp=stamp_new,
+        spilled_notes=spilled_new,
+    )
+
+    # A delayed cross-process writer with older observed_at cannot overwrite newer data or blobs.
+    payload_old, rev_old, spilled_old = parse_repo_pulse_meta(
+        repo_metadata_data(stars=42, release_notes=notes_old),
+        expected_login=READER,
+        fetched_at=older_at,
+    )
+    stamp_old = PullRefreshStamp(outcome="succeeded", at=older_at, reader=reader)
+    assert (
+        publish_repo_metadata(
+            repository,
+            reader=reader,
+            payload=payload_old,
+            revision=rev_old,
+            stamp=stamp_old,
+            spilled_notes=spilled_old,
+        )
+        is False
+    )
+    kept = read_repo_metadata(repository.home, repository.slug, repository.source, reader=reader)
+    assert kept is not None and kept.payload is not None
+    assert kept.payload.repository.standing.stars == 100
+    assert kept.observed_at == newer_at
+    kept_blob = read_release_notes(
+        repository.home, repository.slug, spilled_new[0][0], reader=reader
+    )
+    assert kept_blob is not None and kept_blob.description == notes_new
+
+    # An older non-rate-limit failure cannot overwrite a newer succeeded stamp.
+    older_fail = PullRefreshStamp(
+        outcome="network_error", message="stale timeout", at=older_at, reader=reader
+    )
+    assert (
+        publish_repo_metadata(
+            repository,
+            reader=reader,
+            payload=None,
+            revision="",
+            stamp=older_fail,
+        )
+        is False
+    )
+    kept_after_fail = read_repo_metadata(
+        repository.home, repository.slug, repository.source, reader=reader
+    )
+    assert kept_after_fail is not None and kept_after_fail.last_refresh.outcome == "succeeded"
+
+    # A rate_limited stamp is still honored so shared rate-limit holds are never dropped.
+    rate_stamp = PullRefreshStamp(
+        outcome="rate_limited",
+        message="rate limited",
+        at=older_at,
+        reset_at=utc_stamp(FETCHED_AT + timedelta(hours=1)),
+        reader=reader,
+    )
+    assert (
+        publish_repo_metadata(
+            repository,
+            reader=reader,
+            payload=None,
+            revision="",
+            stamp=rate_stamp,
+        )
+        is True
+    )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory permissions")
+def test_repo_metadata_envelope_does_not_leak_other_readers_payload_on_unwritten_failure(
+    repository: ListedRepository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Reader A caches a private repository.
+    private_data = repo_metadata_data(reader=READER, stars=77)
+    private_data["repository"]["isPrivate"] = True
+    private_data["repository"]["visibility"] = "PRIVATE"
+    _gh(
+        tmp_path,
+        monkeypatch,
+        {"graphql:repo-metadata": ok("graphql:repo-metadata", {"data": private_data})},
+        login=READER,
+    )
+    asyncio.run(refresh_repo_metadata(repository))
+    LOCAL_SQLITE_POOL.close_all()
+
+    # Lock down cache directory to read-only, switch to Reader B lacking access.
+    pulls_dir = repository.home / source_pulls_directory(repository.slug)
+    pulls_dir.chmod(0o500)
     try:
-        repo_metadata.__dict__["REPO_METADATA_MAX_PAYLOAD_BYTES"] = 32
-        with pytest.raises(ValueError, match="cache bound"):
-            publish_repo_metadata(
-                repository,
-                reader=f"gh:{READER}",
-                payload=payload,
-                revision=revision,
-                stamp=stamp,
-            )
+        gh.forget_account()
+        _later(monkeypatch, 10)
+        _gh(
+            tmp_path,
+            monkeypatch,
+            {
+                "graphql:repo-metadata": ok(
+                    "graphql:repo-metadata",
+                    {"data": {"viewer": {"login": ANOTHER_READER}, "repository": None}},
+                )
+            },
+            login=ANOTHER_READER,
+        )
+        asyncio.run(refresh_repo_metadata(repository, retry=True))
+
+        view = RepoMetadataView(repository=repository, coordinator=None, refreshing=False)
+        env = repo_metadata_envelope(view)
+        assert env["state"] == "absent"
+        assert env["reason"] == "not_found_or_private"
+        assert env["freshness"] == "absent"
+        assert env["reader"] is None
+        assert env["repository"] is None
+        assert env["releases"] == []
+        assert env["releases_total"] is None
+        assert env["last_refresh"] is not None
+        assert env["last_refresh"]["outcome"] == "not_found_or_private"
+
+        # By contrast, an anonymous unwritten stamp (reader=None, e.g. not_logged_in) keeps
+        # the last-known-good snapshot path intact.
+        repo_metadata._UNWRITTEN.remember(  # pyright: ignore[reportPrivateUsage]
+            repository,
+            PullRefreshStamp(
+                outcome="not_logged_in",
+                message="signed out",
+                at=utc_stamp(FETCHED_AT + timedelta(seconds=20)),
+                reader=None,
+            ),
+        )
+        anon_env = repo_metadata_envelope(view)
+        assert anon_env["state"] == "stale"
+        assert anon_env["repository"] is not None
+        assert anon_env["repository"]["standing"]["stars"] == 77
     finally:
-        repo_metadata.__dict__["REPO_METADATA_MAX_PAYLOAD_BYTES"] = orig
+        pulls_dir.chmod(0o700)
+
+
+def test_post_refresh_retry_runs_inside_readers_own_budget(
+    pull_origin: Origin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    checkout = clone_checkout(pull_origin, tmp_path / "checkout")
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
+    _gh(tmp_path, monkeypatch, repo_metadata_entries(pull_origin))
+
+    with _serving(checkout) as client:
+        before_spent = gh_budget.automatic_spent(FETCHED_AT)
+        started = client.post(
+            "/api/plugin/github/repo-metadata-refresh",
+            json={"retry": True},
+            headers={"origin": "http://testserver"},
+        )
+        assert started.status_code == 202
+        assert started.json()["refresh"] == "started"
+        settled = _wait_for_refresh_settle(client)
+        assert settled["state"] == "current"
+        assert settled["repository"]["standing"]["stars"] == 42
+
+    assert "gh api graphql repo-metadata" in logged_gh_calls(tmp_path)
+    assert gh_budget.automatic_spent(FETCHED_AT) == before_spent
+
+
+def test_parse_and_refresh_validate_repository_id_and_bound_license_spdx(
+    repository: ListedRepository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_catalog(
+        repository,
+        [head_item(1, "feat/id", "Keep repo id")],
+        fetched_at=STAMP,
+        repository_id="R_demo",
+    )
+
+    # Renamed repository with the same GitHub node id is accepted cleanly, and oversized
+    # spdxId is bounded to 128 JSON-escaped bytes.
+    renamed = repo_metadata_data(repository_id="R_demo")
+    renamed["repository"]["nameWithOwner"] = "octo/demo-renamed"
+    renamed["repository"]["licenseInfo"] = {
+        "spdxId": "L" * 200,
+        "key": "custom",
+        "name": "Custom License",
+    }
+    _gh(
+        tmp_path,
+        monkeypatch,
+        {"graphql:repo-metadata": ok("graphql:repo-metadata", {"data": renamed})},
+    )
+    asyncio.run(refresh_repo_metadata(repository))
+    good = read_repo_metadata(repository.home, repository.slug, repository.source)
+    assert good is not None and good.payload is not None
+    assert good.payload.repository.title == "octo/demo-renamed"
+    assert good.payload.repository.standing.license is not None
+    assert good.payload.repository.standing.license.spdx_id == "L" * 128
+
+    # A reassigned name returning a different GitHub node id is rejected as unreadable without
+    # overwriting the cached snapshot.
+    reassigned = repo_metadata_data(repository_id="R_other", stars=999)
+    _gh(
+        tmp_path,
+        monkeypatch,
+        {"graphql:repo-metadata": ok("graphql:repo-metadata", {"data": reassigned})},
+    )
+    asyncio.run(refresh_repo_metadata(repository, retry=True))
+    after_mismatch = read_repo_metadata(repository.home, repository.slug, repository.source)
+    assert after_mismatch is not None and after_mismatch.payload is not None
+    assert after_mismatch.last_refresh.outcome == "unreadable"
+    assert after_mismatch.payload.repository.title == "octo/demo-renamed"
+    assert after_mismatch.payload.repository.standing.stars == 42

@@ -5,11 +5,13 @@ One 1-point GraphQL query (``RepoPulseMeta``) fetches the repository's standing 
 homepage URL, license, topics, exact open issue and pull-request counts, default branch
 commit and CI rollup state, latest release, and recent releases) into the ``repo_metadata``
 table of the unified per-source WAL database (``sources/<slug>/pulls/catalog.sqlite3``,
-``CATALOG_SCHEMA = 7``). Oversized release descriptions (``>= 4096`` UTF-8 bytes) spill
-their full text to Tier 2 :class:`~metabrowser.cache.provider_blobs.ProviderBlobStore`
-under ``kind="release-notes"``, ``entity_key="release-<safe_id>"``, committed atomically
-pointer-last inside the same SQLite ``BEGIN IMMEDIATE`` transaction while keeping a
-compact excerpt inline in ``repo_metadata``.
+``CATALOG_SCHEMA = 7``). Oversized release descriptions (``>= 4096`` JSON-escaped UTF-8
+bytes) spill their full text to Tier 2
+:class:`~metabrowser.cache.provider_blobs.ProviderBlobStore` under
+``kind="release-notes"``, reader-scoped ``entity_key="<reader>:release-<safe_id>"``,
+committed atomically pointer-last inside the same SQLite ``BEGIN IMMEDIATE`` transaction
+(pruning retired or shrunk release-notes rows for that reader) while keeping a compact
+excerpt inline in ``repo_metadata``.
 
 ``GET /api/plugin/github/repo-metadata`` reads strictly from disk/memory with zero
 filesystem side effects and never calls ``gh``. ``POST /api/plugin/github/repo-metadata-refresh``
@@ -44,20 +46,24 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     PullDataError,
     UnreadableItemError,
     as_dict,
+    asked_repository,
     login_of,
     utc_stamp,
 )
 from metabrowser.builtin_plugins.github.gh_lists import active_account as active_account
 from metabrowser.builtin_plugins.github.pull_catalog import (
     catalog_blob_store,
+    catalog_read_v5,
     catalog_read_v7,
     catalog_write_tx,
+    read_catalog,
 )
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.builtin_plugins.github.pull_list_route import served_repository
 from metabrowser.builtin_plugins.github.pull_record import (
     PullRefreshStamp,
-    cut_text,
+    cut_escaped,
+    escaped_size,
     note_refresh_outcome,
 )
 from metabrowser.builtin_plugins.github.repository_snapshot import (
@@ -102,21 +108,28 @@ REPO_METADATA_FRESH_FOR_S: Final = 300.0
 REPO_METADATA_MAX_RELEASES: Final = 10
 REPO_METADATA_MAX_TOPICS: Final = 20
 # Model 3 hybrid blob spillover threshold (spec: 4-16 KiB). Release descriptions at or
-# above 4 KiB spill their full text into ProviderBlobStore so the SQLite row stays well
-# below ``pull_catalog._CATALOG_VALUE_MAX_BYTES`` (160 KiB) even with 10 verbose releases.
+# above 4 KiB (JSON-escaped UTF-8 bytes) spill their full text into ProviderBlobStore so
+# the SQLite row stays well below ``pull_catalog._CATALOG_VALUE_MAX_BYTES`` (160 KiB) even
+# with 10 verbose, heavily escaped releases.
 REPO_METADATA_INLINE_RELEASE_NOTES_BYTES: Final = 4096
 # Compact excerpt retained inline in ``repo_metadata`` when a release's notes spill.
 REPO_METADATA_EXCERPT_BYTES: Final = 512
-# Hard cap on one spilled release-notes blob (GitHub caps release bodies at 125,000 chars).
+# Hard cap on one spilled release-notes description (JSON-escaped UTF-8 bytes; GitHub caps
+# release bodies at 125,000 chars).
 REPO_METADATA_MAX_RELEASE_NOTES_BYTES: Final = 256 * 1024
+# Shared write/read byte cap on one serialized ``ReleaseNotesBlob`` JSON file (description
+# budget plus 4 KiB JSON wrapper headroom for ``schema_version``, ``release_id``, ``tag_name``,
+# and ``truncated``).
+_RELEASE_NOTES_BLOB_MAX_BYTES: Final = REPO_METADATA_MAX_RELEASE_NOTES_BYTES + 4096
 # Hard cap on the serialized ``repo_metadata.payload_json`` column (leaves headroom under
 # ``pull_catalog._CATALOG_VALUE_MAX_BYTES = 160 * 1024``).
 REPO_METADATA_MAX_PAYLOAD_BYTES: Final = 128 * 1024
-# Text field bounds for single-row repository metadata.
+# Text field bounds for single-row repository metadata (JSON-escaped UTF-8 bytes).
 _MAX_DESCRIPTION_BYTES: Final = 4096
 _MAX_TITLE_BYTES: Final = 512
 _MAX_URL_LENGTH: Final = 2048
 _MAX_TOPIC_LENGTH: Final = 128
+_MAX_LICENSE_SPDX_BYTES: Final = 128
 _COMMIT_MAX_ATTEMPTS: Final = 4
 
 RELEASE_NOTES_BLOB_KIND: Final = "release-notes"
@@ -143,6 +156,7 @@ query RepoPulseMeta($owner: String!, $name: String!) {
   rateLimit { cost }
   viewer { login }
   repository(owner: $owner, name: $name) {
+    id
     nameWithOwner
     description
     homepageUrl
@@ -213,7 +227,7 @@ class RepositoryParent(_Model):
 class RepositoryLicense(_Model):
     """Repository license summary from GitHub's ``licenseInfo``."""
 
-    spdx_id: str | None = None
+    spdx_id: str | None = Field(default=None, max_length=_MAX_LICENSE_SPDX_BYTES)
     name: str = Field(min_length=1, max_length=256)
 
 
@@ -353,13 +367,16 @@ def safe_http_url(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     text = value.strip()
-    if not text or len(text) > _MAX_URL_LENGTH:
+    if not text or len(text) > _MAX_URL_LENGTH or escaped_size(text) > _MAX_URL_LENGTH:
         return None
     if any(ord(ch) < 33 or ord(ch) == 127 or ch == "\\" for ch in text):
         return None
     try:
         parsed = urlsplit(text)
+        port = parsed.port
     except ValueError:
+        return None
+    if port == 0:
         return None
     scheme = parsed.scheme.lower()
     if scheme not in {"http", "https"} or not parsed.netloc or not parsed.hostname:
@@ -407,7 +424,7 @@ def _optional_text(value: object, max_bytes: int) -> str | None:
     stripped = value.strip()
     if not stripped:
         return None
-    return cut_text(stripped, max_bytes)[0]
+    return cut_escaped(stripped, max_bytes)[0]
 
 
 def _safe_release_id(raw_id: object, tag_name: str) -> str:
@@ -415,6 +432,13 @@ def _safe_release_id(raw_id: object, tag_name: str) -> str:
         return raw_id
     seed = raw_id if isinstance(raw_id, str) and raw_id else tag_name
     return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:24]
+
+
+def release_notes_entity_key(reader: str, blob_key: str) -> str:
+    """Build the reader-scoped ``blob_meta.entity_key`` for one spilled release-notes blob."""
+    if not reader or not _SAFE_BLOB_KEY_RE.fullmatch(blob_key):
+        raise ValueError("invalid reader or release-notes blob key")
+    return f"{reader}:{blob_key}"
 
 
 def _parse_actor(raw: object) -> Actor | None:
@@ -445,11 +469,11 @@ def _parse_release(
     raw_tag = raw.get("tagName")
     if not isinstance(raw_tag, str) or not raw_tag.strip():
         return None
-    tag_name = cut_text(raw_tag.strip(), 256)[0]
+    tag_name = cut_escaped(raw_tag.strip(), 256)[0]
     release_id = _safe_release_id(raw.get("id"), tag_name)
     raw_name = raw.get("name")
     title = (
-        cut_text(raw_name.strip(), _MAX_TITLE_BYTES)[0]
+        cut_escaped(raw_name.strip(), _MAX_TITLE_BYTES)[0]
         if isinstance(raw_name, str) and raw_name.strip()
         else tag_name
     )
@@ -464,10 +488,12 @@ def _parse_release(
     notes_blob_key: str | None = None
     raw_description = raw.get("description")
     if isinstance(raw_description, str) and raw_description.strip():
-        desc_bytes = raw_description.encode("utf-8")
-        if allow_spill and len(desc_bytes) >= REPO_METADATA_INLINE_RELEASE_NOTES_BYTES:
-            body, was_cut = cut_text(raw_description, REPO_METADATA_MAX_RELEASE_NOTES_BYTES)
-            notes_excerpt = cut_text(raw_description, REPO_METADATA_EXCERPT_BYTES)[0]
+        if (
+            allow_spill
+            and escaped_size(raw_description) >= REPO_METADATA_INLINE_RELEASE_NOTES_BYTES
+        ):
+            body, was_cut = cut_escaped(raw_description, REPO_METADATA_MAX_RELEASE_NOTES_BYTES)
+            notes_excerpt = cut_escaped(raw_description, REPO_METADATA_EXCERPT_BYTES)[0]
             notes_blob_key = f"release-{release_id}"
             blob = ReleaseNotesBlob(
                 release_id=release_id,
@@ -475,11 +501,14 @@ def _parse_release(
                 description=body,
                 truncated=was_cut,
             )
-            spilled.append((notes_blob_key, blob.model_dump_json().encode("utf-8")))
+            blob_bytes = blob.model_dump_json().encode("utf-8")
+            if len(blob_bytes) > _RELEASE_NOTES_BLOB_MAX_BYTES:
+                raise ValueError("release notes blob exceeds its cache bound")
+            spilled.append((notes_blob_key, blob_bytes))
         else:
-            notes_excerpt = cut_text(raw_description, REPO_METADATA_INLINE_RELEASE_NOTES_BYTES - 1)[
-                0
-            ]
+            notes_excerpt = cut_escaped(
+                raw_description, REPO_METADATA_INLINE_RELEASE_NOTES_BYTES - 1
+            )[0]
 
     return ReleaseSummary(
         id=release_id,
@@ -501,12 +530,18 @@ def compute_content_revision(
     repository: RepositoryMetadataObject,
     releases: Sequence[ReleaseSummary],
     releases_total: int,
+    spilled_notes: Sequence[tuple[str, bytes]] = (),
 ) -> str:
     """Deterministic SHA-256 hex digest of normalized metadata content (excluding fetch times)."""
+    spilled_digests = {
+        blob_key: hashlib.sha256(blob_bytes).hexdigest()
+        for blob_key, blob_bytes in sorted(spilled_notes, key=lambda pair: pair[0])
+    }
     canonical = {
         "repository": repository.model_dump(mode="json"),
         "releases": [release.model_dump(mode="json") for release in releases],
         "releases_total": releases_total,
+        "spilled_notes": spilled_digests,
     }
     encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -517,6 +552,7 @@ def parse_repo_pulse_meta(
     *,
     expected_login: str,
     fetched_at: str,
+    repository_id: str | None = None,
 ) -> tuple[RepoMetadataPayload, str, list[tuple[str, bytes]]]:
     """Validate and project a ``RepoPulseMeta`` GraphQL ``data`` payload."""
     viewer = login_of(data.get("viewer"))
@@ -531,11 +567,13 @@ def parse_repo_pulse_meta(
     if raw_repo is None:
         raise PullDataError("not_found_or_private", "GitHub has no readable repository here")
     repo = as_dict(raw_repo)
+    if not asked_repository(repo, repository_id):
+        raise UnreadableItemError
 
     name_with_owner = repo.get("nameWithOwner")
     if not isinstance(name_with_owner, str) or not name_with_owner.strip():
         raise UnreadableItemError
-    title = cut_text(name_with_owner.strip(), 256)[0]
+    title = cut_escaped(name_with_owner.strip(), 256)[0]
 
     is_private = _strict_bool(repo.get("isPrivate"))
     is_archived = _strict_bool(repo.get("isArchived"))
@@ -554,7 +592,7 @@ def parse_repo_pulse_meta(
         parent_name = raw_parent.get("nameWithOwner")
         if isinstance(parent_name, str) and parent_name.strip():
             parent = RepositoryParent(
-                name=cut_text(parent_name.strip(), 256)[0],
+                name=cut_escaped(parent_name.strip(), 256)[0],
                 url=safe_http_url(raw_parent.get("url")),
             )
 
@@ -568,7 +606,11 @@ def parse_repo_pulse_meta(
     raw_license = repo.get("licenseInfo")
     if isinstance(raw_license, Mapping):
         raw_spdx = raw_license.get("spdxId")
-        spdx_id = raw_spdx.strip() if isinstance(raw_spdx, str) and raw_spdx.strip() else None
+        spdx_id = (
+            cut_escaped(raw_spdx.strip(), _MAX_LICENSE_SPDX_BYTES)[0]
+            if isinstance(raw_spdx, str) and raw_spdx.strip()
+            else None
+        )
         raw_lic_name = raw_license.get("name")
         lic_name = (
             raw_lic_name.strip() if isinstance(raw_lic_name, str) and raw_lic_name.strip() else None
@@ -579,7 +621,7 @@ def parse_repo_pulse_meta(
         if final_name is not None:
             license_obj = RepositoryLicense(
                 spdx_id=spdx_id,
-                name=cut_text(final_name, 256)[0],
+                name=cut_escaped(final_name, 256)[0],
             )
 
     topics: list[str] = []
@@ -599,7 +641,12 @@ def parse_repo_pulse_meta(
                 topic_name = topic.get("name")
                 if isinstance(topic_name, str):
                     cleaned = topic_name.strip()
-                    if cleaned and len(cleaned) <= _MAX_TOPIC_LENGTH and cleaned not in seen_topics:
+                    if (
+                        cleaned
+                        and len(cleaned) <= _MAX_TOPIC_LENGTH
+                        and escaped_size(cleaned) <= _MAX_TOPIC_LENGTH
+                        and cleaned not in seen_topics
+                    ):
                         seen_topics.add(cleaned)
                         topics.append(cleaned)
 
@@ -613,7 +660,7 @@ def parse_repo_pulse_meta(
     if isinstance(raw_branch, Mapping):
         raw_branch_name = raw_branch.get("name")
         if isinstance(raw_branch_name, str) and raw_branch_name.strip():
-            default_branch = cut_text(raw_branch_name.strip(), 256)[0]
+            default_branch = cut_escaped(raw_branch_name.strip(), 256)[0]
         raw_target = raw_branch.get("target")
         if isinstance(raw_target, Mapping):
             raw_oid = raw_target.get("oid")
@@ -685,14 +732,17 @@ def parse_repo_pulse_meta(
         standing=standing,
     )
     releases_tuple = tuple(releases)
-    revision = compute_content_revision(repository_obj, releases_tuple, releases_total)
+    deduped_spilled = list(dict(spilled_notes).items())
+    revision = compute_content_revision(
+        repository_obj, releases_tuple, releases_total, deduped_spilled
+    )
     payload = RepoMetadataPayload(
         fetched_at=fetched_at,
         repository=repository_obj,
         releases=releases_tuple,
         releases_total=releases_total,
     )
-    return payload, revision, spilled_notes
+    return payload, revision, deduped_spilled
 
 
 # ── SQLite WAL storage and Model 3 blob spillover ─────────────────────────────
@@ -786,17 +836,22 @@ def read_repo_metadata(
     return _decode_row(raw, source=source)
 
 
-def read_release_notes(home: Path, slug: str, blob_key: str) -> ReleaseNotesBlob | None:
-    """Read spilled release notes from Tier 2 ``ProviderBlobStore`` with zero side effects."""
-    if not _SAFE_BLOB_KEY_RE.fullmatch(blob_key):
+def read_release_notes(
+    home: Path, slug: str, blob_key: str, *, reader: str
+) -> ReleaseNotesBlob | None:
+    """Read spilled release notes for *reader* from Tier 2 ``ProviderBlobStore`` with zero side effects."""
+    if not reader or not _SAFE_BLOB_KEY_RE.fullmatch(blob_key):
         return None
+    entity_key = release_notes_entity_key(reader, blob_key)
     found = catalog_blob_store(home, slug).read_bytes(
         RELEASE_NOTES_BLOB_KIND,
-        blob_key,
-        max_bytes=REPO_METADATA_MAX_RELEASE_NOTES_BYTES + 4096,
+        entity_key,
+        max_bytes=_RELEASE_NOTES_BLOB_MAX_BYTES,
         shared="refuse",
     )
-    if found.status != "ok" or found.data is None:
+    if found.status != "ok" or found.data is None or found.meta is None:
+        return None
+    if found.meta.reader != reader:
         return None
     try:
         return ReleaseNotesBlob.model_validate_json(found.data)
@@ -834,6 +889,22 @@ def refresh_wanted(repository: ListedRepository, *, retry: bool = False) -> bool
     )
 
 
+def _is_strictly_newer_timestamp(existing_at: str, incoming_at: str) -> bool:
+    try:
+        return pull_list.parse_stamp(existing_at) > pull_list.parse_stamp(incoming_at)
+    except ValueError:
+        return existing_at > incoming_at
+
+
+def _known_repository_id(repository: ListedRepository) -> str | None:
+    catalog = read_catalog(repository.home, repository.slug)
+    return (
+        catalog.repository_id
+        if catalog is not None and catalog.source == repository.source
+        else None
+    )
+
+
 def publish_repo_metadata(
     repository: ListedRepository,
     *,
@@ -846,17 +917,27 @@ def publish_repo_metadata(
     """Commit ``repo_metadata`` and any spilled release-notes blobs atomically via WAL + Model 3.
 
     Staging blobs happens lock-free outside SQLite. Step 2 verifies source identity, rate
-    holds, and staged blob liveness inside one short ``BEGIN IMMEDIATE`` transaction,
-    upserting every spilled ``blob_meta`` pointer alongside the ``repo_metadata`` row.
+    holds, monotonic observation time, and staged blob liveness inside one short
+    ``BEGIN IMMEDIATE`` transaction, upserting every reader-scoped ``blob_meta`` pointer
+    and pruning retired or shrunk release-notes rows for that reader alongside the
+    ``repo_metadata`` row.
     """
     source_matches(repository)
     payload_json = ""
+    scoped_spilled: list[tuple[str, bytes]] = []
     if payload is not None:
-        if reader is None:
+        if not reader:
             raise ValueError("a successful repository metadata payload requires a reader")
         payload_json = payload.model_dump_json()
         if len(payload_json.encode("utf-8")) > REPO_METADATA_MAX_PAYLOAD_BYTES:
             raise ValueError("repository metadata exceeds its cache bound")
+        for blob_key, blob_bytes in dict(spilled_notes).items():
+            scoped_key = release_notes_entity_key(reader, blob_key)
+            if len(blob_bytes) > _RELEASE_NOTES_BLOB_MAX_BYTES:
+                raise ValueError("release notes blob exceeds its cache bound")
+            scoped_spilled.append((scoped_key, blob_bytes))
+    elif spilled_notes:
+        raise ValueError("spilled release notes require a repository metadata payload")
     stamp_json = stamp.model_dump_json()
 
     home, slug = repository.home, repository.slug
@@ -864,13 +945,17 @@ def publish_repo_metadata(
     store = catalog_blob_store(home, slug, source_label=repository.source)
 
     def _is_referenced(blob_sha256: str) -> bool:
-        return catalog_read_v7(
-            home, slug, lambda db: blob_is_referenced(db, blob_sha256), default=False
+        return catalog_read_v5(
+            home,
+            slug,
+            lambda db: blob_is_referenced(db, blob_sha256),
+            default=False,
+            strict=True,
         )
 
     for _ in range(_COMMIT_MAX_ATTEMPTS):
         staged_pairs: list[tuple[str, StagedBlob]] = [
-            (entity_key, store.stage(blob_bytes)) for entity_key, blob_bytes in spilled_notes
+            (scoped_key, store.stage(blob_bytes)) for scoped_key, blob_bytes in scoped_spilled
         ]
 
         def apply(
@@ -896,6 +981,12 @@ def publish_repo_metadata(
                 and stamp.outcome != "rate_limited"
             ):
                 return False, False, []
+            if (
+                existing_raw is not None
+                and stamp.outcome != "rate_limited"
+                and _is_strictly_newer_timestamp(existing_raw[5], stamp.at)
+            ):
+                return False, False, []
 
             replaced: list[tuple[str, int | None]] = []
             if payload is not None:
@@ -903,8 +994,10 @@ def publish_repo_metadata(
                 target_reader = reader
                 final_revision = revision
                 final_payload_json = payload_json
-                for entity_key, staged in current_staged:
-                    prior_meta = select_blob_meta(db, RELEASE_NOTES_BLOB_KIND, entity_key)
+                active_keys: set[str] = set()
+                for scoped_key, staged in current_staged:
+                    active_keys.add(scoped_key)
+                    prior_meta = select_blob_meta(db, RELEASE_NOTES_BLOB_KIND, scoped_key)
                     old_mtime = (
                         stat_blob_mtime_ns(home, blobs_relative, prior_meta.blob_sha256)
                         if prior_meta is not None and prior_meta.blob_sha256 != staged.blob_sha256
@@ -912,7 +1005,7 @@ def publish_repo_metadata(
                     )
                     new_meta = BlobMeta(
                         kind=RELEASE_NOTES_BLOB_KIND,
-                        entity_key=entity_key,
+                        entity_key=scoped_key,
                         revision=revision,
                         blob_sha256=staged.blob_sha256,
                         byte_size=staged.byte_size,
@@ -922,6 +1015,20 @@ def publish_repo_metadata(
                     replaced_sha = upsert_blob_meta(db, new_meta)
                     if replaced_sha is not None:
                         replaced.append((replaced_sha, old_mtime))
+                stale_rows = db.execute(
+                    "SELECT entity_key, blob_sha256 FROM blob_meta WHERE kind = ? AND reader = ?",
+                    (RELEASE_NOTES_BLOB_KIND, reader),
+                ).fetchall()
+                for stale_key, stale_sha in stale_rows:
+                    if not isinstance(stale_key, str) or stale_key in active_keys:
+                        continue
+                    db.execute(
+                        "DELETE FROM blob_meta WHERE kind = ? AND entity_key = ?",
+                        (RELEASE_NOTES_BLOB_KIND, stale_key),
+                    )
+                    if isinstance(stale_sha, str):
+                        old_mtime = stat_blob_mtime_ns(home, blobs_relative, stale_sha)
+                        replaced.append((stale_sha, old_mtime))
             elif reader is not None:
                 target_reader = reader
                 if existing_raw is not None:
@@ -1011,8 +1118,9 @@ async def refresh_repo_metadata(
                 now=pull_list.utc_now(),
             )
         now = utc_stamp(pull_list.utc_now())
+        known_id = await asyncio.to_thread(_known_repository_id, repository)
         payload, revision, spilled_notes = parse_repo_pulse_meta(
-            data, expected_login=login, fetched_at=now
+            data, expected_login=login, fetched_at=now, repository_id=known_id
         )
         stamp = PullRefreshStamp(outcome="succeeded", at=now, reader=reader)
         await run_lock_section(
@@ -1105,7 +1213,13 @@ def repo_metadata_envelope(
     stamp = last_refresh(repository.home, repository.source, loaded)
     fresh_s = remaining_freshness(stamp)
     last_refresh_wire = stamp.model_dump(exclude={"reader"}) if stamp is not None else None
-    if loaded is None or loaded.payload is None:
+    reader_mismatch = (
+        loaded is not None
+        and stamp is not None
+        and stamp.reader is not None
+        and stamp.reader != loaded.reader
+    )
+    if loaded is None or loaded.payload is None or reader_mismatch:
         return RepoMetadataEnvelope(
             state="absent",
             reason=stamp.outcome if stamp is not None else "not_cached",
@@ -1197,6 +1311,7 @@ __all__ = [
     "read_view_record",
     "refresh_repo_metadata",
     "refresh_wanted",
+    "release_notes_entity_key",
     "remaining_freshness",
     "repo_metadata_envelope",
     "repo_metadata_job_key",

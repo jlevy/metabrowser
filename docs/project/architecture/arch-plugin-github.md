@@ -1138,18 +1138,22 @@ backoff, rate-hold checks, and unwritten-cache fallback with `repository_snapsho
 
 - **One-point GraphQL read.** `REPO_PULSE_META_QUERY` fetches repository standing and
   recent releases in a single read-only GraphQL call through `gh_graphql`, checking the
-  active account (`viewer.login`) so an account switch never writes under another
-  reader’s key. External `homepageUrl` and `url` values are restricted to `http:` and
-  `https:` (`safe_http_url`); release descriptions at or above
-  `REPO_METADATA_INLINE_RELEASE_NOTES_BYTES` spill to Tier 2 `ProviderBlobStore` blobs
-  (`RELEASE_NOTES_BLOB_KIND`), keeping an inline excerpt and blob key in
-  `repo_metadata.payload_json` while staging blobs outside any SQLite transaction.
+  active account (`viewer.login`) and catalog repository identity (`asked_repository`)
+  so an account switch or reassigned repository name never overwrites another reader’s
+  or repository’s snapshot.
+  External `homepageUrl` and `url` values are restricted to `http:` and `https:` with
+  valid ports (`safe_http_url`); release descriptions at or above
+  `REPO_METADATA_INLINE_RELEASE_NOTES_BYTES` (JSON-escaped UTF-8 bytes) spill to Tier 2
+  `ProviderBlobStore` blobs (`RELEASE_NOTES_BLOB_KIND`, reader-scoped
+  `entity_key="<reader>:release-<safe_id>"`), keeping an inline excerpt and blob key in
+  `repo_metadata.payload_json` while staging blobs outside any SQLite transaction and
+  pruning retired or shrunk release-notes rows for that reader inside the same commit.
 - **Reads never ask GitHub.** `GET repo-metadata` accepts no query parameters and reads
   strictly from disk or in-process unwritten state with zero side effects on quiescent
-  or read-only caches.
-  Its `revision` is a deterministic SHA-256 digest of the normalized payload
-  (independent of `fetched_at`), and its scoped ETag (`envelope_etag`) leaves out the
-  `fresh_for_s` countdown.
+  or read-only caches, never pairing one reader’s cached payload with another reader’s
+  unwritten failure. Its `revision` is a deterministic SHA-256 digest of the normalized
+  payload and spilled release-notes blob digests (independent of `fetched_at`), and its
+  scoped ETag (`envelope_etag`) leaves out the `fresh_for_s` countdown.
 - **One start.** `POST repo-metadata-refresh` accepts only an optional boolean `retry`
   and returns `refresh`, `repo_metadata`, and `status_route` (`202` on `started` or
   `joined`, `200` on `not_due`, `409` with `not_github` on a non-GitHub root).
