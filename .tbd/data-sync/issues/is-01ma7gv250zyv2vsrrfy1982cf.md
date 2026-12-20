@@ -3,9 +3,9 @@ type: is
 id: is-01ma7gv250zyv2vsrrfy1982cf
 title: "Object Model Phase 1: Shared primitives, mb.objects store/projection, mountList, and /pulls wide rows"
 kind: feature
-status: in_progress
+status: closed
 priority: 1
-version: 8
+version: 9
 spec_path: docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md
 delegate: antigravity-f9c9953b@192.168.2.128
 labels: []
@@ -21,9 +21,14 @@ child_order_hints:
   - is-01ma7hwksbapj6yhfjepzwwn84
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-19T16:05:58.558Z
-updated_at: 2026-12-19T21:59:09.240Z
+updated_at: 2026-12-20T01:32:12.745Z
 started_at: 2026-12-19T16:24:16.771Z
+closed_at: 2026-12-20T01:32:12.745Z
+close_reason: "Object Model Phase 1 merged atomically in Formal Stack #1133 (#1130, #1131, #1132 -> main f590353)"
+resolution: null
+duplicate_of: null
 ---
 Implement Phase 1 of plan-2026-11-14-object-data-model-and-views.md (Track Order A entry point): shared Python Pydantic/JSON-Schema primitives (objects/, OD-1), PresentKind/SelectionKind + macOS app alignment (OD-6), SDK view-header frame, browser object store & projection handle (static/object-store.js, OD-5), mountList with compact Overview slices (OD-4), and /pulls wide rows over live CATALOG_SCHEMA = 6.
 
