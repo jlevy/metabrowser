@@ -140,6 +140,7 @@ from metabrowser.frontmatter_yaml import (
 )
 from metabrowser.fs_paths import is_visible_segment
 from metabrowser.git.history import lifespan_history_sessions
+from metabrowser.git.pulse import lifespan_pulse_service
 from metabrowser.git.routes import GIT_ROUTES, prepare_initial_history
 from metabrowser.gz_io import (
     ArtifactCompressionError,
@@ -6316,6 +6317,7 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, CacheUseScope]]:
         lifespan_checkout_store(app),
         lifespan_checkout(),
         lifespan_history_sessions(),
+        lifespan_pulse_service(),
     ):
         history_preparation = None
         if getattr(app.state, "prepare_initial_history", False):

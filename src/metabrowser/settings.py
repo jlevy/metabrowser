@@ -18,7 +18,7 @@ value, it reads it from ``window.METABROWSER_SETTINGS``.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Final
 
 from metabrowser.capabilities import Capabilities, get_capabilities
 from metabrowser.file_extensions import (
@@ -626,6 +626,53 @@ GIT_AGES_POLL_MS = 500
 # it has until it is reloaded.
 GIT_AGES_WATCH_GIVE_UP_MS = int(GIT_AGES_TIMEOUT_S * 4 * 1000)
 
+# ── Repository Pulse (git/pulse.py) ──────────────────────────
+
+# Maximum commits scanned in one streaming ``git log`` header walk for ``/api/git/pulse``.
+# Measured 2026-12-20 on Apple M1 Pro (Git 2.56.1, host load avg 9–29) across small (200
+# commits: 16.9 ms), medium ``jlevy/metabrowser`` (7,252 HEAD: 222.6 ms; 13,915 scope=all:
+# 448.0 ms), large 50k linear streaming (580.9 ms, 24.1 MiB Git RSS) and realistic 50k with
+# 10% merges & ~450 B bodies (916.5 ms, 33.2 MiB Git RSS), and XL 150k streaming (1,911.3 ms,
+# 59.1 MiB Git RSS). At 100,000 commits a streaming walk takes ~1.2–1.9 s typical (~3.2 s
+# heavy-merge worst case, 5x under ``GIT_SUBPROCESS_TIMEOUT_S``) with O(64 KiB) stdout RAM
+# and ~40–65 MiB Git RSS; walking ``-n (PULSE_MAX_COMMITS + 1)`` detects truncation in one
+# pass.
+PULSE_MAX_COMMITS: Final[int] = 100_000
+
+# In-stream progress publication stride (commits) inside one streaming ``git log`` walk.
+# Measured 2026-12-20 on the 50k synthetic fixture: 1,000 commits streamed in 36.6 ms,
+# 2,000 in 49.6 ms (381 KB), and 5,000 in 103.9 ms. Using 2,000 as the in-stream checkpoint
+# stride publishes ``commits_scanned`` quickly on large repos without paying a second Git
+# subprocess spawn or re-walk.
+PULSE_PREFIX_COMMITS: Final[int] = 2_000
+
+# Maximum commits in a bounded window before ``include_churn=1`` refuses to spawn
+# ``git diff --shortstat --no-renames``. Measured 2026-12-20 on ``jlevy/metabrowser``:
+# 24h (22 commits) = 81.1 ms, 7d (53) = 127.3 ms, 30d (2,502) = 525.4 ms, 90d (6,322) =
+# 602.5 ms (1,101.3 ms with rename detection), and 1y (7,252) = 409.3 ms. Capping at 10,000
+# covers every bounded window on medium repositories while short-circuiting mega-repo windows.
+PULSE_CHURN_MAX_COMMITS: Final[int] = 10_000
+
+# Concurrent background pulse walks across the process. Mirrors
+# ``GIT_AGES_MAX_CONCURRENT_READS = 2``; measured 2026-12-20 on the realistic 50k fixture:
+# 1 walk = 761.1 ms (~33.2 MiB RSS), 2 concurrent = 851.0 ms combined (~66.3 MiB RSS),
+# 4 concurrent = 807.2 ms (~132.6 MiB RSS). Two slots allow simultaneous ``default`` and
+# ``all`` indexing for one served repository without RSS storms under rapid ref switches.
+PULSE_MAX_CONCURRENT_READS: Final[int] = 2
+
+# Cooldown after a failed pulse walk before polling retries Git, matching
+# ``GIT_AGES_RETRY_AFTER_S`` so a failing repository does not spin-loop on polls.
+PULSE_RETRY_AFTER_S: Final[float] = 30.0
+
+# Top contributors returned on Overview's compact Repository Pulse digest. Chosen for the
+# ~210–250 px Overview height budget (5 rows x ~24 px = ~120 px alongside headers, ~0.8 KB
+# wire payload) and balanced with ``OVERVIEW_RECENT_ITEMS`` in the 50/50 digest grid.
+OVERVIEW_TOP_CONTRIBUTORS: Final[int] = 5
+
+# Recent activity rows returned on Overview's compact Repository Pulse digest, symmetric
+# with ``OVERVIEW_TOP_CONTRIBUTORS`` in the 50/50 Overview digest grid.
+OVERVIEW_RECENT_ITEMS: Final[int] = 5
+
 
 # ── Remote images ────────────────────────────────────────────
 
@@ -763,9 +810,16 @@ __all__ = [
     "INVENTORY_REFRESH_TTL_S",
     "INVENTORY_WALKER_EMIT_BATCH",
     "LIVE_FILE_WINDOW_S",
+    "OVERVIEW_RECENT_ITEMS",
+    "OVERVIEW_TOP_CONTRIBUTORS",
     "PENDING_TALLY_DIAGNOSTIC_DELAY_MS",
     "PENDING_TALLY_DIAGNOSTIC_MAX_BODY_BYTES",
     "PENDING_TALLY_DIAGNOSTIC_SAMPLE_LIMIT",
+    "PULSE_CHURN_MAX_COMMITS",
+    "PULSE_MAX_COMMITS",
+    "PULSE_MAX_CONCURRENT_READS",
+    "PULSE_PREFIX_COMMITS",
+    "PULSE_RETRY_AFTER_S",
     "RECENT_CLUSTER_PCT",
     "RECENT_DEFAULT_LIMIT",
     "RECENT_DEFAULT_WINDOW",

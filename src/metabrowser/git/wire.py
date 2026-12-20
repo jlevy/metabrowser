@@ -46,7 +46,27 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
+
+if TYPE_CHECKING:
+    from metabrowser.git.pulse import (
+        GitPulseResponse,
+        PulseBranchSummary,
+        PulseCadence,
+        PulseCadenceBucket,
+        PulseCadenceUnit,
+        PulseChurn,
+        PulseChurnReason,
+        PulseChurnState,
+        PulseCommitSummary,
+        PulseContributorSummary,
+        PulseProgress,
+        PulseProgressState,
+        PulseScope,
+        PulseTimeframe,
+        PulseTotals,
+        PulseWindow,
+    )
 
 # A full Git object name: exactly 40 or 64 lowercase hex characters.
 #
@@ -613,6 +633,37 @@ def validate_git_change_size(size: Mapping[str, Any], *, _where: str = "") -> No
         ), f"unknown size with counts at {_where!r}"
 
 
+_PULSE_WIRE_EXPORTS: frozenset[str] = frozenset(
+    {
+        "GitPulseResponse",
+        "PulseBranchSummary",
+        "PulseCadence",
+        "PulseCadenceBucket",
+        "PulseCadenceUnit",
+        "PulseChurn",
+        "PulseChurnReason",
+        "PulseChurnState",
+        "PulseCommitSummary",
+        "PulseContributorSummary",
+        "PulseProgress",
+        "PulseProgressState",
+        "PulseScope",
+        "PulseTimeframe",
+        "PulseTotals",
+        "PulseWindow",
+    }
+)
+
+
+def __getattr__(name: str) -> Any:
+    """Lazily re-export Pydantic Pulse wire models without loading Pydantic on ``--present``."""
+    if name in _PULSE_WIRE_EXPORTS:
+        from metabrowser.git import pulse as git_pulse
+
+        return getattr(git_pulse, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 __all__ = [
     "GitAuthor",
     "GitChangeSize",
@@ -627,9 +678,25 @@ __all__ = [
     "GitHead",
     "GitHistorySummary",
     "GitLogPage",
+    "GitPulseResponse",
     "GitRefList",
     "GitRef",
     "GitRepoInfo",
+    "PulseBranchSummary",
+    "PulseCadence",
+    "PulseCadenceBucket",
+    "PulseCadenceUnit",
+    "PulseChurn",
+    "PulseChurnReason",
+    "PulseChurnState",
+    "PulseCommitSummary",
+    "PulseContributorSummary",
+    "PulseProgress",
+    "PulseProgressState",
+    "PulseScope",
+    "PulseTimeframe",
+    "PulseTotals",
+    "PulseWindow",
     "is_full_revision",
     "validate_git_change_size",
     "validate_git_commit",
