@@ -186,6 +186,29 @@
   min-width: 0;
 }
 
+.repo-pulse-col-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.repo-pulse-col-action {
+  color: var(--link);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.repo-pulse-col-action:hover {
+  text-decoration: underline;
+}
+
+.repo-pulse-col-action:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
 .repo-pulse-subheading {
   margin: 0;
   display: flex;
@@ -207,6 +230,10 @@
   min-width: 0;
 }
 
+.repo-pulse-contributor-item {
+  min-width: 0;
+}
+
 .repo-pulse-contributor-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px auto auto;
@@ -214,6 +241,8 @@
   gap: 8px;
   min-height: var(--ui-row-height);
   padding-inline: 4px;
+  color: var(--text);
+  text-decoration: none;
   border-radius: var(--radius-chrome);
 }
 
@@ -221,8 +250,23 @@
   background: var(--hover-bg);
 }
 
+.repo-pulse-contributor-row:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
 .repo-pulse-contributor-actor {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repo-pulse-contributor-login {
+  color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

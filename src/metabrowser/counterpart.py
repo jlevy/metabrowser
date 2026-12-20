@@ -183,7 +183,7 @@ PAGES: Final[dict[PageKind, PageCounterpart]] = {
     ),
     "root": PageCounterpart(
         "/view/",
-        "tree/<ref>/<served prefix>, or repository URL or tree/<name> at the repository root",
+        "tree/<ref>/<served prefix>, or repository URL, tree/<name>, or graphs/contributors at the repository root",
         ("uncommitted", "untracked", "ignored", "missing", "not_on_origin"),
     ),
     "pull": PageCounterpart(
@@ -281,7 +281,9 @@ class _OriginRef:
     default: bool = False
 
 
-async def page_counterpart(page: str, mirror: MirrorSession | None) -> CounterpartAnswer:
+async def page_counterpart(
+    page: str, mirror: MirrorSession | None, *, view: str = ""
+) -> CounterpartAnswer:
     """What *page* maps to on github.com, for the subject served now.
 
     Raises :class:`~metabrowser.git.process.GitError` for a Git failure that is not an
@@ -305,16 +307,25 @@ async def page_counterpart(page: str, mirror: MirrorSession | None) -> Counterpa
         # No provider hosts it, or its owner or name is not one the provider admits.
         return _none(page, "no_repository")
     host, clone_url = hosted
-    selection = await _selection(parsed, repository, host)
-    if isinstance(selection, str):
-        return _none(page, selection)
-    # The list of pull requests and a native stack are the pages no selection names.
-    if selection is not None:
-        url = host.web_url(clone_url, selection)
-    elif parsed.kind == "stack":
-        url = host.stack_url(clone_url, parsed.number)
+    if (
+        parsed.kind == "view"
+        and not parsed.path
+        and not parsed.inside_file
+        and not repository.context["served_prefix"]
+        and view == "contributors"
+    ):
+        url = host.contributors_url(clone_url)
     else:
-        url = host.pulls_url(clone_url)
+        selection = await _selection(parsed, repository, host)
+        if isinstance(selection, str):
+            return _none(page, selection)
+        # The list of pull requests and a native stack are the pages no selection names.
+        if selection is not None:
+            url = host.web_url(clone_url, selection)
+        elif parsed.kind == "stack":
+            url = host.stack_url(clone_url, parsed.number)
+        else:
+            url = host.pulls_url(clone_url)
     if url is None:
         return _none(page, "no_repository")
     return CounterpartAnswer(
@@ -743,7 +754,7 @@ async def _on_origin(repository: _Repository, commit: str) -> bool:
 
 
 async def api_counterpart(request: Request) -> JSONResponse:
-    """``GET /api/counterpart?page=<page>`` -- *page*'s github.com counterpart, or why none."""
+    """``GET /api/counterpart?page=<page>[&view=<view>]`` -- *page*'s github.com counterpart, or why none."""
 
     page = request.query_params.get("page", "")
     if not page or len(page) > MAX_PAGE_CHARS:
@@ -754,8 +765,9 @@ async def api_counterpart(request: Request) -> JSONResponse:
             },
             status_code=400,
         )
+    view = request.query_params.get("view", "").strip()
     try:
-        answer = await page_counterpart(page, mirror_session(request.app))
+        answer = await page_counterpart(page, mirror_session(request.app), view=view)
     except GitError as exc:
         # Git's own text names local paths, so it is logged and only the code is answered.
         log.warning("counterpart: git failed: %s", failure_detail(exc))

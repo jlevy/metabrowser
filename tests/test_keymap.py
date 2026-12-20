@@ -366,7 +366,7 @@ def _manifest_views() -> list[tuple[str, str, str]]:
 
 def _is_offered(kind: str, view: dict[str, Any]) -> bool:
     if kind == "folder":
-        return view["id"] in server._FOLDER_OFFERS
+        return view["id"] in server._FOLDER_OFFERS or view["id"] in server._DIRECTORY_OFFERS
     return (kind, view["id"]) in server._FILE_OFFERS
 
 

@@ -288,6 +288,16 @@
               "render_runtime": null
             },
             {
+              "id": "contributors",
+              "label": "Contributors",
+              "key": "c",
+              "default": false,
+              "container_class": "content-body folder-contributors-host",
+              "printable": false,
+              "print_profile": "plain",
+              "render_runtime": null
+            },
+            {
               "id": "treemap",
               "label": "Treemap",
               "key": "m",

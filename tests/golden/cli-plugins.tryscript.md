@@ -34,7 +34,7 @@ binary         builtin  -                       -                        1      
 delimited      builtin  delimited               table                    2      -
 diff           builtin  diff                    structured,pdf,markdown  1      document,children,comparison
 event-log      builtin  event-log               agents                   5      timeline,slowest,kinds,errors
-folder         builtin  -                       markdown                 2      -
+folder         builtin  -                       markdown                 3      -
 fsqlite        builtin  sqlite-store            sqlite,table             3      info,schema,children
 github         builtin  -                       markdown,diff            3      pull,pull-refresh,pull-cores-prepare,pull-comparison,pull-image,pull-rendered-diff,pull-size,pull-timeline,pull-markdown,guided-review,pulls,pulls-refresh,stacks,stacks-refresh,stack-change,stack,stack-comparison,labels,labels-refresh,repo-metadata,repo-metadata-refresh,contributors,contributors-refresh,pull-files,pull-files-summary,pull-statuses,pull-files-refresh,pulls-prefetch,cache-clear,status,gh-requests
 html           builtin  html                    -                        2      -
@@ -208,9 +208,10 @@ $ metab --plugins --json
       "python_requires": [],
       "views": [
         "overview",
+        "contributors",
         "treemap"
       ],
-      "view_count": 2,
+      "view_count": 3,
       "data_hooks": [],
       "disabled_data_hooks": []
     },

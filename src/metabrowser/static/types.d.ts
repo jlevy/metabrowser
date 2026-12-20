@@ -1109,6 +1109,11 @@ type MetabrowserSourceLineAnchorsRuntime = Readonly<{
   nextFragment(current: string | null | undefined, line: number, extend: boolean): string;
   normalizeLineEndings(text: string, afterCarriageReturn?: boolean): string;
   parse(fragment: string | null | undefined): Readonly<{ start: number; end: number }> | null;
+  /**
+   * Resolve a navigation target's addressed view. Returns `"source"` or `"table"` (and at runtime
+   * `"contributors"` for root `#contributor=...` fragments, forwarded unchanged through `app.js`
+   * without widening its legacy JSDoc signature).
+   */
   preferredView(target: MetabrowserNavigationTarget | null | undefined): "source" | "table" | null;
   refresh(root: ParentNode, loaded: { content_truncated?: boolean }): void;
   spoken(state: MetabrowserSourceLineAnchorState): string;
@@ -2164,10 +2169,14 @@ type MetabrowserSdk = {
   ): [HTMLButtonElement, HTMLAnchorElement];
   /** Ask `GET /api/counterpart` for `page`'s counterpart and put its button in `corner`,
    *  a header's `.view-header-end`; resolves to the button, or null when there is none. */
-  mountCounterpart(corner: Element, page: string): Promise<HTMLElement | null>;
+  mountCounterpart(
+    corner: Element,
+    page: string,
+    options?: { view?: string },
+  ): Promise<HTMLElement | null>;
   /** Start asking for `page`'s counterpart before its header is drawn; `mountCounterpart`
    *  waits for this request rather than making another. Resolves when the request finishes. */
-  prefetchCounterpart(page: string): Promise<void>;
+  prefetchCounterpart(page: string, options?: { view?: string }): Promise<void>;
   /** A view-phase destination mark before the label by default.
    * A state icon may come only from trusted view metadata. */
   decorateExternalLink<T extends HTMLElement>(
@@ -4219,7 +4228,7 @@ declare global {
     scope?: MetabrowserObjectScope;
     initial?(): unknown;
     read(): Promise<unknown> | unknown;
-    refresh?(): Promise<unknown> | unknown;
+    refresh?(options?: unknown): Promise<unknown> | unknown;
     seedObjects?(snapshot: unknown, store: MetabrowserObjectsApi): void;
     onIdle?(): void;
     onResume?(snapshot: unknown): void;
@@ -4231,7 +4240,7 @@ declare global {
     get(): unknown;
     freshness(): MetabrowserFreshness;
     error(): unknown;
-    refresh(): Promise<unknown>;
+    refresh(options?: unknown): Promise<unknown>;
     subscribe(listener: () => void): () => void;
     release(): void;
   }
@@ -5829,6 +5838,8 @@ declare global {
     nameClass?: string;
     /** False draws no box for a person with no avatar, as a dense list row does. */
     placeholder?: boolean;
+    /** Intrinsic pixel size written to `<img width height>` (defaults to 18). */
+    avatarSize?: number;
   };
 
   type MetabrowserChangedFilesSummary = {

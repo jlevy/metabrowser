@@ -29,4 +29,10 @@ registry.registerPanel(
 );
 registry.registerPanel("folder.readme", createReadmePanel(mb));
 mb.registerView("folder", "overview", createOverviewView(mb, registry));
+mb.registerView("folder", "contributors", {
+  render: async (container, ctx) => {
+    const mod = await import("./contributors-view.js");
+    return mod.renderContributorsView(container, ctx, mb);
+  },
+});
 registerTreemap(mb, palette, rollupControls);

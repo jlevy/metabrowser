@@ -437,6 +437,8 @@ export function detectRootKind(doc) {
  *   pulseError?: unknown,
  *   metadataError?: unknown,
  *   pinStale?: boolean,
+ *   githubContributorsSnapshot?: unknown,
+ *   mergeOverviewTopContributors?: typeof import("./contributors-model.js").mergeOverviewTopContributors,
  * }} [options]
  * @returns {RepoPulseDescription}
  */
@@ -929,72 +931,95 @@ export function describeRepoPulse(
 
   // Top Contributors digest (up to OVERVIEW_TOP_CONTRIBUTORS).
   const rawContributors = Array.isArray(pulse.top_contributors) ? pulse.top_contributors : [];
-  const slicedContributors = rawContributors.slice(0, OVERVIEW_TOP_CONTRIBUTORS);
-  let maxContribCommits = 0;
-  for (const raw of slicedContributors) {
-    if (raw && typeof raw === "object") {
-      const c = Math.max(
-        0,
-        Math.trunc(Number(/** @type {Record<string, unknown>} */ (raw).commits) || 0),
-      );
-      if (c > maxContribCommits) {
-        maxContribCommits = c;
+  /** @type {ContributorDigestRow[]} */
+  let contributorRows = [];
+  let adjustedContributorsTotal = contributorsTotal;
+
+  if (
+    typeof options.mergeOverviewTopContributors === "function" &&
+    options.githubContributorsSnapshot !== undefined &&
+    options.githubContributorsSnapshot !== null
+  ) {
+    const mergedTop = options.mergeOverviewTopContributors(
+      rawContributors,
+      options.githubContributorsSnapshot,
+      {
+        limit: OVERVIEW_TOP_CONTRIBUTORS,
+        totalCommits: commitsDefault > 0 ? commitsDefault : commitsAll,
+      },
+    );
+    contributorRows = [...mergedTop.rows];
+    adjustedContributorsTotal = Math.max(
+      contributorRows.length,
+      contributorsTotal - mergedTop.mergedDuplicates,
+    );
+  } else {
+    const slicedContributors = rawContributors.slice(0, OVERVIEW_TOP_CONTRIBUTORS);
+    let maxContribCommits = 0;
+    for (const raw of slicedContributors) {
+      if (raw && typeof raw === "object") {
+        const c = Math.max(
+          0,
+          Math.trunc(Number(/** @type {Record<string, unknown>} */ (raw).commits) || 0),
+        );
+        if (c > maxContribCommits) {
+          maxContribCommits = c;
+        }
       }
     }
-  }
-  /** @type {ContributorDigestRow[]} */
-  const contributorRows = [];
-  for (const raw of slicedContributors) {
-    if (!raw || typeof raw !== "object") {
-      continue;
-    }
-    const rec = /** @type {Record<string, unknown>} */ (raw);
-    const actor =
-      rec.actor && typeof rec.actor === "object"
-        ? /** @type {Record<string, unknown>} */ (rec.actor)
-        : null;
-    const id = typeof rec.id === "string" && rec.id ? rec.id : `contrib-${contributorRows.length}`;
-    const name =
-      typeof actor?.name === "string" && actor.name.trim()
-        ? actor.name.trim()
-        : typeof rec.title === "string" && rec.title.trim()
-          ? rec.title.trim()
-          : "Contributor";
-    const login =
-      typeof actor?.login === "string" && actor.login.trim() ? actor.login.trim() : null;
-    const avatarUrl =
-      typeof actor?.avatar_url === "string" && actor.avatar_url.startsWith("https://")
-        ? actor.avatar_url
-        : null;
-    const commits = Math.max(0, Math.trunc(Number(rec.commits) || 0));
-    const share = typeof rec.share === "number" && Number.isFinite(rec.share) ? rec.share : 0;
-    const sharePct = Math.round(share * 100);
-    const barPct =
-      commits === 0 || maxContribCommits === 0
-        ? 0
-        : Math.max(6, Math.round((commits / maxContribCommits) * 100));
-    const lastActiveAt =
-      typeof rec.last_commit_at === "string"
-        ? rec.last_commit_at
-        : typeof rec.updated_at === "string"
-          ? rec.updated_at
+    for (const raw of slicedContributors) {
+      if (!raw || typeof raw !== "object") {
+        continue;
+      }
+      const rec = /** @type {Record<string, unknown>} */ (raw);
+      const actor =
+        rec.actor && typeof rec.actor === "object"
+          ? /** @type {Record<string, unknown>} */ (rec.actor)
           : null;
-    const href = safeRelativeHref(rec.href) ?? `/view/#contributor=${encodeURIComponent(id)}`;
-    contributorRows.push(
-      Object.freeze({
-        id,
-        name,
-        login,
-        avatarUrl,
-        isBot: rec.is_bot === true || actor?.is_bot === true,
-        commits,
-        sharePct,
-        barPct,
-        lastActiveAt,
-        lastActiveEpoch: parseUtcEpochSeconds(lastActiveAt),
-        href,
-      }),
-    );
+      const id =
+        typeof rec.id === "string" && rec.id ? rec.id : `contrib-${contributorRows.length}`;
+      const name =
+        typeof actor?.name === "string" && actor.name.trim()
+          ? actor.name.trim()
+          : typeof rec.title === "string" && rec.title.trim()
+            ? rec.title.trim()
+            : "Contributor";
+      const login =
+        typeof actor?.login === "string" && actor.login.trim() ? actor.login.trim() : null;
+      const avatarUrl =
+        typeof actor?.avatar_url === "string" && actor.avatar_url.startsWith("https://")
+          ? actor.avatar_url
+          : null;
+      const commits = Math.max(0, Math.trunc(Number(rec.commits) || 0));
+      const share = typeof rec.share === "number" && Number.isFinite(rec.share) ? rec.share : 0;
+      const sharePct = Math.round(share * 100);
+      const barPct =
+        commits === 0 || maxContribCommits === 0
+          ? 0
+          : Math.max(6, Math.round((commits / maxContribCommits) * 100));
+      const lastActiveAt =
+        typeof rec.last_commit_at === "string"
+          ? rec.last_commit_at
+          : typeof rec.updated_at === "string"
+            ? rec.updated_at
+            : null;
+      const href = safeRelativeHref(rec.href) ?? `/view/#contributor=${encodeURIComponent(id)}`;
+      contributorRows.push(
+        Object.freeze({
+          id,
+          name,
+          login,
+          avatarUrl,
+          isBot: rec.is_bot === true || actor?.is_bot === true,
+          commits,
+          sharePct,
+          barPct,
+          lastActiveAt,
+          lastActiveEpoch: parseUtcEpochSeconds(lastActiveAt),
+          href,
+        }),
+      );
+    }
   }
 
   // Recent Activity digest (up to OVERVIEW_RECENT_ITEMS): latest commit, active branches,
@@ -1149,7 +1174,7 @@ export function describeRepoPulse(
     counts: Object.freeze(counts),
     cadence,
     topContributors: Object.freeze({
-      total: contributorsTotal,
+      total: adjustedContributorsTotal,
       rows: Object.freeze(contributorRows),
     }),
     recentActivity: Object.freeze({
@@ -1227,11 +1252,35 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
 
   const contributorsCol = doc.createElement("div");
   contributorsCol.className = "repo-pulse-col repo-pulse-contributors";
+  const contributorsColHead = doc.createElement("div");
+  contributorsColHead.className = "repo-pulse-col-head";
   const contributorsHeading = doc.createElement("h3");
   contributorsHeading.className = "repo-pulse-subheading";
+  const allContributorsLink = doc.createElement("a");
+  allContributorsLink.className = "repo-pulse-col-action repo-pulse-all-contributors";
+  allContributorsLink.setAttribute("href", "/view/#contributors");
+  allContributorsLink.textContent = "All contributors";
+  allContributorsLink.addEventListener("click", (event) => {
+    const mouse = /** @type {MouseEvent} */ (event);
+    if (
+      mouse.defaultPrevented ||
+      mouse.button !== 0 ||
+      mouse.metaKey ||
+      mouse.ctrlKey ||
+      mouse.shiftKey ||
+      mouse.altKey
+    ) {
+      return;
+    }
+    if (typeof mb.navigation?.open === "function") {
+      mouse.preventDefault();
+      void mb.navigation.open({ path: "" }, { viewId: "contributors" });
+    }
+  });
+  contributorsColHead.append(contributorsHeading, allContributorsLink);
   const contributorsList = doc.createElement("ul");
   contributorsList.className = "repo-pulse-list repo-pulse-contributors-list";
-  contributorsCol.append(contributorsHeading, contributorsList);
+  contributorsCol.append(contributorsColHead, contributorsList);
 
   const activityCol = doc.createElement("div");
   activityCol.className = "repo-pulse-col repo-pulse-activity";
@@ -1250,6 +1299,29 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     params: { window: "all", scope: "default", include_churn: "0", sync: "0" },
   });
   const metadataHandle = isGithub ? mb.objects.projection({ name: "repo-metadata" }) : null;
+  const githubContributorsHandle = isGithub
+    ? mb.objects.projection({ name: "github-contributors" })
+    : null;
+
+  /**
+   * Lazily load `contributors-model.js` ONLY when mounting on a GitHub repository root so plain
+   * folders, subfolders, and local-only Git repositories never fetch `contributors-*.js`.
+   *
+   * @type {typeof import("./contributors-model.js") | null}
+   */
+  let contributorsModel = null;
+  let lastOverviewEnrichSig = "";
+  if (isGithub) {
+    void import("./contributors-model.js")
+      .then((mod) => {
+        if (disposed) {
+          return;
+        }
+        contributorsModel = mod;
+        repaint();
+      })
+      .catch(() => {});
+  }
 
   /** @type {MetabrowserCollectionHandle | null} */
   let pullsHandle = null;
@@ -1267,9 +1339,11 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
    * recreate unchanged avatar `<img>` elements ("A Repaint Keeps Its Images").
    *
    * @type {Map<string, {
-   *   row: HTMLLIElement,
+   *   itemEl: HTMLLIElement,
+   *   row: HTMLAnchorElement,
    *   avatarUrl: string | null,
    *   actorWrap: HTMLSpanElement,
+   *   loginEl: HTMLSpanElement,
    *   countEl: HTMLSpanElement,
    *   barFill: HTMLSpanElement,
    *   ageEl: HTMLSpanElement,
@@ -1713,10 +1787,35 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       activeIds.add(item.id);
       let cached = contributorCache.get(item.id);
       if (!cached || cached.avatarUrl !== item.avatarUrl) {
-        cached?.row.remove();
-        const row = doc.createElement("li");
+        cached?.itemEl.remove();
+        const itemEl = doc.createElement("li");
+        itemEl.className = "repo-pulse-contributor-item";
+
+        const row = doc.createElement("a");
         row.className = "repo-pulse-contributor-row";
         row.setAttribute("data-contributor-id", item.id);
+        row.setAttribute("href", item.href);
+        row.addEventListener("click", (event) => {
+          const mouse = /** @type {MouseEvent} */ (event);
+          if (
+            mouse.defaultPrevented ||
+            mouse.button !== 0 ||
+            mouse.metaKey ||
+            mouse.ctrlKey ||
+            mouse.shiftKey ||
+            mouse.altKey
+          ) {
+            return;
+          }
+          if (typeof mb.navigation?.open === "function") {
+            mouse.preventDefault();
+            const currentId = row.getAttribute("data-contributor-id") || item.id;
+            void mb.navigation.open(
+              { path: "", fragment: `contributor=${encodeURIComponent(currentId)}` },
+              { viewId: "contributors" },
+            );
+          }
+        });
 
         const actorWrap = doc.createElement("span");
         actorWrap.className = "repo-pulse-contributor-actor";
@@ -1725,7 +1824,10 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
           className: "repo-pulse-actor",
           loading: "eager",
         });
-        actorWrap.append(identity);
+        const loginEl = doc.createElement("span");
+        loginEl.className = "repo-pulse-contributor-login";
+        loginEl.hidden = true;
+        actorWrap.append(identity, loginEl);
 
         const barTrack = doc.createElement("span");
         barTrack.className = "repo-pulse-share-track";
@@ -1741,19 +1843,38 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
         ageEl.className = "repo-pulse-contributor-age";
 
         row.append(actorWrap, barTrack, countEl, ageEl);
-        cached = { row, avatarUrl: item.avatarUrl, actorWrap, countEl, barFill, ageEl };
+        itemEl.append(row);
+        cached = {
+          itemEl,
+          row,
+          avatarUrl: item.avatarUrl,
+          actorWrap,
+          loginEl,
+          countEl,
+          barFill,
+          ageEl,
+        };
         contributorCache.set(item.id, cached);
       }
 
       // Patch mutable fields in place without recreating the actor <img>!
+      cached.row.setAttribute("data-contributor-id", item.id);
+      cached.row.setAttribute("href", item.href);
       const nameNode = cached.actorWrap.querySelector(".actor-name");
       if (nameNode && nameNode.textContent !== item.name) {
         nameNode.textContent = item.name;
       }
+      if (item.login && item.login.toLowerCase() !== item.name.toLowerCase()) {
+        cached.loginEl.textContent = `@${item.login}`;
+        cached.loginEl.hidden = false;
+      } else {
+        cached.loginEl.textContent = "";
+        cached.loginEl.hidden = true;
+      }
       cached.barFill.style.setProperty("--share-width", `${item.barPct}%`);
       cached.row.setAttribute(
         "data-tip-text",
-        `${item.name}: ${mb.formatInteger(item.commits)} ${item.commits === 1 ? "commit" : "commits"} (${item.sharePct}%)`,
+        `${item.name}${item.login ? ` (@${item.login})` : ""}: ${mb.formatInteger(item.commits)} ${item.commits === 1 ? "commit" : "commits"} (${item.sharePct}%)`,
       );
       cached.countEl.replaceChildren(
         ...mb.countPartsNodes([{ number: mb.formatInteger(item.commits) }]),
@@ -1764,13 +1885,13 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       } else {
         cached.ageEl.replaceChildren();
       }
-      orderedRows.push(cached.row);
+      orderedRows.push(cached.itemEl);
     }
 
     // Drop evicted entries no longer in the top N.
     for (const [id, entry] of [...contributorCache.entries()]) {
       if (!activeIds.has(id)) {
-        entry.row.remove();
+        entry.itemEl.remove();
         contributorCache.delete(id);
       }
     }
@@ -1894,6 +2015,41 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       : null;
     const pullsRows = pullsHandle ? pullsHandle.rows() : [];
     const pullsSnap = pullsHandle && pullsRows.length > 0 ? { rows: pullsRows } : null;
+    const ghContribSnap = githubContributorsHandle?.get() ?? null;
+
+    // Trigger one bounded speculative top-5 OID enrichment once pulse resolves on GitHub roots.
+    if (
+      isGithub &&
+      !pinStale &&
+      githubContributorsHandle &&
+      contributorsModel &&
+      pulseSnap &&
+      typeof pulseSnap === "object" &&
+      ghContribSnap &&
+      !contributorsModel.isGitHubEnrichmentHeld(ghContribSnap)
+    ) {
+      const ghRec = /** @type {Record<string, unknown>} */ (ghContribSnap);
+      const pulseRec = /** @type {Record<string, unknown>} */ (pulseSnap);
+      const rawTop = Array.isArray(pulseRec.top_contributors) ? pulseRec.top_contributors : [];
+      if (ghRec.refreshing !== true && rawTop.length > 0) {
+        const targets = contributorsModel.collectEnrichmentTargets(rawTop, ghContribSnap, {
+          maxBatch: OVERVIEW_TOP_CONTRIBUTORS * 2,
+        });
+        if (targets.sampleOids.length > 0 || targets.logins.length > 0) {
+          const enrichSig = JSON.stringify(targets);
+          if (enrichSig !== lastOverviewEnrichSig) {
+            lastOverviewEnrichSig = enrichSig;
+            void githubContributorsHandle
+              .refresh({
+                sample_oids: [...targets.sampleOids],
+                logins: [...targets.logins],
+                speculative: true,
+              })
+              .catch(() => {});
+          }
+        }
+      }
+    }
 
     const desc = describeRepoPulse(pulseSnap, metaSnap, pullsSnap, {
       isGithub,
@@ -1904,6 +2060,8 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       pulseError,
       metadataError,
       pinStale,
+      githubContributorsSnapshot: ghContribSnap,
+      mergeOverviewTopContributors: contributorsModel?.mergeOverviewTopContributors,
     });
 
     const slot = container.closest(".folder-overview-panel");
@@ -1963,6 +2121,9 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
 
   const unsubPulse = pulseHandle.subscribe(repaint);
   const unsubMeta = metadataHandle ? metadataHandle.subscribe(repaint) : () => {};
+  const unsubGhContrib = githubContributorsHandle
+    ? githubContributorsHandle.subscribe(repaint)
+    : () => {};
   const unsubRepoObj = isGithub
     ? mb.objects.subscribe({ type: "repository", id: "root" }, repaint)
     : () => {};
@@ -1996,9 +2157,11 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     unsubCatalog();
     unsubPulls();
     unsubRepoObj();
+    unsubGhContrib();
     unsubMeta();
     unsubPulse();
     pullsHandle?.release();
+    githubContributorsHandle?.release();
     metadataHandle?.release();
     pulseHandle.release();
     contributorCache.clear();
@@ -2019,10 +2182,36 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       repaint();
     },
     async refresh() {
+      lastOverviewEnrichSig = "";
       /** @type {Promise<unknown>[]} */
       const jobs = [pulseHandle.refresh().catch(() => undefined)];
       if (metadataHandle) {
         jobs.push(metadataHandle.refresh().catch(() => undefined));
+      }
+      if (githubContributorsHandle) {
+        const pulseSnap = pulseHandle.get();
+        const rawTop =
+          pulseSnap &&
+          typeof pulseSnap === "object" &&
+          Array.isArray(/** @type {Record<string, unknown>} */ (pulseSnap).top_contributors)
+            ? /** @type {readonly unknown[]} */ (
+                /** @type {Record<string, unknown>} */ (pulseSnap).top_contributors
+              )
+            : [];
+        const targets = contributorsModel
+          ? contributorsModel.collectEnrichmentTargets(rawTop, null, {
+              maxBatch: OVERVIEW_TOP_CONTRIBUTORS * 2,
+            })
+          : null;
+        const opts =
+          targets && (targets.sampleOids.length > 0 || targets.logins.length > 0)
+            ? {
+                sample_oids: [...targets.sampleOids],
+                logins: [...targets.logins],
+                retry: true,
+              }
+            : undefined;
+        jobs.push(githubContributorsHandle.refresh(opts).catch(() => undefined));
       }
       await Promise.all(jobs);
     },
