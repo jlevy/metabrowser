@@ -411,6 +411,7 @@ export function detectRootKind(doc) {
  *   repoContext?: Window["METABROWSER_REPOSITORY_CONTEXT"],
  *   rootFiles?: readonly string[],
  *   formatInteger?: (n: number) => string,
+ *   shortCommit?: (commit: string) => string,
  *   nowMs?: number,
  * }} [options]
  * @returns {RepoPulseDescription}
@@ -422,6 +423,11 @@ export function describeRepoPulse(
   options = {},
 ) {
   const fmt = options.formatInteger ?? fallbackFormatInteger;
+  const fmtCommit =
+    options.shortCommit ??
+    (typeof window !== "undefined" && typeof window.metabrowser?.shortCommit === "function"
+      ? window.metabrowser.shortCommit
+      : (/** @type {string} */ value) => value);
   const isGithub = options.isGithub === true;
   const repoContext = options.repoContext ?? null;
 
@@ -705,11 +711,12 @@ export function describeRepoPulse(
             ? actorObj.login.trim()
             : null;
       const updatedAt = typeof lc.updated_at === "string" ? lc.updated_at : null;
+      const shortId = fmtCommit(id);
       latestCommit = Object.freeze({
         id,
-        shortId: id.slice(0, 7),
+        shortId,
         href,
-        title: typeof lc.title === "string" && lc.title.trim() ? lc.title.trim() : id.slice(0, 7),
+        title: typeof lc.title === "string" && lc.title.trim() ? lc.title.trim() : shortId,
         updatedAt,
         updatedEpoch: parseUtcEpochSeconds(updatedAt),
         actorName,
@@ -1048,7 +1055,7 @@ export function describeRepoPulse(
         kind: "branch",
         icon: "gitBranch",
         title: `Branch ${name}`,
-        subtitle: oid.slice(0, 7),
+        subtitle: fmtCommit(oid),
         actorName: null,
         href: `/commit/${oid}`,
         external: false,
@@ -1802,6 +1809,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       repoContext: window.METABROWSER_REPOSITORY_CONTEXT,
       rootFiles: currentRootFiles(),
       formatInteger: mb.formatInteger,
+      shortCommit: mb.shortCommit,
     });
 
     if (desc.state === "not_repo") {
