@@ -459,6 +459,7 @@ class _RefSnapshot:
     branches_count: int
     tags_count: int
     active_branches: tuple[PulseBranchSummary, ...]
+    has_replace_refs: bool = False
 
     def to_json_dict(self) -> dict[str, Any]:
         return {
@@ -466,6 +467,7 @@ class _RefSnapshot:
             "branches_count": self.branches_count,
             "tags_count": self.tags_count,
             "active_branches": [b.model_dump(mode="json") for b in self.active_branches],
+            "has_replace_refs": self.has_replace_refs,
         }
 
     @classmethod
@@ -477,6 +479,7 @@ class _RefSnapshot:
             active_branches=tuple(
                 PulseBranchSummary.model_validate(item) for item in raw.get("active_branches", ())
             ),
+            has_replace_refs=bool(raw.get("has_replace_refs", False)),
         )
 
 
@@ -507,6 +510,7 @@ class PulseIndex:
     first_parent_chain: tuple[tuple[str, int], ...]
     first_parent_complete: bool
     refs: _RefSnapshot
+    graph_clean: bool = False
 
     def to_json_dict(self) -> dict[str, Any]:
         """Serialize cleanly to JSON primitives for future disk persistence."""
@@ -538,6 +542,7 @@ class PulseIndex:
             "first_parent_chain": [[oid, ts] for oid, ts in self.first_parent_chain],
             "first_parent_complete": self.first_parent_complete,
             "refs": self.refs.to_json_dict(),
+            "graph_clean": self.graph_clean,
         }
 
     @classmethod
@@ -571,6 +576,7 @@ class PulseIndex:
             first_parent_chain=tuple((str(oid), int(ts)) for oid, ts in raw["first_parent_chain"]),
             first_parent_complete=bool(raw["first_parent_complete"]),
             refs=_RefSnapshot.from_json_dict(raw["refs"]),
+            graph_clean=bool(raw.get("graph_clean", False)),
         )
 
 
@@ -580,6 +586,8 @@ class _InProgress:
     head_oid: str | None
     commits_scanned: int = 0
     latest_commit: PulseCommitSummary | None = None
+    has_async_poller: bool = False
+    replaced_by: tuple[asyncio.Task[PulseIndex | None], _InProgress] | None = None
 
 
 @dataclass(slots=True)
@@ -740,6 +748,8 @@ def _utc_monday_floor(epoch_s: int) -> int:
 
 
 def _month_start_epoch(year: int, month: int) -> int:
+    if (year, month) > (9999, 12):
+        return _MAX_UTC_EPOCH
     return int(datetime(year, month, 1, tzinfo=UTC).timestamp())
 
 
@@ -759,7 +769,13 @@ def _build_all_cadence_grid(
         step = 7 * 86400
         return (
             PulseCadenceUnit.week,
-            [(week_start + i * step, week_start + (i + 1) * step) for i in range(num_weeks)],
+            [
+                (
+                    max(0, week_start + i * step),
+                    min(_MAX_UTC_EPOCH, week_start + (i + 1) * step),
+                )
+                for i in range(num_weeks)
+            ],
         )
 
     first_dt = datetime.fromtimestamp(first_ts, tz=UTC)
@@ -807,8 +823,8 @@ def _build_first_parent_chain(
         if entry is None:
             break
         seen.add(cursor)
-        first_parent, authored_at = entry
-        chain.append((cursor, authored_at))
+        first_parent, committed_at = entry
+        chain.append((cursor, committed_at))
         if first_parent is None:
             complete = True
             break
@@ -864,8 +880,29 @@ async def _resolve_object_format(location: GitLocation) -> ObjectFormat:
     return "sha256" if raw.strip() == b"sha256" else "sha1"
 
 
+def _has_grafts_file(common_dir: Path | None) -> bool:
+    """Return True when ``info/grafts`` exists or cannot be confirmed absent (fail-closed)."""
+    if common_dir is None:
+        return True
+    path = common_dir / "info" / "grafts"
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _read_boundary_and_grafts(common_dir: Path | None) -> tuple[frozenset[str] | None, bool]:
+    """Read shallow boundary and check for ``info/grafts`` in one thread hop."""
+    if common_dir is None:
+        return frozenset(), True
+    return read_boundary(common_dir), _has_grafts_file(common_dir)
+
+
 async def _read_refs_snapshot(location: GitLocation, *, served_ref: str | None) -> _RefSnapshot:
-    """Read branches, tags, default branch, and top active branches in one ``for-each-ref``."""
+    """Read branches, tags, default branch, active branches, and replace presence in one call."""
     raw = await run_git_at(
         [
             *_mailmap_args(location),
@@ -873,6 +910,7 @@ async def _read_refs_snapshot(location: GitLocation, *, served_ref: str | None) 
             "--sort=-committerdate",
             "--format=%(refname)\x1f%(objecttype)\x1f%(objectname)\x1f%(*objectname)\x1f%(committerdate:unix)\x1f%(symref)",
             *PUBLIC_REF_NAMESPACES,
+            "refs/replace",
         ],
         location,
     )
@@ -882,12 +920,16 @@ async def _read_refs_snapshot(location: GitLocation, *, served_ref: str | None) 
     other_remote_branches: list[tuple[str, str, int | None]] = []
     tags_count = 0
     origin_head_target: str | None = None
+    has_replace_refs = False
 
     for line in raw.decode("utf-8", errors="replace").splitlines():
         parts = line.split(_FIELD_SEP)
         if len(parts) != 6:
             continue
         full_name, _obj_type, obj_name, peeled, committer_ts_raw, symref = parts
+        if full_name == "refs/replace" or full_name.startswith("refs/replace/"):
+            has_replace_refs = True
+            continue
         if symref:
             if full_name == "refs/remotes/origin/HEAD" and symref.startswith(
                 "refs/remotes/origin/"
@@ -965,6 +1007,7 @@ async def _read_refs_snapshot(location: GitLocation, *, served_ref: str | None) 
         branches_count=len(chosen),
         tags_count=tags_count,
         active_branches=active,
+        has_replace_refs=has_replace_refs,
     )
 
 
@@ -1115,7 +1158,9 @@ async def _stream_log_walk(
         parent_tokens = [p for p in parents_raw.split(" ") if is_full_revision(p)]
         first_parent = parent_tokens[0] if parent_tokens else None
         is_merge = 1 if len(parent_tokens) > 1 else 0
-        parent_map[oid] = (first_parent, authored_at)
+        # Record committed_at (%ct) on the first-parent spine so rebased/cherry-picked
+        # commits whose author dates predate a window cutoff still measure landed net churn.
+        parent_map[oid] = (first_parent, committed_at)
 
         key = _contributor_key(author_name, author_email)
         cleaned_name = author_name.strip()
@@ -1391,8 +1436,8 @@ def _splice_first_parent_chain(
             # First-parent chain entered old_tip's reachability off old_tip's first-parent spine.
             return None
         seen.add(cursor)
-        first_parent, authored_at = entry
-        prefix.append((cursor, authored_at))
+        first_parent, committed_at = entry
+        prefix.append((cursor, committed_at))
         if first_parent is None:
             return tuple(prefix), True
         cursor = first_parent
@@ -1431,30 +1476,46 @@ def _index_generation(
 
 
 def _find_window_base(
-    index: PulseIndex, *, cutoff: int
-) -> tuple[str | None, PulseChurnReason | None]:
-    """Resolve ``<window_base>`` on the default/served branch first-parent chain.
+    index: PulseIndex, *, cutoff: int, now: int
+) -> tuple[str | None, str | None, int, PulseChurnReason | None]:
+    """Resolve ``(base_oid, tip_oid)`` on the default/served branch first-parent chain.
 
-    Returns ``(base_oid, None)`` when diffable (where ``base_oid == index.head_oid`` means
-    zero commits on the first-parent chain inside the window), or ``(None, reason)`` when
-    churn cannot be computed honestly.
+    Uses committer timestamps (``%ct``) stored on :attr:`PulseIndex.first_parent_chain` so
+    rebased, cherry-picked, and fast-forwarded commits whose author dates predate *cutoff*
+    still measure the net change that landed during ``[cutoff, now]``.
+
+    Returns ``(base_oid, tip_oid, spine_commits, None)`` when diffable (where
+    ``base_oid == tip_oid`` means zero commits landed on the first-parent chain inside
+    ``[cutoff, now]``), or ``(None, None, 0, reason)`` when churn cannot be computed
+    honestly.
     """
     if index.head_oid is None:
-        return None, None
+        return None, None, 0, None
     if index.shallow:
-        return None, PulseChurnReason.history_unavailable
+        return None, None, 0, PulseChurnReason.history_unavailable
     if not index.first_parent_chain:
-        return None, PulseChurnReason.history_unavailable
+        return None, None, 0, PulseChurnReason.history_unavailable
 
-    for idx, (oid, ts) in enumerate(index.first_parent_chain):
-        if ts < cutoff:
-            if idx == 0:
-                return index.head_oid, None
-            return oid, None
+    first_in_window: int | None = None
+    last_in_window: int | None = None
+    for idx, (_oid, ts) in enumerate(index.first_parent_chain):
+        if cutoff <= ts <= now:
+            if first_in_window is None:
+                first_in_window = idx
+            last_in_window = idx
 
+    if first_in_window is None or last_in_window is None:
+        if not index.first_parent_complete and index.first_parent_chain[-1][1] > now:
+            return None, None, 0, PulseChurnReason.history_unavailable
+        return index.head_oid, index.head_oid, 0, None
+
+    tip_oid = index.first_parent_chain[first_in_window][0]
+    spine_commits = last_in_window - first_in_window + 1
+    if last_in_window + 1 < len(index.first_parent_chain):
+        return index.first_parent_chain[last_in_window + 1][0], tip_oid, spine_commits, None
     if not index.first_parent_complete:
-        return None, PulseChurnReason.history_unavailable
-    return empty_tree_oid(index.object_format), None
+        return None, None, spine_commits, PulseChurnReason.history_unavailable
+    return empty_tree_oid(index.object_format), tip_oid, spine_commits, None
 
 
 def project_pulse(
@@ -1571,12 +1632,20 @@ def project_pulse(
         duration_s, unit_name, bucket_count, step_s = _BOUNDED_WINDOWS[window.value]
         cutoff = max(0, now - duration_s)
         unit = PulseCadenceUnit(unit_name)
-        bucket_commits = [0] * bucket_count
-        bucket_authors = [set() for _ in range(bucket_count)]
+        if now >= duration_s:
+            grid = [(cutoff + b * step_s, cutoff + (b + 1) * step_s) for b in range(bucket_count)]
+        elif now == 0:
+            grid = [(0, 0)]
+        else:
+            effective_count = min(bucket_count, math.ceil(now / step_s))
+            grid = [(b * step_s, min(now, (b + 1) * step_s)) for b in range(effective_count)]
+        effective_buckets = len(grid)
+        bucket_commits = [0] * effective_buckets
+        bucket_authors = [set() for _ in range(effective_buckets)]
 
         for i in range(total_scanned):
             ts = timestamps[i]
-            if ts < cutoff:
+            if ts < cutoff or ts > now:
                 continue
             aidx = author_ids[i]
             commits_window += 1
@@ -1585,8 +1654,8 @@ def project_pulse(
             weekday_counts[_weekday_index(ts)] += 1
 
             bidx = (ts - cutoff) // step_s
-            if bidx >= bucket_count:
-                bidx = bucket_count - 1
+            if bidx >= effective_buckets:
+                bidx = effective_buckets - 1
             bucket_commits[bidx] += 1
             bucket_authors[bidx].add(aidx)
 
@@ -1609,12 +1678,12 @@ def project_pulse(
                 unit=unit,
                 buckets=tuple(
                     PulseCadenceBucket(
-                        start=format_utc_timestamp(cutoff + b * step_s),
-                        end=format_utc_timestamp(cutoff + (b + 1) * step_s),
+                        start=format_utc_timestamp(start_s),
+                        end=format_utc_timestamp(end_s),
                         commits=bucket_commits[b],
                         authors=len(bucket_authors[b]),
                     )
-                    for b in range(bucket_count)
+                    for b, (start_s, end_s) in enumerate(grid)
                 ),
             )
 
@@ -1763,9 +1832,18 @@ async def build_unborn_pulse(
     window: PulseWindow,
     include_churn: bool,
     served_ref: str | None,
+    state: str | None = None,
 ) -> GitPulseResponse:
     """Ready empty pulse envelope for a repository whose HEAD is unborn."""
     refs = await _read_refs_snapshot(location, served_ref=served_ref)
+    commits_all: int | None = 0
+    if refs.branches_count > 0 or refs.tags_count > 0:
+        try:
+            all_scope = await current_history_scope(location, wants_all=True, state=state)
+        except GitError:
+            commits_all = None
+        else:
+            commits_all = await _rev_list_count(location, all_scope.arguments)
     if not include_churn:
         churn = PulseChurn(state=PulseChurnState.skipped, reason=PulseChurnReason.not_requested)
     elif window is PulseWindow.all:
@@ -1779,13 +1857,16 @@ async def build_unborn_pulse(
             exact=True,
             reason=None,
         )
-    generation = _compute_generation(
+    gen_parts: list[object] = [
         "unborn",
         scope.value,
         refs.default_branch or "",
         refs.branches_count,
         refs.tags_count,
-    )
+    ]
+    if commits_all:
+        gen_parts.append(commits_all)
+    generation = _compute_generation(*gen_parts)
     return GitPulseResponse(
         is_repo=True,
         generation=generation,
@@ -1804,7 +1885,7 @@ async def build_unborn_pulse(
         ),
         totals=PulseTotals(
             commits_default=0,
-            commits_all=0,
+            commits_all=commits_all,
             commits_window=0,
             non_merge_window=0,
             branches=refs.branches_count,
@@ -1826,6 +1907,46 @@ async def build_unborn_pulse(
 
 type _SlotKey = tuple[str, PulseScope]
 type _ChurnKey = tuple[str, str, str]
+
+
+def _cancel_task(task: asyncio.Task[Any]) -> None:
+    """Cancel *task* safely whether called from its owning event loop or another thread."""
+    if task.done():
+        return
+    loop = task.get_loop()
+    if loop.is_closed():
+        return
+    try:
+        if asyncio.get_running_loop() is loop:
+            task.cancel()
+            return
+    except RuntimeError:
+        pass
+    with contextlib.suppress(RuntimeError):
+        loop.call_soon_threadsafe(task.cancel)
+
+
+def _can_reuse_prior(
+    prior: PulseIndex | None,
+    *,
+    shallow: bool,
+    boundary: frozenset[str] | None,
+    graph_clean: bool,
+) -> bool:
+    """Return True iff *prior*'s commit graph is provably valid to reuse or extend.
+
+    Rejects reuse when shallow boundaries failed closed (``None``) or when ``info/grafts``
+    or ``refs/replace/*`` are present (or were present on *prior*).
+    """
+    return (
+        prior is not None
+        and graph_clean
+        and prior.graph_clean
+        and boundary is not None
+        and prior.shallow_boundary is not None
+        and prior.shallow == shallow
+        and prior.shallow_boundary == boundary
+    )
 
 
 class PulseIndexService:
@@ -1854,7 +1975,7 @@ class PulseIndexService:
         # Most recent completed default-scope index per location identity for fast-forward bases.
         self._prior_default: OrderedDict[str, PulseIndex] = OrderedDict()
         # One-shot settled result for uncached (ref_state=None) sync=0 polling convergence.
-        self._ephemeral_ready: dict[_SlotKey, PulseIndex] = {}
+        self._ephemeral_ready: OrderedDict[_SlotKey, PulseIndex] = OrderedDict()
         self._jobs: dict[_SlotKey, asyncio.Task[PulseIndex | None]] = {}
         self._in_progress: dict[_SlotKey, _InProgress] = {}
         # (failed_monotonic, state_token, reason)
@@ -1897,13 +2018,19 @@ class PulseIndexService:
             while len(self._prior_default) > _MAX_READY_ENTRIES:
                 self._prior_default.popitem(last=False)
 
+    def _store_ephemeral_ready(self, slot: _SlotKey, index: PulseIndex) -> None:
+        self._ephemeral_ready[slot] = index
+        self._ephemeral_ready.move_to_end(slot)
+        while len(self._ephemeral_ready) > _MAX_READY_ENTRIES:
+            self._ephemeral_ready.popitem(last=False)
+
     def cancel_location(self, identity: str) -> None:
         """Cancel any in-flight pulse walks for *identity* (e.g., when switching a pin)."""
-        for slot in [k for k in self._jobs if k[0] == identity]:
+        for slot in [k for k in list(self._jobs) if k[0] == identity]:
             task = self._jobs.pop(slot, None)
             self._in_progress.pop(slot, None)
-            if task is not None and not task.done():
-                task.cancel()
+            if task is not None:
+                _cancel_task(task)
 
     def clear_sync(self) -> None:
         """Synchronously drop caches and signal running tasks to cancel (root-swap hook)."""
@@ -1917,18 +2044,7 @@ class PulseIndexService:
         self._churn_cache.clear()
         self._gate = None
         for task in tasks:
-            if task.done():
-                continue
-            loop = task.get_loop()
-            if not loop.is_closed():
-                try:
-                    if asyncio.get_running_loop() is loop:
-                        task.cancel()
-                    else:
-                        loop.call_soon_threadsafe(task.cancel)
-                except RuntimeError:
-                    with contextlib.suppress(RuntimeError):
-                        loop.call_soon_threadsafe(task.cancel)
+            _cancel_task(task)
 
     async def close_all(self) -> None:
         """Cancel and await every in-flight walk so every Git child is reaped cleanly."""
@@ -2008,15 +2124,16 @@ class PulseIndexService:
         # 3. Single-flight job management: join matching task or cancel superseded one.
         task = self._jobs.get(slot)
         progress = self._in_progress.get(slot)
+        replaced_progress: _InProgress | None = None
         if task is not None and not task.done():
             same_target = (
                 progress is not None
                 and progress.target_token == state
                 and progress.head_oid == head_oid
-                and state is not None
             )
-            if not same_target and not (state is None and not sync):
-                task.cancel()
+            if not same_target:
+                replaced_progress = progress
+                _cancel_task(task)
                 self._jobs.pop(slot, None)
                 self._in_progress.pop(slot, None)
                 task = None
@@ -2037,6 +2154,8 @@ class PulseIndexService:
                 name=f"metabrowser-git-pulse-{scope.value}",
             )
             self._jobs[slot] = task
+            if replaced_progress is not None:
+                replaced_progress.replaced_by = (task, progress)
 
             def _cleanup(done: asyncio.Task[PulseIndex | None]) -> None:
                 if self._jobs.get(slot) is done:
@@ -2048,6 +2167,7 @@ class PulseIndexService:
 
         if not sync:
             assert progress is not None
+            progress.has_async_poller = True
             return _provisional_response(
                 state=PulseProgressState.indexing,
                 scope=scope,
@@ -2059,18 +2179,70 @@ class PulseIndexService:
                 include_churn=include_churn,
             )
 
-        # sync=1: await the single-flight task.
-        index = await task
-        if state is None:
-            self._ephemeral_ready.pop(slot, None)
-        if index is None:
-            reason = self._failed_recently(slot, state) or "git_failed"
+        # sync=1: await the shared task through asyncio.shield so cancelling one caller
+        # never kills the walk for concurrent waiters or sync=0 pollers.
+        current_task = asyncio.current_task()
+        index: PulseIndex | None = None
+        for _attempt in range(3):
+            try:
+                index = await asyncio.shield(task)
+            except asyncio.CancelledError:
+                if (
+                    current_task is not None and current_task.cancelling() > 0
+                ) or not task.cancelled():
+                    raise
+                replacement = progress.replaced_by if progress is not None else None
+                if replacement is not None:
+                    task, progress = replacement
+                    continue
+                return _provisional_response(
+                    state=PulseProgressState.failed,
+                    scope=scope,
+                    window=window,
+                    served_ref=served_ref,
+                    head_oid=head_oid,
+                    commits_scanned=0,
+                    latest_commit=None,
+                    include_churn=include_churn,
+                    reason="cancelled",
+                )
+            else:
+                break
+        else:
+            active_progress = self._in_progress.get(slot)
+            if active_progress is not None:
+                return _provisional_response(
+                    state=PulseProgressState.indexing,
+                    scope=scope,
+                    window=window,
+                    served_ref=served_ref,
+                    head_oid=active_progress.head_oid,
+                    commits_scanned=active_progress.commits_scanned,
+                    latest_commit=active_progress.latest_commit,
+                    include_churn=include_churn,
+                )
             return _provisional_response(
                 state=PulseProgressState.failed,
                 scope=scope,
                 window=window,
                 served_ref=served_ref,
                 head_oid=head_oid,
+                commits_scanned=0,
+                latest_commit=None,
+                include_churn=include_churn,
+                reason="cancelled",
+            )
+
+        if index is None:
+            active_state = progress.target_token if progress is not None else state
+            active_head = progress.head_oid if progress is not None else head_oid
+            reason = self._failed_recently(slot, active_state) or "git_failed"
+            return _provisional_response(
+                state=PulseProgressState.failed,
+                scope=scope,
+                window=window,
+                served_ref=served_ref,
+                head_oid=active_head,
                 commits_scanned=0,
                 latest_commit=None,
                 include_churn=include_churn,
@@ -2117,7 +2289,7 @@ class PulseIndexService:
             churn = PulseChurn(
                 state=PulseChurnState.unknown, reason=PulseChurnReason.history_unavailable
             )
-        elif commits_window == 0:
+        elif index.head_oid is None:
             churn = PulseChurn(
                 state=PulseChurnState.ready,
                 files=0,
@@ -2133,13 +2305,19 @@ class PulseIndexService:
         else:
             duration_s = _BOUNDED_WINDOWS[window.value][0]
             cutoff = max(0, now - duration_s)
-            base_oid, refusal = _find_window_base(index, cutoff=cutoff)
-            if refusal is not None or base_oid is None or index.head_oid is None:
+            base_oid, tip_oid, spine_commits, refusal = _find_window_base(
+                index, cutoff=cutoff, now=now
+            )
+            if spine_commits > self._churn_max_commits:
+                churn = PulseChurn(
+                    state=PulseChurnState.skipped, reason=PulseChurnReason.too_many_commits
+                )
+            elif refusal is not None or base_oid is None or tip_oid is None:
                 churn = PulseChurn(
                     state=PulseChurnState.unknown,
                     reason=refusal or PulseChurnReason.history_unavailable,
                 )
-            elif base_oid == index.head_oid:
+            elif base_oid == tip_oid:
                 churn = PulseChurn(
                     state=PulseChurnState.ready,
                     files=0,
@@ -2149,16 +2327,16 @@ class PulseIndexService:
                     reason=None,
                 )
             else:
-                churn_key: _ChurnKey = (location.identity, base_oid, index.head_oid)
-                cached = self._churn_cache.get(churn_key)
+                churn_key: _ChurnKey = (location.identity, base_oid, tip_oid)
+                cached = self._churn_cache.get(churn_key) if index.graph_clean else None
                 if cached is not None:
                     self._churn_cache.move_to_end(churn_key)
                     churn = cached
                 else:
                     churn = await _measure_window_churn(
-                        location, base_oid=base_oid, head_oid=index.head_oid
+                        location, base_oid=base_oid, head_oid=tip_oid
                     )
-                    if churn.state is PulseChurnState.ready:
+                    if churn.state is PulseChurnState.ready and index.graph_clean:
                         self._churn_cache[churn_key] = churn
                         self._churn_cache.move_to_end(churn_key)
                         while len(self._churn_cache) > _MAX_CHURN_ENTRIES:
@@ -2225,7 +2403,7 @@ class PulseIndexService:
                 span.end(
                     "failed",
                     reason="git_failed",
-                    stderr=exc.stderr_summary,
+                    stderr_tail=event_log.redact(exc.stderr_summary),
                     returncode=exc.returncode,
                 )
                 self._record_failure(slot, state, "git_failed")
@@ -2247,8 +2425,8 @@ class PulseIndexService:
                     after = await ref_state(location)
                     if after == state:
                         self._store_ready(slot, index)
-                else:
-                    self._ephemeral_ready[slot] = index
+                elif progress.has_async_poller:
+                    self._store_ephemeral_ready(slot, index)
                 span.end(
                     "ok",
                     commits=len(index.commit_timestamps),
@@ -2269,14 +2447,11 @@ class PulseIndexService:
         progress: _InProgress,
     ) -> tuple[PulseIndex, bool]:
         common_dir = await _resolve_common_git_dir(location)
-        boundary = (
-            await asyncio.to_thread(read_boundary, common_dir)
-            if common_dir is not None
-            else frozenset()
-        )
+        boundary, has_grafts = await asyncio.to_thread(_read_boundary_and_grafts, common_dir)
         shallow = boundary is None or len(boundary) > 0
         object_format = await _resolve_object_format(location)
         refs = await _read_refs_snapshot(location, served_ref=served_ref)
+        graph_clean = boundary is not None and not has_grafts and not refs.has_replace_refs
 
         def on_first(summary: PulseCommitSummary) -> None:
             progress.latest_commit = summary
@@ -2292,6 +2467,7 @@ class PulseIndexService:
                 object_format=object_format,
                 shallow=shallow,
                 boundary=boundary,
+                graph_clean=graph_clean,
                 refs=refs,
                 on_first=on_first,
                 on_checkpoint=on_checkpoint,
@@ -2304,6 +2480,7 @@ class PulseIndexService:
             object_format=object_format,
             shallow=shallow,
             boundary=boundary,
+            graph_clean=graph_clean,
             refs=refs,
             on_first=on_first,
             on_checkpoint=on_checkpoint,
@@ -2318,6 +2495,7 @@ class PulseIndexService:
         object_format: ObjectFormat,
         shallow: bool,
         boundary: frozenset[str] | None,
+        graph_clean: bool,
         refs: _RefSnapshot,
         on_first: Callable[[PulseCommitSummary], None],
         on_checkpoint: Callable[[int], None],
@@ -2325,14 +2503,13 @@ class PulseIndexService:
         prior = self._prior_default.get(location.identity)
         derived = False
 
-        # Reuse prior default commit index directly when HEAD and shallow boundary did not move
-        # (for example, when a tag or unrelated branch moved ref_state).
+        # Reuse prior default commit index directly when HEAD, shallow boundary, and graph
+        # overrides did not change (for example, when a tag or unrelated branch moved ref_state).
         if (
-            prior is not None
+            _can_reuse_prior(prior, shallow=shallow, boundary=boundary, graph_clean=graph_clean)
+            and prior is not None
             and head_oid is not None
             and prior.head_oid == head_oid
-            and prior.shallow == shallow
-            and prior.shallow_boundary == boundary
         ):
             commits_all = await self._resolve_commits_all(
                 location=location,
@@ -2377,19 +2554,19 @@ class PulseIndexService:
                     first_parent_chain=prior.first_parent_chain,
                     first_parent_complete=prior.first_parent_complete,
                     refs=refs,
+                    graph_clean=graph_clean,
                 ),
                 True,
             )
 
         # Try fast-forward incremental delta walk ``old_tip..new_tip`` when eligible.
         if (
-            prior is not None
+            _can_reuse_prior(prior, shallow=shallow, boundary=boundary, graph_clean=graph_clean)
+            and prior is not None
             and prior.head_oid is not None
             and head_oid is not None
             and prior.head_oid != head_oid
             and not prior.truncated
-            and prior.shallow == shallow
-            and prior.shallow_boundary == boundary
             and await _is_ancestor(location, prior.head_oid, head_oid)
         ):
             remaining = self._max_commits - len(prior.commit_timestamps)
@@ -2495,6 +2672,7 @@ class PulseIndexService:
                                 first_parent_chain=fp_chain,
                                 first_parent_complete=fp_complete,
                                 refs=refs,
+                                graph_clean=graph_clean,
                             ),
                             True,
                         )
@@ -2565,6 +2743,7 @@ class PulseIndexService:
                 first_parent_chain=fp_chain,
                 first_parent_complete=fp_complete,
                 refs=refs,
+                graph_clean=graph_clean,
             ),
             derived,
         )
@@ -2578,6 +2757,7 @@ class PulseIndexService:
         object_format: ObjectFormat,
         shallow: bool,
         boundary: frozenset[str] | None,
+        graph_clean: bool,
         refs: _RefSnapshot,
         on_first: Callable[[PulseCommitSummary], None],
         on_checkpoint: Callable[[int], None],
@@ -2612,6 +2792,7 @@ class PulseIndexService:
             commits_all=commits_all,
             shallow=shallow,
             boundary=boundary,
+            graph_clean=graph_clean,
         )
         latest = walk.newest_commit or walk.head_commit
         generation = _index_generation(
@@ -2651,6 +2832,7 @@ class PulseIndexService:
                 first_parent_chain=fp_chain,
                 first_parent_complete=fp_complete,
                 refs=refs,
+                graph_clean=graph_clean,
             ),
             False,
         )
@@ -2687,15 +2869,17 @@ class PulseIndexService:
         commits_all: int | None,
         shallow: bool,
         boundary: frozenset[str] | None,
+        graph_clean: bool,
     ) -> int | None:
         if head_oid is None:
             return 0
         existing_default = self._prior_default.get(location.identity)
         if (
-            existing_default is not None
+            _can_reuse_prior(
+                existing_default, shallow=shallow, boundary=boundary, graph_clean=graph_clean
+            )
+            and existing_default is not None
             and existing_default.head_oid == head_oid
-            and existing_default.shallow == shallow
-            and existing_default.shallow_boundary == boundary
         ):
             return existing_default.commits_default
         if set(all_targets) == {head_oid}:

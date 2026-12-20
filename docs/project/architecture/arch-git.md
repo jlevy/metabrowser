@@ -590,14 +590,16 @@ in `server.py`) bounded by `PULSE_MAX_CONCURRENT_READS` and `PULSE_MAX_COMMITS`
 every `PULSE_PREFIX_COMMITS` commits while keeping uncomputed totals `null` until the
 walk settles. `scope=default` walks the served/default tip and derives fast-forward
 updates over `old_tip..new_tip` after proving ancestry with `merge-base --is-ancestor`,
-falling back to a cold walk on force-pushes or shallow changes; `scope=all` feeds
+falling back to a cold walk on force-pushes, shallow-boundary changes, unreadable
+shallow files, `info/grafts`, or `refs/replace/*`; `scope=all` feeds
 `current_history_scope(wants_all=True)` over `--stdin` so other worktrees’ detached
 `HEAD`s outside `ref_state` never leak.
-Bounded window churn (`include_churn=1`) runs at most one
+Bounded window churn (`include_churn=1`) selects its window base from committer
+timestamps (`%ct`) along the first-parent spine and runs at most one
 `git diff --shortstat --no-renames --submodule=short` when the repository is not shallow
-and the window stays within `PULSE_CHURN_MAX_COMMITS`. Settled `ready` answers are kept
-in `git/route_memo.py` under `ref_state` (with a 60-second quantized clock key for
-relative windows).
+and the window stays within `PULSE_CHURN_MAX_COMMITS`. Settled `ready` answers (other
+than transient churn failures) are kept in `git/route_memo.py` under `ref_state` with
+relative-window wall clocks quantized to the same 60-second boundary as the cache key.
 
 ## Wire Models
 

@@ -8,6 +8,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -19,7 +20,8 @@ import pytest
 from pydantic import ValidationError
 from starlette.testclient import TestClient
 
-from metabrowser import paths_safe
+from metabrowser import event_log, paths_safe
+from metabrowser import home as home_module
 from metabrowser.git import process as git_process
 from metabrowser.git import pulse as pulse_module
 from metabrowser.git import ref_state as ref_state_module
@@ -43,6 +45,7 @@ from metabrowser.git.pulse import (
     PulseScope,
     PulseTotals,
     PulseWindow,
+    cancel_pulse_location,
     clear_pulse_cache,
     contributor_id_for,
     is_bot_author,
@@ -51,6 +54,7 @@ from metabrowser.git.pulse import (
 from metabrowser.git.ref_state import clear_ref_state_cache
 from metabrowser.git.route_memo import GIT_ANSWERS
 from metabrowser.git.tree_source import git_revision_subject
+from metabrowser.home import METABROWSER_CACHE_DIR_ENV
 from metabrowser.server import app
 from metabrowser.source import attach_subject, reset_source_session
 from tests.required_tools import needs_git
@@ -91,6 +95,7 @@ def _git(
     author_name: str = "Alice",
     author_email: str = "alice@example.com",
     when: str = "2024-12-15T12:00:00Z",
+    committer_when: str | None = None,
 ) -> str:
     env = {name: value for name, value in os.environ.items() if name not in _PINNING}
     env.update(
@@ -100,7 +105,7 @@ def _git(
             "GIT_COMMITTER_NAME": author_name,
             "GIT_COMMITTER_EMAIL": author_email,
             "GIT_AUTHOR_DATE": when,
-            "GIT_COMMITTER_DATE": when,
+            "GIT_COMMITTER_DATE": when if committer_when is None else committer_when,
             "GIT_CONFIG_GLOBAL": str(cwd / ".gitconfig-absent"),
             "GIT_CONFIG_SYSTEM": str(cwd / ".gitconfig-absent"),
         }
@@ -120,6 +125,7 @@ def _commit(
     author_name: str = "Alice",
     author_email: str = "alice@example.com",
     when: str = "2024-12-15T12:00:00Z",
+    committer_when: str | None = None,
 ) -> str:
     path = root / filename
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -133,6 +139,7 @@ def _commit(
         author_name=author_name,
         author_email=author_email,
         when=when,
+        committer_when=committer_when,
     )
     return _git(root, "rev-parse", "HEAD")
 
@@ -883,10 +890,7 @@ def test_max_ref_entries_uncached_fallback(tmp_path: Path, monkeypatch: pytest.M
     repo = _init_repo(tmp_path / "repo")
     _commit(repo, "a.txt", "a\n", "c1", when="2024-12-10T10:00:00Z")
 
-    async def no_ref_state(_location: GitLocation) -> str | None:
-        return None
-
-    monkeypatch.setattr("metabrowser.git.routes.ref_state", no_ref_state)
+    monkeypatch.setattr(ref_state_module, "MAX_REF_ENTRIES", 0)
 
     with _serving(repo) as client:
         r1 = client.get("/api/git/pulse?sync=1&now=1735689600")
@@ -1185,3 +1189,819 @@ def test_git_error_from_build_unborn_becomes_http_500_without_local_paths(
         resp = client.get("/api/git/pulse?sync=1")
         assert resp.status_code == 500
         assert str(tmp_path) not in resp.text
+
+
+# ── Review A Regression Tests (A1–A11) ───────────────────────────────────────
+
+
+def test_single_flight_shield_supersession_and_state_none_concurrency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "a.txt", "a\n", "c1", when="2024-12-10T10:00:00Z")
+
+    async def scenario() -> None:
+        location = GitLocation.filesystem(repo)
+        context1, _ = await git_repo.repo_info(location)
+        assert context1 is not None
+        state1 = await ref_state_module.ref_state(location)
+        assert state1 is not None
+
+        real_stream = pulse_module._stream_log_walk
+
+        # Case 1: cancelling one sync=1 waiter must NOT cancel the shared walk for sibling waiters.
+        started = asyncio.Event()
+        release = asyncio.Event()
+        walk_calls = 0
+
+        async def gated_walk(*args: Any, **kwargs: Any) -> Any:
+            nonlocal walk_calls
+            walk_calls += 1
+            started.set()
+            await release.wait()
+            return await real_stream(*args, **kwargs)
+
+        monkeypatch.setattr(pulse_module, "_stream_log_walk", gated_walk)
+        service = PulseIndexService()
+
+        w1 = asyncio.create_task(
+            service.get_pulse(
+                location=location,
+                context=context1,
+                scope=PulseScope.default,
+                window=PulseWindow.all,
+                include_churn=False,
+                sync=True,
+                now=1735689600,
+                state=state1,
+                served_ref="main",
+            )
+        )
+        await asyncio.wait_for(started.wait(), timeout=5.0)
+
+        w2 = asyncio.create_task(
+            service.get_pulse(
+                location=location,
+                context=context1,
+                scope=PulseScope.default,
+                window=PulseWindow.all,
+                include_churn=False,
+                sync=True,
+                now=1735689600,
+                state=state1,
+                served_ref="main",
+            )
+        )
+        p_async = await service.get_pulse(
+            location=location,
+            context=context1,
+            scope=PulseScope.default,
+            window=PulseWindow.all,
+            include_churn=False,
+            sync=False,
+            now=1735689600,
+            state=state1,
+            served_ref="main",
+        )
+        assert p_async.progress.state is PulseProgressState.indexing
+
+        w1.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await w1
+
+        release.set()
+        res2 = await asyncio.wait_for(w2, timeout=5.0)
+        assert res2.progress.state is PulseProgressState.ready
+        assert res2.totals.commits_default == 1
+        assert walk_calls == 1
+        await service.close_all()
+
+        # Case 2: ref_state supersession must NOT crash an active sync=1 waiter with CancelledError.
+        started2 = asyncio.Event()
+        gate_first = asyncio.Event()
+        cancelled_first = False
+        call_num = 0
+
+        async def superseding_walk(*args: Any, **kwargs: Any) -> Any:
+            nonlocal call_num, cancelled_first
+            call_num += 1
+            if call_num == 1:
+                started2.set()
+                try:
+                    await gate_first.wait()
+                except asyncio.CancelledError:
+                    cancelled_first = True
+                    raise
+            return await real_stream(*args, **kwargs)
+
+        monkeypatch.setattr(pulse_module, "_stream_log_walk", superseding_walk)
+        service2 = PulseIndexService()
+
+        first_waiter = asyncio.create_task(
+            service2.get_pulse(
+                location=location,
+                context=context1,
+                scope=PulseScope.default,
+                window=PulseWindow.all,
+                include_churn=False,
+                sync=True,
+                now=1735689600,
+                state=state1,
+                served_ref="main",
+            )
+        )
+        await asyncio.wait_for(started2.wait(), timeout=5.0)
+
+        # Advance HEAD and ref_state, then arrive with a newer sync=1 request.
+        _commit(repo, "b.txt", "b\n", "c2", when="2024-12-12T10:00:00Z")
+        git_repo.clear_repo_cache()
+        context2, _ = await git_repo.repo_info(location)
+        assert context2 is not None
+        state2 = await ref_state_module.ref_state(location)
+        assert state2 is not None and state2 != state1
+
+        second_res = await service2.get_pulse(
+            location=location,
+            context=context2,
+            scope=PulseScope.default,
+            window=PulseWindow.all,
+            include_churn=False,
+            sync=True,
+            now=1735689600,
+            state=state2,
+            served_ref="main",
+        )
+        first_res = await asyncio.wait_for(first_waiter, timeout=5.0)
+        assert cancelled_first is True
+        assert second_res.progress.state is PulseProgressState.ready
+        assert second_res.totals.commits_default == 2
+        assert first_res.progress.state is PulseProgressState.ready
+        assert first_res.totals.commits_default == 2
+        await service2.close_all()
+
+        # Case 3a: concurrent state=None, sync=1 requests for the same head_oid share ONE walk.
+        started3 = asyncio.Event()
+        release3 = asyncio.Event()
+        none_walks = 0
+
+        async def none_state_walk(*args: Any, **kwargs: Any) -> Any:
+            nonlocal none_walks
+            none_walks += 1
+            started3.set()
+            await release3.wait()
+            return await real_stream(*args, **kwargs)
+
+        monkeypatch.setattr(pulse_module, "_stream_log_walk", none_state_walk)
+        service3 = PulseIndexService()
+        t1 = asyncio.create_task(
+            service3.get_pulse(
+                location=location,
+                context=context2,
+                scope=PulseScope.default,
+                window=PulseWindow.all,
+                include_churn=False,
+                sync=True,
+                now=1735689600,
+                state=None,
+                served_ref="main",
+            )
+        )
+        await asyncio.wait_for(started3.wait(), timeout=5.0)
+        t2 = asyncio.create_task(
+            service3.get_pulse(
+                location=location,
+                context=context2,
+                scope=PulseScope.default,
+                window=PulseWindow.all,
+                include_churn=False,
+                sync=True,
+                now=1735689600,
+                state=None,
+                served_ref="main",
+            )
+        )
+        await asyncio.sleep(0)
+        release3.set()
+        r_t1, r_t2 = await asyncio.wait_for(asyncio.gather(t1, t2), timeout=5.0)
+        assert none_walks == 1
+        assert r_t1.progress.state is PulseProgressState.ready
+        assert r_t2.progress.state is PulseProgressState.ready
+        assert r_t1.totals.commits_default == 2
+        assert r_t2.totals.commits_default == 2
+
+        # Case 3b: state=None, sync=0 cancels stale walk when head_oid moves.
+        stale_started = asyncio.Event()
+        stale_cancelled = False
+        release_new = asyncio.Event()
+        walk_seq = 0
+
+        async def stale_none_walk(*args: Any, **kwargs: Any) -> Any:
+            nonlocal walk_seq, stale_cancelled
+            walk_seq += 1
+            if walk_seq == 1:
+                stale_started.set()
+                try:
+                    await asyncio.sleep(60.0)
+                except asyncio.CancelledError:
+                    stale_cancelled = True
+                    raise
+            await release_new.wait()
+            return await real_stream(*args, **kwargs)
+
+        monkeypatch.setattr(pulse_module, "_stream_log_walk", stale_none_walk)
+        p_old = await service3.get_pulse(
+            location=location,
+            context=context1,
+            scope=PulseScope.default,
+            window=PulseWindow.all,
+            include_churn=False,
+            sync=False,
+            now=1735689600,
+            state=None,
+            served_ref="main",
+        )
+        assert p_old.progress.state is PulseProgressState.indexing
+        await asyncio.wait_for(stale_started.wait(), timeout=5.0)
+
+        p_new = await service3.get_pulse(
+            location=location,
+            context=context2,
+            scope=PulseScope.default,
+            window=PulseWindow.all,
+            include_churn=False,
+            sync=False,
+            now=1735689600,
+            state=None,
+            served_ref="main",
+        )
+        assert p_new.progress.state is PulseProgressState.indexing
+        await asyncio.sleep(0)
+        assert stale_cancelled is True
+        release_new.set()
+        await service3.close_all()
+
+    asyncio.run(scenario())
+
+
+def test_relative_window_quantizes_now_for_etag_and_skips_memoizing_transient_churn_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "a.txt", "a\n", "c1", when="2024-12-20T10:00:00Z")
+
+    # Part 1: omitted `now` on a relative window quantizes both clock_key and bucket boundaries.
+    fake_now = [1735689605.0]  # 2025-01-01T00:00:05Z
+    monkeypatch.setattr("metabrowser.git.routes.time.time", lambda: fake_now[0])
+
+    with _serving(repo) as client:
+        r1 = client.get("/api/git/pulse?window=30d&sync=1")
+        assert r1.status_code == 200
+        etag1 = r1.headers["etag"]
+        body1 = r1.json()
+        assert body1["cadence"]["buckets"][-1]["end"] == "2025-01-01T00:00:00Z"
+
+        # Evict GIT_ANSWERS and advance 50s inside the same minute (:55Z): body & ETag match!
+        GIT_ANSWERS.clear()
+        fake_now[0] = 1735689655.0
+        r2 = client.get("/api/git/pulse?window=30d&sync=1")
+        assert r2.status_code == 200
+        assert r2.headers["etag"] == etag1
+        assert r2.json() == body1
+
+        r3 = client.get("/api/git/pulse?window=30d&sync=1", headers={"If-None-Match": etag1})
+        assert r3.status_code == 304
+
+        # Crossing into the next minute rotates ETag and bucket boundaries together.
+        fake_now[0] = 1735689660.0
+        r4 = client.get("/api/git/pulse?window=30d&sync=1")
+        assert r4.status_code == 200
+        assert r4.headers["etag"] != etag1
+        assert r4.json()["cadence"]["buckets"][-1]["end"] == "2025-01-01T00:01:00Z"
+
+    # Part 2: transient churn failures (too_costly / git_failed) are NEVER memoized in GIT_ANSWERS.
+    real_run_git_at = pulse_module.run_git_at
+    diff_calls = 0
+
+    async def flaky_diff(args: Any, location: Any, **kwargs: Any) -> bytes:
+        nonlocal diff_calls
+        if "diff" in args:
+            diff_calls += 1
+            if diff_calls == 1:
+                raise GitTimeoutError("diff timed out")
+            if diff_calls == 2:
+                raise GitCommandError(list(args), 128, "fatal: transient diff failure")
+        return await real_run_git_at(args, location, **kwargs)
+
+    monkeypatch.setattr(pulse_module, "run_git_at", flaky_diff)
+    with _serving(repo) as client:
+        r_timeout = client.get("/api/git/pulse?window=30d&include_churn=1&sync=1&now=1735689600")
+        assert r_timeout.status_code == 200
+        assert r_timeout.json()["churn"]["reason"] == "too_costly"
+        assert "etag" not in {k.lower() for k in r_timeout.headers}
+        assert len(GIT_ANSWERS) == 0
+
+        r_failed = client.get("/api/git/pulse?window=30d&include_churn=1&sync=1&now=1735689600")
+        assert r_failed.status_code == 200
+        assert r_failed.json()["churn"]["reason"] == "git_failed"
+        assert "etag" not in {k.lower() for k in r_failed.headers}
+        assert len(GIT_ANSWERS) == 0
+
+        r_ok = client.get("/api/git/pulse?window=30d&include_churn=1&sync=1&now=1735689600")
+        assert r_ok.status_code == 200
+        assert r_ok.json()["churn"]["state"] == "ready"
+        assert r_ok.json()["churn"]["files"] == 1
+        assert "etag" in {k.lower() for k in r_ok.headers}
+        assert diff_calls == 3
+
+
+def test_prior_default_invalidated_by_replace_grafts_and_unreadable_shallow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "a.txt", "1\n", "c1", when="2024-12-01T10:00:00Z")
+    c2 = _commit(repo, "b.txt", "2\n", "c2", when="2024-12-10T10:00:00Z")
+    _commit(repo, "c.txt", "3\n", "c3", when="2024-12-20T10:00:00Z")
+
+    # Part 1: git replace --graft changes commit-graph edges without moving HEAD.
+    with _serving(repo) as client:
+        r1 = client.get("/api/git/pulse?sync=1&now=1735689600")
+        assert r1.status_code == 200
+        assert r1.json()["totals"]["commits_default"] == 3
+
+        _git(repo, "replace", "--graft", c2)
+        r_graft = client.get("/api/git/pulse?sync=1&now=1735689600")
+        assert r_graft.status_code == 200
+        graft_warm = r_graft.json()
+        assert graft_warm["totals"]["commits_default"] == 2
+
+        r_graft_all = client.get("/api/git/pulse?scope=all&sync=1&now=1735689600")
+        assert r_graft_all.status_code == 200
+        graft_all_warm = r_graft_all.json()
+        assert graft_all_warm["totals"]["commits_default"] == 2
+
+        # Warm results under git replace --graft must match a cold walk bit-for-bit.
+        _forget_everything()
+        assert client.get("/api/git/pulse?sync=1&now=1735689600").json() == graft_warm
+        assert client.get("/api/git/pulse?scope=all&sync=1&now=1735689600").json() == graft_all_warm
+
+        # Deleting the replace ref must immediately restore full 3-commit history.
+        _git(repo, "replace", "-d", c2)
+        r_restored = client.get("/api/git/pulse?sync=1&now=1735689600")
+        assert r_restored.status_code == 200
+        assert r_restored.json()["totals"]["commits_default"] == 3
+
+        # Part 2: .git/info/grafts invalidates _prior_default on add and removal.
+        grafts = repo / ".git" / "info" / "grafts"
+        grafts.parent.mkdir(parents=True, exist_ok=True)
+        grafts.write_text(f"{c2}\n", encoding="utf-8")
+        r_info_graft = client.get("/api/git/pulse?sync=1&now=1735689600")
+        assert r_info_graft.status_code == 200
+        assert r_info_graft.json()["totals"]["commits_default"] == 2
+
+        grafts.unlink()
+        r_info_clean = client.get("/api/git/pulse?sync=1&now=1735689600")
+        assert r_info_clean.status_code == 200
+        assert r_info_clean.json()["totals"]["commits_default"] == 3
+
+    # Part 3: failed-closed shallow_boundary=None must NEVER match None == None on prior reuse.
+    async def check_unreadable_shallow_no_reuse() -> None:
+        location = GitLocation.filesystem(repo)
+        context, _ = await git_repo.repo_info(location)
+        assert context is not None
+        walk_calls = 0
+        real_stream = pulse_module._stream_log_walk
+
+        async def counting_walk(*args: Any, **kwargs: Any) -> Any:
+            nonlocal walk_calls
+            walk_calls += 1
+            return await real_stream(*args, **kwargs)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(pulse_module, "read_boundary", lambda _p: None)
+            mp.setattr(pulse_module, "_stream_log_walk", counting_walk)
+            service = PulseIndexService()
+            r_a = await service.get_pulse(
+                location=location,
+                context=context,
+                scope=PulseScope.default,
+                window=PulseWindow.all,
+                include_churn=False,
+                sync=True,
+                now=1735689600,
+                state="state-a",
+                served_ref="main",
+            )
+            r_b = await service.get_pulse(
+                location=location,
+                context=context,
+                scope=PulseScope.default,
+                window=PulseWindow.all,
+                include_churn=False,
+                sync=True,
+                now=1735689600,
+                state="state-b",
+                served_ref="main",
+            )
+            assert r_a.shallow is True and r_b.shallow is True
+            assert walk_calls == 2
+            await service.close_all()
+
+    asyncio.run(check_unreadable_shallow_no_reuse())
+
+
+def test_window_all_clamps_epoch_zero_and_far_future_timestamps(tmp_path: Path) -> None:
+    # Weekly mode at _MAX_UTC_EPOCH (9999-12-31T23:59:59Z) must not roll into year 10000.
+    repo_single = _init_repo(tmp_path / "single-far-future")
+    _commit(repo_single, "f.txt", "1\n", "far future", when="@253402300799 +0000")
+    with _serving(repo_single) as client:
+        resp = client.get("/api/git/pulse?window=all&sync=1")
+        assert resp.status_code == 200
+        body = GitPulseResponse.model_validate(resp.json())
+        assert body.cadence.unit.value == "week"
+        assert sum(b.commits for b in body.cadence.buckets) == 1
+        assert body.cadence.buckets[-1].end == "9999-12-31T23:59:59Z"
+
+    # Monthly mode spanning 2020..9999 must clamp final bucket end to 9999-12-31T23:59:59Z.
+    repo_span = _init_repo(tmp_path / "span-far-future")
+    _commit(repo_span, "a.txt", "1\n", "y2020", when="2020-01-01T00:00:00Z")
+    _commit(repo_span, "b.txt", "2\n", "y9999", when="@253402300799 +0000")
+    with _serving(repo_span) as client:
+        resp = client.get("/api/git/pulse?window=all&sync=1")
+        assert resp.status_code == 200
+        body = GitPulseResponse.model_validate(resp.json())
+        assert body.cadence.unit.value == "month"
+        assert 1 <= len(body.cadence.buckets) <= 52
+        assert sum(b.commits for b in body.cadence.buckets) == 2
+        assert body.cadence.buckets[-1].end == "9999-12-31T23:59:59Z"
+
+    # Weekly mode near epoch 0 (Thursday 1970-01-01) must clamp week_start >= 0.
+    repo_epoch = _init_repo(tmp_path / "epoch-zero")
+    _commit(repo_epoch, "a.txt", "1\n", "epoch0", when="@0 +0000")
+    _commit(repo_epoch, "b.txt", "2\n", "epoch1", when="@86400 +0000")
+    with _serving(repo_epoch) as client:
+        resp = client.get("/api/git/pulse?window=all&sync=1")
+        assert resp.status_code == 200
+        body = GitPulseResponse.model_validate(resp.json())
+        assert body.cadence.unit.value == "week"
+        assert body.cadence.buckets[0].start == "1970-01-01T00:00:00Z"
+        assert sum(b.commits for b in body.cadence.buckets) == 2
+
+
+def test_bounded_windows_exclude_future_commits_and_cap_small_now(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "old.txt", "0\n", "old", when="2024-11-01T00:00:00Z")
+    _commit(repo, "recent.txt", "1\n", "recent", when="2024-12-31T20:00:00Z")
+    _commit(repo, "exact.txt", "2\n", "exact now", when="2025-01-01T00:00:00Z")
+    _commit(repo, "future.txt", "3\n4\n5\n", "clock skew 2030", when="2030-06-01T00:00:00Z")
+
+    now = int(datetime(2025, 1, 1, 0, 0, 0, tzinfo=UTC).timestamp())
+    with _serving(repo) as client:
+        resp = client.get(f"/api/git/pulse?window=24h&include_churn=1&sync=1&now={now}")
+        assert resp.status_code == 200
+        body = GitPulseResponse.model_validate(resp.json())
+        # Includes recent + exact-now commits, excludes future 2030 commit.
+        assert body.totals.commits_window == 2
+        assert sum(b.commits for b in body.cadence.buckets) == 2
+        assert body.by_weekday is not None
+        assert sum(body.by_weekday) == 2
+        assert body.churn.state is PulseChurnState.ready
+        assert body.churn.files == 2
+        assert body.churn.additions == 2
+
+        # Small now (< duration_s) caps buckets at now and excludes modern commits.
+        r_small = client.get("/api/git/pulse?window=30d&sync=1&now=1000")
+        assert r_small.status_code == 200
+        b_small = GitPulseResponse.model_validate(r_small.json())
+        assert b_small.totals.commits_window == 0
+        assert len(b_small.cadence.buckets) == 1
+        assert b_small.cadence.buckets[0].start == "1970-01-01T00:00:00Z"
+        assert b_small.cadence.buckets[0].end == "1970-01-01T00:16:40Z"
+
+        # now=0 emits a single 1970-01-01T00:00:00Z bucket without extending past now.
+        r_zero = client.get("/api/git/pulse?window=30d&sync=1&now=0")
+        assert r_zero.status_code == 200
+        b_zero = GitPulseResponse.model_validate(r_zero.json())
+        assert b_zero.totals.commits_window == 0
+        assert len(b_zero.cadence.buckets) == 1
+        assert b_zero.cadence.buckets[0].end == "1970-01-01T00:00:00Z"
+
+
+def test_churn_window_base_handles_rebased_and_cherry_picked_author_dates(tmp_path: Path) -> None:
+    # c3 authored before cutoff (Nov 15) but committed inside 30d window (Dec 28).
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "a.txt", "1\n", "c1", when="2024-11-01T10:00:00Z")
+    _commit(repo, "b.txt", "1\n2\n", "c2", when="2024-12-20T10:00:00Z")
+    _commit(
+        repo,
+        "c.txt",
+        "1\n2\n3\n",
+        "c3 cherry-pick",
+        when="2024-11-15T10:00:00Z",
+        committer_when="2024-12-28T10:00:00Z",
+    )
+
+    with _serving(repo) as client:
+        resp = client.get("/api/git/pulse?window=30d&include_churn=1&sync=1&now=1735689600")
+        assert resp.status_code == 200
+        body = GitPulseResponse.model_validate(resp.json())
+        assert body.churn.state is PulseChurnState.ready
+        assert body.churn.files == 2
+        assert body.churn.additions == 5
+        assert body.churn.deletions == 0
+        assert body.churn.exact is True
+
+    # Even when the ONLY landed commit in the window was cherry-picked with an older author date.
+    repo2 = _init_repo(tmp_path / "repo-only-cherry-pick")
+    _commit(repo2, "a.txt", "1\n", "c1", when="2024-11-01T10:00:00Z")
+    _commit(
+        repo2,
+        "c.txt",
+        "1\n2\n3\n",
+        "c2 cherry-pick",
+        when="2024-11-15T10:00:00Z",
+        committer_when="2024-12-28T10:00:00Z",
+    )
+    with _serving(repo2) as client:
+        resp2 = client.get("/api/git/pulse?window=30d&include_churn=1&sync=1&now=1735689600")
+        assert resp2.status_code == 200
+        body2 = GitPulseResponse.model_validate(resp2.json())
+        assert body2.churn.state is PulseChurnState.ready
+        assert body2.churn.files == 1
+        assert body2.churn.additions == 3
+        assert body2.churn.deletions == 0
+
+
+def test_unborn_orphan_branch_scope_all_and_default_reflect_existing_branches(
+    tmp_path: Path,
+) -> None:
+    repo = _init_repo(tmp_path / "orphan-repo")
+    _commit(repo, "a.txt", "1\n", "c1", when="2024-12-01T10:00:00Z")
+    _commit(repo, "b.txt", "2\n", "c2", when="2024-12-20T10:00:00Z")
+    _git(repo, "checkout", "-q", "--orphan", "empty-orphan")
+
+    with _serving(repo) as client:
+        r_all = client.get(
+            "/api/git/pulse?scope=all&window=30d&include_churn=1&sync=1&now=1735689600"
+        )
+        assert r_all.status_code == 200
+        assert "etag" in {k.lower() for k in r_all.headers}
+        p_all = GitPulseResponse.model_validate(r_all.json())
+        assert p_all.totals.commits_default == 0
+        assert p_all.totals.commits_all == 2
+        assert p_all.totals.commits_window == 1
+        assert p_all.totals.branches == 1
+        assert [b.name for b in p_all.active_branches] == ["main"]
+        assert p_all.totals.contributors_total == 1
+        assert p_all.latest_commit is not None
+        assert p_all.churn.state is PulseChurnState.ready
+        assert p_all.churn.files == 0
+
+        r_def = client.get("/api/git/pulse?scope=default&sync=1&now=1735689600")
+        assert r_def.status_code == 200
+        p_def = GitPulseResponse.model_validate(r_def.json())
+        assert p_def.totals.commits_default == 0
+        assert p_def.totals.commits_all == 2
+        assert p_def.totals.commits_window == 0
+        assert p_def.totals.branches == 1
+        assert [b.name for b in p_def.active_branches] == ["main"]
+        assert p_def.latest_commit is None
+
+
+def test_failed_walk_event_log_span_redacts_and_bounds_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "a.txt", "1\n", "c1", when="2024-12-10T10:00:00Z")
+
+    state_dir = tmp_path / "event-state"
+    home_module.ensure_storage_root(state_dir)
+    home_module.ensure_private_directory(state_dir, event_log.EVENTS_DIRECTORY)
+    sink = event_log.EventLog(state_dir / event_log.EVENTS_DIRECTORY, state_dir)
+
+    raw_stderr = (
+        ("z" * 2000)
+        + " \x1b[31mfatal: https://alice:top-secret-pw@example.com/repo.git "
+        + "ghp_1234567890abcdef1234567890abcdef1234"
+    )
+
+    async def failing_walk(*_args: Any, **_kwargs: Any) -> Any:
+        raise GitCommandError(["log"], 128, raw_stderr)
+
+    monkeypatch.setattr(pulse_module, "_stream_log_walk", failing_walk)
+
+    async def scenario() -> None:
+        location = GitLocation.filesystem(repo)
+        context, _ = await git_repo.repo_info(location)
+        assert context is not None
+        state = await ref_state_module.ref_state(location)
+        service = PulseIndexService()
+        with event_log.installed(sink):
+            resp = await service.get_pulse(
+                location=location,
+                context=context,
+                scope=PulseScope.default,
+                window=PulseWindow.all,
+                include_churn=False,
+                sync=True,
+                now=1735689600,
+                state=state,
+                served_ref="main",
+            )
+            assert resp.progress.state is PulseProgressState.failed
+        await service.close_all()
+
+    try:
+        asyncio.run(scenario())
+        assert sink.path is not None
+        records = [json.loads(line) for line in sink.path.read_text(encoding="utf-8").splitlines()]
+        failed = [
+            r for r in records if r.get("name") == "git_pulse.read" and r.get("outcome") == "failed"
+        ]
+        assert len(failed) == 1
+        attrs = failed[0].get("attrs", {})
+        assert "stderr" not in attrs
+        stderr_tail = attrs["stderr_tail"]
+        assert "example.com/repo.git" in stderr_tail
+        assert "[credentials]@" in stderr_tail
+        assert "[token]" in stderr_tail
+        assert "top-secret-pw" not in stderr_tail
+        assert "ghp_1234567890" not in stderr_tail
+        assert "\x1b" not in stderr_tail
+        assert stderr_tail.startswith("…")
+        assert len(stderr_tail) <= event_log.MAX_TEXT_CHARS
+    finally:
+        sink.close()
+
+
+def test_api_git_pulse_single_ref_walk_and_repo_info_for_refs_error_not_masked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "a.txt", "1\n", "c1", when="2024-12-10T10:00:00Z")
+
+    with _serving(repo) as client:
+        r1 = client.get("/api/git/pulse?sync=1&now=1735689600")
+        assert r1.status_code == 200
+        etag = r1.headers["etag"]
+
+        # Warm 304 must walk the ref tree exactly ONCE (not both ref_state and owned_ref_state).
+        walk_count = 0
+        real_read_state = ref_state_module._read_state
+
+        def counting_read_state(*args: Any, **kwargs: Any) -> str | None:
+            nonlocal walk_count
+            walk_count += 1
+            return real_read_state(*args, **kwargs)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(ref_state_module, "_read_state", counting_read_state)
+            r2 = client.get("/api/git/pulse?sync=1&now=1735689600", headers={"If-None-Match": etag})
+            assert r2.status_code == 304
+            assert walk_count == 1
+
+        # repo_info_for_refs GitError must return 500/504, never HTTP 200 not_a_repo.
+        async def fail_cmd(*_args: Any, **_kwargs: Any) -> Any:
+            raise GitCommandError(["rev-parse"], 128, f"fatal: broken {tmp_path}/secret")
+
+        with monkeypatch.context() as mp:
+            mp.setattr("metabrowser.git.routes.repo_info_for_refs", fail_cmd)
+            r_err = client.get("/api/git/pulse?sync=1&now=1735689600")
+            assert r_err.status_code == 500
+            assert str(tmp_path) not in r_err.text
+
+        async def fail_timeout(*_args: Any, **_kwargs: Any) -> Any:
+            raise GitTimeoutError("rev-parse timed out")
+
+        with monkeypatch.context() as mp:
+            mp.setattr("metabrowser.git.routes.repo_info_for_refs", fail_timeout)
+            r_to = client.get("/api/git/pulse?sync=1&now=1735689600")
+            assert r_to.status_code == 504
+
+
+def test_ephemeral_ready_bounded_and_cancel_pulse_location_cross_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "a.txt", "1\n", "c1", when="2024-12-10T10:00:00Z")
+
+    # Part 1: _ephemeral_ready stays bounded at _MAX_READY_ENTRIES with LRU eviction.
+    async def check_ephemeral_bound() -> None:
+        location = GitLocation.filesystem(repo)
+        context, _ = await git_repo.repo_info(location)
+        assert context is not None
+        state = await ref_state_module.ref_state(location)
+        service = PulseIndexService()
+        await service.get_pulse(
+            location=location,
+            context=context,
+            scope=PulseScope.default,
+            window=PulseWindow.all,
+            include_churn=False,
+            sync=True,
+            now=1735689600,
+            state=state,
+            served_ref="main",
+        )
+        sample_index = service._ready[(location.identity, PulseScope.default)]
+        limit = pulse_module._MAX_READY_ENTRIES
+        for i in range(limit + 5):
+            service._store_ephemeral_ready((f"loc-{i}", PulseScope.default), sample_index)
+        assert len(service._ephemeral_ready) == limit
+        assert ("loc-0", PulseScope.default) not in service._ephemeral_ready
+        assert (f"loc-{limit + 4}", PulseScope.default) in service._ephemeral_ready
+        await service.close_all()
+
+    asyncio.run(check_ephemeral_bound())
+
+    # Part 2: cancel_pulse_location cancels a task running on another thread's event loop safely.
+    started = threading.Event()
+    cancelled = threading.Event()
+    errors: list[BaseException] = []
+    location = GitLocation.filesystem(repo)
+
+    async def hanging_walk(*_args: Any, **_kwargs: Any) -> Any:
+        started.set()
+        try:
+            await asyncio.sleep(60.0)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    monkeypatch.setattr(pulse_module, "_stream_log_walk", hanging_walk)
+
+    def worker() -> None:
+        async def run_loop() -> None:
+            context, _ = await git_repo.repo_info(location)
+            assert context is not None
+            state = await ref_state_module.ref_state(location)
+            async with lifespan_pulse_service():
+                service = pulse_module.current_pulse_service()
+                resp = await service.get_pulse(
+                    location=location,
+                    context=context,
+                    scope=PulseScope.default,
+                    window=PulseWindow.all,
+                    include_churn=False,
+                    sync=False,
+                    now=1735689600,
+                    state=state,
+                    served_ref="main",
+                )
+                assert resp.progress.state is PulseProgressState.indexing
+                await asyncio.to_thread(cancelled.wait, 5.0)
+
+        try:
+            asyncio.run(run_loop())
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    try:
+        assert started.wait(timeout=5.0)
+        cancel_pulse_location(location.identity)
+        assert cancelled.wait(timeout=5.0)
+    finally:
+        thread.join(timeout=5.0)
+    assert not errors
+
+
+def test_local_folder_pulse_never_touches_application_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "a.txt", "1\n", "c1", when="2024-12-10T10:00:00Z")
+    _commit(repo, "b.txt", "2\n", "c2", when="2024-12-20T10:00:00Z")
+
+    cache_dir = tmp_path / "untouched-cache"
+    monkeypatch.setenv(METABROWSER_CACHE_DIR_ENV, str(cache_dir))
+
+    for name in ("application_cache", "ensure_home", "validate_private_home"):
+        monkeypatch.setattr(
+            home_module,
+            name,
+            mock.Mock(side_effect=AssertionError(f"pulse called metabrowser.home.{name}")),
+        )
+    for name in ("ensure_private_directory", "open_private_file", "write_private_file_atomic"):
+        real = getattr(home_module, name)
+
+        def _guard(
+            home: Path, *args: Any, _real: Any = real, _name: str = name, **kwargs: Any
+        ) -> Any:
+            if home == cache_dir or cache_dir in home.parents:
+                raise AssertionError(f"pulse called metabrowser.home.{_name} on cache dir")
+            return _real(home, *args, **kwargs)
+
+        monkeypatch.setattr(home_module, name, _guard)
+
+    with _serving(repo) as client:
+        for query in (
+            "sync=1&now=1735689600",
+            "window=30d&include_churn=1&sync=1&now=1735689600",
+            "scope=all&window=30d&include_churn=1&sync=1&now=1735689600",
+        ):
+            resp = client.get(f"/api/git/pulse?{query}")
+            assert resp.status_code == 200
+            GitPulseResponse.model_validate(resp.json())
+
+    assert not cache_dir.exists()

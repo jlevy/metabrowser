@@ -55,6 +55,7 @@ from metabrowser.git.log import read_history_summary, read_refs
 from metabrowser.git.message import read_commit_message, render_commit_body
 from metabrowser.git.process import GitError, GitLocation, GitTimeoutError, failure_detail
 from metabrowser.git.pulse import (
+    PulseChurnReason,
     PulseProgressState,
     PulseScope,
     PulseWindow,
@@ -336,36 +337,57 @@ async def api_git_pulse(request: Request) -> Response:
     if context is None:
         return JSONResponse(_negative_payload(info))
 
-    state = await ref_state(location)
     if location.pinned_revision is None:
-        # The 5 s repo_info TTL cannot vouch for HEAD once ref_state moved (or is None).
-        owned = state if state is None else await owned_ref_state(location)
+        # One ref-tree walk validates owned-repo identity (avoiding the 5 s repo_info TTL
+        # once refs move) and keys route_memo, falling back to ref_state only when unowned.
+        owned = await owned_ref_state(location)
+        state = owned if owned is not None else await ref_state(location)
         try:
             context, info = await repo_info_for_refs(location, owned)
         except GitError as exc:
             log.warning("git repository resolution failed: %s", failure_detail(exc))
-            return JSONResponse(_negative_payload(info))
+            return _git_failure_response(exc)
         if context is None:
             return JSONResponse(_negative_payload(info))
+    else:
+        state = await ref_state(location)
 
     pin = as_git_revision_subject(get_source_session().subject)
     served_ref = short_ref_name(pin.ref) if pin is not None else short_ref_name(context.head["ref"])
 
     if context.head.get("unborn"):
-        try:
-            unborn = await build_unborn_pulse(
-                location,
-                scope=scope,
-                window=window,
-                include_churn=include_churn,
-                served_ref=served_ref,
-            )
-        except GitError as exc:
-            log.warning("git pulse unborn failed: %s", failure_detail(exc))
-            return _git_failure_response(exc)
-        return JSONResponse(unborn.model_dump(mode="json"))
+        use_unborn_shortcut = True
+        if scope is PulseScope.all:
+            try:
+                all_scope = await current_history_scope(location, wants_all=True, state=state)
+            except GitError as exc:
+                log.warning("git pulse unborn scope resolution failed: %s", failure_detail(exc))
+                return _git_failure_response(exc)
+            if all_scope.arguments:
+                use_unborn_shortcut = False
+        if use_unborn_shortcut:
+            try:
+                unborn = await build_unborn_pulse(
+                    location,
+                    scope=scope,
+                    window=window,
+                    include_churn=include_churn,
+                    served_ref=served_ref,
+                    state=state,
+                )
+            except GitError as exc:
+                log.warning("git pulse unborn failed: %s", failure_detail(exc))
+                return _git_failure_response(exc)
+            return JSONResponse(unborn.model_dump(mode="json"))
 
-    now_s = explicit_now if explicit_now is not None else int(time.time())
+    if explicit_now is not None:
+        now_s = explicit_now
+    elif window is PulseWindow.all:
+        now_s = int(time.time())
+    else:
+        # Quantize relative windows to the minute so ETag identity and body match exactly.
+        now_s = (int(time.time()) // 60) * 60
+
     if state is None:
         key: tuple[str, ...] | None = None
     else:
@@ -407,8 +429,13 @@ async def api_git_pulse(request: Request) -> Response:
         return _git_failure_response(exc)
 
     body = payload.model_dump(mode="json")
+    transient_churn_failure = payload.churn.reason in (
+        PulseChurnReason.too_costly,
+        PulseChurnReason.git_failed,
+    )
     if (
         payload.progress.state is PulseProgressState.ready
+        and not transient_churn_failure
         and key is not None
         and await ref_state(location) == state
     ):
