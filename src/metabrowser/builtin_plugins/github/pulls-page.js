@@ -1053,7 +1053,7 @@ export function mountPullsPage(container, _ctx, mb) {
   /** @type {MetabrowserCollectionSource | null} */
   let collectionSource = null;
 
-  // One persistent Load More `<button>` node so live `syncChrome()` updates never drop focus (A5).
+  // One persistent Load More button node so live `syncChrome()` updates never drop focus (A5).
   const loadMoreBtn = doc.createElement("button");
   loadMoreBtn.type = "button";
   loadMoreBtn.className = "btn github-pulls-load-more";
@@ -1062,8 +1062,15 @@ export function mountPullsPage(container, _ctx, mb) {
   loadMoreBtn.addEventListener("click", () => {
     void currentController()?.reachedEnd();
   });
+  const loadMoreProgress =
+    typeof mb.createLoadingProgress === "function"
+      ? mb.createLoadingProgress("updating", "Loading more pull requests", doc)
+      : null;
+  if (loadMoreProgress) {
+    loadMoreProgress.hidden = true;
+  }
   footHost.hidden = true;
-  footHost.replaceChildren(loadMoreBtn);
+  footHost.replaceChildren(...(loadMoreProgress ? [loadMoreBtn, loadMoreProgress] : [loadMoreBtn]));
 
   const repoCtx = window.METABROWSER_REPOSITORY_CONTEXT;
   if (repoCtx && typeof repoCtx.owner === "string" && typeof repoCtx.name === "string") {
@@ -1156,16 +1163,26 @@ export function mountPullsPage(container, _ctx, mb) {
       footHost.hidden = false;
       loadMoreBtn.hidden = false;
       loadMoreBtn.disabled = false;
-      loadMoreBtn.textContent = "Load more pull requests";
+      loadMoreBtn.removeAttribute("aria-busy");
+      if (loadMoreProgress) {
+        loadMoreProgress.hidden = true;
+      }
     } else if (model.loadingMore) {
       footHost.hidden = false;
       loadMoreBtn.hidden = false;
       loadMoreBtn.disabled = true;
-      loadMoreBtn.textContent = "Loading more pull requests…";
+      loadMoreBtn.setAttribute("aria-busy", "true");
+      if (loadMoreProgress) {
+        loadMoreProgress.hidden = false;
+      }
     } else {
       footHost.hidden = true;
       loadMoreBtn.hidden = true;
       loadMoreBtn.disabled = false;
+      loadMoreBtn.removeAttribute("aria-busy");
+      if (loadMoreProgress) {
+        loadMoreProgress.hidden = true;
+      }
     }
     retellAges();
     requestVisibleFacets();

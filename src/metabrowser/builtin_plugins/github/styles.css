@@ -2556,6 +2556,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   padding: 12px var(--content-padding-x);
 }
 .github-pulls-page-foot:empty,
