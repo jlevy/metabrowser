@@ -17,12 +17,15 @@ commits without spending additional GraphQL points.
 
 ``GET /api/plugin/github/contributors`` reads strictly from disk/memory in one read-only
 SQLite snapshot with zero filesystem side effects, never calls ``gh``, and joins
-``pulls`` directly via ``pulls_author_number`` (``read_opcodes = 2_000_000``) when the
-catalog checkpoint belongs to the same ``(source, reader)``.
+``pulls`` directly — via ``pulls_author_number`` for targeted ``?login=`` queries and via
+a bounded primary-key-descending scan (``ORDER BY number DESC LIMIT ?``,
+``read_opcodes = 2_000_000``) for unscoped queries — when the catalog checkpoint belongs
+to the same ``(source, reader)``.
 ``POST /api/plugin/github/contributors-refresh`` starts or joins single-flight refresh
 jobs behind :class:`~metabrowser.mirror_refresh.RefreshCoordinator`, :mod:`.gh_budget`,
-and :mod:`.gh_lanes`, using dedicated per-login coordinator keys for targeted single-
-profile clicks so user clicks never starve behind background batches.
+and :mod:`.gh_lanes`, using dedicated per-login coordinator keys (capped at
+:data:`MAX_CONTRIBUTOR_LOGIN_JOBS`) for targeted single-profile clicks so user clicks
+never starve behind background batches.
 """
 
 from __future__ import annotations
@@ -34,15 +37,16 @@ import hashlib
 import json
 import re
 import sqlite3
+import weakref
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Final, Literal, TypedDict
+from typing import Annotated, Any, Final, Literal, TypedDict
 from weakref import WeakKeyDictionary
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, ValidationError
 
 from metabrowser.builtin_plugins.github import gh_budget, pull_list
 from metabrowser.builtin_plugins.github.avatars import AvatarUrl, AvatarUrl80, avatar_url
@@ -112,9 +116,15 @@ CONTRIBUTORS_ROUTE: Final = "/api/plugin/github/contributors"
 # 20 SHA-256 commit OIDs + 20 logins + flags reach ~2.5 KiB JSON, exceeding the default
 # 1024-byte ``MAX_REFRESH_REQUEST_BYTES`` cap in ``sidekick.py``.
 MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES: Final = 4096
+# Concurrent targeted single-login contributor jobs per ``(coordinator, source)``, matching
+# :data:`~metabrowser.mirror_refresh.MAX_PULL_JOBS`. Past this bound a new targeted login
+# click is refused ``too_many`` (429) so request-supplied logins cannot spawn unbounded
+# concurrent ``readers_own`` tasks while already-running logins still join cleanly.
+MAX_CONTRIBUTOR_LOGIN_JOBS: Final = 8
 # Bounded repository-wide scan over ``pulls`` matching ``pull_catalog._HEADS_SCAN_ROWS`` and
-# ``_HEADS_READ_OPCODES`` (measured 2026-12-20: 50,000 PRs GROUP BY author takes 22.5 ms and
-# ~1.24M opcodes, exceeding default 100k).
+# ``_HEADS_READ_OPCODES`` (measured 2026-12-21 on a 250,000-PR SQLite catalog: scanning the
+# newest 50,000 rows via ``ORDER BY number DESC LIMIT ?`` takes ~433k opcodes and ~29 ms,
+# ``O(_CONTRIBUTOR_PULLS_SCAN_ROWS)`` independent of total catalog size).
 _CONTRIBUTOR_PULLS_SCAN_ROWS: Final = 50_000
 _CONTRIBUTOR_READ_OPCODES: Final = 2_000_000
 _RECENT_PULLS_DEFAULT_LIMIT: Final = 10
@@ -161,6 +171,9 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+type SafeHttpUrl = Annotated[str | None, BeforeValidator(safe_http_url)]
+
+
 class ContributorProfile(_Model):
     """Normalized GitHub user profile persisted in ``contributor_profiles.payload_json``."""
 
@@ -173,8 +186,8 @@ class ContributorProfile(_Model):
     bio: str | None = None
     company: str | None = None
     location: str | None = None
-    website_url: str | None = None
-    html_url: str | None = None
+    website_url: SafeHttpUrl = None
+    html_url: SafeHttpUrl = None
     followers: int | None = Field(default=None, ge=0)
     public_repos: int | None = Field(default=None, ge=0)
     created_at: UtcTimestamp | None = None
@@ -282,8 +295,9 @@ def _clear_caches_for_source(home: str, _slug: str) -> None:
 
 
 def forget() -> None:
-    """Forget every unwritten outcome remembered by this process; for tests."""
+    """Forget every unwritten outcome and tracked login key remembered by this process; for tests."""
     _UNWRITTEN.clear()
+    _ACTIVE_LOGIN_KEYS.clear()
 
 
 def contributors_job_key(source: str) -> str:
@@ -407,7 +421,7 @@ def build_commit_profiles_query(count: int) -> str:
         raise ValueError(f"commit batch size must be 1..{CONTRIBUTOR_PROFILE_BATCH_SIZE}")
     var_defs = ", ".join(f"$o{i}: GitObjectID!" for i in range(count))
     aliases = "\n".join(
-        f"    c{i}: object(oid: $o{i}) {{ ... on Commit {{ oid author {{ email name user {{ ...ContributorUserFields }} }} }} }}"
+        f"    c{i}: object(oid: $o{i}) {{ ... on Commit {{ oid author {{ email user {{ ...ContributorUserFields }} }} }} }}"
         for i in range(count)
     )
     return (
@@ -599,27 +613,44 @@ def parse_user_profiles(
     expected_login: str,
     fetched_at: str,
     repository_id: str | None = None,
-) -> dict[str, tuple[ContributorProfile, str, str]]:
-    """Validate and project a ``ContributorUserProfiles`` GraphQL ``data`` payload."""
+) -> tuple[dict[str, tuple[ContributorProfile, str, str]], dict[str, tuple[str, str]]]:
+    """Validate and project a ``ContributorUserProfiles`` GraphQL ``data`` payload.
+
+    Returns ``(profiles_by_cf, absent_by_cf)`` where *absent_by_cf* holds requested logins
+    that GitHub resolved to ``null`` or a non-``User`` ``repositoryOwner`` (deleted accounts,
+    bots, organizations, or renamed handles) so callers can persist TTL'd negative-cache
+    tombstones (``payload_json = ""``) and avoid burning GraphQL points on repeat visits.
+    """
     _verify_viewer_and_repository(data, expected_login=expected_login, repository_id=repository_id)
     profiles_by_cf: dict[str, tuple[ContributorProfile, str, str]] = {}
-    for idx in range(len(requested_logins)):
-        raw_owner = data.get(f"u{idx}")
-        if raw_owner is None or not isinstance(raw_owner, Mapping):
-            # Deleted, renamed, bot, or unknown handle: cleanly ignored.
+    absent_by_cf: dict[str, tuple[str, str]] = {}
+    for idx, req_login in enumerate(requested_logins):
+        alias = f"u{idx}"
+        if alias not in data:
+            continue
+        raw_owner = data.get(alias)
+        if raw_owner is None:
+            # Deleted, renamed, bot, or unknown handle: negative-cache with TTL.
+            absent_by_cf[req_login.casefold()] = (req_login, fetched_at)
+            continue
+        if not isinstance(raw_owner, Mapping):
             continue
         typename = raw_owner.get("__typename")
         if typename is not None and typename != "User":
+            absent_by_cf[req_login.casefold()] = (req_login, fetched_at)
             continue
         profile = parse_user_profile(raw_owner)
         if profile is None:
             continue
-        profiles_by_cf[profile.login.casefold()] = (
+        profile_cf = profile.login.casefold()
+        profiles_by_cf[profile_cf] = (
             profile,
             compute_profile_revision(profile),
             fetched_at,
         )
-    return profiles_by_cf
+        if profile_cf != req_login.casefold():
+            absent_by_cf[req_login.casefold()] = (req_login, fetched_at)
+    return profiles_by_cf, absent_by_cf
 
 
 # ── SQLite WAL storage and read-only snapshot projection ──────────────────────
@@ -677,6 +708,38 @@ def _latest_op(ops: Sequence[_ContributorsRefreshOp]) -> _ContributorsRefreshOp 
     return max(ops, key=lambda op: (op.observed_at, op.seq, op.stamp.at))
 
 
+def _pick_longest_active_hold(
+    stamps: Sequence[PullRefreshStamp], *, now: datetime
+) -> PullRefreshStamp | None:
+    """Return the active rate-limit hold with the latest ``reset_at``, or ``None``."""
+    holding = [stamp for stamp in stamps if pull_list.rate_limit_holds(stamp, now=now)]
+    if not holding:
+        return None
+    return max(
+        holding,
+        key=lambda stamp: (
+            pull_list.parse_stamp(stamp.reset_at) if stamp.reset_at is not None else now,
+            stamp.at,
+        ),
+    )
+
+
+def _active_durable_hold(
+    ops: Sequence[_ContributorsRefreshOp], *, now: datetime
+) -> PullRefreshStamp | None:
+    return _pick_longest_active_hold([op.stamp for op in ops], now=now)
+
+
+def _active_rate_hold(
+    ops: Sequence[_ContributorsRefreshOp], *, home: Path, source: str, now: datetime
+) -> PullRefreshStamp | None:
+    candidates = [op.stamp for op in ops]
+    unwritten = _UNWRITTEN.last_refresh(home, source, None)
+    if unwritten is not None:
+        candidates.append(unwritten)
+    return _pick_longest_active_hold(candidates, now=now)
+
+
 def _row_status(number: int, head: object, observed_at: object, body: object) -> PullStatus | None:
     if not isinstance(body, str):
         return None
@@ -712,7 +775,12 @@ def _read_snapshot_in_tx(
 ) -> ContributorsSnapshot:
     ops = _select_refresh_ops(db, source=source) if version >= 5 else []
     latest_op = _latest_op(ops)
-    durable_stamp = latest_op.stamp if latest_op is not None else None
+    active_hold = _active_durable_hold(ops, now=pull_list.utc_now())
+    durable_stamp = (
+        active_hold
+        if active_hold is not None
+        else (latest_op.stamp if latest_op is not None else None)
+    )
     latest_reader_op = _latest_op([op for op in ops if op.stamp.reader is not None])
     durable_reader = latest_reader_op.stamp.reader if latest_reader_op is not None else None
 
@@ -773,6 +841,7 @@ def _read_snapshot_in_tx(
                 continue
             if status == "resolved" and isinstance(attr_login, str) and attr_login:
                 attributions_by_oid[oid] = attr_login
+                canonical_case.setdefault(attr_login.casefold(), attr_login)
                 if isinstance(email_hash, str):
                     git_id = git_id_from_email_hash(email_hash)
                     if git_id is not None and git_id not in attributions_by_git_id:
@@ -798,6 +867,7 @@ def _read_snapshot_in_tx(
         for _row_login, payload_json, fetched_at in profile_rows:
             if (
                 not isinstance(payload_json, str)
+                or not payload_json
                 or not isinstance(fetched_at, str)
                 or len(payload_json.encode("utf-8")) > _MAX_PROFILE_PAYLOAD_BYTES
             ):
@@ -820,122 +890,146 @@ def _read_snapshot_in_tx(
         and active_reader is not None
         and checkpoint.reader == active_reader
     ):
-        if login is not None:
-            # Collation MUST sit on the column (``author COLLATE NOCASE IN (?)``) so SQLite
-            # uses ``SEARCH pulls USING INDEX pulls_author_number (author=?)``.
-            count_rows = db.execute(
-                "SELECT "
-                "  author, "
-                "  COUNT(*), "
-                "  SUM(CASE WHEN state = 'open' THEN 1 ELSE 0 END), "
-                "  SUM(CASE WHEN state = 'closed' AND merged_at IS NOT NULL THEN 1 ELSE 0 END), "
-                "  SUM(CASE WHEN state = 'closed' AND merged_at IS NULL THEN 1 ELSE 0 END) "
-                "FROM pulls "
-                "WHERE author COLLATE NOCASE IN (?) "
-                "GROUP BY author COLLATE NOCASE",
-                (login,),
-            ).fetchall()
-        else:
-            pulls_limited = checkpoint.cached["all"] > _CONTRIBUTOR_PULLS_SCAN_ROWS
-            oldest = 1
-            if pulls_limited:
-                cutoff = db.execute(
-                    "SELECT number FROM pulls ORDER BY number DESC LIMIT 1 OFFSET ?",
-                    (_CONTRIBUTOR_PULLS_SCAN_ROWS - 1,),
-                ).fetchone()
-                if cutoff is not None and type(cutoff[0]) is int:
-                    oldest = cutoff[0]
-            count_rows = db.execute(
-                "SELECT "
-                "  author, "
-                "  COUNT(*), "
-                "  SUM(CASE WHEN state = 'open' THEN 1 ELSE 0 END), "
-                "  SUM(CASE WHEN state = 'closed' AND merged_at IS NOT NULL THEN 1 ELSE 0 END), "
-                "  SUM(CASE WHEN state = 'closed' AND merged_at IS NULL THEN 1 ELSE 0 END) "
-                "FROM pulls "
-                "WHERE number >= ? AND author != '' "
-                "GROUP BY author COLLATE NOCASE",
-                (oldest,),
-            ).fetchall()
-
-        for author, total_c, open_c, merged_c, closed_c in count_rows:
-            if not isinstance(author, str) or not author:
-                continue
-            key = canonical_case.get(author.casefold(), author)
-            pulls_by_login[key] = {
-                "open": int(open_c or 0),
-                "merged": int(merged_c or 0),
-                "closed": int(closed_c or 0),
-                "total": int(total_c or 0),
-                "reviews": None,
-            }
-
-        if login is not None:
-            recent_raw = db.execute(
-                "SELECT number, body FROM pulls "
-                "WHERE author = ? COLLATE NOCASE "
-                "ORDER BY number DESC LIMIT ?",
-                (login, recent_limit),
-            ).fetchall()
-            parsed_rows: list[PullListRow] = []
-            for number, body in recent_raw:
-                if not isinstance(body, str):
-                    continue
-                try:
-                    row = PullListRow.model_validate_json(body)
-                except (ValueError, ValidationError):
-                    continue
-                if row.number == number:
-                    parsed_rows.append(row)
-
-            statuses: dict[int, PullStatus] = {}
-            scan_stamp = _read_scan_stamp_in_tx(db) if version >= 5 and parsed_rows else None
-            if parsed_rows:
-                numbers = tuple(row.number for row in parsed_rows)
-                placeholders = ",".join("?" for _ in numbers)
-                for num, head, obs_at, status_body in db.execute(
-                    "SELECT number, head, observed_at, body FROM pull_status "
-                    f"WHERE number IN ({placeholders})",
-                    numbers,
-                ):
-                    if type(num) is int:
-                        parsed_status = _row_status(num, head, obs_at, status_body)
-                        if parsed_status is not None:
-                            statuses[num] = parsed_status
-
-            for row in parsed_rows:
-                shown_state = derive_pull_request_state(
-                    state=row.state, draft=row.draft, merged_at=row.merged_at
-                )
-                readiness_wire: dict[str, Any] | None = None
-                kept_status = statuses.get(row.number)
-                if (
-                    kept_status is not None
-                    and not unscanned(kept_status, scan_stamp)
-                    and row.head_oid is not None
-                    and describes(kept_status, head=row.head_oid, base_ref=row.base_ref)
-                ):
-                    verdict = readiness(
-                        state=shown_state,
-                        head=row.head_oid,
-                        base_ref=row.base_ref,
-                        status=kept_status,
-                        html_url=f"{source}/pull/{row.number}",
-                    )
-                    if verdict is not None:
-                        readiness_wire = verdict.model_dump(mode="json")
-                recent_pulls.append(
-                    {
-                        "number": row.number,
-                        "title": row.title,
-                        "state": shown_state,
-                        "href": f"/pull/{row.number}",
-                        "created_at": row.created_at,
-                        "updated_at": row.updated_at,
-                        "merged_at": row.merged_at,
-                        "readiness": readiness_wire,
+        try:
+            if login is not None:
+                # Collation MUST sit on the column (``author COLLATE NOCASE IN (?)``) so SQLite
+                # uses ``SEARCH pulls USING INDEX pulls_author_number (author=?)``.
+                count_rows = db.execute(
+                    "SELECT "
+                    "  MIN(author), "
+                    "  COUNT(*), "
+                    "  SUM(CASE WHEN state = 'open' THEN 1 ELSE 0 END), "
+                    "  SUM(CASE WHEN state = 'closed' AND merged_at IS NOT NULL THEN 1 ELSE 0 END), "
+                    "  SUM(CASE WHEN state = 'closed' AND merged_at IS NULL THEN 1 ELSE 0 END) "
+                    "FROM pulls "
+                    "WHERE author COLLATE NOCASE IN (?) "
+                    "GROUP BY author COLLATE NOCASE",
+                    (login,),
+                ).fetchall()
+                for author, total_c, open_c, merged_c, closed_c in count_rows:
+                    if not isinstance(author, str) or not author:
+                        continue
+                    key = canonical_case.get(author.casefold(), author)
+                    pulls_by_login[key] = {
+                        "open": int(open_c or 0),
+                        "merged": int(merged_c or 0),
+                        "closed": int(closed_c or 0),
+                        "total": int(total_c or 0),
+                        "reviews": None,
                     }
-                )
+            else:
+                # Strictly O(_CONTRIBUTOR_PULLS_SCAN_ROWS) reverse primary-key scan:
+                # avoids SQLite's O(N) full scan over ``pulls_author_number`` on GROUP BY.
+                pulls_limited = checkpoint.cached["all"] > _CONTRIBUTOR_PULLS_SCAN_ROWS
+                counts_by_cf: dict[str, list[int]] = {}
+                fallback_case: dict[str, str] = {}
+                for author, state, is_merged in db.execute(
+                    "SELECT author, state, merged_at IS NOT NULL "
+                    "FROM pulls "
+                    "ORDER BY number DESC LIMIT ?",
+                    (_CONTRIBUTOR_PULLS_SCAN_ROWS,),
+                ):
+                    if not isinstance(author, str) or not author:
+                        continue
+                    cf = author.casefold()
+                    bucket = counts_by_cf.get(cf)
+                    if bucket is None:
+                        bucket = [0, 0, 0, 0]
+                        counts_by_cf[cf] = bucket
+                        fallback_case[cf] = author
+                    elif author < fallback_case[cf]:
+                        fallback_case[cf] = author
+                    bucket[0] += 1
+                    if state == "open":
+                        bucket[1] += 1
+                    elif state == "closed":
+                        if is_merged:
+                            bucket[2] += 1
+                        else:
+                            bucket[3] += 1
+                for cf, (total_c, open_c, merged_c, closed_c) in counts_by_cf.items():
+                    key = canonical_case.get(cf, fallback_case[cf])
+                    pulls_by_login[key] = {
+                        "open": open_c,
+                        "merged": merged_c,
+                        "closed": closed_c,
+                        "total": total_c,
+                        "reviews": None,
+                    }
+
+            if login is not None:
+                recent_raw = db.execute(
+                    "SELECT number, body FROM pulls "
+                    "WHERE author = ? COLLATE NOCASE "
+                    "ORDER BY number DESC LIMIT ?",
+                    (login, recent_limit),
+                ).fetchall()
+                parsed_rows: list[PullListRow] = []
+                for number, body in recent_raw:
+                    if not isinstance(body, str):
+                        continue
+                    try:
+                        row = PullListRow.model_validate_json(body)
+                    except (ValueError, ValidationError):
+                        continue
+                    if row.number == number:
+                        parsed_rows.append(row)
+
+                statuses: dict[int, PullStatus] = {}
+                scan_stamp = _read_scan_stamp_in_tx(db) if version >= 5 and parsed_rows else None
+                if parsed_rows:
+                    numbers = tuple(row.number for row in parsed_rows)
+                    placeholders = ",".join("?" for _ in numbers)
+                    for num, head, obs_at, status_body in db.execute(
+                        "SELECT number, head, observed_at, body FROM pull_status "
+                        f"WHERE number IN ({placeholders})",
+                        numbers,
+                    ):
+                        if type(num) is int:
+                            parsed_status = _row_status(num, head, obs_at, status_body)
+                            if parsed_status is not None:
+                                statuses[num] = parsed_status
+
+                for row in parsed_rows:
+                    shown_state = derive_pull_request_state(
+                        state=row.state, draft=row.draft, merged_at=row.merged_at
+                    )
+                    readiness_wire: dict[str, Any] | None = None
+                    kept_status = statuses.get(row.number)
+                    if (
+                        kept_status is not None
+                        and not unscanned(kept_status, scan_stamp)
+                        and row.head_oid is not None
+                        and describes(kept_status, head=row.head_oid, base_ref=row.base_ref)
+                    ):
+                        verdict = readiness(
+                            state=shown_state,
+                            head=row.head_oid,
+                            base_ref=row.base_ref,
+                            status=kept_status,
+                            html_url=f"{source}/pull/{row.number}",
+                        )
+                        if verdict is not None:
+                            readiness_wire = verdict.model_dump(mode="json")
+                    recent_pulls.append(
+                        {
+                            "number": row.number,
+                            "title": row.title,
+                            "state": shown_state,
+                            "href": f"/pull/{row.number}",
+                            "created_at": row.created_at,
+                            "updated_at": row.updated_at,
+                            "merged_at": row.merged_at,
+                            "readiness": readiness_wire,
+                        }
+                    )
+        except sqlite3.OperationalError as exc:
+            if "interrupted" not in str(exc).lower():
+                raise
+            # Degrade pulls stats gracefully rather than discarding cached profiles/attributions.
+            pulls_by_login = {}
+            pulls_limited = True
+            recent_pulls = []
 
     return ContributorsSnapshot(
         active_reader=active_reader,
@@ -999,21 +1093,32 @@ def last_refresh(
     return _UNWRITTEN.last_refresh(home, source, durable)
 
 
+def _read_refresh_ops(repository: ListedRepository) -> list[_ContributorsRefreshOp]:
+    def query(
+        db: sqlite3.Connection, version: int, _state: CatalogState | None
+    ) -> list[_ContributorsRefreshOp]:
+        if version < 5:
+            return []
+        return _select_refresh_ops(db, source=repository.source)
+
+    return catalog_read_snapshot(repository.home, repository.slug, query, default=[])
+
+
 def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
-    stamp = _read_latest_stamp(repository)
-    return rate_hold(repository, _UNWRITTEN.last_refresh(repository.home, repository.source, stamp))
+    ops = _read_refresh_ops(repository)
+    own_hold = _active_rate_hold(
+        ops, home=repository.home, source=repository.source, now=pull_list.utc_now()
+    )
+    return rate_hold(repository, own_hold)
 
 
 def _read_latest_stamp(repository: ListedRepository) -> PullRefreshStamp | None:
-    def query(
-        db: sqlite3.Connection, version: int, _state: CatalogState | None
-    ) -> PullRefreshStamp | None:
-        if version < 5:
-            return None
-        op = _latest_op(_select_refresh_ops(db, source=repository.source))
-        return op.stamp if op is not None else None
-
-    return catalog_read_snapshot(repository.home, repository.slug, query, default=None)
+    ops = _read_refresh_ops(repository)
+    active = _active_durable_hold(ops, now=pull_list.utc_now())
+    if active is not None:
+        return active
+    op = _latest_op(ops)
+    return op.stamp if op is not None else None
 
 
 def filter_due_targets(
@@ -1163,11 +1268,13 @@ def publish_contributors(
     reader: str | None,
     attributions: Sequence[CommitAttributionWrite],
     profiles: Sequence[tuple[ContributorProfile, str, str]],
+    absent_logins: Sequence[tuple[str, str]] = (),
     stamp: PullRefreshStamp,
 ) -> bool:
-    """Commit attributions, profiles, and refresh stamp atomically in one WAL transaction."""
+    """Commit attributions, profiles, negative-cache tombstones, and refresh stamp atomically."""
     source_matches(repository)
     serialized_profiles: list[tuple[str, str, str, str]] = []
+    seen_profile_cf: set[str] = set()
     if profiles:
         if not reader:
             raise ValueError("contributor profiles require an authenticated reader")
@@ -1176,32 +1283,50 @@ def publish_contributors(
             if len(payload_json.encode("utf-8")) > _MAX_PROFILE_PAYLOAD_BYTES:
                 raise ValueError("contributor profile exceeds its cache bound")
             serialized_profiles.append((profile.login, rev, payload_json, fetched_at))
+            seen_profile_cf.add(profile.login.casefold())
+    if absent_logins:
+        if not reader:
+            raise ValueError("contributor profile tombstones require an authenticated reader")
+        for login, fetched_at in absent_logins:
+            cf = login.casefold()
+            if cf in seen_profile_cf:
+                continue
+            seen_profile_cf.add(cf)
+            serialized_profiles.append((login, "", "", fetched_at))
     if attributions and not reader:
         raise ValueError("commit attributions require an authenticated reader")
 
     home, slug = repository.home, repository.slug
     op_key = _op_key(reader)
 
-    def apply(db: sqlite3.Connection) -> bool:
+    def apply(db: sqlite3.Connection) -> tuple[bool, bool]:
         source_matches(repository)
         all_ops = _select_refresh_ops(db, source=repository.source)
         max_seq = max((op.seq for op in all_ops), default=0)
         existing_op = _select_refresh_op(db, key=op_key, source=repository.source)
-        existing_stamp = existing_op.stamp if existing_op is not None else None
-        held = _UNWRITTEN.last_refresh(home, repository.source, existing_stamp)
         now_utc = pull_list.utc_now()
         active_rate_hold = stamp.outcome == "rate_limited" and pull_list.rate_limit_holds(
             stamp, now=now_utc
         )
-        if pull_list.rate_limit_holds(held, now=now_utc) and not active_rate_hold:
-            return False
+        # Refuse non-rate-limit writes while ANY contributors_refresh* op (including bare
+        # reader=None holds) or _UNWRITTEN carries an active rate-limit hold.
+        existing_active_hold = _active_rate_hold(
+            all_ops, home=home, source=repository.source, now=now_utc
+        )
+        if existing_active_hold is not None and not active_rate_hold:
+            return False, False
         if (
-            existing_op is not None
-            and not active_rate_hold
-            and _is_strictly_newer_timestamp(existing_op.observed_at, stamp.at)
+            active_rate_hold
+            and existing_op is not None
+            and pull_list.rate_limit_holds(existing_op.stamp, now=now_utc)
+            and existing_op.stamp.reset_at is not None
+            and stamp.reset_at is not None
+            and _is_strictly_newer_timestamp(existing_op.stamp.reset_at, stamp.reset_at)
         ):
-            return False
+            # Never shorten an existing active rate-limit hold on the same op key.
+            return False, False
 
+        rows_written = 0
         if reader is not None:
             for attr in attributions:
                 prior_attr = db.execute(
@@ -1229,19 +1354,21 @@ def publish_contributors(
                         attr.resolved_at,
                     ),
                 )
+                rows_written += 1
 
             for login, rev, payload_json, fetched_at in serialized_profiles:
                 prior_profile = db.execute(
-                    "SELECT source, observed_at FROM contributor_profiles "
+                    "SELECT source, observed_at, payload_json FROM contributor_profiles "
                     "WHERE reader = ? AND login = ? COLLATE NOCASE",
                     (reader, login),
                 ).fetchone()
-                if (
-                    prior_profile is not None
-                    and prior_profile[0] == repository.source
-                    and _is_strictly_newer_timestamp(str(prior_profile[1]), fetched_at)
-                ):
-                    continue
+                if prior_profile is not None and prior_profile[0] == repository.source:
+                    prior_at = str(prior_profile[1])
+                    prior_payload = str(prior_profile[2])
+                    if _is_strictly_newer_timestamp(prior_at, fetched_at):
+                        continue
+                    if not payload_json and prior_payload and prior_at == fetched_at:
+                        continue
                 db.execute(
                     "INSERT OR REPLACE INTO contributor_profiles("
                     "reader, login, source, revision, payload_json, fetched_at, observed_at"
@@ -1256,24 +1383,32 @@ def publish_contributors(
                         fetched_at,
                     ),
                 )
+                rows_written += 1
 
-        observed_at = (
-            existing_op.observed_at
-            if existing_op is not None
-            and _is_strictly_newer_timestamp(existing_op.observed_at, stamp.at)
-            else stamp.at
-        )
-        new_op = _ContributorsRefreshOp(
-            source=repository.source,
-            stamp=stamp,
-            observed_at=observed_at,
-            seq=max_seq + 1,
-        )
-        upsert_repo_op(db, op_key, new_op.model_dump_json())
-        return True
+        op_updated = False
+        if (
+            existing_op is None
+            or active_rate_hold
+            or not _is_strictly_newer_timestamp(existing_op.observed_at, stamp.at)
+        ):
+            observed_at = stamp.at
+            if active_rate_hold:
+                for op in all_ops:
+                    if _is_strictly_newer_timestamp(op.observed_at, observed_at):
+                        observed_at = op.observed_at
+            new_op = _ContributorsRefreshOp(
+                source=repository.source,
+                stamp=stamp,
+                observed_at=observed_at,
+                seq=max_seq + 1,
+            )
+            upsert_repo_op(db, op_key, new_op.model_dump_json())
+            op_updated = True
 
-    committed = catalog_write_tx(home, slug, apply, source_label=repository.source)
-    if committed:
+        return (op_updated or rows_written > 0), op_updated
+
+    committed, op_updated = catalog_write_tx(home, slug, apply, source_label=repository.source)
+    if op_updated:
         _UNWRITTEN.written(repository)
     return committed
 
@@ -1332,6 +1467,7 @@ async def refresh_contributors(
             known_id = await asyncio.to_thread(_known_repository_id, repository)
             attributions: list[CommitAttributionWrite] = []
             profiles_by_cf: dict[str, tuple[ContributorProfile, str, str]] = {}
+            absent_by_cf: dict[str, tuple[str, str]] = {}
 
             if due_oids:
                 await _check_hold(repository)
@@ -1372,7 +1508,7 @@ async def refresh_contributors(
                     now=pull_list.utc_now(),
                 )
                 user_now = utc_stamp(pull_list.utc_now())
-                fetched_profiles = parse_user_profiles(
+                fetched_profiles, fetched_absent = parse_user_profiles(
                     user_data,
                     requested_logins=remaining_logins,
                     expected_login=login,
@@ -1380,6 +1516,7 @@ async def refresh_contributors(
                     repository_id=known_id,
                 )
                 profiles_by_cf.update(fetched_profiles)
+                absent_by_cf.update(fetched_absent)
 
         now = utc_stamp(pull_list.utc_now())
         stamp = PullRefreshStamp(outcome="succeeded", at=now, reader=reader)
@@ -1390,6 +1527,7 @@ async def refresh_contributors(
                 reader=reader,
                 attributions=attributions,
                 profiles=list(profiles_by_cf.values()),
+                absent_logins=list(absent_by_cf.values()),
                 stamp=stamp,
             )
         )
@@ -1447,6 +1585,37 @@ def compute_contributors_revision(
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _prune_live_login_keys(coordinator: RefreshCoordinator, source: str) -> set[str]:
+    tracked = _ACTIVE_LOGIN_KEYS.get(coordinator)
+    if not tracked:
+        return set()
+    keys = tracked.get(source)
+    if not keys:
+        return set()
+    live = {key for key in keys if coordinator.running(key)}
+    if live:
+        tracked[source] = live
+        return live
+    tracked.pop(source, None)
+    if not tracked:
+        _ACTIVE_LOGIN_KEYS.pop(coordinator, None)
+    return set()
+
+
+def _release_login_key(coordinator: RefreshCoordinator, source: str, key: str) -> None:
+    tracked = _ACTIVE_LOGIN_KEYS.get(coordinator)
+    if not tracked:
+        return
+    keys = tracked.get(source)
+    if not keys:
+        return
+    keys.discard(key)
+    if not keys:
+        tracked.pop(source, None)
+    if not tracked:
+        _ACTIVE_LOGIN_KEYS.pop(coordinator, None)
+
+
 def _is_refreshing(
     coordinator: RefreshCoordinator | None, source: str, *, login: str | None = None
 ) -> bool:
@@ -1456,18 +1625,7 @@ def _is_refreshing(
         return True
     if login is not None:
         return coordinator.running(contributors_login_job_key(source, login))
-    tracked = _ACTIVE_LOGIN_KEYS.get(coordinator)
-    if not tracked:
-        return False
-    keys = tracked.get(source)
-    if not keys:
-        return False
-    live = {key for key in keys if coordinator.running(key)}
-    if live:
-        tracked[source] = live
-        return True
-    tracked.pop(source, None)
-    return False
+    return bool(_prune_live_login_keys(coordinator, source))
 
 
 def contributors_view(app: Any, *, login: str | None = None) -> ContributorsView:
@@ -1589,7 +1747,7 @@ def envelope_etag(envelope: ContributorsEnvelope) -> str:
 
 def start_refresh(
     view: ContributorsView, ask: ContributorsRefreshRequest, *, wanted: bool
-) -> Literal["started", "joined", "not_due"]:
+) -> Literal["started", "joined", "not_due", "too_many"]:
     """Start or join the single-flight contributor refresh job in the coordinator."""
     repository, coordinator = view.repository, view.coordinator
     assert repository is not None and coordinator is not None
@@ -1605,6 +1763,10 @@ def start_refresh(
         return "joined"
     if not wanted:
         return "not_due"
+    if is_targeted:
+        live = _prune_live_login_keys(coordinator, repository.source)
+        if len(live) >= MAX_CONTRIBUTOR_LOGIN_JOBS:
+            return "too_many"
     slot = coordinator.selected_slot() if ask.bypasses_floor else coordinator.slot()
     started = coordinator.start(
         key,
@@ -1621,12 +1783,31 @@ def start_refresh(
     )
     if started == "started" and is_targeted:
         _ACTIVE_LOGIN_KEYS.setdefault(coordinator, {}).setdefault(repository.source, set()).add(key)
+        task = coordinator.job(key)
+        if task is not None:
+            coord_ref = weakref.ref(coordinator)
+
+            def _on_done(
+                _done: asyncio.Task[None],
+                *,
+                ref: weakref.ReferenceType[RefreshCoordinator] = coord_ref,
+                src: str = repository.source,
+                job_key: str = key,
+            ) -> None:
+                live_coord = ref()
+                if live_coord is not None:
+                    _release_login_key(live_coord, src, job_key)
+
+            task.add_done_callback(_on_done)
+        else:
+            _release_login_key(coordinator, repository.source, key)
     return started
 
 
 __all__ = [
     "CONTRIBUTORS_ROUTE",
     "MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES",
+    "MAX_CONTRIBUTOR_LOGIN_JOBS",
     "CommitAttributionWrite",
     "ContributorProfile",
     "ContributorsEnvelope",
@@ -1635,6 +1816,7 @@ __all__ = [
     "ContributorsRequestError",
     "ContributorsSnapshot",
     "ContributorsView",
+    "SafeHttpUrl",
     "build_commit_profiles_query",
     "build_contributors_envelope",
     "build_user_profiles_query",

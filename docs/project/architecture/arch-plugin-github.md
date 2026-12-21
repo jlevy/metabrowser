@@ -1179,29 +1179,39 @@ read-only caches.
   `build_user_profiles_query` looks up up to `CONTRIBUTOR_PROFILE_BATCH_SIZE` logins
   through `repositoryOwner(login:)` so deleted, bot, or organization handles return null
   or a non-user type instead of aborting the batch.
-  Both queries verify `viewer.login` and `asked_repository`, sanitize `websiteUrl` and
-  `url` via `safe_http_url`, normalize avatar URLs at both sizes in `avatars.py`
+  Null and non-user handles are negatively cached as empty-payload tombstones
+  (`payload_json = ""`) in `contributor_profiles` for `CONTRIBUTOR_PROFILES_TTL_S` so
+  repeat visits reach `200` `not_due` without spending GraphQL points while reads skip
+  tombstones cleanly. Both queries verify `viewer.login` and `asked_repository`, validate
+  `website_url` and `html_url` on both write and cache read via `SafeHttpUrl`
+  (`safe_http_url`), normalize avatar URLs at both sizes in `avatars.py`
   (`AVATAR_SIZES`, `AvatarUrl80`), bound text fields by JSON-escaped size, and commit
-  atomically with monotonic `observed_at` and `resolved_at` guards.
+  atomically with per-row monotonic `observed_at` and `resolved_at` guards so concurrent
+  batch and targeted-login commits preserve disjoint rows while any active
+  `rate_limited` hold across `contributors_refresh*` blocks non-rate-limit writes.
 - **Reads never ask GitHub.** `GET contributors` (with optional `login` and
   `recent_limit`) reads strictly from disk or in-process unwritten state with zero
   filesystem side effects on quiescent or read-only caches (including un-upgraded v6 and
-  v7 catalogs). It joins cached pull-request counts directly from `pulls` over the
-  `pulls_author_number` index (`WHERE author COLLATE NOCASE IN (?)`, bounded by
-  `_CONTRIBUTOR_PULLS_SCAN_ROWS` with `pulls_limited`, `reviews: null`, and cached
-  `pull_status` readiness on `recent_pulls`), computes a content-derived SHA-256
-  `revision` excluding `fetched_at` and `stale`, and serves a scoped ETag
-  (`envelope_etag`).
+  v7 catalogs). Scoped `?login=` reads join cached pull-request counts over the
+  `pulls_author_number` index (`WHERE author COLLATE NOCASE IN (?)`), while unscoped
+  reads scan at most `_CONTRIBUTOR_PULLS_SCAN_ROWS` rows in primary-key descending order
+  (`ORDER BY number DESC LIMIT ?`, independent of catalog size) with `pulls_limited`,
+  deterministic author-case fallback (`MIN(author)`), `reviews: null`, and cached
+  `pull_status` readiness on `recent_pulls`; an interrupted `pulls` query degrades to
+  `pulls_by_login: {}` and `pulls_limited: true` without discarding cached attributions
+  or profiles. It computes a content-derived SHA-256 `revision` excluding `fetched_at`
+  and `stale`, and serves a scoped ETag (`envelope_etag`).
 - **Pre-filtered refresh and dedicated profile clicks.** `POST contributors-refresh`
   accepts a closed JSON body (`sample_oids`, `logins`, `retry`, `speculative`) up to
   `MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES`. It skips immutable `resolved` OIDs, skips
-  `unlinked` OIDs and fresh profiles within `CONTRIBUTOR_PROFILES_TTL_S` unless `retry`
-  is true, and answers `200` `not_due` without spending GraphQL points when every target
-  is already satisfied.
+  `unlinked` OIDs and fresh profiles or tombstones within `CONTRIBUTOR_PROFILES_TTL_S`
+  unless `retry` is true, and answers `200` `not_due` without spending GraphQL points
+  when every target is already satisfied.
   Batch refreshes run under `contributors_job_key`, while targeted single-profile
   requests (`logins` of length 1 with no `sample_oids`) use a dedicated per-login
-  coordinator key (`contributors_login_job_key`) and `readers_own` budget so clicking a
-  contributor never waits behind background batches.
+  coordinator key (`contributors_login_job_key`), capped at `MAX_CONTRIBUTOR_LOGIN_JOBS`
+  (`429` `too_many`), and `readers_own` budget so clicking a contributor never waits
+  behind background batches.
 
 ## Background Prefetch
 

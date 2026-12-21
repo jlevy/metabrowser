@@ -77,6 +77,10 @@ _TOO_MANY: Final = {
     "error": "too many pull requests are being fetched; try again when one has finished",
     "code": "too_many",
 }
+_TOO_MANY_CONTRIBUTORS: Final = {
+    "error": "too many contributor profiles are being fetched; try again when one has finished",
+    "code": "too_many",
+}
 
 
 async def _resolve(request: Request) -> None:
@@ -1465,8 +1469,9 @@ async def contributors_refresh_handler(request: Request) -> Response:
     ``logins`` (up to 20 GitHub logins), ``retry`` (bool), and ``speculative`` (bool),
     bounded at :data:`MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES` (4096 bytes) so 20 SHA-256
     OIDs and 20 logins fit comfortably. ``202`` started or joined the job and names
-    ``status_route``; ``200`` says nothing was due; ``409`` with ``not_github`` on a
-    non-GitHub root.
+    ``status_route``; ``200`` says nothing was due; ``429`` with ``too_many`` refuses
+    another targeted single-profile click once :data:`MAX_CONTRIBUTOR_LOGIN_JOBS` are
+    already running; ``409`` with ``not_github`` on a non-GitHub root.
     """
 
     from metabrowser.builtin_plugins.github import gh_lanes
@@ -1507,18 +1512,17 @@ async def contributors_refresh_handler(request: Request) -> Response:
     ):
         started = start_refresh(view, ask, wanted=wanted)
     after = contributors_view(request.app)
-    if not after.refreshing:
+    if started not in {"not_due", "too_many"} and not after.refreshing:
         found = await asyncio.to_thread(read_contributors_snapshot, after.repository)
     envelope = build_contributors_envelope(after, found)
-    return JSONResponse(
-        {
-            "refresh": started,
-            "contributors": dict(envelope),
-            "status_route": CONTRIBUTORS_ROUTE,
-        },
-        status_code=200 if started == "not_due" else 202,
-        headers=_NO_STORE,
-    )
+    answer: dict[str, Any] = {
+        "refresh": started,
+        "contributors": dict(envelope),
+        "status_route": CONTRIBUTORS_ROUTE,
+    }
+    if started == "too_many":
+        answer.update(_TOO_MANY_CONTRIBUTORS)
+    return JSONResponse(answer, status_code=_REFRESH_STATUS[started], headers=_NO_STORE)
 
 
 async def cache_clear_handler(request: Request) -> JSONResponse:

@@ -2038,42 +2038,6 @@ def catalog_read_v7[T](
         return default
 
 
-def _read_v8_strict[T](
-    home: Path, slug: str, fn: Callable[[sqlite3.Connection], T], *, read_opcodes: int = 100_000
-) -> T:
-    """Run *fn* read-only on a v8+ catalog; raise ``FileNotFoundError`` if absent or ``< v8``."""
-
-    def query(db: sqlite3.Connection) -> T:
-        db.execute("BEGIN")
-        _state(db, allow_previous=True)
-        version = db.execute("PRAGMA main.user_version").fetchone()[0]
-        if type(version) is not int or version < 8:
-            raise FileNotFoundError("the catalog has not upgraded to contributors tables yet")
-        return fn(db)
-
-    return _read(home, slug, query, read_opcodes=read_opcodes)
-
-
-def catalog_read_v8[T](
-    home: Path,
-    slug: str,
-    fn: Callable[[sqlite3.Connection], T],
-    *,
-    default: T,
-    strict: bool = False,
-    read_opcodes: int = 100_000,
-) -> T:
-    """Run *fn* read-only on v8 tables with zero disk mutations; return *default* if absent."""
-    try:
-        return _read_v8_strict(home, slug, fn, read_opcodes=read_opcodes)
-    except FileNotFoundError:
-        return default
-    except (PrivateStorageError, OSError, sqlite3.Error, ValueError):
-        if strict:
-            raise
-        return default
-
-
 def catalog_read_snapshot[T](
     home: Path,
     slug: str,

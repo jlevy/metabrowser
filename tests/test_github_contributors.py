@@ -28,8 +28,10 @@ from metabrowser.builtin_plugins.github import (
 )
 from metabrowser.builtin_plugins.github.contributors import (
     CONTRIBUTORS_ROUTE,
+    MAX_CONTRIBUTOR_LOGIN_JOBS,
     MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES,
     CommitAttributionWrite,
+    ContributorProfile,
     ContributorsRefreshRequest,
     ContributorsView,
     build_commit_profiles_query,
@@ -205,6 +207,8 @@ def test_graphql_queries_are_admitted_and_use_repository_owner() -> None:
         assert gh._is_one_read_only_query(q_users) is True  # pyright: ignore[reportPrivateUsage]
         assert "repositoryOwner(login:" in q_users
         assert "user(login:" not in q_users
+        assert "author { email user {" in q_commits
+        assert "email name user" not in q_commits
     for bad in (0, CONTRIBUTOR_PROFILE_BATCH_SIZE + 1):
         with pytest.raises(ValueError):
             build_commit_profiles_query(bad)
@@ -617,6 +621,62 @@ def test_repository_owner_handles_deleted_bot_and_org_without_aborting_batch(
     assert env["state"] == "current"
     assert sorted(env["profiles"]) == ["maintainer", "octocat"]
 
+    # Negative-cache tombstones (payload_json == "") are persisted for deleted/bot/org handles:
+    # immediate automatic refresh is not_due (0 gh calls) and tombstones never leak onto wire.
+    assert not refresh_wanted(
+        repository,
+        ContributorsRefreshRequest(
+            logins=("octocat", "deleted-ghost", "dependabot[bot]", "octo-org", "maintainer")
+        ),
+    )
+    assert not refresh_wanted(
+        repository,
+        ContributorsRefreshRequest(logins=("dependabot[bot]",)),
+    )
+    assert contributors_envelope(view, login="dependabot[bot]")["profiles"] == {}
+    asyncio.run(
+        refresh_contributors(
+            repository,
+            logins=("octocat", "deleted-ghost", "dependabot[bot]", "octo-org", "maintainer"),
+        )
+    )
+    assert logged_gh_calls(tmp_path) == []
+
+    # retry=True and TTL expiry still re-probe negatively cached handles (and upgrade them if
+    # GitHub later returns a User).
+    assert refresh_wanted(
+        repository,
+        ContributorsRefreshRequest(logins=("dependabot[bot]",), retry=True),
+    )
+    _later(monkeypatch, CONTRIBUTOR_PROFILES_TTL_S + 5)
+    assert refresh_wanted(
+        repository,
+        ContributorsRefreshRequest(logins=("deleted-ghost",)),
+    )
+    reborn = contributor_user_node("deleted-ghost", name="Reborn User")
+    _gh(tmp_path, monkeypatch, contributor_profiles_entries(users={"deleted-ghost": reborn}))
+    asyncio.run(refresh_contributors(repository, logins=("deleted-ghost",)))
+    after_reborn = contributors_envelope(view)
+    assert "deleted-ghost" in after_reborn["profiles"]
+    assert after_reborn["profiles"]["deleted-ghost"]["name"] == "Reborn User"
+
+
+def test_negative_cache_tombstone_only_repo_stays_absent_and_not_due(
+    repository: ListedRepository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _gh(tmp_path, monkeypatch, contributor_profiles_entries())
+    asyncio.run(refresh_contributors(repository, logins=("dependabot[bot]", "octo-org")))
+    assert len(logged_gh_calls(tmp_path)) == 2
+
+    view = ContributorsView(repository=repository, coordinator=None, refreshing=False)
+    env = contributors_envelope(view)
+    assert env["state"] == "absent"
+    assert env["reason"] == "not_cached"
+    assert env["profiles"] == {}
+    assert not refresh_wanted(
+        repository, ContributorsRefreshRequest(logins=("dependabot[bot]", "octo-org"))
+    )
+
 
 # ── Reader isolation, account_changed, asked_repository, monotonic, clear ─────
 
@@ -889,6 +949,204 @@ def test_publish_contributors_enforces_monotonic_observed_at_and_active_rate_hol
     )
 
 
+def test_publish_contributors_concurrent_batch_and_targeted_click_preserve_disjoint_rows(
+    repository: ListedRepository,
+) -> None:
+    reader = f"gh:{READER}"
+    t0 = utc_stamp(FETCHED_AT)
+    t1 = utc_stamp(FETCHED_AT + timedelta(seconds=1))
+    t2 = utc_stamp(FETCHED_AT + timedelta(seconds=2))
+    prof_maintainer_new = parse_user_profile(contributor_user_node("maintainer", followers=25))
+    prof_maintainer_old = parse_user_profile(contributor_user_node("maintainer", followers=5))
+    prof_octocat = parse_user_profile(contributor_user_node("octocat", followers=42))
+    assert (
+        prof_maintainer_new is not None
+        and prof_maintainer_old is not None
+        and prof_octocat is not None
+    )
+
+    # Fast targeted single-profile click commits at T+1s first.
+    assert publish_contributors(
+        repository,
+        reader=reader,
+        attributions=(),
+        profiles=[(prof_maintainer_new, compute_profile_revision(prof_maintainer_new), t1)],
+        stamp=PullRefreshStamp(outcome="succeeded", at=t1, reader=reader),
+    )
+
+    # Concurrent batch job from T commits disjoint OID_ALICE + octocat AND an older maintainer:
+    # disjoint rows commit, per-row guard keeps newer maintainer, repo_ops stays at T+1s.
+    assert publish_contributors(
+        repository,
+        reader=reader,
+        attributions=[
+            CommitAttributionWrite(
+                oid=OID_ALICE,
+                login="octocat",
+                email_hash=hash_email("alice@example.com"),
+                status="resolved",
+                resolved_at=t0,
+            )
+        ],
+        profiles=[
+            (prof_octocat, compute_profile_revision(prof_octocat), t0),
+            (prof_maintainer_old, compute_profile_revision(prof_maintainer_old), t0),
+        ],
+        stamp=PullRefreshStamp(outcome="succeeded", at=t0, reader=reader),
+    )
+    snap = read_contributors_snapshot(repository)
+    assert snap.attributions_by_oid == {OID_ALICE: "octocat"}
+    assert snap.profiles["octocat"][0].followers == 42
+    assert snap.profiles["maintainer"][0].followers == 25
+    assert snap.durable_stamp is not None and snap.durable_stamp.at == t1
+
+    # A failing targeted click at T+2s does not discard a concurrent batch commit from T+1s.
+    assert publish_contributors(
+        repository,
+        reader=reader,
+        attributions=(),
+        profiles=(),
+        stamp=PullRefreshStamp(outcome="network_error", message="offline", at=t2, reader=reader),
+    )
+    assert publish_contributors(
+        repository,
+        reader=reader,
+        attributions=[
+            CommitAttributionWrite(
+                oid=OID_ALICE_2,
+                login="octocat",
+                email_hash=hash_email("alice@example.com"),
+                status="resolved",
+                resolved_at=t1,
+            )
+        ],
+        profiles=(),
+        stamp=PullRefreshStamp(outcome="succeeded", at=t1, reader=reader),
+    )
+    after_fail = read_contributors_snapshot(repository)
+    assert after_fail.attributions_by_oid[OID_ALICE_2] == "octocat"
+    assert after_fail.durable_stamp is not None
+    assert after_fail.durable_stamp.outcome == "network_error"
+    assert after_fail.durable_stamp.at == t2
+
+
+def test_bare_rate_hold_blocks_concurrent_authenticated_writes_and_is_never_shadowed(
+    repository: ListedRepository,
+) -> None:
+    reader_a = f"gh:{READER}"
+    reader_b = f"gh:{ANOTHER_READER}"
+    t0 = utc_stamp(FETCHED_AT)
+    t1 = utc_stamp(FETCHED_AT + timedelta(seconds=1))
+    t10 = utc_stamp(FETCHED_AT + timedelta(seconds=10))
+    t20 = utc_stamp(FETCHED_AT + timedelta(seconds=20))
+    reset_1h = utc_stamp(FETCHED_AT + timedelta(hours=1))
+    reset_30m = utc_stamp(FETCHED_AT + timedelta(minutes=30))
+    prof = parse_user_profile(contributor_user_node("octocat", followers=42))
+    assert prof is not None
+
+    # 1. Authenticated op at T+10s, then bare reader=None rate hold from T:
+    # bare hold anchors observed_at >= T+10s and is never shadowed by T+10s!
+    assert publish_contributors(
+        repository,
+        reader=reader_a,
+        attributions=(),
+        profiles=[(prof, compute_profile_revision(prof), t10)],
+        stamp=PullRefreshStamp(outcome="succeeded", at=t10, reader=reader_a),
+    )
+    bare_hold = PullRefreshStamp(
+        outcome="rate_limited",
+        message="rate limited before account check",
+        at=t0,
+        reset_at=reset_1h,
+        reader=None,
+    )
+    assert publish_contributors(
+        repository, reader=None, attributions=(), profiles=(), stamp=bare_hold
+    )
+    assert contributors._rate_hold(repository) is not None  # pyright: ignore[reportPrivateUsage]
+    assert not refresh_wanted(repository, ContributorsRefreshRequest(logins=("maintainer",)))
+    assert not refresh_wanted(
+        repository, ContributorsRefreshRequest(logins=("maintainer",), retry=True)
+    )
+
+    # 2. Concurrent authenticated write at T+20s (same reader OR another reader) is REFUSED!
+    for writer_reader in (reader_a, reader_b):
+        assert (
+            publish_contributors(
+                repository,
+                reader=writer_reader,
+                attributions=(),
+                profiles=[(prof, compute_profile_revision(prof), t20)],
+                stamp=PullRefreshStamp(outcome="succeeded", at=t20, reader=writer_reader),
+            )
+            is False
+        )
+    # 3. A delayed rate_limited write with a shorter reset_at on the same bare key cannot shorten it.
+    shorter_hold = PullRefreshStamp(
+        outcome="rate_limited",
+        message="earlier hold",
+        at=t1,
+        reset_at=reset_30m,
+        reader=None,
+    )
+    assert (
+        publish_contributors(
+            repository, reader=None, attributions=(), profiles=(), stamp=shorter_hold
+        )
+        is False
+    )
+    held = contributors._rate_hold(repository)  # pyright: ignore[reportPrivateUsage]
+    assert held is not None and held.reset_at == reset_1h
+
+    # Envelope still exposes the active rate hold and retains last-known-good cached profiles.
+    view = ContributorsView(repository=repository, coordinator=None, refreshing=False)
+    env = contributors_envelope(view)
+    assert env["state"] == "stale"
+    assert "octocat" in env["profiles"]
+    assert env["last_refresh"] is not None and env["last_refresh"]["outcome"] == "rate_limited"
+
+
+def test_cached_profile_strips_unsafe_website_and_html_urls_on_read(
+    repository: ListedRepository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _gh(tmp_path, monkeypatch, contributor_profiles_entries())
+    asyncio.run(refresh_contributors(repository, logins=("octocat",)))
+    LOCAL_SQLITE_POOL.close_all()
+
+    # Tamper SQLite row directly with unsafe URLs across every URL column.
+    with contextlib.closing(sqlite3.connect(_catalog_path(repository))) as db:
+        row = db.execute(
+            "SELECT payload_json FROM contributor_profiles WHERE login = 'octocat'"
+        ).fetchone()
+        assert row is not None
+        poisoned = json.loads(row[0])
+        poisoned["avatar_url"] = "https://evil.invalid/u/1"
+        poisoned["avatar_url_large"] = "http://avatars.githubusercontent.com/u/1"
+        poisoned["website_url"] = "javascript:alert(1)"
+        poisoned["html_url"] = "data:text/html,<script>alert(2)</script>"
+        db.execute(
+            "UPDATE contributor_profiles SET payload_json = ? WHERE login = 'octocat'",
+            (json.dumps(poisoned),),
+        )
+        db.commit()
+
+    # Direct Pydantic cache-read validation AND full HTTP envelope strip every unsafe URL.
+    validated = ContributorProfile.model_validate(poisoned)
+    assert validated.avatar_url is None
+    assert validated.avatar_url_large is None
+    assert validated.website_url is None
+    assert validated.html_url is None
+
+    view = ContributorsView(repository=repository, coordinator=None, refreshing=False)
+    env = contributors_envelope(view)
+    assert "octocat" in env["profiles"]
+    prof = env["profiles"]["octocat"]
+    assert prof["avatar_url"] is None
+    assert prof["avatar_url_large"] is None
+    assert prof["website_url"] is None
+    assert prof["html_url"] is None
+
+
 def test_rate_hold_and_gh_budget_lanes_and_speculative_share(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1068,7 +1326,7 @@ def test_sqlite_pulls_join_uses_pulls_author_number_index_and_attaches_readiness
         plan_counts = " ".join(
             str(r[3])
             for r in db.execute(
-                "EXPLAIN QUERY PLAN SELECT author, COUNT(*), "
+                "EXPLAIN QUERY PLAN SELECT MIN(author), COUNT(*), "
                 "SUM(CASE WHEN state = 'open' THEN 1 ELSE 0 END) "
                 "FROM pulls WHERE author COLLATE NOCASE IN (?) GROUP BY author COLLATE NOCASE",
                 ("octocat",),
@@ -1129,6 +1387,163 @@ def test_sqlite_pulls_join_uses_pulls_author_number_index_and_attaches_readiness
     monkeypatch.setattr(contributors, "_CONTRIBUTOR_PULLS_SCAN_ROWS", 2)
     limited = contributors_envelope(view)
     assert limited["pulls_limited"] is True
+
+
+def test_unscoped_pulls_scan_uses_primary_key_limit_stays_bounded_and_degrades_gracefully(
+    repository: ListedRepository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Seed a valid v8 catalog with cached profile + attribution, then bulk-insert 80,000 PRs
+    # (> _CONTRIBUTOR_PULLS_SCAN_ROWS = 50_000) to prove O(_CONTRIBUTOR_PULLS_SCAN_ROWS) scaling.
+    seed_catalog(
+        repository, [head_item(1, "feat/seed", "Seed PR")], reader=READER, fetched_at=STAMP
+    )
+    alice = contributor_user_node("octocat", name="The Octocat")
+    _gh(
+        tmp_path,
+        monkeypatch,
+        contributor_profiles_entries(
+            commits={
+                OID_ALICE: {
+                    "oid": OID_ALICE,
+                    "author": {"email": "alice@example.com", "user": alice},
+                }
+            }
+        ),
+    )
+    asyncio.run(refresh_contributors(repository, sample_oids=(OID_ALICE,)))
+    LOCAL_SQLITE_POOL.close_all()
+
+    total_rows = 80_000
+    with contextlib.closing(sqlite3.connect(_catalog_path(repository))) as db:
+        db.execute("DELETE FROM pulls")
+        db.executemany(
+            "INSERT INTO pulls("
+            "number, state, updated_at, body, title, author, head_repository, head_ref, draft, merged_at"
+            ") VALUES(?, ?, ?, '{}', '', ?, '', '', 0, ?)",
+            [
+                (
+                    i,
+                    "open" if i % 2 == 0 else "closed",
+                    STAMP,
+                    f"user-{i % 100}" if i > 30_000 else "ancient-author",
+                    STAMP if i % 4 == 1 else None,
+                )
+                for i in range(1, total_rows + 1)
+            ],
+        )
+        raw_cp = db.execute("SELECT value FROM checkpoint WHERE id = 1").fetchone()[0]
+        cp = json.loads(raw_cp)
+        cp["cached"] = {"all": total_rows, "open": total_rows // 2, "closed": total_rows // 2}
+        db.execute("UPDATE checkpoint SET value = ? WHERE id = 1", (json.dumps(cp),))
+        db.commit()
+
+        # Verify EXPLAIN QUERY PLAN uses direct reverse PK scan (no full index scan, no temp B-tree).
+        sql = "SELECT author, state, merged_at IS NOT NULL FROM pulls ORDER BY number DESC LIMIT ?"
+        plan = [str(r[3]) for r in db.execute(f"EXPLAIN QUERY PLAN {sql}", (50_000,)).fetchall()]
+        assert plan == ["SCAN pulls"]
+        assert not any("pulls_author_number" in step or "TEMP B-TREE" in step for step in plan)
+
+        # Verify opcode count stays well below _CONTRIBUTOR_READ_OPCODES (2_000_000).
+        ticks = 0
+
+        def _tick() -> int:
+            nonlocal ticks
+            ticks += 1
+            return 0
+
+        db.set_progress_handler(_tick, 1000)
+        db.execute(sql, (50_000,)).fetchall()
+        db.set_progress_handler(None, 0)
+        assert ticks * 1000 < 1_000_000
+
+    view = ContributorsView(repository=repository, coordinator=None, refreshing=False)
+    env = contributors_envelope(view)
+    assert env["state"] == "current"
+    assert env["pulls_limited"] is True
+    assert env["attributions_by_oid"] == {OID_ALICE: "octocat"}
+    assert "octocat" in env["profiles"]
+    assert "ancient-author" not in env["pulls_by_login"]
+    assert sum(int(v["total"] or 0) for v in env["pulls_by_login"].values()) == 50_000
+
+    # Even if the pulls query is interrupted by read_opcodes, cached profiles & attributions survive!
+    monkeypatch.setattr(contributors, "_CONTRIBUTOR_READ_OPCODES", 50_000)
+    degraded = contributors_envelope(view)
+    assert degraded["state"] == "current"
+    assert degraded["attributions_by_oid"] == {OID_ALICE: "octocat"}
+    assert "octocat" in degraded["profiles"]
+    assert degraded["pulls_by_login"] == {}
+    assert degraded["pulls_limited"] is True
+
+
+def test_mixed_case_pulls_author_fallback_is_deterministic_across_scoped_and_unscoped(
+    repository: ListedRepository,
+) -> None:
+    items = [
+        {
+            **head_item(3, "feat/c", "PR C"),
+            "user": {
+                "login": "octocat",
+                "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4",
+            },
+        },
+        {
+            **head_item(2, "feat/b", "PR B"),
+            "user": {
+                "login": "OctoCat",
+                "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4",
+            },
+        },
+        {
+            **head_item(1, "feat/a", "PR A"),
+            "user": {
+                "login": "octoCat",
+                "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4",
+            },
+        },
+    ]
+    seed_catalog(repository, items, reader=READER, fetched_at=STAMP)
+    view = ContributorsView(repository=repository, coordinator=None, refreshing=False)
+
+    # Without profile or attribution, both unscoped and scoped fall back deterministically to MIN(author).
+    unscoped = contributors_envelope(view)
+    scoped = contributors_envelope(view, login="OCTOCAT")
+    assert list(unscoped["pulls_by_login"]) == ["OctoCat"]
+    assert list(scoped["pulls_by_login"]) == ["OctoCat"]
+    assert unscoped["pulls_by_login"]["OctoCat"]["total"] == 3
+    assert scoped["pulls_by_login"]["OctoCat"]["total"] == 3
+
+    # With a resolved commit attribution, canonical_case adopts attribution casing.
+    reader = f"gh:{READER}"
+    assert publish_contributors(
+        repository,
+        reader=reader,
+        attributions=[
+            CommitAttributionWrite(
+                oid=OID_ALICE,
+                login="octoCat",
+                email_hash=hash_email("alice@example.com"),
+                status="resolved",
+                resolved_at=STAMP,
+            )
+        ],
+        profiles=(),
+        stamp=PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader),
+    )
+    assert list(contributors_envelope(view)["pulls_by_login"]) == ["octoCat"]
+    assert list(contributors_envelope(view, login="OCTOCAT")["pulls_by_login"]) == ["octoCat"]
+
+    # Once a profile is cached, canonical profile casing wins.
+    prof = parse_user_profile(contributor_user_node("octocat"))
+    assert prof is not None
+    assert publish_contributors(
+        repository,
+        reader=reader,
+        attributions=(),
+        profiles=[(prof, compute_profile_revision(prof), STAMP)],
+        stamp=PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader),
+    )
+    assert list(contributors_envelope(view)["pulls_by_login"]) == ["octocat"]
+    assert list(contributors_envelope(view, login="OCTOCAT")["pulls_by_login"]) == ["octocat"]
 
 
 # ── HTTP routes: validation, >1024B SHA-256 POST, ETag/304, concurrency ──────
@@ -1266,15 +1681,28 @@ def test_routes_post_sha256_batch_over_1024_bytes_etag_304_and_unchanged_revisio
         assert not_mod.status_code == 304
         assert not_mod.headers["etag"] == etag
 
-        # Repeat POST while fresh returns 200 not_due with 0 GraphQL points.
+        # Repeat POST while fresh returns 200 not_due with 0 GraphQL points and ONE snapshot read!
         _ = logged_gh_calls(tmp_path)
-        not_due = client.post(
-            "/api/plugin/github/contributors-refresh",
-            json=payload_dict,
-            headers={"origin": "http://testserver"},
-        )
+        snapshot_reads = 0
+        real_read_snapshot = contributors.read_contributors_snapshot
+
+        def _counting_read_snapshot(*args: Any, **kwargs: Any) -> Any:
+            nonlocal snapshot_reads
+            snapshot_reads += 1
+            return real_read_snapshot(*args, **kwargs)
+
+        monkeypatch.setattr(contributors, "read_contributors_snapshot", _counting_read_snapshot)
+        try:
+            not_due = client.post(
+                "/api/plugin/github/contributors-refresh",
+                json=payload_dict,
+                headers={"origin": "http://testserver"},
+            )
+        finally:
+            monkeypatch.setattr(contributors, "read_contributors_snapshot", real_read_snapshot)
         assert not_due.status_code == 200
         assert not_due.json()["refresh"] == "not_due"
+        assert snapshot_reads == 1
         assert logged_gh_calls(tmp_path) == []
 
         # Advance past CONTRIBUTOR_PROFILES_TTL_S -> stale flips to True, ETag changes,
@@ -1375,6 +1803,80 @@ def test_targeted_single_profile_click_uses_dedicated_key_and_readers_own_budget
         contributors_login_job_key(CANONICAL, "Maintainer")
         == f"{CANONICAL}:contributors:login:maintainer"
     )
+
+
+def test_targeted_login_jobs_are_bounded_and_cleaned_up_on_completion_and_forget(
+    pull_origin: Origin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    checkout = clone_checkout(pull_origin, tmp_path / "checkout")
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
+
+    handles = [f"dev-{i:02d}" for i in range(MAX_CONTRIBUTOR_LOGIN_JOBS + 2)]
+    users = {handle: contributor_user_node(handle) for handle in handles}
+    _gh(
+        tmp_path,
+        monkeypatch,
+        contributor_profiles_entries(pull_origin, users=users),
+        latency_ms=[["graphql:contributor-users", 250]],
+    )
+
+    with _serving(checkout) as client:
+        # Start MAX_CONTRIBUTOR_LOGIN_JOBS concurrent targeted single-login jobs.
+        for handle in handles[:MAX_CONTRIBUTOR_LOGIN_JOBS]:
+            res = client.post(
+                "/api/plugin/github/contributors-refresh",
+                json={"logins": [handle]},
+                headers={"origin": "http://testserver"},
+            )
+            assert res.status_code == 202 and res.json()["refresh"] == "started"
+
+        # Re-requesting an already-running login still joins (202).
+        joined = client.post(
+            "/api/plugin/github/contributors-refresh",
+            json={"logins": [handles[0]]},
+            headers={"origin": "http://testserver"},
+        )
+        assert joined.status_code == 202 and joined.json()["refresh"] == "joined"
+
+        # Another distinct targeted login past MAX_CONTRIBUTOR_LOGIN_JOBS is refused with 429 too_many.
+        refused = client.post(
+            "/api/plugin/github/contributors-refresh",
+            json={"logins": [handles[MAX_CONTRIBUTOR_LOGIN_JOBS]]},
+            headers={"origin": "http://testserver"},
+        )
+        assert refused.status_code == 429
+        assert refused.json()["refresh"] == "too_many"
+        assert refused.json()["code"] == "too_many"
+
+        # Poll ONLY scoped ?login=... routes (never unscoped GET!) so _ACTIVE_LOGIN_KEYS must be
+        # cleaned up by task done callbacks rather than lazy unscoped polling.
+        for handle in handles[:MAX_CONTRIBUTOR_LOGIN_JOBS]:
+            _wait_for_settle(client, route=f"{CONTRIBUTORS_ROUTE}?login={handle}")
+
+        tracked = contributors._ACTIVE_LOGIN_KEYS  # pyright: ignore[reportPrivateUsage]
+        assert all(not by_src for by_src in tracked.values())
+
+        # Once previous targeted jobs have finished, a new targeted login starts cleanly (202).
+        after_free = client.post(
+            "/api/plugin/github/contributors-refresh",
+            json={"logins": [handles[MAX_CONTRIBUTOR_LOGIN_JOBS]]},
+            headers={"origin": "http://testserver"},
+        )
+        assert after_free.status_code == 202 and after_free.json()["refresh"] == "started"
+        _wait_for_settle(
+            client, route=f"{CONTRIBUTORS_ROUTE}?login={handles[MAX_CONTRIBUTOR_LOGIN_JOBS]}"
+        )
+        assert all(not by_src for by_src in tracked.values())
+
+    # forget() also clears any tracked login keys explicitly.
+    from metabrowser.mirror_refresh import RefreshCoordinator
+
+    coord = RefreshCoordinator()
+    contributors._ACTIVE_LOGIN_KEYS[coord] = {CANONICAL: {"stale-key"}}  # pyright: ignore[reportPrivateUsage]
+    contributors.forget()
+    assert len(contributors._ACTIVE_LOGIN_KEYS) == 0  # pyright: ignore[reportPrivateUsage]
 
 
 def test_parse_helpers_edge_cases() -> None:

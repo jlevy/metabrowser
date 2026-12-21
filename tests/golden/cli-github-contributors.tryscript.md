@@ -28,7 +28,7 @@ before: >-
   OID1=$(git -C checkout rev-list --reverse HEAD | sed -n '1p') &&
   OID2=$(git -C checkout rev-list --reverse HEAD | sed -n '2p') &&
   printf '{"sample_oids":["%s","%s"],"logins":["maintainer","deleted-ghost","dependabot[bot]","octo-org"]}\n' "$OID1" "$OID2" > refresh.json &&
-  printf '{"sample_oids":["%s","%s"],"logins":["octocat","maintainer"]}\n' "$OID1" "$OID2" > refresh-fresh.json &&
+  printf '{"sample_oids":["%s","%s"],"logins":["octocat","maintainer","deleted-ghost","dependabot[bot]","octo-org"]}\n' "$OID1" "$OID2" > refresh-fresh.json &&
   uv --config-file "$TRYSCRIPT_TEST_DIR/../../uv.toml" run --frozen --no-sync
   --project "$TRYSCRIPT_TEST_DIR/../.." python "$TRYSCRIPT_TEST_DIR/../github_pull_fixture.py" . --contributors-fake-gh
 ---
