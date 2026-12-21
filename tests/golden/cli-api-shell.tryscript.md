@@ -557,6 +557,22 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/git/contributor",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/git/contributors",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/git/log",
       "methods": [
         "GET",
@@ -1270,7 +1286,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 109
+  "count": 111
 }
 ? 0
 ```
