@@ -5,8 +5,12 @@ title: "Pulse Phase 2 Layer 1: Core Git contributors backend (/api/git/contribut
 kind: task
 status: in_progress
 priority: 2
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1139
+    at: 2026-12-21T02:08:37.546Z
 delegate: antigravity-f9c9953b@192.168.2.128
 labels: []
 dependencies:
@@ -16,6 +20,6 @@ parent_id: is-01ma7gv78ny3xv6xck40tzbcge
 hold: null
 hold_until: null
 created_at: 2026-12-20T20:23:18.850Z
-updated_at: 2026-12-20T20:36:56.985Z
+updated_at: 2026-12-21T02:08:37.547Z
 started_at: 2026-12-20T20:36:56.983Z
 ---
