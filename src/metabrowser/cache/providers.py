@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     )
     from metabrowser.mirror_refresh import PullRequestSet
     from metabrowser.repository_context import RepositoryContext
+    from metabrowser.updates.registry import UpdateSource
 
 type PullRequestFetch = Literal["if_missing", "always"]
 """When opening a pull request may fetch: only without a usable record, or always."""
@@ -181,6 +182,10 @@ class CounterpartHost(Protocol):
         """The page that shows the contributors graph of the repository at *clone_url*."""
         ...
 
+    def activity_url(self, clone_url: str) -> str | None:
+        """The page that shows the activity pulse of the repository at *clone_url*."""
+        ...
+
     def file_anchor(self, path: bytes) -> FileAnchor:
         """The anchor of the changed file at repository path *path* on a comparison's page."""
         ...
@@ -257,6 +262,14 @@ class RepositoryProvider(Protocol):
         *app* is the server. Return ``None`` for a server this provider does not serve;
         a cache with nothing in it is an answer, not ``None``. It never fetches, and
         reads off the event loop.
+        """
+        ...
+
+    async def update_sources(self, app: Any) -> tuple[UpdateSource, ...]:
+        """Provider-backed activity sources for ``GET /api/updates`` on *app*, cache-only.
+
+        Return ``()`` when *app* does not serve a repository owned by this provider.
+        Reads from local cache only; never initiates network requests.
         """
         ...
 
@@ -423,6 +436,15 @@ async def ref_pulls_for(app: Any) -> RefPulls | None:
     return None
 
 
+async def update_sources_for(app: Any) -> tuple[UpdateSource, ...]:
+    """Activity sources contributed by installed providers for the repository *app* serves."""
+
+    collected: list[UpdateSource] = []
+    for provider in installed_providers():
+        collected.extend(await provider.update_sources(app))
+    return tuple(collected)
+
+
 __all__ = [
     "CounterpartHost",
     "ProviderStatus",
@@ -446,5 +468,6 @@ __all__ = [
     "ref_pulls_for",
     "served_pull_requests_for",
     "repository_context_for",
+    "update_sources_for",
     "url_reducers",
 ]

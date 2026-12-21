@@ -705,6 +705,44 @@ CONTRIBUTOR_PROFILE_BATCH_SIZE: Final[int] = 20
 # Immutable ``commit_attributions`` never expire on TTL.
 CONTRIBUTOR_PROFILES_TTL_S: Final[float] = 3600.0
 
+# ── Unified Activity Updates (updates/) ──────────────────────
+
+# Fixed UTC-aligned span width (seconds) for server-side activity clumping
+# (``epoch // UPDATES_SPAN_S * UPDATES_SPAN_S``). Every clumped ``UpdateRow`` stays
+# strictly inside one UTC hour so clumping is local (resumable at span boundaries),
+# append-only (preserving ``since`` and ``id`` while a burst is open), and capped.
+UPDATES_SPAN_S: Final[int] = 3_600
+
+# Default consecutive-change burst gap (seconds) for clumping repeated updates on one
+# subject (such as branch pushes). Individual sources may pass a source-specific gap
+# (for example, 900 s for branch pushes and 1,800 s for comment threads).
+UPDATES_GAP_S: Final[int] = 900
+
+# Page size default and upper bound for ``GET /api/updates``.
+# Measured 2026-12-21 on mixed standalone/burst/squash-merge workloads (500 to 5,000
+# changes, 1.58–18.39 ms pure clumping): 50 rows serialize to ~25 KB JSON (matching
+# ``PULSE_CONTRIBUTORS_DEFAULT_LIMIT``) and 200 rows serialize to ~101 KB JSON, well
+# inside ``route_memo.MAX_ENTRY_BYTES`` (2 MiB).
+UPDATES_DEFAULT_LIMIT: Final[int] = 50
+UPDATES_MAX_LIMIT: Final[int] = 200
+
+# Maximum inline ``Reference`` members retained on one ``UpdateRow`` in ``GET /api/updates``.
+# Larger bursts set ``members_truncated = True`` and remain expandable via
+# ``GET /api/updates/item``.
+UPDATES_MAX_MEMBERS: Final[int] = 20
+
+# Maximum commits read per ``GET /api/updates`` request via streaming ``git log -z``.
+# Measured 2026-12-21 on ``jlevy/metabrowser`` (7,281 default-branch commits, 13,995
+# all-branch commits, 1,451 public refs): at cap=1,000, windowed ``default`` walks take
+# 53.2–83.6 ms (~220 KB stdout) and ``all`` walks take 128.7–155.8 ms across 24h..all;
+# passing ``-n (UPDATES_COMMITS_CAP + 1)`` detects truncation in one pass.
+UPDATES_COMMITS_CAP: Final[int] = 1_000
+
+# Maximum ref events emitted per ``GET /api/updates`` request from ``git for-each-ref``.
+# Measured 2026-12-21 on ``jlevy/metabrowser``: ``for-each-ref --sort=-creatordate``
+# across 1,451 refs runs in 62.6 ms median (62.3–67.6 ms, 312 KB).
+UPDATES_REFS_CAP: Final[int] = 200
+
 
 # ── Remote images ────────────────────────────────────────────
 
@@ -887,6 +925,13 @@ __all__ = [
     "TEXT_PREVIEW_MAX_CHUNK_BYTES",
     "TEXT_PREVIEW_REQUEST_MAX_BYTES",
     "TREE_AUTO_EXPAND_FALLBACK_ROWS",
+    "UPDATES_COMMITS_CAP",
+    "UPDATES_DEFAULT_LIMIT",
+    "UPDATES_GAP_S",
+    "UPDATES_MAX_LIMIT",
+    "UPDATES_MAX_MEMBERS",
+    "UPDATES_REFS_CAP",
+    "UPDATES_SPAN_S",
     "blocks_remote_images",
     "client_settings_dict",
 ]

@@ -1,0 +1,193 @@
+"""Consumer-agnostic activity source protocol and runtime registration seam.
+
+Core code in :mod:`metabrowser.updates` never imports any provider or built-in plugin
+module. Downstream plugins contribute changes either through
+:class:`~metabrowser.cache.providers.RepositoryProvider` (discovered lazily after
+confirming a Git repository) or by registering an :class:`UpdateSource` /
+:class:`UpdateSourceProvider` here at runtime.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Final, Protocol
+
+from metabrowser.objects.common import Actor, ChangeTotals, ObjectHeader, Reference
+from metabrowser.settings import UPDATES_GAP_S
+from metabrowser.updates.models import SourceCoverage, UpdatesScope, UpdatesWindow
+
+if TYPE_CHECKING:
+    from metabrowser.git.process import GitLocation
+    from metabrowser.git.repo import RepoContext
+
+_TOKEN_RE: Final = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateChange:
+    """One atomic activity change yielded by an :class:`UpdateSource`.
+
+    Standalone changes (``clumping=False``) project directly to :class:`EventRow`.
+    Clumping changes (``clumping=True``) group by ``subject`` inside fixed UTC-aligned
+    spans and per-source gaps into :class:`UpdateRow` entries. Pairing metadata fields
+    (``commit_oid``, ``parent_ids``, ``on_default_branch``, ``merge_commit_oid``,
+    ``pull_number``, ``pull_head_oid``, ``pull_base_ref``, ``is_activity_merge``) are
+    consumed strictly by :mod:`metabrowser.updates.clump` and are never emitted raw.
+    """
+
+    source_id: str
+    subject: Reference
+    at: int
+    kind: str
+    title: str
+    href: str
+    actor: Actor | None = None
+    clumping: bool = False
+    gap_s: int = UPDATES_GAP_S
+    count_key: str | None = None
+    member: Reference | None = None
+    member_summary: ObjectHeader | None = None
+    detail: Mapping[str, Any] = field(default_factory=dict)
+    changes: ChangeTotals | None = None
+    tie_key: str = ""
+    update_title: str | None = None
+    update_href: str | None = None
+    # Pairing metadata consumed by clump.py (never serialized directly on wire).
+    commit_oid: str | None = None
+    parent_ids: tuple[str, ...] = ()
+    on_default_branch: bool = False
+    merge_commit_oid: str | None = None
+    pull_number: int | None = None
+    pull_head_oid: str | None = None
+    pull_base_ref: str | None = None
+    is_activity_merge: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateSourceRequest:
+    """Normalized query context passed to every :class:`UpdateSource`."""
+
+    location: GitLocation | None
+    repo_context: RepoContext | None
+    window: UpdatesWindow
+    scope: UpdatesScope
+    since_s: int | None
+    until_s: int | None
+    now_s: int
+    default_branch: str | None = None
+    served_ref: str | None = None
+    sync: bool = False
+    ref_state: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateSourceResult:
+    """Output of one :class:`UpdateSource` read."""
+
+    coverage: SourceCoverage
+    changes: tuple[UpdateChange, ...] = ()
+    truncated: bool = False
+    token: str = ""
+    actor_map: Mapping[str, Actor] = field(default_factory=dict)
+    actor_aliases: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    supersedes_kinds: frozenset[tuple[str, str]] = field(default_factory=frozenset)
+
+
+# Concise aliases matching the public seam vocabulary.
+UpdatesQuery = UpdateSourceRequest
+SourceResult = UpdateSourceResult
+
+
+class UpdateSource(Protocol):
+    """One read-only source of activity changes for ``GET /api/updates``."""
+
+    @property
+    def id(self) -> str:
+        """Canonical lowercase hyphenated source identifier token."""
+        ...
+
+    @property
+    def kinds(self) -> frozenset[str]:
+        """Event/update kind tokens this source may emit."""
+        ...
+
+    async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+        """Read activity changes and coverage for *query*. Must be read-only and bounded."""
+        ...
+
+
+class UpdateSourceProvider(Protocol):
+    """Factory that contributes request-scoped :class:`UpdateSource` instances for an app."""
+
+    async def provide(self, app: Any) -> tuple[UpdateSource, ...]:
+        """Return zero or more :class:`UpdateSource` instances for *app*."""
+        ...
+
+
+_REGISTERED_SOURCES: dict[str, UpdateSource] = {}
+_REGISTERED_PROVIDERS: dict[str, UpdateSourceProvider] = {}
+
+
+def _validate_token(token: str, *, what: str) -> None:
+    if not token or len(token) > 64 or _TOKEN_RE.fullmatch(token) is None:
+        raise ValueError(f"invalid {what} token: {token!r}")
+
+
+def register_update_source(source: UpdateSource) -> None:
+    """Register a runtime :class:`UpdateSource` by its canonical ``id``."""
+    _validate_token(source.id, what="update source id")
+    for kind in source.kinds:
+        _validate_token(kind, what="update kind")
+    _REGISTERED_SOURCES[source.id] = source
+
+
+def unregister_update_source(source_id: str) -> None:
+    """Remove a previously registered :class:`UpdateSource`, if present."""
+    _REGISTERED_SOURCES.pop(source_id, None)
+
+
+def registered_update_sources() -> tuple[UpdateSource, ...]:
+    """Return every runtime-registered :class:`UpdateSource` in registration order."""
+    return tuple(_REGISTERED_SOURCES.values())
+
+
+def register_update_source_provider(name: str, provider: UpdateSourceProvider) -> None:
+    """Register a runtime :class:`UpdateSourceProvider` factory by canonical *name*."""
+    _validate_token(name, what="update source provider name")
+    _REGISTERED_PROVIDERS[name] = provider
+
+
+def unregister_update_source_provider(name: str) -> None:
+    """Remove a previously registered :class:`UpdateSourceProvider`, if present."""
+    _REGISTERED_PROVIDERS.pop(name, None)
+
+
+def registered_update_source_providers() -> tuple[UpdateSourceProvider, ...]:
+    """Return every runtime-registered :class:`UpdateSourceProvider` in registration order."""
+    return tuple(_REGISTERED_PROVIDERS.values())
+
+
+def clear_registered_update_sources() -> None:
+    """Clear all runtime-registered sources and providers (intended for isolated tests)."""
+    _REGISTERED_SOURCES.clear()
+    _REGISTERED_PROVIDERS.clear()
+
+
+__all__ = [
+    "SourceResult",
+    "UpdateChange",
+    "UpdateSource",
+    "UpdateSourceProvider",
+    "UpdateSourceRequest",
+    "UpdateSourceResult",
+    "UpdatesQuery",
+    "clear_registered_update_sources",
+    "register_update_source",
+    "register_update_source_provider",
+    "registered_update_source_providers",
+    "registered_update_sources",
+    "unregister_update_source",
+    "unregister_update_source_provider",
+]

@@ -56,6 +56,8 @@ registered, any other status, and a golden that never runs the route.
 | `/api/git/commit` | covered | `api` | `cli-api-git.tryscript.md` |
 | `/api/git/commit-markdown` | covered | `api` | `cli-api-git-commit-markdown.tryscript.md` |
 | `/api/git/commit-size` | covered | `api` | `cli-api-git-commit-size.tryscript.md` |
+| `/api/updates` | covered | `api` | `cli-api-updates.tryscript.md` |
+| `/api/updates/item` | covered | `api` | `cli-api-updates.tryscript.md` |
 | `/api/kpress/render` | covered | `api`, `api --data` | `cli-api-shell.tryscript.md`, `cli-api-untrusted-markdown.tryscript.md`, `cli-api-render-diagnostics.tryscript.md`, `cli-api-frontmatter-bounds.tryscript.md`, `cli-api-pin-frontmatter.tryscript.md` |
 | `/api/kpress/export` | covered | `api --data` | `cli-api-shell.tryscript.md` |
 | `/api/plugin/agents/charts` | covered | `api` | `cli-api-agent-logs.tryscript.md`, `cli-api-plugins.tryscript.md` |
@@ -271,6 +273,8 @@ interaction session and fails when a named function did not execute.
 | `git.pulse` | data | `/api/git/pulse` | `owned-route` | `metab api '/api/git/pulse?sync=1&now=1735689600' -C gitroot` | `cli-api-git-pulse.tryscript.md` |
 | `git.contributors` | data | `/api/git/contributors` | `owned-route` | `metab api '/api/git/contributors?sync=1&now=1735689600' -C gitroot` | `cli-api-git-contributors.tryscript.md` |
 | `git.contributor` | data | `/api/git/contributor` | `owned-route` | `metab api '/api/git/contributor?id=git:ff8d9819fc0e&scope=all&sync=1' -C gitroot` | `cli-api-git-contributors.tryscript.md` |
+| `updates.list` | data | `/api/updates` | `owned-route` | `metab api '/api/updates?window=30d&scope=default&sync=1&now=1735689600' -C gitroot` | `cli-api-updates.tryscript.md` |
+| `updates.item` | data | `/api/updates/item` | `owned-route` | `metab api '/api/updates/item?type=event&id=ref/refs/tags/v1.0.0/tag-created@2024-12-28T09:30:00Z&now=1735689600' -C gitroot` | `cli-api-updates.tryscript.md` |
 | `git.commit-history-landing` | interaction | `static/git-panel.js#restoreCommitLanding`, `static/git-panel.js#selectCommit`, `static/git-panel.js#revealWaitingCommit`, `static/git-panel.js#loadedOrdinalOf`, `static/navigation.js#createController` | `/api/git/repo`, `/api/git/log`, `/api/git/commit` | `node tests/dom/git-commit-history-session.js` | `cli-ui-git-commit-history.tryscript.md` |
 | `git.commit-body-markdown` | interaction | `static/git-panel.js#placeCommitBody`, `static/git-panel.js#fetchCommitBody`, `static/git-panel.js#prepareRevision`, `static/git-panel.js#insertableBody`, `static/git-panel.js#showCommitBody`, `static/git-panel.js#commitKpressHost`, `static/git-panel.js#linkCommitProse`, `static/git-panel.js#unlinkCommitBodies`, `static/repository-links.js#enhance`, `static/git-panel.js#commitBodyNote`, `static/inert-html.js#sanitizeNodes`, `static/inert-html.js#kpressProse` | `/api/git/commit-markdown` | `node tests/dom/git-commit-body-session.js` | `cli-ui-git-commit-body.tryscript.md` |
 | `git.commit-comparison-reuse` | interaction | `static/git-panel.js#fetchComparison`, `static/git-panel.js#comparisonCacheKey` | `/api/plugin/diff/comparison` | `node tests/dom/git-commit-history-session.js` | `cli-ui-git-commit-history.tryscript.md` |

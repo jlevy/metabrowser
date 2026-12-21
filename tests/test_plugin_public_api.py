@@ -372,6 +372,7 @@ _FOLDER_ROUTES = (
     "/api/rollup?path=&depth=1",
     "/api/activity",
     "/api/git/repo",
+    "/api/updates",
     "/api/source/status",
     "/api/identity",
     "/api/counterpart?page=/view/README.md",

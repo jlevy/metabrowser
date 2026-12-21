@@ -1200,6 +1200,22 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/updates",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/updates/item",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/kpress-static/{path:path}",
       "methods": [
         "GET",
@@ -1301,7 +1317,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 113
+  "count": 115
 }
 ? 0
 ```

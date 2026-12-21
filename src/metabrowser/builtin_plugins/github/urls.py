@@ -251,6 +251,14 @@ def contributors_url(clone_url: str) -> str | None:
     return f"{clone_url}/graphs/contributors"
 
 
+def activity_url(clone_url: str) -> str | None:
+    """The github.com pulse page of *clone_url*, or ``None`` when it is not GitHub's."""
+
+    if parse_repository_url(clone_url) is None:
+        return None
+    return f"{clone_url}/pulse"
+
+
 def file_anchor(path: bytes) -> FileAnchor:
     """GitHub's anchor for the file at *path* among a comparison's changed files.
 
@@ -727,6 +735,9 @@ class GithubCounterpartHost:
     def contributors_url(self, clone_url: str) -> str | None:
         return contributors_url(clone_url)
 
+    def activity_url(self, clone_url: str) -> str | None:
+        return activity_url(clone_url)
+
     def file_anchor(self, path: bytes) -> FileAnchor:
         return file_anchor(path)
 
@@ -762,6 +773,7 @@ __all__ = [
     "RESERVED_OWNERS",
     "GithubCounterpartHost",
     "GithubUrlReducer",
+    "activity_url",
     "contributors_url",
     "file_anchor",
     "parse_repository_url",

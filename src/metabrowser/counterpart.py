@@ -183,7 +183,7 @@ PAGES: Final[dict[PageKind, PageCounterpart]] = {
     ),
     "root": PageCounterpart(
         "/view/",
-        "tree/<ref>/<served prefix>, or repository URL, tree/<name>, or graphs/contributors at the repository root",
+        "tree/<ref>/<served prefix>, or repository URL, tree/<name>, graphs/contributors, or pulse at the repository root",
         ("uncommitted", "untracked", "ignored", "missing", "not_on_origin"),
     ),
     "pull": PageCounterpart(
@@ -312,9 +312,13 @@ async def page_counterpart(
         and not parsed.path
         and not parsed.inside_file
         and not repository.context["served_prefix"]
-        and view == "contributors"
+        and view in ("contributors", "activity")
     ):
-        url = host.contributors_url(clone_url)
+        url = (
+            host.contributors_url(clone_url)
+            if view == "contributors"
+            else host.activity_url(clone_url)
+        )
     else:
         selection = await _selection(parsed, repository, host)
         if isinstance(selection, str):
