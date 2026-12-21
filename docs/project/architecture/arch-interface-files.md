@@ -504,6 +504,47 @@ bars, table, standalone tally, or synthetic “No README” document panel.
 Loading, partial, empty, and failed states must remain visually and semantically
 distinct.
 
+## Activity Tab
+
+On a Git repository’s root (a local checkout root or a pinned Git revision root, gated
+by `repository_context.offers_git_repo_root`), the `folder` plugin offers the
+**Activity** (`Y`) view ahead of Contributors and Treemap
+(`builtin_plugins/folder/activity-view.js` and `activity-model.js`, loaded lazily with
+`activity.css`). Plain folders and repository subfolders never offer the tab and request
+none of its scripts, styles, or activity routes.
+
+- **Three vertical bands in one scrolling pane.** Band 1 renders the pulse summary KPI
+  strip (commits, active contributors, pull-request and issue velocity on GitHub, active
+  branches and releases, and net default-branch churn for bounded windows up to 90
+  days), proportional CSS velocity bars, a full-width commit-cadence histogram whose
+  bars toggle half-open `bucket_start`/`bucket_end` narrowing on the feed, and a 7-bar
+  Mon–Sun weekday chart with an explicit pending state while indexing.
+  Band 2 renders collapsible **Releases** (GitHub releases with lazy KPress-sanitized
+  inert release notes via `github/release-markdown` and plain-text excerpt fallback,
+  falling back to local Git tags from `/api/source/refs?kind=tag` when offline) and
+  **Active Branches** (enriched with linked pull-request chips from
+  `github/activity?branches=`, plus `POST /api/source/pin` switching under
+  `MetabrowserSourcePinGuard` when pinning is supported).
+  Band 3 mounts the unified day-grouped news feed directly on `mb.objects.mountList`
+  (`windowed: false`, single scroll owner `#preview-pane`), with pre-kind filter chips
+  (`counts_by_kind`), an honest source coverage bar, inline disclosure of clumped
+  `Update/v1` members through `/api/updates/item`, and keyset `Load more` pagination.
+- **Shared projections and Overview / Contributors handoffs.** Overview’s
+  `Repository Pulse` panel and `Activity` share the canonical `"updates"` projection
+  (`window=30d&scope=default`), so opening `Activity` (`Y`), clicking **Full activity**,
+  clicking Overview’s compact cadence sparkline, or clicking the root `.view-header`
+  latest release chip (`/view/#activity-releases`) reuses the warm feed without a
+  duplicate fetch. `Contributors` (`C`) links each contributor profile to
+  `/view/#activity&actor=<id>`, and while `Activity` is active on a GitHub repository
+  root, **View on GitHub** routes to `/pulse` via
+  `/api/counterpart?page=/view/&view=activity` (restored on deactivate and dispose).
+  Incoming GitHub `/pulse`, `/activity`, and `/graphs/contributors` URLs reduce to root
+  selections targeting `/view/#activity` and `/view/#contributors`.
+- **Refresh and avatar identity.** Manual refresh runs through the shell’s navigation
+  Refresh (`1`), with no duplicate toolbar Refresh button; when `"github-activity"`
+  settles with a newer revision, `"updates"` refreshes once automatically, and feed and
+  release actor avatars keep their DOM `<img>` nodes across repaints.
+
 ## Contributors Tab
 
 On a Git repository’s root (a local checkout root or a pinned Git revision root, gated

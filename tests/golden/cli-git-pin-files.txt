@@ -20,6 +20,16 @@ status: 200
       "render_runtime": null
     },
     {
+      "id": "activity",
+      "label": "Activity",
+      "key": "y",
+      "default": false,
+      "container_class": "content-body folder-activity-host",
+      "printable": false,
+      "print_profile": "plain",
+      "render_runtime": null
+    },
+    {
       "id": "contributors",
       "label": "Contributors",
       "key": "c",

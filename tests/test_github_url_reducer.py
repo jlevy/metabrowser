@@ -207,6 +207,18 @@ _WEB_URL_SHAPES = [
         RepositorySelection(kind="commit", commit="abcdef0", pull_request=12),
     ),
     (
+        "https://github.com/octo/demo/pulse",
+        RepositorySelection(kind="folder", view="activity"),
+    ),
+    (
+        "https://github.com/octo/demo/activity",
+        RepositorySelection(kind="folder", view="activity"),
+    ),
+    (
+        "https://github.com/octo/demo/graphs/contributors",
+        RepositorySelection(kind="folder", view="contributors"),
+    ),
+    (
         "https://raw.githubusercontent.com/octo/demo/main/docs/a.md",
         RepositorySelection(kind="file", ref_and_path=(b"main", b"docs", b"a.md")),
     ),
@@ -300,6 +312,26 @@ def test_web_url_shapes_carry_their_selection(value: str, expected: RepositorySe
         ("https://github.com/orgs/octo/repositories", "reserved_owner", "github.com/orgs"),
         ("https://github.com/octo/demo/issues/5", "unsupported_github_url", "issues pages"),
         ("https://github.com/octo/demo/actions", "unsupported_github_url", "actions pages"),
+        (
+            "https://github.com/octo/demo/pulse/monthly",
+            "unsupported_github_url",
+            "this GitHub page",
+        ),
+        (
+            "https://github.com/octo/demo/activity/extra",
+            "unsupported_github_url",
+            "this GitHub page",
+        ),
+        (
+            "https://github.com/octo/demo/graphs/traffic",
+            "unsupported_github_url",
+            "graphs pages",
+        ),
+        (
+            "https://github.com/octo/demo/graphs/contributors/extra",
+            "unsupported_github_url",
+            "graphs pages",
+        ),
         ("https://github.com/octo/demo/zzz-token", "unsupported_github_url", "this GitHub page"),
         ("https://github.com/octo/demo/tree", "unsupported_github_url", "names a ref"),
         ("https://github.com/octo/demo/blob/main", "unsupported_github_url", "a ref and a file"),

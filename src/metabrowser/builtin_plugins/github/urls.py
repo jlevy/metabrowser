@@ -8,6 +8,8 @@ It claims only ``github.com`` (with or without ``www.``) and
 | URL | Selection |
 | --- | --- |
 | ``github.com/<o>/<r>`` (``.git``, trailing slash, ``www.``) | repository |
+| ``…/pulse``, ``…/activity`` | repository, Activity tab |
+| ``…/graphs/contributors`` | repository, Contributors tab |
 | ``…/tree/<ref-and-path>`` | tree |
 | ``…/blob/<ref-and-path>[#L10][#L10-L20][#L10C5-L20C8]`` (``?plain=1`` kept) | blob |
 | ``…/commit/<oid>``, ``…/pull/<n>/commits/<oid>`` | commit |
@@ -523,6 +525,12 @@ def _repository_selection(
     if not rest:
         return RepositorySelection()
     page, args = rest[0], rest[1:]
+    if page in {"pulse", "activity"}:
+        if args:
+            raise _unsupported(None, repo_url)
+        return RepositorySelection(kind="folder", view="activity")
+    if page == "graphs" and args == ["contributors"]:
+        return RepositorySelection(kind="folder", view="contributors")
     if page == "tree":
         if not args:
             raise _Refuse("unsupported_github_url", f"a tree URL names a ref; open {repo_url}")
@@ -685,6 +693,10 @@ class GithubUrlReducer:
         match selection.kind:
             case "folder":
                 if selection.is_root:
+                    if selection.view == "activity":
+                        return f"{clone_url}/pulse"
+                    if selection.view == "contributors":
+                        return f"{clone_url}/graphs/contributors"
                     return clone_url
                 return f"{clone_url}/tree/{_encoded_path(selection.ref_and_path)}"
             case "file":

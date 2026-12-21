@@ -1,0 +1,2002 @@
+// Browserless session: `Activity` (`Y`) folder view (`activity-view.js`), pure
+// activity model (`activity-model.js`), Overview `Recent Activity` upgrade & clickable
+// sparkline (`repo-pulse-panel.js`), `Contributors` -> `Activity` handoff
+// (`contributors-view.js`), `.view-header` latest release chip (`view-header.js`),
+// shared `mb.objects` projections (`"updates"`, `"github-activity"`), `object-list.js`
+// (`mb.objects.mountList`), `preferredView`, and `mountCounterpart(..., { view: "activity" })`
+// on the exact production sources.
+//
+// `node tests/dom/activity-session.js` prints one JSON record;
+// `tests/test_activity_session.py` holds it to invariants and
+// `tests/golden/cli-ui-activity.tryscript.md` pins the transcript.
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const vm = require("node:vm");
+const { createSdkSandbox } = require("./sdk-sandbox.js");
+
+const repoRoot = path.resolve(__dirname, "../..");
+
+const emitWarning = process.emitWarning;
+process.emitWarning = (warning, ...rest) => {
+  if (String(warning).includes("is not specified and it doesn't parse as CommonJS")) {
+    return;
+  }
+  emitWarning.call(process, warning, ...rest);
+};
+
+const modelFile = path.join(repoRoot, "src/metabrowser/builtin_plugins/folder/activity-model.js");
+const viewFile = path.join(repoRoot, "src/metabrowser/builtin_plugins/folder/activity-view.js");
+const pulsePanelFile = path.join(
+  repoRoot,
+  "src/metabrowser/builtin_plugins/folder/repo-pulse-panel.js",
+);
+const contributorsViewFile = path.join(
+  repoRoot,
+  "src/metabrowser/builtin_plugins/folder/contributors-view.js",
+);
+const objectListFile = path.join(repoRoot, "src/metabrowser/static/object-list.js");
+const viewHeaderFile = path.join(repoRoot, "src/metabrowser/static/view-header.js");
+const filterControlsFile = path.join(repoRoot, "src/metabrowser/static/filter-controls.js");
+
+const NOW_MS = Date.parse("2026-12-20T18:00:00Z");
+
+function createMiniDocument() {
+  const doc = {
+    body: null,
+    head: null,
+    activeElement: null,
+    createTextNode(text) {
+      return {
+        nodeType: 3,
+        data: String(text),
+        parentNode: null,
+        get textContent() {
+          return this.data;
+        },
+        set textContent(v) {
+          this.data = String(v);
+        },
+        remove() {
+          if (this.parentNode) {
+            this.parentNode.removeChild(this);
+          }
+        },
+      };
+    },
+    createDocumentFragment() {
+      const frag = {
+        nodeType: 11,
+        childNodes: [],
+        append(...items) {
+          for (const item of items) {
+            if (item === null || item === undefined) {
+              continue;
+            }
+            const child = typeof item === "string" ? doc.createTextNode(item) : item;
+            frag.childNodes.push(child);
+          }
+        },
+      };
+      return frag;
+    },
+    createElement(tag) {
+      const attrs = new Map();
+      const classes = new Set();
+      const listeners = new Map();
+      const styleProps = new Map();
+      const dataset = {};
+      const node = {
+        nodeType: 1,
+        tagName: String(tag).toUpperCase(),
+        ownerDocument: doc,
+        parentNode: null,
+        childNodes: [],
+        hidden: false,
+        disabled: false,
+        checked: false,
+        value: "",
+        type: "",
+        placeholder: "",
+        rel: "",
+        href: "",
+        tabIndex: -1,
+        scrollTop: 0,
+        clientHeight: 600,
+        scrollHeight: 600,
+        scrollIntoViewCalls: 0,
+        isConnected: true,
+        dataset,
+        _innerHTML: "",
+        _textContent: "",
+        get id() {
+          return attrs.get("id") ?? "";
+        },
+        set id(val) {
+          attrs.set("id", String(val));
+        },
+        get className() {
+          return [...classes].join(" ");
+        },
+        set className(val) {
+          classes.clear();
+          for (const c of String(val).split(/\s+/).filter(Boolean)) {
+            classes.add(c);
+          }
+        },
+        classList: {
+          add(...names) {
+            for (const n of names) {
+              if (n) {
+                classes.add(n);
+              }
+            }
+          },
+          remove(...names) {
+            for (const n of names) {
+              classes.delete(n);
+            }
+          },
+          toggle(n, force) {
+            if (force === undefined ? !classes.has(n) : Boolean(force)) {
+              classes.add(n);
+            } else {
+              classes.delete(n);
+            }
+          },
+          contains(n) {
+            return classes.has(n);
+          },
+        },
+        style: {
+          setProperty(name, value) {
+            styleProps.set(name, String(value));
+          },
+          getPropertyValue(name) {
+            return styleProps.get(name) ?? "";
+          },
+        },
+        setAttribute(name, value) {
+          const str = String(value);
+          attrs.set(name, str);
+          if (name === "class") {
+            node.className = str;
+          } else if (name === "href") {
+            node.href = str;
+          } else if (name === "tabindex") {
+            node.tabIndex = Number.parseInt(str, 10);
+          } else if (name.startsWith("data-")) {
+            const prop = name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+            dataset[prop] = str;
+          }
+        },
+        getAttribute(name) {
+          if (name === "class") {
+            return node.className;
+          }
+          return attrs.has(name) ? attrs.get(name) : null;
+        },
+        hasAttribute(name) {
+          return attrs.has(name);
+        },
+        removeAttribute(name) {
+          attrs.delete(name);
+          if (name.startsWith("data-")) {
+            const prop = name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+            delete dataset[prop];
+          }
+        },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) {
+            listeners.set(type, new Set());
+          }
+          listeners.get(type).add(fn);
+        },
+        removeEventListener(type, fn) {
+          listeners.get(type)?.delete(fn);
+        },
+        dispatchEvent(event) {
+          const ev = event ?? { type: "click" };
+          ev.target = ev.target ?? node;
+          ev.defaultPrevented = false;
+          ev.cancelBubble = false;
+          ev.preventDefault = () => {
+            ev.defaultPrevented = true;
+          };
+          ev.stopPropagation = () => {
+            ev.cancelBubble = true;
+          };
+          let cur = node;
+          while (cur) {
+            ev.currentTarget = cur;
+            const curListeners = cur._getListeners ? cur._getListeners(ev.type) : [];
+            for (const fn of [...curListeners]) {
+              fn(ev);
+            }
+            if (ev.cancelBubble || !ev.bubbles) {
+              break;
+            }
+            cur = cur.parentNode;
+          }
+          return !ev.defaultPrevented;
+        },
+        _getListeners(type) {
+          return listeners.get(type) ?? [];
+        },
+        click() {
+          node.dispatchEvent({
+            type: "click",
+            bubbles: true,
+            button: 0,
+            metaKey: false,
+            ctrlKey: false,
+            shiftKey: false,
+            altKey: false,
+          });
+        },
+        focus() {
+          doc.activeElement = node;
+        },
+        scrollIntoView() {
+          node.scrollIntoViewCalls += 1;
+        },
+        getBoundingClientRect() {
+          return { top: 0, left: 0, bottom: 32, right: 400, width: 400, height: 32 };
+        },
+        get children() {
+          return node.childNodes.filter((c) => c && c.nodeType === 1);
+        },
+        get firstChild() {
+          return node.childNodes[0] ?? null;
+        },
+        get lastChild() {
+          return node.childNodes[node.childNodes.length - 1] ?? null;
+        },
+        get nextSibling() {
+          if (!node.parentNode) {
+            return null;
+          }
+          const idx = node.parentNode.childNodes.indexOf(node);
+          return idx >= 0 ? (node.parentNode.childNodes[idx + 1] ?? null) : null;
+        },
+        get previousSibling() {
+          if (!node.parentNode) {
+            return null;
+          }
+          const idx = node.parentNode.childNodes.indexOf(node);
+          return idx > 0 ? (node.parentNode.childNodes[idx - 1] ?? null) : null;
+        },
+        get parentElement() {
+          return node.parentNode && node.parentNode.nodeType === 1 ? node.parentNode : null;
+        },
+        get firstElementChild() {
+          return node.children[0] ?? null;
+        },
+        get lastElementChild() {
+          const els = node.children;
+          return els.length > 0 ? els[els.length - 1] : null;
+        },
+        get textContent() {
+          if (node.childNodes.length === 0) {
+            return node._textContent;
+          }
+          return node.childNodes.map((c) => (c.nodeType === 3 ? c.data : c.textContent)).join("");
+        },
+        set textContent(val) {
+          node.childNodes = [];
+          node._innerHTML = "";
+          node._textContent = String(val);
+        },
+        get innerHTML() {
+          return node._innerHTML;
+        },
+        set innerHTML(val) {
+          node.childNodes = [];
+          node._textContent = "";
+          node._innerHTML = String(val);
+          // Parse simple `<button ...>label</button>` inside chip-groups so filterControls clicks work.
+          if (node._innerHTML.includes("data-chip-key")) {
+            const groupRe = /<span([^>]*)>([\s\S]*?)<\/span>/g;
+            const attrRe = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
+            const btnRe = /<button([^>]*)>([^<]*)<\/button>/g;
+            for (const gm of node._innerHTML.matchAll(groupRe)) {
+              const span = doc.createElement("span");
+              for (const am of gm[1].matchAll(attrRe)) {
+                span.setAttribute(am[1], am[2]);
+              }
+              for (const bm of gm[2].matchAll(btnRe)) {
+                const btn = doc.createElement("button");
+                for (const am of bm[1].matchAll(attrRe)) {
+                  btn.setAttribute(am[1], am[2]);
+                }
+                btn.textContent = bm[2];
+                span.appendChild(btn);
+              }
+              node.appendChild(span);
+            }
+          }
+        },
+        appendChild(child) {
+          if (child.nodeType === 11) {
+            for (const sub of [...child.childNodes]) {
+              node.appendChild(sub);
+            }
+            child.childNodes = [];
+            return child;
+          }
+          if (child.parentNode) {
+            child.parentNode.removeChild(child);
+          }
+          child.parentNode = node;
+          node.childNodes.push(child);
+          return child;
+        },
+        insertBefore(child, ref) {
+          if (child.parentNode) {
+            child.parentNode.removeChild(child);
+          }
+          child.parentNode = node;
+          if (!ref) {
+            node.childNodes.push(child);
+            return child;
+          }
+          const idx = node.childNodes.indexOf(ref);
+          if (idx >= 0) {
+            node.childNodes.splice(idx, 0, child);
+          } else {
+            node.childNodes.push(child);
+          }
+          return child;
+        },
+        removeChild(child) {
+          const idx = node.childNodes.indexOf(child);
+          if (idx >= 0) {
+            node.childNodes.splice(idx, 1);
+            child.parentNode = null;
+          }
+          return child;
+        },
+        append(...items) {
+          for (const item of items) {
+            if (item === null || item === undefined) {
+              continue;
+            }
+            const child = typeof item === "string" ? doc.createTextNode(item) : item;
+            node.appendChild(child);
+          }
+        },
+        replaceChildren(...items) {
+          for (const c of [...node.childNodes]) {
+            c.parentNode = null;
+          }
+          node.childNodes = [];
+          node._innerHTML = "";
+          node._textContent = "";
+          node.append(...items);
+        },
+        remove() {
+          if (node.parentNode) {
+            node.parentNode.removeChild(node);
+          }
+        },
+        contains(other) {
+          let cur = other;
+          while (cur) {
+            if (cur === node) {
+              return true;
+            }
+            cur = cur.parentNode;
+          }
+          return false;
+        },
+        matches(selector) {
+          return matchesSimpleSelector(node, selector);
+        },
+        closest(selector) {
+          let cur = node;
+          while (cur && cur.nodeType === 1) {
+            if (matchesSimpleSelector(cur, selector)) {
+              return cur;
+            }
+            cur = cur.parentElement;
+          }
+          return null;
+        },
+        querySelector(selector) {
+          return node.querySelectorAll(selector)[0] ?? null;
+        },
+        querySelectorAll(selector) {
+          const results = [];
+          const visit = (parent) => {
+            for (const child of parent.childNodes) {
+              if (child.nodeType !== 1) {
+                continue;
+              }
+              if (matchesSimpleSelector(child, selector)) {
+                results.push(child);
+              }
+              visit(child);
+            }
+          };
+          visit(node);
+          return results;
+        },
+      };
+      return node;
+    },
+    getElementById(id) {
+      return doc.querySelector(`[id="${id}"]`);
+    },
+    querySelector(selector) {
+      return doc.body?.querySelector(selector) ?? doc.head?.querySelector(selector) ?? null;
+    },
+    querySelectorAll(selector) {
+      return [
+        ...(doc.head?.querySelectorAll(selector) ?? []),
+        ...(doc.body?.querySelectorAll(selector) ?? []),
+      ];
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  doc.head = doc.createElement("head");
+  doc.body = doc.createElement("body");
+  return doc;
+}
+
+function matchesSimpleSelector(node, selector) {
+  if (node?.nodeType !== 1) {
+    return false;
+  }
+  const parts = selector
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const part of parts) {
+    const chain = part.split(/\s+/).filter(Boolean);
+    if (chain.length > 1) {
+      if (!matchesCompound(node, chain[chain.length - 1])) {
+        continue;
+      }
+      let idx = chain.length - 2;
+      let ancestor = node.parentElement;
+      while (idx >= 0 && ancestor) {
+        if (matchesCompound(ancestor, chain[idx])) {
+          idx -= 1;
+        }
+        ancestor = ancestor.parentElement;
+      }
+      if (idx < 0) {
+        return true;
+      }
+    } else if (matchesCompound(node, part)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function matchesCompound(node, compound) {
+  let rest = compound;
+  const attrRe = /\[([^\]=]+)(?:="([^"]*)")?\]/g;
+  for (const m of rest.matchAll(attrRe)) {
+    const [, name, expected] = m;
+    if (!node.hasAttribute(name)) {
+      return false;
+    }
+    if (expected !== undefined && node.getAttribute(name) !== expected) {
+      return false;
+    }
+  }
+  rest = rest.replace(attrRe, "");
+  const idMatch = /#([a-zA-Z0-9_-]+)/.exec(rest);
+  if (idMatch) {
+    if (node.getAttribute("id") !== idMatch[1]) {
+      return false;
+    }
+    rest = rest.replace(idMatch[0], "");
+  }
+  const tagMatch = /^[a-zA-Z][a-zA-Z0-9-]*/.exec(rest);
+  if (tagMatch) {
+    if (node.tagName !== tagMatch[0].toUpperCase()) {
+      return false;
+    }
+    rest = rest.slice(tagMatch[0].length);
+  }
+  for (const m of rest.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+    if (!node.classList.contains(m[1])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function makeResponse(status, body, headers = {}) {
+  const lower = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: {
+      get(name) {
+        return lower[String(name).toLowerCase()] ?? null;
+      },
+    },
+    async json() {
+      return body;
+    },
+  };
+}
+
+const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const COMMIT_1 = "1111111111111111111111111111111111111111";
+const COMMIT_2 = "2222222222222222222222222222222222222222";
+const COMMIT_3 = "3333333333333333333333333333333333333333";
+
+function samplePulse(overrides = {}) {
+  return {
+    is_repo: true,
+    generation: "pulse-gen-1",
+    scope: "default",
+    window: "30d",
+    default_branch: "main",
+    served_ref: "main",
+    shallow: false,
+    progress: { state: "ready", commits_scanned: 42, truncated: false },
+    totals: {
+      commits_default: 42,
+      commits_all: 48,
+      commits_window: 14,
+      non_merge_window: 11,
+      branches: 4,
+      tags: 3,
+      contributors_total: 8,
+      contributors_window: 3,
+    },
+    churn: {
+      state: "ready",
+      files: 19,
+      additions: 480,
+      deletions: 120,
+      exact: true,
+    },
+    latest_commit: {
+      type: "commit",
+      id: COMMIT_1,
+      href: `/commit/${COMMIT_1}`,
+      title: "feat(activity): add feed pagination",
+      updated_at: "2026-12-20T16:30:00Z",
+      actor: {
+        name: "Alice Octocat",
+        login: "OctoAlice",
+        avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+      },
+    },
+    cadence: {
+      unit: "day",
+      buckets: [
+        { start: "2026-12-18T00:00:00Z", end: "2026-12-19T00:00:00Z", commits: 4, authors: 2 },
+        { start: "2026-12-19T00:00:00Z", end: "2026-12-20T00:00:00Z", commits: 0, authors: 0 },
+        { start: "2026-12-20T00:00:00Z", end: "2026-12-21T00:00:00Z", commits: 10, authors: 3 },
+      ],
+    },
+    by_weekday: [3, 4, 2, 1, 3, 1, 0],
+    active_branches: [
+      {
+        name: "main",
+        oid: COMMIT_1,
+        updated_at: "2026-12-20T16:30:00Z",
+        is_default: true,
+      },
+      {
+        name: "feat/activity",
+        oid: COMMIT_2,
+        updated_at: "2026-12-20T14:00:00Z",
+        is_default: false,
+      },
+    ],
+    top_contributors: [
+      {
+        type: "contributor",
+        id: "git:aaaaaaaaaaaa",
+        href: "/view/#contributor=git%3Aaaaaaaaaaaaa",
+        title: "Alice Octocat",
+        updated_at: "2026-12-20T16:30:00Z",
+        actor: {
+          name: "Alice Octocat",
+          login: "OctoAlice",
+          avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+        },
+        commits: 10,
+        share: 0.71,
+        last_commit_at: "2026-12-20T16:30:00Z",
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function sampleGhActivity(overrides = {}) {
+  return {
+    state: "current",
+    reason: null,
+    freshness: "current",
+    source: "https://github.com/octo/demo",
+    reader: "OctoAlice",
+    window: "30d",
+    fetched_at: "2026-12-20T17:00:00Z",
+    fresh_for_s: 300,
+    revision: "gh-act-rev-1",
+    refreshing: false,
+    last_refresh: { outcome: "ok" },
+    covers_since: {
+      activity: "2026-11-20T00:00:00Z",
+      events: "2026-12-01T00:00:00Z",
+    },
+    activity_items: [],
+    event_items: [],
+    releases: [
+      {
+        type: "release",
+        id: "RE_v2",
+        href: "https://github.com/octo/demo/releases/tag/v2.0.0",
+        tag_name: "v2.0.0",
+        title: "Version 2.0",
+        published_at: "2026-12-20T12:00:00Z",
+        updated_at: "2026-12-20T12:00:00Z",
+        is_prerelease: false,
+        is_draft: false,
+        has_notes: true,
+        notes_excerpt: "Highlights: Activity tab and unified feed.",
+        url: "https://github.com/octo/demo/releases/tag/v2.0.0",
+        actor: {
+          name: "Alice Octocat",
+          login: "OctoAlice",
+          avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+        },
+      },
+      {
+        type: "release",
+        id: "RE_v2_rc1",
+        tag_name: "v2.0.0-rc.1",
+        title: "Release Candidate 1",
+        published_at: "2026-12-15T10:00:00Z",
+        is_prerelease: true,
+        is_draft: false,
+        has_notes: true,
+        notes_excerpt: "Plain fallback notes for RC1.",
+        url: "https://github.com/octo/demo/releases/tag/v2.0.0-rc.1",
+        actor: null,
+      },
+    ],
+    releases_total: 2,
+    pull_velocity: {
+      available: true,
+      opened: 6,
+      merged: 5,
+      closed: 1,
+      open_total: 3,
+      open_ready: 2,
+      open_failing: 1,
+      limited: false,
+    },
+    issue_velocity: {
+      open_total: 7,
+      opened: 4,
+      closed: 3,
+      bounded: true,
+      covers_since: "2026-11-20T00:00:00Z",
+    },
+    branch_pulls: {
+      "feat/activity": [{ number: 52, title: "Add Activity tab", state: "open" }],
+    },
+    ...overrides,
+  };
+}
+
+function sampleRepoMetadata(overrides = {}) {
+  return {
+    state: "current",
+    reason: null,
+    freshness: "current",
+    source: "https://github.com/octo/demo",
+    revision: "meta-rev-1",
+    refreshing: false,
+    last_refresh: { outcome: "ok" },
+    repository: {
+      type: "repository",
+      id: "root",
+      href: "/view/",
+      title: "octo/demo",
+      url: "https://github.com/octo/demo",
+      standing: {
+        stars: 1200,
+        forks: 80,
+        watchers: 40,
+        visibility: "public",
+        is_private: false,
+        is_archived: false,
+        is_template: false,
+        is_fork: false,
+        releases_total: 2,
+        latest_release: {
+          type: "release",
+          id: "RE_v2",
+          tag_name: "v2.0.0",
+          title: "Version 2.0",
+          published_at: "2026-12-20T12:00:00Z",
+          url: "https://github.com/octo/demo/releases/tag/v2.0.0",
+          is_prerelease: false,
+        },
+      },
+    },
+    releases: [],
+    ...overrides,
+  };
+}
+
+function sampleUpdatesPage1(overrides = {}) {
+  return {
+    is_repo: true,
+    generation: "upd-gen-1",
+    window: "30d",
+    scope: "default",
+    complete: true,
+    truncated: false,
+    next_after: "cursor-p2",
+    sources: [
+      { id: "commits", state: "ready", covers_since: "2026-11-20T00:00:00Z", reason: null },
+      { id: "refs", state: "ready", covers_since: "2026-11-20T00:00:00Z", reason: null },
+      { id: "pull-requests", state: "ready", covers_since: "2026-11-20T00:00:00Z", reason: null },
+      {
+        id: "github-activity",
+        state: "ready",
+        covers_since: "2026-12-01T00:00:00Z",
+        reason: null,
+      },
+    ],
+    counts_by_kind: {
+      commit: 4,
+      merged: 2,
+      "branch-created": 1,
+      release: 1,
+      "issue-opened": 1,
+    },
+    rows: [
+      {
+        type: "event",
+        id: "ev-pull-52",
+        href: "/pull/52",
+        title: "Merge pull request #52: Add Activity tab",
+        updated_at: "2026-12-20T16:45:00Z",
+        kind: "merged",
+        subject: { type: "pull-request", id: "52" },
+        actor: {
+          name: "Alice Octocat",
+          login: "OctoAlice",
+          avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+        },
+        detail: { number: 52 },
+        changes: { files: 4, additions: 210, deletions: 18 },
+      },
+      {
+        type: "update",
+        id: "upd-commits-main",
+        href: `/commit/${COMMIT_1}`,
+        title: "3 commits on main",
+        updated_at: "2026-12-20T15:00:00Z",
+        since: "2026-12-20T13:00:00Z",
+        until: "2026-12-20T15:00:00Z",
+        open: false,
+        subject: { type: "branch", id: "main" },
+        actor: {
+          name: "Alice Octocat",
+          login: "OctoAlice",
+          avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+        },
+        counts: { commit: 3 },
+        members: [
+          { type: "event", id: `commit/${COMMIT_1}` },
+          { type: "event", id: `commit/${COMMIT_2}` },
+          { type: "event", id: `commit/${COMMIT_3}` },
+        ],
+        members_truncated: false,
+        changes: { files: 6, additions: 140, deletions: 25 },
+      },
+      {
+        type: "event",
+        id: "ev-rel-v2",
+        href: "/view/#activity-releases",
+        title: "Published release v2.0.0",
+        updated_at: "2026-12-19T12:00:00Z",
+        kind: "release",
+        subject: { type: "release", id: "RE_v2" },
+        actor: {
+          name: "Alice Octocat",
+          login: "OctoAlice",
+          avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+        },
+        detail: { tag_name: "v2.0.0" },
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function sampleUpdatesPage2(overrides = {}) {
+  return {
+    is_repo: true,
+    generation: "upd-gen-1",
+    window: "30d",
+    scope: "default",
+    complete: true,
+    truncated: false,
+    next_after: null,
+    sources: sampleUpdatesPage1().sources,
+    counts_by_kind: sampleUpdatesPage1().counts_by_kind,
+    rows: [
+      {
+        type: "event",
+        id: "ev-issue-9",
+        href: "https://github.com/octo/demo/issues/9",
+        title: "Opened issue #9: Keyboard focus on cadence chart",
+        updated_at: "2026-12-09T09:15:00Z",
+        kind: "issue-opened",
+        subject: { type: "issue", id: "9" },
+        actor: { name: "Bob", login: "bob", avatar_url: null },
+        detail: { number: 9 },
+      },
+    ],
+    ...overrides,
+  };
+}
+
+async function main() {
+  const doc = createMiniDocument();
+  const windowListeners = new Map();
+  let windowAddCount = 0;
+  let windowRemoveCount = 0;
+  const assignedUrls = [];
+
+  const sandbox = createSdkSandbox({
+    document: doc,
+    location: {
+      origin: "http://localhost",
+      pathname: "/view/",
+      href: "http://localhost/view/",
+      hash: "",
+      assign(url) {
+        assignedUrls.push(String(url));
+      },
+    },
+    METABROWSER_REPOSITORY_CONTEXT: {
+      provider: "github",
+      owner: "octo",
+      name: "demo",
+      host: "github.com",
+      served_prefix: "",
+    },
+    METABROWSER_SOURCE_CHECKOUT: { working_tree: true },
+    METABROWSER_SOURCE_KIND: "checkout",
+    MetabrowserSourcePinGuard: {
+      holdCalls: 0,
+      shownPin() {
+        return "rev-init";
+      },
+      hasChanged() {
+        return false;
+      },
+      hold(promise) {
+        this.holdCalls += 1;
+        void Promise.resolve(promise).catch(() => {});
+        return true;
+      },
+    },
+    MetabrowserInertHtml: {
+      sanitizeHtml(raw) {
+        return String(raw);
+      },
+      kpressProse(raw) {
+        return `<div class="kpress-prose-inert">${String(raw)}</div>`;
+      },
+    },
+    addEventListener(type, fn) {
+      windowAddCount += 1;
+      if (!windowListeners.has(type)) {
+        windowListeners.set(type, new Set());
+      }
+      windowListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      windowRemoveCount += 1;
+      windowListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(event) {
+      for (const fn of [...(windowListeners.get(event.type) ?? [])]) {
+        fn(event);
+      }
+      return true;
+    },
+  });
+  vm.runInContext(fs.readFileSync(viewHeaderFile, "utf8"), sandbox, { filename: viewHeaderFile });
+  vm.runInContext(fs.readFileSync(filterControlsFile, "utf8"), sandbox, {
+    filename: filterControlsFile,
+  });
+
+  // Expose browser globals for ESM production imports.
+  globalThis.window = sandbox;
+  globalThis.document = doc;
+  globalThis.location = sandbox.location;
+  globalThis.HTMLElement = Object;
+  globalThis.Node = Object;
+  globalThis.Element = Object;
+  globalThis.CustomEvent = class CustomEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.detail = init.detail ?? null;
+    }
+  };
+  globalThis.requestAnimationFrame = (fn) => {
+    fn();
+    return 1;
+  };
+  globalThis.cancelAnimationFrame = () => {};
+
+  const mb = sandbox.metabrowser;
+  const storeApi = sandbox.MetabrowserObjectStore;
+  const vh = sandbox.MetabrowserViewHeader;
+  const fc = sandbox.MetabrowserFilterControls;
+  const activityModel = await import(pathToFileURL(modelFile).href);
+  const activityView = await import(pathToFileURL(viewFile).href);
+  const pulsePanel = await import(pathToFileURL(pulsePanelFile).href);
+  const contributorsView = await import(pathToFileURL(contributorsViewFile).href);
+  const objectListMod = await import(pathToFileURL(objectListFile).href);
+
+  /** Attach real production `object-list.js` `mountList` to an object store instance. */
+  function attachRealMountList(store) {
+    return {
+      ...store,
+      mountList: async (container, opts) => objectListMod.mountList(container, { store, ...opts }),
+    };
+  }
+
+  const steps = [];
+
+  // ── Step 1: Pure `activity-model.js` invariants ─────────────────────────
+  {
+    const parsedFragments = {
+      plain: activityModel.parseActivityFragment("activity"),
+      releases: activityModel.parseActivityFragment("#activity-releases"),
+      actorAmp: activityModel.parseActivityFragment("activity&actor=gh%3AOctoAlice&window=7d"),
+      actorQuery: activityModel.parseActivityFragment("activity?actor=git:aaaaaaaaaaaa&scope=all"),
+      unrelated: activityModel.parseActivityFragment("contributor=gh:OctoAlice"),
+    };
+    const formattedFragments = {
+      base: activityModel.formatActivityFragment({}),
+      releases: activityModel.formatActivityFragment({ section: "releases" }),
+      actor: activityModel.formatActivityFragment({ actor: "gh:OctoAlice" }),
+    };
+
+    const daySections = {
+      today: activityModel.formatLocalDaySection(
+        { updated_at: "2026-12-20T16:45:00Z" },
+        { nowMs: NOW_MS, useUtc: true },
+      ),
+      yesterday: activityModel.formatLocalDaySection(
+        { updated_at: "2026-12-19T12:00:00Z" },
+        { nowMs: NOW_MS, useUtc: true },
+      ),
+      older: activityModel.formatLocalDaySection(
+        { updated_at: "2026-12-09T09:15:00Z" },
+        { nowMs: NOW_MS, useUtc: true },
+      ),
+    };
+
+    const forcePushKind = activityModel.describeActivityKind("force-push");
+    const updateCountsText = activityModel.formatUpdateCounts({ commit: 3, comment: 2 });
+    const clumpedRow = activityModel.describeFeedRow(sampleUpdatesPage1().rows[1]);
+    const unsafeRow = activityModel.describeFeedRow({
+      type: "event",
+      id: "ev-unsafe",
+      href: "javascript:alert(1)",
+      title: "Bad link",
+      updated_at: "2026-12-20T10:00:00Z",
+      kind: "commit",
+    });
+
+    const ghDesc = activityModel.describeActivityView(
+      samplePulse(),
+      sampleUpdatesPage1(),
+      sampleGhActivity(),
+      sampleRepoMetadata(),
+      null,
+      {
+        window: "30d",
+        scope: "default",
+        kindGroup: "all",
+        actorFilter: null,
+        activeBucket: {
+          start: "2026-12-20T00:00:00Z",
+          end: "2026-12-21T00:00:00Z",
+          label: "Dec 20, 2026",
+        },
+      },
+      { isGithub: true, formatInteger: mb.formatInteger, shortCommit: mb.shortCommit },
+    );
+
+    const longWindowDesc = activityModel.describeActivityView(
+      samplePulse({ window: "1y" }),
+      sampleUpdatesPage1({ window: "1y" }),
+      sampleGhActivity({ window: "1y" }),
+      sampleRepoMetadata(),
+      null,
+      { window: "1y", scope: "default", kindGroup: "all", actorFilter: null, activeBucket: null },
+      { isGithub: true, formatInteger: mb.formatInteger, shortCommit: mb.shortCommit },
+    );
+
+    const indexingDesc = activityModel.describeActivityView(
+      samplePulse({
+        progress: { state: "indexing", commits_scanned: 5, truncated: false },
+        by_weekday: null,
+      }),
+      sampleUpdatesPage1(),
+      sampleGhActivity(),
+      sampleRepoMetadata(),
+      null,
+      { window: "30d", scope: "default", kindGroup: "all", actorFilter: null, activeBucket: null },
+      { isGithub: true },
+    );
+
+    const offlineTagsDesc = activityModel.describeActivityView(
+      samplePulse(),
+      sampleUpdatesPage1({
+        sources: [
+          { id: "commits", state: "ready", covers_since: "2026-11-20T00:00:00Z", reason: null },
+          { id: "refs", state: "ready", covers_since: "2026-11-20T00:00:00Z", reason: null },
+          {
+            id: "github-activity",
+            state: "unsupported",
+            covers_since: null,
+            reason: "not_logged_in",
+          },
+        ],
+      }),
+      {
+        state: "absent",
+        reason: "not_logged_in",
+        refreshing: false,
+        last_refresh: { outcome: "not_logged_in" },
+      },
+      null,
+      {
+        branches: [],
+        tags: [
+          {
+            name: "v1.0.0",
+            ref: "refs/tags/v1.0.0",
+            oid: COMMIT_3,
+            committed_at: "2026-12-01T00:00:00Z",
+          },
+        ],
+      },
+      { window: "30d", scope: "default", kindGroup: "all", actorFilter: null, activeBucket: null },
+      { isGithub: true, formatInteger: mb.formatInteger },
+    );
+
+    const rateLimitedDesc = activityModel.describeActivityView(
+      samplePulse(),
+      sampleUpdatesPage1(),
+      {
+        state: "absent",
+        reason: "rate_limited",
+        refreshing: false,
+        last_refresh: { outcome: "rate_limited", message: "GitHub API rate limit reached." },
+      },
+      null,
+      null,
+      { window: "30d", scope: "default", kindGroup: "all", actorFilter: null, activeBucket: null },
+      { isGithub: true },
+    );
+
+    steps.push({
+      step: "pure activity-model: fragments, day sections, feed rows, KPIs, churn gating, weekday pending, offline tags & notices",
+      parsedFragments,
+      formattedFragments,
+      daySections,
+      forcePushLabel: forcePushKind.label,
+      updateCountsText,
+      clumpedRow: {
+        isClumped: clumpedRow.isClumped,
+        memberCount: clumpedRow.memberCount,
+        countsText: clumpedRow.countsText,
+        changes: clumpedRow.changes,
+      },
+      unsafeRowHref: unsafeRow.href,
+      ghSummary: {
+        status: ghDesc.status,
+        commitsWindow: ghDesc.summary.commits.window,
+        nonMergeWindow: ghDesc.summary.commits.nonMerge,
+        churnRequested30d: ghDesc.summary.churn.requested,
+        churnState30d: ghDesc.summary.churn.state,
+        churnRequested1y: longWindowDesc.summary.churn.requested,
+        prMerged: ghDesc.summary.pulls.merged,
+        prOpenReady: ghDesc.summary.pulls.openReady,
+        issueBounded: ghDesc.summary.issues.bounded,
+        cadenceSelectedCount: ghDesc.summary.cadence.buckets.filter((b) => b.selected).length,
+        weekdaysReady: ghDesc.summary.weekdays.ready,
+        weekdaysPendingWhileIndexing: indexingDesc.summary.weekdays.pending,
+        releaseTags: ghDesc.releases.items.map(
+          (r) => `${r.tagName}:${r.isLatest ? "latest" : r.isPrerelease ? "pre" : "rel"}`,
+        ),
+        branchPrChips: ghDesc.branches.items.map(
+          (b) => `${b.name}:${b.pulls.map((p) => `#${p.number}`).join(",")}`,
+        ),
+        kindChipLabels: ghDesc.feed.kindChips.map((c) => `${c.id}:${c.count}`),
+        hasMore: ghDesc.feed.hasMore,
+      },
+      offlineSignedOut: {
+        releaseSource: offlineTagsDesc.releases.source,
+        fallbackTag: offlineTagsDesc.releases.items[0]?.tagName ?? null,
+        showNotice: offlineTagsDesc.githubNotice.show,
+        coverageSummary: offlineTagsDesc.feed.coverageSummary,
+      },
+      rateLimitedNotice: rateLimitedDesc.githubNotice,
+    });
+  }
+
+  // ── Step 2: Shared projections (`updates`, `github-activity`), `preferredView`, `.view-header` release chip & Counterpart ──
+  {
+    const preferredView = {
+      rootActivity: sandbox.MetabrowserSourceLineAnchors.preferredView({
+        path: "",
+        fragment: "activity",
+        kind: "folder",
+      }),
+      rootReleases: sandbox.MetabrowserSourceLineAnchors.preferredView({
+        path: "",
+        fragment: "activity-releases",
+        kind: "folder",
+      }),
+      rootActorAmp: sandbox.MetabrowserSourceLineAnchors.preferredView({
+        path: "",
+        fragment: "activity&actor=gh%3AOctoAlice",
+        kind: "folder",
+      }),
+      rootActorQuery: sandbox.MetabrowserSourceLineAnchors.preferredView({
+        path: "",
+        fragment: "activity?actor=git:aaaaaaaaaaaa",
+        kind: "folder",
+      }),
+      subfolderActivity: sandbox.MetabrowserSourceLineAnchors.preferredView({
+        path: "src",
+        fragment: "activity",
+        kind: "folder",
+      }),
+    };
+
+    // `.view-header` latest release chip: keeps sanitized external href on desc, renders in-app `/view/#activity-releases`.
+    const standingDesc = vh.describeRepoStanding(
+      sampleRepoMetadata(),
+      sandbox.METABROWSER_REPOSITORY_CONTEXT,
+      { formatInteger: mb.formatInteger },
+    );
+    const standingHtml = vh.renderRepoStandingHtml(standingDesc, {
+      pulseGlyph: mb.pulseGlyph,
+      ageLabelHtml: mb.ageLabelHtml,
+      countPartsHtml: sandbox.MetabrowserFormatters.countPartsHtml,
+    });
+    const navOpens = [];
+    const standingEl = doc.createElement("div");
+    const standingStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-s1", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(standingStore, {
+      fetch: async (url) => {
+        if (String(url).startsWith("/api/plugin/github/repo-metadata")) {
+          return makeResponse(200, sampleRepoMetadata());
+        }
+        return makeResponse(200, {});
+      },
+    });
+    sandbox.MetabrowserNavigationRoute.attachController({
+      current() {
+        return { path: "", fragment: "" };
+      },
+      open(target, opts) {
+        navOpens.push({ target, opts });
+        return Promise.resolve();
+      },
+    });
+    const standingHandle = storeApi.mountRepoStanding(standingEl, {
+      store: standingStore,
+      repoContext: sandbox.METABROWSER_REPOSITORY_CONTEXT,
+      fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+    });
+    await turn();
+    await turn();
+    const headerReleaseLink = standingEl.querySelector('a[href="/view/#activity-releases"]');
+    assert.ok(
+      headerReleaseLink,
+      "expected header latest release link to point to /view/#activity-releases",
+    );
+    headerReleaseLink.click();
+    standingHandle.dispose();
+
+    // `"updates"` projection: pending core source poll -> ready, pagination, 409 updates_stale restart.
+    const updatesRequests = [];
+    let updatesReadIndex = 0;
+    let triggerStaleOnce = true;
+    const projStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-p2", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(projStore, {
+      fetch: async (url, init = {}) => {
+        const u = String(url);
+        const method = init.method ?? "GET";
+        updatesRequests.push(`${method} ${u}`);
+        if (u.startsWith("/api/updates")) {
+          if (u.includes("after=cursor-p2")) {
+            if (triggerStaleOnce) {
+              triggerStaleOnce = false;
+              return makeResponse(409, {
+                code: "updates_stale",
+                error: "Cursor expired.",
+              });
+            }
+            return makeResponse(200, sampleUpdatesPage2({ generation: "upd-gen-2" }));
+          }
+          updatesReadIndex += 1;
+          if (updatesReadIndex === 1) {
+            return makeResponse(
+              200,
+              sampleUpdatesPage1({
+                rows: [],
+                next_after: null,
+                sources: [
+                  { id: "commits", state: "pending", covers_since: null, reason: "indexing" },
+                ],
+              }),
+            );
+          }
+          if (updatesReadIndex === 2) {
+            return makeResponse(200, sampleUpdatesPage1());
+          }
+          return makeResponse(200, sampleUpdatesPage1({ generation: "upd-gen-2" }));
+        }
+        if (u.startsWith("/api/plugin/github/activity-refresh") && method === "POST") {
+          return makeResponse(202, {
+            refresh: "started",
+            activity: sampleGhActivity({ state: "absent", refreshing: true, revision: null }),
+          });
+        }
+        if (u.startsWith("/api/plugin/github/activity") && method === "GET") {
+          const ghGets = updatesRequests.filter((r) =>
+            r.startsWith("GET /api/plugin/github/activity"),
+          ).length;
+          if (ghGets === 1) {
+            return makeResponse(200, {
+              state: "absent",
+              reason: "not_cached",
+              freshness: "absent",
+              refreshing: false,
+              last_refresh: null,
+              releases: [],
+              branch_pulls: {},
+            });
+          }
+          return makeResponse(200, sampleGhActivity({ window: "7d", revision: "gh-act-rev-7d" }));
+        }
+        throw new Error(`Unexpected fetch ${method} ${u}`);
+      },
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+      maxPolls: 5,
+    });
+
+    const updH = projStore.projection({
+      name: "updates",
+      params: { window: "30d", scope: "default" },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    await turn();
+    const afterInitialPoll = {
+      rowCount: updH.get()?.rows?.length ?? 0,
+      seededEventTitle: projStore.get({ type: "event", id: "ev-pull-52" })?.title ?? null,
+      seededUpdateTitle: projStore.get({ type: "update", id: "upd-commits-main" })?.title ?? null,
+    };
+    // First `more: true` hits 409 updates_stale -> cleanly restarts from page 1 (`upd-gen-2`).
+    await updH.refresh({ more: true });
+    const afterStaleRestart = {
+      generation: updH.get()?.generation ?? null,
+      rowCount: updH.get()?.rows?.length ?? 0,
+    };
+    // Second `more: true` appends page 2 cleanly.
+    await updH.refresh({ more: true });
+    const afterPage2 = {
+      rowCount: updH.get()?.rows?.length ?? 0,
+      nextAfter: updH.get()?.next_after ?? null,
+    };
+    updH.release();
+
+    // `"github-activity"` projection: cold absent -> auto POST -> poll -> custom window GET + seeded release.
+    const ghH = projStore.projection({
+      name: "github-activity",
+      params: { window: "7d", branches: "main,feat/activity" },
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    await turn();
+    const ghActResult = {
+      state: ghH.get()?.state ?? null,
+      window: ghH.get()?.window ?? null,
+      revision: ghH.get()?.revision ?? null,
+      seededReleaseTitle: projStore.get({ type: "release", id: "RE_v2" })?.title ?? null,
+      autoPostIssued: updatesRequests.some((r) =>
+        r.startsWith("POST /api/plugin/github/activity-refresh"),
+      ),
+      customQueryIssued: updatesRequests.some((r) =>
+        r.includes("/api/plugin/github/activity?window=7d&branches=main%2Cfeat%2Factivity"),
+      ),
+    };
+    ghH.release();
+
+    // `mountCounterpart` with `{ view: "activity" }` -> `/pulse` and restore.
+    const counterpartFetches = [];
+    const prevFetch = sandbox.fetch;
+    sandbox.fetch = async (url) => {
+      const u = String(url);
+      counterpartFetches.push(u);
+      if (u.includes("view=activity")) {
+        return makeResponse(200, {
+          page: "/view/",
+          counterpart: {
+            provider: "github",
+            label: "View on GitHub",
+            url: "https://github.com/octo/demo/pulse",
+          },
+          reason: null,
+        });
+      }
+      return makeResponse(200, {
+        page: "/view/",
+        counterpart: {
+          provider: "github",
+          label: "View on GitHub",
+          url: "https://github.com/octo/demo",
+        },
+        reason: null,
+      });
+    };
+    const corner = doc.createElement("span");
+    corner.className = "view-header-end";
+    corner.setAttribute("data-counterpart", "");
+    await mb.mountCounterpart(corner, "/view/");
+    const defaultHref = corner.querySelector(".counterpart-open")?.getAttribute("href") ?? null;
+    await mb.mountCounterpart(corner, "/view/", { view: "activity" });
+    const activityHref = corner.querySelector(".counterpart-open")?.getAttribute("href") ?? null;
+    await mb.mountCounterpart(corner, "/view/");
+    const restoredHref = corner.querySelector(".counterpart-open")?.getAttribute("href") ?? null;
+    sandbox.fetch = prevFetch;
+
+    steps.push({
+      step: "shared projections, preferredView, view-header release link, and counterpart routing",
+      preferredView,
+      viewHeaderRelease: {
+        descExternalHref: standingDesc.latestRelease?.href ?? null,
+        htmlPointsToInAppFragment: standingHtml.includes('href="/view/#activity-releases"'),
+        clickOpenedTarget: navOpens[0] ?? null,
+      },
+      updatesProjection: {
+        afterInitialPoll,
+        afterStaleRestart,
+        afterPage2,
+      },
+      ghActivityProjection: ghActResult,
+      counterpart: {
+        defaultHref,
+        activityHref,
+        restoredHref,
+        requestedViewActivity: counterpartFetches.some((u) => u.includes("view=activity")),
+      },
+    });
+  }
+
+  // ── Step 3: Mounted `renderActivityView` full lifecycle ─────────────────
+  {
+    const previewPane = doc.createElement("div");
+    previewPane.setAttribute("id", "preview-pane");
+    const viewHeaderCorner = doc.createElement("div");
+    viewHeaderCorner.className = "view-header-end";
+    viewHeaderCorner.setAttribute("data-counterpart", "");
+    const viewHeader = doc.createElement("div");
+    viewHeader.className = "view-header";
+    viewHeader.appendChild(viewHeaderCorner);
+    const viewContainer = doc.createElement("div");
+    viewContainer.className = "content-body folder-activity-host";
+    viewContainer.setAttribute("data-active-view", "true");
+    previewPane.append(viewHeader, viewContainer);
+    doc.body.replaceChildren(previewPane);
+
+    const apiRequests = [];
+    const pinBodies = [];
+    let ghRevision = "gh-act-rev-1";
+    let ghActivityCalls = 0;
+
+    const mockFetch = async (url, init = {}) => {
+      const u = String(url);
+      const method = init.method ?? "GET";
+      apiRequests.push(`${method} ${u}`);
+      if (u.startsWith("/api/git/pulse")) {
+        return makeResponse(200, samplePulse());
+      }
+      if (u.startsWith("/api/updates/item")) {
+        return makeResponse(200, {
+          is_repo: true,
+          generation: "upd-gen-1",
+          item: sampleUpdatesPage1().rows[1],
+          member_summaries: [
+            {
+              type: "commit",
+              id: COMMIT_1,
+              href: `/commit/${COMMIT_1}`,
+              title: "feat(activity): add feed pagination",
+              updated_at: "2026-12-20T15:00:00Z",
+              actor: { name: "Alice Octocat", login: "OctoAlice" },
+            },
+            {
+              type: "commit",
+              id: COMMIT_2,
+              href: `/commit/${COMMIT_2}`,
+              title: "feat(activity): add cadence click filter",
+              updated_at: "2026-12-20T14:00:00Z",
+              actor: { name: "Alice Octocat", login: "OctoAlice" },
+            },
+          ],
+        });
+      }
+      if (u.startsWith("/api/updates")) {
+        if (u.includes("after=cursor-p2")) {
+          return makeResponse(200, sampleUpdatesPage2());
+        }
+        if (u.includes("bucket_start=")) {
+          return makeResponse(
+            200,
+            sampleUpdatesPage1({
+              rows: [sampleUpdatesPage1().rows[0]],
+              next_after: null,
+            }),
+          );
+        }
+        if (u.includes("actor=gh%3AOctoAlice")) {
+          return makeResponse(
+            200,
+            sampleUpdatesPage1({
+              rows: [sampleUpdatesPage1().rows[0], sampleUpdatesPage1().rows[1]],
+              next_after: null,
+            }),
+          );
+        }
+        return makeResponse(200, sampleUpdatesPage1());
+      }
+      if (u.startsWith("/api/plugin/github/activity-refresh") && method === "POST") {
+        ghRevision = "gh-act-rev-2";
+        return makeResponse(200, {
+          refresh: "not_due",
+          activity: sampleGhActivity({ revision: ghRevision }),
+        });
+      }
+      if (u.startsWith("/api/plugin/github/activity") && method === "GET") {
+        ghActivityCalls += 1;
+        return makeResponse(200, sampleGhActivity({ revision: ghRevision }));
+      }
+      if (u.startsWith("/api/plugin/github/repo-metadata")) {
+        return makeResponse(200, sampleRepoMetadata());
+      }
+      if (u.startsWith("/api/plugin/github/release-markdown")) {
+        if (u.includes("id=RE_v2_rc1")) {
+          return makeResponse(422, { code: "render_failed", error: "Could not render." });
+        }
+        return makeResponse(200, {
+          release_id: "RE_v2",
+          tag_name: "v2.0.0",
+          revision: "meta-rev-1",
+          truncated: false,
+          html: "<p><strong>Release 2.0</strong> is ready.</p>",
+          assets: null,
+        });
+      }
+      if (u === "/api/source/pin" && method === "POST") {
+        pinBodies.push(JSON.parse(init.body));
+        return makeResponse(200, { changed: true });
+      }
+      if (u.startsWith("/api/source/refs")) {
+        return makeResponse(200, { refs: [] });
+      }
+      throw new Error(`Unexpected Step 3 fetch ${method} ${u}`);
+    };
+
+    const liveStore = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-act-1", repository: "github.com/octo/demo" }),
+      }),
+    );
+    storeApi.registerPulseProjections(liveStore, {
+      fetch: mockFetch,
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+    });
+
+    const counterpartCalls = [];
+    let notifyActive = null;
+    const liveMb = {
+      ...mb,
+      objects: liveStore,
+      filterControls: fc,
+      sanitizeHtml: (html) => String(html),
+      viewState: {
+        subscribeActive(_el, fn) {
+          notifyActive = fn;
+          fn(true);
+          return () => {
+            notifyActive = null;
+          };
+        },
+      },
+      mountCounterpart(_corner, page, opts) {
+        counterpartCalls.push({ page, view: opts?.view ?? "" });
+        return Promise.resolve();
+      },
+    };
+
+    const addBefore = windowAddCount;
+    const removeBefore = windowRemoveCount;
+    sandbox.location.hash = "#activity-releases";
+    const handle = await activityView.renderActivityView(viewContainer, { path: "" }, liveMb, {
+      fetch: mockFetch,
+      nowMs: NOW_MS,
+      useUtcDaySections: true,
+    });
+    await handle.ready;
+    sandbox.location.hash = "";
+    await new Promise((r) => setTimeout(r, 30));
+    await turn();
+
+    const sheetInjected = doc.head
+      .querySelectorAll("link")
+      .some((el) =>
+        String(el.href || el.getAttribute("href") || "").includes(
+          "/builtin_plugins/folder/activity.css",
+        ),
+      );
+    const toolbarHasRefreshBtn = viewContainer
+      .querySelectorAll(".folder-activity-toolbar button")
+      .some((b) => b.textContent.trim().toLowerCase() === "refresh");
+    const releasesScrolled =
+      (viewContainer.querySelector(".folder-activity-releases")?.scrollIntoViewCalls ?? 0) > 0;
+    const weekdayBarsCount = viewContainer.querySelectorAll(".folder-activity-weekday-col").length;
+    const initialSectionHeadings = viewContainer
+      .querySelectorAll(".mb-object-section-heading")
+      .map((el) => el.textContent.trim());
+
+    // Expand KPress release notes on v2.0.0 (inert HTML) and v2.0.0-rc.1 (plain fallback).
+    const notesToggles = viewContainer.querySelectorAll(".folder-activity-release-notes-toggle");
+    notesToggles[0].click();
+    notesToggles[1].click();
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    const releaseNotesArticle0 = viewContainer
+      .querySelectorAll(".folder-activity-release-notes")[0]
+      ?.querySelector("article.kpress-inert");
+    const releaseNotesText1 =
+      viewContainer.querySelectorAll(".folder-activity-release-notes")[1]?.textContent.trim() ?? "";
+
+    // Pin to branch button triggers POST /api/source/pin under MetabrowserSourcePinGuard.hold.
+    const holdBefore = sandbox.MetabrowserSourcePinGuard.holdCalls;
+    const branchPinBtn = viewContainer.querySelector(
+      ".folder-activity-branches-list .folder-activity-pin-btn",
+    );
+    assert.ok(branchPinBtn, "expected branch pin button");
+    branchPinBtn.click();
+    await turn();
+    const pinHoldDelta = sandbox.MetabrowserSourcePinGuard.holdCalls - holdBefore;
+
+    // Click clumped update disclosure button -> fetches `/api/updates/item` and reveals members.
+    const disclosureBtn = viewContainer
+      .querySelectorAll(".mb-object-disclosure")
+      .find((btn) => !btn.hidden);
+    assert.ok(disclosureBtn, "expected clumped update disclosure toggle");
+    disclosureBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    const revealedMembers = viewContainer
+      .querySelectorAll(".folder-activity-child-title")
+      .map((el) => el.textContent.trim());
+
+    // Click `Load more` -> appends page 2 row (`Dec 9, 2026`).
+    const rowsBeforeLoadMore = viewContainer.querySelectorAll(".mb-object-item").length;
+    const loadMoreBtn = viewContainer.querySelector(".folder-activity-load-more");
+    assert.ok(loadMoreBtn, "expected Load more button");
+    loadMoreBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    const rowsAfterLoadMore = viewContainer.querySelectorAll(".mb-object-item").length;
+
+    // Click a cadence histogram bar -> narrows Band 3 with `bucket_start=` + shows clearable chip.
+    const cadenceSlots = viewContainer.querySelectorAll(".folder-activity-cadence-slot");
+    cadenceSlots[2].click();
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    const narrowedRowCount = viewContainer.querySelectorAll(".mb-object-item").length;
+    const bucketChipText =
+      viewContainer.querySelector(".folder-activity-bucket-chip")?.textContent.trim() ?? null;
+    // Clear the bucket chip.
+    viewContainer.querySelector(".folder-activity-bucket-chip")?.click();
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+
+    // Shell refresh (`1`) returns `true`, preserves avatar `<img>` identity, and updates `"updates"`.
+    const avatarBeforeRefresh = viewContainer.querySelector(".mb-object-item img");
+    const updatesCallsBeforeRefresh = apiRequests.filter((r) =>
+      r.startsWith("GET /api/updates?"),
+    ).length;
+    const refreshReturnedTrue = await handle.refresh();
+    await turn();
+    const avatarAfterRefresh = viewContainer.querySelector(".mb-object-item img");
+    const updatesCallsAfterRefresh = apiRequests.filter((r) =>
+      r.startsWith("GET /api/updates?"),
+    ).length;
+
+    // Live fragment handoff (`#activity&actor=gh%3AOctoAlice`) filters feed & shows clearable actor chip.
+    sandbox.dispatchEvent(
+      new globalThis.CustomEvent("metabrowser:navigation-fragment", {
+        detail: { target: { path: "", fragment: "activity&actor=gh%3AOctoAlice" } },
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    const actorChipText =
+      viewContainer.querySelector(".folder-activity-actor-chip")?.textContent.trim() ?? null;
+    const actorFilteredRequest = apiRequests.some((r) => r.includes("actor=gh%3AOctoAlice"));
+
+    // Deactivating restores Counterpart; re-activating reclaims; disposing restores & cleans up listeners.
+    notifyActive?.(false);
+    notifyActive?.(true);
+    handle.dispose();
+    const listenersAdded = windowAddCount - addBefore;
+    const listenersLeaked = listenersAdded - (windowRemoveCount - removeBefore);
+
+    // Local-only Git repo: zero GitHub requests, zero notices, offline tag fallback works.
+    const prevCtx = sandbox.METABROWSER_REPOSITORY_CONTEXT;
+    sandbox.METABROWSER_REPOSITORY_CONTEXT = null;
+    const localRequests = [];
+    const localFetch = async (url) => {
+      const u = String(url);
+      localRequests.push(u);
+      if (u.startsWith("/api/git/pulse")) {
+        return makeResponse(200, samplePulse());
+      }
+      if (u.startsWith("/api/updates")) {
+        return makeResponse(
+          200,
+          sampleUpdatesPage1({
+            next_after: null,
+            sources: [
+              { id: "commits", state: "ready", covers_since: "2026-11-20T00:00:00Z", reason: null },
+              { id: "refs", state: "ready", covers_since: "2026-11-20T00:00:00Z", reason: null },
+            ],
+            counts_by_kind: { commit: 3 },
+            rows: [sampleUpdatesPage1().rows[1]],
+          }),
+        );
+      }
+      if (u.startsWith("/api/source/refs?kind=tag")) {
+        return makeResponse(200, {
+          refs: [
+            {
+              name: "v0.9.0",
+              ref: "refs/tags/v0.9.0",
+              oid: COMMIT_3,
+              committed_at: "2026-12-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected local fetch ${u}`);
+    };
+    const localStore = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-local-1", repository: "" }),
+      }),
+    );
+    storeApi.registerPulseProjections(localStore, { fetch: localFetch });
+    const localContainer = doc.createElement("div");
+    const localMb = { ...mb, objects: localStore, filterControls: fc };
+    const localHandle = await activityView.renderActivityView(
+      localContainer,
+      { path: "" },
+      localMb,
+      {
+        fetch: localFetch,
+        nowMs: NOW_MS,
+        useUtcDaySections: true,
+      },
+    );
+    await localHandle.ready;
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    const localOnly = {
+      githubCalls: localRequests.filter((u) => u.includes("/api/plugin/github/")).length,
+      branchRefCalls: localRequests.filter((u) => u.includes("kind=branch")).length,
+      tagFallbackTag:
+        localContainer.querySelector(".folder-activity-tag-chip")?.textContent.trim() ?? null,
+      noticeCount: localContainer.querySelectorAll(".notice").length,
+    };
+    localHandle.dispose();
+    sandbox.METABROWSER_REPOSITORY_CONTEXT = prevCtx;
+
+    steps.push({
+      step: "mounted activity view: 3 bands, inert release notes, pin guard, clumped disclosure, load more, cadence click, refresh, fragment handoff, local-only",
+      sheetInjected,
+      toolbarHasRefreshBtn,
+      releasesScrolled,
+      weekdayBarsCount,
+      initialSectionHeadings,
+      releaseNotes: {
+        inertKpressRendered: Boolean(releaseNotesArticle0),
+        plainExcerptFallback: releaseNotesText1,
+      },
+      pin: {
+        holdDelta: pinHoldDelta,
+        postedRef: pinBodies[0]?.ref ?? null,
+      },
+      clumpedDisclosure: {
+        revealedMembers,
+      },
+      pagination: {
+        rowsBeforeLoadMore,
+        rowsAfterLoadMore,
+      },
+      cadenceFilter: {
+        narrowedRowCount,
+        bucketChipText,
+        requestedBucketStart: apiRequests.some((r) => r.includes("bucket_start=")),
+      },
+      refresh: {
+        returnedTrue: refreshReturnedTrue,
+        avatarImgPreserved:
+          Boolean(avatarBeforeRefresh) && avatarBeforeRefresh === avatarAfterRefresh,
+        refreshedUpdatesAfterGhRev: updatesCallsAfterRefresh > updatesCallsBeforeRefresh,
+      },
+      actorHandoff: {
+        actorChipText,
+        actorFilteredRequest,
+      },
+      counterpartCalls,
+      listenersAdded,
+      listenersLeaked,
+      zeroBranchRefsOnGithubMount: !apiRequests.some((r) => r.includes("kind=branch")),
+      ghActivityCalled: ghActivityCalls >= 1,
+      localOnly,
+    });
+  }
+
+  // ── Step 4: Overview `repo.pulse` shared `updates` upgrade & `Contributors` -> `Activity` handoff ──
+  {
+    let updatesGetCount = 0;
+    const sharedStore = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-shared-1", repository: "github.com/octo/demo" }),
+      }),
+    );
+    const sharedFetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith("/api/git/pulse")) {
+        return makeResponse(200, samplePulse());
+      }
+      if (u.startsWith("/api/updates")) {
+        updatesGetCount += 1;
+        return makeResponse(200, sampleUpdatesPage1());
+      }
+      if (u.startsWith("/api/plugin/github/repo-metadata")) {
+        return makeResponse(200, sampleRepoMetadata());
+      }
+      if (u.startsWith("/api/plugin/github/contributors")) {
+        return makeResponse(200, {
+          state: "absent",
+          reason: "not_logged_in",
+          freshness: "absent",
+          refreshing: false,
+          last_refresh: null,
+          attributions_by_oid: {},
+          attributions_by_git_id: {},
+          profiles: {},
+          pulls_by_login: {},
+          pulls_limited: false,
+          recent_pulls: [],
+        });
+      }
+      if (u.startsWith("/api/plugin/github/activity")) {
+        return makeResponse(200, sampleGhActivity());
+      }
+      if (u.startsWith("/api/git/contributors")) {
+        return makeResponse(200, {
+          is_repo: true,
+          generation: "c-gen-1",
+          scope: "default",
+          window: "all",
+          default_branch: "main",
+          progress: { state: "ready", commits_scanned: 14, truncated: false },
+          axis: {
+            unit: "week",
+            start: "2026-12-01T00:00:00Z",
+            end: "2026-12-21T00:00:00Z",
+            bucket_count: 3,
+          },
+          timeline: [4, 0, 10],
+          total: 2,
+          rows: [
+            {
+              type: "contributor",
+              id: "git:aaaaaaaaaaaa",
+              href: "/view/#contributor=git%3Aaaaaaaaaaaaa",
+              title: "Alice",
+              updated_at: "2026-12-20T16:30:00Z",
+              actor: { name: "Alice", login: null, avatar_url: null, is_bot: false },
+              commits: 10,
+              coauthored: 0,
+              share: 0.71,
+              first_commit_at: "2026-12-01T00:00:00Z",
+              last_commit_at: "2026-12-20T16:30:00Z",
+              sample_oids: [COMMIT_1],
+              sparkline: [4, 0, 6],
+            },
+            {
+              type: "contributor",
+              id: "git:bbbbbbbbbbbb",
+              href: "/view/#contributor=git%3Abbbbbbbbbbbb",
+              title: "Bob",
+              updated_at: "2026-12-19T10:00:00Z",
+              actor: { name: "Bob", login: null, avatar_url: null, is_bot: false },
+              commits: 4,
+              coauthored: 0,
+              share: 0.29,
+              first_commit_at: "2026-12-02T00:00:00Z",
+              last_commit_at: "2026-12-19T10:00:00Z",
+              sample_oids: [COMMIT_2],
+              sparkline: [0, 0, 4],
+            },
+          ],
+          next_after: null,
+          complete: true,
+          truncated: false,
+        });
+      }
+      if (u.startsWith("/api/git/contributor")) {
+        const id = new URL(`http://localhost${u}`).searchParams.get("id") || "git:aaaaaaaaaaaa";
+        return makeResponse(200, {
+          is_repo: true,
+          contributor: {
+            id,
+            actor: {
+              name: id.includes("aaa") ? "Alice" : "Bob",
+              login: null,
+              avatar_url: null,
+              is_bot: false,
+            },
+            commits: id.includes("aaa") ? 10 : 4,
+            coauthored: 0,
+            share: id.includes("aaa") ? 0.71 : 0.29,
+            first_commit_at: "2026-12-01T00:00:00Z",
+            last_commit_at: "2026-12-20T16:30:00Z",
+            identities: [],
+          },
+          areas: { items: [], truncated: false, commits_scanned: 0 },
+          recent_commits: [],
+        });
+      }
+      throw new Error(`Unexpected Step 4 fetch ${u}`);
+    };
+    storeApi.registerPulseProjections(sharedStore, { fetch: sharedFetch });
+
+    const openedTargets = [];
+    const sharedMb = {
+      ...mb,
+      objects: sharedStore,
+      filterControls: fc,
+      fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+      navigation: {
+        ...mb.navigation,
+        open(target, opts) {
+          openedTargets.push({ target, opts });
+          return Promise.resolve();
+        },
+      },
+    };
+
+    // Mount Overview `repo.pulse`: verifies `Full activity` link, NO `.heading-tally` on Recent Activity,
+    // shared `"updates"` rows, and clickable sparkline -> Activity (`Y`).
+    const overviewEl = doc.createElement("div");
+    const overviewHandle = pulsePanel.mountRepoPulsePanel(
+      overviewEl,
+      { path: "" },
+      { root: true, isGithub: true },
+      sharedMb,
+      {},
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    await turn();
+
+    const fullActivityEl = overviewEl.querySelector(".repo-pulse-full-activity");
+    const subheadings = overviewEl.querySelectorAll(".repo-pulse-subheading");
+    const recentHeadingHasTally = (subheadings[1]?.innerHTML ?? "").includes("heading-tally");
+    const recentTitles = overviewEl
+      .querySelectorAll(".repo-pulse-activity-title")
+      .map((el) => el.textContent.trim());
+    const sparklineEl = overviewEl.querySelector(".repo-pulse-sparkline");
+    assert.ok(fullActivityEl && sparklineEl, "expected Full activity link and clickable sparkline");
+    fullActivityEl.click();
+    sparklineEl.click();
+
+    // Switching Overview -> Activity on the SAME store reuses the warm `"updates"` projection (0 extra GET)!
+    const updatesGetsBeforeActivity = updatesGetCount;
+    const actEl = doc.createElement("div");
+    const actHandle = await activityView.renderActivityView(actEl, { path: "" }, sharedMb, {
+      fetch: sharedFetch,
+      nowMs: NOW_MS,
+      useUtcDaySections: true,
+    });
+    await actHandle.ready;
+    await turn();
+    const updatesGetsAfterActivity = updatesGetCount;
+    actHandle.dispose();
+    overviewHandle.dispose();
+
+    // Mount `Contributors` (`C`) -> check `View all in Activity` button updates href on selection change & opens Activity.
+    const contribEl = doc.createElement("div");
+    const contribHandle = await contributorsView.renderContributorsView(
+      contribEl,
+      { path: "" },
+      sharedMb,
+    );
+    await contribHandle.ready;
+    await new Promise((r) => setTimeout(r, 30));
+    await turn();
+    const firstActivityLinkHref =
+      contribEl.querySelector(".folder-contributors-activity-link")?.getAttribute("href") ?? null;
+    // Switch selection to Bob -> `id` in `bodySig` updates the Activity handoff link!
+    const contribRows = contribEl.querySelectorAll(".folder-contributors-row");
+    assert.ok(contribRows.length >= 2, "expected at least 2 contributor rows");
+    contribRows[1].click();
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    const secondActivityLink = contribEl.querySelector(".folder-contributors-activity-link");
+    const secondActivityLinkHref = secondActivityLink?.getAttribute("href") ?? null;
+    secondActivityLink?.click();
+    contribHandle.dispose();
+
+    steps.push({
+      step: "overview shared updates upgrade, clickable sparkline, zero-duplicate switch, and contributors -> activity handoff",
+      overview: {
+        fullActivityHref: fullActivityEl.getAttribute("href"),
+        recentHeadingHasTally,
+        recentTitles,
+        updatesGetsBeforeActivity,
+        updatesGetsAfterActivity,
+        zeroExtraUpdatesFetchOnSwitch: updatesGetsAfterActivity === updatesGetsBeforeActivity,
+      },
+      contributorsHandoff: {
+        firstActivityLinkHref,
+        secondActivityLinkHref,
+      },
+      openedTargets,
+    });
+  }
+
+  process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
+}
+
+main().catch((error) => {
+  process.stderr.write(`${error.stack || error}\n`);
+  process.exit(1);
+});

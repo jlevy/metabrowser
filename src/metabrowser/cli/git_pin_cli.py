@@ -527,6 +527,8 @@ async def _prove_servable(
                 commit=selected.resolved.commit,
                 pull_file=selected.pull.file_path if selected.pull is not None else "",
             )
+        elif source.selection is not None and source.selection.is_root:
+            view_href = selection_view_href(source.selection, ())
         else:
             view_href = VIEW_ROUTE_PREFIX
         return _ServablePin(selected=selected, view_href=view_href)

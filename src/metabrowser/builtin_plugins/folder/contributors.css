@@ -677,6 +677,16 @@
   color: var(--status-error-text);
 }
 
+.folder-contributors-profile-actions {
+  align-items: flex-start;
+}
+
+.folder-contributors-activity-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
 /* Explicit `[hidden]` rule beats author `display: flex|grid` on every conditional slot. */
 .folder-contributors [hidden] {
   display: none;

@@ -788,9 +788,7 @@
       );
     }
     if (desc.latestRelease) {
-      const tagInner = desc.latestRelease.href
-        ? `<a class="view-header-standing-link" href="${escapeHtml(desc.latestRelease.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(desc.latestRelease.tagName)}</a>`
-        : `<span>${escapeHtml(desc.latestRelease.tagName)}</span>`;
+      const tagInner = `<a class="view-header-standing-link" href="/view/#activity-releases">${escapeHtml(desc.latestRelease.tagName)}</a>`;
       const age =
         desc.latestRelease.publishedEpoch !== null && typeof helpers.ageLabelHtml === "function"
           ? helpers.ageLabelHtml(desc.latestRelease.publishedEpoch, { style: "relative" })

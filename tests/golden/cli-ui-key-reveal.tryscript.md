@@ -1869,6 +1869,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
+        ["Y","view-tabs.y","Activity tab"],
         ["C","view-tabs.c","Contributors tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["W","source.switch-ref","Branch: topic"],
@@ -1899,6 +1900,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
         ["O","view-tabs.o","Overview tab"],
+        ["Y","view-tabs.y","Activity tab"],
         ["C","view-tabs.c","Contributors tab"],
         ["M","view-tabs.m","Treemap tab"],
         ["W","source.switch-ref","Branch: topic"],
@@ -1913,6 +1915,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["3","File type"],
         ["W","Branch: topic"],
         ["O","Overview tab"],
+        ["Y","Activity tab"],
         ["C","Contributors tab"],
         ["M","Treemap tab"],
         ["\\","beside, in preview-frame"]

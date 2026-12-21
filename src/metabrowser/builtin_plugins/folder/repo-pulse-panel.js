@@ -114,7 +114,7 @@ function refreshOutcomeSdk() {
  * }>} ContributorDigestRow
  * @typedef {Readonly<{
  *   id: string,
- *   kind: "commit" | "pull" | "branch" | "release",
+ *   kind: "commit" | "pull" | "branch" | "release" | "issue",
  *   icon: string,
  *   title: string,
  *   subtitle: string | null,
@@ -444,6 +444,7 @@ export function detectRootKind(doc) {
  *   pinStale?: boolean,
  *   githubContributorsSnapshot?: unknown,
  *   mergeOverviewTopContributors?: typeof import("./contributors-model.js").mergeOverviewTopContributors,
+ *   updatesSnapshot?: unknown,
  * }} [options]
  * @returns {RepoPulseDescription}
  */
@@ -1028,14 +1029,110 @@ export function describeRepoPulse(
     }
   }
 
-  // Recent Activity digest (up to OVERVIEW_RECENT_ITEMS): latest commit, active branches,
-  // cached open PRs (zero extra fetches), and latest release, sorted descending by updatedEpoch.
+  // Recent Activity digest (up to OVERVIEW_RECENT_ITEMS): prefer the shared `/api/updates`
+  // projection when populated; fall back to local pulse + cached open PRs + latest release for
+  // zero-CLS first paint and offline/standalone compatibility.
+  /** @type {RecentActivityRow[]} */
+  const updatesMapped = [];
+  const rawUpdatesRows =
+    options.updatesSnapshot &&
+    typeof options.updatesSnapshot === "object" &&
+    Array.isArray(/** @type {Record<string, unknown>} */ (options.updatesSnapshot).rows)
+      ? /** @type {readonly unknown[]} */ (
+          /** @type {Record<string, unknown>} */ (options.updatesSnapshot).rows
+        )
+      : [];
+  for (const raw of rawUpdatesRows) {
+    if (updatesMapped.length >= OVERVIEW_RECENT_ITEMS) {
+      break;
+    }
+    if (!raw || typeof raw !== "object") {
+      continue;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (raw);
+    const rowType = rec.type === "update" ? "update" : rec.type === "event" ? "event" : null;
+    const id = typeof rec.id === "string" && rec.id ? rec.id : "";
+    const title = typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : "";
+    if (!rowType || !id || !title) {
+      continue;
+    }
+    let primaryKind = "commit";
+    if (rowType === "event" && typeof rec.kind === "string" && rec.kind) {
+      primaryKind = rec.kind;
+    } else if (rowType === "update" && rec.counts && typeof rec.counts === "object") {
+      const firstKey = Object.keys(/** @type {Record<string, unknown>} */ (rec.counts))[0];
+      if (firstKey) {
+        primaryKind = firstKey;
+      }
+    }
+    /** @type {RecentActivityRow["kind"]} */
+    let kind = "commit";
+    let icon = "gitCommitHorizontal";
+    if (
+      primaryKind === "opened" ||
+      primaryKind === "merged" ||
+      primaryKind === "closed" ||
+      primaryKind === "approved" ||
+      primaryKind === "changes-requested" ||
+      primaryKind === "comment"
+    ) {
+      kind = "pull";
+      icon = "pull";
+    } else if (
+      primaryKind === "issue-opened" ||
+      primaryKind === "issue-closed" ||
+      primaryKind === "issue-comment"
+    ) {
+      kind = "issue";
+      icon = "issue";
+    } else if (primaryKind === "release") {
+      kind = "release";
+      icon = "tag";
+    } else if (
+      primaryKind === "branch-created" ||
+      primaryKind === "branch-deleted" ||
+      primaryKind === "force-push" ||
+      primaryKind === "ref-moved" ||
+      primaryKind === "tag-created"
+    ) {
+      kind = "branch";
+      icon = primaryKind === "tag-created" ? "tag" : "gitBranch";
+    }
+    const relHref = safeRelativeHref(rec.href);
+    const extHref = relHref ? null : safeHttpUrl(rec.href);
+    const actor =
+      rec.actor && typeof rec.actor === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.actor)
+        : null;
+    const actorName =
+      typeof actor?.login === "string" && actor.login.trim()
+        ? actor.login.trim()
+        : typeof actor?.name === "string" && actor.name.trim()
+          ? actor.name.trim()
+          : null;
+    const updatedAt = typeof rec.updated_at === "string" ? rec.updated_at : null;
+    updatesMapped.push(
+      Object.freeze({
+        id: `${rowType}:${id}`,
+        kind,
+        icon,
+        title,
+        subtitle: null,
+        actorName,
+        href: relHref ?? extHref,
+        external: Boolean(extHref && !relHref),
+        updatedAt,
+        updatedEpoch: parseUtcEpochSeconds(updatedAt),
+      }),
+    );
+  }
+
   /** @type {RecentActivityRow[]} */
   const activityCandidates = [];
   /** @type {Set<string>} */
   const seenActivityKeys = new Set();
 
-  if (latestCommit) {
+  if (updatesMapped.length === 0 && latestCommit) {
     seenActivityKeys.add(`commit:${latestCommit.id}`);
     activityCandidates.push(
       Object.freeze({
@@ -1055,7 +1152,8 @@ export function describeRepoPulse(
     );
   }
 
-  const rawPullRows = Array.isArray(pullsSnapshot?.rows) ? pullsSnapshot.rows : [];
+  const rawPullRows =
+    updatesMapped.length === 0 && Array.isArray(pullsSnapshot?.rows) ? pullsSnapshot.rows : [];
   for (const raw of rawPullRows.slice(0, OVERVIEW_RECENT_ITEMS)) {
     if (!raw || typeof raw !== "object") {
       continue;
@@ -1099,7 +1197,7 @@ export function describeRepoPulse(
     );
   }
 
-  if (latestRelease) {
+  if (updatesMapped.length === 0 && latestRelease) {
     const key = `release:${latestRelease.tagName}`;
     if (!seenActivityKeys.has(key)) {
       seenActivityKeys.add(key);
@@ -1123,7 +1221,8 @@ export function describeRepoPulse(
     }
   }
 
-  const rawBranches = Array.isArray(pulse.active_branches) ? pulse.active_branches : [];
+  const rawBranches =
+    updatesMapped.length === 0 && Array.isArray(pulse.active_branches) ? pulse.active_branches : [];
   for (const raw of rawBranches) {
     if (!raw || typeof raw !== "object") {
       continue;
@@ -1167,7 +1266,10 @@ export function describeRepoPulse(
     }
     return a.id.localeCompare(b.id);
   });
-  const recentRows = Object.freeze(activityCandidates.slice(0, OVERVIEW_RECENT_ITEMS));
+  const recentRows =
+    updatesMapped.length > 0
+      ? Object.freeze(updatesMapped.slice(0, OVERVIEW_RECENT_ITEMS))
+      : Object.freeze(activityCandidates.slice(0, OVERVIEW_RECENT_ITEMS));
 
   const state = commitsDefault === 0 && commitsAll === 0 ? "empty" : "ready";
   return Object.freeze({
@@ -1290,11 +1392,35 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
 
   const activityCol = doc.createElement("div");
   activityCol.className = "repo-pulse-col repo-pulse-activity";
+  const activityColHead = doc.createElement("div");
+  activityColHead.className = "repo-pulse-col-head";
   const activityHeading = doc.createElement("h3");
   activityHeading.className = "repo-pulse-subheading";
+  const fullActivityLink = doc.createElement("a");
+  fullActivityLink.className = "repo-pulse-col-action repo-pulse-full-activity";
+  fullActivityLink.setAttribute("href", "/view/#activity");
+  fullActivityLink.textContent = "Full activity";
+  fullActivityLink.addEventListener("click", (event) => {
+    const mouse = /** @type {MouseEvent} */ (event);
+    if (
+      mouse.defaultPrevented ||
+      mouse.button !== 0 ||
+      mouse.metaKey ||
+      mouse.ctrlKey ||
+      mouse.shiftKey ||
+      mouse.altKey
+    ) {
+      return;
+    }
+    if (typeof mb.navigation?.open === "function") {
+      mouse.preventDefault();
+      void mb.navigation.open({ path: "" }, { viewId: "activity" });
+    }
+  });
+  activityColHead.append(activityHeading, fullActivityLink);
   const activityList = doc.createElement("ul");
   activityList.className = "repo-pulse-list repo-pulse-activity-list";
-  activityCol.append(activityHeading, activityList);
+  activityCol.append(activityColHead, activityList);
 
   digestEl.append(contributorsCol, activityCol);
   mainEl.append(noticeSlot, aboutEl, historyEl, digestEl);
@@ -1329,6 +1455,33 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       .catch(() => {});
   }
 
+  /**
+   * Shared `"updates"` projection (`window=30d&scope=default`) acquired once `git-pulse`
+   * confirms a live ready repository so switching Overview -> Activity reuses the warm cache
+   * with zero extra fetches and stale/error pages never fire speculative `/api/updates` calls.
+   *
+   * @type {MetabrowserProjectionHandle | null}
+   */
+  let updatesHandle = null;
+  /** @type {() => void} */
+  let unsubUpdates = () => {};
+  let lastAutoUpdatesRevision = mb.objects.scope().revision;
+
+  function ensureUpdatesHandle() {
+    if (updatesHandle || disposed) {
+      return;
+    }
+    try {
+      updatesHandle = mb.objects.projection({
+        name: "updates",
+        params: { window: "30d", scope: "default" },
+      });
+      lastAutoUpdatesRevision = mb.objects.scope().revision;
+      unsubUpdates = updatesHandle.subscribe(repaint);
+    } catch {
+      updatesHandle = null;
+    }
+  }
   /** @type {MetabrowserCollectionHandle | null} */
   let pullsHandle = null;
   if (isGithub) {
@@ -1743,15 +1896,32 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       blocks.push(countsRow);
     }
 
-    // Compact CSS commit-cadence sparkline (zero Chart.js).
+    // Compact CSS commit-cadence sparkline (zero Chart.js); clicking opens Activity (`Y`).
     if (desc.cadence.buckets.length > 0) {
-      const sparkWrap = doc.createElement("div");
+      const sparkWrap = doc.createElement("a");
       sparkWrap.className = "repo-pulse-sparkline";
-      sparkWrap.setAttribute("role", "img");
+      sparkWrap.href = "/view/#activity";
       sparkWrap.setAttribute(
         "aria-label",
-        `Commit cadence across ${mb.formatInteger(desc.cadence.buckets.length)} ${desc.cadence.unit}s`,
+        `Commit cadence across ${mb.formatInteger(desc.cadence.buckets.length)} ${desc.cadence.unit}s. Open Activity view.`,
       );
+      sparkWrap.addEventListener("click", (event) => {
+        const mouse = /** @type {MouseEvent} */ (event);
+        if (
+          mouse.defaultPrevented ||
+          mouse.button !== 0 ||
+          mouse.metaKey ||
+          mouse.ctrlKey ||
+          mouse.shiftKey ||
+          mouse.altKey
+        ) {
+          return;
+        }
+        if (typeof mb.navigation?.open === "function") {
+          mouse.preventDefault();
+          void mb.navigation.open({ path: "" }, { viewId: "activity" });
+        }
+      });
       for (const bucket of desc.cadence.buckets) {
         const slot = doc.createElement("span");
         slot.className = "repo-pulse-spark-slot";
@@ -1950,6 +2120,15 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
             ) {
               return;
             }
+            if (item.href?.startsWith("/view/#activity")) {
+              if (typeof mb.navigation?.open === "function") {
+                mouse.preventDefault();
+                const hashIdx = item.href.indexOf("#");
+                const fragment = hashIdx >= 0 ? item.href.slice(hashIdx + 1) : "activity";
+                void mb.navigation.open({ path: "", fragment }, { viewId: "activity" });
+              }
+              return;
+            }
             if (item.href && typeof mb.navigation?.openRoute === "function") {
               if (mb.navigation.openRoute(item.href)) {
                 mouse.preventDefault();
@@ -2012,7 +2191,28 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       void pulseHandle.refresh().catch(() => {});
     }
     const pulseSnap = pulseHandle.get() ?? null;
+    const pulseObj =
+      pulseSnap && typeof pulseSnap === "object"
+        ? /** @type {Record<string, unknown>} */ (pulseSnap)
+        : null;
+    const pulseProgress =
+      pulseObj?.progress && typeof pulseObj.progress === "object"
+        ? /** @type {Record<string, unknown>} */ (pulseObj.progress)
+        : null;
+    if (!pinStale && pulseObj && pulseObj.is_repo !== false && pulseProgress?.state === "ready") {
+      ensureUpdatesHandle();
+      if (
+        updatesHandle &&
+        updatesHandle.freshness() === "absent" &&
+        updatesHandle.get() === undefined &&
+        currentRevision !== lastAutoUpdatesRevision
+      ) {
+        lastAutoUpdatesRevision = currentRevision;
+        void updatesHandle.refresh().catch(() => {});
+      }
+    }
     const pulseError = pulseHandle.error() ?? (pulseHandle.freshness() === "error" ? true : null);
+    const updatesSnap = updatesHandle?.get() ?? null;
     const metaSnap =
       metadataHandle?.get() ??
       (isGithub ? (mb.objects.get({ type: "repository", id: "root" }) ?? null) : null);
@@ -2068,6 +2268,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       pinStale,
       githubContributorsSnapshot: ghContribSnap,
       mergeOverviewTopContributors: contributorsModel?.mergeOverviewTopContributors,
+      updatesSnapshot: updatesSnap,
     });
 
     const slot = container.closest(".folder-overview-panel");
@@ -2161,11 +2362,13 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       window.removeEventListener("metabrowser:pin-changed", onPinChanged);
     }
     unsubCatalog();
+    unsubUpdates();
     unsubPulls();
     unsubRepoObj();
     unsubGhContrib();
     unsubMeta();
     unsubPulse();
+    updatesHandle?.release();
     pullsHandle?.release();
     githubContributorsHandle?.release();
     metadataHandle?.release();
@@ -2191,6 +2394,9 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       lastOverviewEnrichSig = "";
       /** @type {Promise<unknown>[]} */
       const jobs = [pulseHandle.refresh().catch(() => undefined)];
+      if (updatesHandle) {
+        jobs.push(updatesHandle.refresh().catch(() => undefined));
+      }
       if (metadataHandle) {
         jobs.push(metadataHandle.refresh().catch(() => undefined));
       }
