@@ -3,9 +3,9 @@ type: is
 id: is-01maahyzj3tyb34z3k0713k3kq
 title: "Pulse Phase 2 Layer 1: Core Git contributors backend (/api/git/contributors, /api/git/contributor)"
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 5
+version: 6
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
@@ -21,7 +21,12 @@ child_order_hints:
   - is-01mab6rtkzeev9ac9pz7vt1792
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-20T20:23:18.850Z
-updated_at: 2026-12-21T02:26:57.278Z
+updated_at: 2026-12-21T04:07:22.239Z
 started_at: 2026-12-20T20:36:56.983Z
+closed_at: 2026-12-21T04:07:22.239Z
+close_reason: "Merged in PR #1139 (Stack #1142, main 59c1538)"
+resolution: null
+duplicate_of: null
 ---
