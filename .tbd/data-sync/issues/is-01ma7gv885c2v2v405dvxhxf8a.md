@@ -3,16 +3,24 @@ type: is
 id: is-01ma7gv885c2v2v405dvxhxf8a
 title: "Repository Pulse Phase 3: Activity (Y) tab and unified GET /api/updates composer"
 kind: feature
-status: open
+status: in_progress
 priority: 2
-version: 2
+version: 6
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+delegate: antigravity-f9c9953b@192.168.2.128
 labels: []
 dependencies:
   - type: blocks
     target: is-01ma7gv981qj12njsytmqckv4s
 parent_id: is-01m9twcn4jcva1ffc97arqxgw6
+child_order_hints:
+  - is-01mabcj96vqet9jcntxzjevxy5
+  - is-01mabcj9p0syw1esa35mfdnn0h
+  - is-01mabcja57x3ebm249429mexbq
+hold: null
+hold_until: null
 created_at: 2026-12-19T16:06:04.804Z
-updated_at: 2026-12-19T16:06:23.063Z
+updated_at: 2026-12-21T04:08:15.270Z
+started_at: 2026-12-21T04:08:14.194Z
 ---
 Implement Phase 3 of plan-2026-12-14-repository-pulse-and-overview.md: repo_activity WAL table (conditional-ETag /activity + bounded /events), core src/metabrowser/updates/ composer with UTC-span clumping and squash-merge pairing on GET /api/updates and /api/updates/item (OD-3), Activity (Y) folder tab (Pulse KPIs, velocity bars, cadence/weekday charts, Releases, Active Branches, filterable News Feed), and Overview Recent Activity upgrade.
