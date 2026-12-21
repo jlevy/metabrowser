@@ -5,7 +5,7 @@ title: "Pulse Phase 2 Layer 2: GitHub contributor identity unification & profile
 kind: task
 status: in_progress
 priority: 2
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
@@ -17,9 +17,11 @@ dependencies:
   - type: blocks
     target: is-01maahz0jzjfsvhgrzwr62m7nn
 parent_id: is-01ma7gv78ny3xv6xck40tzbcge
+child_order_hints:
+  - is-01mab6rv48wys8crf7gttvaaba
 hold: null
 hold_until: null
 created_at: 2026-12-20T20:23:19.374Z
-updated_at: 2026-12-21T02:08:38.260Z
+updated_at: 2026-12-21T02:26:57.800Z
 started_at: 2026-12-20T21:58:01.180Z
 ---

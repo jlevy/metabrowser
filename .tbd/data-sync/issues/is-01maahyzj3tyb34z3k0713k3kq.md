@@ -5,7 +5,7 @@ title: "Pulse Phase 2 Layer 1: Core Git contributors backend (/api/git/contribut
 kind: task
 status: in_progress
 priority: 2
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
@@ -17,9 +17,11 @@ dependencies:
   - type: blocks
     target: is-01maahz02f80dmxh3m0y7er7qp
 parent_id: is-01ma7gv78ny3xv6xck40tzbcge
+child_order_hints:
+  - is-01mab6rtkzeev9ac9pz7vt1792
 hold: null
 hold_until: null
 created_at: 2026-12-20T20:23:18.850Z
-updated_at: 2026-12-21T02:08:37.547Z
+updated_at: 2026-12-21T02:26:57.278Z
 started_at: 2026-12-20T20:36:56.983Z
 ---
