@@ -822,7 +822,6 @@ async def api_git_contributor(request: Request) -> Response:
         )
 
     service = current_pulse_service()
-    other_scope = PulseScope.all if scope is PulseScope.default else PulseScope.default
 
     def _memo_key(other_gen: str) -> tuple[str, ...] | None:
         if state is None:
@@ -839,7 +838,7 @@ async def api_git_contributor(request: Request) -> Response:
             state,
         )
 
-    probe_other_gen = service.ready_generation(location.identity, other_scope, state) or ""
+    probe_other_gen = service.cross_scope_generation(location.identity, scope, state)
     kept = kept_answer(request, _memo_key(probe_other_gen))
     if kept is not None:
         return kept

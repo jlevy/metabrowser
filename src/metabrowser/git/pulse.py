@@ -49,10 +49,12 @@ from metabrowser.git.log import PUBLIC_REF_NAMESPACES
 from metabrowser.git.process import (
     GIT_DISABLE_MAILMAP_ARGS,
     GIT_NO_DRIVER_ARGS,
+    OBJECT_FORMATS,
     READ_POLICY,
     GitCommandError,
     GitError,
     GitLocation,
+    GitOutputTooLargeError,
     GitTimeoutError,
     ObjectFormat,
     RepositoryStoreTarget,
@@ -673,6 +675,9 @@ class _AuthorRecord:
     coauthored_commits: int = 0
     first_coauthored_at: int | None = None
     last_coauthored_at: int | None = None
+    coauthor_has_email: bool = False
+    coauthor_is_bot: bool = False
+    primary_needs_full_scan: bool = False
 
     @property
     def primary_name(self) -> str:
@@ -686,11 +691,23 @@ class _AuthorRecord:
     def effective_sample_oid(self) -> str:
         return self.sample_commit_oid or self.coauthor_sample_oid
 
+    @property
+    def effective_is_bot(self) -> bool:
+        """Primary bot classification takes precedence over co-author trailers."""
+        return self.is_bot if self.commits > 0 else self.coauthor_is_bot
+
+    @property
+    def effective_has_email(self) -> bool:
+        """Primary email presence takes precedence over co-author trailers."""
+        return self.has_email if self.commits > 0 else self.coauthor_has_email
+
     def to_json_dict(self) -> dict[str, Any]:
         return {
             "key": self.key,
             "contributor_id": self.contributor_id,
             "has_email": self.has_email,
+            "coauthor_has_email": self.coauthor_has_email,
+            "primary_needs_full_scan": self.primary_needs_full_scan,
             "display_name": self.display_name,
             "display_name_ts": self.display_name_ts,
             "display_name_oid": self.display_name_oid,
@@ -702,6 +719,7 @@ class _AuthorRecord:
             "coauthor_sample_oid": self.coauthor_sample_oid,
             "coauthor_sample_ts": self.coauthor_sample_ts,
             "is_bot": self.is_bot,
+            "coauthor_is_bot": self.coauthor_is_bot,
             "commits": self.commits,
             "first_commit_at": self.first_commit_at,
             "last_commit_at": self.last_commit_at,
@@ -720,6 +738,8 @@ class _AuthorRecord:
             key=str(raw["key"]),
             contributor_id=str(raw["contributor_id"]),
             has_email=bool(raw["has_email"]),
+            coauthor_has_email=bool(raw["coauthor_has_email"]),
+            primary_needs_full_scan=bool(raw["primary_needs_full_scan"]),
             display_name=str(raw["display_name"]),
             display_name_ts=int(raw["display_name_ts"]),
             display_name_oid=str(raw["display_name_oid"]),
@@ -731,6 +751,7 @@ class _AuthorRecord:
             coauthor_sample_oid=str(raw["coauthor_sample_oid"]),
             coauthor_sample_ts=int(raw["coauthor_sample_ts"]),
             is_bot=bool(raw["is_bot"]),
+            coauthor_is_bot=bool(raw["coauthor_is_bot"]),
             commits=int(raw["commits"]),
             first_commit_at=None if first_at is None else int(first_at),
             last_commit_at=None if last_at is None else int(last_at),
@@ -878,22 +899,48 @@ class PulseIndex:
         version = int(raw["schema_version"])
         if version != PULSE_INDEX_SCHEMA_VERSION:
             raise ValueError(f"unsupported PulseIndex schema_version: {version}")
-        boundary_raw = raw.get("shallow_boundary")
-        boundary = None if boundary_raw is None else frozenset(str(x) for x in boundary_raw)
-        latest_raw = raw.get("latest_commit")
-        obj_fmt: ObjectFormat = "sha256" if raw.get("object_format") == "sha256" else "sha1"
-        fp_oids = bytes.fromhex(str(raw["first_parent_oids"]))
+        raw_obj_fmt = raw.get("object_format")
+        if not isinstance(raw_obj_fmt, str) or raw_obj_fmt not in OBJECT_FORMATS:
+            raise ValueError(f"unsupported PulseIndex object_format: {raw_obj_fmt!r}")
+        obj_fmt: ObjectFormat = "sha256" if raw_obj_fmt == "sha256" else "sha1"
+        raw_fp_oids = raw["first_parent_oids"]
+        if not isinstance(raw_fp_oids, str):
+            raise ValueError("first_parent_oids must be a hex string")
+        fp_oids = bytes.fromhex(raw_fp_oids)
         fp_ts = array.array("q", (int(x) for x in raw["first_parent_timestamps"]))
         stride = _oid_stride(obj_fmt)
-        if len(fp_oids) != len(fp_ts) * stride:
+        if len(fp_oids) % stride != 0 or len(fp_oids) != len(fp_ts) * stride:
             raise ValueError(
                 f"packed first_parent_oids length ({len(fp_oids)}) does not match "
                 f"{len(fp_ts)} * {stride}"
+            )
+        commit_timestamps = array.array("q", (int(x) for x in raw["commit_timestamps"]))
+        commit_authors = array.array("I", (int(x) for x in raw["commit_authors"]))
+        commit_is_merge = bytearray(int(x) for x in raw["commit_is_merge"])
+        commit_count = len(commit_timestamps)
+        if len(commit_authors) != commit_count or len(commit_is_merge) != commit_count:
+            raise ValueError(
+                "commit column arrays must have identical length "
+                f"({commit_count}, {len(commit_authors)}, {len(commit_is_merge)})"
             )
         co_commits = array.array("I", (int(x) for x in raw["coauthor_commit_indices"]))
         co_authors = array.array("I", (int(x) for x in raw["coauthor_author_indices"]))
         if len(co_commits) != len(co_authors):
             raise ValueError("coauthor index arrays must have identical length")
+        authors = tuple(_AuthorRecord.from_json_dict(a) for a in raw["authors"])
+        author_count = len(authors)
+        if commit_authors and max(commit_authors) >= author_count:
+            raise ValueError("commit_authors contains out-of-range author index")
+        if co_commits and max(co_commits) >= commit_count:
+            raise ValueError("coauthor_commit_indices contains out-of-range commit index")
+        if co_authors and max(co_authors) >= author_count:
+            raise ValueError("coauthor_author_indices contains out-of-range author index")
+        boundary_raw = raw.get("shallow_boundary")
+        boundary = None if boundary_raw is None else frozenset(str(x) for x in boundary_raw)
+        latest_raw = raw.get("latest_commit")
+        latest_commit = None if latest_raw is None else _CommitHead.from_json_dict(latest_raw)
+        if latest_commit is not None and not (0 <= latest_commit.author_idx < author_count):
+            raise ValueError("latest_commit.author_idx is out of range")
         return cls(
             schema_version=version,
             scope=PulseScope(str(raw["scope"])),
@@ -910,13 +957,13 @@ class PulseIndex:
             commits_all=raw.get("commits_all"),
             first_commit_at=raw.get("first_commit_at"),
             last_commit_at=raw.get("last_commit_at"),
-            latest_commit=(None if latest_raw is None else _CommitHead.from_json_dict(latest_raw)),
-            commit_timestamps=array.array("q", (int(x) for x in raw["commit_timestamps"])),
-            commit_authors=array.array("I", (int(x) for x in raw["commit_authors"])),
-            commit_is_merge=bytearray(int(x) for x in raw["commit_is_merge"]),
+            latest_commit=latest_commit,
+            commit_timestamps=commit_timestamps,
+            commit_authors=commit_authors,
+            commit_is_merge=commit_is_merge,
             coauthor_commit_indices=co_commits,
             coauthor_author_indices=co_authors,
-            authors=tuple(_AuthorRecord.from_json_dict(a) for a in raw["authors"]),
+            authors=authors,
             first_parent_oids=fp_oids,
             first_parent_timestamps=fp_ts,
             first_parent_complete=bool(raw["first_parent_complete"]),
@@ -957,12 +1004,17 @@ class _MutableAuthor:
     coauthored_commits: int = 0
     first_coauthored_at: int | None = None
     last_coauthored_at: int | None = None
+    coauthor_has_email: bool = False
+    coauthor_is_bot: bool = False
+    primary_needs_full_scan: bool = False
 
     def freeze(self) -> _AuthorRecord:
         return _AuthorRecord(
             key=self.key,
             contributor_id=self.contributor_id,
             has_email=self.has_email,
+            coauthor_has_email=self.coauthor_has_email,
+            primary_needs_full_scan=self.primary_needs_full_scan,
             display_name=self.display_name,
             display_name_ts=self.display_name_ts,
             display_name_oid=self.display_name_oid,
@@ -974,6 +1026,7 @@ class _MutableAuthor:
             coauthor_sample_oid=self.coauthor_sample_oid,
             coauthor_sample_ts=self.coauthor_sample_ts,
             is_bot=self.is_bot,
+            coauthor_is_bot=self.coauthor_is_bot,
             commits=self.commits,
             first_commit_at=self.first_commit_at,
             last_commit_at=self.last_commit_at,
@@ -1646,7 +1699,11 @@ async def _stream_log_walk(
 
         key = _contributor_key(author_name, author_email)
         cleaned_name = author_name.strip()
-        has_email = bool(author_email.strip())
+        cleaned_email = author_email.strip()
+        has_email = bool(cleaned_email)
+        needs_full_scan = not (
+            has_email and cleaned_email == author_email and author_email.isascii()
+        )
         bot = is_bot_author(author_name, author_email)
         idx = authors_by_key.get(key)
         if idx is None:
@@ -1658,6 +1715,8 @@ async def _stream_log_walk(
                     key=key,
                     contributor_id=cid,
                     has_email=has_email,
+                    coauthor_has_email=False,
+                    primary_needs_full_scan=needs_full_scan,
                     display_name=cleaned_name,
                     display_name_ts=authored_at if cleaned_name else _NO_NAME_TS,
                     display_name_oid=oid if cleaned_name else "",
@@ -1669,6 +1728,7 @@ async def _stream_log_walk(
                     coauthor_sample_oid="",
                     coauthor_sample_ts=_NO_NAME_TS,
                     is_bot=bot,
+                    coauthor_is_bot=False,
                     commits=1,
                     first_commit_at=authored_at,
                     last_commit_at=authored_at,
@@ -1679,6 +1739,8 @@ async def _stream_log_walk(
             entry.commits += 1
             if has_email:
                 entry.has_email = True
+            if needs_full_scan:
+                entry.primary_needs_full_scan = True
             if entry.first_commit_at is None or authored_at < entry.first_commit_at:
                 entry.first_commit_at = authored_at
             if entry.last_commit_at is None or authored_at > entry.last_commit_at:
@@ -1720,7 +1782,9 @@ async def _stream_log_walk(
                         _MutableAuthor(
                             key=co_key,
                             contributor_id=co_cid,
-                            has_email=co_has_email,
+                            has_email=False,
+                            coauthor_has_email=co_has_email,
+                            primary_needs_full_scan=False,
                             display_name="",
                             display_name_ts=_NO_NAME_TS,
                             display_name_oid="",
@@ -1731,7 +1795,8 @@ async def _stream_log_walk(
                             sample_commit_ts=_NO_NAME_TS,
                             coauthor_sample_oid=oid,
                             coauthor_sample_ts=authored_at,
-                            is_bot=co_bot,
+                            is_bot=False,
+                            coauthor_is_bot=co_bot,
                             commits=0,
                             first_commit_at=None,
                             last_commit_at=None,
@@ -1744,7 +1809,7 @@ async def _stream_log_walk(
                     co_entry = authors_list[co_idx]
                     co_entry.coauthored_commits += 1
                     if co_has_email:
-                        co_entry.has_email = True
+                        co_entry.coauthor_has_email = True
                     if (
                         co_entry.first_coauthored_at is None
                         or authored_at < co_entry.first_coauthored_at
@@ -1769,7 +1834,7 @@ async def _stream_log_walk(
                         co_entry.coauthor_display_name_ts = authored_at
                         co_entry.coauthor_display_name_oid = oid
                     if co_bot:
-                        co_entry.is_bot = True
+                        co_entry.coauthor_is_bot = True
                 coauthor_commit_indices.append(commit_idx)
                 coauthor_author_indices.append(co_idx)
 
@@ -2006,6 +2071,10 @@ def _merge_authors(
                 key=existing.key,
                 contributor_id=existing.contributor_id,
                 has_email=existing.has_email or incoming.has_email,
+                coauthor_has_email=existing.coauthor_has_email or incoming.coauthor_has_email,
+                primary_needs_full_scan=(
+                    existing.primary_needs_full_scan or incoming.primary_needs_full_scan
+                ),
                 display_name=display_name,
                 display_name_ts=display_name_ts,
                 display_name_oid=display_name_oid,
@@ -2017,6 +2086,7 @@ def _merge_authors(
                 coauthor_sample_oid=co_sample_oid,
                 coauthor_sample_ts=co_sample_ts,
                 is_bot=existing.is_bot or incoming.is_bot,
+                coauthor_is_bot=existing.coauthor_is_bot or incoming.coauthor_is_bot,
                 commits=existing.commits + incoming.commits,
                 first_commit_at=_min_opt(existing.first_commit_at, incoming.first_commit_at),
                 last_commit_at=_max_opt(existing.last_commit_at, incoming.last_commit_at),
@@ -2033,6 +2103,22 @@ def _merge_authors(
     return tuple(merged), delta_remap
 
 
+def _find_packed_oid(oids: bytes, target: bytes, stride: int) -> int | None:
+    """Return the stride-aligned index of *target* in packed *oids*, or ``None``."""
+    if not oids or len(target) != stride:
+        return None
+    if oids[:stride] == target:
+        return 0
+    offset = stride
+    while True:
+        found = oids.find(target, offset)
+        if found == -1:
+            return None
+        if found % stride == 0:
+            return found // stride
+        offset = ((found // stride) + 1) * stride
+
+
 def _splice_first_parent_chain(
     new_tip: str,
     delta_parent_map: Mapping[str, tuple[str | None, int]],
@@ -2042,12 +2128,14 @@ def _splice_first_parent_chain(
     *,
     object_format: ObjectFormat,
 ) -> tuple[bytes, array.array[int], bool] | None:
-    """Splice *new_tip*'s packed first-parent prefix onto *old_oids*/*old_timestamps*."""
+    """Splice *new_tip*'s packed first-parent prefix onto *old_oids*/*old_timestamps*.
+
+    Because *delta_parent_map* holds ``old_tip..new_tip``, it is disjoint from *old_oids*:
+    ordinary fast-forwards land at ``pos == 0`` in O(1) with zero dict allocation, and a
+    deeper join resolves once via stride-aligned ``bytes.find``.
+    """
     stride = _oid_stride(object_format)
-    old_count = len(old_timestamps)
-    old_pos: dict[bytes, int] = {
-        old_oids[i * stride : (i + 1) * stride]: i for i in range(old_count)
-    }
+    old_head = old_oids[:stride] if len(old_oids) >= stride else b""
     prefix_oids = bytearray()
     prefix_ts: array.array[int] = array.array("q")
     seen: set[str] = set()
@@ -2055,16 +2143,21 @@ def _splice_first_parent_chain(
 
     while cursor not in seen:
         cursor_bytes = bytes.fromhex(cursor)
-        pos = old_pos.get(cursor_bytes)
-        if pos is not None:
+        if old_head and cursor_bytes == old_head:
+            combined_oids = bytes(prefix_oids) + old_oids
+            combined_ts = array.array("q", prefix_ts)
+            combined_ts.extend(old_timestamps)
+            return combined_oids, combined_ts, old_complete
+        entry = delta_parent_map.get(cursor)
+        if entry is None:
+            pos = _find_packed_oid(old_oids, cursor_bytes, stride)
+            if pos is None:
+                # First-parent chain entered old_tip's reachability off old_tip's first-parent spine.
+                return None
             combined_oids = bytes(prefix_oids) + old_oids[pos * stride :]
             combined_ts = array.array("q", prefix_ts)
             combined_ts.extend(old_timestamps[pos:])
             return combined_oids, combined_ts, old_complete
-        entry = delta_parent_map.get(cursor)
-        if entry is None:
-            # First-parent chain entered old_tip's reachability off old_tip's first-parent spine.
-            return None
         seen.add(cursor)
         first_parent, committed_at = entry
         prefix_oids.extend(cursor_bytes)
@@ -2496,7 +2589,8 @@ def project_contributors(
                     author_last[aidx] = ts
 
     def _is_eligible(author: _AuthorRecord) -> bool:
-        if not include_bots and author.is_bot:
+        bot = author.effective_is_bot if include_coauthors else author.is_bot
+        if not include_bots and bot:
             return False
         if not include_coauthors and author.commits <= 0:
             return False
@@ -2588,7 +2682,9 @@ def project_contributors(
                 name=display_name,
                 login=None,
                 avatar_url=None,
-                is_bot=authors[aidx].is_bot,
+                is_bot=authors[aidx].effective_is_bot
+                if include_coauthors
+                else authors[aidx].is_bot,
                 contributor_id=authors[aidx].contributor_id,
             ),
             commits=p_count,
@@ -2596,7 +2692,7 @@ def project_contributors(
             share=round(p_count / commits_window, 4) if commits_window > 0 else 0.0,
             first_commit_at=format_utc_timestamp(first_ts),
             last_commit_at=format_utc_timestamp(last_ts),
-            is_bot=authors[aidx].is_bot,
+            is_bot=authors[aidx].effective_is_bot if include_coauthors else authors[aidx].is_bot,
             emails_count=1,
             sample_commit_oid=authors[aidx].effective_sample_oid,
             sparkline=tuple(sparklines[pos]),
@@ -2818,25 +2914,112 @@ async def build_unborn_contributors(
     )
 
 
-def _author_filter_args(records: Sequence[_AuthorRecord]) -> list[str]:
-    """Build safe ``--author=...`` patterns for ``git log --fixed-strings -i``."""
+def _author_filter_args(records: Sequence[_AuthorRecord]) -> list[str] | None:
+    """Build exact ASCII ``--author=<email>`` pre-filters, or ``None`` when full scan is required.
+
+    Returns ``[]`` when no record has primary commits. Returns ``None`` whenever any active
+    primary record observed an email-less commit, padded email whitespace, or non-ASCII
+    email bytes — Git's ``--fixed-strings -i`` under ``LC_ALL=C`` (used on every
+    :class:`RepositoryStoreTarget`) only folds ASCII, and unbracketed patterns suffer
+    substring false positives.
+    """
+    active = [record for record in records if record.commits > 0]
+    if not active:
+        return []
+    if any(
+        record.primary_needs_full_scan or not record.has_email or not record.key.isascii()
+        for record in active
+    ):
+        return None
     patterns: list[str] = []
     seen: set[str] = set()
-    for record in records:
-        if record.commits <= 0:
-            continue
-        candidates: tuple[str, ...]
-        if record.has_email:
-            candidates = (f"<{record.key}>",)
-        elif record.key == "unknown":
-            candidates = ("<>", "unknown")
-        else:
-            candidates = (record.key,)
-        for pat in candidates:
-            if "\x00" not in pat and pat not in seen:
-                seen.add(pat)
-                patterns.append(f"--author={pat}")
+    for record in active:
+        pat = f"<{record.key}>"
+        if "\x00" in pat:
+            return None
+        if pat not in seen:
+            seen.add(pat)
+            patterns.append(f"--author={pat}")
     return patterns
+
+
+async def _stream_git_nul_tokens(
+    args: Sequence[str],
+    location: GitLocation,
+    *,
+    stdin_payload: bytes,
+    timeout_s: float,
+    max_bytes: int | None,
+    on_token: Callable[[bytes], bool],
+) -> None:
+    """Stream NUL-delimited stdout tokens from ``spawn_git_at`` with bounded memory.
+
+    *on_token* receives each non-empty NUL-terminated token and returns ``True`` to stop
+    early (terminating and reaping Git without treating its signal exit as a failure).
+    """
+    proc = await spawn_git_at(args, location, pipe_stdin=True)
+    stopped_early = False
+    returncode = 0
+    stderr = b""
+    total_bytes = 0
+    stderr_task = asyncio.create_task(_read_stderr(proc.stderr))
+    stdin_task = asyncio.create_task(_write_stdin(proc.stdin, stdin_payload))
+    try:
+        async with asyncio.timeout(timeout_s):
+            assert proc.stdout is not None
+            pending = bytearray()
+            while chunk := await proc.stdout.read(_STREAM_CHUNK_BYTES):
+                start = 0
+                while True:
+                    nul = chunk.find(b"\x00", start)
+                    if nul == -1:
+                        tail = chunk[start:]
+                        total_bytes += len(tail)
+                        if max_bytes is not None and total_bytes > max_bytes:
+                            raise GitOutputTooLargeError("git log output exceeded safety limit")
+                        if len(pending) + len(tail) > _MAX_RECORD_BYTES:
+                            raise GitOutputTooLargeError("git log token exceeded safety limit")
+                        pending.extend(tail)
+                        break
+                    total_bytes += (nul + 1) - start
+                    if max_bytes is not None and total_bytes > max_bytes:
+                        raise GitOutputTooLargeError("git log output exceeded safety limit")
+                    if pending:
+                        if len(pending) + (nul - start) > _MAX_RECORD_BYTES:
+                            raise GitOutputTooLargeError("git log token exceeded safety limit")
+                        pending.extend(chunk[start:nul])
+                        token = bytes(pending)
+                        pending.clear()
+                    else:
+                        token = chunk[start:nul]
+                    start = nul + 1
+                    if token and on_token(token):
+                        stopped_early = True
+                        break
+                if stopped_early:
+                    break
+            if not stopped_early and pending:
+                if on_token(bytes(pending)):
+                    stopped_early = True
+                pending.clear()
+            if not stopped_early:
+                await stdin_task
+                returncode = await proc.wait()
+                stderr = await stderr_task
+    except TimeoutError:
+        raise GitTimeoutError("git contributor log timed out and was terminated") from None
+    finally:
+        # Terminate Git before awaiting cancelled pipe tasks so an early stop or timeout
+        # can never deadlock on a full stdin/stderr pipe buffer.
+        await terminate_git_process(proc)
+        for task in (stdin_task, stderr_task):
+            if not task.done():
+                task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    if not stopped_early and returncode != 0:
+        raise GitCommandError(args, returncode, stderr.decode("utf-8", errors="replace"))
 
 
 async def _read_contributor_recent_commits(
@@ -2845,54 +3028,40 @@ async def _read_contributor_recent_commits(
     stdin_revisions: Sequence[str],
     records: Sequence[_AuthorRecord],
     commits_limit: int,
-    max_commits: int,
 ) -> tuple[PulseCommitSummary, ...]:
-    """Fetch up to *commits_limit* recent commits strictly matching *records*' normalized keys."""
+    """Stream up to *commits_limit* recent commits strictly matching *records*' normalized keys."""
     if not stdin_revisions or commits_limit <= 0:
         return ()
     author_args = _author_filter_args(records)
-    if not author_args:
+    if author_args == []:
         return ()
 
     author_by_key = {r.key: r for r in records if r.commits > 0}
     target_keys = frozenset(author_by_key)
-    all_have_email = all(r.has_email for r in records if r.commits > 0)
-    # Angle-bracket email patterns avoid substring false positives; non-email names allow
-    # modest headroom before strict post-filtering.
-    fetch_limit = (
-        commits_limit + 8
-        if all_have_email
-        else min(max_commits, max(commits_limit * 4, commits_limit + 64))
-    )
+    filter_flags = ["--fixed-strings", "-i", *author_args] if author_args is not None else []
     args = [
         *_mailmap_args(location),
         "log",
         *GIT_NO_DRIVER_ARGS,
         "-z",
-        "--fixed-strings",
-        "-i",
-        *author_args,
-        f"-n{fetch_limit}",
+        *filter_flags,
         f"--format={_RECENT_COMMIT_FORMAT}",
         "--stdin",
     ]
     stdin_payload = ("\n".join(stdin_revisions) + "\n").encode("ascii")
-    raw = await run_git_at(args, location, stdin_bytes=stdin_payload)
-
     summaries: list[PulseCommitSummary] = []
-    for raw_record in raw.split(b"\x00"):
-        if not raw_record:
-            continue
+
+    def on_token(raw_record: bytes) -> bool:
         text = raw_record.decode("utf-8", errors="replace")
         fields = text.split(_FIELD_SEP, _RECENT_COMMIT_FIELD_COUNT - 1)
         if len(fields) != _RECENT_COMMIT_FIELD_COUNT:
-            continue
+            return False
         oid, _parents, authored_raw, _committed_raw, author_name, author_email, subject = fields
         if not is_full_revision(oid):
-            continue
+            return False
         key = _contributor_key(author_name, author_email)
         if key not in target_keys:
-            continue
+            return False
         rec = author_by_key[key]
         authored_at = _parse_git_timestamp(authored_raw)
         summaries.append(
@@ -2911,8 +3080,16 @@ async def _read_contributor_recent_commits(
                 ),
             )
         )
-        if len(summaries) >= commits_limit:
-            break
+        return len(summaries) >= commits_limit
+
+    await _stream_git_nul_tokens(
+        args,
+        location,
+        stdin_payload=stdin_payload,
+        timeout_s=location.read_policy.timeout_s,
+        max_bytes=None,
+        on_token=on_token,
+    )
     return tuple(summaries)
 
 
@@ -2925,85 +3102,117 @@ def _parse_area_header(token: bytes) -> tuple[str, str, str] | None:
     return parts[0], parts[1], parts[2]
 
 
-def _parse_contributor_areas(
-    raw: bytes,
-    *,
-    target_keys: frozenset[str],
-    shallow_boundary: frozenset[str],
-    max_commits: int,
-    top_limit: int,
-) -> tuple[tuple[ContributorArea, ...], int, bool, str | None]:
-    """Parse ``git log -z --name-only --no-merges`` bytes into top touched directories."""
-    dir_counts: dict[str, int] = {}
-    scanned = 0
-    truncated = False
-    skipped_shallow = 0
+class _AreaStreamParser:
+    """Incremental parser for ``git log -z --no-renames --name-only`` token streams."""
 
-    current_matched = False
-    current_is_shallow = False
-    expecting_first_path = False
-    current_dirs: set[str] = set()
+    __slots__ = (
+        "_current_dirs",
+        "_current_is_shallow",
+        "_current_matched",
+        "_dir_counts",
+        "_expecting_first_path",
+        "_max_commits",
+        "_scanned",
+        "_shallow_boundary",
+        "_skipped_shallow",
+        "_target_keys",
+        "_top_limit",
+        "_truncated",
+    )
 
-    def flush_commit() -> None:
-        nonlocal scanned, truncated, skipped_shallow
-        if not current_matched:
-            current_dirs.clear()
-            return
-        if current_is_shallow:
-            skipped_shallow += 1
-            current_dirs.clear()
-            return
-        if scanned >= max_commits:
-            truncated = True
-            current_dirs.clear()
-            return
-        scanned += 1
-        for top_dir in current_dirs:
-            dir_counts[top_dir] = dir_counts.get(top_dir, 0) + 1
-        current_dirs.clear()
+    def __init__(
+        self,
+        *,
+        target_keys: frozenset[str],
+        shallow_boundary: frozenset[str],
+        max_commits: int,
+        top_limit: int,
+    ) -> None:
+        self._target_keys = target_keys
+        self._shallow_boundary = shallow_boundary
+        self._max_commits = max_commits
+        self._top_limit = top_limit
+        self._dir_counts: dict[str, int] = {}
+        self._scanned = 0
+        self._truncated = False
+        self._skipped_shallow = 0
+        self._current_matched = False
+        self._current_is_shallow = False
+        self._expecting_first_path = False
+        self._current_dirs: set[str] = set()
 
-    for token in raw.split(b"\x00"):
-        if not token:
-            continue
+    def _flush_commit(self) -> None:
+        if not self._current_matched:
+            self._current_dirs.clear()
+            return
+        if self._current_is_shallow:
+            self._skipped_shallow += 1
+            self._current_dirs.clear()
+            return
+        if self._scanned >= self._max_commits:
+            self._truncated = True
+            self._current_dirs.clear()
+            return
+        self._scanned += 1
+        for top_dir in self._current_dirs:
+            self._dir_counts[top_dir] = self._dir_counts.get(top_dir, 0) + 1
+        self._current_dirs.clear()
+
+    def feed(self, token: bytes) -> bool:
+        """Consume one non-empty NUL-delimited token; return ``True`` to stop streaming."""
         header = _parse_area_header(token)
         if header is not None:
-            flush_commit()
-            if truncated:
-                break
+            self._flush_commit()
+            if self._truncated:
+                self._current_matched = False
+                return True
             oid, author_name, author_email = header
-            current_matched = _contributor_key(author_name, author_email) in target_keys
-            current_is_shallow = oid in shallow_boundary
-            expecting_first_path = True
-            continue
-        if not current_matched or current_is_shallow:
-            expecting_first_path = False
-            continue
-        if expecting_first_path:
-            expecting_first_path = False
+            matched = _contributor_key(author_name, author_email) in self._target_keys
+            is_shallow = oid in self._shallow_boundary
+            if matched and not is_shallow and self._scanned >= self._max_commits:
+                self._truncated = True
+                self._current_matched = False
+                self._current_is_shallow = False
+                self._expecting_first_path = False
+                return True
+            self._current_matched = matched
+            self._current_is_shallow = is_shallow
+            self._expecting_first_path = True
+            return False
+        if not self._current_matched or self._current_is_shallow:
+            self._expecting_first_path = False
+            return False
+        if self._expecting_first_path:
+            self._expecting_first_path = False
             if token.startswith(b"\n"):
                 token = token[1:]
             if not token:
-                continue
+                return False
         path = token.decode("utf-8", errors="replace")
         top_dir = path.split("/", 1)[0] if "/" in path else "(root)"
-        current_dirs.add(top_dir)
+        self._current_dirs.add(top_dir)
+        return False
 
-    if not truncated:
-        flush_commit()
-
-    if scanned == 0 and skipped_shallow > 0:
-        return (), 0, False, "history_unavailable"
-
-    ranked = sorted(dir_counts.items(), key=lambda item: (-item[1], item[0]))[:top_limit]
-    areas = tuple(
-        ContributorArea(
-            path=path,
-            commits=count,
-            share=round(count / scanned, 4) if scanned > 0 else 0.0,
+    def finish(
+        self, *, truncated_override: bool = False
+    ) -> tuple[tuple[ContributorArea, ...], int, bool, str | None]:
+        if not self._truncated:
+            self._flush_commit()
+        truncated = self._truncated or truncated_override
+        if self._scanned == 0 and self._skipped_shallow > 0:
+            return (), 0, False, "history_unavailable"
+        ranked = sorted(self._dir_counts.items(), key=lambda item: (-item[1], item[0]))[
+            : self._top_limit
+        ]
+        areas = tuple(
+            ContributorArea(
+                path=path,
+                commits=count,
+                share=round(count / self._scanned, 4) if self._scanned > 0 else 0.0,
+            )
+            for path, count in ranked
         )
-        for path, count in ranked
-    )
-    return areas, scanned, truncated, None
+        return areas, self._scanned, truncated, None
 
 
 async def _read_contributor_areas(
@@ -3015,35 +3224,132 @@ async def _read_contributor_areas(
     max_commits: int,
     top_limit: int = CONTRIBUTOR_AREAS_TOP_LIMIT,
 ) -> tuple[tuple[ContributorArea, ...], int, bool, str | None]:
-    """Compute bounded top touched top-level directories for *records* via one ``git log``."""
+    """Compute bounded top touched top-level directories for *records* via streaming ``git log``."""
     if shallow_boundary is None:
         return (), 0, False, "history_unavailable"
     if not stdin_revisions:
         return (), 0, False, None
     author_args = _author_filter_args(records)
-    if not author_args:
+    if author_args == []:
         return (), 0, False, None
 
     target_keys = frozenset(r.key for r in records if r.commits > 0)
-    args = [
-        *_mailmap_args(location),
-        "log",
-        *GIT_NO_DRIVER_ARGS,
-        "-z",
-        "--no-renames",
-        "--name-only",
-        "--no-merges",
-        "--fixed-strings",
-        "-i",
-        *author_args,
-        f"-n{max_commits + 1}",
-        f"--format={_AREA_RECORD_SEP}%H{_FIELD_SEP}%an{_FIELD_SEP}%ae",
-        "--stdin",
-    ]
     stdin_payload = ("\n".join(stdin_revisions) + "\n").encode("ascii")
+    timeout_s = location.read_policy.timeout_s
+    max_bytes = location.read_policy.max_bytes
+    area_format = f"{_AREA_RECORD_SEP}%H{_FIELD_SEP}%an{_FIELD_SEP}%ae"
+
     try:
-        raw = await run_git_at(args, location, stdin_bytes=stdin_payload)
-    except GitTimeoutError:
+        if author_args is not None:
+            # Fast path: every active primary record has exact ASCII email pre-filters, so Git
+            # computes --name-only tree diffs only on matching commits while Python stops once
+            # max_commits + 1 post-filtered non-shallow commits are observed.
+            parser = _AreaStreamParser(
+                target_keys=target_keys,
+                shallow_boundary=shallow_boundary,
+                max_commits=max_commits,
+                top_limit=top_limit,
+            )
+            args = [
+                *_mailmap_args(location),
+                "log",
+                *GIT_NO_DRIVER_ARGS,
+                "-z",
+                "--no-renames",
+                "--name-only",
+                "--no-merges",
+                "--fixed-strings",
+                "-i",
+                *author_args,
+                f"--format={area_format}",
+                "--stdin",
+            ]
+            await _stream_git_nul_tokens(
+                args,
+                location,
+                stdin_payload=stdin_payload,
+                timeout_s=timeout_s,
+                max_bytes=max_bytes,
+                on_token=parser.feed,
+            )
+            return parser.finish()
+
+        # Fallback path for non-ASCII / email-less / mixed primary identities:
+        # 1) Stream header-only commits (zero tree diffs on unrelated authors) to collect up to
+        #    max_commits matching non-shallow OIDs and exact truncation / shallow-skip state.
+        # 2) Compute --name-only only for those <= max_commits OIDs via --no-walk=unsorted.
+        matched_oids: list[str] = []
+        step1_truncated = False
+        skipped_shallow = 0
+
+        def on_header_token(token: bytes) -> bool:
+            nonlocal step1_truncated, skipped_shallow
+            fields = token.decode("utf-8", errors="replace").split(_FIELD_SEP, 2)
+            if len(fields) != 3:
+                return False
+            oid, author_name, author_email = fields
+            if not is_full_revision(oid):
+                return False
+            if _contributor_key(author_name, author_email) not in target_keys:
+                return False
+            if oid in shallow_boundary:
+                skipped_shallow += 1
+                return False
+            if len(matched_oids) >= max_commits:
+                step1_truncated = True
+                return True
+            matched_oids.append(oid)
+            return False
+
+        header_args = [
+            *_mailmap_args(location),
+            "log",
+            *GIT_NO_DRIVER_ARGS,
+            "-z",
+            "--no-merges",
+            f"--format=%H{_FIELD_SEP}%an{_FIELD_SEP}%ae",
+            "--stdin",
+        ]
+        await _stream_git_nul_tokens(
+            header_args,
+            location,
+            stdin_payload=stdin_payload,
+            timeout_s=timeout_s,
+            max_bytes=None,
+            on_token=on_header_token,
+        )
+        if not matched_oids:
+            reason = "history_unavailable" if not step1_truncated and skipped_shallow > 0 else None
+            return (), 0, step1_truncated, reason
+
+        parser = _AreaStreamParser(
+            target_keys=target_keys,
+            shallow_boundary=shallow_boundary,
+            max_commits=max_commits,
+            top_limit=top_limit,
+        )
+        name_only_args = [
+            *_mailmap_args(location),
+            "log",
+            *GIT_NO_DRIVER_ARGS,
+            "-z",
+            "--no-walk=unsorted",
+            "--no-renames",
+            "--name-only",
+            f"--format={area_format}",
+            "--stdin",
+        ]
+        oid_payload = ("\n".join(matched_oids) + "\n").encode("ascii")
+        await _stream_git_nul_tokens(
+            name_only_args,
+            location,
+            stdin_payload=oid_payload,
+            timeout_s=timeout_s,
+            max_bytes=max_bytes,
+            on_token=parser.feed,
+        )
+        return parser.finish(truncated_override=step1_truncated)
+    except (GitTimeoutError, GitOutputTooLargeError):
         return (), 0, False, "too_costly"
     except GitCommandError as exc:
         summary = exc.stderr_summary.lower()
@@ -3054,14 +3360,6 @@ async def _read_contributor_areas(
     except GitError as exc:
         log.warning("contributor areas log error: %s", failure_detail(exc))
         return (), 0, False, "git_failed"
-
-    return _parse_contributor_areas(
-        raw,
-        target_keys=target_keys,
-        shallow_boundary=shallow_boundary,
-        max_commits=max_commits,
-        top_limit=top_limit,
-    )
 
 
 def _provisional_response(
@@ -3292,13 +3590,23 @@ class PulseIndexService:
         self._churn_cache: OrderedDict[_ChurnKey, PulseChurn] = OrderedDict()
 
     def ready_generation(self, identity: str, scope: PulseScope, state: str | None) -> str | None:
-        """Return the generation of an already-ready index for ``(identity, scope, state)``."""
+        """Return the generation of an untruncated ready index for ``(identity, scope, state)``."""
         if state is None:
             return None
         ready = self._ready.get((identity, scope))
-        if ready is not None and ready.state_token == state:
+        if ready is not None and ready.state_token == state and not ready.truncated:
             return ready.generation
         return None
+
+    def cross_scope_generation(self, identity: str, scope: PulseScope, state: str | None) -> str:
+        """Return the other-scope generation used by ``get_contributor_detail`` for memo keys."""
+        if state is None:
+            return ""
+        primary = self._ready.get((identity, scope))
+        if primary is not None and primary.state_token == state and primary.truncated:
+            return ""
+        other_scope = PulseScope.all if scope is PulseScope.default else PulseScope.default
+        return self.ready_generation(identity, other_scope, state) or ""
 
     def _semaphore(self) -> asyncio.Semaphore:
         if self._gate is None:
@@ -3737,25 +4045,29 @@ class PulseIndexService:
             )
             sample_oid = best_co_sample.effective_sample_oid
 
-        is_bot = any(a.is_bot for a in matched)
+        is_bot = any(a.effective_is_bot for a in matched)
         identities: tuple[GitAuthorIdentityDisclosure, ...] = ()
         if include_identities:
             identities = tuple(
                 GitAuthorIdentityDisclosure(
                     contributor_id=a.contributor_id,
                     name=a.effective_name,
-                    email=a.key if a.has_email else None,
+                    email=a.key if a.effective_has_email else None,
                     commits=a.commits,
                 )
                 for a in matched
             )
 
         # Populate commits_default / commits_all honestly without spawning an extra full walk.
+        # Never combine a truncated index with an untruncated cross-scope count (which could
+        # report commits_all < commits_default).
         other_scope = PulseScope.all if index.scope is PulseScope.default else PulseScope.default
         other_index = (
-            self._ready.get((location.identity, other_scope)) if state is not None else None
+            self._ready.get((location.identity, other_scope))
+            if state is not None and not index.truncated
+            else None
         )
-        if other_index is not None and other_index.state_token != state:
+        if other_index is not None and (other_index.state_token != state or other_index.truncated):
             other_index = None
         used_other_gen = other_index.generation if other_index is not None else ""
         scopes_equal = (
@@ -3802,24 +4114,40 @@ class PulseIndexService:
                 all_scope = await current_history_scope(location, wants_all=True, state=state)
                 stdin_revisions = all_scope.arguments
 
-            recent_commits, areas_result = await asyncio.gather(
-                _read_contributor_recent_commits(
-                    location,
-                    stdin_revisions=stdin_revisions,
-                    records=matched,
-                    commits_limit=commits_limit,
-                    max_commits=self._max_commits,
-                ),
-                _read_contributor_areas(
-                    location,
-                    stdin_revisions=stdin_revisions,
-                    records=matched,
-                    shallow_boundary=index.shallow_boundary,
-                    max_commits=self._areas_max_commits,
-                    top_limit=CONTRIBUTOR_AREAS_TOP_LIMIT,
-                ),
+            try:
+                async with asyncio.TaskGroup() as group:
+                    recent_task = group.create_task(
+                        _read_contributor_recent_commits(
+                            location,
+                            stdin_revisions=stdin_revisions,
+                            records=matched,
+                            commits_limit=commits_limit,
+                        )
+                    )
+                    areas_task = group.create_task(
+                        _read_contributor_areas(
+                            location,
+                            stdin_revisions=stdin_revisions,
+                            records=matched,
+                            shallow_boundary=index.shallow_boundary,
+                            max_commits=self._areas_max_commits,
+                            top_limit=CONTRIBUTOR_AREAS_TOP_LIMIT,
+                        )
+                    )
+            except ExceptionGroup as exc_group:
+                # Unwrap so api_git_contributor's GitError/GitTimeoutError 500/504 mapping
+                # stays exact while TaskGroup has cancelled and reaped the sibling child.
+                if len(exc_group.exceptions) == 1:
+                    first = exc_group.exceptions[0]
+                    raise first from first.__cause__
+                for exc in exc_group.exceptions:
+                    if isinstance(exc, GitError):
+                        raise exc from exc.__cause__
+                raise
+            recent_commits = recent_task.result()
+            areas, areas_commits_scanned, areas_truncated, areas_unavailable_reason = (
+                areas_task.result()
             )
-            areas, areas_commits_scanned, areas_truncated, areas_unavailable_reason = areas_result
 
         detail = GitContributorDetail(
             type="contributor",

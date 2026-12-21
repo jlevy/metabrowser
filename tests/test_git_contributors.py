@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import array
 import asyncio
 import hashlib
 import json
 import os
 import subprocess
+import sys
+import tracemalloc
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -28,6 +31,7 @@ from metabrowser.git import wire as git_wire
 from metabrowser.git.history import clear_kept_scopes
 from metabrowser.git.process import (
     GitLocation,
+    GitOutputTooLargeError,
     GitTimeoutError,
     repository_store_target,
 )
@@ -1169,19 +1173,19 @@ def test_contributors_and_detail_etag_304_invalidation_and_transient_areas_no_me
 
         # 3. Transient areas timeout (`too_costly`) is NOT memoized and recovers on next request.
         GIT_ANSWERS.clear()
-        real_run_git_at = pulse_module.run_git_at
+        real_spawn_git_at = pulse_module.spawn_git_at
         area_calls = 0
 
-        async def flaky_areas(args: Any, location: Any, **kwargs: Any) -> bytes:
+        async def flaky_areas(args: Any, location: Any, **kwargs: Any) -> Any:
             nonlocal area_calls
             if "--name-only" in args:
                 area_calls += 1
                 if area_calls == 1:
                     raise GitTimeoutError("areas timed out")
-            return await real_run_git_at(args, location, **kwargs)
+            return await real_spawn_git_at(args, location, **kwargs)
 
         with monkeypatch.context() as mp:
-            mp.setattr(pulse_module, "run_git_at", flaky_areas)
+            mp.setattr(pulse_module, "spawn_git_at", flaky_areas)
             d_to = client.get(f"/api/git/contributor?id={alice_id}&sync=1")
             assert d_to.status_code == 200
             assert d_to.json()["areas_unavailable_reason"] == "too_costly"
@@ -1347,3 +1351,847 @@ def test_contributor_wire_models_and_lazy_reexports() -> None:
     # Verify contributor_id_for matches SHA-256 prefix contract.
     expected = f"git:{hashlib.sha256(b'alice@example.com').hexdigest()[:12]}"
     assert contributor_id_for("Alice", "ALICE@EXAMPLE.COM") == expected
+
+
+# ── Review A Regression Tests (A1–A7) ────────────────────────────────────────
+
+
+def test_contributor_detail_non_ascii_uppercase_on_pinned_store_c_locale(
+    tmp_path: Path,
+) -> None:
+    """A1: Non-ASCII uppercase emails/names work identically under STORE_READ_POLICY (LC_ALL=C)."""
+    origin = _init_repo(tmp_path / "origin")
+    _commit(
+        origin,
+        {"ascii/a.py": "1\n"},
+        "ascii commit",
+        author_name="Alice",
+        author_email="alice@example.com",
+        when="2024-12-01T10:00:00Z",
+    )
+    _commit(
+        origin,
+        {"ui/app.py": "1\n"},
+        "elodie commit",
+        author_name="Élodie",
+        author_email="",
+        when="2024-12-05T10:00:00Z",
+    )
+    _commit(
+        origin,
+        {"core/lib.py": "2\n"},
+        "umlaut commit",
+        author_name="User",
+        author_email="Üser@Example.com",
+        when="2024-12-10T10:00:00Z",
+    )
+    # Kelvin sign U+212A lowercases to ASCII 'k' in Python while raw UTF-8 bytes are non-ASCII.
+    head_oid = _commit(
+        origin,
+        {"math/temp.py": "3\n"},
+        "kelvin commit",
+        author_name="Kelvin",
+        author_email="\u212aelvin@Example.com",
+        when="2024-12-15T10:00:00Z",
+    )
+
+    mirror = tmp_path / "mirror.git"
+    _git(tmp_path, "init", "--bare", "-q", str(mirror))
+    _git(mirror, "fetch", "-q", str(origin), "+refs/heads/*:refs/remotes/origin/*")
+    target = repository_store_target(git_dir=mirror)
+
+    alice_id = contributor_id_for("Alice", "alice@example.com")
+    elodie_id = contributor_id_for("Élodie", "")
+    umlaut_id = contributor_id_for("User", "Üser@Example.com")
+    kelvin_id = contributor_id_for("Kelvin", "\u212aelvin@Example.com")
+
+    async def scenario() -> None:
+        location = GitLocation.revision(target, head_oid)
+        context, _ = await git_repo.repo_info(location)
+        assert context is not None
+        state = await ref_state_module.ref_state(location)
+        service = PulseIndexService()
+        try:
+            for cid, expected_dir, expected_title, expected_email in (
+                (elodie_id, "ui", "elodie commit", None),
+                (umlaut_id, "core", "umlaut commit", "üser@example.com"),
+                (kelvin_id, "math", "kelvin commit", "kelvin@example.com"),
+            ):
+                res = await service.get_contributor_detail(
+                    location=location,
+                    context=context,
+                    contributor_ids=(cid,),
+                    scope=PulseScope.default,
+                    include_identities=True,
+                    sync=True,
+                    state=state,
+                    served_ref="main",
+                )
+                assert res is not None
+                det, _ = res
+                assert det.contributor is not None
+                assert det.contributor.commits == 1
+                assert [c.title for c in det.recent_commits] == [expected_title]
+                assert det.areas_commits_scanned == 1
+                assert det.areas_truncated is False
+                assert det.areas_unavailable_reason is None
+                assert [a.path for a in det.areas] == [expected_dir]
+                assert det.contributor.identities[0].email == expected_email
+
+            # Multi-ID merge combining an ASCII email author and a non-ASCII email-less author.
+            merged_res = await service.get_contributor_detail(
+                location=location,
+                context=context,
+                contributor_ids=(alice_id, elodie_id),
+                scope=PulseScope.default,
+                sync=True,
+                state=state,
+                served_ref="main",
+            )
+            assert merged_res is not None
+            merged, _ = merged_res
+            assert merged.contributor is not None
+            assert merged.contributor.commits == 2
+            assert {c.title for c in merged.recent_commits} == {"ascii commit", "elodie commit"}
+            assert merged.areas_commits_scanned == 2
+            assert {a.path for a in merged.areas} == {"ascii", "ui"}
+        finally:
+            await service.close_all()
+
+    asyncio.run(scenario())
+
+
+def test_contributor_detail_no_prefilter_starvation_shallow_boundary_or_mixed_email(
+    tmp_path: Path,
+) -> None:
+    """A2: No -n starvation for Al/<>/unknown, accurate shallow areas_truncated, and mixed keys."""
+    # Part 1: Fast-import 210 newer Alice commits and 15 newer Bob <> commits ahead of Al <> and "" <>.
+    repo = _init_repo(tmp_path / "starvation")
+    stream_lines: list[str] = []
+    base_ts = 1_700_000_000
+
+    def add_fast_commit(
+        mark: int, parent: int | None, name: str, email: str, path: str, msg: str
+    ) -> None:
+        ts = base_ts + mark * 60
+        stream_lines.append("commit refs/heads/main")
+        stream_lines.append(f"mark :{mark}")
+        stream_lines.append(f"author {name} <{email}> {ts} +0000")
+        stream_lines.append(f"committer {name} <{email}> {ts} +0000")
+        stream_lines.append(f"data {len(msg)}\n{msg}")
+        if parent is not None:
+            stream_lines.append(f"from :{parent}")
+        body = f"v{mark}\n"
+        stream_lines.append(f"M 100644 inline {path}")
+        stream_lines.append(f"data {len(body)}\n{body}")
+
+    add_fast_commit(1, None, "Al", "", "al_dir/f.txt", "al only commit")
+    add_fast_commit(2, 1, "", "", "anon_dir/f.txt", "anon only commit")
+    prev = 2
+    for i in range(15):
+        prev += 1
+        add_fast_commit(prev, prev - 1, "Bob", "", f"bob_dir/b{i}.txt", f"bob {i}")
+    for i in range(210):
+        prev += 1
+        add_fast_commit(
+            prev, prev - 1, "Alice", "alice@example.com", f"alice_dir/a{i}.txt", f"alice {i}"
+        )
+
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "fast-import", "--quiet"],
+        input=("\n".join(stream_lines) + "\n").encode("utf-8"),
+        check=True,
+        capture_output=True,
+    )
+    assert proc.returncode == 0
+    _git(repo, "checkout", "-q", "-f", "main")
+
+    al_id = contributor_id_for("Al", "")
+    anon_id = contributor_id_for("", "")
+
+    with _serving(repo) as client:
+        for cid, expected_title, expected_dir in (
+            (al_id, "al only commit", "al_dir"),
+            (anon_id, "anon only commit", "anon_dir"),
+        ):
+            resp = client.get(f"/api/git/contributor?id={cid}&sync=1")
+            assert resp.status_code == 200
+            det = GitContributorDetailResponse.model_validate(resp.json())
+            assert det.contributor is not None
+            assert det.contributor.commits == 1
+            assert [c.title for c in det.recent_commits] == [expected_title]
+            assert det.areas_commits_scanned == 1
+            assert det.areas_truncated is False
+            assert det.areas_unavailable_reason is None
+            assert [a.path for a in det.areas] == [expected_dir]
+
+    # Part 2: Shallow boundary commit newer than 3 non-shallow main commits must not consume
+    # areas_max_commits budget or misreport areas_truncated=False.
+    origin = _init_repo(tmp_path / "shallow-origin")
+    _commit(origin, {"base/m0.txt": "0\n"}, "m0", when="2024-11-01T10:00:00Z")
+    _commit(origin, {"main_dir/m1.txt": "1\n"}, "m1", when="2024-11-02T10:00:00Z")
+    _commit(origin, {"main_dir/m2.txt": "2\n"}, "m2", when="2024-11-03T10:00:00Z")
+    _commit(origin, {"main_dir/m3.txt": "3\n"}, "m3", when="2024-11-04T10:00:00Z")
+    _git(origin, "checkout", "-q", "--orphan", "feat")
+    _git(origin, "rm", "-rf", "-q", ".")
+    _commit(origin, {"feat_old/f0.txt": "0\n"}, "f0", when="2024-12-10T10:00:00Z")
+    _commit(origin, {"feat_dir/f1.txt": "1\n"}, "f1", when="2024-12-20T10:00:00Z")
+    _git(origin, "checkout", "-q", "main")
+
+    shallow = tmp_path / "shallow-multi"
+    _git(tmp_path, "clone", "-q", "--depth=4", "--branch", "main", f"file://{origin}", str(shallow))
+    _git(shallow, "fetch", "-q", "--depth=1", "origin", "feat:refs/heads/feat")
+    alice_id = contributor_id_for("Alice", "alice@example.com")
+
+    async def check_shallow_truncation() -> None:
+        location = GitLocation.filesystem(shallow)
+        context, _ = await git_repo.repo_info(location)
+        assert context is not None
+        state = await ref_state_module.ref_state(location)
+
+        svc_trunc = PulseIndexService(areas_max_commits=2)
+        try:
+            r_trunc = await svc_trunc.get_contributor_detail(
+                location=location,
+                context=context,
+                contributor_ids=(alice_id,),
+                scope=PulseScope.all,
+                sync=True,
+                state=state,
+                served_ref="main",
+            )
+            assert r_trunc is not None
+            det_trunc, _ = r_trunc
+            assert det_trunc.areas_commits_scanned == 2
+            assert det_trunc.areas_truncated is True
+            assert [a.path for a in det_trunc.areas] == ["main_dir"]
+        finally:
+            await svc_trunc.close_all()
+
+        svc_exact = PulseIndexService(areas_max_commits=3)
+        try:
+            r_exact = await svc_exact.get_contributor_detail(
+                location=location,
+                context=context,
+                contributor_ids=(alice_id,),
+                scope=PulseScope.all,
+                sync=True,
+                state=state,
+                served_ref="main",
+            )
+            assert r_exact is not None
+            det_exact, _ = r_exact
+            assert det_exact.areas_commits_scanned == 3
+            assert det_exact.areas_truncated is False
+            assert [a.path for a in det_exact.areas] == ["main_dir"]
+        finally:
+            await svc_exact.close_all()
+
+    asyncio.run(check_shallow_truncation())
+
+    # Part 3: Mixed email-less + email-ful primary commits under the same normalized key
+    # (including across a fast-forward merge).
+    mixed = _init_repo(tmp_path / "mixed")
+    _commit(
+        mixed,
+        {"noaddr/a.txt": "1\n"},
+        "carol without email",
+        author_name="carol",
+        author_email="",
+        when="2024-12-01T10:00:00Z",
+    )
+    carol_id = contributor_id_for("carol", "")
+    with _serving(mixed) as client:
+        # Warm index before fast-forward.
+        assert client.get(f"/api/git/contributor?id={carol_id}&sync=1").status_code == 200
+        _commit(
+            mixed,
+            {"withaddr/b.txt": "2\n"},
+            "carol with email",
+            author_name="Carol",
+            author_email="carol",
+            when="2024-12-05T10:00:00Z",
+        )
+        r_inc = client.get(f"/api/git/contributor?id={carol_id}&sync=1")
+        assert r_inc.status_code == 200
+        det_inc = GitContributorDetailResponse.model_validate(r_inc.json())
+        assert det_inc.contributor is not None
+        assert det_inc.contributor.commits == 2
+        assert {c.title for c in det_inc.recent_commits} == {
+            "carol without email",
+            "carol with email",
+        }
+        assert det_inc.areas_commits_scanned == 2
+        assert {a.path for a in det_inc.areas} == {"noaddr", "withaddr"}
+
+        _forget_everything()
+        r_cold = client.get(f"/api/git/contributor?id={carol_id}&sync=1")
+        assert r_cold.status_code == 200
+        assert r_inc.json() == r_cold.json()
+
+
+def test_coauthor_trailer_never_mutates_primary_is_bot_or_has_email(tmp_path: Path) -> None:
+    """A3: Co-authored-by trailers cannot flip primary is_bot/has_email on pulse or contributors."""
+    repo = _init_repo(tmp_path / "repo")
+    _commit(
+        repo,
+        {"alice/a.py": "1\n"},
+        "alice primary",
+        author_name="Alice",
+        author_email="alice@example.com",
+        when="2024-12-01T10:00:00Z",
+    )
+    _commit(
+        repo,
+        {"carol/c.py": "1\n"},
+        "carol email-less primary",
+        author_name="carol",
+        author_email="",
+        when="2024-12-05T10:00:00Z",
+    )
+    _commit(
+        repo,
+        {"bob/b.py": "1\n"},
+        (
+            "bob commit with tricky trailers\n\n"
+            "Co-authored-by: dependabot[bot] <alice@example.com>\n"
+            "Co-authored-by: Someone <carol>\n"
+            "Co-authored-by: renovate[bot] <renovate[bot]@users.noreply.github.com>\n"
+        ),
+        author_name="Bob",
+        author_email="bob@example.com",
+        when="2024-12-10T10:00:00Z",
+    )
+
+    alice_id = contributor_id_for("Alice", "alice@example.com")
+    carol_id = contributor_id_for("carol", "")
+    renovate_id = contributor_id_for("renovate[bot]", "renovate[bot]@users.noreply.github.com")
+
+    with _serving(repo) as client:
+        # 1. /api/git/pulse keeps Alice strictly human (is_bot=False).
+        pulse = GitPulseResponse.model_validate(
+            client.get("/api/git/pulse?sync=1&now=1735689600").json()
+        )
+        alice_pulse = next(c for c in pulse.top_contributors if c.id == alice_id)
+        assert alice_pulse.is_bot is False
+        assert alice_pulse.actor is not None and alice_pulse.actor.is_bot is False
+
+        # 2. /api/git/contributors?include_bots=0 keeps Alice (both with & without coauthors)
+        #    while filtering out co-author-only renovate[bot].
+        no_bots_primary = GitContributorsResponse.model_validate(
+            client.get(
+                "/api/git/contributors?include_bots=0&include_coauthors=0&sync=1&now=1735689600"
+            ).json()
+        )
+        assert alice_id in {r.id for r in no_bots_primary.rows}
+        assert carol_id in {r.id for r in no_bots_primary.rows}
+
+        no_bots_co = GitContributorsResponse.model_validate(
+            client.get(
+                "/api/git/contributors?include_bots=0&include_coauthors=1&sync=1&now=1735689600"
+            ).json()
+        )
+        no_bots_co_by_id = {r.id: r for r in no_bots_co.rows}
+        assert alice_id in no_bots_co_by_id
+        assert no_bots_co_by_id[alice_id].is_bot is False
+        assert no_bots_co_by_id[alice_id].coauthored_commits == 1
+        assert renovate_id not in no_bots_co_by_id
+
+        with_bots_co = GitContributorsResponse.model_validate(
+            client.get(
+                "/api/git/contributors?include_bots=1&include_coauthors=1&sync=1&now=1735689600"
+            ).json()
+        )
+        with_bots_by_id = {r.id: r for r in with_bots_co.rows}
+        assert with_bots_by_id[renovate_id].is_bot is True
+        assert with_bots_by_id[renovate_id].commits == 0
+        assert with_bots_by_id[renovate_id].coauthored_commits == 1
+
+        # 3. Carol's detail stays email-less (email=None) and still finds her primary commit/areas.
+        r_carol = client.get(f"/api/git/contributor?id={carol_id}&include_identities=1&sync=1")
+        assert r_carol.status_code == 200
+        carol_det = GitContributorDetailResponse.model_validate(r_carol.json())
+        assert carol_det.contributor is not None
+        assert carol_det.contributor.commits == 1
+        assert carol_det.contributor.coauthored_commits == 1
+        assert carol_det.contributor.identities[0].email is None
+        assert [c.title for c in carol_det.recent_commits] == ["carol email-less primary"]
+        assert [a.path for a in carol_det.areas] == ["carol"]
+
+        # 4. Alice's detail stays human (is_bot=False); co-author-only renovate detail is is_bot=True.
+        alice_det = GitContributorDetailResponse.model_validate(
+            client.get(f"/api/git/contributor?id={alice_id}&sync=1").json()
+        )
+        assert alice_det.contributor is not None and alice_det.contributor.is_bot is False
+        renovate_det = GitContributorDetailResponse.model_validate(
+            client.get(f"/api/git/contributor?id={renovate_id}&include_identities=1&sync=1").json()
+        )
+        assert renovate_det.contributor is not None
+        assert renovate_det.contributor.is_bot is True
+        assert (
+            renovate_det.contributor.identities[0].email == "renovate[bot]@users.noreply.github.com"
+        )
+
+        # 5. Fast-forward adding another spoofed bot trailer matches cold walk bit-for-bit.
+        _commit(
+            repo,
+            {"bob/b2.py": "2\n"},
+            "bob 2\n\nCo-authored-by: dependabot[bot] <alice@example.com>\n",
+            author_name="Bob",
+            author_email="bob@example.com",
+            when="2024-12-15T10:00:00Z",
+        )
+        r_inc = client.get(
+            "/api/git/contributors?include_bots=1&include_coauthors=1&sync=1&now=1735689600"
+        )
+        _forget_everything()
+        r_cold = client.get(
+            "/api/git/contributors?include_bots=1&include_coauthors=1&sync=1&now=1735689600"
+        )
+        assert r_inc.json() == r_cold.json()
+        assert next(r for r in r_inc.json()["rows"] if r["id"] == alice_id)["is_bot"] is False
+
+
+def test_contributor_detail_truncated_other_index_omits_cross_scope_counts(
+    tmp_path: Path,
+) -> None:
+    """A4: Truncated other_index never fabricates commits_all < commits_default."""
+    repo = _init_repo(tmp_path / "repo")
+    for idx in range(3):
+        _commit(
+            repo,
+            {f"main/m{idx}.txt": f"{idx}\n"},
+            f"alice main {idx}",
+            author_name="Alice",
+            author_email="alice@example.com",
+            when=f"2024-11-0{idx + 1}T10:00:00Z",
+        )
+    _git(repo, "checkout", "-q", "-b", "side")
+    for idx in range(5):
+        _commit(
+            repo,
+            {f"side/s{idx}.txt": f"{idx}\n"},
+            f"bob side {idx}",
+            author_name="Bob",
+            author_email="bob@example.com",
+            when=f"2024-12-0{idx + 1}T10:00:00Z",
+        )
+    _git(repo, "checkout", "-q", "main")
+
+    alice_id = contributor_id_for("Alice", "alice@example.com")
+    bob_id = contributor_id_for("Bob", "bob@example.com")
+
+    async def scenario() -> None:
+        location = GitLocation.filesystem(repo)
+        context, _ = await git_repo.repo_info(location)
+        assert context is not None
+        state = await ref_state_module.ref_state(location)
+        service = PulseIndexService(max_commits=5)
+        try:
+            # Warm scope=all first: truncated at 5 newest commits (all Bob, 0 Alice).
+            all_lookup = await service.get_index(
+                location=location,
+                context=context,
+                scope=PulseScope.all,
+                sync=True,
+                state=state,
+                served_ref="main",
+            )
+            assert all_lookup.index is not None and all_lookup.index.truncated is True
+            assert service.ready_generation(location.identity, PulseScope.all, state) is None
+            assert (
+                service.cross_scope_generation(location.identity, PulseScope.default, state) == ""
+            )
+
+            # Serving scope=default (untruncated) MUST leave commits_all=None, never 0!
+            res_def = await service.get_contributor_detail(
+                location=location,
+                context=context,
+                contributor_ids=(alice_id,),
+                scope=PulseScope.default,
+                sync=True,
+                state=state,
+                served_ref="main",
+            )
+            assert res_def is not None
+            det_def, used_other_def = res_def
+            assert det_def.progress.truncated is False
+            assert det_def.contributor is not None
+            assert det_def.contributor.commits_default == 3
+            assert det_def.contributor.commits_all is None
+            assert used_other_def == ""
+
+            # Reverse direction: scope=all (truncated) MUST NOT combine with untruncated default.
+            assert (
+                service.ready_generation(location.identity, PulseScope.default, state) is not None
+            )
+            assert service.cross_scope_generation(location.identity, PulseScope.all, state) == ""
+            res_all = await service.get_contributor_detail(
+                location=location,
+                context=context,
+                contributor_ids=(bob_id,),
+                scope=PulseScope.all,
+                sync=True,
+                state=state,
+                served_ref="main",
+            )
+            assert res_all is not None
+            det_all, used_other_all = res_all
+            assert det_all.progress.truncated is True
+            assert det_all.contributor is not None
+            assert det_all.contributor.commits_all == 5
+            assert det_all.contributor.commits_default is None
+            assert used_other_all == ""
+        finally:
+            await service.close_all()
+
+    asyncio.run(scenario())
+
+    # Route-level check: ETag / 304 hits cleanly when scope=all is truncated under a small cap.
+    small_service = PulseIndexService(max_commits=5)
+    try:
+        with (
+            _serving(repo) as client,
+            mock.patch.object(pulse_module, "current_pulse_service", return_value=small_service),
+        ):
+            # Import routes module to patch its bound reference too.
+            from metabrowser.git import routes as git_routes
+
+            with mock.patch.object(git_routes, "current_pulse_service", return_value=small_service):
+                r_all = client.get(f"/api/git/contributor?id={bob_id}&scope=all&sync=1")
+                assert r_all.status_code == 200
+                assert r_all.json()["progress"]["truncated"] is True
+                assert r_all.json()["contributor"]["commits_default"] is None
+
+                r_def = client.get(f"/api/git/contributor?id={alice_id}&scope=default&sync=1")
+                assert r_def.status_code == 200
+                assert r_def.json()["progress"]["truncated"] is False
+                assert r_def.json()["contributor"]["commits_default"] == 3
+                assert r_def.json()["contributor"]["commits_all"] is None
+                etag_def = r_def.headers["etag"]
+
+                r_def_304 = client.get(
+                    f"/api/git/contributor?id={alice_id}&scope=default&sync=1",
+                    headers={"If-None-Match": etag_def},
+                )
+                assert r_def_304.status_code == 304
+
+                etag_all = r_all.headers["etag"]
+                r_all_304 = client.get(
+                    f"/api/git/contributor?id={bob_id}&scope=all&sync=1",
+                    headers={"If-None-Match": etag_all},
+                )
+                assert r_all_304.status_code == 304
+    finally:
+        asyncio.run(small_service.close_all())
+
+
+def test_contributor_detail_cancels_sibling_task_and_reaps_child_on_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A5: Failing recent_commits cancels sibling areas task and reaps its subprocess."""
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, {"src/a.py": "1\n"}, "c1", when="2024-12-10T10:00:00Z")
+    alice_id = contributor_id_for("Alice", "alice@example.com")
+
+    async def scenario() -> None:
+        location = GitLocation.filesystem(repo)
+        context, _ = await git_repo.repo_info(location)
+        assert context is not None
+        state = await ref_state_module.ref_state(location)
+        service = PulseIndexService()
+        try:
+            # Warm the index first so get_contributor_detail goes straight to TaskGroup.
+            warm = await service.get_index(
+                location=location,
+                context=context,
+                scope=PulseScope.default,
+                sync=True,
+                state=state,
+                served_ref="main",
+            )
+            assert warm.index is not None
+
+            # 1. Verify sibling coroutine is cancelled and awaited before error propagates.
+            areas_started = asyncio.Event()
+            areas_cancelled = False
+            areas_exited = False
+
+            async def failing_recent(*_args: Any, **_kwargs: Any) -> Any:
+                await areas_started.wait()
+                raise GitTimeoutError("recent commits timed out")
+
+            async def hanging_areas(*_args: Any, **_kwargs: Any) -> Any:
+                nonlocal areas_cancelled, areas_exited
+                areas_started.set()
+                try:
+                    await asyncio.sleep(30)
+                except asyncio.CancelledError:
+                    areas_cancelled = True
+                    raise
+                finally:
+                    areas_exited = True
+
+            with monkeypatch.context() as mp:
+                mp.setattr(pulse_module, "_read_contributor_recent_commits", failing_recent)
+                mp.setattr(pulse_module, "_read_contributor_areas", hanging_areas)
+                with pytest.raises(GitTimeoutError, match="recent commits timed out"):
+                    await service.get_contributor_detail(
+                        location=location,
+                        context=context,
+                        contributor_ids=(alice_id,),
+                        scope=PulseScope.default,
+                        sync=True,
+                        state=state,
+                        served_ref="main",
+                    )
+            assert areas_cancelled is True
+            assert areas_exited is True
+
+            # 2. Verify a real child subprocess owned by _read_contributor_areas is killed & reaped.
+            spawned_procs: list[asyncio.subprocess.Process] = []
+            proc_ready = asyncio.Event()
+
+            async def slow_spawn(
+                args: Any, _loc: Any, **_kwargs: Any
+            ) -> asyncio.subprocess.Process:
+                if "--name-only" in args:
+                    proc = await asyncio.create_subprocess_exec(
+                        sys.executable,
+                        "-c",
+                        "import time; time.sleep(30)",
+                        stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                    )
+                    spawned_procs.append(proc)
+                    proc_ready.set()
+                    return proc
+                await proc_ready.wait()
+                raise GitTimeoutError("recent spawn timed out")
+
+            with monkeypatch.context() as mp:
+                mp.setattr(pulse_module, "spawn_git_at", slow_spawn)
+                with pytest.raises(GitTimeoutError, match="recent spawn timed out"):
+                    await service.get_contributor_detail(
+                        location=location,
+                        context=context,
+                        contributor_ids=(alice_id,),
+                        scope=PulseScope.default,
+                        sync=True,
+                        state=state,
+                        served_ref="main",
+                    )
+            assert len(spawned_procs) == 1
+            assert spawned_procs[0].returncode is not None
+        finally:
+            await service.close_all()
+
+    asyncio.run(scenario())
+
+    # 3. Verify HTTP 504 git_timeout mapping stays intact through api_git_contributor.
+    with _serving(repo) as client:
+        assert client.get("/api/git/contributors?sync=1&now=1735689600").status_code == 200
+        with monkeypatch.context() as mp:
+
+            async def boom(*_args: Any, **_kwargs: Any) -> Any:
+                raise GitTimeoutError("recent timed out")
+
+            mp.setattr(pulse_module, "_read_contributor_recent_commits", boom)
+            resp = client.get(f"/api/git/contributor?id={alice_id}&sync=1")
+            assert resp.status_code == 504
+            assert resp.json()["detail"] == "git command timed out"
+
+
+def test_splice_first_parent_chain_fast_forward_deeper_join_and_no_eager_dict() -> None:
+    """A6: _splice_first_parent_chain avoids O(N) dict allocation and handles deeper joins."""
+    # 100k synthetic SHA-1 OIDs (2.0 MiB packed bytes + 0.8 MiB array('q')).
+    count = 100_000
+    old_oids = b"".join(i.to_bytes(20, "big") for i in range(1, count + 1))
+    old_ts = array.array("q", range(count, 0, -1))
+    old_head = (1).to_bytes(20, "big").hex()
+    new_tip = (count + 10).to_bytes(20, "big").hex()
+    delta = {new_tip: (old_head, count + 10)}
+
+    tracemalloc.start()
+    try:
+        before_cur, _ = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        spliced = pulse_module._splice_first_parent_chain(
+            new_tip, delta, old_oids, old_ts, True, object_format="sha1"
+        )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert spliced is not None
+    combined_oids, combined_ts, complete = spliced
+    assert complete is True
+    assert len(combined_ts) == count + 1
+    assert len(combined_oids) == (count + 1) * 20
+    assert combined_oids[:20].hex() == new_tip
+    assert combined_oids[20:40].hex() == old_head
+    # Output buffers alone are ~2.8 MiB; old eager 100k dict added ~10 MiB transient peak.
+    assert peak - before_cur < 6 * 1024 * 1024
+
+    # Deeper join with an intentional unaligned false-positive byte match before aligned pos=2.
+    target_oid = bytes([0xAA] * 10 + [0xBB] * 10)
+    oid0 = bytes([0x11] * 10 + [0xAA] * 10)
+    oid1 = bytes(
+        [0xBB] * 10 + [0x22] * 10
+    )  # bytes 10..29 of oid0+oid1 equal target_oid (unaligned!)
+    packed = oid0 + oid1 + target_oid
+    assert packed.find(target_oid) == 10
+    assert pulse_module._find_packed_oid(packed, target_oid, 20) == 2
+
+    deep_tip = bytes([0xCC] * 20).hex()
+    deep_res = pulse_module._splice_first_parent_chain(
+        deep_tip,
+        {deep_tip: (target_oid.hex(), 999)},
+        packed,
+        array.array("q", [300, 200, 100]),
+        False,
+        object_format="sha1",
+    )
+    assert deep_res is not None
+    d_oids, d_ts, d_complete = deep_res
+    assert d_complete is False
+    assert d_oids == bytes.fromhex(deep_tip) + target_oid
+    assert list(d_ts) == [999, 100]
+
+    # Off-spine join returns None (triggers cold-walk fallback).
+    missing_parent = bytes([0xDD] * 20).hex()
+    assert (
+        pulse_module._splice_first_parent_chain(
+            deep_tip,
+            {deep_tip: (missing_parent, 999)},
+            packed,
+            array.array("q", [300, 200, 100]),
+            True,
+            object_format="sha1",
+        )
+        is None
+    )
+
+    # SHA-256 (32-byte stride) deeper join.
+    sha256_target = bytes([0x55] * 32)
+    sha256_old = bytes([0x44] * 32) + sha256_target
+    sha256_tip = bytes([0x66] * 32).hex()
+    sha256_res = pulse_module._splice_first_parent_chain(
+        sha256_tip,
+        {sha256_tip: (sha256_target.hex(), 500)},
+        sha256_old,
+        array.array("q", [400, 300]),
+        True,
+        object_format="sha256",
+    )
+    assert sha256_res is not None
+    assert sha256_res[0] == bytes.fromhex(sha256_tip) + sha256_target
+    assert list(sha256_res[1]) == [500, 300]
+
+
+def test_pulse_index_from_json_dict_strict_validation_and_areas_output_too_large(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A7: Strict PulseIndex.from_json_dict validation and GitOutputTooLargeError -> too_costly."""
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, {"src/a.py": "1\n"}, "c1", when="2024-12-10T10:00:00Z")
+    alice_id = contributor_id_for("Alice", "alice@example.com")
+
+    async def check_from_json_dict() -> None:
+        location = GitLocation.filesystem(repo)
+        context, _ = await git_repo.repo_info(location)
+        assert context is not None
+        state = await ref_state_module.ref_state(location)
+        service = PulseIndexService()
+        try:
+            lookup = await service.get_index(
+                location=location,
+                context=context,
+                scope=PulseScope.default,
+                sync=True,
+                state=state,
+                served_ref="main",
+            )
+            assert lookup.index is not None
+            valid = lookup.index.to_json_dict()
+
+            # Reject missing, unknown, or non-string object_format.
+            missing_fmt = dict(valid)
+            missing_fmt.pop("object_format")
+            with pytest.raises(ValueError, match="object_format"):
+                PulseIndex.from_json_dict(missing_fmt)
+            for bad_fmt in ("md5", "", 123, None):
+                with pytest.raises(ValueError, match="object_format"):
+                    PulseIndex.from_json_dict(dict(valid, object_format=bad_fmt))
+
+            # Reject non-string or misaligned first_parent_oids.
+            with pytest.raises(ValueError, match="first_parent_oids"):
+                PulseIndex.from_json_dict(dict(valid, first_parent_oids=123))
+            with pytest.raises(ValueError, match="first_parent_oids"):
+                PulseIndex.from_json_dict(dict(valid, first_parent_oids="aa" * 19))
+
+            # Reject mismatched commit parallel column lengths.
+            with pytest.raises(ValueError, match="commit column"):
+                PulseIndex.from_json_dict(dict(valid, commit_authors=[]))
+            with pytest.raises(ValueError, match="commit column"):
+                PulseIndex.from_json_dict(dict(valid, commit_is_merge=[]))
+            with pytest.raises(ValueError, match="coauthor"):
+                PulseIndex.from_json_dict(dict(valid, coauthor_commit_indices=[0]))
+
+            # Reject out-of-range author / commit indices.
+            with pytest.raises(ValueError, match="commit_authors"):
+                PulseIndex.from_json_dict(dict(valid, commit_authors=[99]))
+            with pytest.raises(ValueError, match="coauthor_commit_indices"):
+                PulseIndex.from_json_dict(
+                    dict(valid, coauthor_commit_indices=[99], coauthor_author_indices=[0])
+                )
+            with pytest.raises(ValueError, match="latest_commit"):
+                bad_latest = dict(valid["latest_commit"], author_idx=99)
+                PulseIndex.from_json_dict(dict(valid, latest_commit=bad_latest))
+        finally:
+            await service.close_all()
+
+    asyncio.run(check_from_json_dict())
+
+    # GitOutputTooLargeError during _read_contributor_areas maps to "too_costly" (never "git_failed")
+    # and skips route memoization.
+    with _serving(repo) as client:
+        assert client.get("/api/git/contributors?sync=1&now=1735689600").status_code == 200
+        GIT_ANSWERS.clear()
+
+        # 1. Natural overflow inside _stream_git_nul_tokens via a tiny max_bytes policy.
+        tiny_policy = git_process.GitProcessPolicy(
+            name=git_process.READ_POLICY.name,
+            timeout_s=git_process.READ_POLICY.timeout_s,
+            max_bytes=8,
+            stdin=git_process.READ_POLICY.stdin,
+            child_umask=git_process.READ_POLICY.child_umask,
+            isolate_user_config=git_process.READ_POLICY.isolate_user_config,
+            no_lazy_fetch=git_process.READ_POLICY.no_lazy_fetch,
+        )
+        with monkeypatch.context() as mp:
+            mp.setattr(GitLocation, "read_policy", property(lambda _self: tiny_policy))
+            r_natural = client.get(f"/api/git/contributor?id={alice_id}&sync=1")
+            assert r_natural.status_code == 200
+            det_natural = GitContributorDetailResponse.model_validate(r_natural.json())
+            assert det_natural.areas == ()
+            assert det_natural.areas_commits_scanned == 0
+            assert det_natural.areas_unavailable_reason == "too_costly"
+            assert "etag" not in {k.lower() for k in r_natural.headers}
+            assert len(GIT_ANSWERS) == 0
+
+        # 2. Explicit GitOutputTooLargeError raised from spawn_git_at also maps to "too_costly".
+        real_spawn = pulse_module.spawn_git_at
+
+        async def overflow_areas(args: Any, loc: Any, **kwargs: Any) -> Any:
+            if "--name-only" in args:
+                raise GitOutputTooLargeError("simulated 32 MiB overflow")
+            return await real_spawn(args, loc, **kwargs)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(pulse_module, "spawn_git_at", overflow_areas)
+            r_exc = client.get(f"/api/git/contributor?id={alice_id}&sync=1")
+            assert r_exc.status_code == 200
+            assert r_exc.json()["areas_unavailable_reason"] == "too_costly"
+            assert "etag" not in {k.lower() for k in r_exc.headers}
