@@ -240,10 +240,11 @@ and layout migration alone.
   `LOCAL_SQLITE_POOL` (`cache/local_sqlite.py`). Catalog pages commit rows, counts, and
   resume cursors in one `BEGIN IMMEDIATE` transaction; `pull_status`, `pull_ops` (per-PR
   tiny operational state), `repo_ops` (per-repository tiny operational state),
-  `repo_metadata` (per-reader repository standing and recent releases), and `blob_meta`
-  (pointer rows for Tier 2 blobs) commit in short `BEGIN IMMEDIATE` transactions without
-  ever touching `checkpoint` or bumping `checkpoint.revision`. `pull_catalog.py`’s
-  docstring says when a catalog this release cannot use is replaced.
+  `repo_metadata` (per-reader repository standing and recent releases), `repo_activity`
+  (per-reader normalized repository `/activity` and bounded `/events` snapshots), and
+  `blob_meta` (pointer rows for Tier 2 blobs) commit in short `BEGIN IMMEDIATE`
+  transactions without ever touching `checkpoint` or bumping `checkpoint.revision`.
+  `pull_catalog.py`’s docstring says when a catalog this release cannot use is replaced.
 - **The Tier 2 blobs** live under `sources/<slug>/pulls/blobs/<h[0:2]>/<h>.json`,
   written through Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`): Step 1 writes
   and `fsync`s a private temporary file in `blobs/.tmp/` outside any SQLite transaction
@@ -266,6 +267,7 @@ and layout migration alone.
 | `catalog.sqlite3` (`repo_ops`) | Per-repository operational rows: `cores_refresh`, `list_refresh:<filter>`, `catalog_timing`, `catalog_vacuum`, `statuses_scan`, and `contributors_refresh*` | `pull_core_cache.py`, `pull_list.py`, `pull_catalog.py`, `pull_status_scan.py`, `contributors.py` |
 | `catalog.sqlite3` (`repo_metadata`) | Per-reader repository standing (stars, forks, watchers, visibility, license, topics, open issue and pull-request counts, default-branch CI state) and recent releases | `repo_metadata.py` |
 | `catalog.sqlite3` (`commit_attributions`, `contributor_profiles`) | Per-reader commit-OID-to-GitHub-login attributions (storing SHA-256 `email_hash` matching local `git:<12-hex>` IDs, never raw personal email) and bounded GitHub user profiles | `contributors.py` |
+| `catalog.sqlite3` (`repo_activity`) | Per-reader normalized repository `/activity` and bounded `/events` snapshots, conditional-ETag validators, and refresh stamps | `activity.py` |
 | `catalog.sqlite3` (`blob_meta`) + `blobs/<h[0:2]>/<h>.json` | Content-addressed Tier 2 JSON blobs: `pull_record`, `pull_files`, `pull_checks`, `pull_core`, `pull_timeline`, `repo_stacks`, `repo_labels`, and `release-notes` | `pull_record.py`, `pull_list.py`, `pull_status_store.py`, `pull_core_cache.py`, `pull_timeline.py`, `pull_stacks.py`, `pull_labels.py`, `repo_metadata.py`, `repository_snapshot.py` |
 | `repos/<store key>/github-pull-manifests/pull-<n>.json`, `github-pull-manifest-<slot>.epoch` | Each pull request’s prepared comparison manifest, and the epochs, direct-mapped by comparison | `pull_manifest.py` |
 
@@ -1219,6 +1221,59 @@ read-only caches.
   (`429` `too_many`), and `readers_own` budget so clicking a contributor never waits
   behind background batches.
 
+## Repository Activity and Release Notes
+
+`activity.py` keeps per-reader normalized GitHub repository activity and bounded events
+in `repo_activity` (`catalog.sqlite3`, `CATALOG_SCHEMA`), decoupled from
+`checkpoint.revision`, with an in-process `Unwritten` fallback for read-only caches.
+
+- **Conditional-ETag REST refresh.** `POST activity-refresh` accepts a closed JSON body
+  (`retry`, `speculative`), reads one read-only snapshot before starting so a `200`
+  `not_due` answer performs a single SQLite read, and runs single-flight per repository
+  under `activity_job_key`. It fetches `repos/{owner}/{repo}/activity?per_page=100` and
+  `repos/{owner}/{repo}/events?per_page=100` through `gh.py` under `gh_budget` and
+  `gh_lanes`, sending stored `If-None-Match` validators so `304 Not Modified` costs zero
+  rate-limit points and leaves the content-derived `revision` unchanged.
+  New items rolling-merge with prior items capped by `REPO_ACTIVITY_MAX_ITEMS`,
+  `REPO_ACTIVITY_EVENTS_MAX_ITEMS` (`settings.py`), and
+  `REPO_ACTIVITY_MAX_PAYLOAD_BYTES` (`activity.py`), honor clamped `X-Poll-Interval`
+  headers alongside `REPO_ACTIVITY_TTL_S`, validate external URLs and avatars on write
+  and cache read (`SafeHttpUrl`, `avatar_url`), enforce cross-key active `rate_hold`
+  safety across all `repo_activity` rows (including bare empty-reader rows),
+  `_UNWRITTEN`, and catalog `list_refresh:all`, enforce monotonic `observed_at`, and
+  preserve the reader’s last-known-good snapshot on failure.
+- **Offline activity and velocity projection.** `GET activity` accepts optional
+  `window`, `now`, and `branches` (up to `REPO_ACTIVITY_BRANCHES_MAX` branch names) and
+  reads strictly from disk or in-process unwritten state in one bounded read-only SQLite
+  snapshot (`ACTIVITY_READ_OPCODES`) with zero filesystem side effects on quiescent or
+  read-only caches (including un-upgraded v6, v7, and v8 catalogs).
+  It projects window-filtered `activity_items` and `event_items`, `repo_metadata`
+  releases, `pull_velocity` (scanned over `pulls_updated_number` up to
+  `REPO_ACTIVITY_PULLS_LIMIT` and joined with `pull_status` readiness, degrading
+  gracefully on an interrupted `sqlite3.OperationalError` without discarding cached
+  activity or metadata), `issue_velocity` (exact `open_total` from `repo_metadata` plus
+  bounded `opened` and `closed` counts from `/events` marked `bounded: true`), and
+  linked pull-request chips per named branch (`branch_pulls`) through
+  `ref_pulls.ref_pulls_of`. Its scoped ETag (`envelope_etag`) omits the `fresh_for_s`
+  countdown.
+- **Offline inert release notes.** `GET release-markdown?id=<release_id>` reads cached
+  release notes from `repo_metadata` (inline `notes_excerpt` or Tier 2
+  `ProviderBlobStore` spillover via `read_release_notes`) with zero disk writes, renders
+  inert HTML through `render_inert_markdown` in `pull_text_render.py`, and answers
+  `{release_id, tag_name, revision, truncated, html, assets}` with a scoped ETag (`304`
+  on match), `404` when absent, `409` on a non-GitHub root, or `422` on render refusal.
+- **Unified `/api/updates` sources.** `GithubProvider.update_sources` (`provider.py`)
+  lazily imports `activity:github_update_sources` only when `/api/updates` serves a Git
+  repository, keeping plain-folder startup free of GitHub modules.
+  On a GitHub repository it returns `PullRequestsUpdateSource` (`pull-requests`, reading
+  cached `pulls` without extra API calls and supplying `actor_map` and `actor_aliases`
+  from `commit_attributions` and `contributor_profiles`) and
+  `GithubActivityUpdateSource` (`github-activity`, projecting `repo_activity` and
+  `repo_metadata` releases, emitting `is_activity_merge` merge OIDs for Tier 1
+  squash-merge pairing, reporting `covers_since`, and superseding fallback
+  `("refs", "ref-moved")` while `state` is `ready`), sharing one request-scoped
+  read-only SQLite snapshot.
+
 ## Background Prefetch
 
 The
@@ -1434,6 +1489,9 @@ and the [Parity Registry](arch-parity-registry.md) names each route’s golden.
 | `repo-metadata-refresh` | `POST` | The repository standing and releases job |
 | `contributors` | `GET` | Cached GitHub commit attributions, contributor user profiles, and catalog pull-request stats |
 | `contributors-refresh` | `POST` | Batched commit-attribution and contributor-profile refresh job |
+| `activity` | `GET` | Cached GitHub repository activity, bounded events, pull-request and issue velocity KPIs, releases, and branch pull-request chips |
+| `activity-refresh` | `POST` | Conditional-ETag repository activity and events refresh job |
+| `release-markdown` | `GET` | Cached GitHub release notes rendered offline as inert HTML |
 | `pulls-prefetch` | `GET`, `POST` | The background lane’s report, or a new queue for it |
 | `cache-clear` | `POST` | Removal of the plugin’s records for the repository |
 | `status` | `POST` | [The GitHub status check](#the-github-status-check): `gh`, the account, its scopes, and one state |

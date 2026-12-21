@@ -1,0 +1,1664 @@
+"""Tests for GitHub repository activity, release Markdown, schema v9, and /api/updates integration."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import sqlite3
+import stat
+import subprocess
+import time
+from collections.abc import Generator
+from datetime import timedelta
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from starlette.testclient import TestClient
+
+from metabrowser import paths_safe
+from metabrowser.builtin_plugins.github import (
+    activity,
+    contributors,
+    gh,
+    gh_budget,
+    pull_catalog,
+    pull_list,
+)
+from metabrowser.builtin_plugins.github.activity import (
+    ACTIVITY_ROUTE,
+    REPO_ACTIVITY_MAX_PAYLOAD_BYTES,
+    ActivityItem,
+    ActivityView,
+    EventItem,
+    activity_envelope,
+    activity_refresh_request,
+    compute_activity_revision,
+    effective_freshness_s,
+    envelope_etag,
+    merge_activity_items,
+    merge_event_items,
+    parse_activity_items,
+    parse_activity_query,
+    parse_event_items,
+    parse_release_markdown_query,
+    publish_repo_activity,
+    read_activity_snapshot,
+    read_repo_activity,
+    refresh_repo_activity,
+    refresh_wanted,
+    render_release_markdown,
+)
+from metabrowser.builtin_plugins.github.contributors import (
+    CommitAttributionWrite,
+    ContributorProfile,
+    compute_profile_revision,
+    hash_email,
+    publish_contributors,
+)
+from metabrowser.builtin_plugins.github.gh_lists import utc_stamp
+from metabrowser.builtin_plugins.github.pull_catalog import (
+    CATALOG_SCHEMA,
+    catalog_blob_store,
+    catalog_window,
+    read_pull_op,
+    read_pull_status,
+    read_repo_op,
+    upgrade_catalog,
+    write_pull_op,
+    write_pull_status,
+    write_repo_op,
+)
+from metabrowser.builtin_plugins.github.pull_list import ListedRepository
+from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp, clear_pulls
+from metabrowser.builtin_plugins.github.pull_status import BUCKETS, ChecksSummary, PullStatus
+from metabrowser.builtin_plugins.github.pull_status_scan import ScanStamp, write_scan_stamp
+from metabrowser.builtin_plugins.github.repo_metadata import (
+    REPO_METADATA_INLINE_RELEASE_NOTES_BYTES,
+    parse_repo_pulse_meta,
+    publish_repo_metadata,
+    read_repo_metadata,
+)
+from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+from metabrowser.cache.paths import source_pulls_directory
+from metabrowser.diff.markdown_projection_worker import InertRenderRefused
+from metabrowser.git.pulse import contributor_id_for
+from metabrowser.objects.common import Actor
+from metabrowser.server import app
+from metabrowser.settings import (
+    REPO_ACTIVITY_EVENTS_MAX_ITEMS,
+    REPO_ACTIVITY_MAX_ITEMS,
+    REPO_ACTIVITY_TTL_S,
+)
+from metabrowser.source import reset_source_session
+from metabrowser.updates.models import UpdatesWindow
+from tests.cache_home_fixture import (  # pyright: ignore[reportPrivateUsage]
+    FixtureSource,
+    _stage_and_publish_source,
+    build_empty_home,
+)
+from tests.github_pull_fixture import (
+    ACTIVITY_PATH,
+    ANOTHER_READER,
+    CANONICAL,
+    EVENTS_PATH,
+    FETCHED_AT,
+    HOSTILE_COMMENT,
+    READER,
+    account,
+    activity_entries,
+    allowlist_violations,
+    contributor_profiles_entries,
+    contributor_user_node,
+    git_env,
+    head_item,
+    install_fake_gh,
+    logged_gh_calls,
+    make_released_catalog,
+    make_v3_catalog,
+    make_v4_catalog,
+    make_v5_catalog,
+    make_v6_catalog,
+    make_v7_catalog,
+    make_v8_catalog,
+    ok,
+    repo_metadata_data,
+    repo_metadata_entries,
+    seed_catalog,
+)
+from tests.required_tools import needs_git
+
+SOURCE = FixtureSource("https", CANONICAL)
+STAMP = FETCHED_AT.isoformat().replace("+00:00", "Z")
+NOW_S = int(FETCHED_AT.timestamp()) + 3600
+OID_1 = "1" * 40
+OID_2 = "2" * 40
+OID_3 = "3" * 40
+
+
+@pytest.fixture
+def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ListedRepository:
+    home = tmp_path / "home"
+    build_empty_home(home)
+    _stage_and_publish_source(home, SOURCE, opened=False)
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    return ListedRepository(home, SOURCE.slug, "octo", "demo")
+
+
+@pytest.fixture
+def fixed_clock(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    clock = [FETCHED_AT]
+    monkeypatch.setattr(pull_list, "utc_now", lambda: clock[0])
+    return clock
+
+
+def _install_gh(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    api: dict[str, Any],
+    *,
+    login: str = READER,
+    api_failure: dict[str, Any] | None = None,
+) -> Path:
+    env = install_fake_gh(
+        tmp_path,
+        {"auth": account(login), "api": api, "api_failure": api_failure},
+    )
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    gh.forget_account()
+    return tmp_path
+
+
+def _catalog_db_path(repo: ListedRepository) -> Path:
+    return repo.home / source_pulls_directory(repo.slug) / "catalog.sqlite3"
+
+
+def _seed_sample_activity(
+    repo: ListedRepository,
+    *,
+    reader: str = f"gh:{READER}",
+    fetched_at: str = STAMP,
+    activity_etag: str = 'W/"act-1"',
+    events_etag: str = 'W/"ev-1"',
+) -> str:
+    act_items = parse_activity_items(activity_entries()[ACTIVITY_PATH]["body"])
+    ev_items = parse_event_items(activity_entries()[EVENTS_PATH]["body"])
+    payload = activity.RepoActivityPayload(
+        fetched_at=fetched_at,
+        activity_checked_at=fetched_at,
+        events_checked_at=fetched_at,
+        activity_covers_since=min(item.timestamp for item in act_items),
+        events_covers_since=min(item.timestamp for item in ev_items),
+        events_poll_interval_s=60,
+        activity_items=act_items,
+        event_items=ev_items,
+    )
+    rev = compute_activity_revision(payload.activity_items, payload.event_items)
+    stamp = PullRefreshStamp(outcome="succeeded", at=fetched_at, reader=reader)
+    assert publish_repo_activity(
+        repo,
+        reader=reader,
+        payload=payload,
+        revision=rev,
+        activity_etag=activity_etag,
+        events_etag=events_etag,
+        stamp=stamp,
+    )
+    return rev
+
+
+def _seed_sample_metadata(
+    repo: ListedRepository,
+    *,
+    reader: str = f"gh:{READER}",
+    release_notes: str = "Bug fixes and polish.",
+) -> None:
+    payload, revision, spilled_notes = parse_repo_pulse_meta(
+        repo_metadata_data(release_notes=release_notes),
+        expected_login=reader.removeprefix("gh:"),
+        fetched_at=STAMP,
+    )
+    stamp = PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader)
+    assert publish_repo_metadata(
+        repo,
+        reader=reader,
+        payload=payload,
+        revision=revision,
+        stamp=stamp,
+        spilled_notes=spilled_notes,
+    )
+
+
+@contextlib.contextmanager
+def _serve(root: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient]:
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    previous = paths_safe.ROOT_DIR
+    reset_source_session()
+    paths_safe._set_root_dir(root)  # pyright: ignore[reportPrivateUsage]
+    try:
+        with TestClient(app) as client:
+            yield client
+    finally:
+        reset_source_session()
+        paths_safe._set_root_dir(previous)  # pyright: ignore[reportPrivateUsage]
+
+
+def _wait_idle(client: TestClient, route: str, *, timeout_s: float = 5.0) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        response = client.get(route)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        if not body.get("refreshing"):
+            return body
+        time.sleep(0.02)
+    raise AssertionError(f"{route} stayed refreshing past {timeout_s}s")
+
+
+def _init_git_repo(
+    path: Path,
+    *,
+    remote_url: str | None = CANONICAL + ".git",
+) -> dict[str, str]:
+    """Create a deterministic local checkout with two commits and a feature branch."""
+    path.mkdir(parents=True, exist_ok=True)
+    env = git_env(path)
+
+    def git(*args: str, extra: dict[str, str] | None = None) -> str:
+        run_env = {**env, **(extra or {})}
+        out = subprocess.run(
+            ["git", "-C", str(path), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=run_env,
+        )
+        return out.stdout.strip()
+
+    git("init", "-q", "--initial-branch=main", ".")
+    if remote_url is not None:
+        git("remote", "add", "origin", remote_url)
+
+    (path / "README.md").write_text("# Demo\n", encoding="utf-8")
+    git("add", "README.md")
+    alice_env = {
+        "GIT_AUTHOR_NAME": "Alice",
+        "GIT_AUTHOR_EMAIL": "alice@example.com",
+        "GIT_COMMITTER_NAME": "Alice",
+        "GIT_COMMITTER_EMAIL": "alice@example.com",
+        "GIT_AUTHOR_DATE": "2026-09-14T10:00:00Z",
+        "GIT_COMMITTER_DATE": "2026-09-14T10:00:00Z",
+    }
+    git("commit", "-q", "-m", "Initial import", extra=alice_env)
+    c1 = git("rev-parse", "HEAD")
+
+    (path / "search.py").write_text("def search(): return []\n", encoding="utf-8")
+    git("add", "search.py")
+    git(
+        "commit",
+        "-q",
+        "-m",
+        "Add search index (#41)",
+        extra={
+            **alice_env,
+            "GIT_AUTHOR_DATE": "2026-09-16T12:00:00Z",
+            "GIT_COMMITTER_DATE": "2026-09-16T12:00:00Z",
+        },
+    )
+    c2 = git("rev-parse", "HEAD")
+
+    (path / "docs.md").write_text("Fixed typo.\n", encoding="utf-8")
+    git("add", "docs.md")
+    bob_env = {
+        "GIT_AUTHOR_NAME": "Bob",
+        "GIT_AUTHOR_EMAIL": "bob@example.com",
+        "GIT_COMMITTER_NAME": "Bob",
+        "GIT_COMMITTER_EMAIL": "bob@example.com",
+        "GIT_AUTHOR_DATE": "2026-09-16T13:00:00Z",
+        "GIT_COMMITTER_DATE": "2026-09-16T13:00:00Z",
+    }
+    git("commit", "-q", "-m", "Fix docs typo (#40)", extra=bob_env)
+    c3 = git("rev-parse", "HEAD")
+
+    git("branch", "feat/activity", c3)
+    return {"c1": c1, "c2": c2, "c3": c3}
+
+
+# ── 1. Schema v9 migrations, newer_cache refusal, and chmod 500 RO safety ─────
+
+
+@pytest.mark.parametrize(
+    ("version", "downgrade"),
+    [
+        (1, make_released_catalog),
+        (3, make_v3_catalog),
+        (4, make_v4_catalog),
+        (5, make_v5_catalog),
+        (6, make_v6_catalog),
+        (7, make_v7_catalog),
+        (8, make_v8_catalog),
+    ],
+)
+def test_v1_through_v8_catalogs_upgrade_in_place_to_v9_preserving_all_existing_tables(
+    repository: ListedRepository,
+    version: int,
+    downgrade: Any,
+    fixed_clock: list[Any],
+) -> None:
+    items = [
+        head_item(7, "feat/one", "Feature one", state="open"),
+        head_item(8, "feat/two", "Feature two", state="closed", merged=True),
+    ]
+    seed_catalog(repository, items)
+    kept_status = PullStatus(
+        number=7,
+        head=OID_1,
+        base_ref="main",
+        observed_at=STAMP,
+        observed_by="read",
+        conflicts="mergeable",
+        merge_state="clean",
+        review_decision="approved",
+        checks=ChecksSummary(
+            state="success", counts={bucket: int(bucket == "pass") for bucket in BUCKETS}
+        ),
+    )
+    write_pull_status(repository, kept_status)
+    write_pull_op(repository.home, repository.slug, "record_refresh", 7, '{"ok":true}')
+    write_repo_op(repository.home, repository.slug, "catalog_timing", '{"ms":12}')
+    committed, meta = catalog_blob_store(repository.home, repository.slug).put(
+        "pull_record", "7", b'{"n":7}', revision="r7", reader=f"gh:{READER}", observed_at=STAMP
+    )
+    assert committed and meta is not None
+    _seed_sample_metadata(repository)
+    octocat_profile = ContributorProfile(
+        login="octocat",
+        name="The Octocat",
+        avatar_url="https://avatars.githubusercontent.com/u/583231?s=40",
+        avatar_url_large="https://avatars.githubusercontent.com/u/583231?s=80",
+        html_url="https://github.com/octocat",
+    )
+    publish_contributors(
+        repository,
+        reader=f"gh:{READER}",
+        attributions=[
+            CommitAttributionWrite(
+                oid=OID_1,
+                email_hash=hash_email("alice@example.com"),
+                status="resolved",
+                login="octocat",
+                resolved_at=STAMP,
+            )
+        ],
+        profiles=[(octocat_profile, compute_profile_revision(octocat_profile), STAMP)],
+        stamp=PullRefreshStamp(outcome="succeeded", at=STAMP, reader=f"gh:{READER}"),
+    )
+
+    downgrade(repository)
+    db_path = _catalog_db_path(repository)
+    with contextlib.closing(sqlite3.connect(db_path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (version,)
+        assert (
+            db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='repo_activity'"
+            ).fetchone()
+            is None
+        )
+
+    assert upgrade_catalog(repository) is True
+    assert CATALOG_SCHEMA == 9
+    with contextlib.closing(sqlite3.connect(db_path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (9,)
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        assert db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='repo_activity'"
+        ).fetchone() == ("repo_activity",)
+
+    # Existing rows survive every migration step without refetch.
+    state, rows, _next_after = catalog_window(repository.home, repository.slug, "all", limit=10)
+    assert state is not None and len(rows) == 2 and {r["number"] for r in rows} == {7, 8}
+    if version >= 3:
+        assert read_pull_status(repository.home, repository.slug, 7) is not None
+    if version >= 5:
+        assert read_pull_op(repository.home, repository.slug, "record_refresh", 7) is not None
+        assert read_repo_op(repository.home, repository.slug, "catalog_timing") is not None
+        assert catalog_blob_store(repository.home, repository.slug).read_meta("pull_record", "7")
+    if version >= 7:
+        assert read_repo_metadata(repository.home, repository.slug, repository.source) is not None
+    if version >= 8:
+        snap = contributors.read_contributors_snapshot(repository)
+        assert snap.attributions_by_oid.get(OID_1) == "octocat"
+        assert "octocat" in snap.profiles
+
+    # Publishing activity succeeds directly on the upgraded v9 catalog.
+    rev = _seed_sample_activity(repository)
+    rec = read_repo_activity(repository.home, repository.slug, repository.source)
+    assert rec is not None and rec.revision == rev
+
+
+def test_v10_catalog_is_refused_as_newer_cache_without_replacement(
+    repository: ListedRepository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    seed_catalog(repository, [head_item(7, "feat/one", "Feature one", state="open")])
+    db_path = _catalog_db_path(repository)
+    LOCAL_SQLITE_POOL.close_database(
+        repository.home, f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    )
+    pull_catalog.clear_warm_overlay()
+    with contextlib.closing(sqlite3.connect(db_path)) as db, db:
+        db.execute("PRAGMA user_version=10")
+
+    before_bytes = db_path.read_bytes()
+    log_path = _install_gh(tmp_path, monkeypatch, activity_entries())
+    asyncio.run(refresh_repo_activity(repository, retry=True))
+
+    assert db_path.read_bytes() == before_bytes
+    assert logged_gh_calls(log_path) == []
+    stamp = activity.last_refresh(repository.home, repository.source)
+    assert stamp is not None and stamp.outcome == "newer_cache"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="chmod 500 is POSIX-only")
+@pytest.mark.parametrize(
+    ("version", "downgrade"),
+    [
+        (6, make_v6_catalog),
+        (7, make_v7_catalog),
+        (8, make_v8_catalog),
+        (9, None),
+    ],
+)
+def test_readonly_chmod_500_v6_v7_v8_v9_caches_leave_zero_wal_or_shm_side_effects(
+    repository: ListedRepository,
+    version: int,
+    downgrade: Any,
+    fixed_clock: list[Any],
+) -> None:
+    seed_catalog(repository, [head_item(7, "feat/one", "Feature one", state="open")])
+    _seed_sample_metadata(repository)
+    _seed_sample_activity(repository)
+
+    if downgrade is not None:
+        downgrade(repository)
+
+    pulls_dir = repository.home / source_pulls_directory(repository.slug)
+    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    pull_catalog.clear_warm_overlay()
+
+    # Checkpoint & close so the directory is quiescent with zero -wal/-shm files.
+    db_path = _catalog_db_path(repository)
+    with contextlib.closing(sqlite3.connect(db_path)) as db:
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    for sidecar in (
+        pulls_dir / "catalog.sqlite3-wal",
+        pulls_dir / "catalog.sqlite3-shm",
+    ):
+        sidecar.unlink(missing_ok=True)
+    before_names = sorted(p.name for p in pulls_dir.iterdir())
+    assert "catalog.sqlite3-wal" not in before_names
+    assert "catalog.sqlite3-shm" not in before_names
+
+    db_path.chmod(0o400)
+    pulls_dir.chmod(0o500)
+    try:
+        view = ActivityView(repository, None, False, False)
+        env = activity_envelope(view, window=UpdatesWindow.all, now_s=NOW_S)
+        assert env["source"] == repository.source
+        if version == 9:
+            assert env["state"] == "current"
+            assert len(env["activity_items"]) == 3
+        else:
+            assert env["pull_velocity"]["available"] is True
+
+        status_code, md_body, md_etag = asyncio.run(
+            render_release_markdown(repository, "RE_kwDOdemo0002")
+        )
+        if version >= 7:
+            assert status_code == 200 and md_etag is not None
+            assert "Bug fixes and polish." in md_body["html"]
+        else:
+            assert status_code == 404
+
+        after_names = sorted(p.name for p in pulls_dir.iterdir())
+        assert after_names == before_names
+    finally:
+        pulls_dir.chmod(stat.S_IRWXU)
+        db_path.chmod(0o600)
+
+
+# ── 2. Conditional-ETag 304, rolling merge, caps, and X-Poll-Interval ─────────
+
+
+def test_conditional_etag_304_spends_zero_points_and_keeps_revision_and_etag_unchanged(
+    repository: ListedRepository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    log_path = _install_gh(tmp_path, monkeypatch, activity_entries())
+
+    asyncio.run(refresh_repo_activity(repository))
+    first = read_repo_activity(repository.home, repository.slug, repository.source)
+    assert first is not None and first.payload is not None
+    assert first.activity_etag is not None and first.events_etag is not None
+    view = ActivityView(repository, None, False, False)
+    env1 = activity_envelope(view, window=UpdatesWindow.all, now_s=NOW_S)
+    etag1 = envelope_etag(env1)
+    assert env1["state"] == "current"
+    assert len(env1["activity_items"]) == 3
+    assert len(env1["event_items"]) == 4
+
+    calls_after_first = len(logged_gh_calls(log_path))
+    assert calls_after_first >= 2
+    spent_after_first = gh_budget.automatic_spent(fixed_clock[0])
+    assert spent_after_first >= 2
+
+    # While fresh, refresh_wanted is False and makes zero gh calls (logged_gh_calls drains the log).
+    assert not refresh_wanted(repository)
+    asyncio.run(refresh_repo_activity(repository))
+    assert logged_gh_calls(log_path) == []
+
+    # Advance past REPO_ACTIVITY_TTL_S: conditional refresh hits 304 on both endpoints!
+    fixed_clock[0] = FETCHED_AT + timedelta(seconds=REPO_ACTIVITY_TTL_S + 10)
+    assert refresh_wanted(repository)
+    asyncio.run(refresh_repo_activity(repository))
+
+    second = read_repo_activity(repository.home, repository.slug, repository.source)
+    assert second is not None and second.payload is not None
+    assert second.revision == first.revision
+    assert second.activity_etag == first.activity_etag
+    assert second.events_etag == first.events_etag
+    assert second.payload.activity_items == first.payload.activity_items
+    assert second.payload.event_items == first.payload.event_items
+
+    # Zero core rate-limit points spent on 304 responses!
+    assert gh_budget.automatic_spent(fixed_clock[0]) == spent_after_first
+
+    # Content-derived revision is unchanged; ETag changes only when fetched_at/last_refresh move,
+    # while env2.revision stays identical.
+    env2 = activity_envelope(view, window=UpdatesWindow.all, now_s=NOW_S)
+    assert env2["revision"] == env1["revision"]
+    assert env2["state"] == "current"
+    assert etag1.startswith('"') and etag1.endswith('"')
+
+
+def test_unconditional_304_refuses_and_preserves_last_known_good(
+    repository: ListedRepository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    api = {
+        ACTIVITY_PATH: {"status": 304, "headers": {}, "body": None},
+        EVENTS_PATH: activity_entries()[EVENTS_PATH],
+    }
+    _install_gh(tmp_path, monkeypatch, api)
+    asyncio.run(refresh_repo_activity(repository))
+    rec = read_repo_activity(repository.home, repository.slug, repository.source)
+    assert rec is not None and rec.payload is None
+    assert rec.last_refresh.outcome == "gh_failed"
+
+
+def test_rolling_merge_caps_and_byte_budget_trimming(
+    repository: ListedRepository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    prior_act = [
+        ActivityItem(
+            id=i,
+            activity_type="push",
+            ref="refs/heads/main",
+            after=OID_1,
+            timestamp=f"2026-09-01T00:{i // 60:02d}:{i % 60:02d}Z",
+        )
+        for i in range(1, REPO_ACTIVITY_MAX_ITEMS + 20)
+    ]
+    incoming_act = [
+        ActivityItem(
+            id=10_000,
+            activity_type="force_push",
+            ref="refs/heads/main",
+            before=OID_1,
+            after=OID_2,
+            timestamp="2026-09-16T18:00:00Z",
+        )
+    ]
+    merged_act = merge_activity_items(prior_act, incoming_act)
+    assert len(merged_act) == REPO_ACTIVITY_MAX_ITEMS
+    assert merged_act[0].id == 10_000
+
+    prior_ev = [
+        EventItem(
+            id=f"ev-{i:04d}",
+            event_type="IssuesEvent",
+            action="opened",
+            number=i,
+            title=f"Issue {i}",
+            timestamp=f"2026-09-01T00:{i // 60:02d}:{i % 60:02d}Z",
+        )
+        for i in range(1, REPO_ACTIVITY_EVENTS_MAX_ITEMS + 25)
+    ]
+    incoming_ev = [
+        EventItem(
+            id="ev-newest",
+            event_type="IssuesEvent",
+            action="closed",
+            number=999,
+            title="Newest issue",
+            timestamp="2026-09-16T18:00:00Z",
+        )
+    ]
+    merged_ev = merge_event_items(prior_ev, incoming_ev)
+    assert len(merged_ev) == REPO_ACTIVITY_EVENTS_MAX_ITEMS
+    assert merged_ev[0].id == "ev-newest"
+
+    # Byte-budget trimming stays strictly <= REPO_ACTIVITY_MAX_PAYLOAD_BYTES.
+    huge_events = [
+        EventItem(
+            id=f"big-{i:04d}",
+            event_type="IssuesEvent",
+            action="opened",
+            number=i,
+            title="X" * 500,
+            url=f"https://github.com/octo/demo/issues/{i}",
+            timestamp=f"2026-09-02T00:{i // 60:02d}:{i % 60:02d}Z",
+            actor=Actor(name="octocat", login="octocat", contributor_id="gh:octocat"),
+        )
+        for i in range(1, REPO_ACTIVITY_EVENTS_MAX_ITEMS + 1)
+    ]
+    huge_act = [
+        ActivityItem(
+            id=i,
+            activity_type="push",
+            ref="refs/heads/" + ("branch-" * 60),
+            before=OID_1,
+            after=OID_2,
+            timestamp=f"2026-09-02T01:{i // 60:02d}:{i % 60:02d}Z",
+            actor=Actor(name="octocat", login="octocat", contributor_id="gh:octocat"),
+        )
+        for i in range(1, REPO_ACTIVITY_MAX_ITEMS + 1)
+    ]
+    fitted, encoded = activity._fit_payload(  # pyright: ignore[reportPrivateUsage]
+        fetched_at=STAMP,
+        activity_checked_at=STAMP,
+        events_checked_at=STAMP,
+        events_poll_interval_s=60,
+        activity_items=huge_act,
+        event_items=huge_events,
+    )
+    assert len(encoded.encode("utf-8")) <= REPO_ACTIVITY_MAX_PAYLOAD_BYTES
+    assert fitted.activity_items and fitted.event_items
+
+    # End-to-end rolling merge across two live refreshes preserves prior items when new ones arrive.
+    _install_gh(tmp_path, monkeypatch, activity_entries())
+    asyncio.run(refresh_repo_activity(repository))
+    first = read_repo_activity(repository.home, repository.slug, repository.source)
+    assert first is not None and first.payload is not None
+    assert {item.id for item in first.payload.activity_items} == {9001, 9002, 9003}
+
+    fixed_clock[0] = FETCHED_AT + timedelta(seconds=REPO_ACTIVITY_TTL_S + 5)
+    newer_api = activity_entries(
+        activity_items=[
+            {
+                "id": 9004,
+                "activity_type": "branch_deletion",
+                "ref": "refs/heads/old-branch",
+                "before": OID_2,
+                "after": "0" * 40,
+                "timestamp": "2026-09-16T18:05:00Z",
+                "actor": {"login": "octocat", "type": "User"},
+            }
+        ],
+        event_items=[],
+    )
+    _install_gh(tmp_path, monkeypatch, newer_api)
+    asyncio.run(refresh_repo_activity(repository))
+    second = read_repo_activity(repository.home, repository.slug, repository.source)
+    assert second is not None and second.payload is not None
+    assert {item.id for item in second.payload.activity_items} == {9001, 9002, 9003, 9004}
+    assert second.payload.activity_items[0].id == 9004
+    assert second.revision != first.revision
+
+
+def test_x_poll_interval_clamped_and_honored_for_freshness(
+    repository: ListedRepository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    _install_gh(tmp_path, monkeypatch, activity_entries(poll_interval=300))
+    asyncio.run(refresh_repo_activity(repository))
+    rec = read_repo_activity(repository.home, repository.slug, repository.source)
+    assert rec is not None and rec.payload is not None
+    assert rec.payload.events_poll_interval_s == 300
+    assert effective_freshness_s(rec.payload) == 300.0
+
+    # At +200s (> REPO_ACTIVITY_TTL_S = 180s, < 300s), still fresh!
+    fixed_clock[0] = FETCHED_AT + timedelta(seconds=200)
+    assert not refresh_wanted(repository)
+
+    # At +305s, due again; huge poll interval clamps at 3600s.
+    fixed_clock[0] = FETCHED_AT + timedelta(seconds=305)
+    assert refresh_wanted(repository)
+    _install_gh(tmp_path, monkeypatch, activity_entries(poll_interval=99_999))
+    asyncio.run(refresh_repo_activity(repository))
+    rec2 = read_repo_activity(repository.home, repository.slug, repository.source)
+    assert rec2 is not None and rec2.payload is not None
+    assert rec2.payload.events_poll_interval_s == 3_600
+
+
+# ── 3. Rate-hold safety, monotonic observed_at, account switch, URL security ─
+
+
+def test_cross_key_active_rate_hold_blocks_concurrent_writes_and_never_shortens_reset(
+    repository: ListedRepository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    reset_later = utc_stamp(FETCHED_AT + timedelta(minutes=30))
+    reset_sooner = utc_stamp(FETCHED_AT + timedelta(minutes=5))
+    bare_hold = PullRefreshStamp(
+        outcome="rate_limited",
+        message="rate limited",
+        reset_at=reset_later,
+        at=STAMP,
+        reader=None,
+    )
+    assert publish_repo_activity(
+        repository,
+        reader=None,
+        payload=None,
+        revision="",
+        activity_etag=None,
+        events_etag=None,
+        stamp=bare_hold,
+    )
+
+    # An authenticated writer cannot shadow the bare "" rate-limit hold!
+    act_items = parse_activity_items(activity_entries()[ACTIVITY_PATH]["body"])
+    payload = activity.RepoActivityPayload(fetched_at=STAMP, activity_items=act_items)
+    later_at = utc_stamp(FETCHED_AT + timedelta(seconds=10))
+    assert not publish_repo_activity(
+        repository,
+        reader=f"gh:{READER}",
+        payload=payload,
+        revision=compute_activity_revision(act_items, ()),
+        activity_etag='W/"a"',
+        events_etag='W/"e"',
+        stamp=PullRefreshStamp(outcome="succeeded", at=later_at, reader=f"gh:{READER}"),
+    )
+
+    # Same-key shorter reset_at never shortens an active rate-limit hold!
+    shorter_hold = PullRefreshStamp(
+        outcome="rate_limited",
+        message="shorter",
+        reset_at=reset_sooner,
+        at=later_at,
+        reader=None,
+    )
+    assert not publish_repo_activity(
+        repository,
+        reader=None,
+        payload=None,
+        revision="",
+        activity_etag=None,
+        events_etag=None,
+        stamp=shorter_hold,
+    )
+
+    # refresh_wanted respects the active bare rate hold even with retry=True!
+    assert not refresh_wanted(repository, retry=True)
+
+    # Also test shared catalog list_refresh:all rate hold stops activity refresh with zero gh calls.
+    clear_pulls(repository.home, repository.slug)
+    catalog_hold = PullRefreshStamp(
+        outcome="rate_limited",
+        message="catalog rate limited",
+        reset_at=reset_later,
+        at=STAMP,
+        reader=f"gh:{READER}",
+    )
+    write_repo_op(
+        repository.home, repository.slug, "list_refresh:all", catalog_hold.model_dump_json()
+    )
+    log_path = _install_gh(tmp_path, monkeypatch, activity_entries())
+    assert not refresh_wanted(repository, retry=True)
+    asyncio.run(refresh_repo_activity(repository, retry=True))
+    assert logged_gh_calls(log_path) == []
+
+
+def test_monotonic_observed_at_rejects_older_write_and_failure_preserves_last_known_good(
+    repository: ListedRepository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    later_stamp = utc_stamp(FETCHED_AT + timedelta(seconds=60))
+    rev = _seed_sample_activity(repository, fetched_at=later_stamp)
+
+    # Older write (stamp.at < existing observed_at) is rejected.
+    older_payload = activity.RepoActivityPayload(
+        fetched_at=STAMP, activity_items=(), event_items=()
+    )
+    assert not publish_repo_activity(
+        repository,
+        reader=f"gh:{READER}",
+        payload=older_payload,
+        revision="older",
+        activity_etag='W/"old"',
+        events_etag='W/"old"',
+        stamp=PullRefreshStamp(outcome="succeeded", at=STAMP, reader=f"gh:{READER}"),
+    )
+    kept = read_repo_activity(repository.home, repository.slug, repository.source)
+    assert kept is not None and kept.revision == rev
+
+    # Subsequent network failure preserves last-known-good payload, revision, and ETags!
+    fixed_clock[0] = FETCHED_AT + timedelta(seconds=REPO_ACTIVITY_TTL_S + 120)
+    _install_gh(
+        tmp_path,
+        monkeypatch,
+        activity_entries(),
+        api_failure={"stderr": "error connecting to api.github.com\n", "exit": 1},
+    )
+    asyncio.run(refresh_repo_activity(repository, retry=True))
+    after_fail = read_repo_activity(repository.home, repository.slug, repository.source)
+    assert after_fail is not None and after_fail.payload is not None
+    assert after_fail.revision == rev
+    assert after_fail.activity_etag == 'W/"act-1"'
+    assert after_fail.events_etag == 'W/"ev-1"'
+    assert after_fail.last_refresh.outcome == "network_error"
+
+
+def test_account_switch_during_refresh_discards_payload_and_records_account_changed(
+    repository: ListedRepository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    _install_gh(tmp_path, monkeypatch, activity_entries())
+    accounts = iter([READER, ANOTHER_READER])
+
+    async def switching_account() -> str:
+        return next(accounts)
+
+    monkeypatch.setattr(activity, "active_account", switching_account)
+    asyncio.run(refresh_repo_activity(repository))
+    rec = read_repo_activity(repository.home, repository.slug, repository.source)
+    assert rec is not None and rec.payload is None
+    assert rec.last_refresh.outcome == "account_changed"
+
+
+def test_reader_isolation_separates_accounts_and_clear_pulls_wipes_activity_and_unwritten(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    rev_a = _seed_sample_activity(repository, reader=f"gh:{READER}")
+    later = utc_stamp(FETCHED_AT + timedelta(seconds=5))
+    rev_b = _seed_sample_activity(repository, reader=f"gh:{ANOTHER_READER}", fetched_at=later)
+
+    row_a = read_repo_activity(
+        repository.home, repository.slug, repository.source, reader=f"gh:{READER}"
+    )
+    row_b = read_repo_activity(
+        repository.home, repository.slug, repository.source, reader=f"gh:{ANOTHER_READER}"
+    )
+    assert row_a is not None and row_a.revision == rev_a
+    assert row_b is not None and row_b.revision == rev_b
+
+    # clear_pulls removes catalog.sqlite3 (including repo_activity) and clears _UNWRITTEN.
+    activity._UNWRITTEN.remember(  # pyright: ignore[reportPrivateUsage]
+        repository, PullRefreshStamp(outcome="network_error", at=later, reader=f"gh:{READER}")
+    )
+    cleared = clear_pulls(repository.home, repository.slug)
+    assert cleared >= 1
+    assert read_repo_activity(repository.home, repository.slug, repository.source) is None
+    assert activity.last_refresh(repository.home, repository.source) is None
+
+
+def test_safe_http_url_and_avatar_url_strip_poisoned_sqlite_rows_on_read(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    _seed_sample_activity(repository)
+    _seed_sample_metadata(repository)
+
+    # Directly poison persisted JSON in SQLite with javascript: and data: URLs.
+    db_path = _catalog_db_path(repository)
+    LOCAL_SQLITE_POOL.close_database(
+        repository.home, f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    )
+    pull_catalog.clear_warm_overlay()
+    with contextlib.closing(sqlite3.connect(db_path)) as db, db:
+        (raw_act,) = db.execute("SELECT payload_json FROM repo_activity").fetchone()
+        poisoned_act = json.loads(raw_act)
+        poisoned_act["activity_items"][0]["actor"]["avatar_url"] = "javascript:alert(1)"
+        poisoned_act["event_items"][1]["url"] = "javascript:alert(2)"
+        poisoned_act["event_items"][1]["actor"]["avatar_url"] = "data:text/html,<script>"
+        db.execute(
+            "UPDATE repo_activity SET payload_json = ?",
+            (json.dumps(poisoned_act),),
+        )
+        (raw_meta,) = db.execute("SELECT payload_json FROM repo_metadata").fetchone()
+        poisoned_meta = json.loads(raw_meta)
+        poisoned_meta["releases"][0]["url"] = "javascript:alert(3)"
+        poisoned_meta["releases"][0]["href"] = "data:text/html,evil"
+        db.execute(
+            "UPDATE repo_metadata SET payload_json = ?",
+            (json.dumps(poisoned_meta),),
+        )
+
+    view = ActivityView(repository, None, False, False)
+    env = activity_envelope(view, window=UpdatesWindow.all, now_s=NOW_S)
+    wire = json.dumps(env)
+    assert "javascript:" not in wire
+    assert "data:text/html" not in wire
+    assert env["activity_items"][0]["actor"]["avatar_url"] is None
+    assert env["event_items"][1]["url"] is None
+    assert env["event_items"][1]["actor"]["avatar_url"] is None
+    assert env["releases"][0]["url"] is None
+    assert env["releases"][0]["href"] == "/view/"
+
+
+def test_post_activity_refresh_not_due_reads_strictly_one_sqlite_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    checkout = tmp_path / "checkout"
+    _init_git_repo(checkout)
+    home = tmp_path / "home"
+    build_empty_home(home)
+    _install_gh(tmp_path, monkeypatch, activity_entries())
+
+    with _serve(checkout, home, monkeypatch) as client:
+        # Warm activity cache first.
+        res = client.post("/api/plugin/github/activity-refresh", json={})
+        assert res.status_code == 202 and res.json()["refresh"] == "started"
+        settled = _wait_idle(client, ACTIVITY_ROUTE)
+        assert settled["state"] == "current"
+
+        # Count read_activity_snapshot calls on a 200 not_due POST.
+        calls = 0
+        real_read = activity.read_activity_snapshot
+
+        def counted(*args: Any, **kwargs: Any) -> Any:
+            nonlocal calls
+            calls += 1
+            return real_read(*args, **kwargs)
+
+        monkeypatch.setattr(activity, "read_activity_snapshot", counted)
+        res2 = client.post("/api/plugin/github/activity-refresh", json={})
+        assert res2.status_code == 200
+        assert res2.json()["refresh"] == "not_due"
+        assert calls == 1
+
+
+# ── 4. SQLite query plan, pull velocity, OperationalError, and ?branches= ────
+
+
+def test_pulls_velocity_uses_pulls_updated_number_index_attaches_open_health_and_degrades_on_interrupt(
+    repository: ListedRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    _seed_sample_activity(repository)
+    _seed_sample_metadata(repository)
+
+    open_ready: dict[str, Any] = {
+        **head_item(21, "feat/ready", "Ready pull request", state="open"),
+        "created_at": "2026-09-15T10:00:00Z",
+        "updated_at": "2026-09-16T15:00:00Z",
+    }
+    open_ready["head"]["sha"] = OID_1
+    open_ready["base"] = {**open_ready["base"], "ref": "main"}
+    open_failing: dict[str, Any] = {
+        **head_item(22, "feat/failing", "Failing pull request", state="open"),
+        "created_at": "2026-09-15T11:00:00Z",
+        "updated_at": "2026-09-16T16:00:00Z",
+    }
+    open_failing["head"]["sha"] = OID_2
+    open_failing["base"] = {**open_failing["base"], "ref": "main"}
+    merged_pr = {
+        **head_item(23, "feat/merged", "Merged PR", state="closed", merged=True),
+        "created_at": "2026-09-10T10:00:00Z",
+        "updated_at": "2026-09-16T12:00:00Z",
+        "merged_at": "2026-09-16T12:00:00Z",
+        "closed_at": "2026-09-16T12:00:00Z",
+    }
+    closed_pr = {
+        **head_item(24, "feat/closed", "Closed PR", state="closed", merged=False),
+        "created_at": "2026-09-11T10:00:00Z",
+        "updated_at": "2026-09-16T11:00:00Z",
+        "closed_at": "2026-09-16T11:00:00Z",
+    }
+    seed_catalog(repository, [open_ready, open_failing, merged_pr, closed_pr])
+
+    write_scan_stamp(
+        repository.home,
+        repository.slug,
+        ScanStamp(
+            outcome="succeeded",
+            at=STAMP,
+            started_at=STAMP,
+            next_at=STAMP,
+            reader=f"gh:{READER}",
+            trigger="changed",
+            pages=1,
+            rows=2,
+            cost=1,
+            unknown=0,
+            walked_at=STAMP,
+            walked_numbers=(22, 21),
+        ),
+    )
+    write_pull_status(
+        repository,
+        PullStatus(
+            number=21,
+            head=OID_1,
+            base_ref="main",
+            observed_at=STAMP,
+            observed_by="scan",
+            conflicts="mergeable",
+            merge_state="clean",
+            review_decision="approved",
+            checks=ChecksSummary(
+                state="success", counts={bucket: int(bucket == "pass") for bucket in BUCKETS}
+            ),
+        ),
+    )
+    write_pull_status(
+        repository,
+        PullStatus(
+            number=22,
+            head=OID_2,
+            base_ref="main",
+            observed_at=STAMP,
+            observed_by="scan",
+            conflicts="mergeable",
+            merge_state="blocked",
+            review_decision="approved",
+            checks=ChecksSummary(
+                state="failure", counts={bucket: int(bucket == "fail") for bucket in BUCKETS}
+            ),
+        ),
+    )
+
+    # Verify EXPLAIN QUERY PLAN uses pulls_updated_number for both windowed and unbounded queries.
+    db_path = _catalog_db_path(repository)
+    with contextlib.closing(sqlite3.connect(db_path)) as db:
+        windowed_plan = " ".join(
+            str(row[3])
+            for row in db.execute(
+                "EXPLAIN QUERY PLAN SELECT number, state, updated_at, body, merged_at "
+                "FROM pulls WHERE updated_at >= ? ORDER BY updated_at DESC, number DESC LIMIT ?",
+                ("2026-09-01T00:00:00Z", 2001),
+            ).fetchall()
+        )
+        unbounded_plan = " ".join(
+            str(row[3])
+            for row in db.execute(
+                "EXPLAIN QUERY PLAN SELECT number, state, updated_at, body, merged_at "
+                "FROM pulls ORDER BY updated_at DESC, number DESC LIMIT ?",
+                (2001,),
+            ).fetchall()
+        )
+    assert "pulls_updated_number" in windowed_plan
+    assert "pulls_updated_number" in unbounded_plan
+
+    view = ActivityView(repository, None, False, False)
+    env = activity_envelope(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    pv = env["pull_velocity"]
+    assert pv == {
+        "available": True,
+        "opened": 4,
+        "merged": 1,
+        "closed": 1,
+        "open_total": 2,
+        "open_ready": 1,
+        "open_failing": 1,
+        "limited": False,
+    }
+    iv = env["issue_velocity"]
+    assert iv["open_total"] == 5
+    assert iv["opened"] == 1
+    assert iv["closed"] == 1
+    assert iv["bounded"] is True
+
+    # Graceful sqlite3.OperationalError("interrupted") degradation preserves repo_activity & metadata!
+    class _InterruptingPullsDb:
+        def __init__(self, inner: sqlite3.Connection) -> None:
+            self._inner = inner
+
+        def execute(self, sql: str, params: Any = ()) -> Any:
+            if "FROM pulls" in sql:
+                raise sqlite3.OperationalError("interrupted")
+            return self._inner.execute(sql, params)
+
+    real_read_in_tx = activity._read_snapshot_in_tx  # pyright: ignore[reportPrivateUsage]
+
+    def interrupting_tx(db: sqlite3.Connection, version: int, state: Any, **kwargs: Any) -> Any:
+        return real_read_in_tx(
+            cast(sqlite3.Connection, _InterruptingPullsDb(db)), version, state, **kwargs
+        )
+
+    monkeypatch.setattr(activity, "_read_snapshot_in_tx", interrupting_tx)
+    degraded_snap = read_activity_snapshot(repository, since_s=NOW_S - 30 * 86_400)
+    assert degraded_snap.pulls_available is False
+    assert degraded_snap.pulls_degraded is True
+    assert degraded_snap.pulls_limited is True
+    assert degraded_snap.activity_row is not None and degraded_snap.activity_row.payload is not None
+    assert len(degraded_snap.releases) == 2
+
+
+def test_activity_route_branches_linked_pr_chips_and_strict_query_validation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    home = tmp_path / "home"
+    build_empty_home(home)
+    with _serve(plain, home, monkeypatch) as client:
+        res = client.get(ACTIVITY_ROUTE)
+        assert res.status_code == 200 and res.json()["state"] == "not_github"
+        post = client.post("/api/plugin/github/activity-refresh", json={})
+        assert post.status_code == 409 and post.json()["code"] == "not_github"
+
+    checkout = tmp_path / "checkout"
+    _init_git_repo(checkout)
+    items = [
+        head_item(42, "feat/activity", "Add activity dashboard", state="open"),
+        head_item(41, "feat/merged", "Already merged", state="closed", merged=True),
+    ]
+    _install_gh(
+        tmp_path,
+        monkeypatch,
+        {
+            **activity_entries(),
+            **repo_metadata_entries(),
+            "graphql:open:start": ok(
+                "graphql:open:start",
+                {
+                    "data": {
+                        "viewer": {"login": READER},
+                        "repository": {
+                            "id": "R_demo",
+                            "all": {"totalCount": 2},
+                            "open": {"totalCount": 1},
+                            "closed": {"totalCount": 1},
+                            "latest": {"nodes": [{"updatedAt": STAMP}]},
+                            "prefixHead": {"nodes": [{"number": 42, "updatedAt": STAMP}]},
+                            "page": {
+                                "nodes": [],
+                                "pageInfo": {"hasNextPage": False, "endCursor": None},
+                            },
+                        },
+                    }
+                },
+            ),
+        },
+    )
+
+    with _serve(checkout, home, monkeypatch) as client:
+        # First warm activity & metadata, and seed catalog for ref_pulls.
+        res = client.post("/api/plugin/github/activity-refresh", json={})
+        assert res.status_code == 202
+        _wait_idle(client, ACTIVITY_ROUTE)
+
+        from metabrowser.builtin_plugins.github.pull_list_route import served_repository
+
+        served_repo = served_repository(app)
+        assert served_repo is not None
+        seed_catalog(served_repo, items)
+
+        r = client.get(
+            f"{ACTIVITY_ROUTE}?window=30d&now={NOW_S}&branches=main,feat/activity,missing"
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["branch_pulls"]["main"] == []
+        assert body["branch_pulls"]["missing"] == []
+        assert [p["number"] for p in body["branch_pulls"]["feat/activity"]] == [42]
+
+        # ETag 304 support.
+        etag = r.headers["etag"]
+        r304 = client.get(
+            f"{ACTIVITY_ROUTE}?window=30d&now={NOW_S}&branches=main,feat/activity,missing",
+            headers={"if-none-match": etag},
+        )
+        assert r304.status_code == 304
+
+        # Strict 400 validation: >20 branches, unknown param, bad window, bad now, bad POST.
+        too_many = ",".join(f"b{i}" for i in range(21))
+        assert client.get(f"{ACTIVITY_ROUTE}?branches={too_many}").status_code == 400
+        assert client.get(f"{ACTIVITY_ROUTE}?bogus=1").status_code == 400
+        assert client.get(f"{ACTIVITY_ROUTE}?window=5m").status_code == 400
+        assert client.get(f"{ACTIVITY_ROUTE}?now=not-an-int").status_code == 400
+        assert (
+            client.post("/api/plugin/github/activity-refresh", json={"unknown": True}).status_code
+            == 400
+        )
+        assert (
+            client.post("/api/plugin/github/activity-refresh", json={"retry": "yes"}).status_code
+            == 400
+        )
+
+
+# ── 5. Offline GET /api/plugin/github/release-markdown ────────────────────────
+
+
+def test_release_markdown_inline_spilled_xss_sanitization_and_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    home = tmp_path / "home"
+    build_empty_home(home)
+    with _serve(plain, home, monkeypatch) as client:
+        res = client.get("/api/plugin/github/release-markdown?id=RE_kwDOdemo0002")
+        assert res.status_code == 409 and res.json()["code"] == "not_github"
+
+    checkout = tmp_path / "checkout"
+    _init_git_repo(checkout)
+    _stage_and_publish_source(home, SOURCE, opened=False)
+    # Install a fake gh that fails if called — GET release-markdown must stay strictly offline!
+    log_path = _install_gh(
+        tmp_path,
+        monkeypatch,
+        {},
+        api_failure={"stderr": "must never invoke gh\n", "exit": 1},
+    )
+
+    with _serve(checkout, home, monkeypatch) as client:
+        # Resolve checkout repository and seed inline + hostile + spilled release notes on disk.
+        assert client.get("/api/plugin/github/activity").status_code == 200
+        from metabrowser.builtin_plugins.github.pull_list_route import served_repository
+
+        served_repo = served_repository(app)
+        assert served_repo is not None
+
+        # 1. Inline hostile release notes -> inert HTML with zero allowlist violations.
+        _seed_sample_metadata(served_repo, release_notes=f"## Release\n\n{HOSTILE_COMMENT}")
+        r_inline = client.get("/api/plugin/github/release-markdown?id=RE_kwDOdemo0002")
+        assert r_inline.status_code == 200
+        body = r_inline.json()
+        assert body["release_id"] == "RE_kwDOdemo0002"
+        assert body["tag_name"] == "v1.2.0"
+        assert body["truncated"] is False
+        assert isinstance(body["assets"], dict)
+        assert body["assets"]["schema_version"] == "kpress-asset-manifest-v2"
+        assert allowlist_violations(body["html"], pr_text=True) == []
+        assert "<script" not in body["html"].lower()
+
+        # Conditional 304 on ETag.
+        etag = r_inline.headers["etag"]
+        assert etag.startswith('"') and etag.endswith('"')
+        r304 = client.get(
+            "/api/plugin/github/release-markdown?id=RE_kwDOdemo0002",
+            headers={"if-none-match": etag},
+        )
+        assert r304.status_code == 304
+
+        # 2. Spilled Tier 2 ProviderBlobStore release notes.
+        big_notes = "## Big Release\n\n" + ("- Improved performance across modules.\n" * 160)
+        assert len(big_notes.encode("utf-8")) > REPO_METADATA_INLINE_RELEASE_NOTES_BYTES
+        _seed_sample_metadata(served_repo, release_notes=big_notes)
+        meta_rec = read_repo_metadata(served_repo.home, served_repo.slug, served_repo.source)
+        assert meta_rec is not None and meta_rec.payload is not None
+        assert meta_rec.payload.releases[0].notes_blob_key is not None
+
+        r_spilled = client.get("/api/plugin/github/release-markdown?id=RE_kwDOdemo0002")
+        assert r_spilled.status_code == 200
+        spilled_body = r_spilled.json()
+        assert spilled_body["truncated"] is False
+        assert "Improved performance across modules." in spilled_body["html"]
+        assert spilled_body["html"].count("Improved performance across modules.") == 160
+
+        # 3. Unknown release ID -> 404; invalid query -> 400.
+        r404 = client.get("/api/plugin/github/release-markdown?id=RE_unknown_999")
+        assert r404.status_code == 404 and r404.json()["code"] == "release_not_found"
+        assert client.get("/api/plugin/github/release-markdown").status_code == 400
+        assert client.get("/api/plugin/github/release-markdown?id=../etc/passwd").status_code == 400
+        assert client.get("/api/plugin/github/release-markdown?id=RE_1&extra=1").status_code == 400
+
+        # 4. Render deadline refusal -> 422 render_deadline.
+        async def refuse(*_args: Any, **_kwargs: Any) -> str:
+            raise InertRenderRefused("render_deadline")
+
+        monkeypatch.setattr(activity, "render_inert_markdown", refuse)
+        r422 = client.get("/api/plugin/github/release-markdown?id=RE_kwDOdemo0002")
+        assert r422.status_code == 422 and r422.json()["code"] == "render_deadline"
+
+    assert logged_gh_calls(log_path) == []
+
+
+# ── 6. Full /api/updates & /api/updates/item GitHub integration ───────────────
+
+
+@needs_git
+def test_updates_integration_tier1_and_tier2_squash_pairing_actor_enrichment_ref_suppression_and_item(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    checkout = tmp_path / "checkout"
+    oids = _init_git_repo(checkout)
+    home = tmp_path / "home"
+    build_empty_home(home)
+
+    alice = contributor_user_node(
+        "octocat",
+        user_id="U_octocat",
+        name="The Octocat",
+        avatar_url="https://avatars.githubusercontent.com/u/583231?v=4",
+    )
+    octocat_actor = {
+        "login": "octocat",
+        "type": "User",
+        "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+    }
+    maintainer_actor = {
+        "login": "maintainer",
+        "type": "User",
+        "avatar_url": "https://avatars.githubusercontent.com/u/9919?v=4",
+    }
+    custom_activity = [
+        # Tier 1 /activity pr_merge matching C2 (pull request #41)
+        {
+            "id": 7001,
+            "activity_type": "pr_merge",
+            "ref": "refs/heads/main",
+            "before": oids["c1"],
+            "after": oids["c2"],
+            "timestamp": "2026-09-16T12:00:05Z",
+            "actor": octocat_actor,
+        },
+        # Two pushes within gap -> clumped UpdateRow
+        {
+            "id": 7002,
+            "activity_type": "push",
+            "ref": "refs/heads/feat/activity",
+            "before": oids["c1"],
+            "after": oids["c2"],
+            "timestamp": "2026-09-16T15:00:00Z",
+            "actor": maintainer_actor,
+        },
+        {
+            "id": 7003,
+            "activity_type": "push",
+            "ref": "refs/heads/feat/activity",
+            "before": oids["c2"],
+            "after": oids["c3"],
+            "timestamp": "2026-09-16T15:10:00Z",
+            "actor": maintainer_actor,
+        },
+    ]
+    custom_events = [
+        # Tier 1 PullRequestEvent.merge_commit_sha for pull request #41
+        {
+            "id": "ev-7101",
+            "type": "PullRequestEvent",
+            "created_at": "2026-09-16T12:00:00Z",
+            "actor": octocat_actor,
+            "payload": {
+                "action": "closed",
+                "number": 41,
+                "pull_request": {
+                    "number": 41,
+                    "title": "Add search index",
+                    "html_url": f"{CANONICAL}/pull/41",
+                    "merged": True,
+                    "merge_commit_sha": oids["c2"],
+                },
+            },
+        },
+        # Two rapid comments on pull request #42 -> clumped comment UpdateRow
+        {
+            "id": "ev-7102",
+            "type": "IssueCommentEvent",
+            "created_at": "2026-09-16T16:00:00Z",
+            "actor": maintainer_actor,
+            "payload": {
+                "action": "created",
+                "issue": {
+                    "number": 42,
+                    "title": "Add activity dashboard",
+                    "html_url": f"{CANONICAL}/pull/42",
+                    "pull_request": {"url": "https://api.github.com/repos/octo/demo/pulls/42"},
+                },
+                "comment": {"id": 8001, "html_url": f"{CANONICAL}/pull/42#issuecomment-8001"},
+            },
+        },
+        {
+            "id": "ev-7103",
+            "type": "IssueCommentEvent",
+            "created_at": "2026-09-16T16:05:00Z",
+            "actor": octocat_actor,
+            "payload": {
+                "action": "created",
+                "issue": {
+                    "number": 42,
+                    "title": "Add activity dashboard",
+                    "html_url": f"{CANONICAL}/pull/42",
+                    "pull_request": {"url": "https://api.github.com/repos/octo/demo/pulls/42"},
+                },
+                "comment": {"id": 8002, "html_url": f"{CANONICAL}/pull/42#issuecomment-8002"},
+            },
+        },
+    ]
+    _install_gh(
+        tmp_path,
+        monkeypatch,
+        {
+            **activity_entries(activity_items=custom_activity, event_items=custom_events),
+            **repo_metadata_entries(),
+            **contributor_profiles_entries(
+                commits={
+                    oids["c1"]: {
+                        "oid": oids["c1"],
+                        "author": {"email": "alice@example.com", "name": "Alice", "user": alice},
+                    }
+                }
+            ),
+        },
+    )
+
+    with _serve(checkout, home, monkeypatch) as client:
+        # Step A: Before activity-refresh, github-activity is pending and does NOT suppress refs ref-moved.
+        r_before = client.get(f"/api/updates?window=30d&scope=all&sync=1&now={NOW_S}")
+        assert r_before.status_code == 200
+        before_body = r_before.json()
+        sources_before = {s["id"]: s for s in before_body["sources"]}
+        assert sources_before["github-activity"]["state"] == "pending"
+        assert sources_before["pull-requests"]["state"] == "pending"
+        assert any(
+            row["type"] == "event" and row["kind"] == "ref-moved" for row in before_body["rows"]
+        )
+
+        # Step B: Run activity-refresh first (claims checkout source in home), then seed catalog, metadata & contributors.
+        res_act = client.post("/api/plugin/github/activity-refresh", json={})
+        assert res_act.status_code == 202
+        _wait_idle(client, ACTIVITY_ROUTE)
+
+        from metabrowser.builtin_plugins.github.pull_list_route import served_repository
+
+        served_repo = served_repository(app)
+        assert served_repo is not None
+        pull_42: dict[str, Any] = {
+            **head_item(42, "feat/activity", "Add activity dashboard", state="open"),
+            "user": octocat_actor,
+            "created_at": "2026-09-15T10:00:00Z",
+            "updated_at": "2026-09-16T16:05:00Z",
+        }
+        pull_42["base"] = {**pull_42["base"], "ref": "main"}
+        pull_41: dict[str, Any] = {
+            **head_item(41, "feat/search", "Add search index", state="closed", merged=True),
+            "user": octocat_actor,
+            "created_at": "2026-09-15T08:00:00Z",
+            "updated_at": "2026-09-16T12:00:00Z",
+            "merged_at": "2026-09-16T12:00:00Z",
+            "closed_at": "2026-09-16T12:00:00Z",
+        }
+        pull_41["base"] = {**pull_41["base"], "ref": "main"}
+        pull_40: dict[str, Any] = {
+            **head_item(40, "fix/docs", "Fix docs typo", state="closed", merged=True),
+            "user": maintainer_actor,
+            "created_at": "2026-09-15T07:00:00Z",
+            "updated_at": "2026-09-16T13:00:10Z",
+            "merged_at": "2026-09-16T13:00:10Z",
+            "closed_at": "2026-09-16T13:00:10Z",
+        }
+        pull_40["base"] = {**pull_40["base"], "ref": "main"}
+        seed_catalog(served_repo, [pull_42, pull_41, pull_40])
+        _seed_sample_metadata(served_repo)
+        octocat_profile = ContributorProfile(
+            login="octocat",
+            name="The Octocat",
+            avatar_url="https://avatars.githubusercontent.com/u/583231?s=40",
+            avatar_url_large="https://avatars.githubusercontent.com/u/583231?s=80",
+            html_url="https://github.com/octocat",
+        )
+        publish_contributors(
+            served_repo,
+            reader=f"gh:{READER}",
+            attributions=[
+                CommitAttributionWrite(
+                    oid=oids["c1"],
+                    email_hash=hash_email("alice@example.com"),
+                    status="resolved",
+                    login="octocat",
+                    resolved_at=STAMP,
+                )
+            ],
+            profiles=[(octocat_profile, compute_profile_revision(octocat_profile), STAMP)],
+            stamp=PullRefreshStamp(outcome="succeeded", at=STAMP, reader=f"gh:{READER}"),
+        )
+
+        # Step C: Query /api/updates on default scope and verify pairing, enrichment, suppression, and coverage!
+        r_after = client.get(f"/api/updates?window=30d&scope=all&sync=1&now={NOW_S}")
+        assert r_after.status_code == 200
+        after_body = r_after.json()
+        raw_wire = json.dumps(after_body)
+        assert "alice@example.com" not in raw_wire
+        assert "bob@example.com" not in raw_wire
+
+        sources_after = {s["id"]: s for s in after_body["sources"]}
+        assert sources_after["pull-requests"]["state"] == "ready"
+        assert sources_after["github-activity"]["state"] == "ready"
+        assert sources_after["github-activity"]["covers_since"] is not None
+
+        # Fallback refs ref-moved rows are suppressed while github-activity is ready!
+        assert not any(
+            row["type"] == "event" and row["kind"] == "ref-moved" for row in after_body["rows"]
+        )
+
+        # Tier 1 pairing: pull request #41 merged carries detail.merge_commit == C2; standalone C2 & /activity pr_merge suppressed!
+        merged_rows = [
+            row
+            for row in after_body["rows"]
+            if row["type"] == "event"
+            and row["kind"] == "merged"
+            and row["subject"]["type"] == "pull-request"
+        ]
+        by_pr = {row["subject"]["id"]: row for row in merged_rows}
+        assert by_pr["41"]["detail"]["merge_commit"]["id"] == oids["c2"]
+        # Tier 2b pairing: pull request #40 merged carries detail.merge_commit == C3!
+        assert by_pr["40"]["detail"]["merge_commit"]["id"] == oids["c3"]
+
+        # Duplicate commit rows for C2 and C3 and the redundant /activity pr_merge row are gone!
+        standalone_commits = [
+            row for row in after_body["rows"] if row["type"] == "event" and row["kind"] == "commit"
+        ]
+        assert [row["subject"]["id"] for row in standalone_commits] == [oids["c1"]]
+
+        # Actor enrichment: local Git commit C1 is enriched with gh:octocat!
+        c1_row = standalone_commits[0]
+        assert c1_row["actor"]["login"] == "octocat"
+        assert c1_row["actor"]["contributor_id"] == "gh:octocat"
+        assert c1_row["actor"]["name"] == "The Octocat"
+
+        # Bidirectional ?actor= filter: gh:octocat matches local commit C1 AND pull request #41/#42!
+        r_gh_actor = client.get(
+            f"/api/updates?window=30d&scope=all&actor=gh:octocat&sync=1&now={NOW_S}"
+        )
+        assert r_gh_actor.status_code == 200
+        gh_actor_subjects = {
+            (row["subject"]["type"], row["subject"]["id"]) for row in r_gh_actor.json()["rows"]
+        }
+        assert ("commit", oids["c1"]) in gh_actor_subjects
+        assert ("pull-request", "41") in gh_actor_subjects
+
+        # Bidirectional ?actor=git:<12-hex> matches GitHub pull request #41/#42 too!
+        alice_git_id = contributor_id_for("Alice", "alice@example.com")
+        r_git_actor = client.get(
+            f"/api/updates?window=30d&scope=all&actor={alice_git_id}&sync=1&now={NOW_S}"
+        )
+        assert r_git_actor.status_code == 200
+        git_actor_subjects = {
+            (row["subject"]["type"], row["subject"]["id"]) for row in r_git_actor.json()["rows"]
+        }
+        assert ("commit", oids["c1"]) in git_actor_subjects
+        assert ("pull-request", "41") in git_actor_subjects
+
+        # Clumped push UpdateRow & comment UpdateRow resolve cleanly via /api/updates/item!
+        update_rows = [row for row in after_body["rows"] if row["type"] == "update"]
+        push_update = next(row for row in update_rows if "pushes" in row["counts"])
+        comment_update = next(row for row in update_rows if "comments" in row["counts"])
+        assert push_update["counts"]["pushes"] == 2
+        assert comment_update["counts"]["comments"] == 2
+
+        for upd in (push_update, comment_update):
+            r_item = client.get(
+                "/api/updates/item",
+                params={
+                    "type": "update",
+                    "id": upd["id"],
+                    "window": "30d",
+                    "scope": "all",
+                    "now": str(NOW_S),
+                },
+            )
+            assert r_item.status_code == 200, r_item.text
+            item_body = r_item.json()
+            assert item_body["item"]["id"] == upd["id"]
+            assert len(item_body["member_summaries"]) == 2
+
+        # Deterministic generation across repeated requests.
+        r_repeat = client.get(f"/api/updates?window=30d&scope=all&sync=1&now={NOW_S}")
+        assert r_repeat.status_code == 200
+        assert r_repeat.json()["generation"] == after_body["generation"]
+
+
+def test_parse_helpers_edge_cases() -> None:
+    assert parse_activity_query({}).window is UpdatesWindow.d30
+    assert parse_activity_query(
+        {"window": "7d", "now": "1700000000", "branches": "main, dev"}
+    ).branches == (
+        "main",
+        "dev",
+    )
+    assert parse_release_markdown_query({"id": "RE_kwDOdemo0002"}) == "RE_kwDOdemo0002"
+    assert activity_refresh_request({"retry": True, "speculative": False}).retry is True
+
+    # Unknown activity/event types and malformed rows are skipped safely.
+    assert parse_activity_items(["bad", {"id": -1}, {"id": 1, "activity_type": "unknown"}]) == ()
+    assert (
+        parse_event_items(
+            ["bad", {"id": "", "type": "WatchEvent", "created_at": STAMP, "payload": {}}]
+        )
+        == ()
+    )

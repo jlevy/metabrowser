@@ -15,6 +15,41 @@ import hashlib
 from metabrowser.diff.markdown_projection_worker import InertRender, shared_worker, text_identity
 
 
+async def render_inert_markdown(
+    text: str,
+    *,
+    source_path: str,
+    cache_scope: str,
+    link_base: str,
+    mark_path_relative: bool = True,
+) -> str:
+    """Render untrusted Markdown *text* as inert HTML in the server's Markdown child.
+
+    Runs KPress in sanitized mode followed by :func:`~metabrowser.inert_html.harden`
+    against *link_base* under the worker's deadline, keyed strictly by
+    ``(cache_scope, link_base, text)`` so reloads and unchanged refreshes share one
+    render. Raises :class:`~metabrowser.diff.markdown_projection_worker.InertRenderRefused`,
+    ``KPressInvalidRequestError``, and ``KPressRenderError``.
+    """
+    key = hashlib.sha256(f"{cache_scope}\0{link_base}\0{text}".encode()).hexdigest()[:16]
+    rendered = await shared_worker().render_inert(
+        InertRender(
+            source_text=text,
+            source_path=source_path,
+            identity=text_identity(text),
+            kind="markdown",
+            view="document",
+            ext=".md",
+            mtime_hash=key,
+            size=len(text.encode()),
+            include_toc="off",
+            link_base=link_base,
+            mark_path_relative=mark_path_relative,
+        )
+    )
+    return str(rendered["html"])
+
+
 async def render_text(text: str, *, number: int, part: str, link_base: str) -> str:
     """*text*, a text of pull request *number*, as inert HTML: KPress in its sanitized mode,
     then :func:`~metabrowser.inert_html.harden` against *link_base*, the pull request's page,
@@ -31,25 +66,13 @@ async def render_text(text: str, *, number: int, part: str, link_base: str) -> s
     # text was read: a page that asks again, a reload, a refresh that left the text as it
     # was, and the record that follows a core preview with its description unchanged all
     # reuse one render (mb-d59o).
-    key = hashlib.sha256(f"{part}\0{link_base}\0{text}".encode()).hexdigest()[:16]
-    # KPress's sanitized mode keeps what a document may load; in the page it must not, so
-    # the child reduces the HTML to the allowlist against the pull request's page.
-    rendered = await shared_worker().render_inert(
-        InertRender(
-            source_text=text,
-            source_path=f"pull-{number}-{part.replace('/', '-')}.md",
-            identity=text_identity(text),
-            kind="markdown",
-            view="document",
-            ext=".md",
-            mtime_hash=key,
-            size=len(text.encode()),
-            include_toc="off",
-            link_base=link_base,
-            mark_path_relative=True,
-        )
+    return await render_inert_markdown(
+        text,
+        source_path=f"pull-{number}-{part.replace('/', '-')}.md",
+        cache_scope=part,
+        link_base=link_base,
+        mark_path_relative=True,
     )
-    return str(rendered["html"])
 
 
-__all__ = ["render_text"]
+__all__ = ["render_inert_markdown", "render_text"]

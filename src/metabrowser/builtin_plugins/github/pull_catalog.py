@@ -12,10 +12,10 @@ tiny operational sidecar metadata, and ``blob_meta`` indexes Tier 2
 any catalog row, checkpoint, or generation.
 
 A catalog an earlier release wrote, at a version :data:`_UPGRADES` names and with exactly
-its schema, is brought to this one (WAL ``CATALOG_SCHEMA = 8``) in place by the first
+its schema, is brought to this one (WAL ``CATALOG_SCHEMA = 9``) in place by the first
 writer, in its own transaction, or by the first ranked read (:func:`upgrade_catalog`), so
 its rows, statuses, operational tables, blob metadata, repository metadata, contributor
-tables, and checkpoint stay
+tables, repository activity, and checkpoint stay
 (:func:`_upgrade`), scalar columns and ``pulls_fts`` are backfilled from ``pulls.body``,
 and superseded legacy JSON files beside it are swept post-commit. A catalog this release
 cannot use is
@@ -121,9 +121,11 @@ log = logging.getLogger(__name__)
 # metadata and recent release summaries scoped by ``reader``; 8 added
 # ``commit_attributions`` (with ``commit_attributions_reader_login``) and
 # ``contributor_profiles``, strictly decoupled from ``checkpoint.revision``, to persist
-# per-reader GitHub commit-to-login unification and contributor user profiles. Earlier
-# catalogs (1, 3, 4, 5, 6, and 7) are brought to 8 in place (:data:`_UPGRADES`).
-CATALOG_SCHEMA = 8
+# per-reader GitHub commit-to-login unification and contributor user profiles; 9 added
+# ``repo_activity``, strictly decoupled from ``checkpoint.revision``, to persist
+# per-reader conditional-ETag GitHub ``/activity`` and ``/events`` snapshots. Earlier
+# catalogs (1, 3, 4, 5, 6, 7, and 8) are brought to 9 in place (:data:`_UPGRADES`).
+CATALOG_SCHEMA = 9
 # Version 2 separates each tab's activity cursor from the creation-order backfill.
 CHECKPOINT_SCHEMA = 2
 # 2 added each row's head commit, which a cached record and file list are checked against.
@@ -407,7 +409,25 @@ _CONTRIBUTORS_TABLES: Final[tuple[_SchemaEntry, ...]] = (
     ),
     ("index", "sqlite_autoindex_contributor_profiles_1", "contributor_profiles", None),
 )
-_SCHEMA: Final[tuple[_SchemaEntry, ...]] = _SCHEMA_V7 + _CONTRIBUTORS_TABLES
+_SCHEMA_V8: Final[tuple[_SchemaEntry, ...]] = _SCHEMA_V7 + _CONTRIBUTORS_TABLES
+_REPO_ACTIVITY_TABLE: Final[tuple[_SchemaEntry, ...]] = (
+    (
+        "table",
+        "repo_activity",
+        "repo_activity",
+        "CREATE TABLE repo_activity("
+        "reader TEXT NOT NULL PRIMARY KEY, "
+        "source TEXT NOT NULL, "
+        "revision TEXT NOT NULL, "
+        "activity_etag TEXT, "
+        "events_etag TEXT, "
+        "payload_json TEXT NOT NULL, "
+        "stamp_json TEXT NOT NULL, "
+        "observed_at TEXT NOT NULL)",
+    ),
+    ("index", "sqlite_autoindex_repo_activity_1", "repo_activity", None),
+)
+_SCHEMA: Final[tuple[_SchemaEntry, ...]] = _SCHEMA_V8 + _REPO_ACTIVITY_TABLE
 _EXPECTED_SCHEMAS: Final[dict[int, frozenset[_SchemaEntry]]] = {
     1: frozenset(_SCHEMA_V1),
     3: frozenset(_SCHEMA_V4),
@@ -415,6 +435,7 @@ _EXPECTED_SCHEMAS: Final[dict[int, frozenset[_SchemaEntry]]] = {
     5: frozenset(_SCHEMA_V5),
     6: frozenset(_SCHEMA_V6),
     7: frozenset(_SCHEMA_V7),
+    8: frozenset(_SCHEMA_V8),
     CATALOG_SCHEMA: frozenset(_SCHEMA),
 }
 # SQLite's own internal query-planner statistics table created by ``PRAGMA optimize`` on
@@ -701,7 +722,7 @@ def _state(db: sqlite3.Connection, *, allow_previous: bool = False) -> CatalogSt
         why = _DAMAGED_VERSIONS if _damaged(exc) else f"its versions could not be read: {exc}"
         raise UnknownCatalogError(why) from exc
     if version != CATALOG_SCHEMA and not (
-        version in (3, 4, 5, 6, 7) or (allow_previous and version in _UPGRADES)
+        version in (3, 4, 5, 6, 7, 8) or (allow_previous and version in _UPGRADES)
     ):
         raise CatalogUnusableError("unknown catalog schema")
     user_schema = frozenset(schema) - _SQLITE_INTERNAL_SCHEMA
@@ -764,14 +785,17 @@ _PHASE3_UPGRADE_STATEMENTS: Final[tuple[str, ...]] = (
 # statements that do: 1 ordered by creation and had no ``pull_status``, so its creation
 # index gives way to the activity indexes, ``pull_status``, the v5 operational/blob
 # tables, the v6 scalar columns, indexes, and ``pulls_fts``, the v7 ``repo_metadata``
-# table, and the v8 contributor tables; 3 (rollback) and 4 (WAL) add v5/v6/v7/v8 while
-# advancing to WAL mode + ``user_version = 8``; 5 preserves ``checkpoint``, ``pulls``,
-# ``pull_status``, ``pull_ops``, ``repo_ops``, and ``blob_meta`` while adding v6 + v7 +
-# v8; 6 preserves all v6 tables, indexes, and ``pulls_fts`` while adding ``repo_metadata``
-# and the v8 contributor tables; 7 preserves all v7 tables including ``repo_metadata``
-# while adding ``commit_attributions`` and ``contributor_profiles``. A catalog an earlier
-# release wrote keeps its rows, statuses, operational rows, blob metadata, repository
-# metadata, and checkpoint, and its list is not read again.
+# table, the v8 contributor tables, and the v9 ``repo_activity`` table; 3 (rollback) and
+# 4 (WAL) add v5/v6/v7/v8/v9 while advancing to WAL mode + ``user_version = 9``; 5
+# preserves ``checkpoint``, ``pulls``, ``pull_status``, ``pull_ops``, ``repo_ops``, and
+# ``blob_meta`` while adding v6 + v7 + v8 + v9; 6 preserves all v6 tables, indexes, and
+# ``pulls_fts`` while adding ``repo_metadata``, the v8 contributor tables, and
+# ``repo_activity``; 7 preserves all v7 tables including ``repo_metadata`` while adding
+# the v8 contributor tables and ``repo_activity``; 8 preserves all v8 tables including
+# ``commit_attributions`` and ``contributor_profiles`` while adding ``repo_activity``. A
+# catalog an earlier release wrote keeps its rows, statuses, operational rows, blob
+# metadata, repository metadata, contributor rows, and checkpoint, and its list is not
+# read again.
 _UPGRADES: Final[dict[int, tuple[frozenset[_SchemaEntry], tuple[str, ...]]]] = {
     1: (
         frozenset(_SCHEMA_V1),
@@ -781,6 +805,7 @@ _UPGRADES: Final[dict[int, tuple[frozenset[_SchemaEntry], tuple[str, ...]]]] = {
             *_PHASE3_UPGRADE_STATEMENTS,
             *_ddl(_REPO_METADATA_TABLE),
             *_ddl(_CONTRIBUTORS_TABLES),
+            *_ddl(_REPO_ACTIVITY_TABLE),
         ),
     ),
     3: (
@@ -790,6 +815,7 @@ _UPGRADES: Final[dict[int, tuple[frozenset[_SchemaEntry], tuple[str, ...]]]] = {
             *_PHASE3_UPGRADE_STATEMENTS,
             *_ddl(_REPO_METADATA_TABLE),
             *_ddl(_CONTRIBUTORS_TABLES),
+            *_ddl(_REPO_ACTIVITY_TABLE),
         ),
     ),
     4: (
@@ -799,6 +825,7 @@ _UPGRADES: Final[dict[int, tuple[frozenset[_SchemaEntry], tuple[str, ...]]]] = {
             *_PHASE3_UPGRADE_STATEMENTS,
             *_ddl(_REPO_METADATA_TABLE),
             *_ddl(_CONTRIBUTORS_TABLES),
+            *_ddl(_REPO_ACTIVITY_TABLE),
         ),
     ),
     5: (
@@ -807,15 +834,20 @@ _UPGRADES: Final[dict[int, tuple[frozenset[_SchemaEntry], tuple[str, ...]]]] = {
             *_PHASE3_UPGRADE_STATEMENTS,
             *_ddl(_REPO_METADATA_TABLE),
             *_ddl(_CONTRIBUTORS_TABLES),
+            *_ddl(_REPO_ACTIVITY_TABLE),
         ),
     ),
     6: (
         frozenset(_SCHEMA_V6),
-        (*_ddl(_REPO_METADATA_TABLE), *_ddl(_CONTRIBUTORS_TABLES)),
+        (*_ddl(_REPO_METADATA_TABLE), *_ddl(_CONTRIBUTORS_TABLES), *_ddl(_REPO_ACTIVITY_TABLE)),
     ),
     7: (
         frozenset(_SCHEMA_V7),
-        _ddl(_CONTRIBUTORS_TABLES),
+        (*_ddl(_CONTRIBUTORS_TABLES), *_ddl(_REPO_ACTIVITY_TABLE)),
+    ),
+    8: (
+        frozenset(_SCHEMA_V8),
+        _ddl(_REPO_ACTIVITY_TABLE),
     ),
 }
 
@@ -1047,7 +1079,7 @@ def write_catalog_refresh_timing(
 
 
 def upgrade_catalog(repository: ListedRepository) -> bool:
-    """Prepare an existing v1/v3/v4/v5/v6/v7 cache locally. Return whether the current schema is ready."""
+    """Prepare an existing v1/v3/v4/v5/v6/v7/v8 cache locally. Return whether the current schema is ready."""
     try:
 
         def inspect(db: sqlite3.Connection) -> tuple[bool, bool]:

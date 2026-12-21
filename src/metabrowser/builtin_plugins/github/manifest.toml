@@ -162,6 +162,27 @@ route = "contributors-refresh"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:contributors_refresh_handler"
 methods = ["POST"]
 
+# Cached GitHub repository activity (/activity + bounded /events), PR and issue velocity
+# KPIs, releases, and optional linked pull-request chips for named branches. Reads strictly
+# from catalog.sqlite3 with zero filesystem side effects and never contacts GitHub; only
+# activity-refresh fetches conditional-ETag REST pages.
+[[data_hook]]
+route = "activity"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:activity_handler"
+methods = ["GET"]
+
+[[data_hook]]
+route = "activity-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:activity_refresh_handler"
+methods = ["POST"]
+
+# One cached GitHub release's Markdown notes (inline excerpt or ProviderBlobStore spillover)
+# rendered offline as sanitized inert HTML through KPress. Never contacts GitHub.
+[[data_hook]]
+route = "release-markdown"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:release_markdown_handler"
+methods = ["GET"]
+
 # One pull request's changed files, from the local comparison or GitHub's list, with a
 # typed absent, pending, current, or stale state and an honest count while it fills.
 # Answers from the cache alone; only a refresh lists them.
