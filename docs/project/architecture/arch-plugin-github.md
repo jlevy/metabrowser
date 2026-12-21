@@ -257,8 +257,9 @@ and layout migration alone.
 | --- | --- | --- |
 | `catalog.sqlite3` (`checkpoint`, `pulls`, `pulls_fts`, `pull_status`) | The repository catalog with indexed scalar columns, external-content FTS5 search index, and each pull request’s newest operational status | `pull_catalog.py` |
 | `catalog.sqlite3` (`pull_ops`) | Per-PR operational rows: `record_refresh`, `record_timing`, `files_refresh`, `status_refresh`, `check_probes`, `pull_snapshots`, and `stack_snapshots` | `pull_record.py`, `pull_list.py`, `pull_status_store.py`, `pull_snapshot_cache.py`, `pull_stack_retained.py` |
-| `catalog.sqlite3` (`repo_ops`) | Per-repository operational rows: `cores_refresh`, `list_refresh:<filter>`, `catalog_timing`, `catalog_vacuum`, and `statuses_scan` | `pull_core_cache.py`, `pull_list.py`, `pull_catalog.py`, `pull_status_scan.py` |
+| `catalog.sqlite3` (`repo_ops`) | Per-repository operational rows: `cores_refresh`, `list_refresh:<filter>`, `catalog_timing`, `catalog_vacuum`, `statuses_scan`, and `contributors_refresh*` | `pull_core_cache.py`, `pull_list.py`, `pull_catalog.py`, `pull_status_scan.py`, `contributors.py` |
 | `catalog.sqlite3` (`repo_metadata`) | Per-reader repository standing (stars, forks, watchers, visibility, license, topics, open issue and pull-request counts, default-branch CI state) and recent releases | `repo_metadata.py` |
+| `catalog.sqlite3` (`commit_attributions`, `contributor_profiles`) | Per-reader commit-OID-to-GitHub-login attributions (storing SHA-256 `email_hash` matching local `git:<12-hex>` IDs, never raw personal email) and bounded GitHub user profiles | `contributors.py` |
 | `catalog.sqlite3` (`blob_meta`) + `blobs/<h[0:2]>/<h>.json` | Content-addressed Tier 2 JSON blobs: `pull_record`, `pull_files`, `pull_checks`, `pull_core`, `pull_timeline`, `repo_stacks`, `repo_labels`, and `release-notes` | `pull_record.py`, `pull_list.py`, `pull_status_store.py`, `pull_core_cache.py`, `pull_timeline.py`, `pull_stacks.py`, `pull_labels.py`, `repo_metadata.py`, `repository_snapshot.py` |
 | `repos/<store key>/github-pull-manifests/pull-<n>.json`, `github-pull-manifest-<slot>.epoch` | Each pull request’s prepared comparison manifest, and the epochs, direct-mapped by comparison | `pull_manifest.py` |
 
@@ -714,16 +715,18 @@ cache. One whose versions cannot all be read safely ends `unknown_cache`. One an
 release wrote, of a version `_UPGRADES` names and with exactly its schema, is brought to
 `CATALOG_SCHEMA` (WAL) in place, preserving cached rows and needing no GitHub access, by
 the first writer in a single transaction.
-A v1 upgrade adds the activity indexes, `pull_status`, the operational, metadata, and
-blob tables (`pull_ops`, `repo_ops`, `repo_metadata`, `blob_meta`), and the extracted
-scalar columns, secondary indexes, and rebuilt `pulls_fts`, updates the checkpoint
-schema, retains the creation-order backfill cursor, and clears incomplete prefix
-coverage so each filter can resume in update order; v3, v4, and v5 upgrades preserve
-existing rows, statuses, operational rows, and blob metadata in place (switching v3 to
-WAL), backfill the scalar columns and `pulls_fts` from `pulls.body`, add
-`repo_metadata`, and sweep superseded legacy flat/sidecar JSON files in `pulls/` after
-commit without resetting coverage; a v6 upgrade adds `repo_metadata` in place while
-un-upgraded v6 caches remain read-only searchable on `GET` with zero disk mutations.
+A v1 upgrade adds the activity indexes, `pull_status`, the operational, metadata,
+contributor, and blob tables (`pull_ops`, `repo_ops`, `repo_metadata`,
+`commit_attributions`, `contributor_profiles`, `blob_meta`), and the extracted scalar
+columns, secondary indexes, and rebuilt `pulls_fts`, updates the checkpoint schema,
+retains the creation-order backfill cursor, and clears incomplete prefix coverage so
+each filter can resume in update order; v3, v4, and v5 upgrades preserve existing rows,
+statuses, operational rows, and blob metadata in place (switching v3 to WAL), backfill
+the scalar columns and `pulls_fts` from `pulls.body`, add `repo_metadata`,
+`commit_attributions`, and `contributor_profiles`, and sweep superseded legacy
+flat/sidecar JSON files in `pulls/` after commit without resetting coverage; v6 and v7
+upgrades add the missing metadata and contributor tables in place while un-upgraded v6
+and v7 caches remain read-only searchable on `GET` with zero disk mutations.
 Anything else a writer cannot use is replaced with an empty catalog under the catalog’s
 `DirLock`. The module docstring gives each case, and `tests/test_github_pull_list.py`
 pins the shape each version names.
@@ -1161,6 +1164,55 @@ backoff, rate-hold checks, and unwritten-cache fallback with `repository_snapsho
   absent, past `REPO_METADATA_FRESH_FOR_S`, or forced by `retry`, respects `gh_budget`
   and shared rate holds, and preserves the reader’s last-known-good snapshot on failure.
 
+## Contributors
+
+`contributors.py` keeps per-reader GitHub contributor identity unification and user
+profiles in `commit_attributions` and `contributor_profiles` (`catalog.sqlite3`,
+`CATALOG_SCHEMA`), decoupled from `checkpoint.revision`, with refresh stamps in
+`repo_ops` (`contributors_refresh*`) and an in-process `Unwritten` fallback for
+read-only caches.
+
+- **Batched one-point GraphQL reads.** `build_commit_profiles_query` resolves up to
+  `CONTRIBUTOR_PROFILE_BATCH_SIZE` commit OIDs to their GitHub author accounts (storing
+  only the lowercase SHA-256 `email_hash` that derives the same `git:<12-hex>` identity
+  as `git/pulse.py`, never raw personal email addresses), and
+  `build_user_profiles_query` looks up up to `CONTRIBUTOR_PROFILE_BATCH_SIZE` logins
+  through `repositoryOwner(login:)` so deleted, bot, or organization handles return null
+  or a non-user type instead of aborting the batch.
+  Null and non-user handles are negatively cached as empty-payload tombstones
+  (`payload_json = ""`) in `contributor_profiles` for `CONTRIBUTOR_PROFILES_TTL_S` so
+  repeat visits reach `200` `not_due` without spending GraphQL points while reads skip
+  tombstones cleanly. Both queries verify `viewer.login` and `asked_repository`, validate
+  `website_url` and `html_url` on both write and cache read via `SafeHttpUrl`
+  (`safe_http_url`), normalize avatar URLs at both sizes in `avatars.py`
+  (`AVATAR_SIZES`, `AvatarUrl80`), bound text fields by JSON-escaped size, and commit
+  atomically with per-row monotonic `observed_at` and `resolved_at` guards so concurrent
+  batch and targeted-login commits preserve disjoint rows while any active
+  `rate_limited` hold across `contributors_refresh*` blocks non-rate-limit writes.
+- **Reads never ask GitHub.** `GET contributors` (with optional `login` and
+  `recent_limit`) reads strictly from disk or in-process unwritten state with zero
+  filesystem side effects on quiescent or read-only caches (including un-upgraded v6 and
+  v7 catalogs). Scoped `?login=` reads join cached pull-request counts over the
+  `pulls_author_number` index (`WHERE author COLLATE NOCASE IN (?)`), while unscoped
+  reads scan at most `_CONTRIBUTOR_PULLS_SCAN_ROWS` rows in primary-key descending order
+  (`ORDER BY number DESC LIMIT ?`, independent of catalog size) with `pulls_limited`,
+  deterministic author-case fallback (`MIN(author)`), `reviews: null`, and cached
+  `pull_status` readiness on `recent_pulls`; an interrupted `pulls` query degrades to
+  `pulls_by_login: {}` and `pulls_limited: true` without discarding cached attributions
+  or profiles. It computes a content-derived SHA-256 `revision` excluding `fetched_at`
+  and `stale`, and serves a scoped ETag (`envelope_etag`).
+- **Pre-filtered refresh and dedicated profile clicks.** `POST contributors-refresh`
+  accepts a closed JSON body (`sample_oids`, `logins`, `retry`, `speculative`) up to
+  `MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES`. It skips immutable `resolved` OIDs, skips
+  `unlinked` OIDs and fresh profiles or tombstones within `CONTRIBUTOR_PROFILES_TTL_S`
+  unless `retry` is true, and answers `200` `not_due` without spending GraphQL points
+  when every target is already satisfied.
+  Batch refreshes run under `contributors_job_key`, while targeted single-profile
+  requests (`logins` of length 1 with no `sample_oids`) use a dedicated per-login
+  coordinator key (`contributors_login_job_key`), capped at `MAX_CONTRIBUTOR_LOGIN_JOBS`
+  (`429` `too_many`), and `readers_own` budget so clicking a contributor never waits
+  behind background batches.
+
 ## Background Prefetch
 
 The
@@ -1374,6 +1426,8 @@ and the [Parity Registry](arch-parity-registry.md) names each route’s golden.
 | `labels-refresh` | `POST` | The label-set job |
 | `repo-metadata` | `GET` | The repository’s cached GitHub standing and recent releases |
 | `repo-metadata-refresh` | `POST` | The repository standing and releases job |
+| `contributors` | `GET` | Cached GitHub commit attributions, contributor user profiles, and catalog pull-request stats |
+| `contributors-refresh` | `POST` | Batched commit-attribution and contributor-profile refresh job |
 | `pulls-prefetch` | `GET`, `POST` | The background lane’s report, or a new queue for it |
 | `cache-clear` | `POST` | Removal of the plugin’s records for the repository |
 | `status` | `POST` | [The GitHub status check](#the-github-status-check): `gh`, the account, its scopes, and one state |

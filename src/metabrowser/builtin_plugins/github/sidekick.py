@@ -77,6 +77,10 @@ _TOO_MANY: Final = {
     "error": "too many pull requests are being fetched; try again when one has finished",
     "code": "too_many",
 }
+_TOO_MANY_CONTRIBUTORS: Final = {
+    "error": "too many contributor profiles are being fetched; try again when one has finished",
+    "code": "too_many",
+}
 
 
 async def _resolve(request: Request) -> None:
@@ -534,21 +538,23 @@ async def pull_comparison_handler(request: Request) -> Response:
     return response
 
 
-async def _json_body(request: Request) -> dict[str, Any] | tuple[str, int]:
-    """The body, a JSON object of at most :data:`MAX_REFRESH_REQUEST_BYTES`.
+async def _json_body(
+    request: Request, *, max_bytes: int = MAX_REFRESH_REQUEST_BYTES
+) -> dict[str, Any] | tuple[str, int]:
+    """The body, a JSON object of at most *max_bytes* (default :data:`MAX_REFRESH_REQUEST_BYTES`).
 
     Otherwise the message and status ``POST /api/source/refresh`` answers the same body
     with.
     """
 
     declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > MAX_REFRESH_REQUEST_BYTES:
+    if declared.isdigit() and int(declared) > max_bytes:
         return "the request body is too large", 413
     chunks: list[bytes] = []
     size = 0
     async for chunk in request.stream():
         size += len(chunk)
-        if size > MAX_REFRESH_REQUEST_BYTES:
+        if size > max_bytes:
             return "the request body is too large", 413
         chunks.append(chunk)
     try:
@@ -1423,6 +1429,102 @@ async def repo_metadata_refresh_handler(request: Request) -> Response:
     )
 
 
+async def contributors_handler(request: Request) -> Response:
+    """``GET /api/plugin/github/contributors`` — cached GitHub contributor identities, profiles, and PR stats.
+
+    Reads strictly from ``catalog.sqlite3`` (and in-process unwritten outcomes) in one
+    read-only snapshot with zero filesystem side effects and never invokes ``gh``.
+    Accepts optional ``login`` and ``recent_limit`` (clamped to ``[1, 50]``) query
+    parameters; any unknown or malformed parameter returns ``400 invalid_request``.
+    """
+
+    from metabrowser.builtin_plugins.github.contributors import (
+        ContributorsRequestError,
+        contributors_envelope,
+        contributors_view,
+        envelope_etag,
+        parse_contributors_query,
+    )
+
+    try:
+        query = parse_contributors_query(request.query_params)
+    except ContributorsRequestError as exc:
+        return _invalid_request(str(exc))
+    await _resolve(request)
+    view = contributors_view(request.app, login=query.login)
+    envelope = await asyncio.to_thread(
+        contributors_envelope, view, login=query.login, recent_limit=query.recent_limit
+    )
+    etag = envelope_etag(envelope)
+    headers = {**_NO_STORE, "etag": etag}
+    if matches_if_none_match(request, etag):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(dict(envelope), headers=headers)
+
+
+async def contributors_refresh_handler(request: Request) -> Response:
+    """``POST /api/plugin/github/contributors-refresh`` — start or join batched contributor enrichment.
+
+    Accepts a closed JSON object with optional ``sample_oids`` (up to 20 full commit OIDs),
+    ``logins`` (up to 20 GitHub logins), ``retry`` (bool), and ``speculative`` (bool),
+    bounded at :data:`MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES` (4096 bytes) so 20 SHA-256
+    OIDs and 20 logins fit comfortably. ``202`` started or joined the job and names
+    ``status_route``; ``200`` says nothing was due; ``429`` with ``too_many`` refuses
+    another targeted single-profile click once :data:`MAX_CONTRIBUTOR_LOGIN_JOBS` are
+    already running; ``409`` with ``not_github`` on a non-GitHub root.
+    """
+
+    from metabrowser.builtin_plugins.github import gh_lanes
+    from metabrowser.builtin_plugins.github.contributors import (
+        CONTRIBUTORS_ROUTE,
+        MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES,
+        ContributorsRequestError,
+        build_contributors_envelope,
+        contributors_refresh_request,
+        contributors_view,
+        read_contributors_snapshot,
+        refresh_wanted,
+        start_refresh,
+    )
+
+    body = await _json_body(request, max_bytes=MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES)
+    if isinstance(body, tuple):
+        return _invalid_request(*body)
+    try:
+        ask = contributors_refresh_request(body)
+    except ContributorsRequestError as exc:
+        return _invalid_request(str(exc))
+    await _resolve(request)
+    view = contributors_view(request.app)
+    if view.repository is None or view.coordinator is None:
+        return JSONResponse(
+            {"error": "this server serves no GitHub repository", "code": "not_github"},
+            status_code=409,
+            headers=_NO_STORE,
+        )
+    wanted = await asyncio.to_thread(refresh_wanted, view.repository, ask)
+    found = await asyncio.to_thread(read_contributors_snapshot, view.repository)
+    readers_own = ask.bypasses_floor
+    lane: gh_lanes.Lane = "background" if (ask.speculative and not readers_own) else "visible"
+    with (
+        gh_lanes.serving(lane),
+        _whose(readers_own, speculative=ask.speculative and not readers_own),
+    ):
+        started = start_refresh(view, ask, wanted=wanted)
+    after = contributors_view(request.app)
+    if started not in {"not_due", "too_many"} and not after.refreshing:
+        found = await asyncio.to_thread(read_contributors_snapshot, after.repository)
+    envelope = build_contributors_envelope(after, found)
+    answer: dict[str, Any] = {
+        "refresh": started,
+        "contributors": dict(envelope),
+        "status_route": CONTRIBUTORS_ROUTE,
+    }
+    if started == "too_many":
+        answer.update(_TOO_MANY_CONTRIBUTORS)
+    return JSONResponse(answer, status_code=_REFRESH_STATUS[started], headers=_NO_STORE)
+
+
 async def cache_clear_handler(request: Request) -> JSONResponse:
     """``POST /api/plugin/github/cache-clear`` — discard the served repository's GitHub cache.
 
@@ -1722,5 +1824,7 @@ __all__ = [
     "labels_refresh_handler",
     "repo_metadata_handler",
     "repo_metadata_refresh_handler",
+    "contributors_handler",
+    "contributors_refresh_handler",
     "pulls_refresh_handler",
 ]

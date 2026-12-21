@@ -796,6 +796,21 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/plugin/github/contributors",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/contributors-refresh",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/plugin/github/gh-requests",
       "methods": [
         "GET",
@@ -1286,7 +1301,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 111
+  "count": 113
 }
 ? 0
 ```

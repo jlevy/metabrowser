@@ -272,9 +272,10 @@ by [Markdown Views](arch-diff-pipeline.md#markdown-views)), `github/pull-size`,
 `github/pull-files-refresh`, `github/pull-files-summary`, `github/pull-statuses`,
 `github/stacks`, `github/stacks-refresh`, `github/stack-change`, `github/stack`,
 `github/stack-comparison`, `github/labels`, `github/labels-refresh`,
-`github/repo-metadata`, `github/repo-metadata-refresh`, `github/cache-clear`,
-`github/status`, and `github/gh-requests`, what the event log says the servers asked of
-GitHub ([GitHub Pull Requests](arch-plugin-github.md)).
+`github/repo-metadata`, `github/repo-metadata-refresh`, `github/contributors`,
+`github/contributors-refresh`, `github/cache-clear`, `github/status`, and
+`github/gh-requests`, what the event log says the servers asked of GitHub
+([GitHub Pull Requests](arch-plugin-github.md)).
 
 ## Agent Catalog
 

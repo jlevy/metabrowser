@@ -152,7 +152,7 @@ if args[:1] == ["api"]:
     if failure:
         sys.stderr.write(failure["stderr"])
         sys.exit(failure.get("exit", 1))
-    path, match, index, fields = None, None, 1, {{}}
+    path, match, index, fields, oids, logins = None, None, 1, {{}}, [], []
     while index < len(args):
         arg = args[index]
         if arg in ("-f", "-F"):
@@ -173,6 +173,14 @@ if args[:1] == ["api"]:
             path = "graphql:core:" + fields.get("number", "missing")
         elif fields.get("query", "").lstrip().startswith("query RepoPulseMeta("):
             path = "graphql:repo-metadata"
+        elif fields.get("query", "").lstrip().startswith("query ContributorCommitProfiles("):
+            oids = [fields[f"o{{i}}"] for i in range(20) if f"o{{i}}" in fields]
+            exact = "graphql:contributor-commits:" + ",".join(oids)
+            path = exact if exact in scenario["api"] else "graphql:contributor-commits"
+        elif fields.get("query", "").lstrip().startswith("query ContributorUserProfiles("):
+            logins = [fields[f"l{{i}}"] for i in range(20) if f"l{{i}}" in fields]
+            exact = "graphql:contributor-users:" + ",".join(logins)
+            path = exact if exact in scenario["api"] else "graphql:contributor-users"
         elif fields.get("query", "").lstrip().startswith("query MetabrowserPullTimeline("):
             path = "graphql:timeline:" + fields.get("number", "missing") + ":" + fields.get("cursor", "start")
         elif fields.get("query", "").startswith("query PullStatus("):
@@ -239,6 +247,18 @@ if args[:1] == ["api"]:
                 entry = {{"status": 200, "headers": headers, "body": body}}
         else:
             entry = pick(path, scenario["api"].get(path, missing))
+    if isinstance(entry.get("body"), dict) and ("_commit_map" in entry["body"] or "_user_map" in entry["body"]):
+        raw_body = entry["body"]
+        data = json.loads(json.dumps(raw_body["data"]))
+        if "_commit_map" in raw_body and isinstance(data.get("repository"), dict):
+            commit_map = raw_body["_commit_map"]
+            for idx, oid in enumerate(oids):
+                data["repository"][f"c{{idx}}"] = commit_map.get(oid)
+        if "_user_map" in raw_body:
+            user_map = raw_body["_user_map"]
+            for idx, login in enumerate(logins):
+                data[f"u{{idx}}"] = user_map.get(login.casefold())
+        entry = {{**entry, "body": {{"data": data}}}}
     status = entry["status"]
     headers = dict(entry.get("headers", {{}}))
     body = entry["raw"].encode() if "raw" in entry else json.dumps(entry.get("body", None)).encode()
@@ -747,6 +767,14 @@ def logged_gh_calls(directory: Path) -> list[str]:
                 continue
             if fields.get("query", "").lstrip().startswith("query RepoPulseMeta("):
                 calls.append("gh api graphql repo-metadata")
+                continue
+            if fields.get("query", "").lstrip().startswith("query ContributorCommitProfiles("):
+                oids = [fields[f"o{i}"] for i in range(20) if f"o{i}" in fields]
+                calls.append(f"gh api graphql contributor-commits oids={','.join(oids)}")
+                continue
+            if fields.get("query", "").lstrip().startswith("query ContributorUserProfiles("):
+                logins = [fields[f"l{i}"] for i in range(20) if f"l{i}" in fields]
+                calls.append(f"gh api graphql contributor-users logins={','.join(logins)}")
                 continue
             if fields.get("query", "").lstrip().startswith("query MetabrowserPullTimeline("):
                 calls.append(
@@ -1709,6 +1737,8 @@ def make_released_catalog(repository: ListedRepository, **updates: object) -> No
     path = repository.home / relative
     with contextlib.closing(sqlite3.connect(path)) as db, db:
         db.execute("PRAGMA journal_mode=DELETE")
+        db.execute("DROP TABLE IF EXISTS commit_attributions")
+        db.execute("DROP TABLE IF EXISTS contributor_profiles")
         db.execute("DROP TABLE IF EXISTS repo_metadata")
         db.execute("DROP TABLE IF EXISTS pull_ops")
         db.execute("DROP TABLE IF EXISTS repo_ops")
@@ -1738,6 +1768,8 @@ def make_v3_catalog(repository: ListedRepository) -> None:
     with contextlib.closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
         with db:
+            db.execute("DROP TABLE IF EXISTS commit_attributions")
+            db.execute("DROP TABLE IF EXISTS contributor_profiles")
             db.execute("DROP TABLE IF EXISTS repo_metadata")
             db.execute("DROP TABLE IF EXISTS pull_ops")
             db.execute("DROP TABLE IF EXISTS repo_ops")
@@ -1760,6 +1792,8 @@ def make_v4_catalog(repository: ListedRepository) -> None:
     with contextlib.closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
         with db:
+            db.execute("DROP TABLE IF EXISTS commit_attributions")
+            db.execute("DROP TABLE IF EXISTS contributor_profiles")
             db.execute("DROP TABLE IF EXISTS repo_metadata")
             db.execute("DROP TABLE IF EXISTS pull_ops")
             db.execute("DROP TABLE IF EXISTS repo_ops")
@@ -1782,6 +1816,8 @@ def make_v5_catalog(repository: ListedRepository) -> None:
     with contextlib.closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
         with db:
+            db.execute("DROP TABLE IF EXISTS commit_attributions")
+            db.execute("DROP TABLE IF EXISTS contributor_profiles")
             db.execute("DROP TABLE IF EXISTS repo_metadata")
             _downgrade_pulls_to_pre_v6(db, keep_activity_indexes=True)
             db.execute("PRAGMA user_version=5")
@@ -1801,8 +1837,29 @@ def make_v6_catalog(repository: ListedRepository) -> None:
     with contextlib.closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
         with db:
+            db.execute("DROP TABLE IF EXISTS commit_attributions")
+            db.execute("DROP TABLE IF EXISTS contributor_profiles")
             db.execute("DROP TABLE IF EXISTS repo_metadata")
             db.execute("PRAGMA user_version=6")
+
+
+def make_v7_catalog(repository: ListedRepository) -> None:
+    """Downgrade a catalog to the schema-7 WAL format (before v8 contributor tables)."""
+    import sqlite3
+
+    from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
+    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+
+    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    clear_warm_overlay()
+    path = repository.home / relative
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        with db:
+            db.execute("DROP TABLE IF EXISTS commit_attributions")
+            db.execute("DROP TABLE IF EXISTS contributor_profiles")
+            db.execute("PRAGMA user_version=7")
 
 
 def seed_catalog(
@@ -1980,6 +2037,194 @@ def repo_metadata_entries(origin: Origin | None = None, *, reader: str = READER)
     return {key: ok(key, {"data": repo_metadata_data(origin, reader=reader)})}
 
 
+def contributor_user_node(
+    login: str,
+    *,
+    user_id: str | None = None,
+    name: str | None = None,
+    avatar_url: str | None = None,
+    bio: str | None = None,
+    company: str | None = None,
+    location: str | None = None,
+    website_url: str | None = None,
+    url: str | None = None,
+    followers: int = 12,
+    public_repos: int = 8,
+    created_at: str = "2018-04-10T09:00:00Z",
+) -> dict[str, Any]:
+    """One synthetic GraphQL ``ContributorUserFields`` User node."""
+    return {
+        "__typename": "User",
+        "id": user_id or f"U_{login}",
+        "login": login,
+        "name": name if name is not None else login.title(),
+        "avatarUrl": avatar_url or "https://avatars.githubusercontent.com/u/9919?v=4",
+        "bio": bio,
+        "company": company,
+        "location": location,
+        "websiteUrl": website_url,
+        "url": url or f"https://github.com/{login}",
+        "followers": {"totalCount": followers},
+        "repositories": {"totalCount": public_repos},
+        "createdAt": created_at,
+    }
+
+
+def contributor_profiles_entries(
+    origin: Origin | None = None,
+    *,
+    reader: str = READER,
+    repository_id: str = "R_demo",
+    commits: Mapping[str, Mapping[str, Any] | None] | None = None,
+    users: Mapping[str, Mapping[str, Any] | None] | None = None,
+) -> dict[str, Any]:
+    """Fake-gh GraphQL entries for ``ContributorCommitProfiles`` and ``ContributorUserProfiles``."""
+    alice = contributor_user_node(
+        "octocat",
+        user_id="U_octocat",
+        name="The Octocat",
+        avatar_url="https://avatars.githubusercontent.com/u/583231?v=4",
+        bio="Demo repository maintainer.",
+        company="@octo",
+        location="San Francisco",
+        website_url="https://example.com/octocat",
+        followers=42,
+        public_repos=18,
+        created_at="2015-01-01T00:00:00Z",
+    )
+    maintainer = contributor_user_node(
+        "maintainer",
+        user_id="U_maintainer",
+        name="Repo Maintainer",
+        avatar_url="https://avatars.githubusercontent.com/u/9919?v=4",
+        bio="Maintains octo/demo.",
+        company="@octo",
+        location="Seattle",
+        website_url="https://example.com/maintainer",
+        followers=25,
+        public_repos=11,
+        created_at="2017-06-15T12:00:00Z",
+    )
+    default_oid = (
+        origin["topic"] if origin is not None else "c691256511d05858850bc7684ae062fea0d41132"
+    )
+    base_oid = origin["base"] if origin is not None else "b111111111111111111111111111111111111111"
+    commit_map: dict[str, Any] = (
+        {str(k): v for k, v in commits.items()}
+        if commits is not None
+        else {
+            default_oid: {
+                "oid": default_oid,
+                "author": {
+                    "email": "alice@example.com",
+                    "name": "Alice",
+                    "user": alice,
+                },
+            },
+            base_oid: {
+                "oid": base_oid,
+                "author": {
+                    "email": "unlinked@example.com",
+                    "name": "Unlinked Author",
+                    "user": None,
+                },
+            },
+        }
+    )
+    user_map: dict[str, Any] = (
+        {str(k).casefold(): v for k, v in users.items()}
+        if users is not None
+        else {
+            "octocat": alice,
+            "maintainer": maintainer,
+            "deleted-ghost": None,
+            "dependabot[bot]": None,
+            "octo-org": {"__typename": "Organization"},
+        }
+    )
+    base_data = {
+        "rateLimit": {"cost": 1},
+        "viewer": {"login": reader},
+        "repository": {"id": repository_id, "nameWithOwner": "octo/demo"},
+    }
+    return {
+        "graphql:contributor-commits": ok(
+            "graphql:contributor-commits",
+            {"data": copy.deepcopy(base_data), "_commit_map": commit_map},
+        ),
+        "graphql:contributor-users": ok(
+            "graphql:contributor-users",
+            {"data": copy.deepcopy(base_data), "_user_map": user_map},
+        ),
+    }
+
+
+def _install_contributors_golden_fixture(directory: Path) -> None:
+    """Install fake-gh for ``cli-github-contributors.tryscript.md``."""
+    checkout = directory / "checkout"
+    commit_map: dict[str, Any] | None = None
+    if (checkout / ".git").exists():
+        rev = subprocess.run(
+            ["git", "-C", str(checkout), "rev-list", "--reverse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=git_env(directory),
+        )
+        oids = [line.strip() for line in rev.stdout.splitlines() if line.strip()]
+        alice = contributor_user_node(
+            "octocat",
+            user_id="U_octocat",
+            name="The Octocat",
+            avatar_url="https://avatars.githubusercontent.com/u/583231?v=4",
+            bio="Demo repository maintainer.",
+            company="@octo",
+            location="San Francisco",
+            website_url="https://example.com/octocat",
+            followers=42,
+            public_repos=18,
+            created_at="2015-01-01T00:00:00Z",
+        )
+        commit_map = {}
+        if oids:
+            commit_map[oids[0]] = {
+                "oid": oids[0],
+                "author": {"email": "alice@example.com", "name": "Alice", "user": alice},
+            }
+        if len(oids) > 1:
+            commit_map[oids[1]] = {
+                "oid": oids[1],
+                "author": {"email": "bob@example.com", "name": "Bob", "user": None},
+            }
+    golden_items = [
+        {
+            **head_item(42, "feat/contributors", "Add contributor profiles", state="open"),
+            "user": {
+                "login": "octocat",
+                "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+            },
+            "created_at": "2026-09-15T10:00:00Z",
+            "updated_at": "2026-09-16T18:00:00Z",
+        },
+        {
+            **head_item(41, "fix/docs", "Polish docs guide", state="closed", merged=True),
+            "user": {
+                "login": "octocat",
+                "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+            },
+            "created_at": "2026-09-10T09:00:00Z",
+            "updated_at": "2026-09-12T14:00:00Z",
+            "merged_at": "2026-09-12T14:00:00Z",
+            "closed_at": "2026-09-12T14:00:00Z",
+        },
+    ]
+    api = {
+        **contributor_profiles_entries(commits=commit_map),
+        **catalog_entries(golden_items),
+    }
+    install_fake_gh(directory, {"auth": account(), "api": api, "api_failure": None})
+
+
 def scenario(origin: Origin) -> dict[str, Any]:
     """Signed in as :data:`READER`, answering every read of pull requests 7 to 10."""
 
@@ -1991,6 +2236,7 @@ def scenario(origin: Origin) -> dict[str, Any]:
         **catalog_entries(items),
         **label_entries(),
         **repo_metadata_entries(origin),
+        **contributor_profiles_entries(origin),
     }
     return {"auth": account(), "api": answers, "api_failure": None}
 
@@ -2647,6 +2893,8 @@ if __name__ == "__main__":
             Path(sys.argv[1]).resolve(),
             {"auth": account(), "api": repo_metadata_entries(), "api_failure": None},
         )
+    elif len(sys.argv) == 3 and sys.argv[2] == "--contributors-fake-gh":
+        _install_contributors_golden_fixture(Path(sys.argv[1]).resolve())
     elif len(sys.argv) == 3 and sys.argv[2] == "--checkout":
         build_checkout_home(Path(sys.argv[1]).resolve())
     elif (

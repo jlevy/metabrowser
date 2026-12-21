@@ -693,6 +693,18 @@ CONTRIBUTOR_RECENT_COMMITS_MAX_LIMIT: Final[int] = 50
 CONTRIBUTOR_AREAS_MAX_COMMITS: Final[int] = 200
 CONTRIBUTOR_AREAS_TOP_LIMIT: Final[int] = 10
 
+# Maximum commit OIDs or logins resolved in one 1-point batched GraphQL query.
+# Measured 2026-12-20: 20 aliases with ``fragment ContributorUserFields`` lex in 0.43 ms
+# (2.8 KB query), stay strictly within GitHub's 1-point (<=100 node) bucket even under
+# conservative node accounting, and fit inside a 4 KiB POST body for SHA-256 OIDs.
+CONTRIBUTOR_PROFILE_BATCH_SIZE: Final[int] = 20
+
+# Freshness TTL for mutable GitHub user profile rows in ``contributor_profiles``.
+# Bio/company/location/website/avatar change rarely relative to repo standing (300 s);
+# 1 hour keeps revisits free while explicit user Refresh (``retry: true``) bypasses TTL.
+# Immutable ``commit_attributions`` never expire on TTL.
+CONTRIBUTOR_PROFILES_TTL_S: Final[float] = 3600.0
+
 
 # ── Remote images ────────────────────────────────────────────
 

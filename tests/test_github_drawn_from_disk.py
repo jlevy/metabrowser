@@ -367,6 +367,11 @@ def _build(root: Path, origin: Origin) -> Built:
         assert lone["state"] == "current", lone
         _post(root, f"{ROUTES}/labels-refresh", {})
         _post(root, f"{ROUTES}/repo-metadata-refresh", {})
+        _post(
+            root,
+            f"{ROUTES}/contributors-refresh",
+            {"sample_oids": [origin["topic"]], "logins": ["maintainer"]},
+        )
         envelope = run_metab([CANONICAL, "--api", f"{ROUTES}/pull?number=7"]).payload()
         timeline = "graphql:timeline:7:start"
         api[timeline] = ok(timeline, {"data": _timeline_page(origin, envelope["record"])})
@@ -584,6 +589,15 @@ def _repo_metadata(_built: Built, result: Invocation) -> None:
     assert [r["tag_name"] for r in meta["releases"]] == ["v1.2.0", "v1.1.0"]
 
 
+def _contributors(_built: Built, result: Invocation) -> None:
+    env = answer(result)
+    assert env["state"] in {"current", "stale"} and env["freshness"] in {"current", "stale"}
+    assert env["revision"]
+    assert "octocat" in env["profiles"] and "maintainer" in env["profiles"]
+    assert env["profiles"]["octocat"]["avatar_url_large"].endswith("?s=80")
+    assert env["attributions_by_oid"] and env["attributions_by_git_id"]
+
+
 def _markdown(built: Built, result: Invocation) -> None:
     rendered = answer(result)
     assert (rendered["record_revision"], rendered["part"]) == (built.revision, "body")
@@ -701,6 +715,13 @@ ELEMENTS: Final[tuple[Drawn, ...]] = (
         _repo_metadata,
     ),
     Drawn(
+        "Contributor identities and profiles",
+        "Contributors tab",
+        "contributors",
+        _fixed(""),
+        _contributors,
+    ),
+    Drawn(
         "Description Markdown", "PR page", "pull-markdown", _fixed("number=7&part=body"), _markdown
     ),
     Drawn("Conversation timeline", "PR page", "pull-timeline", _fixed(""), _timeline),
@@ -788,6 +809,7 @@ JOBS: Final[dict[str, str]] = {
     "stacks-refresh": "starts the stack snapshot's read",
     "labels-refresh": "starts the label set's read",
     "repo-metadata-refresh": "starts the repository metadata snapshot's read",
+    "contributors-refresh": "starts the batched contributor identity and profile refresh job",
     "pulls-prefetch": "reports or replaces the background lane's queue, from memory",
     "cache-clear": "removes the plugin's files for the repository",
     "status": "runs gh auth status, the GitHub status check, which reads no repository",
