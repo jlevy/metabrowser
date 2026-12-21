@@ -20,6 +20,7 @@ from metabrowser import server
 from metabrowser.builtin_plugins.github.pull_file_anchor import path_digest
 from metabrowser.builtin_plugins.github.urls import (
     GithubUrlReducer,
+    contributors_url,
     file_anchor,
     pulls_url,
     repository_url,
@@ -206,6 +207,93 @@ def test_a_stack_is_its_own_page_beside_the_repository() -> None:
     assert stack_url("https://example.com/octo/demo", 70) is None
 
 
+def test_the_contributors_graph_is_under_graphs_contributors() -> None:
+    assert contributors_url(repository_url("octo", "demo")) == f"{CANONICAL}/graphs/contributors"
+    assert contributors_url("https://example.com/octo/demo") is None
+
+
+def test_contributors_view_counterpart_maps_only_at_github_repo_root(tmp_path: Path) -> None:
+    """``view=contributors`` maps ``/view/`` at a GitHub repo root to ``/graphs/contributors``,
+    leaving subfolders, served subfolder prefixes, and non-GitHub repos untouched."""
+    import os
+    import subprocess
+
+    def _git(cwd: Path, *args: str) -> None:
+        env = {
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "Alice",
+            "GIT_AUTHOR_EMAIL": "alice@example.com",
+            "GIT_COMMITTER_NAME": "Alice",
+            "GIT_COMMITTER_EMAIL": "alice@example.com",
+            "GIT_AUTHOR_DATE": "2026-08-01T12:00:00Z",
+            "GIT_COMMITTER_DATE": "2026-08-01T12:00:00Z",
+        }
+        subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, env=env)
+
+    # GitHub checkout with an origin-matching commit and a tracked subfolder.
+    gh_repo = tmp_path / "gh-repo"
+    (gh_repo / "src").mkdir(parents=True)
+    (gh_repo / "README.md").write_text("# Demo\n", encoding="utf-8")
+    (gh_repo / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    _git(gh_repo, "init", "-q", "--initial-branch=trunk", ".")
+    _git(gh_repo, "remote", "add", "origin", "https://github.com/octo/demo.git")
+    _git(gh_repo, "add", "-A")
+    _git(gh_repo, "commit", "-q", "-m", "initial")
+    head_sha = subprocess.run(
+        ["git", "-C", str(gh_repo), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    _git(gh_repo, "update-ref", "refs/remotes/origin/trunk", head_sha)
+    _git(gh_repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+
+    server._set_root_dir(gh_repo)
+    client = TestClient(server.app)
+
+    root_contrib = client.get("/api/counterpart", params={"page": "/view/", "view": "contributors"})
+    assert root_contrib.status_code == 200
+    assert root_contrib.json() == {
+        "page": "/view/",
+        "counterpart": {
+            "provider": "github",
+            "label": "View on GitHub",
+            "url": f"{CANONICAL}/graphs/contributors",
+        },
+        "reason": None,
+    }
+
+    root_default = client.get("/api/counterpart", params={"page": "/view/"})
+    assert root_default.status_code == 200
+    assert root_default.json()["counterpart"]["url"] == CANONICAL
+
+    sub_contrib = client.get(
+        "/api/counterpart", params={"page": "/view/src/", "view": "contributors"}
+    )
+    assert sub_contrib.status_code == 200
+    assert sub_contrib.json()["counterpart"]["url"] == f"{CANONICAL}/tree/trunk/src"
+
+    # Served subfolder inside a GitHub checkout has non-empty served_prefix -> never graphs/contributors.
+    server._set_root_dir(gh_repo / "src")
+    served_sub = client.get("/api/counterpart", params={"page": "/view/", "view": "contributors"})
+    assert served_sub.status_code == 200
+    assert served_sub.json()["counterpart"]["url"] == f"{CANONICAL}/tree/trunk/src"
+
+    # Local-only Git repo (non-GitHub) -> no_repository.
+    local_repo = tmp_path / "local-repo"
+    local_repo.mkdir()
+    (local_repo / "README.md").write_text("# Local\n", encoding="utf-8")
+    _git(local_repo, "init", "-q", "--initial-branch=main", ".")
+    _git(local_repo, "add", "-A")
+    _git(local_repo, "commit", "-q", "-m", "local init")
+    server._set_root_dir(local_repo)
+    local_ans = client.get("/api/counterpart", params={"page": "/view/", "view": "contributors"})
+    assert local_ans.status_code == 200
+    assert local_ans.json() == {"page": "/view/", "counterpart": None, "reason": "no_repository"}
+
+
 def _context(host: str, owner: str = "octo", name: str = "demo") -> RepositoryContext:
     return RepositoryContext(
         branch="main",
@@ -231,6 +319,7 @@ def test_the_route_reaches_github_through_its_provider() -> None:
     assert (host.provider, host.label, clone_url) == ("github", "View on GitHub", CANONICAL)
     assert host.pulls_url(clone_url) == f"{CANONICAL}/pulls"
     assert host.stack_url(clone_url, 70) == f"{CANONICAL}/stack/70"
+    assert host.contributors_url(clone_url) == f"{CANONICAL}/graphs/contributors"
     assert host.file_anchor(b"README.md") == FileAnchor(README_DIGEST)
     selection = RepositorySelection(kind="folder", ref_and_path=(COMMIT.encode(), b"docs"))
     assert host.web_url(clone_url, selection) == f"{CANONICAL}/tree/{COMMIT}/docs"

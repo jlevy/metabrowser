@@ -1,0 +1,360 @@
+---
+cwd: ../..
+sandbox: false
+env:
+  TZ: "UTC"
+---
+# Golden Test: Contributors Folder View, Profile Panel, Shared Projections, and Counterpart Routing
+
+The `Contributors` (`C`) root folder view
+(`builtin_plugins/folder/contributors-view.js`, pure model
+`builtin_plugins/folder/contributors-model.js`), the Overview Top Contributors
+drill-down (`builtin_plugins/folder/repo-pulse-panel.js`), and the shared `mb.objects`
+projections (`"git-contributors"`, `"git-contributor"`, `"github-contributors"`) plus
+`mountCounterpart(..., { view: "contributors" })` and `preferredView`
+(`static/plugin-sdk-views.js`) run browserlessly against the exact production modules.
+This transcript pins multi-email GitHub identity merging, bot and co-author filtering,
+pull-request sorting, `@login` search, enrichment targeting, Contributor Profile
+rendering (facts, safe-URL validation, collapsible merged-identities disclosure, touched
+areas, recent commits, recent pull requests), Overview Top Contributors merging, cursor
+pagination, avatar `<img>` preservation across `refresh()`, live `#contributor=<id>`
+fragment handoff, counterpart URL switching and restoration, listener cleanup on
+`dispose()`, and offline local-only Git repositories.
+
+```console
+$ node tests/dom/contributors-session.js
+{
+  "steps": [
+    {
+      "step": "pure model: multi-email GitHub merge, sorts, search, enrichment targets, profile, Overview merge",
+      "mergedOrder": [
+        {
+          "rank": 1,
+          "id": "gh:OctoAlice",
+          "name": "Alice Octocat",
+          "login": "OctoAlice",
+          "commits": 7,
+          "coauthored": 3,
+          "shareLabel": "58.3%",
+          "gitIds": [
+            "git:aaaaaaaaaaaa",
+            "git:cccccccccccc"
+          ],
+          "emailsCount": 2,
+          "unlinked": false,
+          "isBot": false,
+          "sparklineCounts": [
+            3,
+            0,
+            2,
+            2
+          ]
+        },
+        {
+          "rank": 2,
+          "id": "git:bbbbbbbbbbbb",
+          "name": "Bob Local",
+          "login": null,
+          "commits": 3,
+          "coauthored": 0,
+          "shareLabel": "25%",
+          "gitIds": [
+            "git:bbbbbbbbbbbb"
+          ],
+          "emailsCount": 1,
+          "unlinked": true,
+          "isBot": false,
+          "sparklineCounts": [
+            1,
+            0,
+            2,
+            0
+          ]
+        },
+        {
+          "rank": 3,
+          "id": "gh:dependabot[bot]",
+          "name": "Dependabot",
+          "login": "dependabot[bot]",
+          "commits": 2,
+          "coauthored": 0,
+          "shareLabel": "16.7%",
+          "gitIds": [
+            "git:dddddddddddd"
+          ],
+          "emailsCount": 1,
+          "unlinked": false,
+          "isBot": true,
+          "sparklineCounts": [
+            0,
+            0,
+            1,
+            1
+          ]
+        }
+      ],
+      "noBotsIds": [
+        "gh:OctoAlice",
+        "git:bbbbbbbbbbbb"
+      ],
+      "sortPullsIds": [
+        "gh:dependabot[bot]",
+        "gh:OctoAlice",
+        "git:bbbbbbbbbbbb"
+      ],
+      "sortNameIds": [
+        "gh:OctoAlice",
+        "git:bbbbbbbbbbbb",
+        "gh:dependabot[bot]"
+      ],
+      "searchLoginIds": [
+        "gh:OctoAlice"
+      ],
+      "hasGitHubQueryMatch": {
+        "atHandle": true,
+        "profileName": true,
+        "unknown": false
+      },
+      "fragmentRoundTrip": {
+        "encoded": "contributor=gh%3AOctoAlice",
+        "parsedEncoded": "gh:OctoAlice",
+        "parsedPlain": "git:aaaaaaaaaaaa",
+        "resolvedMergedFromGitId": "gh:OctoAlice"
+      },
+      "enrichmentTargets": {
+        "sampleOids": [
+          "5555555555555555555555555555555555555555"
+        ],
+        "logins": [
+          "dependabot[bot]"
+        ]
+      },
+      "profile": {
+        "id": "gh:OctoAlice",
+        "avatarUrlLarge": "https://avatars.githubusercontent.com/u/583231?s=80",
+        "githubProfileUrl": "https://github.com/OctoAlice",
+        "bio": "Maintains octo/demo.",
+        "facts": {
+          "company": "@octo",
+          "location": "San Francisco",
+          "website": {
+            "url": "https://example.com/alice",
+            "label": "example.com/alice"
+          },
+          "memberSince": "Mar 2018",
+          "publicRepos": 18,
+          "followers": 42
+        },
+        "identitiesClosedLabel": "2 Git author identities merged via GitHub",
+        "identitiesClosedCount": 0,
+        "identitiesOpenEmails": [
+          "alice@work.example",
+          "alice@home.example"
+        ],
+        "areas": [
+          "src:5:71%",
+          "docs:2:29%"
+        ],
+        "areasTruncated": true,
+        "recentCommits": [
+          "1111111:/commit/1111111111111111111111111111111111111111",
+          "2222222:/commit/2222222222222222222222222222222222222222"
+        ],
+        "recentPulls": [
+          "#42:open:Ready to merge",
+          "#41:merged:none"
+        ],
+        "unsafeWebsiteRejected": true
+      },
+      "overviewTopMerged": {
+        "mergedDuplicates": 1,
+        "adjustedTotal": 3,
+        "rows": [
+          {
+            "id": "gh:OctoAlice",
+            "name": "Alice Octocat",
+            "login": "OctoAlice",
+            "commits": 7,
+            "href": "/view/#contributor=gh%3AOctoAlice"
+          },
+          {
+            "id": "git:bbbbbbbbbbbb",
+            "name": "Bob Local",
+            "login": null,
+            "commits": 3,
+            "href": "/view/#contributor=git%3Abbbbbbbbbbbb"
+          },
+          {
+            "id": "gh:dependabot[bot]",
+            "name": "Dependabot",
+            "login": "dependabot[bot]",
+            "commits": 2,
+            "href": "/view/#contributor=gh%3Adependabot%5Bbot%5D"
+          }
+        ]
+      }
+    },
+    {
+      "step": "shared projections and mountCounterpart view routing",
+      "preferredView": {
+        "rootContributor": "contributors",
+        "rootContributors": "contributors",
+        "subfolderContributor": null,
+        "subfolderContributors": null
+      },
+      "counterpart": {
+        "fetches": [
+          "/api/counterpart?page=%2Fview%2F",
+          "/api/counterpart?page=%2Fview%2F&view=contributors",
+          "/api/counterpart?page=%2Fview%2F"
+        ],
+        "defaultHref": "https://github.com/octo/demo",
+        "contributorsHref": "https://github.com/octo/demo/graphs/contributors",
+        "restoredHref": "https://github.com/octo/demo"
+      },
+      "gitContributors": {
+        "polls": 2,
+        "freshness": "current",
+        "rowCount": 4,
+        "seededGitContributorTitle": "Alice Work"
+      },
+      "gitContributor": {
+        "okCommitsCount": 2,
+        "missingErrorCode": "contributor_not_found"
+      },
+      "githubContributors": {
+        "beforeRefresh": "absent",
+        "afterRefresh": "current",
+        "seededGhProfileTitle": "Alice Octocat",
+        "pin409Code": "pin_changed",
+        "postBodies": [
+          {
+            "sample_oids": [
+              "1111111111111111111111111111111111111111",
+              "2222222222222222222222222222222222222222"
+            ],
+            "logins": [
+              "OctoAlice"
+            ],
+            "retry": true
+          },
+          {
+            "sample_oids": [
+              "ffffffffffffffffffffffffffffffffffffffff"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "step": "mounted contributors view: fragment handoff, identities disclosure, pagination, avatar preservation, counterpart, local-only",
+      "sheetInjected": true,
+      "toolbarHasRefreshBtn": false,
+      "initialSelected": "gh:OctoAlice",
+      "disclosedEmails": [
+        "Alice Work <alice@work.example>5 commits",
+        "Alice Personal <alice@home.example>2 commits"
+      ],
+      "pagination": {
+        "beforePageCount": 3,
+        "afterPageCount": 4
+      },
+      "refresh": {
+        "returnedTrue": true,
+        "dirImgPreserved": true,
+        "profileImgPreserved": true,
+        "profileImgWidth": "48"
+      },
+      "afterLiveFragSelected": "git:bbbbbbbbbbbb",
+      "counterpartCalls": [
+        {
+          "page": "/view/",
+          "view": "contributors"
+        },
+        {
+          "page": "/view/",
+          "view": ""
+        }
+      ],
+      "listenersAddedOnMount": 2,
+      "listenersLeakedAfterDispose": 0,
+      "includedIdentitiesRequested": true,
+      "localOnly": {
+        "githubCalls": 0,
+        "noticeCount": 0,
+        "rowCount": 4
+      }
+    },
+    {
+      "step": "regressions A1-A7: Layer 1 pagination, cold-cache race, deep link & identities reset, cold POST errors, client filter pagination, 16-ID detail cap",
+      "layer1Pagination": {
+        "nextAfter": "v1:gen-1:2",
+        "hasMore": true
+      },
+      "coldCacheDirectMount": {
+        "totalPosts": 1,
+        "abortedPosts": 0,
+        "postSpeculative": true,
+        "postOidCount": 2,
+        "ghState": "current",
+        "ghFreshness": "current",
+        "ghError": null,
+        "mergedRowIds": [
+          "gh:AliceGH",
+          "gh:BobGH"
+        ],
+        "deepLinkSelected": "gh:BobGH"
+      },
+      "reentrantRunProjection": {
+        "invokedBatches": [
+          "b",
+          "abort"
+        ],
+        "reentrantWinner": "b",
+        "abortPoisonedError": null,
+        "abortFreshness": "stale"
+      },
+      "fallbackIdentitiesReset": {
+        "fallbackSelected": "gh:AliceGH",
+        "fallbackIdentitiesExpanded": "false",
+        "leakedAliceIdentities": false
+      },
+      "coldPostErrors": {
+        "http500": {
+          "show": true,
+          "severity": "error",
+          "message": "Could not load GitHub contributor profiles; showing local Git data.",
+          "actionLabel": "Retry"
+        },
+        "http429": {
+          "show": true,
+          "severity": "warning",
+          "message": "GitHub rate limit reached; showing local Git contributors.",
+          "actionLabel": "Retry"
+        }
+      },
+      "clientFilterPagination": {
+        "modelPagination": {
+          "hasMore": true,
+          "nextAfter": "v1:gen-1:2",
+          "loadedCount": 0,
+          "totalMatching": 60,
+          "scannedCount": 2,
+          "clientFiltered": true
+        },
+        "emptyText": "No matches for \"@zaradev\" in the first 2 loaded contributors.",
+        "paginationText": "Showing 0 matches across first 2 of 60 contributors"
+      },
+      "detailIdCap": {
+        "mergedGitIdsTotal": 20,
+        "topGitId": "git:000000000020",
+        "cappedLength": 16,
+        "allRequestsWithinCap": true,
+        "finalRequestedIdCount": 16,
+        "requestedTopId": "git:000000000020"
+      }
+    }
+  ]
+}
+? 0
+```

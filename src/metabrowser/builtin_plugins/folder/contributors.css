@@ -1,0 +1,672 @@
+/* Contributors (`C`) folder view and in-app Contributor Profile panel.
+   Loaded lazily on demand via `ensureContributorsStyles` in `contributors-view.js`
+   (zero bytes on startup or on folders/tabs that never open Contributors). */
+
+.folder-contributors-host {
+  padding-block: 16px 32px;
+  padding-inline: var(--file-tab-padding-x);
+}
+
+.folder-contributors {
+  container-type: inline-size;
+  container-name: contributors-pane;
+  --contributors-profile-avatar-size: 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  font-size: var(--body-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+  color: var(--text);
+}
+
+/* ── Toolbar ─────────────────────────────────────────────────────────── */
+
+.folder-contributors-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-block-end: 12px;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.folder-contributors-toolbar-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-contributors-toolbar-end {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-inline-start: auto;
+  min-width: 0;
+}
+
+.folder-contributors-search {
+  width: 14rem;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.folder-contributors-sort {
+  min-width: 0;
+}
+
+.folder-contributors-freshness {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-contributors-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.folder-contributors-loading > .recent-loading {
+  height: calc(var(--ui-row-height) * 5);
+  margin: 0;
+}
+
+.folder-contributors-empty {
+  margin: 0;
+  padding-block: 16px;
+  color: var(--muted);
+}
+
+/* ── Split layout: Directory + Timeline (left) | Profile panel (right) ── */
+
+.folder-contributors-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
+}
+
+@container contributors-pane (width >= 56rem) {
+  .folder-contributors-layout {
+    grid-template-columns: minmax(0, 1fr) 22rem;
+    align-items: start;
+  }
+}
+
+.folder-contributors-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* ── Band 1: Aggregate Activity Timeline ─────────────────────────────── */
+
+.folder-contributors-timeline-band {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-block-end: 10px;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.folder-contributors-summary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.folder-contributors-subheading {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  color: var(--label-color);
+}
+
+.folder-contributors-summary-stats {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--muted);
+}
+
+.folder-contributors-shallow-badge {
+  background: var(--viz-surface);
+  color: var(--status-warning-text);
+}
+
+/* Identical horizontal inset (`padding-inline: 10px`, zero horizontal borders) on both
+   `.folder-contributors-timeline-body` and `.folder-contributors-row` guarantees bucket `i`
+   in the aggregate chart and every contributor sparkline align vertically by construction. */
+.folder-contributors-timeline-body {
+  box-sizing: border-box;
+  padding-inline: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.folder-contributors-timeline-chart {
+  display: grid;
+  grid-template-columns: repeat(var(--axis-buckets, 1), minmax(0, 1fr));
+  column-gap: 2px;
+  align-items: end;
+  height: 56px;
+  padding-block-start: 4px;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.folder-contributors-bucket-slot {
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+}
+
+.folder-contributors-bar {
+  display: block;
+  width: 100%;
+  height: var(--bar-height, 0%);
+  border-radius: var(--radius-chrome);
+  background: var(--chart-series-info);
+  transition:
+    transform var(--viz-hover-duration) var(--viz-hover-ease),
+    filter var(--viz-hover-duration) var(--viz-hover-ease);
+}
+
+.folder-contributors-bar-zero {
+  height: 2px;
+  background: var(--border);
+}
+
+.folder-contributors-bucket-slot:hover > .folder-contributors-bar-active {
+  transform: scaleY(1.08);
+  transform-origin: bottom;
+  filter: var(--viz-data-mark-hover-filter);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .folder-contributors-bar {
+    transition: none;
+  }
+  .folder-contributors-bucket-slot:hover > .folder-contributors-bar-active {
+    transform: none;
+  }
+}
+
+.folder-contributors-axis-labels {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--muted);
+}
+
+/* ── Band 2: Ranked Contributor Directory ────────────────────────────── */
+
+.folder-contributors-directory {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-contributors-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.folder-contributors-item {
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.folder-contributors-row {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-block: 8px;
+  padding-inline: 10px;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: var(--radius-chrome);
+  min-width: 0;
+}
+
+.folder-contributors-row:hover {
+  background: var(--hover-bg);
+}
+
+.folder-contributors-row[aria-current="true"] {
+  background: var(--highlight-bg);
+  box-shadow: inset 3px 0 0 var(--highlight-bar);
+}
+
+.folder-contributors-row:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.folder-contributors-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.folder-contributors-row-identity {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folder-contributors-rank {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-contributors-login {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-contributors-badge {
+  background: var(--viz-surface);
+  color: var(--muted);
+}
+
+.folder-contributors-row-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.folder-contributors-row-commits {
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.folder-contributors-row-pulls {
+  white-space: nowrap;
+}
+
+.folder-contributors-row-span {
+  white-space: nowrap;
+}
+
+.folder-contributors-row-age {
+  white-space: nowrap;
+}
+
+.folder-contributors-row-sparkline {
+  display: grid;
+  grid-template-columns: repeat(var(--axis-buckets, 1), minmax(0, 1fr));
+  column-gap: 2px;
+  align-items: end;
+  height: 20px;
+  min-width: 0;
+}
+
+.folder-contributors-axis-dense .folder-contributors-timeline-chart,
+.folder-contributors-axis-dense .folder-contributors-row-sparkline {
+  column-gap: 1px;
+}
+
+.folder-contributors-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block-start: 4px;
+  color: var(--muted);
+}
+
+/* ── In-App Contributor Profile Detail Panel ─────────────────────────── */
+
+.folder-contributors-profile {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--viz-surface-raised);
+  min-width: 0;
+}
+
+.folder-contributors-profile-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-contributors-profile-identity-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.folder-contributors-profile-identity {
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.folder-contributors-profile-identity > .actor-avatar {
+  width: var(--contributors-profile-avatar-size);
+  height: var(--contributors-profile-avatar-size);
+}
+
+.folder-contributors-profile-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.folder-contributors-profile-sub {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.folder-contributors-github-link {
+  align-self: flex-start;
+  color: var(--link);
+  text-decoration: none;
+}
+
+.folder-contributors-github-link:hover {
+  text-decoration: underline;
+}
+
+.folder-contributors-github-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.folder-contributors-bio {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.folder-contributors-facts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.folder-contributors-fact-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.folder-contributors-fact-label {
+  color: var(--muted);
+}
+
+.folder-contributors-fact-value {
+  color: var(--text);
+}
+
+.folder-contributors-fact-link {
+  color: var(--link);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.folder-contributors-fact-link:hover {
+  text-decoration: underline;
+}
+
+.folder-contributors-fact-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.folder-contributors-profile-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-block-start: 10px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.folder-contributors-identities-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.folder-contributors-identity-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.folder-contributors-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.folder-contributors-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.folder-contributors-metric-label {
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  color: var(--label-color);
+}
+
+.folder-contributors-metric-value {
+  color: var(--text);
+}
+
+.folder-contributors-areas-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folder-contributors-area-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-contributors-area-path {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-contributors-area-track {
+  display: block;
+  height: 4px;
+  width: 100%;
+  background: var(--viz-surface);
+  border-radius: var(--radius-chrome);
+  overflow: hidden;
+}
+
+.folder-contributors-area-fill {
+  display: block;
+  height: 100%;
+  width: var(--area-width, 0%);
+  background: var(--chart-series-info);
+}
+
+.folder-contributors-area-count {
+  color: var(--muted);
+  white-space: nowrap;
+  text-align: end;
+}
+
+.folder-contributors-note {
+  margin: 0;
+  color: var(--muted);
+}
+
+.folder-contributors-links-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.folder-contributors-link-item {
+  min-width: 0;
+}
+
+.folder-contributors-commit-row,
+.folder-contributors-pr-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: var(--ui-row-height);
+  padding-inline: 4px;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: var(--radius-chrome);
+  min-width: 0;
+}
+
+.folder-contributors-commit-row:hover,
+.folder-contributors-pr-row:hover {
+  background: var(--hover-bg);
+}
+
+.folder-contributors-commit-row:focus-visible,
+.folder-contributors-pr-row:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.folder-contributors-commit-title,
+.folder-contributors-pr-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-contributors-commit-age,
+.folder-contributors-pr-age {
+  flex: none;
+  white-space: nowrap;
+}
+
+.folder-contributors-pr-number {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-contributors-pr-state {
+  white-space: nowrap;
+}
+
+.folder-contributors-pr-state-open {
+  color: var(--status-success-text);
+}
+
+.folder-contributors-pr-state-merged {
+  color: var(--status-info-text);
+}
+
+.folder-contributors-pr-state-closed {
+  color: var(--status-error-text);
+}
+
+.folder-contributors-pr-state-draft {
+  color: var(--muted);
+}
+
+.folder-contributors-readiness {
+  white-space: nowrap;
+}
+
+.folder-contributors-readiness-success {
+  color: var(--status-success-text);
+}
+
+.folder-contributors-readiness-attention,
+.folder-contributors-readiness-severe {
+  color: var(--status-warning-text);
+}
+
+.folder-contributors-readiness-danger {
+  color: var(--status-error-text);
+}
+
+/* Explicit `[hidden]` rule beats author `display: flex|grid` on every conditional slot. */
+.folder-contributors [hidden] {
+  display: none;
+}

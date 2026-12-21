@@ -1,6 +1,7 @@
 # Files and Folder Views Interface
 
-**Status:** Implemented grouping, Overview composition, Treemap, and rollup loading.
+**Status:** Implemented grouping, Overview composition, Contributors tab, Treemap, and
+rollup loading.
 
 The [Inventory Provider Contract](arch-inventory-provider.md) defines the inventory
 queries and consistency rules the Files tab, Overview, and Treemap use.
@@ -502,6 +503,41 @@ Files remains visible with the message **No files to summarize.** It renders no 
 bars, table, standalone tally, or synthetic “No README” document panel.
 Loading, partial, empty, and failed states must remain visually and semantically
 distinct.
+
+## Contributors Tab
+
+On a Git repository’s root (a local checkout root or a pinned Git revision root, gated
+by `repository_context.offers_git_repo_root`), the `folder` plugin offers the
+**Contributors** (`C`) view ahead of Treemap
+(`builtin_plugins/folder/contributors-view.js` and `contributors-model.js`, loaded
+lazily with `contributors.css`). Plain folders and repository subfolders never offer the
+tab and request none of its scripts, styles, or contributor routes.
+
+- **Shared-axis activity and directory.** Band 1 renders the aggregate commit timeline
+  (`axis.start` to `axis.end`) with a summary tally strip (`headingTallyHtml`). Band 2
+  renders the ranked directory beside the in-app Contributor Profile panel in one
+  responsive split container (`contributors-pane`), keeping every row’s CSS sparkline
+  aligned to the exact horizontal bucket grid of the aggregate timeline.
+- **GitHub identity unification and offline degradation.** On GitHub repositories,
+  `contributors-model.js` merges local Git author identities (`git:<hash>`) that map to
+  the same canonical GitHub login (`gh:<login>`) into one contributor, summing commits,
+  co-authored commits, and sparkline buckets while preserving all merged `gitIds` for
+  profile lookups and collapsible **Merged Git identities** disclosure (email addresses
+  stay hidden until expanded via `include_identities=1`). Local-only Git repositories
+  render offline with zero GitHub requests and no error banner.
+- **Overview drill-down and counterpart routing.** In `Repository Pulse`, Overview Top
+  Contributors applies the same GitHub identity merge (`mergeOverviewTopContributors`),
+  offers **All contributors** to open `Contributors` (`C`), and links each contributor
+  row to `/view/#contributor=<id>` (resolved both on initial mount and live
+  `metabrowser:navigation-fragment` updates).
+  While `Contributors` is active on a GitHub repository root, the header’s **View on
+  GitHub** link points to `/graphs/contributors` via
+  `/api/counterpart?page=/view/&view=contributors` and restores the repository root link
+  when deactivated or disposed.
+- **Refresh and avatar identity.** Manual refresh runs through the shell’s navigation
+  Refresh (`1`), with no duplicate toolbar Refresh button; both directory avatars
+  (`?s=40`) and the profile’s 48 px avatar (`?s=80`) keep their DOM `<img>` nodes across
+  repaints.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

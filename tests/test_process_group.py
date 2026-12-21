@@ -105,6 +105,7 @@ CHROME_TESTS = (
     "tests.test_chip_affordance_chrome",
     "tests.test_checkout_ref_selector_chrome",
     "tests.test_chrome_starts",
+    "tests.test_contributors_chrome",
     "tests.test_control_chords_chrome",
     "tests.test_diff_current_chrome",
     "tests.test_diff_file_bar_chrome",

@@ -37,6 +37,7 @@ work.
 | `E` | Errors | An event log is shown |
 | `I` | Info: how a SQLite database was read, its pages and log, and the SQLite library | A SQLite database or one of its tables is shown |
 | `O` | Overview | A folder is shown |
+| `C` | Contributors | A Git repository’s root is shown |
 | `M` | Treemap, from its map | A folder is shown |
 | `C` | Conversation | A pull request page is shown |
 | `D` | Docs: the changed documents, rendered | A pull request or stack page that changes a document is shown |

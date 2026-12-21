@@ -1958,6 +1958,21 @@ async function main() {
           }
           return makeResponse(500, { error: "git pulse boom" });
         }
+        if (u.startsWith("/api/plugin/github/contributors")) {
+          return makeResponse(200, {
+            state: "absent",
+            reason: "not_logged_in",
+            freshness: "absent",
+            refreshing: false,
+            last_refresh: null,
+            attributions_by_oid: {},
+            attributions_by_git_id: {},
+            profiles: {},
+            pulls_by_login: {},
+            pulls_limited: false,
+            recent_pulls: [],
+          });
+        }
         if (method === "POST") {
           b1Calls.metaPost += 1;
         } else {
@@ -2079,6 +2094,21 @@ async function main() {
           return makeResponse(200, {
             is_repo: true,
             progress: { state: "indexing", commits_scanned: 1, truncated: false },
+          });
+        }
+        if (u.startsWith("/api/plugin/github/contributors")) {
+          return makeResponse(200, {
+            state: "absent",
+            reason: "not_logged_in",
+            freshness: "absent",
+            refreshing: false,
+            last_refresh: null,
+            attributions_by_oid: {},
+            attributions_by_git_id: {},
+            profiles: {},
+            pulls_by_login: {},
+            pulls_limited: false,
+            recent_pulls: [],
           });
         }
         if (method === "POST") {

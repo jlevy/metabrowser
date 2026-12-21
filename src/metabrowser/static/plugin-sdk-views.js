@@ -315,7 +315,14 @@
     if (plain || parse(target.fragment)) {
       return "source";
     }
-    return new URLSearchParams(target.query).has("table") ? "table" : null;
+    if (new URLSearchParams(target.query).has("table")) {
+      return "table";
+    }
+    const frag = typeof target.fragment === "string" ? target.fragment : "";
+    if (!target.path && (frag === "contributors" || /^contributor=[^&]+/.test(frag))) {
+      return /** @type {"source" | "table"} */ (/** @type {unknown} */ ("contributors"));
+    }
+    return null;
   }
 
   /**
@@ -1472,7 +1479,7 @@
    *
    * @param {string} name
    * @param {{avatar?: string | null, loading?: "lazy" | "eager", className?: string,
-   *   nameClass?: string, placeholder?: boolean}} [options]
+   *   nameClass?: string, placeholder?: boolean, avatarSize?: number}} [options]
    * @returns {HTMLElement}
    */
   function actorIdentity(name, options = {}) {
@@ -1482,6 +1489,12 @@
       typeof options.avatar === "string" && options.avatar.startsWith("https://")
         ? options.avatar
         : null;
+    const avatarSize =
+      typeof options.avatarSize === "number" &&
+      Number.isFinite(options.avatarSize) &&
+      options.avatarSize > 0
+        ? String(Math.round(options.avatarSize))
+        : "18";
     if (avatar !== null || options.placeholder !== false) {
       const box = document.createElement("span");
       box.className = "actor-avatar";
@@ -1493,8 +1506,8 @@
         image.className = "actor-avatar-image";
         for (const [attribute, value] of Object.entries({
           alt: "",
-          width: "18",
-          height: "18",
+          width: avatarSize,
+          height: avatarSize,
           loading: options.loading === "eager" ? "eager" : "lazy",
           decoding: "async",
           fetchpriority: "low",
@@ -2852,18 +2865,36 @@
   }
 
   /**
+   * Key `counterpartPages` and `counterpartAsked` by `(page, view)` so root tabs with their
+   * own GitHub counterpart (such as `view=contributors` -> `/graphs/contributors`) cache and
+   * cancel independently of the default `/view/` counterpart.
+   * @param {string} page
+   * @param {string} [view]
+   */
+  function counterpartKey(page, view) {
+    const cleanView = typeof view === "string" ? view.trim() : "";
+    return cleanView ? `${page}\0${cleanView}` : page;
+  }
+
+  /**
    * Ask for *page*'s counterpart, once while a request is in flight.
    * @param {string} page
+   * @param {string} [view]
    * @returns {Promise<MetabrowserCounterpart | null>}
    */
-  function askCounterpart(page) {
-    const kept = counterpartPage(page);
+  function askCounterpart(page, view = "") {
+    const cleanView = typeof view === "string" ? view.trim() : "";
+    const key = counterpartKey(page, cleanView);
+    const kept = counterpartPage(key);
     if (kept.asking === undefined) {
       const asking = (async () => {
         /** @type {{counterpart?: MetabrowserCounterpart | null} | null} */
         let answer = null;
         try {
-          const response = await global.fetch(`/api/counterpart?page=${encodeURIComponent(page)}`);
+          const url = `/api/counterpart?page=${encodeURIComponent(page)}${
+            cleanView ? `&view=${encodeURIComponent(cleanView)}` : ""
+          }`;
+          const response = await global.fetch(url);
           answer = response.ok ? await response.json() : null;
         } catch {
           // A server that went away draws no button; the next page asks again.
@@ -2890,10 +2921,11 @@
    * arrive with it: the shell calls this as a file's or a folder's page starts loading.
    * `mountCounterpart` then waits for this request rather than making another.
    * @param {string} page
+   * @param {{view?: string}} [options]
    * @returns {Promise<void>} Resolves when the counterpart request finishes.
    */
-  async function prefetchCounterpart(page) {
-    await askCounterpart(page);
+  async function prefetchCounterpart(page, options) {
+    await askCounterpart(page, options?.view ?? "");
   }
 
   /**
@@ -2935,9 +2967,10 @@
    *
    * @param {Element} corner
    * @param {string} page
+   * @param {{view?: string}} [options]
    * @returns {Promise<HTMLElement | null>}
    */
-  async function mountCounterpart(corner, page) {
+  async function mountCounterpart(corner, page, options) {
     pruneDisconnectedRepoStandings();
     const header = corner.parentElement;
     if (header && typeof header.querySelector === "function") {
@@ -2948,24 +2981,26 @@
         mountRepoStanding(standingEl);
       }
     }
-    if (counterpartAsked.get(corner) === page) {
+    const view = typeof options?.view === "string" ? options.view.trim() : "";
+    const key = counterpartKey(page, view);
+    if (counterpartAsked.get(corner) === key) {
       return /** @type {HTMLElement | null} */ (corner.querySelector(".counterpart"));
     }
-    counterpartAsked.set(corner, page);
-    const kept = counterpartPages.get(page);
+    counterpartAsked.set(corner, key);
+    const kept = counterpartPages.get(key);
     if (kept?.answer !== undefined) {
       const drawn = drawCounterpart(corner, kept.answer);
       if (kept.fresh && kept.asking === undefined) {
         kept.fresh = false;
-        counterpartPage(page);
+        counterpartPage(key);
         return drawn;
       }
     }
-    const counterpart = await askCounterpart(page);
-    if (counterpartAsked.get(corner) !== page) {
+    const counterpart = await askCounterpart(page, view);
+    if (counterpartAsked.get(corner) !== key) {
       return null;
     }
-    const answered = counterpartPages.get(page);
+    const answered = counterpartPages.get(key);
     if (answered !== undefined) {
       answered.fresh = false;
     }
@@ -4504,6 +4539,7 @@
      *   listeners: Set<() => void>,
      *   inFlight: Promise<unknown> | null,
      *   inFlightIsRefresh: boolean,
+     *   inFlightOptionsKey: string | null,
      *   epoch: number,
      *   invalidatedWhileHeld: boolean,
      *   disposed: boolean,
@@ -4640,6 +4676,7 @@
       proj.epoch += 1;
       proj.inFlight = null;
       proj.inFlightIsRefresh = false;
+      proj.inFlightOptionsKey = null;
       idleProjectionKeys.delete(proj.key);
       if (activeProjections.get(proj.key) === proj) {
         activeProjections.delete(proj.key);
@@ -4710,6 +4747,7 @@
           proj.error = null;
           proj.inFlight = null;
           proj.inFlightIsRefresh = false;
+          proj.inFlightOptionsKey = null;
           proj.source.onInvalidate?.();
           if (proj.refs > 0) {
             proj.invalidatedWhileHeld = true;
@@ -5206,12 +5244,38 @@
       notifyProjection(proj);
     }
 
-    /** @param {ActiveProjection} proj @param {boolean} forceRefresh */
-    function runProjection(proj, forceRefresh) {
+    /** @param {unknown} error @returns {boolean} */
+    function isAbortError(error) {
+      return Boolean(
+        error &&
+          typeof error === "object" &&
+          "name" in error &&
+          /** @type {{name?: unknown}} */ (error).name === "AbortError",
+      );
+    }
+
+    /** @param {ActiveProjection} proj @param {boolean} forceRefresh @param {unknown} [refreshOptions] */
+    function runProjection(proj, forceRefresh, refreshOptions) {
       const hasDistinctRefresh = typeof proj.source.refresh === "function";
+      let optionsKey = null;
+      if (refreshOptions !== undefined) {
+        try {
+          optionsKey = JSON.stringify(refreshOptions) ?? null;
+        } catch {
+          optionsKey = String(refreshOptions);
+        }
+      }
       if (proj.inFlight) {
         if (forceRefresh && !proj.inFlightIsRefresh && hasDistinctRefresh) {
           // Supersede an offline `read()` when an explicit `refresh()` arrives mid-flight.
+          proj.epoch += 1;
+        } else if (
+          forceRefresh &&
+          proj.inFlightIsRefresh &&
+          optionsKey !== null &&
+          optionsKey !== proj.inFlightOptionsKey
+        ) {
+          // Supersede an in-flight refresh when explicit targeted refresh options differ.
           proj.epoch += 1;
         } else {
           return proj.inFlight;
@@ -5222,24 +5286,46 @@
       const hadValue = proj.value !== undefined;
       proj.freshness = hadValue ? "refreshing" : "pending";
       proj.error = null;
-      notifyProjection(proj);
 
       const runner = isRefresh
-        ? /** @type {() => unknown} */ (proj.source.refresh)
+        ? /** @type {(options?: unknown) => unknown} */ (proj.source.refresh)
         : proj.source.read;
 
-      const task = Promise.resolve()
-        .then(() => runner())
+      /** @type {Promise<unknown>} */
+      let task;
+      const clearFlight = () => {
+        if (proj.inFlight === task) {
+          proj.inFlight = null;
+          proj.inFlightIsRefresh = false;
+          proj.inFlightOptionsKey = null;
+        }
+      };
+
+      task = Promise.resolve()
+        .then(() => {
+          if (proj.epoch !== runEpoch || activeProjections.get(proj.key) !== proj) {
+            return undefined;
+          }
+          return isRefresh ? runner(refreshOptions) : runner();
+        })
         .then(
           (result) => {
             if (proj.epoch !== runEpoch || activeProjections.get(proj.key) !== proj) {
               return undefined;
             }
+            clearFlight();
             applyProjectionSnapshot(proj, result);
             return result;
           },
           (error) => {
             if (proj.epoch !== runEpoch || activeProjections.get(proj.key) !== proj) {
+              throw error;
+            }
+            clearFlight();
+            if (isAbortError(error)) {
+              proj.error = null;
+              proj.freshness = proj.value !== undefined ? "stale" : "absent";
+              notifyProjection(proj);
               throw error;
             }
             proj.error = error;
@@ -5248,14 +5334,13 @@
             throw error;
           },
         )
-        .finally(() => {
-          if (proj.inFlight === task) {
-            proj.inFlight = null;
-            proj.inFlightIsRefresh = false;
-          }
-        });
+        .finally(clearFlight);
+      // Record the active flight BEFORE notifying subscribers so re-entrant `refresh()` calls
+      // coalesce or supersede cleanly instead of racing ahead of this run.
       proj.inFlight = task;
       proj.inFlightIsRefresh = isRefresh;
+      proj.inFlightOptionsKey = isRefresh ? optionsKey : null;
+      notifyProjection(proj);
       return task;
     }
 
@@ -5326,6 +5411,7 @@
           listeners: new Set(),
           inFlight: null,
           inFlightIsRefresh: false,
+          inFlightOptionsKey: null,
           epoch: 0,
           invalidatedWhileHeld: false,
           disposed: false,
@@ -5354,7 +5440,9 @@
         freshness: () =>
           OBJECT_VALID_FRESHNESS.has(retained.freshness) ? retained.freshness : "absent",
         error: () => retained.error,
-        refresh: () => (released ? Promise.resolve(undefined) : runProjection(retained, true)),
+        /** @param {unknown} [options] */
+        refresh: (options) =>
+          released ? Promise.resolve(undefined) : runProjection(retained, true, options),
         /** @param {() => void} listener */
         subscribe(listener) {
           if (released) {
@@ -5385,6 +5473,7 @@
               retained.epoch += 1;
               retained.inFlight = null;
               retained.inFlightIsRefresh = false;
+              retained.inFlightOptionsKey = null;
               retained.freshness = retained.value !== undefined ? "stale" : "absent";
               retained.error = null;
             }
@@ -6076,6 +6165,1085 @@
           } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
             autoRefreshAttempted = true;
             void startBackgroundRefresh(token);
+          }
+        },
+        onInvalidate() {
+          autoRefreshAttempted = false;
+          lastSnapshot = null;
+          cancelWork();
+        },
+        dispose() {
+          disposed = true;
+          cancelWork();
+        },
+      };
+    });
+
+    const CONTRIBUTORS_AUTO_HOLD = new Set([
+      ...REPO_METADATA_AUTO_HOLD,
+      "cache_unwritable",
+      "newer_cache",
+      "unknown_cache",
+      "unreadable_cache",
+      "corrupt_cache",
+    ]);
+    const GIT_CONTRIBUTORS_VALID_SORTS = new Set(["commits", "recent", "name"]);
+    const FULL_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
+    const CONTRIBUTORS_REFRESH_BATCH_CAP = 20;
+
+    /**
+     * Build an Error annotated with HTTP status and optional structured server `code`.
+     *
+     * @param {"GET" | "POST"} method
+     * @param {string} route
+     * @param {number} status
+     * @param {string | null} code
+     * @returns {Error & {status: number, code: string | null}}
+     */
+    function makeHttpError(method, route, status, code) {
+      const err = /** @type {Error & {status: number, code: string | null}} */ (
+        new Error(`${method} ${route} failed (${status})`)
+      );
+      err.status = status;
+      err.code = code;
+      return err;
+    }
+
+    /**
+     * Read structured `code` from an error JSON response without throwing if non-JSON.
+     *
+     * @param {Response} response
+     * @returns {Promise<string | null>}
+     */
+    async function readResponseCode(response) {
+      try {
+        const body = await response.json();
+        return body && typeof body === "object" && typeof body.code === "string" ? body.code : null;
+      } catch {
+        return null;
+      }
+    }
+
+    /** @param {unknown} snapshot @returns {boolean} */
+    function isGitProgressIndexing(snapshot) {
+      if (!snapshot || typeof snapshot !== "object") {
+        return false;
+      }
+      const rec = /** @type {Record<string, unknown>} */ (snapshot);
+      const progress =
+        rec.progress && typeof rec.progress === "object"
+          ? /** @type {Record<string, unknown>} */ (rec.progress)
+          : null;
+      return rec.is_repo === true && progress?.state === "indexing";
+    }
+
+    store.registerProjection("git-contributors", (ref, _api, controls) => {
+      const params = ref.params ?? {};
+      const rawSort = typeof params.sort === "string" ? params.sort : "commits";
+      const baseQuery = new URLSearchParams({
+        window: typeof params.window === "string" && params.window ? params.window : "all",
+        scope: typeof params.scope === "string" && params.scope ? params.scope : "default",
+        sort: GIT_CONTRIBUTORS_VALID_SORTS.has(rawSort) ? rawSort : "commits",
+        include_bots:
+          typeof params.include_bots === "string" && params.include_bots
+            ? params.include_bots
+            : "1",
+        include_coauthors:
+          typeof params.include_coauthors === "string" && params.include_coauthors
+            ? params.include_coauthors
+            : "0",
+        sync: typeof params.sync === "string" && params.sync ? params.sync : "0",
+      });
+      if (typeof params.q === "string" && params.q) {
+        baseQuery.set("q", params.q);
+      }
+      if (
+        (typeof params.limit === "string" && params.limit) ||
+        (typeof params.limit === "number" && Number.isFinite(params.limit))
+      ) {
+        baseQuery.set("limit", String(params.limit));
+      }
+      if (
+        (typeof params.now === "string" && params.now) ||
+        (typeof params.now === "number" && Number.isFinite(params.now))
+      ) {
+        baseQuery.set("now", String(params.now));
+      }
+
+      /** @param {string | null} [after] */
+      function routeFor(after = null) {
+        if (!after) {
+          return `/api/git/contributors?${baseQuery.toString()}`;
+        }
+        const paged = new URLSearchParams(baseQuery);
+        paged.set("after", after);
+        return `/api/git/contributors?${paged.toString()}`;
+      }
+
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let pollTimer = null;
+      /** @type {AbortController | null} */
+      let activeController = null;
+      let pollCount = 0;
+      let runToken = 0;
+      let disposed = false;
+      /** @type {Record<string, unknown> | null} */
+      let lastSnapshot = null;
+
+      function cancelWork() {
+        runToken += 1;
+        if (pollTimer !== null) {
+          clearTimer(pollTimer);
+          pollTimer = null;
+        }
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
+        }
+        pollCount = 0;
+      }
+
+      /** @param {number} token @param {string | null} [after] */
+      async function fetchPage(token, after = null) {
+        const route = routeFor(after);
+        const controller = new AbortController();
+        activeController = controller;
+        try {
+          const response = await fetchImpl(route, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            const code = await readResponseCode(response);
+            throw makeHttpError("GET", route, response.status, code);
+          }
+          const payload = await response.json();
+          if (disposed || token !== runToken) {
+            return payload;
+          }
+          return payload;
+        } finally {
+          if (activeController === controller) {
+            activeController = null;
+          }
+        }
+      }
+
+      /** @param {number} token */
+      function schedulePoll(token) {
+        if (disposed || token !== runToken) {
+          return;
+        }
+        if (pollCount >= maxPolls) {
+          controls?.fail?.(new Error("Contributors indexing timed out."), {
+            freshness: "error",
+          });
+          return;
+        }
+        pollCount += 1;
+        pollTimer = setTimer(async () => {
+          pollTimer = null;
+          if (disposed || token !== runToken) {
+            return;
+          }
+          try {
+            const next = await fetchPage(token, null);
+            if (disposed || token !== runToken) {
+              return;
+            }
+            if (next && typeof next === "object") {
+              lastSnapshot = /** @type {Record<string, unknown>} */ (next);
+            }
+            const indexing = isGitProgressIndexing(next);
+            controls?.update(next, { freshness: indexing ? "refreshing" : "current" });
+            if (indexing) {
+              schedulePoll(token);
+            }
+          } catch (error) {
+            if (disposed || token !== runToken) {
+              return;
+            }
+            controls?.fail?.(error, { freshness: "error" });
+          }
+        }, gitPollMs);
+      }
+
+      async function readOnce() {
+        cancelWork();
+        const token = runToken;
+        const snapshot = await fetchPage(token, null);
+        if (!disposed && token === runToken) {
+          if (snapshot && typeof snapshot === "object") {
+            lastSnapshot = /** @type {Record<string, unknown>} */ (snapshot);
+          }
+          if (isGitProgressIndexing(snapshot)) {
+            schedulePoll(token);
+          }
+        }
+        return snapshot;
+      }
+
+      /** @param {unknown} [options] */
+      async function refreshOrPage(options) {
+        const opts =
+          options && typeof options === "object"
+            ? /** @type {{after?: unknown, more?: unknown}} */ (options)
+            : null;
+        const explicitAfter =
+          typeof opts?.after === "string" && opts.after.trim() ? opts.after.trim() : null;
+        const cursor =
+          explicitAfter ??
+          (opts?.more === true && typeof lastSnapshot?.next_after === "string"
+            ? lastSnapshot.next_after
+            : null);
+        if (!cursor) {
+          return readOnce();
+        }
+        cancelWork();
+        const token = runToken;
+        try {
+          const nextPage = await fetchPage(token, cursor);
+          if (disposed || token !== runToken) {
+            return lastSnapshot ?? nextPage;
+          }
+          if (!nextPage || typeof nextPage !== "object") {
+            return lastSnapshot ?? nextPage;
+          }
+          const pageRec = /** @type {Record<string, unknown>} */ (nextPage);
+          const prevRows = Array.isArray(lastSnapshot?.rows) ? lastSnapshot.rows : [];
+          const addedRows = Array.isArray(pageRec.rows) ? pageRec.rows : [];
+          /** @type {Set<string>} */
+          const seenIds = new Set();
+          /** @type {unknown[]} */
+          const combined = [];
+          for (const row of [...prevRows, ...addedRows]) {
+            if (row && typeof row === "object") {
+              const id = /** @type {Record<string, unknown>} */ (row).id;
+              if (typeof id === "string" && id) {
+                if (seenIds.has(id)) {
+                  continue;
+                }
+                seenIds.add(id);
+              }
+            }
+            combined.push(row);
+          }
+          const merged = {
+            ...(lastSnapshot ?? {}),
+            ...pageRec,
+            rows: combined,
+          };
+          lastSnapshot = merged;
+          return merged;
+        } catch (error) {
+          const errCode =
+            error && typeof error === "object" && "code" in error
+              ? /** @type {{code?: unknown}} */ (error).code
+              : null;
+          if (errCode === "contributors_stale") {
+            // Index generation moved while paginating: restart cleanly from page 1.
+            return readOnce();
+          }
+          throw error;
+        }
+      }
+
+      return {
+        scope: "revision",
+        read: readOnce,
+        refresh: refreshOrPage,
+        seedObjects(snapshot, api) {
+          if (!snapshot || typeof snapshot !== "object") {
+            return;
+          }
+          const rec = /** @type {Record<string, unknown>} */ (snapshot);
+          if (rec.is_repo !== true) {
+            return;
+          }
+          const generation =
+            typeof rec.generation === "string" && rec.generation ? rec.generation : null;
+          const rows = Array.isArray(rec.rows) ? rec.rows : [];
+          for (const item of rows) {
+            if (item && typeof item === "object" && item.type === "contributor") {
+              try {
+                api.put(item, { feed: "git-contributors", generation });
+              } catch {
+                // Skip non-canonical entries without disrupting projection delivery.
+              }
+            }
+          }
+        },
+        onIdle: cancelWork,
+        onResume(snapshot) {
+          if (disposed) {
+            return;
+          }
+          if (snapshot && typeof snapshot === "object") {
+            lastSnapshot = /** @type {Record<string, unknown>} */ (snapshot);
+          }
+          if (isGitProgressIndexing(snapshot)) {
+            schedulePoll(runToken);
+          }
+        },
+        onInvalidate() {
+          lastSnapshot = null;
+          cancelWork();
+        },
+        dispose() {
+          disposed = true;
+          lastSnapshot = null;
+          cancelWork();
+        },
+      };
+    });
+
+    store.registerProjection("git-contributor", (ref, _api, controls) => {
+      const params = ref.params ?? {};
+      const query = new URLSearchParams({
+        id: typeof params.id === "string" ? params.id.trim() : "",
+        scope: typeof params.scope === "string" && params.scope ? params.scope : "default",
+        commits_limit:
+          (typeof params.commits_limit === "string" && params.commits_limit) ||
+          (typeof params.commits_limit === "number" && Number.isFinite(params.commits_limit))
+            ? String(params.commits_limit)
+            : "10",
+        include_identities:
+          typeof params.include_identities === "string" && params.include_identities
+            ? params.include_identities
+            : "0",
+        sync: typeof params.sync === "string" && params.sync ? params.sync : "0",
+      });
+      const route = `/api/git/contributor?${query.toString()}`;
+
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let pollTimer = null;
+      /** @type {AbortController | null} */
+      let activeController = null;
+      let pollCount = 0;
+      let runToken = 0;
+      let disposed = false;
+
+      function cancelWork() {
+        runToken += 1;
+        if (pollTimer !== null) {
+          clearTimer(pollTimer);
+          pollTimer = null;
+        }
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
+        }
+        pollCount = 0;
+      }
+
+      /** @param {number} token */
+      async function fetchDetail(token) {
+        const controller = new AbortController();
+        activeController = controller;
+        try {
+          const response = await fetchImpl(route, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            const code = await readResponseCode(response);
+            throw makeHttpError("GET", route, response.status, code);
+          }
+          const payload = await response.json();
+          if (disposed || token !== runToken) {
+            return payload;
+          }
+          return payload;
+        } finally {
+          if (activeController === controller) {
+            activeController = null;
+          }
+        }
+      }
+
+      /** @param {number} token */
+      function schedulePoll(token) {
+        if (disposed || token !== runToken) {
+          return;
+        }
+        if (pollCount >= maxPolls) {
+          controls?.fail?.(new Error("Contributor detail indexing timed out."), {
+            freshness: "error",
+          });
+          return;
+        }
+        pollCount += 1;
+        pollTimer = setTimer(async () => {
+          pollTimer = null;
+          if (disposed || token !== runToken) {
+            return;
+          }
+          try {
+            const next = await fetchDetail(token);
+            if (disposed || token !== runToken) {
+              return;
+            }
+            const indexing = isGitProgressIndexing(next);
+            controls?.update(next, { freshness: indexing ? "refreshing" : "current" });
+            if (indexing) {
+              schedulePoll(token);
+            }
+          } catch (error) {
+            if (disposed || token !== runToken) {
+              return;
+            }
+            controls?.fail?.(error, { freshness: "error" });
+          }
+        }, gitPollMs);
+      }
+
+      async function readOnce() {
+        cancelWork();
+        const token = runToken;
+        const snapshot = await fetchDetail(token);
+        if (!disposed && token === runToken && isGitProgressIndexing(snapshot)) {
+          schedulePoll(token);
+        }
+        return snapshot;
+      }
+
+      return {
+        scope: "revision",
+        read: readOnce,
+        refresh: readOnce,
+        seedObjects(snapshot, api) {
+          if (!snapshot || typeof snapshot !== "object") {
+            return;
+          }
+          const rec = /** @type {Record<string, unknown>} */ (snapshot);
+          if (rec.is_repo !== true) {
+            return;
+          }
+          const generation =
+            typeof rec.generation === "string" && rec.generation ? rec.generation : null;
+          const contributor = rec.contributor;
+          if (
+            contributor &&
+            typeof contributor === "object" &&
+            /** @type {Record<string, unknown>} */ (contributor).type === "contributor"
+          ) {
+            try {
+              api.put(/** @type {Parameters<typeof api.put>[0]} */ (contributor), {
+                feed: "git-contributor",
+                generation,
+              });
+            } catch {
+              // Skip non-canonical entries.
+            }
+          }
+          const commits = Array.isArray(rec.recent_commits) ? rec.recent_commits : [];
+          for (const commit of commits) {
+            if (commit && typeof commit === "object" && commit.type === "commit") {
+              try {
+                api.put(commit, { feed: "git-contributor", generation });
+              } catch {
+                // Skip non-canonical entries.
+              }
+            }
+          }
+        },
+        onIdle: cancelWork,
+        onResume(snapshot) {
+          if (disposed) {
+            return;
+          }
+          if (isGitProgressIndexing(snapshot)) {
+            schedulePoll(runToken);
+          }
+        },
+        onInvalidate: cancelWork,
+        dispose() {
+          disposed = true;
+          cancelWork();
+        },
+      };
+    });
+
+    store.registerProjection("github-contributors", (ref, _api, controls) => {
+      const params = ref.params ?? {};
+      const targetLogin = typeof params.login === "string" ? params.login.trim() : "";
+      const recentLimit =
+        (typeof params.recent_limit === "string" && params.recent_limit.trim()) ||
+        (typeof params.recent_limit === "number" && Number.isFinite(params.recent_limit))
+          ? String(params.recent_limit).trim()
+          : "";
+      const getQuery = new URLSearchParams();
+      if (targetLogin) {
+        getQuery.set("login", targetLogin);
+        if (recentLimit) {
+          getQuery.set("recent_limit", recentLimit);
+        }
+      }
+      const GET_ROUTE = getQuery.size
+        ? `/api/plugin/github/contributors?${getQuery.toString()}`
+        : "/api/plugin/github/contributors";
+      const POST_ROUTE = "/api/plugin/github/contributors-refresh";
+
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let pollTimer = null;
+      /** @type {(() => void) | null} */
+      let pollWaiterResolve = null;
+      /** @type {AbortController | null} */
+      let activeController = null;
+      /** @type {AbortController | null} */
+      let activePostController = null;
+      let pollCount = 0;
+      let runToken = 0;
+      let disposed = false;
+      let autoRefreshAttempted = false;
+      /** @type {unknown} */
+      let lastSnapshot = null;
+
+      /** @param {unknown} snapshot @returns {boolean} */
+      function hasCachedData(snapshot) {
+        if (!snapshot || typeof snapshot !== "object") {
+          return false;
+        }
+        const env = /** @type {Record<string, unknown>} */ (snapshot);
+        return env.state === "current" || env.state === "stale";
+      }
+
+      /** @param {unknown} snapshot @returns {boolean} */
+      function isHeld(snapshot) {
+        if (!snapshot || typeof snapshot !== "object") {
+          return false;
+        }
+        const rec = /** @type {Record<string, unknown>} */ (snapshot);
+        if (rec.state === "not_github") {
+          return true;
+        }
+        const reason = typeof rec.reason === "string" ? rec.reason : "";
+        if (CONTRIBUTORS_AUTO_HOLD.has(reason)) {
+          return true;
+        }
+        const last =
+          rec.last_refresh && typeof rec.last_refresh === "object"
+            ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
+            : null;
+        const outcome = typeof last?.outcome === "string" ? last.outcome : "";
+        return CONTRIBUTORS_AUTO_HOLD.has(outcome);
+      }
+
+      /**
+       * @param {unknown} snapshot
+       * @returns {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean} | null}
+       */
+      function autoRefreshTargets(snapshot) {
+        if (!snapshot || typeof snapshot !== "object") {
+          return null;
+        }
+        const rec = /** @type {Record<string, unknown>} */ (snapshot);
+        if (rec.refreshing === true || isHeld(rec)) {
+          return null;
+        }
+        const profiles =
+          rec.profiles && typeof rec.profiles === "object"
+            ? /** @type {Record<string, unknown>} */ (rec.profiles)
+            : {};
+        if (targetLogin) {
+          const lower = targetLogin.toLowerCase();
+          /** @type {Record<string, unknown> | null} */
+          let matched = null;
+          for (const [key, val] of Object.entries(profiles)) {
+            if (key.toLowerCase() === lower && val && typeof val === "object") {
+              matched = /** @type {Record<string, unknown>} */ (val);
+              break;
+            }
+          }
+          if (!matched || matched.stale === true) {
+            return { logins: [targetLogin] };
+          }
+          return null;
+        }
+        /** @type {string[]} */
+        const staleLogins = [];
+        for (const [key, val] of Object.entries(profiles)) {
+          if (
+            val &&
+            typeof val === "object" &&
+            /** @type {Record<string, unknown>} */ (val).stale === true
+          ) {
+            staleLogins.push(key);
+            if (staleLogins.length >= CONTRIBUTORS_REFRESH_BATCH_CAP) {
+              break;
+            }
+          }
+        }
+        return staleLogins.length > 0 ? { logins: staleLogins, speculative: true } : null;
+      }
+
+      /**
+       * Normalize explicit or default `refresh(options)` payloads to the server's closed JSON schema.
+       *
+       * @param {unknown} options
+       * @returns {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean} | null}
+       */
+      function normalizeRefreshBody(options) {
+        const opts =
+          options && typeof options === "object"
+            ? /** @type {Record<string, unknown>} */ (options)
+            : null;
+        /** @type {string[]} */
+        const oids = [];
+        /** @type {Set<string>} */
+        const seenOids = new Set();
+        /** @type {string[]} */
+        const logins = [];
+        /** @type {Set<string>} */
+        const seenLogins = new Set();
+
+        /** @param {unknown} list */
+        const addOids = (list) => {
+          if (!Array.isArray(list)) {
+            return;
+          }
+          for (const item of list) {
+            if (typeof item !== "string") {
+              continue;
+            }
+            const clean = item.trim().toLowerCase();
+            if (FULL_OID_RE.test(clean) && !seenOids.has(clean)) {
+              seenOids.add(clean);
+              oids.push(clean);
+              if (oids.length >= CONTRIBUTORS_REFRESH_BATCH_CAP) {
+                break;
+              }
+            }
+          }
+        };
+
+        /** @param {unknown} list */
+        const addLogins = (list) => {
+          if (!Array.isArray(list)) {
+            return;
+          }
+          for (const item of list) {
+            if (typeof item !== "string") {
+              continue;
+            }
+            const clean = item.trim();
+            const lower = clean.toLowerCase();
+            if (clean && !seenLogins.has(lower)) {
+              seenLogins.add(lower);
+              logins.push(clean);
+              if (logins.length >= CONTRIBUTORS_REFRESH_BATCH_CAP) {
+                break;
+              }
+            }
+          }
+        };
+
+        if (opts) {
+          addOids(opts.sample_oids);
+          addLogins(opts.logins);
+          if (oids.length === 0 && logins.length === 0 && targetLogin) {
+            addLogins([targetLogin]);
+          }
+          if (oids.length === 0 && logins.length === 0) {
+            return null;
+          }
+          /** @type {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean}} */
+          const body = {};
+          if (oids.length > 0) {
+            body.sample_oids = oids;
+          }
+          if (logins.length > 0) {
+            body.logins = logins;
+          }
+          if (opts.retry === true) {
+            body.retry = true;
+          }
+          if (opts.speculative === true) {
+            body.speculative = true;
+          }
+          return body;
+        }
+
+        if (targetLogin) {
+          return { logins: [targetLogin], retry: true };
+        }
+        if (lastSnapshot && typeof lastSnapshot === "object") {
+          const rec = /** @type {Record<string, unknown>} */ (lastSnapshot);
+          if (rec.profiles && typeof rec.profiles === "object") {
+            addLogins(Object.keys(rec.profiles));
+          }
+          if (rec.attributions_by_oid && typeof rec.attributions_by_oid === "object") {
+            addOids(Object.keys(rec.attributions_by_oid));
+          }
+        }
+        if (oids.length === 0 && logins.length === 0) {
+          return null;
+        }
+        /** @type {{sample_oids?: string[], logins?: string[], retry?: boolean}} */
+        const body = { retry: true };
+        if (oids.length > 0) {
+          body.sample_oids = oids;
+        }
+        if (logins.length > 0) {
+          body.logins = logins;
+        }
+        return body;
+      }
+
+      function cancelWork() {
+        runToken += 1;
+        if (pollTimer !== null) {
+          clearTimer(pollTimer);
+          pollTimer = null;
+        }
+        if (pollWaiterResolve !== null) {
+          const resolve = pollWaiterResolve;
+          pollWaiterResolve = null;
+          resolve();
+        }
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
+        }
+        pollCount = 0;
+      }
+
+      /** @param {number} token */
+      async function fetchStatus(token) {
+        const controller = new AbortController();
+        activeController = controller;
+        try {
+          const response = await fetchImpl(GET_ROUTE, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            const code = await readResponseCode(response);
+            throw makeHttpError("GET", GET_ROUTE, response.status, code);
+          }
+          const payload = await response.json();
+          if (disposed || token !== runToken) {
+            return payload;
+          }
+          return payload;
+        } finally {
+          if (activeController === controller) {
+            activeController = null;
+          }
+        }
+      }
+
+      /**
+       * @param {number} token
+       * @param {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean}} body
+       */
+      async function postRefresh(token, body) {
+        const controller = new AbortController();
+        activeController = controller;
+        activePostController = controller;
+        try {
+          const response = await fetchImpl(POST_ROUTE, {
+            method: "POST",
+            headers: {
+              Accept: "application/json",
+              "content-type": "application/json",
+            },
+            cache: "no-store",
+            body: JSON.stringify(body),
+            signal: controller.signal,
+          });
+          if (response.status === 409) {
+            const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
+            if (servedPin !== null) {
+              throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
+            }
+            return null;
+          }
+          if (!response.ok) {
+            const code = await readResponseCode(response);
+            throw makeHttpError("POST", POST_ROUTE, response.status, code);
+          }
+          const payload = await response.json();
+          if (disposed || token !== runToken) {
+            return null;
+          }
+          return payload && typeof payload === "object"
+            ? /** @type {{refresh?: string, contributors?: unknown}} */ (payload)
+            : null;
+        } finally {
+          if (activePostController === controller) {
+            activePostController = null;
+          }
+          if (activeController === controller) {
+            activeController = null;
+          }
+        }
+      }
+
+      /** @param {number} token */
+      function schedulePoll(token) {
+        if (disposed || token !== runToken) {
+          return;
+        }
+        if (pollCount >= maxPolls) {
+          controls?.fail?.(new Error("GitHub contributor refresh timed out."), {
+            freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
+          });
+          return;
+        }
+        pollCount += 1;
+        pollTimer = setTimer(async () => {
+          pollTimer = null;
+          if (disposed || token !== runToken) {
+            return;
+          }
+          try {
+            const next = await fetchStatus(token);
+            if (disposed || token !== runToken) {
+              return;
+            }
+            lastSnapshot = next;
+            const refreshing =
+              next &&
+              typeof next === "object" &&
+              /** @type {Record<string, unknown>} */ (next).refreshing === true;
+            controls?.update(next, { freshness: refreshing ? "refreshing" : "current" });
+            if (refreshing) {
+              schedulePoll(token);
+            }
+          } catch (error) {
+            if (disposed || token !== runToken) {
+              return;
+            }
+            controls?.fail?.(error, {
+              freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
+            });
+          }
+        }, metadataPollMs);
+      }
+
+      /**
+       * @param {number} token
+       * @param {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean}} body
+       */
+      async function startBackgroundRefresh(token, body) {
+        try {
+          const started = await postRefresh(token, body);
+          if (disposed || token !== runToken || !started?.contributors) {
+            return;
+          }
+          const env = /** @type {Record<string, unknown>} */ (started.contributors);
+          const refreshing = env.refreshing === true;
+          if (targetLogin) {
+            if (refreshing) {
+              schedulePoll(token);
+            } else {
+              const targeted = await fetchStatus(token);
+              if (!disposed && token === runToken) {
+                lastSnapshot = targeted;
+                controls?.update(targeted, { freshness: "current" });
+              }
+            }
+            return;
+          }
+          lastSnapshot = env;
+          controls?.update(env, { freshness: refreshing ? "refreshing" : "current" });
+          if (refreshing) {
+            schedulePoll(token);
+          }
+        } catch (error) {
+          if (disposed || token !== runToken) {
+            return;
+          }
+          controls?.fail?.(error, {
+            freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
+          });
+        }
+      }
+
+      return {
+        scope: "repository",
+        async read() {
+          cancelWork();
+          const token = runToken;
+          const snapshot = await fetchStatus(token);
+          if (disposed || token !== runToken) {
+            return snapshot;
+          }
+          lastSnapshot = snapshot;
+          const refreshing =
+            snapshot &&
+            typeof snapshot === "object" &&
+            /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
+          if (refreshing) {
+            schedulePoll(token);
+          } else if (!autoRefreshAttempted) {
+            const targets = autoRefreshTargets(snapshot);
+            if (targets) {
+              autoRefreshAttempted = true;
+              void startBackgroundRefresh(token, targets);
+            }
+          }
+          return snapshot;
+        },
+        async refresh(options) {
+          cancelWork();
+          autoRefreshAttempted = true;
+          const token = runToken;
+          const body = normalizeRefreshBody(options);
+          if (!body) {
+            const latest = await fetchStatus(token);
+            if (!disposed && token === runToken) {
+              lastSnapshot = latest;
+            }
+            return latest;
+          }
+          const started = await postRefresh(token, body);
+          if (disposed || token !== runToken) {
+            return started?.contributors ?? lastSnapshot;
+          }
+          if (!started?.contributors) {
+            const fallback = await fetchStatus(token);
+            if (!disposed && token === runToken) {
+              lastSnapshot = fallback;
+            }
+            return fallback;
+          }
+          const env = /** @type {Record<string, unknown>} */ (started.contributors);
+          if (env.refreshing !== true) {
+            if (targetLogin) {
+              const targeted = await fetchStatus(token);
+              if (!disposed && token === runToken) {
+                lastSnapshot = targeted;
+              }
+              return targeted;
+            }
+            lastSnapshot = env;
+            return env;
+          }
+          if (!targetLogin) {
+            lastSnapshot = env;
+            controls?.update(env, { freshness: "refreshing" });
+          }
+          // Poll until settled so explicit callers awaiting refresh(options) see updated data.
+          let latest = env;
+          while (!disposed && token === runToken && pollCount < maxPolls) {
+            pollCount += 1;
+            await new Promise((resolve) => {
+              const done = () => {
+                if (pollWaiterResolve === done) {
+                  pollWaiterResolve = null;
+                }
+                resolve(undefined);
+              };
+              pollWaiterResolve = done;
+              pollTimer = setTimer(() => {
+                pollTimer = null;
+                done();
+              }, metadataPollMs);
+            });
+            if (disposed || token !== runToken) {
+              return latest;
+            }
+            const next = await fetchStatus(token);
+            if (disposed || token !== runToken) {
+              return latest;
+            }
+            latest = /** @type {Record<string, unknown>} */ (next);
+            lastSnapshot = latest;
+            if (latest.refreshing !== true) {
+              return latest;
+            }
+            controls?.update(latest, { freshness: "refreshing" });
+          }
+          if (!disposed && token === runToken && latest.refreshing === true) {
+            throw new Error("GitHub contributor refresh timed out.");
+          }
+          return latest;
+        },
+        seedObjects(snapshot, api) {
+          if (!snapshot || typeof snapshot !== "object") {
+            return;
+          }
+          const env = /** @type {Record<string, unknown>} */ (snapshot);
+          const revision = typeof env.revision === "string" && env.revision ? env.revision : null;
+          const profiles =
+            env.profiles && typeof env.profiles === "object"
+              ? /** @type {Record<string, unknown>} */ (env.profiles)
+              : null;
+          if (!profiles) {
+            return;
+          }
+          for (const raw of Object.values(profiles)) {
+            if (!raw || typeof raw !== "object") {
+              continue;
+            }
+            const profile = /** @type {Record<string, unknown>} */ (raw);
+            const login = typeof profile.login === "string" ? profile.login.trim() : "";
+            if (!login) {
+              continue;
+            }
+            const displayName =
+              typeof profile.name === "string" && profile.name.trim() ? profile.name.trim() : login;
+            try {
+              api.put(
+                {
+                  type: "contributor",
+                  id: `gh:${login}`,
+                  href: `/view/#contributor=${encodeURIComponent(`gh:${login}`)}`,
+                  title: displayName,
+                  updated_at: typeof profile.fetched_at === "string" ? profile.fetched_at : null,
+                  actor: {
+                    name: displayName,
+                    login,
+                    avatar_url: typeof profile.avatar_url === "string" ? profile.avatar_url : null,
+                    is_bot: profile.is_bot === true,
+                    contributor_id: `gh:${login}`,
+                  },
+                },
+                {
+                  feed: "github-contributors",
+                  generation: revision,
+                  facets: { profile },
+                  facetRevisions: { profile: revision },
+                },
+              );
+            } catch {
+              // Skip non-canonical entries.
+            }
+          }
+        },
+        onIdle() {
+          if (activePostController !== null) {
+            autoRefreshAttempted = false;
+            activePostController = null;
+          }
+          cancelWork();
+        },
+        onResume(snapshot) {
+          if (disposed) {
+            return;
+          }
+          lastSnapshot = snapshot;
+          const refreshing =
+            snapshot &&
+            typeof snapshot === "object" &&
+            /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
+          const token = runToken;
+          if (refreshing) {
+            schedulePoll(token);
+          } else if (!autoRefreshAttempted) {
+            const targets = autoRefreshTargets(snapshot);
+            if (targets) {
+              autoRefreshAttempted = true;
+              void startBackgroundRefresh(token, targets);
+            }
           }
         },
         onInvalidate() {

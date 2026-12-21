@@ -1,0 +1,1993 @@
+// Pure DOM-free model for the `Contributors` (`C`) folder view, in-app Contributor Profile
+// panel, and Overview `Top Contributors` GitHub identity merging.
+//
+// Deterministically merges local Git normalized-email contributors (`GET /api/git/contributors`)
+// with cached GitHub attributions, profiles, and SQLite PR stats
+// (`GET /api/plugin/github/contributors`), never leaking raw personal emails outside the
+// explicit merged-identities disclosure (`include_identities=1`).
+
+export const CONTRIBUTOR_WINDOWS = Object.freeze([
+  Object.freeze({ id: "all", label: "All time" }),
+  Object.freeze({ id: "1y", label: "1y" }),
+  Object.freeze({ id: "90d", label: "90d" }),
+  Object.freeze({ id: "30d", label: "30d" }),
+]);
+
+export const CONTRIBUTOR_SCOPES = Object.freeze([
+  Object.freeze({ id: "default", label: "Default branch" }),
+  Object.freeze({ id: "all", label: "All branches" }),
+]);
+
+export const CONTRIBUTOR_SORTS = Object.freeze([
+  Object.freeze({ id: "commits", label: "Commits", githubOnly: false }),
+  Object.freeze({ id: "recent", label: "Recent activity", githubOnly: false }),
+  Object.freeze({ id: "pulls", label: "Pull requests", githubOnly: true }),
+  Object.freeze({ id: "name", label: "Name", githubOnly: false }),
+]);
+
+// Matches `PULSE_CONTRIBUTORS_DEFAULT_LIMIT` in `src/metabrowser/settings.py` and avoids any 100-row cap.
+export const CONTRIBUTORS_PAGE_LIMIT = 50;
+// Matches `CONTRIBUTOR_PROFILE_BATCH_SIZE` in `src/metabrowser/settings.py`.
+export const CONTRIBUTORS_ENRICH_BATCH_SIZE = 20;
+// Matches `MAX_CONTRIBUTOR_DETAIL_IDS` in `src/metabrowser/git/pulse.py`.
+export const MAX_CONTRIBUTOR_DETAIL_IDS = 16;
+
+const FULL_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
+
+const UTC_MONTHS = Object.freeze([
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+]);
+
+const NOTICE_FAILURE_OUTCOMES = new Set(["failed", "offline", "timed_out", "rate_limited"]);
+
+const AUTO_HOLD_OUTCOMES = new Set([
+  "not_github",
+  "not_logged_in",
+  "gh_missing",
+  "rate_limited",
+  "failed",
+  "offline",
+  "timed_out",
+  "forbidden",
+  "not_found",
+  "cache_unwritable",
+  "newer_cache",
+  "unknown_cache",
+  "unreadable_cache",
+  "corrupt_cache",
+]);
+
+/**
+ * @typedef {"all" | "1y" | "90d" | "30d"} ContributorWindow
+ * @typedef {"default" | "all"} ContributorScope
+ * @typedef {"commits" | "recent" | "pulls" | "name"} ContributorSort
+ *
+ * @typedef {Readonly<{
+ *   open: number,
+ *   merged: number,
+ *   closed: number,
+ *   total: number,
+ *   reviews: number | null,
+ * }>} ContributorPullStats
+ *
+ * @typedef {Readonly<{
+ *   login: string,
+ *   name: string | null,
+ *   avatarUrl: string | null,
+ *   avatarUrlLarge: string | null,
+ *   isBot: boolean,
+ *   bio: string | null,
+ *   company: string | null,
+ *   location: string | null,
+ *   websiteUrl: string | null,
+ *   htmlUrl: string | null,
+ *   followers: number | null,
+ *   publicRepos: number | null,
+ *   createdAt: string | null,
+ *   fetchedAt: string | null,
+ *   stale: boolean,
+ * }>} GitHubProfileRecord
+ *
+ * @typedef {Readonly<{
+ *   commits: number,
+ *   heightPct: number,
+ *   tooltip: string,
+ * }>} SparklineBucketView
+ *
+ * @typedef {Readonly<{
+ *   start: string,
+ *   end: string,
+ *   commits: number,
+ *   authors: number,
+ *   heightPct: number,
+ *   tooltip: string,
+ * }>} TimelineBucketView
+ *
+ * @typedef {Readonly<{
+ *   rank: number,
+ *   id: string,
+ *   gitIds: readonly string[],
+ *   gitNames: readonly string[],
+ *   name: string,
+ *   login: string | null,
+ *   avatarUrl: string | null,
+ *   avatarUrlLarge: string | null,
+ *   isBot: boolean,
+ *   unlinked: boolean,
+ *   commits: number,
+ *   coauthoredCommits: number,
+ *   share: number,
+ *   sharePct: number,
+ *   shareLabel: string,
+ *   firstCommitAt: string | null,
+ *   lastCommitAt: string | null,
+ *   lastActiveEpoch: number | null,
+ *   activeSpanLabel: string | null,
+ *   emailsCount: number,
+ *   sampleCommitOid: string | null,
+ *   sampleCommitOids: readonly string[],
+ *   profile: GitHubProfileRecord | null,
+ *   pulls: ContributorPullStats | null,
+ *   sparklineCounts: readonly number[],
+ *   sparkline: readonly SparklineBucketView[],
+ *   href: string,
+ * }>} MergedContributorRow
+ *
+ * @typedef {Readonly<{
+ *   window: ContributorWindow,
+ *   scope: ContributorScope,
+ *   sort: ContributorSort,
+ *   q: string,
+ *   includeBots: boolean,
+ *   includeCoauthors: boolean,
+ *   selectedId: string | null,
+ * }>} ContributorsUiState
+ *
+ * @typedef {Readonly<{
+ *   status: "loading" | "ready" | "empty" | "not_repo" | "error",
+ *   errorMessage: string | null,
+ *   errorRetryable: boolean,
+ *   isGithub: boolean,
+ *   window: ContributorWindow,
+ *   scope: ContributorScope,
+ *   defaultBranch: string | null,
+ *   sort: ContributorSort,
+ *   q: string,
+ *   includeBots: boolean,
+ *   includeCoauthors: boolean,
+ *   shallow: boolean,
+ *   shallowSince: string | null,
+ *   truncated: boolean,
+ *   freshness: Readonly<{
+ *     updatedAt: string | null,
+ *     updatedEpoch: number | null,
+ *     refreshing: boolean,
+ *   }>,
+ *   githubNotice: Readonly<{
+ *     show: boolean,
+ *     severity: "warning" | "error" | null,
+ *     message: string | null,
+ *     actionLabel: "Fetch" | "Retry" | null,
+ *   }>,
+ *   summary: Readonly<{
+ *     contributorsTotal: number,
+ *     contributorsMatching: number,
+ *     contributorsActive30d: number,
+ *     commitsInScope: number,
+ *     commitsDefault: number,
+ *     commitsAll: number,
+ *     timeframeLabel: string | null,
+ *   }>,
+ *   axis: Readonly<{
+ *     start: string | null,
+ *     end: string | null,
+ *     startLabel: string | null,
+ *     endLabel: string | null,
+ *     unit: string,
+ *     bucketCount: number,
+ *   }>,
+ *   timeline: readonly TimelineBucketView[],
+ *   rows: readonly MergedContributorRow[],
+ *   pagination: Readonly<{
+ *     hasMore: boolean,
+ *     nextAfter: string | null,
+ *     loadedCount: number,
+ *     totalMatching: number,
+ *     scannedCount: number,
+ *     clientFiltered: boolean,
+ *   }>,
+ *   selectedId: string | null,
+ *   selectedRow: MergedContributorRow | null,
+ * }>} ContributorsViewDescription
+ *
+ * @typedef {Readonly<{
+ *   status: "empty" | "loading" | "ready" | "error",
+ *   errorMessage: string | null,
+ *   errorRetryable: boolean,
+ *   id: string | null,
+ *   name: string,
+ *   login: string | null,
+ *   isBot: boolean,
+ *   unlinked: boolean,
+ *   avatarUrl: string | null,
+ *   avatarUrlLarge: string | null,
+ *   githubProfileUrl: string | null,
+ *   bio: string | null,
+ *   facts: Readonly<{
+ *     company: string | null,
+ *     location: string | null,
+ *     website: Readonly<{url: string, label: string}> | null,
+ *     memberSince: string | null,
+ *     publicRepos: number | null,
+ *     followers: number | null,
+ *   }>,
+ *   identities: Readonly<{
+ *     count: number,
+ *     gitIds: readonly string[],
+ *     label: string,
+ *     loaded: boolean,
+ *     items: readonly Readonly<{
+ *       contributorId: string,
+ *       name: string,
+ *       email: string | null,
+ *       commits: number,
+ *     }>[],
+ *   }>,
+ *   metrics: Readonly<{
+ *     commitsScope: number,
+ *     commitsDefault: number | null,
+ *     commitsAll: number | null,
+ *     coauthoredCommits: number,
+ *     shareLabel: string,
+ *     firstCommitLabel: string | null,
+ *     lastCommitLabel: string | null,
+ *     lastActiveEpoch: number | null,
+ *     pulls: ContributorPullStats | null,
+ *   }>,
+ *   areas: Readonly<{
+ *     loading: boolean,
+ *     items: readonly Readonly<{
+ *       path: string,
+ *       commits: number,
+ *       sharePct: number,
+ *       barPct: number,
+ *     }>[],
+ *     commitsScanned: number,
+ *     truncated: boolean,
+ *     unavailableReason: string | null,
+ *   }>,
+ *   recentCommits: readonly Readonly<{
+ *     id: string,
+ *     shortId: string,
+ *     href: string,
+ *     title: string,
+ *     updatedAt: string | null,
+ *     updatedEpoch: number | null,
+ *   }>[],
+ *   recentPulls: readonly Readonly<{
+ *     number: number,
+ *     title: string,
+ *     state: string,
+ *     href: string,
+ *     updatedAt: string | null,
+ *     updatedEpoch: number | null,
+ *     mergedAt: string | null,
+ *     readiness: Readonly<{verdict: string, tone: string, label: string}> | null,
+ *   }>[],
+ * }>} ContributorProfileDescription
+ */
+
+/** @param {number} value @returns {string} */
+function fallbackFormatInteger(value) {
+  const n = Math.trunc(Number.isFinite(value) ? value : 0);
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+/** @param {unknown} raw @returns {string | null} */
+export function safeHttpUrl(raw) {
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || /\p{Cc}/u.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+/** @param {unknown} raw @returns {string | null} */
+export function safeHttpsUrl(raw) {
+  const valid = safeHttpUrl(raw);
+  return valid?.startsWith("https://") ? valid : null;
+}
+
+/** @param {unknown} raw @returns {string | null} */
+export function safeRelativeHref(raw) {
+  if (typeof raw !== "string" || raw.length === 0 || raw !== raw.trim()) {
+    return null;
+  }
+  if (/\p{Cc}/u.test(raw)) {
+    return null;
+  }
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) {
+    return null;
+  }
+  return raw;
+}
+
+/** @param {string} url @returns {string} */
+export function formatWebsiteLabel(url) {
+  try {
+    const parsed = new URL(url);
+    const path = parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/+$/, "");
+    return `${parsed.host}${path}`;
+  } catch {
+    return url;
+  }
+}
+
+/** @param {unknown} raw @returns {number | null} */
+export function parseUtcEpochSeconds(raw) {
+  if (typeof raw !== "string" || !raw.trim()) {
+    return null;
+  }
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+
+/** @param {number} epochSeconds @returns {string} */
+export function formatUtcMonthYear(epochSeconds) {
+  const date = new Date(epochSeconds * 1000);
+  return `${UTC_MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+}
+
+/** @param {number} epochSeconds @returns {string} */
+export function formatUtcDay(epochSeconds) {
+  const date = new Date(epochSeconds * 1000);
+  return `${UTC_MONTHS[date.getUTCMonth()]} ${date.getUTCDate()}, ${date.getUTCFullYear()}`;
+}
+
+/** @param {number} startEpoch @param {number} endEpoch @returns {string} */
+export function formatBucketSpan(startEpoch, endEpoch) {
+  const s = new Date(startEpoch * 1000);
+  const e = new Date(endEpoch * 1000);
+  if (s.getUTCFullYear() === e.getUTCFullYear()) {
+    if (s.getUTCMonth() === e.getUTCMonth() && s.getUTCDate() === e.getUTCDate()) {
+      return formatUtcDay(startEpoch);
+    }
+    return `${UTC_MONTHS[s.getUTCMonth()]} ${s.getUTCDate()} – ${UTC_MONTHS[e.getUTCMonth()]} ${e.getUTCDate()}, ${e.getUTCFullYear()}`;
+  }
+  return `${formatUtcDay(startEpoch)} – ${formatUtcDay(endEpoch)}`;
+}
+
+/**
+ * Format an active date span (`Jul 2024 – Dec 2024`, or `Dec 2024` when same month).
+ *
+ * @param {string | null | undefined} firstIso
+ * @param {string | null | undefined} lastIso
+ * @returns {string | null}
+ */
+export function formatActiveSpan(firstIso, lastIso) {
+  const firstEpoch = parseUtcEpochSeconds(firstIso);
+  const lastEpoch = parseUtcEpochSeconds(lastIso);
+  if (firstEpoch === null && lastEpoch === null) {
+    return null;
+  }
+  if (firstEpoch === null && lastEpoch !== null) {
+    return formatUtcMonthYear(lastEpoch);
+  }
+  if (firstEpoch !== null && lastEpoch === null) {
+    return formatUtcMonthYear(firstEpoch);
+  }
+  const start = Math.min(/** @type {number} */ (firstEpoch), /** @type {number} */ (lastEpoch));
+  const end = Math.max(/** @type {number} */ (firstEpoch), /** @type {number} */ (lastEpoch));
+  const a = formatUtcMonthYear(start);
+  const b = formatUtcMonthYear(end);
+  return a === b ? a : `${a} – ${b}`;
+}
+
+/**
+ * Format a contributor's commit share as a concise percentage string without Intl.NumberFormat.
+ *
+ * @param {number} share
+ * @returns {string}
+ */
+export function formatShareLabel(share) {
+  if (!Number.isFinite(share) || share <= 0) {
+    return "0%";
+  }
+  const pct = share * 100;
+  if (pct < 0.1) {
+    return "<0.1%";
+  }
+  if (pct < 1) {
+    return `${pct.toFixed(1)}%`;
+  }
+  if (pct >= 99.95) {
+    return "100%";
+  }
+  const rounded = Math.round(pct * 10) / 10;
+  return rounded % 1 === 0 ? `${Math.trunc(rounded)}%` : `${rounded.toFixed(1)}%`;
+}
+
+/**
+ * Parse `#contributor=<id>` (with or without leading `#`, URL-encoded or literal `:`).
+ *
+ * @param {string | null | undefined} fragment
+ * @returns {string | null}
+ */
+export function parseContributorFragment(fragment) {
+  if (typeof fragment !== "string" || !fragment) {
+    return null;
+  }
+  const raw = fragment.startsWith("#") ? fragment.slice(1) : fragment;
+  const match = /(?:^|&)contributor=([^&]+)/.exec(raw);
+  if (!match) {
+    return null;
+  }
+  try {
+    const decoded = decodeURIComponent(match[1]).trim();
+    return decoded || null;
+  } catch {
+    return match[1].trim() || null;
+  }
+}
+
+/**
+ * Build canonical fragment string (`contributor=<id>`) for `mb.navigation.open`.
+ *
+ * @param {string} id
+ * @returns {string}
+ */
+export function formatContributorFragment(id) {
+  return `contributor=${encodeURIComponent(id)}`;
+}
+
+/**
+ * Normalize a cached GitHub contributors snapshot (`GET /api/plugin/github/contributors`) into
+ * fast lookup maps with case-insensitive login resolution.
+ *
+ * @param {unknown} ghSnapshot
+ */
+function parseGitHubSnapshot(ghSnapshot) {
+  /** @type {Map<string, string | null>} */
+  const attributionsByOid = new Map();
+  /** @type {Map<string, string>} */
+  const attributionsByGitId = new Map();
+  /** @type {Map<string, GitHubProfileRecord>} */
+  const profilesByLower = new Map();
+  /** @type {Map<string, ContributorPullStats>} */
+  const pullsByLower = new Map();
+  /** @type {Record<string, unknown> | null} */
+  const env =
+    ghSnapshot && typeof ghSnapshot === "object"
+      ? /** @type {Record<string, unknown>} */ (ghSnapshot)
+      : null;
+
+  if (!env) {
+    return { env: null, attributionsByOid, attributionsByGitId, profilesByLower, pullsByLower };
+  }
+
+  if (env.attributions_by_oid && typeof env.attributions_by_oid === "object") {
+    for (const [oid, login] of Object.entries(
+      /** @type {Record<string, unknown>} */ (env.attributions_by_oid),
+    )) {
+      const cleanOid = oid.trim().toLowerCase();
+      if (!cleanOid) {
+        continue;
+      }
+      if (typeof login === "string" && login.trim()) {
+        attributionsByOid.set(cleanOid, login.trim());
+      } else if (login === null) {
+        attributionsByOid.set(cleanOid, null);
+      }
+    }
+  }
+
+  if (env.attributions_by_git_id && typeof env.attributions_by_git_id === "object") {
+    for (const [gitId, login] of Object.entries(
+      /** @type {Record<string, unknown>} */ (env.attributions_by_git_id),
+    )) {
+      if (typeof login === "string" && login.trim()) {
+        attributionsByGitId.set(gitId.trim(), login.trim());
+      }
+    }
+  }
+
+  if (env.profiles && typeof env.profiles === "object") {
+    for (const [key, raw] of Object.entries(
+      /** @type {Record<string, unknown>} */ (env.profiles),
+    )) {
+      if (!raw || typeof raw !== "object") {
+        continue;
+      }
+      const p = /** @type {Record<string, unknown>} */ (raw);
+      const login = typeof p.login === "string" && p.login.trim() ? p.login.trim() : key.trim();
+      if (!login) {
+        continue;
+      }
+      const avatarUrl = safeHttpsUrl(p.avatar_url);
+      const avatarUrlLarge = safeHttpsUrl(p.avatar_url_large) ?? avatarUrl;
+      const record = Object.freeze({
+        login,
+        name: typeof p.name === "string" && p.name.trim() ? p.name.trim() : null,
+        avatarUrl,
+        avatarUrlLarge,
+        isBot: p.is_bot === true || login.toLowerCase().endsWith("[bot]"),
+        bio: typeof p.bio === "string" && p.bio.trim() ? p.bio.trim() : null,
+        company: typeof p.company === "string" && p.company.trim() ? p.company.trim() : null,
+        location: typeof p.location === "string" && p.location.trim() ? p.location.trim() : null,
+        websiteUrl: safeHttpUrl(p.website_url),
+        htmlUrl: safeHttpsUrl(p.html_url),
+        followers:
+          typeof p.followers === "number" && Number.isFinite(p.followers)
+            ? Math.max(0, Math.trunc(p.followers))
+            : null,
+        publicRepos:
+          typeof p.public_repos === "number" && Number.isFinite(p.public_repos)
+            ? Math.max(0, Math.trunc(p.public_repos))
+            : null,
+        createdAt: typeof p.created_at === "string" && p.created_at ? p.created_at : null,
+        fetchedAt: typeof p.fetched_at === "string" && p.fetched_at ? p.fetched_at : null,
+        stale: p.stale === true,
+      });
+      profilesByLower.set(login.toLowerCase(), record);
+    }
+  }
+
+  if (env.pulls_by_login && typeof env.pulls_by_login === "object") {
+    for (const [key, raw] of Object.entries(
+      /** @type {Record<string, unknown>} */ (env.pulls_by_login),
+    )) {
+      if (!raw || typeof raw !== "object") {
+        continue;
+      }
+      const stats = /** @type {Record<string, unknown>} */ (raw);
+      const open = Math.max(0, Math.trunc(Number(stats.open) || 0));
+      const merged = Math.max(0, Math.trunc(Number(stats.merged) || 0));
+      const closed = Math.max(0, Math.trunc(Number(stats.closed) || 0));
+      const total = Math.max(
+        open + merged + closed,
+        Math.trunc(Number(stats.total) || open + merged + closed),
+      );
+      const reviews =
+        typeof stats.reviews === "number" && Number.isFinite(stats.reviews)
+          ? Math.max(0, Math.trunc(stats.reviews))
+          : null;
+      pullsByLower.set(
+        key.trim().toLowerCase(),
+        Object.freeze({ open, merged, closed, total, reviews }),
+      );
+    }
+  }
+
+  return { env, attributionsByOid, attributionsByGitId, profilesByLower, pullsByLower };
+}
+
+/**
+ * Whether an automatic background GitHub enrichment POST is held back by a cached non-retryable
+ * outcome (signed out, missing `gh`, rate limit, error, cache refusal).
+ *
+ * @param {unknown} ghSnapshot
+ * @returns {boolean}
+ */
+export function isGitHubEnrichmentHeld(ghSnapshot) {
+  if (!ghSnapshot || typeof ghSnapshot !== "object") {
+    return false;
+  }
+  const rec = /** @type {Record<string, unknown>} */ (ghSnapshot);
+  if (rec.state === "not_github") {
+    return true;
+  }
+  const reason = typeof rec.reason === "string" ? rec.reason : "";
+  if (AUTO_HOLD_OUTCOMES.has(reason)) {
+    return true;
+  }
+  const last =
+    rec.last_refresh && typeof rec.last_refresh === "object"
+      ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
+      : null;
+  const outcome = typeof last?.outcome === "string" ? last.outcome : "";
+  return AUTO_HOLD_OUTCOMES.has(outcome);
+}
+
+/**
+ * Collect unresolved commit OIDs and missing/stale GitHub logins (up to `maxBatch`) from a list
+ * of local Git contributor rows against the current cached GitHub contributors snapshot.
+ * OIDs already marked `null` (definitively unlinked) in `attributions_by_oid` are skipped.
+ *
+ * @param {readonly unknown[]} gitRows
+ * @param {unknown} ghSnapshot
+ * @param {{maxBatch?: number}} [options]
+ * @returns {Readonly<{sampleOids: readonly string[], logins: readonly string[]}>}
+ */
+export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
+  const cap = Math.max(
+    1,
+    Math.min(CONTRIBUTORS_ENRICH_BATCH_SIZE, options.maxBatch ?? CONTRIBUTORS_ENRICH_BATCH_SIZE),
+  );
+  if (!Array.isArray(gitRows) || gitRows.length === 0) {
+    return Object.freeze({ sampleOids: Object.freeze([]), logins: Object.freeze([]) });
+  }
+  const { attributionsByOid, attributionsByGitId, profilesByLower } =
+    parseGitHubSnapshot(ghSnapshot);
+  /** @type {string[]} */
+  const sampleOids = [];
+  /** @type {Set<string>} */
+  const seenOids = new Set();
+  /** @type {string[]} */
+  const logins = [];
+  /** @type {Set<string>} */
+  const seenLogins = new Set();
+
+  for (const raw of gitRows) {
+    if (!raw || typeof raw !== "object") {
+      continue;
+    }
+    const row = /** @type {Record<string, unknown>} */ (raw);
+    const gitId = typeof row.id === "string" ? row.id.trim() : "";
+    const oidRaw =
+      typeof row.sample_commit_oid === "string" ? row.sample_commit_oid.trim().toLowerCase() : "";
+    const oid = FULL_OID_RE.test(oidRaw) ? oidRaw : "";
+    const actor =
+      row.actor && typeof row.actor === "object"
+        ? /** @type {Record<string, unknown>} */ (row.actor)
+        : null;
+    const actorLogin =
+      typeof actor?.login === "string" && actor.login.trim() ? actor.login.trim() : null;
+
+    const attributedLogin =
+      (gitId ? attributionsByGitId.get(gitId) : undefined) ??
+      (oid ? attributionsByOid.get(oid) : undefined) ??
+      actorLogin ??
+      null;
+
+    if (attributedLogin) {
+      const lower = attributedLogin.toLowerCase();
+      const profile = profilesByLower.get(lower);
+      if ((!profile || profile.stale) && !seenLogins.has(lower) && logins.length < cap) {
+        seenLogins.add(lower);
+        logins.push(profile?.login ?? attributedLogin);
+      }
+      continue;
+    }
+
+    // If `attributionsByOid` already recorded `null`, GitHub has confirmed this OID is unlinked.
+    if (oid && !attributionsByOid.has(oid) && !seenOids.has(oid) && sampleOids.length < cap) {
+      seenOids.add(oid);
+      sampleOids.push(oid);
+    }
+  }
+
+  return Object.freeze({
+    sampleOids: Object.freeze(sampleOids),
+    logins: Object.freeze(logins),
+  });
+}
+
+/**
+ * Whether any cached GitHub login or profile name matches *query* (so search can find contributors
+ * by `@login` or GitHub profile display name even when local Git author names differ).
+ *
+ * @param {unknown} ghSnapshot
+ * @param {string} query
+ * @returns {boolean}
+ */
+export function hasGitHubQueryMatch(ghSnapshot, query) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) {
+    return false;
+  }
+  if (needle.startsWith("@")) {
+    return true;
+  }
+  const clean = needle;
+  const { attributionsByOid, attributionsByGitId, profilesByLower } =
+    parseGitHubSnapshot(ghSnapshot);
+  for (const login of attributionsByGitId.values()) {
+    if (login.toLowerCase().includes(clean)) {
+      return true;
+    }
+  }
+  for (const login of attributionsByOid.values()) {
+    if (login?.toLowerCase().includes(clean)) {
+      return true;
+    }
+  }
+  for (const profile of profilesByLower.values()) {
+    if (
+      profile.login.toLowerCase().includes(clean) ||
+      profile.name?.toLowerCase().includes(clean)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Match a merged contributor row against a search query across display name, `@login`, GitHub
+ * profile name, and local Git author names.
+ *
+ * @param {MergedContributorRow} row
+ * @param {string} query
+ * @returns {boolean}
+ */
+export function matchesContributorQuery(row, query) {
+  const raw = query.trim().toLowerCase();
+  if (!raw) {
+    return true;
+  }
+  const needle = raw.startsWith("@") ? raw.slice(1) : raw;
+  if (!needle) {
+    return Boolean(row.login);
+  }
+  if (raw.startsWith("@")) {
+    return Boolean(row.login?.toLowerCase().includes(needle));
+  }
+  if (row.name.toLowerCase().includes(needle)) {
+    return true;
+  }
+  if (row.login?.toLowerCase().includes(needle)) {
+    return true;
+  }
+  if (row.profile?.name?.toLowerCase().includes(needle)) {
+    return true;
+  }
+  return row.gitNames.some((n) => n.toLowerCase().includes(needle));
+}
+
+/**
+ * Pick the earlier of two ISO-8601 UTC timestamps.
+ *
+ * @param {string | null} a
+ * @param {string | null} b
+ * @returns {string | null}
+ */
+function minIso(a, b) {
+  if (!a) {
+    return b;
+  }
+  if (!b) {
+    return a;
+  }
+  const ea = parseUtcEpochSeconds(a);
+  const eb = parseUtcEpochSeconds(b);
+  if (ea === null) {
+    return b;
+  }
+  if (eb === null) {
+    return a;
+  }
+  return ea <= eb ? a : b;
+}
+
+/**
+ * Pick the later of two ISO-8601 UTC timestamps.
+ *
+ * @param {string | null} a
+ * @param {string | null} b
+ * @returns {string | null}
+ */
+function maxIso(a, b) {
+  if (!a) {
+    return b;
+  }
+  if (!b) {
+    return a;
+  }
+  const ea = parseUtcEpochSeconds(a);
+  const eb = parseUtcEpochSeconds(b);
+  if (ea === null) {
+    return b;
+  }
+  if (eb === null) {
+    return a;
+  }
+  return ea >= eb ? a : b;
+}
+
+/**
+ * Deterministically merge local Git contributor rows with GitHub attributions, profiles, and
+ * SQLite pull-request stats into ranked `MergedContributorRow` records.
+ *
+ * @param {readonly unknown[]} gitRows
+ * @param {unknown} ghSnapshot
+ * @param {{
+ *   totalWindowCommits?: number,
+ *   includeBots?: boolean,
+ *   sort?: ContributorSort,
+ *   query?: string,
+ *   clientFilterQuery?: boolean,
+ *   bucketCount?: number,
+ *   timelineBuckets?: readonly {start: string, end: string}[],
+ *   formatInteger?: (n: number) => string,
+ * }} [options]
+ * @returns {readonly MergedContributorRow[]}
+ */
+export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {}) {
+  if (!Array.isArray(gitRows) || gitRows.length === 0) {
+    return Object.freeze([]);
+  }
+  const fmt = options.formatInteger ?? fallbackFormatInteger;
+  const sort = options.sort ?? "commits";
+  const includeBots = options.includeBots !== false;
+  const timelineBuckets = Array.isArray(options.timelineBuckets) ? options.timelineBuckets : [];
+  const bucketCount = Math.max(0, options.bucketCount ?? timelineBuckets.length);
+  const { attributionsByOid, attributionsByGitId, profilesByLower, pullsByLower } =
+    parseGitHubSnapshot(ghSnapshot);
+
+  /**
+   * @typedef {{
+   *   groupKey: string,
+   *   login: string | null,
+   *   gitIds: Set<string>,
+   *   gitIdCommits: Map<string, number>,
+   *   gitNames: Set<string>,
+   *   latestGitName: string,
+   *   latestGitEpoch: number,
+   *   fallbackAvatarUrl: string | null,
+   *   commits: number,
+   *   coauthoredCommits: number,
+   *   firstCommitAt: string | null,
+   *   lastCommitAt: string | null,
+   *   isBot: boolean,
+   *   rawEmailsSum: number,
+   *   sampleCommitOids: string[],
+   *   sparklineCounts: number[],
+   * }} MutableGroup
+   */
+
+  /** @type {Map<string, MutableGroup>} */
+  const groups = new Map();
+
+  for (let index = 0; index < gitRows.length; index++) {
+    const raw = gitRows[index];
+    if (!raw || typeof raw !== "object") {
+      continue;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (raw);
+    const actor =
+      rec.actor && typeof rec.actor === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.actor)
+        : null;
+    const rawId = typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : `git:row-${index}`;
+    const rawName =
+      typeof actor?.name === "string" && actor.name.trim()
+        ? actor.name.trim()
+        : typeof rec.title === "string" && rec.title.trim()
+          ? rec.title.trim()
+          : "Contributor";
+    const sampleOidRaw =
+      typeof rec.sample_commit_oid === "string" ? rec.sample_commit_oid.trim().toLowerCase() : "";
+    const sampleOid = FULL_OID_RE.test(sampleOidRaw) ? sampleOidRaw : null;
+    const actorLogin =
+      typeof actor?.login === "string" && actor.login.trim() ? actor.login.trim() : null;
+
+    const resolvedLogin =
+      attributionsByGitId.get(rawId) ??
+      (sampleOid ? attributionsByOid.get(sampleOid) : undefined) ??
+      actorLogin ??
+      null;
+
+    const lowerLogin = resolvedLogin ? resolvedLogin.toLowerCase() : null;
+    const profile = lowerLogin ? (profilesByLower.get(lowerLogin) ?? null) : null;
+    const canonicalLogin = profile?.login ?? resolvedLogin;
+    const groupKey = lowerLogin ? `gh:${lowerLogin}` : rawId;
+
+    const commits = Math.max(0, Math.trunc(Number(rec.commits) || 0));
+    const coauthored = Math.max(0, Math.trunc(Number(rec.coauthored_commits) || 0));
+    const firstCommitAt =
+      typeof rec.first_commit_at === "string" && rec.first_commit_at ? rec.first_commit_at : null;
+    const lastCommitAt =
+      typeof rec.last_commit_at === "string" && rec.last_commit_at
+        ? rec.last_commit_at
+        : typeof rec.updated_at === "string" && rec.updated_at
+          ? rec.updated_at
+          : null;
+    const lastEpoch = parseUtcEpochSeconds(lastCommitAt) ?? -1;
+    const rowEmailsCount = Math.max(1, Math.trunc(Number(rec.emails_count) || 1));
+    const rowBot =
+      rec.is_bot === true ||
+      actor?.is_bot === true ||
+      (canonicalLogin ? canonicalLogin.toLowerCase().endsWith("[bot]") : false);
+    const rowAvatar = safeHttpsUrl(actor?.avatar_url);
+    const rawSpark = Array.isArray(rec.sparkline) ? rec.sparkline : [];
+    const targetLen = Math.max(bucketCount, rawSpark.length);
+
+    let group = groups.get(groupKey);
+    if (!group) {
+      group = {
+        groupKey,
+        login: canonicalLogin,
+        gitIds: new Set(),
+        gitIdCommits: new Map(),
+        gitNames: new Set(),
+        latestGitName: rawName,
+        latestGitEpoch: lastEpoch,
+        fallbackAvatarUrl: rowAvatar,
+        commits: 0,
+        coauthoredCommits: 0,
+        firstCommitAt: null,
+        lastCommitAt: null,
+        isBot: Boolean(profile?.isBot),
+        rawEmailsSum: 0,
+        sampleCommitOids: [],
+        sparklineCounts: new Array(targetLen).fill(0),
+      };
+      groups.set(groupKey, group);
+    }
+
+    if (canonicalLogin && !group.login) {
+      group.login = canonicalLogin;
+    }
+    if (rawId.startsWith("git:")) {
+      group.gitIds.add(rawId);
+      group.gitIdCommits.set(rawId, (group.gitIdCommits.get(rawId) ?? 0) + commits);
+    }
+    group.gitNames.add(rawName);
+    if (lastEpoch >= group.latestGitEpoch) {
+      group.latestGitEpoch = lastEpoch;
+      group.latestGitName = rawName;
+    }
+    if (!group.fallbackAvatarUrl && rowAvatar) {
+      group.fallbackAvatarUrl = rowAvatar;
+    }
+    group.commits += commits;
+    group.coauthoredCommits += coauthored;
+    group.firstCommitAt = minIso(group.firstCommitAt, firstCommitAt);
+    group.lastCommitAt = maxIso(group.lastCommitAt, lastCommitAt);
+    group.isBot = group.isBot || rowBot;
+    group.rawEmailsSum += rowEmailsCount;
+    if (sampleOid && !group.sampleCommitOids.includes(sampleOid)) {
+      group.sampleCommitOids.push(sampleOid);
+    }
+    if (group.sparklineCounts.length < targetLen) {
+      while (group.sparklineCounts.length < targetLen) {
+        group.sparklineCounts.push(0);
+      }
+    }
+    for (let i = 0; i < rawSpark.length; i++) {
+      const val = Math.max(0, Math.trunc(Number(rawSpark[i]) || 0));
+      group.sparklineCounts[i] += val;
+    }
+  }
+
+  let totalMergedCommits = 0;
+  for (const group of groups.values()) {
+    totalMergedCommits += group.commits;
+  }
+  const shareDenom =
+    typeof options.totalWindowCommits === "number" && options.totalWindowCommits > 0
+      ? options.totalWindowCommits
+      : totalMergedCommits;
+
+  /** @type {MergedContributorRow[]} */
+  const merged = [];
+
+  for (const group of groups.values()) {
+    const login = group.login;
+    const lowerLogin = login ? login.toLowerCase() : null;
+    const profile = lowerLogin ? (profilesByLower.get(lowerLogin) ?? null) : null;
+    const pulls = lowerLogin ? (pullsByLower.get(lowerLogin) ?? null) : null;
+    const isBot = group.isBot || Boolean(profile?.isBot);
+    if (!includeBots && isBot) {
+      continue;
+    }
+    const id = login ? `gh:${login}` : group.groupKey;
+    const gitIds = Object.freeze(
+      [...group.gitIds].sort((a, b) => {
+        const cb = group.gitIdCommits.get(b) ?? 0;
+        const ca = group.gitIdCommits.get(a) ?? 0;
+        if (cb !== ca) {
+          return cb - ca;
+        }
+        return a.localeCompare(b);
+      }),
+    );
+    const gitNames = Object.freeze([...group.gitNames]);
+    const name = profile?.name || group.latestGitName || login || "Contributor";
+    const avatarUrl = profile?.avatarUrl ?? group.fallbackAvatarUrl;
+    const avatarUrlLarge = profile?.avatarUrlLarge ?? avatarUrl;
+    const share = shareDenom > 0 ? group.commits / shareDenom : 0;
+    const sharePct = Math.round(share * 100);
+    const shareLabel = formatShareLabel(share);
+    const lastActiveEpoch = parseUtcEpochSeconds(group.lastCommitAt);
+    const activeSpanLabel = formatActiveSpan(group.firstCommitAt, group.lastCommitAt);
+    const emailsCount = Math.max(gitIds.length, group.rawEmailsSum, 1);
+
+    const sparkCounts =
+      bucketCount > 0 ? group.sparklineCounts.slice(0, bucketCount) : group.sparklineCounts;
+    while (sparkCounts.length < bucketCount) {
+      sparkCounts.push(0);
+    }
+    let rowMax = 0;
+    for (const c of sparkCounts) {
+      if (c > rowMax) {
+        rowMax = c;
+      }
+    }
+    /** @type {SparklineBucketView[]} */
+    const sparkline = sparkCounts.map((commits, i) => {
+      const heightPct =
+        commits === 0 || rowMax === 0 ? 0 : Math.max(12, Math.round((commits / rowMax) * 100));
+      const tb = timelineBuckets[i];
+      let spanLabel = `Bucket ${i + 1}`;
+      if (tb) {
+        const sEpoch = parseUtcEpochSeconds(tb.start);
+        const eEpoch = parseUtcEpochSeconds(tb.end);
+        spanLabel =
+          sEpoch !== null && eEpoch !== null
+            ? formatBucketSpan(sEpoch, eEpoch)
+            : tb.start || spanLabel;
+      }
+      const word = commits === 1 ? "commit" : "commits";
+      return Object.freeze({
+        commits,
+        heightPct,
+        tooltip: `${spanLabel}: ${fmt(commits)} ${word}`,
+      });
+    });
+
+    merged.push(
+      Object.freeze({
+        rank: 0,
+        id,
+        gitIds,
+        gitNames,
+        name,
+        login,
+        avatarUrl,
+        avatarUrlLarge,
+        isBot,
+        unlinked: !login,
+        commits: group.commits,
+        coauthoredCommits: group.coauthoredCommits,
+        share,
+        sharePct,
+        shareLabel,
+        firstCommitAt: group.firstCommitAt,
+        lastCommitAt: group.lastCommitAt,
+        lastActiveEpoch,
+        activeSpanLabel,
+        emailsCount,
+        sampleCommitOid: group.sampleCommitOids[0] ?? null,
+        sampleCommitOids: Object.freeze(group.sampleCommitOids),
+        profile,
+        pulls,
+        sparklineCounts: Object.freeze(sparkCounts),
+        sparkline: Object.freeze(sparkline),
+        href: `/view/#${formatContributorFragment(id)}`,
+      }),
+    );
+  }
+
+  const filtered =
+    options.clientFilterQuery && typeof options.query === "string" && options.query.trim()
+      ? merged.filter((row) => matchesContributorQuery(row, /** @type {string} */ (options.query)))
+      : merged;
+
+  filtered.sort((a, b) => {
+    if (sort === "recent") {
+      const ea = a.lastActiveEpoch ?? -1;
+      const eb = b.lastActiveEpoch ?? -1;
+      if (eb !== ea) {
+        return eb - ea;
+      }
+      if (b.commits !== a.commits) {
+        return b.commits - a.commits;
+      }
+      return a.id.localeCompare(b.id);
+    }
+    if (sort === "pulls") {
+      const pa = a.pulls?.total ?? 0;
+      const pb = b.pulls?.total ?? 0;
+      if (pb !== pa) {
+        return pb - pa;
+      }
+      if (b.commits !== a.commits) {
+        return b.commits - a.commits;
+      }
+      const ea = a.lastActiveEpoch ?? -1;
+      const eb = b.lastActiveEpoch ?? -1;
+      if (eb !== ea) {
+        return eb - ea;
+      }
+      return a.id.localeCompare(b.id);
+    }
+    if (sort === "name") {
+      const cmp = a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+      if (cmp !== 0) {
+        return cmp;
+      }
+      return a.id.localeCompare(b.id);
+    }
+    // Default `"commits"`: (-commits, -lastActiveEpoch, id).
+    if (b.commits !== a.commits) {
+      return b.commits - a.commits;
+    }
+    const ea = a.lastActiveEpoch ?? -1;
+    const eb = b.lastActiveEpoch ?? -1;
+    if (eb !== ea) {
+      return eb - ea;
+    }
+    return a.id.localeCompare(b.id);
+  });
+
+  return Object.freeze(filtered.map((row, idx) => Object.freeze({ ...row, rank: idx + 1 })));
+}
+
+/**
+ * Shared helper for `Overview` (`repo-pulse-panel.js`): merge `pulse.top_contributors` with cached
+ * GitHub attributions & profiles so Overview Top 5 Contributors show canonical GitHub names,
+ * `@login`, avatars, merged multi-email counts, and `#contributor=gh:<login>` drill-down links.
+ *
+ * @param {readonly unknown[]} pulseContributors
+ * @param {unknown} ghSnapshot
+ * @param {{limit?: number, totalCommits?: number}} [options]
+ * @returns {Readonly<{
+ *   rows: readonly Readonly<{
+ *     id: string,
+ *     name: string,
+ *     login: string | null,
+ *     avatarUrl: string | null,
+ *     isBot: boolean,
+ *     commits: number,
+ *     sharePct: number,
+ *     barPct: number,
+ *     lastActiveAt: string | null,
+ *     lastActiveEpoch: number | null,
+ *     href: string,
+ *   }>[],
+ *   mergedDuplicates: number,
+ * }>}
+ */
+export function mergeOverviewTopContributors(pulseContributors, ghSnapshot, options = {}) {
+  const limit = Math.max(1, options.limit ?? 5);
+  if (!Array.isArray(pulseContributors) || pulseContributors.length === 0) {
+    return Object.freeze({ rows: Object.freeze([]), mergedDuplicates: 0 });
+  }
+  const merged = mergeGitAndGitHubContributors(pulseContributors, ghSnapshot, {
+    totalWindowCommits: options.totalCommits,
+    includeBots: true,
+    sort: "commits",
+  });
+  const mergedDuplicates = Math.max(0, pulseContributors.length - merged.length);
+  const top = merged.slice(0, limit);
+  let maxCommits = 0;
+  for (const row of top) {
+    if (row.commits > maxCommits) {
+      maxCommits = row.commits;
+    }
+  }
+  const rows = Object.freeze(
+    top.map((row) =>
+      Object.freeze({
+        id: row.id,
+        name: row.name,
+        login: row.login,
+        avatarUrl: row.avatarUrl,
+        isBot: row.isBot,
+        commits: row.commits,
+        sharePct: row.sharePct,
+        barPct:
+          row.commits === 0 || maxCommits === 0
+            ? 0
+            : Math.max(6, Math.round((row.commits / maxCommits) * 100)),
+        lastActiveAt: row.lastCommitAt,
+        lastActiveEpoch: row.lastActiveEpoch,
+        href: row.href,
+      }),
+    ),
+  );
+  return Object.freeze({ rows, mergedDuplicates });
+}
+
+/**
+ * Resolve a selected contributor ID against merged rows, supporting exact match, case-insensitive
+ * `gh:` login match, AND `git:<hash>` membership inside a merged `gh:<login>` contributor's
+ * `gitIds` so selecting a local Git row survives subsequent GitHub unification!
+ *
+ * @param {readonly MergedContributorRow[]} rows
+ * @param {string | null | undefined} selectedId
+ * @returns {MergedContributorRow | null}
+ */
+export function resolveSelectedContributor(rows, selectedId) {
+  if (!selectedId || !Array.isArray(rows) || rows.length === 0) {
+    return null;
+  }
+  const exact = rows.find((row) => row.id === selectedId);
+  if (exact) {
+    return exact;
+  }
+  const lower = selectedId.toLowerCase();
+  if (lower.startsWith("gh:")) {
+    const byLogin = rows.find((row) => row.id.toLowerCase() === lower);
+    if (byLogin) {
+      return byLogin;
+    }
+  }
+  const byGitId = rows.find((row) => row.gitIds.includes(selectedId));
+  return byGitId ?? null;
+}
+
+/**
+ * Cap merged local Git IDs sent to `/api/git/contributor` to `MAX_CONTRIBUTOR_DETAIL_IDS`,
+ * preserving `gitIds`'s highest-commit-first priority order so prolific contributors with > 16
+ * historical emails never fail profile detail loading with HTTP 400.
+ *
+ * @param {readonly string[]} gitIds
+ * @param {number} [maxIds]
+ * @returns {readonly string[]}
+ */
+export function capDetailGitIds(gitIds, maxIds = MAX_CONTRIBUTOR_DETAIL_IDS) {
+  if (!Array.isArray(gitIds) || gitIds.length === 0) {
+    return Object.freeze([]);
+  }
+  const cap = Math.max(1, Math.trunc(maxIds));
+  return gitIds.length <= cap ? gitIds : Object.freeze(gitIds.slice(0, cap));
+}
+
+/**
+ * Describe the full `Contributors` (`C`) view model from the Git contributors directory snapshot
+ * (plus any loaded pagination pages), cached GitHub enrichment snapshot, and current UI state.
+ *
+ * @param {unknown} gitSnapshot
+ * @param {unknown} ghSnapshot
+ * @param {Partial<ContributorsUiState>} uiState
+ * @param {{
+ *   isGithub?: boolean,
+ *   accumulatedRows?: readonly unknown[],
+ *   clientFilterQuery?: boolean,
+ *   formatInteger?: (n: number) => string,
+ *   gitError?: unknown,
+ *   ghError?: unknown,
+ *   pinStale?: boolean,
+ *   updatedAt?: string | null,
+ * }} [options]
+ * @returns {ContributorsViewDescription}
+ */
+export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, options = {}) {
+  const fmt = options.formatInteger ?? fallbackFormatInteger;
+  const isGithub = options.isGithub === true;
+  const windowVal =
+    uiState.window === "1y" || uiState.window === "90d" || uiState.window === "30d"
+      ? uiState.window
+      : "all";
+  const scopeVal = uiState.scope === "all" ? "all" : "default";
+  const requestedSort =
+    uiState.sort === "recent" || uiState.sort === "name" || (uiState.sort === "pulls" && isGithub)
+      ? uiState.sort
+      : "commits";
+  const q = typeof uiState.q === "string" ? uiState.q : "";
+  const includeBots = uiState.includeBots !== false;
+  const includeCoauthors = uiState.includeCoauthors === true;
+  const requestedSelectedId =
+    typeof uiState.selectedId === "string" && uiState.selectedId.trim()
+      ? uiState.selectedId.trim()
+      : null;
+
+  const git =
+    gitSnapshot && typeof gitSnapshot === "object"
+      ? /** @type {Record<string, unknown>} */ (gitSnapshot)
+      : null;
+  const gh =
+    ghSnapshot && typeof ghSnapshot === "object"
+      ? /** @type {Record<string, unknown>} */ (ghSnapshot)
+      : null;
+
+  const ghState = typeof gh?.state === "string" ? gh.state : "absent";
+  const ghReason = typeof gh?.reason === "string" ? gh.reason : "";
+  const ghLast =
+    gh?.last_refresh && typeof gh.last_refresh === "object"
+      ? /** @type {Record<string, unknown>} */ (gh.last_refresh)
+      : null;
+  const ghOutcome = typeof ghLast?.outcome === "string" ? ghLast.outcome : "";
+  const ghMessage =
+    typeof ghLast?.message === "string" && ghLast.message.trim() ? ghLast.message.trim() : null;
+  const ghHasData = ghState === "current" || ghState === "stale";
+
+  /** @type {ContributorsViewDescription["githubNotice"]} */
+  let githubNotice = Object.freeze({
+    show: false,
+    severity: null,
+    message: null,
+    actionLabel: null,
+  });
+  if (isGithub && !ghHasData && options.pinStale !== true) {
+    const failureKind =
+      gh && gh.refreshing !== true
+        ? NOTICE_FAILURE_OUTCOMES.has(ghOutcome)
+          ? ghOutcome
+          : NOTICE_FAILURE_OUTCOMES.has(ghReason)
+            ? ghReason
+            : ""
+        : "";
+    if (failureKind === "rate_limited") {
+      githubNotice = Object.freeze({
+        show: true,
+        severity: "warning",
+        message: ghMessage ?? "GitHub rate limit reached; showing local Git contributors.",
+        actionLabel: "Retry",
+      });
+    } else if (failureKind) {
+      githubNotice = Object.freeze({
+        show: true,
+        severity: "error",
+        message: ghMessage ?? "Could not load GitHub contributor profiles; showing local Git data.",
+        actionLabel: "Retry",
+      });
+    } else if (options.ghError) {
+      const errObj =
+        typeof options.ghError === "object" && options.ghError !== null
+          ? /** @type {{status?: unknown, code?: unknown}} */ (options.ghError)
+          : null;
+      const isRateLimited = errObj?.status === 429 || errObj?.code === "too_many";
+      githubNotice = Object.freeze({
+        show: true,
+        severity: isRateLimited ? "warning" : "error",
+        message: isRateLimited
+          ? "GitHub rate limit reached; showing local Git contributors."
+          : "Could not load GitHub contributor profiles; showing local Git data.",
+        actionLabel: "Retry",
+      });
+    }
+  }
+
+  const ghUpdatedAt =
+    typeof ghLast?.at === "string" && ghLast.at
+      ? ghLast.at
+      : typeof options.updatedAt === "string" && options.updatedAt
+        ? options.updatedAt
+        : null;
+  const freshness = Object.freeze({
+    updatedAt: ghUpdatedAt,
+    updatedEpoch: parseUtcEpochSeconds(ghUpdatedAt),
+    refreshing: gh?.refreshing === true,
+  });
+
+  const emptySummary = Object.freeze({
+    contributorsTotal: 0,
+    contributorsMatching: 0,
+    contributorsActive30d: 0,
+    commitsInScope: 0,
+    commitsDefault: 0,
+    commitsAll: 0,
+    timeframeLabel: null,
+  });
+  const emptyAxis = Object.freeze({
+    start: null,
+    end: null,
+    startLabel: null,
+    endLabel: null,
+    unit: "week",
+    bucketCount: 0,
+  });
+  const emptyPagination = Object.freeze({
+    hasMore: false,
+    nextAfter: null,
+    loadedCount: 0,
+    totalMatching: 0,
+    scannedCount: 0,
+    clientFiltered: false,
+  });
+
+  /**
+   * @param {ContributorsViewDescription["status"]} status
+   * @param {string | null} errorMessage
+   * @param {boolean} errorRetryable
+   */
+  const shellResult = (status, errorMessage, errorRetryable) =>
+    Object.freeze({
+      status,
+      errorMessage,
+      errorRetryable,
+      isGithub,
+      window: windowVal,
+      scope: scopeVal,
+      defaultBranch:
+        typeof git?.default_branch === "string" && git.default_branch.trim()
+          ? git.default_branch.trim()
+          : typeof git?.served_ref === "string" && git.served_ref.trim()
+            ? git.served_ref.trim()
+            : null,
+      sort: requestedSort,
+      q,
+      includeBots,
+      includeCoauthors,
+      shallow: git?.shallow === true,
+      shallowSince:
+        typeof git?.shallow_since === "string" && git.shallow_since.trim()
+          ? git.shallow_since.trim().slice(0, 10)
+          : null,
+      truncated: false,
+      freshness,
+      githubNotice,
+      summary: emptySummary,
+      axis: emptyAxis,
+      timeline: Object.freeze([]),
+      rows: Object.freeze([]),
+      pagination: emptyPagination,
+      selectedId: null,
+      selectedRow: null,
+    });
+
+  if (git && git.is_repo === false) {
+    return shellResult("not_repo", null, false);
+  }
+
+  const progress =
+    git?.progress && typeof git.progress === "object"
+      ? /** @type {Record<string, unknown>} */ (git.progress)
+      : null;
+  const progressState = typeof progress?.state === "string" ? progress.state : "";
+
+  if ((!git || progressState === "indexing") && options.pinStale === true) {
+    return shellResult(
+      "error",
+      "Another revision is now served. Reload the page to view contributors.",
+      false,
+    );
+  }
+
+  if ((!git || progressState === "indexing") && options.gitError) {
+    return shellResult("error", "Could not load repository contributors.", true);
+  }
+
+  if (!git || progressState === "indexing") {
+    return shellResult("loading", null, false);
+  }
+
+  if (progressState === "failed") {
+    const reason =
+      typeof progress?.reason === "string" && progress.reason.trim()
+        ? progress.reason.trim()
+        : "Could not compute repository contributors.";
+    return shellResult("error", reason, true);
+  }
+
+  const totals =
+    git.totals && typeof git.totals === "object"
+      ? /** @type {Record<string, unknown>} */ (git.totals)
+      : {};
+  const contributorsTotalRaw = Math.max(0, Math.trunc(Number(totals.contributors_total) || 0));
+  const contributorsMatchingRaw = Math.max(
+    0,
+    Math.trunc(Number(totals.contributors_matching) || 0),
+  );
+  const contributorsActive30d = Math.max(
+    0,
+    Math.trunc(Number(totals.contributors_active_30d) || 0),
+  );
+  const commitsDefault = Math.max(0, Math.trunc(Number(totals.commits_default) || 0));
+  const commitsAll = Math.max(0, Math.trunc(Number(totals.commits_all) || 0));
+  const commitsWindow = Math.max(0, Math.trunc(Number(totals.commits_window) || 0));
+
+  const rawAxis =
+    git.axis && typeof git.axis === "object"
+      ? /** @type {Record<string, unknown>} */ (git.axis)
+      : {};
+  const axisStart = typeof rawAxis.start === "string" && rawAxis.start ? rawAxis.start : null;
+  const axisEnd = typeof rawAxis.end === "string" && rawAxis.end ? rawAxis.end : null;
+  const axisUnit = typeof rawAxis.unit === "string" && rawAxis.unit ? rawAxis.unit : "week";
+  const rawTimeline = Array.isArray(git.timeline) ? git.timeline : [];
+  const bucketCount = Math.max(0, Math.trunc(Number(rawAxis.bucket_count) || rawTimeline.length));
+
+  let maxTimelineCommits = 0;
+  for (const raw of rawTimeline) {
+    if (raw && typeof raw === "object") {
+      const c = Math.max(
+        0,
+        Math.trunc(Number(/** @type {Record<string, unknown>} */ (raw).commits) || 0),
+      );
+      if (c > maxTimelineCommits) {
+        maxTimelineCommits = c;
+      }
+    }
+  }
+
+  /** @type {TimelineBucketView[]} */
+  const timeline = [];
+  for (const raw of rawTimeline) {
+    if (!raw || typeof raw !== "object") {
+      continue;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (raw);
+    const start = typeof rec.start === "string" ? rec.start : "";
+    const end = typeof rec.end === "string" ? rec.end : "";
+    const commits = Math.max(0, Math.trunc(Number(rec.commits) || 0));
+    const authors = Math.max(0, Math.trunc(Number(rec.authors) || 0));
+    const heightPct =
+      commits === 0 || maxTimelineCommits === 0
+        ? 0
+        : Math.max(8, Math.round((commits / maxTimelineCommits) * 100));
+    const sEpoch = parseUtcEpochSeconds(start);
+    const eEpoch = parseUtcEpochSeconds(end);
+    const span =
+      sEpoch !== null && eEpoch !== null ? formatBucketSpan(sEpoch, eEpoch) : start || "Bucket";
+    const commitWord = commits === 1 ? "commit" : "commits";
+    const authorWord = authors === 1 ? "author" : "authors";
+    const tooltip =
+      commits > 0
+        ? `${span}: ${fmt(commits)} ${commitWord} (${fmt(authors)} ${authorWord})`
+        : `${span}: 0 commits`;
+    timeline.push(Object.freeze({ start, end, commits, authors, heightPct, tooltip }));
+  }
+
+  const rawRows = Array.isArray(options.accumulatedRows)
+    ? options.accumulatedRows
+    : Array.isArray(git.rows)
+      ? git.rows
+      : [];
+
+  const isClientFiltered = options.clientFilterQuery === true && Boolean(q.trim());
+  const unfilteredMerged = mergeGitAndGitHubContributors(rawRows, gh, {
+    totalWindowCommits: commitsWindow,
+    includeBots,
+    sort: requestedSort,
+    bucketCount: timeline.length || bucketCount,
+    timelineBuckets: timeline,
+    formatInteger: fmt,
+  });
+  const mergedRows = isClientFiltered
+    ? Object.freeze(
+        unfilteredMerged
+          .filter((row) => matchesContributorQuery(row, q))
+          .map((row, idx) => Object.freeze({ ...row, rank: idx + 1 })),
+      )
+    : unfilteredMerged;
+
+  const mergedDelta = Math.max(0, rawRows.length - unfilteredMerged.length);
+  const contributorsTotal = Math.max(unfilteredMerged.length, contributorsTotalRaw - mergedDelta);
+  const totalUnfilteredMatching = Math.max(
+    unfilteredMerged.length,
+    contributorsMatchingRaw - mergedDelta,
+  );
+
+  // Layer 1 (`GitContributorsResponse`) sets `complete: true` on every `ready` page (meaning the
+  // index is ready, not that pagination is exhausted); `next_after !== null` signals more pages.
+  const nextAfter = typeof git.next_after === "string" && git.next_after ? git.next_after : null;
+  const hasMore = nextAfter !== null;
+  const contributorsMatching =
+    isClientFiltered && !hasMore ? mergedRows.length : totalUnfilteredMatching;
+
+  const startEpoch = parseUtcEpochSeconds(axisStart);
+  const endEpoch = parseUtcEpochSeconds(axisEnd);
+  const axis = Object.freeze({
+    start: axisStart,
+    end: axisEnd,
+    startLabel: startEpoch !== null ? formatUtcMonthYear(startEpoch) : null,
+    endLabel: endEpoch !== null ? formatUtcMonthYear(endEpoch) : null,
+    unit: axisUnit,
+    bucketCount: timeline.length || bucketCount,
+  });
+
+  const summary = Object.freeze({
+    contributorsTotal,
+    contributorsMatching,
+    contributorsActive30d,
+    commitsInScope: commitsWindow,
+    commitsDefault,
+    commitsAll,
+    timeframeLabel: formatActiveSpan(axisStart, axisEnd),
+  });
+
+  const selectedRow =
+    resolveSelectedContributor(mergedRows, requestedSelectedId) ?? mergedRows[0] ?? null;
+  const selectedId = selectedRow?.id ?? null;
+
+  const defaultBranch =
+    typeof git.default_branch === "string" && git.default_branch.trim()
+      ? git.default_branch.trim()
+      : typeof git.served_ref === "string" && git.served_ref.trim()
+        ? git.served_ref.trim()
+        : null;
+  const shallow = git.shallow === true;
+  const shallowSince =
+    typeof git.shallow_since === "string" && git.shallow_since.trim()
+      ? git.shallow_since.trim().slice(0, 10)
+      : null;
+
+  const status = mergedRows.length === 0 && commitsWindow === 0 && !q.trim() ? "empty" : "ready";
+
+  return Object.freeze({
+    status,
+    errorMessage: null,
+    errorRetryable: false,
+    isGithub,
+    window: windowVal,
+    scope: scopeVal,
+    defaultBranch,
+    sort: requestedSort,
+    q,
+    includeBots,
+    includeCoauthors,
+    shallow,
+    shallowSince,
+    truncated: progress?.truncated === true || git.truncated === true,
+    freshness,
+    githubNotice,
+    summary,
+    axis,
+    timeline: Object.freeze(timeline),
+    rows: mergedRows,
+    pagination: Object.freeze({
+      hasMore,
+      nextAfter,
+      loadedCount: mergedRows.length,
+      totalMatching: contributorsMatching,
+      scannedCount: unfilteredMerged.length,
+      clientFiltered: isClientFiltered,
+    }),
+    selectedId,
+    selectedRow,
+  });
+}
+
+/**
+ * Describe the in-app Contributor Profile detail panel from the selected directory row, the
+ * on-demand `/api/git/contributor` detail snapshot, and optional targeted GitHub snapshot.
+ *
+ * @param {MergedContributorRow | null | undefined} selectedRow
+ * @param {unknown} gitDetailSnapshot
+ * @param {unknown} ghProfileSnapshot
+ * @param {{
+ *   shortCommit?: (commit: string) => string,
+ *   detailLoading?: boolean,
+ *   detailError?: unknown,
+ *   identitiesExpanded?: boolean,
+ *   formatInteger?: (n: number) => string,
+ * }} [options]
+ * @returns {ContributorProfileDescription}
+ */
+export function describeContributorProfile(
+  selectedRow,
+  gitDetailSnapshot,
+  ghProfileSnapshot,
+  options = {},
+) {
+  const fmtCommit = options.shortCommit ?? ((/** @type {string} */ value) => value);
+  const emptyFacts = Object.freeze({
+    company: null,
+    location: null,
+    website: null,
+    memberSince: null,
+    publicRepos: null,
+    followers: null,
+  });
+  const emptyIdentities = Object.freeze({
+    count: 0,
+    gitIds: Object.freeze([]),
+    label: "",
+    loaded: false,
+    items: Object.freeze([]),
+  });
+  const emptyMetrics = Object.freeze({
+    commitsScope: 0,
+    commitsDefault: null,
+    commitsAll: null,
+    coauthoredCommits: 0,
+    shareLabel: "0%",
+    firstCommitLabel: null,
+    lastCommitLabel: null,
+    lastActiveEpoch: null,
+    pulls: null,
+  });
+  const emptyAreas = Object.freeze({
+    loading: false,
+    items: Object.freeze([]),
+    commitsScanned: 0,
+    truncated: false,
+    unavailableReason: null,
+  });
+
+  if (!selectedRow) {
+    return Object.freeze({
+      status: "empty",
+      errorMessage: null,
+      errorRetryable: false,
+      id: null,
+      name: "",
+      login: null,
+      isBot: false,
+      unlinked: true,
+      avatarUrl: null,
+      avatarUrlLarge: null,
+      githubProfileUrl: null,
+      bio: null,
+      facts: emptyFacts,
+      identities: emptyIdentities,
+      metrics: emptyMetrics,
+      areas: emptyAreas,
+      recentCommits: Object.freeze([]),
+      recentPulls: Object.freeze([]),
+    });
+  }
+
+  const detail =
+    gitDetailSnapshot && typeof gitDetailSnapshot === "object"
+      ? /** @type {Record<string, unknown>} */ (gitDetailSnapshot)
+      : null;
+  const detailContrib =
+    detail?.contributor && typeof detail.contributor === "object"
+      ? /** @type {Record<string, unknown>} */ (detail.contributor)
+      : null;
+  const detailProgress =
+    detail?.progress && typeof detail.progress === "object"
+      ? /** @type {Record<string, unknown>} */ (detail.progress)
+      : null;
+  const detailIndexing = detailProgress?.state === "indexing";
+
+  const { profilesByLower, pullsByLower } = parseGitHubSnapshot(ghProfileSnapshot);
+  const lowerLogin = selectedRow.login ? selectedRow.login.toLowerCase() : null;
+  const ghProfile =
+    (lowerLogin !== null ? profilesByLower.get(lowerLogin) : undefined) ?? selectedRow.profile;
+  const ghPulls =
+    (lowerLogin !== null ? pullsByLower.get(lowerLogin) : undefined) ?? selectedRow.pulls;
+
+  const login = ghProfile?.login ?? selectedRow.login;
+  const name = ghProfile?.name || selectedRow.name;
+  const avatarUrl = ghProfile?.avatarUrl ?? selectedRow.avatarUrl;
+  const avatarUrlLarge = ghProfile?.avatarUrlLarge ?? selectedRow.avatarUrlLarge ?? avatarUrl;
+  const isBot = selectedRow.isBot || Boolean(ghProfile?.isBot);
+  const githubProfileUrl =
+    ghProfile?.htmlUrl ??
+    (login ? safeHttpsUrl(`https://github.com/${encodeURIComponent(login)}`) : null);
+
+  const websiteUrl = ghProfile?.websiteUrl ?? null;
+  const memberEpoch = parseUtcEpochSeconds(ghProfile?.createdAt);
+  const facts = Object.freeze({
+    company: ghProfile?.company ?? null,
+    location: ghProfile?.location ?? null,
+    website: websiteUrl
+      ? Object.freeze({ url: websiteUrl, label: formatWebsiteLabel(websiteUrl) })
+      : null,
+    memberSince: memberEpoch !== null ? formatUtcMonthYear(memberEpoch) : null,
+    publicRepos: ghProfile?.publicRepos ?? null,
+    followers: ghProfile?.followers ?? null,
+  });
+
+  // Identities transparency (only reveals raw emails when detail returned `identities` for `include_identities=1`).
+  const rawIdentities = Array.isArray(detailContrib?.identities) ? detailContrib.identities : [];
+  /** @type {Readonly<{contributorId: string, name: string, email: string | null, commits: number}>[]} */
+  const identityItems = [];
+  for (const raw of rawIdentities) {
+    if (!raw || typeof raw !== "object") {
+      continue;
+    }
+    const item = /** @type {Record<string, unknown>} */ (raw);
+    const cid = typeof item.contributor_id === "string" ? item.contributor_id : "";
+    const iname = typeof item.name === "string" && item.name.trim() ? item.name.trim() : name;
+    const email = typeof item.email === "string" && item.email.trim() ? item.email.trim() : null;
+    const commits = Math.max(0, Math.trunc(Number(item.commits) || 0));
+    identityItems.push(Object.freeze({ contributorId: cid, name: iname, email, commits }));
+  }
+  const identityCount = Math.max(
+    selectedRow.gitIds.length,
+    selectedRow.emailsCount,
+    identityItems.length,
+    1,
+  );
+  const identityWord = identityCount === 1 ? "Git author identity" : "Git author identities";
+  const identityLabel = selectedRow.unlinked
+    ? `${identityCount} unlinked ${identityWord}`
+    : identityCount > 1
+      ? `${identityCount} ${identityWord} merged via GitHub`
+      : `1 ${identityWord} linked via GitHub`;
+
+  const identities = Object.freeze({
+    count: identityCount,
+    gitIds: selectedRow.gitIds,
+    label: identityLabel,
+    loaded: identityItems.length > 0,
+    items: Object.freeze(identityItems),
+  });
+
+  const commitsDefault =
+    typeof detailContrib?.commits_default === "number" &&
+    Number.isFinite(detailContrib.commits_default)
+      ? Math.max(0, Math.trunc(detailContrib.commits_default))
+      : null;
+  const commitsAll =
+    typeof detailContrib?.commits_all === "number" && Number.isFinite(detailContrib.commits_all)
+      ? Math.max(0, Math.trunc(detailContrib.commits_all))
+      : null;
+  const firstEpoch = parseUtcEpochSeconds(
+    typeof detailContrib?.first_commit_at === "string"
+      ? detailContrib.first_commit_at
+      : selectedRow.firstCommitAt,
+  );
+  const lastIso =
+    typeof detailContrib?.last_commit_at === "string"
+      ? detailContrib.last_commit_at
+      : selectedRow.lastCommitAt;
+  const lastEpoch = parseUtcEpochSeconds(lastIso);
+
+  const metrics = Object.freeze({
+    commitsScope: selectedRow.commits,
+    commitsDefault,
+    commitsAll,
+    coauthoredCommits:
+      typeof detailContrib?.coauthored_commits === "number"
+        ? Math.max(selectedRow.coauthoredCommits, Math.trunc(detailContrib.coauthored_commits))
+        : selectedRow.coauthoredCommits,
+    shareLabel: selectedRow.shareLabel,
+    firstCommitLabel: firstEpoch !== null ? formatUtcDay(firstEpoch) : null,
+    lastCommitLabel: lastEpoch !== null ? formatUtcDay(lastEpoch) : null,
+    lastActiveEpoch: lastEpoch,
+    pulls: ghPulls,
+  });
+
+  // Top touched areas.
+  const rawAreas = Array.isArray(detail?.areas) ? detail.areas : [];
+  let maxAreaCommits = 0;
+  for (const raw of rawAreas) {
+    if (raw && typeof raw === "object") {
+      const c = Math.max(
+        0,
+        Math.trunc(Number(/** @type {Record<string, unknown>} */ (raw).commits) || 0),
+      );
+      if (c > maxAreaCommits) {
+        maxAreaCommits = c;
+      }
+    }
+  }
+  const areaItems = Object.freeze(
+    rawAreas
+      .filter((raw) => raw && typeof raw === "object")
+      .map((raw) => {
+        const rec = /** @type {Record<string, unknown>} */ (raw);
+        const path = typeof rec.path === "string" && rec.path ? rec.path : "(root)";
+        const commits = Math.max(0, Math.trunc(Number(rec.commits) || 0));
+        const share = typeof rec.share === "number" && Number.isFinite(rec.share) ? rec.share : 0;
+        const sharePct = Math.round(share * 100);
+        const barPct =
+          commits === 0 || maxAreaCommits === 0
+            ? 0
+            : Math.max(6, Math.round((commits / maxAreaCommits) * 100));
+        return Object.freeze({ path, commits, sharePct, barPct });
+      }),
+  );
+  const areas = Object.freeze({
+    loading: !detail || detailIndexing || options.detailLoading === true,
+    items: areaItems,
+    commitsScanned: Math.max(0, Math.trunc(Number(detail?.areas_commits_scanned) || 0)),
+    truncated: detail?.areas_truncated === true,
+    unavailableReason:
+      typeof detail?.areas_unavailable_reason === "string" && detail.areas_unavailable_reason
+        ? detail.areas_unavailable_reason
+        : null,
+  });
+
+  // Recent commits linking to `/commit/<sha>`.
+  const rawCommits = Array.isArray(detail?.recent_commits) ? detail.recent_commits : [];
+  /** @type {ContributorProfileDescription["recentCommits"][number][]} */
+  const recentCommits = [];
+  for (const raw of rawCommits) {
+    if (!raw || typeof raw !== "object") {
+      continue;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (raw);
+    const id = typeof rec.id === "string" ? rec.id.trim() : "";
+    const href = safeRelativeHref(rec.href) ?? (id ? `/commit/${encodeURIComponent(id)}` : null);
+    if (!id || !href) {
+      continue;
+    }
+    const shortId = fmtCommit(id);
+    const title = typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : shortId;
+    const updatedAt = typeof rec.updated_at === "string" ? rec.updated_at : null;
+    recentCommits.push(
+      Object.freeze({
+        id,
+        shortId,
+        href,
+        title,
+        updatedAt,
+        updatedEpoch: parseUtcEpochSeconds(updatedAt),
+      }),
+    );
+  }
+
+  // Recent pull requests from targeted `GET /api/plugin/github/contributors?login=...`.
+  const ghObj =
+    ghProfileSnapshot && typeof ghProfileSnapshot === "object"
+      ? /** @type {Record<string, unknown>} */ (ghProfileSnapshot)
+      : null;
+  const rawPulls = Array.isArray(ghObj?.recent_pulls) ? ghObj.recent_pulls : [];
+  /** @type {ContributorProfileDescription["recentPulls"][number][]} */
+  const recentPulls = [];
+  for (const raw of rawPulls) {
+    if (!raw || typeof raw !== "object") {
+      continue;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (raw);
+    const number = Math.trunc(Number(rec.number) || 0);
+    const href = safeRelativeHref(rec.href) ?? (number > 0 ? `/pull/${number}` : null);
+    if (number <= 0 || !href) {
+      continue;
+    }
+    const title =
+      typeof rec.title === "string" && rec.title.trim()
+        ? rec.title.trim()
+        : `Pull request #${number}`;
+    const state = typeof rec.state === "string" && rec.state ? rec.state : "open";
+    const updatedAt = typeof rec.updated_at === "string" ? rec.updated_at : null;
+    const mergedAt = typeof rec.merged_at === "string" ? rec.merged_at : null;
+    let readinessObj = null;
+    if (rec.readiness && typeof rec.readiness === "object") {
+      const r = /** @type {Record<string, unknown>} */ (rec.readiness);
+      const label = typeof r.label === "string" && r.label.trim() ? r.label.trim() : "";
+      if (label) {
+        readinessObj = Object.freeze({
+          verdict: typeof r.verdict === "string" ? r.verdict : "",
+          tone: typeof r.tone === "string" ? r.tone : "attention",
+          label,
+        });
+      }
+    }
+    recentPulls.push(
+      Object.freeze({
+        number,
+        title,
+        state,
+        href,
+        updatedAt,
+        updatedEpoch: parseUtcEpochSeconds(updatedAt),
+        mergedAt,
+        readiness: readinessObj,
+      }),
+    );
+  }
+
+  let status = /** @type {ContributorProfileDescription["status"]} */ ("ready");
+  /** @type {string | null} */
+  let errorMessage = null;
+  let errorRetryable = false;
+  if (options.detailError && !detail) {
+    status = "error";
+    errorMessage = "Could not load contributor activity details.";
+    errorRetryable = true;
+  } else if (detailIndexing || (options.detailLoading === true && !detail)) {
+    status = "loading";
+  }
+
+  return Object.freeze({
+    status,
+    errorMessage,
+    errorRetryable,
+    id: selectedRow.id,
+    name,
+    login,
+    isBot,
+    unlinked: selectedRow.unlinked,
+    avatarUrl,
+    avatarUrlLarge,
+    githubProfileUrl,
+    bio: ghProfile?.bio ?? null,
+    facts,
+    identities,
+    metrics,
+    areas,
+    recentCommits: Object.freeze(recentCommits),
+    recentPulls: Object.freeze(recentPulls),
+  });
+}

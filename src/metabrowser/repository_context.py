@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import configparser
 import os
 import re
 import stat
 from pathlib import Path
-from typing import NamedTuple, TypedDict
+from typing import TYPE_CHECKING, NamedTuple, TypedDict
 from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from metabrowser.directory_content import DirectoryRef
 
 # Keep first-paint repository discovery bounded even for corrupt metadata.
 MAX_GIT_POINTER_BYTES = 4 * 1024
@@ -122,6 +126,22 @@ def is_checkout_root(root: Path) -> bool:
         return (root / ".git").exists()
     except OSError:
         return False
+
+
+async def offers_git_repo_root(directory: DirectoryRef) -> bool:
+    """Offer a root-only Git folder view when *directory* is a Git repository's root.
+
+    Returns ``False`` for any subfolder (``directory.parts`` non-empty), ``True`` for a
+    pinned Git revision root (mirror or checkout ``--ref``, where ``filesystem_root`` is
+    ``None``), and checks :func:`is_checkout_root` off the event loop for filesystem roots.
+    """
+
+    if directory.parts:
+        return False
+    root = directory.filesystem_root
+    if root is None:
+        return True
+    return await asyncio.to_thread(is_checkout_root, root)
 
 
 def find_git_root(start: Path) -> Path | None:
