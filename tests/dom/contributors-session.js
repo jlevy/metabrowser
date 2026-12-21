@@ -959,9 +959,17 @@ async function main() {
       path: "",
       fragment: "contributor=gh:OctoAlice",
     });
+    const preferredContributorsTab = sandbox.MetabrowserSourceLineAnchors.preferredView({
+      path: "",
+      fragment: "contributors",
+    });
     const preferredSubfolder = sandbox.MetabrowserSourceLineAnchors.preferredView({
       path: "src",
       fragment: "contributor=gh:OctoAlice",
+    });
+    const preferredSubfolderTab = sandbox.MetabrowserSourceLineAnchors.preferredView({
+      path: "src",
+      fragment: "contributors",
     });
 
     const header = doc.createElement("div");
@@ -1110,7 +1118,9 @@ async function main() {
       step: "shared projections and mountCounterpart view routing",
       preferredView: {
         rootContributor: preferredContributors,
+        rootContributors: preferredContributorsTab,
         subfolderContributor: preferredSubfolder,
+        subfolderContributors: preferredSubfolderTab,
       },
       counterpart: {
         fetches: counterpartFetches,
@@ -1231,7 +1241,7 @@ async function main() {
             return makeResponse(200, {
               ...SAMPLE_GIT_ENV,
               next_after: "cursor-p2",
-              complete: false,
+              complete: true,
               totals: { ...SAMPLE_GIT_ENV.totals, contributors_total: 5, contributors_matching: 5 },
             });
           }
@@ -1456,6 +1466,461 @@ async function main() {
           githubCalls: localGithubCalls.length,
           noticeCount: localNoticeCount,
           rowCount: localRowCount,
+        },
+      });
+    } finally {
+      globalThis.window = prevWindow;
+      globalThis.document = prevDocument;
+    }
+  }
+
+  // ── Step 4: Regression coverage (A1 Layer 1 pagination, A2 runProjection re-entrancy & cold-load race, A3 deep link & identities reset, A4 cold POST errors, A5 client-filtered pagination, A7 16-ID cap) ──
+  {
+    const coldGh = {
+      state: "absent",
+      reason: "not_cached",
+      freshness: "absent",
+      source: "https://github.com/octo/demo",
+      reader: null,
+      revision: null,
+      refreshing: false,
+      last_refresh: null,
+      attributions_by_oid: {},
+      attributions_by_git_id: {},
+      profiles: {},
+      pulls_by_login: {},
+      pulls_limited: false,
+      recent_pulls: [],
+    };
+
+    // A1: Layer 1 ready page (`complete: true` + non-null `next_after`) reports `hasMore: true`.
+    const layer1Page = {
+      ...SAMPLE_GIT_ENV,
+      rows: SAMPLE_GIT_ROWS.slice(0, 2),
+      next_after: "v1:gen-1:2",
+      complete: true,
+      totals: {
+        ...SAMPLE_GIT_ENV.totals,
+        contributors_total: 60,
+        contributors_matching: 60,
+      },
+    };
+    const a1Desc = model.describeContributorsView(layer1Page, null, {}, { isGithub: false });
+
+    // A4: Cold-cache POST HTTP 500 and HTTP 429 `too_many` errors surface `githubNotice`.
+    const err500 = Object.assign(new Error("POST failed (500)"), { status: 500, code: null });
+    const err429 = Object.assign(new Error("POST failed (429)"), { status: 429, code: "too_many" });
+    const a4Notice500 = model.describeContributorsView(
+      layer1Page,
+      coldGh,
+      {},
+      { isGithub: true, ghError: err500 },
+    ).githubNotice;
+    const a4Notice429 = model.describeContributorsView(
+      layer1Page,
+      coldGh,
+      {},
+      { isGithub: true, ghError: err429 },
+    ).githubNotice;
+
+    // A5: Client-side `@login` filter with `hasMore: true` keeps loaded/total counts honest.
+    const a5Desc = model.describeContributorsView(
+      layer1Page,
+      { ...coldGh, state: "current", profiles: { ZaraDev: { login: "ZaraDev", name: "Zara" } } },
+      { q: "@zaradev" },
+      { isGithub: true, clientFilterQuery: true },
+    );
+
+    // A7: Merging > 16 local Git emails sorts `gitIds` by highest commits first and caps detail IDs at 16.
+    const prolificRows = Array.from({ length: 20 }, (_, i) => {
+      const idx = i + 1;
+      const hex = String(idx).padStart(12, "0");
+      return {
+        ...SAMPLE_GIT_ROWS[0],
+        id: `git:${hex}`,
+        title: `Prolific ${idx}`,
+        actor: {
+          name: `Prolific ${idx}`,
+          login: null,
+          avatar_url: null,
+          is_bot: false,
+          contributor_id: `git:${hex}`,
+        },
+        commits: idx * 2,
+        sample_commit_oid: String(idx).padStart(40, "a"),
+      };
+    });
+    const prolificGh = {
+      ...SAMPLE_GH_SNAPSHOT,
+      attributions_by_git_id: Object.fromEntries(prolificRows.map((r) => [r.id, "ProlificDev"])),
+      profiles: {
+        ProlificDev: {
+          login: "ProlificDev",
+          name: "Prolific Developer",
+          avatar_url: null,
+          avatar_url_large: null,
+          is_bot: false,
+          stale: false,
+        },
+      },
+    };
+    const prolificMerged = model.mergeGitAndGitHubContributors(prolificRows, prolificGh, {
+      totalWindowCommits: 500,
+    });
+    const cappedDetailIds = model.capDetailGitIds(prolificMerged[0].gitIds);
+
+    // A2 (SDK): Re-entrant `refresh(otherOpts)` inside start notification + `AbortError` isolation.
+    const sdkDoc = createMiniDocument();
+    const sdkSandbox = createSdkSandbox({ document: sdkDoc });
+    const reentrantStore = sdkSandbox.MetabrowserObjectStore.createObjectStore();
+    const invokedBatches = [];
+    reentrantStore.registerProjection("reentrant-proj", () => ({
+      scope: "revision",
+      read: async () => ({ initial: true }),
+      refresh: async (opts) => {
+        invokedBatches.push(opts?.batch ?? "none");
+        if (opts?.abortNow) {
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          throw err;
+        }
+        return { batch: opts?.batch ?? "none" };
+      },
+    }));
+    const reentrantHandle = reentrantStore.projection({ name: "reentrant-proj" });
+    await turn();
+    let triggeredReentrant = false;
+    const unsubReentrant = reentrantHandle.subscribe(() => {
+      if (!triggeredReentrant && reentrantHandle.freshness() === "refreshing") {
+        triggeredReentrant = true;
+        void reentrantHandle.refresh({ batch: "b" });
+      }
+    });
+    await reentrantHandle.refresh({ batch: "a" });
+    await new Promise((r) => setTimeout(r, 15));
+    await turn();
+    unsubReentrant();
+    const reentrantWinner = reentrantHandle.get()?.batch ?? null;
+    await reentrantHandle.refresh({ batch: "abort", abortNow: true }).catch(() => {});
+    await turn();
+    const abortPoisonedError = reentrantHandle.error();
+    const abortFreshness = reentrantHandle.freshness();
+    reentrantHandle.release();
+
+    // A2 + A3 + A5 + A7 (Mounted view): Cold-cache direct mount with `#contributor=gh%3ABobGH`,
+    // fallback selection resetting `identitiesExpanded`, client-filtered pagination copy, and
+    // capped 16-ID `/api/git/contributor` request.
+    const doc = createMiniDocument();
+    const sandbox = createSdkSandbox({
+      document: doc,
+      METABROWSER_REPOSITORY_CONTEXT: {
+        owner: "octo",
+        name: "demo",
+        host: "github.com",
+        served_prefix: "",
+      },
+    });
+    const prevWindow = globalThis.window;
+    const prevDocument = globalThis.document;
+    globalThis.window = sandbox;
+    globalThis.document = doc;
+    try {
+      const storeApi = sandbox.MetabrowserObjectStore;
+      const store = storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-cold", repository: "github.com/octo/demo" }),
+      });
+      const coldOid1 = "1111111111111111111111111111111111111111";
+      const coldOid2 = "2222222222222222222222222222222222222222";
+      const coldRows = [
+        {
+          ...SAMPLE_GIT_ROWS[0],
+          id: "git:111111111111",
+          title: "Alice",
+          sample_commit_oid: coldOid1,
+        },
+        {
+          ...SAMPLE_GIT_ROWS[1],
+          id: "git:222222222222",
+          title: "Bob",
+          sample_commit_oid: coldOid2,
+        },
+      ];
+      const postLog = [];
+      let abortedPosts = 0;
+      let ghResolved = false;
+      const detailUrls = [];
+
+      const enrichedGh = {
+        ...SAMPLE_GH_SNAPSHOT,
+        attributions_by_oid: { [coldOid1]: "AliceGH", [coldOid2]: "BobGH" },
+        attributions_by_git_id: {
+          "git:111111111111": "AliceGH",
+          "git:222222222222": "BobGH",
+        },
+        profiles: {
+          AliceGH: { login: "AliceGH", name: "Alice GitHub", stale: false },
+          BobGH: { login: "BobGH", name: "Bob GitHub", stale: false },
+          ZaraDev: { login: "ZaraDev", name: "Zara Dev", stale: false },
+        },
+      };
+
+      storeApi.registerPulseProjections(store, {
+        fetch: async (url, init) => {
+          const u = String(url);
+          const method = init?.method ?? "GET";
+          if (u.startsWith("/api/git/contributors")) {
+            const parsedUrl = new URL(u, "http://localhost");
+            const qParam = parsedUrl.searchParams.get("q") ?? "";
+            if (qParam.toLowerCase().includes("alice")) {
+              return makeResponse(200, {
+                ...SAMPLE_GIT_ENV,
+                rows: [coldRows[0]],
+                next_after: null,
+                complete: true,
+                totals: {
+                  ...SAMPLE_GIT_ENV.totals,
+                  contributors_total: 60,
+                  contributors_matching: 1,
+                },
+              });
+            }
+            return makeResponse(200, {
+              ...SAMPLE_GIT_ENV,
+              rows: coldRows,
+              next_after: "v1:gen-1:2",
+              complete: true,
+              totals: {
+                ...SAMPLE_GIT_ENV.totals,
+                contributors_total: 60,
+                contributors_matching: 60,
+              },
+            });
+          }
+          if (u.startsWith("/api/git/contributor?")) {
+            detailUrls.push(u);
+            return makeResponse(200, {
+              ...SAMPLE_GIT_DETAIL,
+              contributor: {
+                ...SAMPLE_GIT_DETAIL.contributor,
+                identities: u.includes("include_identities=1")
+                  ? [
+                      {
+                        contributor_id: "git:222222222222",
+                        name: "Bob",
+                        email: "bob@example.test",
+                        commits: 3,
+                      },
+                    ]
+                  : [],
+              },
+            });
+          }
+          if (u.startsWith("/api/plugin/github/contributors-refresh") && method === "POST") {
+            const body = JSON.parse(String(init.body));
+            const entry = { body, aborted: false };
+            postLog.push(entry);
+            init.signal?.addEventListener("abort", () => {
+              entry.aborted = true;
+              abortedPosts += 1;
+            });
+            await new Promise((r) => setTimeout(r, 15));
+            if (init.signal?.aborted) {
+              const err = new Error("Aborted");
+              err.name = "AbortError";
+              throw err;
+            }
+            ghResolved = true;
+            return makeResponse(200, { refresh: "not_due", contributors: enrichedGh });
+          }
+          if (u.startsWith("/api/plugin/github/contributors")) {
+            return makeResponse(200, ghResolved ? enrichedGh : coldGh);
+          }
+          return makeResponse(404, {});
+        },
+        gitPollIntervalMs: 5,
+        metadataPollIntervalMs: 5,
+      });
+
+      const container = doc.createElement("div");
+      doc.body.append(container);
+      const viewMb = Object.assign(Object.create(sandbox.metabrowser), {
+        objects: store,
+        navigation: {
+          current: () => ({ path: "", fragment: "contributor=gh%3ABobGH" }),
+          open: async () => {},
+          openRoute: () => true,
+        },
+        viewState: {
+          subscribeActive: (_el, fn) => {
+            fn(true);
+            return () => {};
+          },
+        },
+        mountCounterpart: async () => null,
+      });
+
+      const handle = await viewMod.renderContributorsView(container, { path: "" }, viewMb, {
+        isGithub: true,
+        pagePath: "/view/",
+        debounceMs: 0,
+      });
+      await handle.ready;
+      await new Promise((r) => setTimeout(r, 60));
+      await turn();
+
+      const ghProj = store.projection({ name: "github-contributors" });
+      const coldGhState = ghProj.get()?.state ?? null;
+      const coldGhFreshness = ghProj.freshness();
+      const coldGhError = ghProj.error()?.message ?? null;
+      ghProj.release();
+
+      const deepLinkSelected =
+        container
+          .querySelector(".folder-contributors-profile")
+          ?.getAttribute("data-selected-contributor") ?? null;
+      const mergedRowIds = container
+        .querySelectorAll(".folder-contributors-item")
+        .map((el) => el.getAttribute("data-contributor-id"));
+
+      // Expand Bob's identities disclosure, then filter to "Alice" -> fallback must reset disclosure!
+      const bobToggle = container.querySelector(".folder-contributors-identities-toggle");
+      assert.ok(bobToggle, "expected Bob identities toggle");
+      bobToggle.click();
+      await new Promise((r) => setTimeout(r, 20));
+      await turn();
+
+      const searchInput = container.querySelector(".folder-contributors-search");
+      assert.ok(searchInput, "expected search input");
+      searchInput.value = "Alice";
+      searchInput.dispatchEvent({ type: "input" });
+      await new Promise((r) => setTimeout(r, 20));
+      await turn();
+
+      const fallbackSelected =
+        container
+          .querySelector(".folder-contributors-profile")
+          ?.getAttribute("data-selected-contributor") ?? null;
+      const fallbackIdentitiesExpanded =
+        container
+          .querySelector(".folder-contributors-identities-toggle")
+          ?.getAttribute("aria-expanded") ?? null;
+      const leakedAliceIdentities = detailUrls.some(
+        (u) => u.includes("git%3A111111111111") && u.includes("include_identities=1"),
+      );
+
+      // A5: Client-filtered `@zaradev` search with `hasMore` shows honest loaded/total copy!
+      searchInput.value = "@zaradev";
+      searchInput.dispatchEvent({ type: "input" });
+      await new Promise((r) => setTimeout(r, 20));
+      await turn();
+      const clientFilterEmptyText =
+        container.querySelector(".folder-contributors-empty")?.textContent ?? null;
+      const clientFilterPaginationText =
+        container.querySelector(".folder-contributors-pagination-count")?.textContent ?? null;
+
+      handle.dispose();
+
+      // A7: Verify mounted view caps >16 merged gitIds to 16 on `/api/git/contributor`.
+      const capStore = storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-cap", repository: "github.com/octo/demo" }),
+      });
+      const capDetailIdsRequested = [];
+      storeApi.registerPulseProjections(capStore, {
+        fetch: async (url) => {
+          const u = String(url);
+          if (u.startsWith("/api/git/contributors")) {
+            return makeResponse(200, {
+              ...SAMPLE_GIT_ENV,
+              rows: prolificRows,
+              next_after: null,
+              complete: true,
+              totals: {
+                ...SAMPLE_GIT_ENV.totals,
+                contributors_total: 20,
+                contributors_matching: 20,
+              },
+            });
+          }
+          if (u.startsWith("/api/git/contributor?")) {
+            const idParam = new URL(u, "http://localhost").searchParams.get("id") ?? "";
+            capDetailIdsRequested.push(idParam.split(",").filter(Boolean));
+            return makeResponse(200, SAMPLE_GIT_DETAIL);
+          }
+          if (u.startsWith("/api/plugin/github/contributors")) {
+            return makeResponse(200, prolificGh);
+          }
+          return makeResponse(404, {});
+        },
+        gitPollIntervalMs: 5,
+        metadataPollIntervalMs: 5,
+      });
+      const capContainer = doc.createElement("div");
+      doc.body.append(capContainer);
+      const capHandle = await viewMod.renderContributorsView(
+        capContainer,
+        { path: "" },
+        Object.assign(Object.create(viewMb), {
+          objects: capStore,
+          navigation: {
+            current: () => ({ path: "", fragment: "" }),
+            open: async () => {},
+            openRoute: () => true,
+          },
+        }),
+        { isGithub: true, pagePath: "/view/", debounceMs: 0 },
+      );
+      await capHandle.ready;
+      await new Promise((r) => setTimeout(r, 30));
+      await turn();
+      capHandle.dispose();
+
+      steps.push({
+        step: "regressions A1-A7: Layer 1 pagination, cold-cache race, deep link & identities reset, cold POST errors, client filter pagination, 16-ID detail cap",
+        layer1Pagination: {
+          nextAfter: a1Desc.pagination.nextAfter,
+          hasMore: a1Desc.pagination.hasMore,
+        },
+        coldCacheDirectMount: {
+          totalPosts: postLog.length,
+          abortedPosts,
+          postSpeculative: postLog[0]?.body?.speculative === true,
+          postOidCount: postLog[0]?.body?.sample_oids?.length ?? 0,
+          ghState: coldGhState,
+          ghFreshness: coldGhFreshness,
+          ghError: coldGhError,
+          mergedRowIds,
+          deepLinkSelected,
+        },
+        reentrantRunProjection: {
+          invokedBatches,
+          reentrantWinner,
+          abortPoisonedError,
+          abortFreshness,
+        },
+        fallbackIdentitiesReset: {
+          fallbackSelected,
+          fallbackIdentitiesExpanded,
+          leakedAliceIdentities,
+        },
+        coldPostErrors: {
+          http500: a4Notice500,
+          http429: a4Notice429,
+        },
+        clientFilterPagination: {
+          modelPagination: a5Desc.pagination,
+          emptyText: clientFilterEmptyText,
+          paginationText: clientFilterPaginationText,
+        },
+        detailIdCap: {
+          mergedGitIdsTotal: prolificMerged[0].gitIds.length,
+          topGitId: prolificMerged[0].gitIds[0],
+          cappedLength: cappedDetailIds.length,
+          allRequestsWithinCap:
+            capDetailIdsRequested.length > 0 &&
+            capDetailIdsRequested.every((ids) => ids.length >= 1 && ids.length <= 16),
+          finalRequestedIdCount:
+            capDetailIdsRequested[capDetailIdsRequested.length - 1]?.length ?? 0,
+          requestedTopId: capDetailIdsRequested[capDetailIdsRequested.length - 1]?.[0] ?? null,
         },
       });
     } finally {

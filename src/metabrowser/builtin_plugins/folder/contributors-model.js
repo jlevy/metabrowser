@@ -25,10 +25,12 @@ export const CONTRIBUTOR_SORTS = Object.freeze([
   Object.freeze({ id: "name", label: "Name", githubOnly: false }),
 ]);
 
-// Matches `CONTRIBUTORS_DEFAULT_LIMIT` on `/api/git/contributors` and avoids any 100-row cap.
+// Matches `PULSE_CONTRIBUTORS_DEFAULT_LIMIT` in `src/metabrowser/settings.py` and avoids any 100-row cap.
 export const CONTRIBUTORS_PAGE_LIMIT = 50;
 // Matches `CONTRIBUTOR_PROFILE_BATCH_SIZE` in `src/metabrowser/settings.py`.
 export const CONTRIBUTORS_ENRICH_BATCH_SIZE = 20;
+// Matches `MAX_CONTRIBUTOR_DETAIL_IDS` in `src/metabrowser/git/pulse.py`.
+export const MAX_CONTRIBUTOR_DETAIL_IDS = 16;
 
 const FULL_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 
@@ -202,6 +204,8 @@ const AUTO_HOLD_OUTCOMES = new Set([
  *     nextAfter: string | null,
  *     loadedCount: number,
  *     totalMatching: number,
+ *     scannedCount: number,
+ *     clientFiltered: boolean,
  *   }>,
  *   selectedId: string | null,
  *   selectedRow: MergedContributorRow | null,
@@ -837,6 +841,7 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
    *   groupKey: string,
    *   login: string | null,
    *   gitIds: Set<string>,
+   *   gitIdCommits: Map<string, number>,
    *   gitNames: Set<string>,
    *   latestGitName: string,
    *   latestGitEpoch: number,
@@ -915,6 +920,7 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
         groupKey,
         login: canonicalLogin,
         gitIds: new Set(),
+        gitIdCommits: new Map(),
         gitNames: new Set(),
         latestGitName: rawName,
         latestGitEpoch: lastEpoch,
@@ -936,6 +942,7 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
     }
     if (rawId.startsWith("git:")) {
       group.gitIds.add(rawId);
+      group.gitIdCommits.set(rawId, (group.gitIdCommits.get(rawId) ?? 0) + commits);
     }
     group.gitNames.add(rawName);
     if (lastEpoch >= group.latestGitEpoch) {
@@ -987,7 +994,16 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
       continue;
     }
     const id = login ? `gh:${login}` : group.groupKey;
-    const gitIds = Object.freeze([...group.gitIds].sort());
+    const gitIds = Object.freeze(
+      [...group.gitIds].sort((a, b) => {
+        const cb = group.gitIdCommits.get(b) ?? 0;
+        const ca = group.gitIdCommits.get(a) ?? 0;
+        if (cb !== ca) {
+          return cb - ca;
+        }
+        return a.localeCompare(b);
+      }),
+    );
     const gitNames = Object.freeze([...group.gitNames]);
     const name = profile?.name || group.latestGitName || login || "Contributor";
     const avatarUrl = profile?.avatarUrl ?? group.fallbackAvatarUrl;
@@ -1215,6 +1231,23 @@ export function resolveSelectedContributor(rows, selectedId) {
 }
 
 /**
+ * Cap merged local Git IDs sent to `/api/git/contributor` to `MAX_CONTRIBUTOR_DETAIL_IDS`,
+ * preserving `gitIds`'s highest-commit-first priority order so prolific contributors with > 16
+ * historical emails never fail profile detail loading with HTTP 400.
+ *
+ * @param {readonly string[]} gitIds
+ * @param {number} [maxIds]
+ * @returns {readonly string[]}
+ */
+export function capDetailGitIds(gitIds, maxIds = MAX_CONTRIBUTOR_DETAIL_IDS) {
+  if (!Array.isArray(gitIds) || gitIds.length === 0) {
+    return Object.freeze([]);
+  }
+  const cap = Math.max(1, Math.trunc(maxIds));
+  return gitIds.length <= cap ? gitIds : Object.freeze(gitIds.slice(0, cap));
+}
+
+/**
  * Describe the full `Contributors` (`C`) view model from the Git contributors directory snapshot
  * (plus any loaded pagination pages), cached GitHub enrichment snapshot, and current UI state.
  *
@@ -1281,33 +1314,40 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
     actionLabel: null,
   });
   if (isGithub && !ghHasData && options.pinStale !== true) {
-    if (gh && gh.refreshing !== true) {
-      const failureKind = NOTICE_FAILURE_OUTCOMES.has(ghOutcome)
-        ? ghOutcome
-        : NOTICE_FAILURE_OUTCOMES.has(ghReason)
-          ? ghReason
-          : "";
-      if (failureKind === "rate_limited") {
-        githubNotice = Object.freeze({
-          show: true,
-          severity: "warning",
-          message: ghMessage ?? "GitHub rate limit reached; showing local Git contributors.",
-          actionLabel: "Retry",
-        });
-      } else if (failureKind) {
-        githubNotice = Object.freeze({
-          show: true,
-          severity: "error",
-          message:
-            ghMessage ?? "Could not load GitHub contributor profiles; showing local Git data.",
-          actionLabel: "Retry",
-        });
-      }
-    } else if (options.ghError) {
+    const failureKind =
+      gh && gh.refreshing !== true
+        ? NOTICE_FAILURE_OUTCOMES.has(ghOutcome)
+          ? ghOutcome
+          : NOTICE_FAILURE_OUTCOMES.has(ghReason)
+            ? ghReason
+            : ""
+        : "";
+    if (failureKind === "rate_limited") {
+      githubNotice = Object.freeze({
+        show: true,
+        severity: "warning",
+        message: ghMessage ?? "GitHub rate limit reached; showing local Git contributors.",
+        actionLabel: "Retry",
+      });
+    } else if (failureKind) {
       githubNotice = Object.freeze({
         show: true,
         severity: "error",
-        message: "Could not load GitHub contributor profiles; showing local Git data.",
+        message: ghMessage ?? "Could not load GitHub contributor profiles; showing local Git data.",
+        actionLabel: "Retry",
+      });
+    } else if (options.ghError) {
+      const errObj =
+        typeof options.ghError === "object" && options.ghError !== null
+          ? /** @type {{status?: unknown, code?: unknown}} */ (options.ghError)
+          : null;
+      const isRateLimited = errObj?.status === 429 || errObj?.code === "too_many";
+      githubNotice = Object.freeze({
+        show: true,
+        severity: isRateLimited ? "warning" : "error",
+        message: isRateLimited
+          ? "GitHub rate limit reached; showing local Git contributors."
+          : "Could not load GitHub contributor profiles; showing local Git data.",
         actionLabel: "Retry",
       });
     }
@@ -1347,6 +1387,8 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
     nextAfter: null,
     loadedCount: 0,
     totalMatching: 0,
+    scannedCount: 0,
+    clientFiltered: false,
   });
 
   /**
@@ -1497,28 +1539,36 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
       ? git.rows
       : [];
 
-  const mergedRows = mergeGitAndGitHubContributors(rawRows, gh, {
+  const isClientFiltered = options.clientFilterQuery === true && Boolean(q.trim());
+  const unfilteredMerged = mergeGitAndGitHubContributors(rawRows, gh, {
     totalWindowCommits: commitsWindow,
     includeBots,
     sort: requestedSort,
-    query: q,
-    clientFilterQuery: options.clientFilterQuery === true,
     bucketCount: timeline.length || bucketCount,
     timelineBuckets: timeline,
     formatInteger: fmt,
   });
+  const mergedRows = isClientFiltered
+    ? Object.freeze(
+        unfilteredMerged
+          .filter((row) => matchesContributorQuery(row, q))
+          .map((row, idx) => Object.freeze({ ...row, rank: idx + 1 })),
+      )
+    : unfilteredMerged;
 
-  const mergedDelta = Math.max(0, rawRows.length - mergedRows.length);
-  const contributorsTotal = Math.max(
-    mergedRows.length,
-    contributorsTotalRaw - (options.clientFilterQuery ? 0 : mergedDelta),
+  const mergedDelta = Math.max(0, rawRows.length - unfilteredMerged.length);
+  const contributorsTotal = Math.max(unfilteredMerged.length, contributorsTotalRaw - mergedDelta);
+  const totalUnfilteredMatching = Math.max(
+    unfilteredMerged.length,
+    contributorsMatchingRaw - mergedDelta,
   );
-  const contributorsMatching = options.clientFilterQuery
-    ? mergedRows.length
-    : Math.max(mergedRows.length, contributorsMatchingRaw - mergedDelta);
 
+  // Layer 1 (`GitContributorsResponse`) sets `complete: true` on every `ready` page (meaning the
+  // index is ready, not that pagination is exhausted); `next_after !== null` signals more pages.
   const nextAfter = typeof git.next_after === "string" && git.next_after ? git.next_after : null;
-  const hasMore = git.complete === false && nextAfter !== null;
+  const hasMore = nextAfter !== null;
+  const contributorsMatching =
+    isClientFiltered && !hasMore ? mergedRows.length : totalUnfilteredMatching;
 
   const startEpoch = parseUtcEpochSeconds(axisStart);
   const endEpoch = parseUtcEpochSeconds(axisEnd);
@@ -1585,6 +1635,8 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
       nextAfter,
       loadedCount: mergedRows.length,
       totalMatching: contributorsMatching,
+      scannedCount: unfilteredMerged.length,
+      clientFiltered: isClientFiltered,
     }),
     selectedId,
     selectedRow,

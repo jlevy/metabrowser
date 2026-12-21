@@ -319,7 +319,7 @@
       return "table";
     }
     const frag = typeof target.fragment === "string" ? target.fragment : "";
-    if (!target.path && /^contributor=[^&]+/.test(frag)) {
+    if (!target.path && (frag === "contributors" || /^contributor=[^&]+/.test(frag))) {
       return /** @type {"source" | "table"} */ (/** @type {unknown} */ ("contributors"));
     }
     return null;
@@ -4676,6 +4676,7 @@
       proj.epoch += 1;
       proj.inFlight = null;
       proj.inFlightIsRefresh = false;
+      proj.inFlightOptionsKey = null;
       idleProjectionKeys.delete(proj.key);
       if (activeProjections.get(proj.key) === proj) {
         activeProjections.delete(proj.key);
@@ -4746,6 +4747,7 @@
           proj.error = null;
           proj.inFlight = null;
           proj.inFlightIsRefresh = false;
+          proj.inFlightOptionsKey = null;
           proj.source.onInvalidate?.();
           if (proj.refs > 0) {
             proj.invalidatedWhileHeld = true;
@@ -5242,6 +5244,16 @@
       notifyProjection(proj);
     }
 
+    /** @param {unknown} error @returns {boolean} */
+    function isAbortError(error) {
+      return Boolean(
+        error &&
+          typeof error === "object" &&
+          "name" in error &&
+          /** @type {{name?: unknown}} */ (error).name === "AbortError",
+      );
+    }
+
     /** @param {ActiveProjection} proj @param {boolean} forceRefresh @param {unknown} [refreshOptions] */
     function runProjection(proj, forceRefresh, refreshOptions) {
       const hasDistinctRefresh = typeof proj.source.refresh === "function";
@@ -5274,24 +5286,46 @@
       const hadValue = proj.value !== undefined;
       proj.freshness = hadValue ? "refreshing" : "pending";
       proj.error = null;
-      notifyProjection(proj);
 
       const runner = isRefresh
         ? /** @type {(options?: unknown) => unknown} */ (proj.source.refresh)
         : proj.source.read;
 
-      const task = Promise.resolve()
-        .then(() => (isRefresh ? runner(refreshOptions) : runner()))
+      /** @type {Promise<unknown>} */
+      let task;
+      const clearFlight = () => {
+        if (proj.inFlight === task) {
+          proj.inFlight = null;
+          proj.inFlightIsRefresh = false;
+          proj.inFlightOptionsKey = null;
+        }
+      };
+
+      task = Promise.resolve()
+        .then(() => {
+          if (proj.epoch !== runEpoch || activeProjections.get(proj.key) !== proj) {
+            return undefined;
+          }
+          return isRefresh ? runner(refreshOptions) : runner();
+        })
         .then(
           (result) => {
             if (proj.epoch !== runEpoch || activeProjections.get(proj.key) !== proj) {
               return undefined;
             }
+            clearFlight();
             applyProjectionSnapshot(proj, result);
             return result;
           },
           (error) => {
             if (proj.epoch !== runEpoch || activeProjections.get(proj.key) !== proj) {
+              throw error;
+            }
+            clearFlight();
+            if (isAbortError(error)) {
+              proj.error = null;
+              proj.freshness = proj.value !== undefined ? "stale" : "absent";
+              notifyProjection(proj);
               throw error;
             }
             proj.error = error;
@@ -5300,16 +5334,13 @@
             throw error;
           },
         )
-        .finally(() => {
-          if (proj.inFlight === task) {
-            proj.inFlight = null;
-            proj.inFlightIsRefresh = false;
-            proj.inFlightOptionsKey = null;
-          }
-        });
+        .finally(clearFlight);
+      // Record the active flight BEFORE notifying subscribers so re-entrant `refresh()` calls
+      // coalesce or supersede cleanly instead of racing ahead of this run.
       proj.inFlight = task;
       proj.inFlightIsRefresh = isRefresh;
       proj.inFlightOptionsKey = isRefresh ? optionsKey : null;
+      notifyProjection(proj);
       return task;
     }
 

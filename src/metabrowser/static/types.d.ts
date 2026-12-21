@@ -1111,8 +1111,8 @@ type MetabrowserSourceLineAnchorsRuntime = Readonly<{
   parse(fragment: string | null | undefined): Readonly<{ start: number; end: number }> | null;
   /**
    * Resolve a navigation target's addressed view. Returns `"source"` or `"table"` (and at runtime
-   * `"contributors"` for root `#contributor=...` fragments, forwarded unchanged through `app.js`
-   * without widening its legacy JSDoc signature).
+   * `"contributors"` for root `#contributors` and `#contributor=...` fragments, forwarded unchanged
+   * through `app.js` without widening its legacy JSDoc signature).
    */
   preferredView(target: MetabrowserNavigationTarget | null | undefined): "source" | "table" | null;
   refresh(root: ParentNode, loaded: { content_truncated?: boolean }): void;

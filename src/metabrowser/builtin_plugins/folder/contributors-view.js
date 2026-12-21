@@ -9,6 +9,7 @@
 import {
   CONTRIBUTOR_WINDOWS,
   CONTRIBUTORS_PAGE_LIMIT,
+  capDetailGitIds,
   collectEnrichmentTargets,
   describeContributorProfile,
   describeContributorsView,
@@ -16,6 +17,7 @@ import {
   hasGitHubQueryMatch,
   isGitHubEnrichmentHeld,
   parseContributorFragment,
+  resolveSelectedContributor,
 } from "./contributors-model.js";
 
 const FIRST_PAINT_WAIT_MS = 100;
@@ -193,6 +195,8 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   let includeCoauthors = false;
   /** @type {string | null} */
   let selectedId = readCurrentFragmentContributor();
+  /** @type {string | null} */
+  let renderedSelectedId = null;
   let identitiesExpanded = false;
   let disposed = false;
   let claimedCounterpart = false;
@@ -203,6 +207,8 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   let searchDebounceTimer = null;
   /** @type {string | null} */
   let lastAutoEnrichSig = null;
+  /** @type {Set<string>} */
+  const batchedEnrichOids = new Set();
   /** @type {Set<string>} */
   const attemptedUnlinkedOids = new Set();
 
@@ -639,7 +645,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       }
       return;
     }
-    const idParam = selectedRow.gitIds.join(",");
+    const idParam = capDetailGitIds(selectedRow.gitIds).join(",");
     const params = {
       id: idParam,
       scope: activeScope,
@@ -663,8 +669,9 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
    * the selected contributor on GitHub repositories, fetching their `recent_pulls` and profile.
    *
    * @param {import("./contributors-model.js").MergedContributorRow | null} selectedRow
+   * @param {boolean} pinStale
    */
-  function syncTargetedGitHubHandle(selectedRow) {
+  function syncTargetedGitHubHandle(selectedRow, pinStale) {
     const login = isGithub && selectedRow?.login ? selectedRow.login : "";
     if (!login) {
       if (targetedGhHandle) {
@@ -674,16 +681,25 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         targetedGhHandle = null;
         targetedGhLogin = "";
       }
-      // If unlinked on GitHub with a valid sample OID not yet queried, trigger one targeted lookup.
+      // If unlinked on GitHub with a valid sample OID not yet queried or covered by the
+      // speculative batch, trigger one targeted lookup once no GitHub fetch is in flight.
       if (
         isGithub &&
         ghHandle &&
+        !pinStale &&
         selectedRow?.unlinked &&
         selectedRow.sampleCommitOid &&
+        !batchedEnrichOids.has(selectedRow.sampleCommitOid) &&
         !attemptedUnlinkedOids.has(selectedRow.sampleCommitOid)
       ) {
+        const ghFreshness = ghHandle.freshness();
         const ghSnap = ghHandle.get();
-        if (ghSnap && !isGitHubEnrichmentHeld(ghSnap)) {
+        if (
+          ghFreshness !== "refreshing" &&
+          ghFreshness !== "pending" &&
+          ghSnap &&
+          !isGitHubEnrichmentHeld(ghSnap)
+        ) {
           const rec = /** @type {Record<string, unknown>} */ (ghSnap);
           const byOid =
             rec.attributions_by_oid && typeof rec.attributions_by_oid === "object"
@@ -728,11 +744,13 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
    * @param {boolean} updateHistory
    */
   function selectContributor(id, updateHistory) {
-    if (selectedId === id) {
+    if (selectedId === id && renderedSelectedId === id) {
       return;
     }
     selectedId = id;
-    identitiesExpanded = false;
+    if (renderedSelectedId !== id) {
+      identitiesExpanded = false;
+    }
     if (updateHistory && typeof mb.navigation?.open === "function") {
       void mb.navigation
         .open(
@@ -779,6 +797,9 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       btn.className = "btn";
       btn.textContent = notice.actionLabel;
       btn.addEventListener("click", () => {
+        lastAutoEnrichSig = null;
+        batchedEnrichOids.clear();
+        attemptedUnlinkedOids.clear();
         const targets = collectEnrichmentTargets(rawRows, null);
         void ghHandle
           .refresh({
@@ -1125,13 +1146,27 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     if (desc.rows.length === 0 && desc.q.trim()) {
       const emptyItem = doc.createElement("li");
       emptyItem.className = "folder-contributors-empty";
-      emptyItem.textContent = `No contributors matching "${desc.q.trim()}".`;
+      if (desc.pagination.hasMore && desc.pagination.clientFiltered) {
+        const scanned = desc.pagination.scannedCount;
+        const loadedLabel =
+          scanned === 1
+            ? "1 loaded contributor"
+            : `first ${mb.formatInteger(scanned)} loaded contributors`;
+        emptyItem.textContent = `No matches for "${desc.q.trim()}" in the ${loadedLabel}.`;
+      } else {
+        emptyItem.textContent = `No contributors matching "${desc.q.trim()}".`;
+      }
       listEl.replaceChildren(emptyItem);
     }
 
     // Server pagination controls.
     if (desc.pagination.hasMore) {
-      paginationText.textContent = `Showing ${mb.formatInteger(desc.pagination.loadedCount)} of ${mb.formatInteger(desc.pagination.totalMatching)} contributors`;
+      if (desc.pagination.clientFiltered) {
+        const matchWord = desc.pagination.loadedCount === 1 ? "match" : "matches";
+        paginationText.textContent = `Showing ${mb.formatInteger(desc.pagination.loadedCount)} ${matchWord} across first ${mb.formatInteger(desc.pagination.scannedCount)} of ${mb.formatInteger(desc.pagination.totalMatching)} contributors`;
+      } else {
+        paginationText.textContent = `Showing ${mb.formatInteger(desc.pagination.loadedCount)} of ${mb.formatInteger(desc.pagination.totalMatching)} contributors`;
+      }
       loadMoreBtn.disabled = loadingMore;
       paginationRow.hidden = false;
     } else {
@@ -1642,10 +1677,13 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       : null;
 
     // Trigger bounded speculative GitHub enrichment once per unresolved batch (never on local-only).
+    const ghFreshness = ghHandle?.freshness() ?? "absent";
     if (
       isGithub &&
       ghHandle &&
       !pinStale &&
+      ghFreshness !== "refreshing" &&
+      ghFreshness !== "pending" &&
       rawRows.length > 0 &&
       ghSnap &&
       !isGitHubEnrichmentHeld(ghSnap)
@@ -1657,6 +1695,9 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
           const batchSig = JSON.stringify(targets);
           if (batchSig !== lastAutoEnrichSig) {
             lastAutoEnrichSig = batchSig;
+            for (const oid of targets.sampleOids) {
+              batchedEnrichOids.add(oid);
+            }
             void ghHandle
               .refresh({
                 sample_oids: [...targets.sampleOids],
@@ -1754,11 +1795,25 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     paintTimelineBand(desc);
     paintDirectory(desc);
 
-    if (desc.selectedRow) {
+    // Preserve unresolved explicit selections (such as `#contributor=gh:<login>` before GitHub
+    // enrichment or pagination arrives), while letting `null` or matched `git:<hash>` selections
+    // upgrade to the canonical merged contributor ID.
+    const matchedSelectedRow = selectedId
+      ? resolveSelectedContributor(desc.rows, selectedId)
+      : null;
+    if (desc.selectedRow && (selectedId === null || matchedSelectedRow !== null)) {
       selectedId = desc.selectedRow.id;
     }
+    // Always close the opt-in identities disclosure when the rendered contributor changes
+    // (including fallback across filter/window updates) so `include_identities=1` is never
+    // requested for a fallback person without an explicit click.
+    const nextRenderedId = desc.selectedRow?.id ?? null;
+    if (renderedSelectedId !== null && nextRenderedId !== renderedSelectedId) {
+      identitiesExpanded = false;
+    }
+    renderedSelectedId = nextRenderedId;
     syncDetailHandle(desc.selectedRow);
-    syncTargetedGitHubHandle(desc.selectedRow);
+    syncTargetedGitHubHandle(desc.selectedRow, pinStale);
 
     const detailSnap = detailHandle?.get() ?? null;
     const detailError = detailHandle
@@ -1904,6 +1959,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         return false;
       }
       lastAutoEnrichSig = null;
+      batchedEnrichOids.clear();
       attemptedUnlinkedOids.clear();
       /** @type {Promise<unknown>[]} */
       const jobs = [];

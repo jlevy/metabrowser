@@ -557,6 +557,29 @@ try {
     );
   });
 
+  // ── 4b. Direct URL navigation to `/view/#contributors` opens Contributors directly (A6) ──
+  await navigate("about:blank");
+  assert.ok(
+    await d.waitFor(`location.href === "about:blank"`, budgets.nav * 1000),
+    "did not unload GitHub page before direct #contributors navigation",
+  );
+  await within("direct_hash_nav", budgets.nav, () => navigate(`${githubBase}/view/#contributors`));
+  await reach(
+    "github_direct_hash_ready",
+    `(() => {
+      const m = ${MEASURE_CONTRIBUTORS};
+      return Boolean(
+        m &&
+        m.counterpartHref === "https://github.com/octo/demo/graphs/contributors" &&
+        m.rows.length >= 2
+      );
+    })()`,
+  );
+  const directHashTab = await d.evaluate(
+    `document.querySelector(".preview-pane > .tab-bar > .tab-btn.active")?.dataset.tab ?? null`,
+  );
+  assert.equal(directHashTab, "contributors");
+
   // ── 5. GitHub repo subfolder (`/view/src/`): NOT offered & ZERO contributors assets/APIs ──
   await navigate("about:blank");
   assert.ok(
@@ -593,7 +616,7 @@ try {
     `subfolder made unexpected contributors asset/API requests: ${JSON.stringify(subfolderContribReqs)}`,
   );
 
-  // ── 6. Local-only Git repo (`/view/`): Contributors works offline with 0 GitHub calls & 0 notices ──
+  // ── 6. Local-only Git repo (`/view/`): Contributors works offline with 0 GitHub calls, 0 notices, & real Layer 1 Load more pagination (A1) ──
   await navigate("about:blank");
   assert.ok(
     await d.waitFor(`location.href === "about:blank"`, budgets.nav * 1000),
@@ -613,10 +636,58 @@ try {
     "local_contributors_ready",
     `(() => {
       const m = ${MEASURE_CONTRIBUTORS};
-      return Boolean(m && m.rowCount >= 3 && m.commitHrefs.length >= 1);
+      const pag = document.querySelector(".folder-contributors-pagination");
+      return Boolean(m && m.rowCount === 50 && m.commitHrefs.length >= 1 && pag && !pag.hidden);
     })()`,
   );
   await d.frames(2);
+  const localPage1 = await d.evaluate(`(() => ({
+    rowCount: document.querySelectorAll(".folder-contributors-row").length,
+    paginationHidden: document.querySelector(".folder-contributors-pagination")?.hidden ?? true,
+    paginationText: document.querySelector(".folder-contributors-pagination-count")?.textContent?.trim() ?? null,
+  }))()`);
+  assert.equal(localPage1.rowCount, 50, `expected 50 rows on page 1, got ${localPage1.rowCount}`);
+  assert.equal(
+    localPage1.paginationHidden,
+    false,
+    "Load more row must be visible on live Layer 1 page 1",
+  );
+  assert.equal(localPage1.paginationText, "Showing 50 of 54 contributors");
+
+  let localPagination = null;
+  await within("local_load_more", budgets.interact, async () => {
+    await d.evaluate(`document.querySelector(".folder-contributors-load-more")?.click()`);
+    assert.ok(
+      await d.waitFor(
+        `(() => {
+          const rows = document.querySelectorAll(".folder-contributors-row").length;
+          const pag = document.querySelector(".folder-contributors-pagination");
+          return rows === 54 && Boolean(pag?.hidden);
+        })()`,
+        budgets.interact * 1000,
+      ),
+      "clicking Load more did not fetch page 2 from live Layer 1 /api/git/contributors",
+    );
+    await d.frames(2);
+    const afterCursorFetched = recordedUrls.some(
+      (u) =>
+        u.startsWith(localGitBase) && u.includes("/api/git/contributors") && u.includes("after="),
+    );
+    assert.ok(
+      afterCursorFetched,
+      "expected Load more to fetch /api/git/contributors with after= cursor",
+    );
+    localPagination = {
+      page1Count: localPage1.rowCount,
+      page2Count: await d.evaluate(`document.querySelectorAll(".folder-contributors-row").length`),
+      paginationTextBefore: localPage1.paginationText,
+      paginationHiddenAfter: await d.evaluate(
+        `document.querySelector(".folder-contributors-pagination")?.hidden ?? false`,
+      ),
+      afterCursorFetched,
+    };
+  });
+
   const localMeasured = await d.evaluate(MEASURE_CONTRIBUTORS);
   assert.equal(localMeasured.noticeCount, 0, "local-only Contributors should render zero notices");
   assert.ok(
@@ -683,8 +754,10 @@ try {
     paneOverflowPx: dark.paneOverflowPx,
   };
   report.avatarPreserved = avatarPreserved;
+  report.directHashTab = directHashTab;
   report.subfolderTabs = subfolderTabs;
   report.plainTabs = plainTabs;
+  report.localPagination = localPagination;
   report.localRowCount = localMeasured.rowCount;
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 } catch (error) {

@@ -198,7 +198,9 @@ $ node tests/dom/contributors-session.js
       "step": "shared projections and mountCounterpart view routing",
       "preferredView": {
         "rootContributor": "contributors",
-        "subfolderContributor": null
+        "rootContributors": "contributors",
+        "subfolderContributor": null,
+        "subfolderContributors": null
       },
       "counterpart": {
         "fetches": [
@@ -281,6 +283,75 @@ $ node tests/dom/contributors-session.js
         "githubCalls": 0,
         "noticeCount": 0,
         "rowCount": 4
+      }
+    },
+    {
+      "step": "regressions A1-A7: Layer 1 pagination, cold-cache race, deep link & identities reset, cold POST errors, client filter pagination, 16-ID detail cap",
+      "layer1Pagination": {
+        "nextAfter": "v1:gen-1:2",
+        "hasMore": true
+      },
+      "coldCacheDirectMount": {
+        "totalPosts": 1,
+        "abortedPosts": 0,
+        "postSpeculative": true,
+        "postOidCount": 2,
+        "ghState": "current",
+        "ghFreshness": "current",
+        "ghError": null,
+        "mergedRowIds": [
+          "gh:AliceGH",
+          "gh:BobGH"
+        ],
+        "deepLinkSelected": "gh:BobGH"
+      },
+      "reentrantRunProjection": {
+        "invokedBatches": [
+          "b",
+          "abort"
+        ],
+        "reentrantWinner": "b",
+        "abortPoisonedError": null,
+        "abortFreshness": "stale"
+      },
+      "fallbackIdentitiesReset": {
+        "fallbackSelected": "gh:AliceGH",
+        "fallbackIdentitiesExpanded": "false",
+        "leakedAliceIdentities": false
+      },
+      "coldPostErrors": {
+        "http500": {
+          "show": true,
+          "severity": "error",
+          "message": "Could not load GitHub contributor profiles; showing local Git data.",
+          "actionLabel": "Retry"
+        },
+        "http429": {
+          "show": true,
+          "severity": "warning",
+          "message": "GitHub rate limit reached; showing local Git contributors.",
+          "actionLabel": "Retry"
+        }
+      },
+      "clientFilterPagination": {
+        "modelPagination": {
+          "hasMore": true,
+          "nextAfter": "v1:gen-1:2",
+          "loadedCount": 0,
+          "totalMatching": 60,
+          "scannedCount": 2,
+          "clientFiltered": true
+        },
+        "emptyText": "No matches for \"@zaradev\" in the first 2 loaded contributors.",
+        "paginationText": "Showing 0 matches across first 2 of 60 contributors"
+      },
+      "detailIdCap": {
+        "mergedGitIdsTotal": 20,
+        "topGitId": "git:000000000020",
+        "cappedLength": 16,
+        "allRequestsWithinCap": true,
+        "finalRequestedIdCount": 16,
+        "requestedTopId": "git:000000000020"
       }
     }
   ]

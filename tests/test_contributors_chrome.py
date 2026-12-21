@@ -23,6 +23,7 @@ import subprocess
 import sys
 import time
 from contextlib import ExitStack
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,7 @@ _PHASE_BUDGETS_S: dict[str, float] = {
     "nav": 15.0,
     "github_overview_enriched": 25.0,
     "github_contributors_ready": 25.0,
+    "github_direct_hash_ready": 25.0,
     "interact": 15.0,
     "subfolder_ready": 20.0,
     "local_ready": 20.0,
@@ -73,10 +75,11 @@ _PHASE_BUDGETS_S: dict[str, float] = {
 _NODE_START_EXIT_S = 10.0
 _MEASUREMENT_BUDGET_S = (
     _PHASE_BUDGETS_S["chrome"]
-    + _PHASE_BUDGETS_S["nav"] * 4
+    + _PHASE_BUDGETS_S["nav"] * 5
     + _PHASE_BUDGETS_S["github_overview_enriched"]
     + _PHASE_BUDGETS_S["github_contributors_ready"]
-    + _PHASE_BUDGETS_S["interact"] * 3
+    + _PHASE_BUDGETS_S["github_direct_hash_ready"]
+    + _PHASE_BUDGETS_S["interact"] * 4
     + _PHASE_BUDGETS_S["subfolder_ready"]
     + _PHASE_BUDGETS_S["local_ready"]
     + _PHASE_BUDGETS_S["local_contributors_ready"]
@@ -130,7 +133,9 @@ def _populate_common_files(root: Path) -> None:
     (root / "docs" / "guide.md").write_text("# Guide\n\nHello.\n", encoding="utf-8")
 
 
-def _build_git_repo(root: Path, *, github_remote: str | None) -> dict[str, str]:
+def _build_git_repo(
+    root: Path, *, github_remote: str | None, extra_authors: int = 0
+) -> dict[str, str]:
     """Create a multi-week Git repo with two Alice emails, Bob (unlinked), and a bot."""
     _populate_common_files(root)
     _git(root, "init", "-q", "--initial-branch=trunk", ".")
@@ -234,6 +239,40 @@ def _build_git_repo(root: Path, *, github_remote: str | None) -> dict[str, str]:
         )
         oids[key] = _git(root, "rev-parse", "HEAD")
 
+    if extra_authors > 0:
+        base_epoch = int(datetime(2026, 8, 5, 12, 0, tzinfo=UTC).timestamp())
+        stream_lines: list[str] = []
+        for idx in range(1, extra_authors + 1):
+            ts = base_epoch + idx * 3600
+            ident = f"Extra Author {idx:02d} <extra{idx:02d}@local.example> {ts} +0000"
+            msg = f"Add extra note {idx:02d}"
+            body = f"extra {idx:02d}"
+            stream_lines.append("commit refs/heads/trunk")
+            stream_lines.append(f"author {ident}")
+            stream_lines.append(f"committer {ident}")
+            stream_lines.append(f"data {len(msg.encode('utf-8'))}")
+            stream_lines.append(msg)
+            if idx == 1:
+                stream_lines.append("from refs/heads/trunk^0")
+            stream_lines.append("M 100644 inline docs/extra.txt")
+            stream_lines.append(f"data {len(body.encode('utf-8'))}")
+            stream_lines.append(body)
+        base_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        subprocess.run(
+            ["git", "-C", str(root), "fast-import", "--quiet"],
+            input="\n".join(stream_lines) + "\n",
+            check=True,
+            capture_output=True,
+            text=True,
+            env={
+                **base_env,
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "HOME": str(root.parent),
+            },
+        )
+        _git(root, "reset", "--hard", "-q", "HEAD")
+
     _git(root, "tag", "v1.0.0")
     if github_remote:
         _git(root, "update-ref", "refs/remotes/origin/trunk", "HEAD")
@@ -316,7 +355,8 @@ def test_contributors_tab_profile_alignment_and_isolation_in_chrome(
     plain_root = tmp_path / "plain-folder"
 
     gh_oids = _build_git_repo(github_root, github_remote="https://github.com/octo/demo.git")
-    _build_git_repo(local_root, github_remote=None)
+    # 4 base authors + 50 extra authors = 54 > PULSE_CONTRIBUTORS_DEFAULT_LIMIT (50) for live pagination.
+    _build_git_repo(local_root, github_remote=None, extra_authors=50)
     _populate_common_files(plain_root)
 
     alice_node = contributor_user_node(
@@ -467,4 +507,12 @@ def test_contributors_tab_profile_alignment_and_isolation_in_chrome(
     }
     assert "contributors" not in payload["subfolderTabs"]
     assert "contributors" not in payload["plainTabs"]
-    assert payload["localRowCount"] >= 3
+    assert payload["directHashTab"] == "contributors"
+    assert payload["localPagination"] == {
+        "page1Count": 50,
+        "page2Count": 54,
+        "paginationTextBefore": "Showing 50 of 54 contributors",
+        "paginationHiddenAfter": True,
+        "afterCursorFetched": True,
+    }
+    assert payload["localRowCount"] == 54

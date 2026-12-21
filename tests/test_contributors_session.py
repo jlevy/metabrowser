@@ -108,7 +108,9 @@ def test_shared_projections_and_counterpart_view_routing(
     step = steps["shared projections and mountCounterpart view routing"]
     assert step["preferredView"] == {
         "rootContributor": "contributors",
+        "rootContributors": "contributors",
         "subfolderContributor": None,
+        "subfolderContributors": None,
     }
     assert step["counterpart"]["defaultHref"] == "https://github.com/octo/demo"
     assert (
@@ -161,3 +163,73 @@ def test_mounted_contributors_view_lifecycle_pagination_disclosure_and_local_onl
     assert step["listenersAddedOnMount"] == 2
     assert step["listenersLeakedAfterDispose"] == 0
     assert step["localOnly"] == {"githubCalls": 0, "noticeCount": 0, "rowCount": 4}
+
+
+def test_review_regressions_pagination_cold_load_deep_link_errors_filter_and_id_cap(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "regressions A1-A7: Layer 1 pagination, cold-cache race, deep link & identities reset, cold POST errors, client filter pagination, 16-ID detail cap"
+    ]
+    # A1: Layer 1 ready page (`complete: true` + non-null `next_after`) exposes `hasMore: true`.
+    assert step["layer1Pagination"] == {"nextAfter": "v1:gen-1:2", "hasMore": True}
+
+    # A2 + A3: Cold-cache direct mount triggers one batch POST (zero aborts) and binds `#contributor=gh:BobGH`.
+    assert step["coldCacheDirectMount"] == {
+        "totalPosts": 1,
+        "abortedPosts": 0,
+        "postSpeculative": True,
+        "postOidCount": 2,
+        "ghState": "current",
+        "ghFreshness": "current",
+        "ghError": None,
+        "mergedRowIds": ["gh:AliceGH", "gh:BobGH"],
+        "deepLinkSelected": "gh:BobGH",
+    }
+    assert step["reentrantRunProjection"] == {
+        "invokedBatches": ["b", "abort"],
+        "reentrantWinner": "b",
+        "abortPoisonedError": None,
+        "abortFreshness": "stale",
+    }
+
+    # A3: Fallback selection after filter change resets `identitiesExpanded` and avoids `include_identities=1`.
+    assert step["fallbackIdentitiesReset"] == {
+        "fallbackSelected": "gh:AliceGH",
+        "fallbackIdentitiesExpanded": "false",
+        "leakedAliceIdentities": False,
+    }
+
+    # A4: Cold-cache POST HTTP 500 and HTTP 429 `too_many` errors surface `githubNotice` with Retry.
+    assert step["coldPostErrors"]["http500"]["show"] is True
+    assert step["coldPostErrors"]["http500"]["severity"] == "error"
+    assert step["coldPostErrors"]["http500"]["actionLabel"] == "Retry"
+    assert step["coldPostErrors"]["http429"]["show"] is True
+    assert step["coldPostErrors"]["http429"]["severity"] == "warning"
+    assert step["coldPostErrors"]["http429"]["actionLabel"] == "Retry"
+
+    # A5: Client-filtered `@login` search with `hasMore: true` never shows "0 of 0".
+    assert step["clientFilterPagination"]["modelPagination"] == {
+        "hasMore": True,
+        "nextAfter": "v1:gen-1:2",
+        "loadedCount": 0,
+        "totalMatching": 60,
+        "scannedCount": 2,
+        "clientFiltered": True,
+    }
+    assert step["clientFilterPagination"]["emptyText"] == (
+        'No matches for "@zaradev" in the first 2 loaded contributors.'
+    )
+    assert step["clientFilterPagination"]["paginationText"] == (
+        "Showing 0 matches across first 2 of 60 contributors"
+    )
+
+    # A7: Merged contributors with > 16 historical emails cap `/api/git/contributor` IDs at 16.
+    assert step["detailIdCap"] == {
+        "mergedGitIdsTotal": 20,
+        "topGitId": "git:000000000020",
+        "cappedLength": 16,
+        "allRequestsWithinCap": True,
+        "finalRequestedIdCount": 16,
+        "requestedTopId": "git:000000000020",
+    }
