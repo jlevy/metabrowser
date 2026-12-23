@@ -31,7 +31,7 @@ import stat
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, get_args
 
 from pydantic import (
     AwareDatetime,
@@ -837,6 +837,40 @@ MAX_PULL_REFRESH_BYTES: Final = 4096
 MAX_REFRESH_MESSAGE_CHARS: Final = 1000
 
 
+type PullDataState = Literal[
+    "object_corrupt",
+    "commits_unavailable",
+    "comparison_too_large",
+    "gh_missing",
+    "gh_stack_missing",
+    "gh_too_old",
+    "not_logged_in",
+    "rate_limited",
+    "not_found_or_private",
+    "network_error",
+    "github_unavailable",
+    "gh_failed",
+    "account_changed",
+    "head_mismatch",
+    "fetch_failed",
+    "refreshing_elsewhere",
+    "lender_missing",
+    "git_failed",
+    "record_too_large",
+    "cache_unwritable",
+    "newer_cache",
+    "unknown_cache",
+    "not_github",
+]
+type RefreshFailureOutcome = PullDataState | Literal["unreadable"]
+type RefreshOutcome = Literal["succeeded"] | RefreshFailureOutcome
+
+REFRESH_FAILURE_OUTCOMES: Final[frozenset[str]] = frozenset(get_args(PullDataState.__value__)) | {
+    "unreadable"
+}
+REFRESH_OUTCOMES: Final[frozenset[str]] = REFRESH_FAILURE_OUTCOMES | {"succeeded"}
+
+
 class PullRefreshStamp(_Model):
     """``succeeded`` or a failure state, why, when GitHub's limit lifts, and when.
 
@@ -846,7 +880,7 @@ class PullRefreshStamp(_Model):
     without lifting GitHub's limit.
     """
 
-    outcome: Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,40}$")]
+    outcome: RefreshOutcome
     message: Annotated[str, StringConstraints(max_length=MAX_REFRESH_MESSAGE_CHARS)] | None = None
     reset_at: Timestamp | None = None
     at: Timestamp
@@ -1038,8 +1072,13 @@ __all__ = [
     "MAX_REFRESH_MESSAGE_CHARS",
     "PULL_RECORD_BLOB_KIND",
     "PULL_RECORD_SCHEMA",
+    "REFRESH_FAILURE_OUTCOMES",
+    "REFRESH_OUTCOMES",
+    "PullDataState",
     "PullObservationSuperseded",
     "PullRefreshStamp",
+    "RefreshFailureOutcome",
+    "RefreshOutcome",
     "RECORD_REFRESH_OP_KIND",
     "RECORD_TIMING_OP_KIND",
     "Reader",

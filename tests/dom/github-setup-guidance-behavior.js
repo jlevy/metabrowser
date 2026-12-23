@@ -28,9 +28,11 @@ for (const name of ["navigation.js", "git-path.js"]) {
     routes,
   );
 }
+const { liveUpdateSdk } = require("./changed-files-tree-fixture.js");
 globalThis.window = {
   MetabrowserGitPath: routes.MetabrowserGitPath,
   MetabrowserNavigationRoute: routes.MetabrowserNavigationRoute,
+  metabrowser: liveUpdateSdk(),
 };
 (async () => {
   const load = (name) =>

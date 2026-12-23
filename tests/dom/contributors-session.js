@@ -723,6 +723,7 @@ const SAMPLE_GIT_DETAIL = {
 };
 
 async function main() {
+  globalThis.window = createSdkSandbox();
   const steps = [];
   const model = await import(pathToFileURL(modelFile).href);
   const viewMod = await import(pathToFileURL(viewFile).href);

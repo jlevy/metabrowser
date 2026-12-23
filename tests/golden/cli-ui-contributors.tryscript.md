@@ -329,7 +329,7 @@ $ node tests/dom/contributors-session.js
         "http429": {
           "show": true,
           "severity": "warning",
-          "message": "GitHub rate limit reached; showing local Git contributors.",
+          "message": "GitHub rate limit reached.",
           "actionLabel": "Retry"
         }
       },

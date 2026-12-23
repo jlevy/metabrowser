@@ -67,7 +67,7 @@ from metabrowser.builtin_plugins.github.pull_list import (
     write_files_refresh,
     write_pull_files,
 )
-from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
+from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp, RefreshOutcome
 from metabrowser.mirror_refresh import MAX_PULL_JOBS, RefreshCoordinator
 from tests.cache_home_fixture import (
     FixtureSource,
@@ -1356,7 +1356,7 @@ def test_absent_file_cache_repairs_a_recent_success_but_preserves_failure_holds(
     home: Path,
     repository: ListedRepository,
     absence: str,
-    outcome: str,
+    outcome: RefreshOutcome,
 ) -> None:
     """A success stamp is not a substitute for readable rows; failures still back off."""
 

@@ -2402,6 +2402,17 @@ type MetabrowserSdk = {
     update(model: MetabrowserOperationalStatus | null): void;
     dispose(): void;
   };
+  REFRESH_OUTCOME_POLICIES: Readonly<Record<RefreshFailureOutcome, RefreshOutcomePolicy>>;
+  isKnownRefreshFailure(outcome: string): outcome is RefreshFailureOutcome;
+  refreshOutcomePolicy(outcome: string): RefreshOutcomePolicy | null;
+  rateLimitText(when: string | null): string;
+  refreshFailureText(
+    outcome: string,
+    own: Readonly<Record<string, string>>,
+    fallback: string,
+  ): string;
+  setupHelp(outcome: string): "install" | "update" | undefined;
+  shouldPauseRefreshWatch(outcome: string): boolean;
   partialNoticeHtml(
     progress: { loaded: string; total: string } | { readout: string },
     position: "top" | "bottom",
@@ -5917,6 +5928,38 @@ declare global {
   type MetabrowserPublicLiveComparisonTransition<
     T extends MetabrowserLiveComparisonItem = MetabrowserLiveComparisonItem,
   > = MetabrowserLiveComparisonTransition<T>;
+  type RefreshFailureOutcome =
+    | "object_corrupt"
+    | "commits_unavailable"
+    | "comparison_too_large"
+    | "gh_missing"
+    | "gh_stack_missing"
+    | "gh_too_old"
+    | "not_logged_in"
+    | "rate_limited"
+    | "not_found_or_private"
+    | "network_error"
+    | "github_unavailable"
+    | "gh_failed"
+    | "account_changed"
+    | "head_mismatch"
+    | "fetch_failed"
+    | "refreshing_elsewhere"
+    | "lender_missing"
+    | "git_failed"
+    | "record_too_large"
+    | "cache_unwritable"
+    | "newer_cache"
+    | "unknown_cache"
+    | "not_github"
+    | "unreadable";
+  type RefreshOutcomePolicy = Readonly<{
+    text: string | null;
+    autoPause: boolean;
+    action: "retry" | "install_gh" | "update_gh" | "none";
+    noticeVisible: boolean;
+    severity: "warning" | "error";
+  }>;
   type MetabrowserOperationalStatus = OperationalStatus;
   type KpressStructuredFence = Readonly<{
     id: string;

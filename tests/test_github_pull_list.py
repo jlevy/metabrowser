@@ -70,6 +70,7 @@ from metabrowser.builtin_plugins.github.pull_list_route import (
 from metabrowser.builtin_plugins.github.pull_prefetch import Item
 from metabrowser.builtin_plugins.github.pull_record import (
     MAX_REFRESH_MESSAGE_CHARS,
+    RefreshOutcome,
     clear_pulls,
 )
 from metabrowser.builtin_plugins.github.refresh_metrics import record_answer
@@ -2039,7 +2040,7 @@ def test_catalog_reconnect_retries_an_early_network_failure_only_once(
     "outcome", ["gh_missing", "not_logged_in", "not_found_or_private", "rate_limited"]
 )
 def test_catalog_reconnect_cannot_bypass_a_non_network_failure(
-    repository: ListedRepository, outcome: str
+    repository: ListedRepository, outcome: RefreshOutcome
 ) -> None:
     write_list_refresh(
         repository.home, repository.slug, "all", PullRefreshStamp(outcome=outcome, at=STAMP)

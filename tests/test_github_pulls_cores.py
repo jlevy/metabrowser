@@ -23,6 +23,7 @@ from metabrowser.builtin_plugins.github.pull_record import (
     PULL_RECORD_BLOB_KIND,
     PullRecord,
     PullRefreshStamp,
+    RefreshOutcome,
 )
 from metabrowser.builtin_plugins.github.pulls import PullDataError
 from metabrowser.builtin_plugins.github.served_pull import (
@@ -745,7 +746,7 @@ def test_the_cores_walk_waits_for_a_backfill_that_is_running_or_due_and_runs_onc
 def test_the_catalog_jobs_written_stamp_says_whether_its_backfill_holds_the_walk(
     pinned_pull: tuple[_Stand, TestClient],
     monkeypatch: pytest.MonkeyPatch,
-    outcome: str,
+    outcome: RefreshOutcome,
     job_running: bool,
     preparation: str,
 ) -> None:

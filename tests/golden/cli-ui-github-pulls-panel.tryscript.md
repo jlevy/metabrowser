@@ -697,13 +697,13 @@ $ node tests/dom/github-pulls-panel-second-session.js
     "newer_cache": {
       "status": "absent",
       "connection": {
-        "text": "Could not refresh the list.",
+        "text": "Saved GitHub data was written by a newer version of Metabrowser.",
         "state": "paused",
         "canRefresh": true
       },
       "operation": {
         "state": "failed",
-        "text": "Could not refresh the list.",
+        "text": "Saved GitHub data was written by a newer version of Metabrowser.",
         "busy": false,
         "action": {
           "label": "Retry",
@@ -715,13 +715,13 @@ $ node tests/dom/github-pulls-panel-second-session.js
     "unknown_cache": {
       "status": "absent",
       "connection": {
-        "text": "Could not refresh the list.",
+        "text": "Saved GitHub data could not be verified for this version of Metabrowser.",
         "state": "paused",
         "canRefresh": true
       },
       "operation": {
         "state": "failed",
-        "text": "Could not refresh the list.",
+        "text": "Saved GitHub data could not be verified for this version of Metabrowser.",
         "busy": false,
         "action": {
           "label": "Retry",
@@ -807,13 +807,13 @@ $ node tests/dom/github-pulls-panel-second-session.js
     "gh_failed": {
       "status": "current",
       "connection": {
-        "text": "Could not refresh the list. Showing the pull requests last loaded.",
+        "text": "GitHub CLI could not complete the request. Showing the pull requests last loaded.",
         "state": "paused",
         "canRefresh": true
       },
       "operation": {
         "state": "degraded",
-        "text": "Could not refresh the list. Showing the pull requests last loaded.",
+        "text": "GitHub CLI could not complete the request. Showing the pull requests last loaded.",
         "busy": false,
         "action": {
           "label": "Retry",
@@ -825,13 +825,13 @@ $ node tests/dom/github-pulls-panel-second-session.js
     "account_changed": {
       "status": "stale",
       "connection": {
-        "text": "Could not refresh the list. Showing the pull requests last loaded.",
+        "text": "Your GitHub CLI account changed. Retry to load with the signed-in account. Showing the pull requests last loaded.",
         "state": "paused",
         "canRefresh": true
       },
       "operation": {
         "state": "degraded",
-        "text": "Could not refresh the list. Showing the pull requests last loaded.",
+        "text": "Your GitHub CLI account changed. Retry to load with the signed-in account. Showing the pull requests last loaded.",
         "busy": false,
         "action": {
           "label": "Retry",

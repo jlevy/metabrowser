@@ -29,7 +29,12 @@ from typing import TYPE_CHECKING, Final, Literal
 
 from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_prefetch, pulls
 from metabrowser.builtin_plugins.github.gh import GhError, gh_graphql
-from metabrowser.builtin_plugins.github.gh_lists import READ_FAILURES, as_dict, asked_repository
+from metabrowser.builtin_plugins.github.gh_lists import (
+    READ_FAILURES,
+    as_dict,
+    asked_repository,
+    refresh_outcome_for_error,
+)
 from metabrowser.builtin_plugins.github.pull_catalog import (
     MAX_CATALOG_MEMBERS,
     CatalogMember,
@@ -558,7 +563,7 @@ async def _prepare(
             if exc.state == "rate_limited" and reset_at is None:
                 reset_at = _rate_limit_retry_at(pulls.utc_now(), pulls_set.core_failure)
             window.failure = PullRefreshStamp(
-                outcome=exc.state,
+                outcome=refresh_outcome_for_error(exc),
                 message=str(exc)[:1000],
                 at=utc_stamp(pulls.utc_now()),
                 reset_at=reset_at,

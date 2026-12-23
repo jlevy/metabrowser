@@ -74,6 +74,13 @@ function liveUpdateSdk() {
     transitionLiveComparison: sandbox.metabrowser.transitionLiveComparison,
     preserveScrollAnchor: sandbox.metabrowser.preserveScrollAnchor,
     anchoredScrollTop: sandbox.metabrowser.anchoredScrollTop,
+    REFRESH_OUTCOME_POLICIES: sandbox.metabrowser.REFRESH_OUTCOME_POLICIES,
+    isKnownRefreshFailure: sandbox.metabrowser.isKnownRefreshFailure,
+    refreshOutcomePolicy: sandbox.metabrowser.refreshOutcomePolicy,
+    rateLimitText: sandbox.metabrowser.rateLimitText,
+    refreshFailureText: sandbox.metabrowser.refreshFailureText,
+    setupHelp: sandbox.metabrowser.setupHelp,
+    shouldPauseRefreshWatch: sandbox.metabrowser.shouldPauseRefreshWatch,
   };
 }
 

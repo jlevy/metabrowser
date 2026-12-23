@@ -55,6 +55,7 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     newer_cache,
     read_list,
     readable_items,
+    refresh_outcome_for_error,
     unknown_cache,
     utc_stamp,
 )
@@ -489,13 +490,14 @@ async def refresh_pull_files(
             reader = f"gh:{login}"
             listed = await _from_github(repository, number, login, slot, generation, known_head)
     except PullDataError as exc:
+        outcome = refresh_outcome_for_error(exc)
         # The job that runs this records the failure as its own (metabrowser.event_log).
-        event_log.current().note_failure(exc.state, str(exc))
+        event_log.current().note_failure(outcome, str(exc))
         if held is not None and exc.state == "rate_limited":
             # This attempt stopped at the already saved hold, before any provider request.
             raise
         stamp = PullRefreshStamp(
-            outcome=exc.state,
+            outcome=outcome,
             message=str(exc)[:_MESSAGE_CHARS],
             reset_at=exc.reset_at or (held.reset_at if held is not None else None),
             at=utc_stamp(pull_list.utc_now()),

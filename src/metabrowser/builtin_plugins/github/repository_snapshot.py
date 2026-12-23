@@ -38,6 +38,7 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     cache_failure_reason,
     cache_unwritable,
     newer_cache,
+    refresh_outcome_for_error,
     unknown_cache,
     utc_stamp,
 )
@@ -293,7 +294,7 @@ def _own_failure_stamp(
     names no path and repeats no output of GitHub's (:class:`.GhError`)."""
 
     return PullRefreshStamp(
-        outcome=exc.state,
+        outcome=refresh_outcome_for_error(exc),
         message=str(exc)[:MAX_REFRESH_MESSAGE_CHARS],
         reset_at=exc.reset_at,
         at=at,

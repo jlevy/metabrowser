@@ -239,17 +239,164 @@ function calleeOf(node) {
 }
 
 /**
+ * Unwrap parens, `as` / non-null assertions, and simple conditional fallbacks to detect
+ * expressions reading a `.last_refresh` property (e.g. `meta?.last_refresh`).
+ * @param {import("typescript").Expression} expr
+ */
+function isLastRefreshAccess(expr) {
+  let node = expr;
+  while (node) {
+    if (
+      ts.isParenthesizedExpression(node) ||
+      ts.isNonNullExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isTypeAssertionExpression(node)
+    ) {
+      node = node.expression;
+      continue;
+    }
+    if (ts.isPropertyAccessExpression(node) && node.name.text === "last_refresh") {
+      return true;
+    }
+    if (
+      ts.isElementAccessExpression(node) &&
+      ts.isStringLiteral(node.argumentExpression) &&
+      node.argumentExpression.text === "last_refresh"
+    ) {
+      return true;
+    }
+    if (ts.isConditionalExpression(node)) {
+      return isLastRefreshAccess(node.whenTrue) || isLastRefreshAccess(node.whenFalse);
+    }
+    if (ts.isBinaryExpression(node)) {
+      const kind = node.operatorToken.kind;
+      if (
+        kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+        kind === ts.SyntaxKind.BarBarToken ||
+        kind === ts.SyntaxKind.QuestionQuestionToken
+      ) {
+        return isLastRefreshAccess(node.right) || isLastRefreshAccess(node.left);
+      }
+    }
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Whether *expr* is either a direct `.last_refresh` read or an identifier bound to one.
+ * @param {import("typescript").Expression} expr
+ * @param {Set<string>} refreshBindings
+ */
+function isRefreshStampExpr(expr, refreshBindings) {
+  let node = expr;
+  while (
+    ts.isParenthesizedExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isTypeAssertionExpression(node)
+  ) {
+    node = node.expression;
+  }
+  if (ts.isIdentifier(node)) {
+    return refreshBindings.has(node.text);
+  }
+  return isLastRefreshAccess(node);
+}
+
+/**
+ * Collect identifiers bound to a `.last_refresh` object inside *tree*.
+ * @param {import("typescript").SourceFile} tree
+ * @returns {Set<string>}
+ */
+function collectRefreshBindings(tree) {
+  /** @type {Set<string>} */
+  const bindings = new Set();
+  /** @param {import("typescript").Node} node */
+  function scan(node) {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      isLastRefreshAccess(node.initializer)
+    ) {
+      bindings.add(node.name.text);
+    }
+    ts.forEachChild(node, scan);
+  }
+  scan(tree);
+  return bindings;
+}
+
+/**
  * @param {string} file
  * @param {object[]} records
  */
 function collect(file, records) {
   const source = readFileSync(file, "utf8");
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const refreshBindings = collectRefreshBindings(tree);
   const lineOf = (/** @type {import("typescript").Node} */ node) =>
     tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
 
   /** @param {import("typescript").Node} node */
   function visit(node) {
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      node.name.text === "message" &&
+      isRefreshStampExpr(node.expression, refreshBindings)
+    ) {
+      records.push({
+        file,
+        line: lineOf(node),
+        kind: "refresh-message",
+        text: node.getText(tree),
+        expressions: [],
+        context: contextOf(node),
+        functions: functionsAround(node),
+        callee: "",
+        caught: false,
+      });
+    } else if (
+      ts.isElementAccessExpression(node) &&
+      ts.isStringLiteral(node.argumentExpression) &&
+      node.argumentExpression.text === "message" &&
+      isRefreshStampExpr(node.expression, refreshBindings)
+    ) {
+      records.push({
+        file,
+        line: lineOf(node),
+        kind: "refresh-message",
+        text: node.getText(tree),
+        expressions: [],
+        context: contextOf(node),
+        functions: functionsAround(node),
+        callee: "",
+        caught: false,
+      });
+    } else if (
+      ts.isVariableDeclaration(node) &&
+      ts.isObjectBindingPattern(node.name) &&
+      node.initializer &&
+      isRefreshStampExpr(node.initializer, refreshBindings)
+    ) {
+      for (const element of node.name.elements) {
+        const key = element.propertyName ?? element.name;
+        if (ts.isIdentifier(key) && key.text === "message") {
+          records.push({
+            file,
+            line: lineOf(element),
+            kind: "refresh-message",
+            text: node.getText(tree),
+            expressions: [],
+            context: contextOf(element),
+            functions: functionsAround(element),
+            callee: "",
+            caught: false,
+          });
+        }
+      }
+    }
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
       records.push({
         file,
