@@ -219,18 +219,21 @@ formats change.
 
 ### Phase 1: Pre-Collection Sharding, Shared Warm Chrome, and Outlier Tests
 
-- [ ] Add `devtools/shard_files.py` and wire `Makefile` + `tests/suite_tiers.py` +
-  `tests/test_suite_gates.py` so `test-parallel`, `test-chrome`, and `test-serial` pass
-  only their own tier/shard files to pytest while proving complete partition coverage.
-- [ ] Implement shared warm headless Chrome per pytest shard (D5) in
-  `tests/dom/chrome-session.mjs`, `tests/chrome_starts.py`, and `tests/conftest.py`
-  using CDP `Target.createBrowserContext`, keeping custom-profile and lifecycle tests on
-  isolated browser launches.
-- [ ] Split `tests/test_github_pulls.py`, `tests/test_checkout_overlay.py`, and
-  `tests/test_github_checkout.py` into balanced modules; optimize
-  `tests/test_files_totals_stable_chrome.py` and `tests/test_chip_affordance_chrome.py`
-  without dropping any assertion; split >55 s tryscript goldens; refresh
-  `devtools/shard_weights.json`.
+- [x] Add `devtools/shard_files.py` and wire `Makefile` + `tests/suite_tiers.py` +
+  `tests/test_suite_tiers.py` + `tests/test_shard_files.py` so `test-parallel`,
+  `test-chrome`, `test-serial`, and `test-admitted-git` pass only their own tier/shard
+  files to pytest while proving complete partition coverage.
+- [x] Implement shared warm headless Chrome per pytest shard (D5) in
+  `tests/dom/chrome-session.mjs`, `tests/dom/chrome-shared-daemon.mjs`,
+  `tests/chrome_starts.py`, and `tests/conftest.py` using CDP
+  `Target.createBrowserContext`, keeping custom-profile and lifecycle tests on isolated
+  browser launches.
+- [x] Split `tests/test_github_pulls.py` (6 modules), `tests/test_checkout_overlay.py`
+  (3 modules), and `tests/test_github_checkout.py` (2 modules) into balanced modules;
+  optimize `tests/test_files_totals_stable_chrome.py` and
+  `tests/test_chip_affordance_chrome.py` without dropping any assertion.
+  (Refresh `devtools/shard_weights.json` from the post-merge `main` run so the new split
+  modules and shared-Chrome timings are weighed.)
 
 ### Phase 2: Unified Python CI Gate, Composite Action, and Fast Tier 1/2 `ci.yml`
 

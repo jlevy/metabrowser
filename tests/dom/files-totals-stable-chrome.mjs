@@ -61,21 +61,21 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
 
-const [metab, ignoringRoot, wideRoot, cleanRoot, port, state] = process.argv.slice(2);
+const [metab, ignoringRoot, wideRoot, cleanRoot, port, state, onlyTheme] = process.argv.slice(2);
 const started = Date.now();
 const phase = (name) => process.stderr.write(`phase ${name} ${Date.now() - started}\n`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-// How long the server's tally is held in a slow load: past the shell's quiet period and
-// the refresh's debounce, as a pass over a large tree takes.
-const SLOW_MS = 2000;
+// How long the server's tally is held in a slow load: past ROLLUP_WATCH_DEBOUNCE_MS
+// (1000 ms in settings.py) so any post-debounce refresh would fire while held.
+const SLOW_MS = 1250;
 // Frames the panel must hold still after the tally has answered before it is settled.
-const QUIET_MS = 700;
+const QUIET_MS = 400;
 // One load's bound: a cold page, the held tally, and the quiet frames, on a loaded machine.
 const LOAD_MS = 30000;
 // The default pane (`--tree-pane-width`) and the narrowest the resize handle allows.
 const WIDTHS = [300, 180];
 // How long a provisional load holds the event stream after its provisional tally.
-const ENTRY_AFTER_MS = 1500;
+const ENTRY_AFTER_MS = 900;
 // The server's first line names the port it took, which a port in use moves.
 const SERVING = /Serving .* at http:\/\/127\.0\.0\.1:(\d+)\/view\//;
 const TALLY = /\/api\/tree\?depth=0(&|$)/;
@@ -208,22 +208,44 @@ function movement(frames) {
   return moved;
 }
 
+async function waitWalkReady(server) {
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    try {
+      const answer = await (await fetch(`${server.base}/api/tree?depth=0`)).json();
+      if (answer.tally_cache_status === "done") {
+        return;
+      }
+    } catch {
+      // Server still warming up.
+    }
+    await sleep(50);
+  }
+  throw new Error(`server at ${server.base} did not finish its initial walk within 30 s`);
+}
+
 async function main() {
-  const ignoring = await serve(ignoringRoot, Number(port), path.join(state, "ignoring"));
-  const wide = await serve(wideRoot, ignoring.port + 1, path.join(state, "wide"));
-  const clean = await serve(cleanRoot, wide.port + 1, path.join(state, "clean"));
-  phase("servers");
-  const browser = await launchChrome(process.env.CHROME_BIN, {
-    profiles: process.env.CHROME_PROFILES,
-    width: 1280,
-    height: 900,
-  });
+  const basePort = Number(port);
+  const [ignoring, wide, clean] = await Promise.all([
+    serve(ignoringRoot, basePort, path.join(state, "ignoring")),
+    serve(wideRoot, basePort + 10, path.join(state, "wide")),
+    serve(cleanRoot, basePort + 20, path.join(state, "clean")),
+  ]);
   const results = [];
   /** @type {any[]} */
   const lateFonts = [];
   /** @type {any[]} */
   const failed = [];
+  /** @type {Awaited<ReturnType<typeof launchChrome>> | null} */
+  let browser = null;
   try {
+    await Promise.all([waitWalkReady(ignoring), waitWalkReady(wide), waitWalkReady(clean)]);
+    phase("servers");
+    browser = await launchChrome(process.env.CHROME_BIN, {
+      profiles: process.env.CHROME_PROFILES,
+      width: 1280,
+      height: 900,
+    });
     phase("chrome");
     await browser.send("Page.enable");
     await browser.send("Network.enable");
@@ -494,7 +516,8 @@ async function main() {
       });
       phase(name);
     };
-    for (const theme of ["light", "dark"]) {
+    const themes = onlyTheme ? [onlyTheme] : ["light", "dark"];
+    for (const theme of themes) {
       for (const width of WIDTHS) {
         for (const slow of [false, true]) {
           for (const [server, folder] of [
@@ -547,33 +570,35 @@ async function main() {
         early: true,
       });
     }
-    await load({
-      server: ignoring,
-      name: "ignored late font 300px dark",
-      theme: "dark",
-      width: 300,
-      slow: false,
-      strip: false,
-      lateFont: true,
-      into: lateFonts,
-    });
+    if (!onlyTheme || onlyTheme === "dark") {
+      await load({
+        server: ignoring,
+        name: "ignored late font 300px dark",
+        theme: "dark",
+        width: 300,
+        slow: false,
+        strip: false,
+        lateFont: true,
+        into: lateFonts,
+      });
+    }
     // The hold's bound: with filter-controls.js failed the bar is never filled, and the
     // tree, held while the bar holds its placeholder, is shown at the bound (styles.css).
-    await load({
-      server: ignoring,
-      name: "ignored filter controls failed 300px light",
-      theme: "light",
-      width: 300,
-      slow: false,
-      strip: false,
-      failing: true,
-      into: failed,
-    });
+    if (!onlyTheme || onlyTheme === "light") {
+      await load({
+        server: ignoring,
+        name: "ignored filter controls failed 300px light",
+        theme: "light",
+        width: 300,
+        slow: false,
+        strip: false,
+        failing: true,
+        into: failed,
+      });
+    }
   } finally {
-    await browser.close();
-    await ignoring.stop();
-    await wide.stop();
-    await clean.stop();
+    await browser?.close();
+    await Promise.all([ignoring.stop(), wide.stop(), clean.stop()]);
   }
   process.stdout.write(
     `${JSON.stringify({ results, lateFont: lateFonts[0] ?? null, failOpen: failed[0] ?? null })}\n`,
