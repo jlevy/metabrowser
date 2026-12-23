@@ -885,6 +885,7 @@ class EventLog:
             return
         self.path = self.directory / name
         self._size = 0
+        self._last_error = None
         prune(self.directory, self._max_total_bytes, keep=self.path)
 
     def _close_file(self) -> None:
@@ -1103,14 +1104,17 @@ class HealthSnapshot:
         }
 
 
-# Why this process writes no log, for the page's Details and the log that is not written: ``None``
-# while a log is open or no reason has been given. A served process sets it when it opens none.
-_off_reason: str | None = None
-# Role, policy, source, and startup failure recorded by open_log() for health().
-_process_role: ProcessRole = "one_shot"
-_policy: Policy = "enabled"
-_policy_source: PolicySource = "default"
-_startup_error: str | None = None
+@dataclass(frozen=True, slots=True)
+class _ProcessState:
+    role: ProcessRole = "one_shot"
+    policy: Policy = "enabled"
+    policy_source: PolicySource = "default"
+    off_reason: str | None = None
+    startup_error: str | None = None
+
+
+# Atomic immutable snapshot of process role, policy, source, and startup failure.
+_state = _ProcessState()
 # The folder served and the events directory, both resolved, when the folder holds the
 # directory without being inside it: what a request's target is judged against by
 # :func:`quiet_request`.
@@ -1120,12 +1124,13 @@ _quiet: tuple[Path, Path] | None = None
 def off_reason() -> str | None:
     """Why this server writes no event log, in words a page can say, or ``None``."""
 
-    return _off_reason
+    return _state.off_reason
 
 
 def health() -> HealthSnapshot:
     """This process's event-log policy and live writer health, without probing disk."""
 
+    state = _state
     sink = _sink
     if sink is not None:
         writer, segment, last_error, retry_in_s = sink.health_state()
@@ -1139,15 +1144,15 @@ def health() -> HealthSnapshot:
             last_error=last_error,
             retry_in_s=retry_in_s,
         )
-    if _process_role == "served":
+    if state.role == "served":
         return HealthSnapshot(
             role="served",
-            policy=_policy,
-            policy_source=_policy_source,
-            writer="unavailable" if _policy == "startup_failed" else "not_started",
+            policy=state.policy,
+            policy_source=state.policy_source,
+            writer="unavailable" if state.policy == "startup_failed" else "not_started",
             segment=None,
-            reason=_off_reason,
-            last_error=_startup_error,
+            reason=state.off_reason,
+            last_error=state.startup_error,
             retry_in_s=None,
         )
     if not enabled_by_environment():
@@ -1221,31 +1226,36 @@ def open_log(
     requests for what is inside the directory (:func:`quiet_request`).
     """
 
-    global _sink, _off_reason, _quiet, _process_role, _policy, _policy_source, _startup_error
+    global _sink, _quiet, _state
     from metabrowser import home as home_module
 
     if _sink is not None:
         return _sink
     _quiet = None
-    _process_role = "served"
-    _startup_error = None
     if not enabled_by_environment(environ):
-        _policy = "disabled"
-        _policy_source = "environment"
-        _off_reason = f"{ENABLE_ENV} turns it off"
+        _state = _ProcessState(
+            role="served",
+            policy="disabled",
+            policy_source="environment",
+            off_reason=f"{ENABLE_ENV} turns it off",
+        )
         return None
     try:
         state, directory = log_directory(environ)
         if served_directory is not None:
             root, events = served_directory.resolve(), directory.resolve()
             if root == events or root.is_relative_to(events):
-                _policy = "suppressed"
-                _policy_source = "served_directory"
-                _off_reason = (
+                reason = (
                     "the folder this server shows is the event log's own, and recording "
                     "its requests would change the files on screen"
                 )
-                log.warning("serving without an event log: %s", _off_reason)
+                _state = _ProcessState(
+                    role="served",
+                    policy="suppressed",
+                    policy_source="served_directory",
+                    off_reason=reason,
+                )
+                log.warning("serving without an event log: %s", reason)
                 return None
             if events.is_relative_to(root):
                 _quiet = (root, events)
@@ -1254,24 +1264,27 @@ def open_log(
         sink = EventLog(directory, state, **options)
     except (OSError, ValueError, home_module.PrivateStorageError) as exc:
         _quiet = None
-        _policy = "startup_failed"
-        _policy_source = "startup"
-        _startup_error = describe_error(exc)
-        _off_reason = f"it could not be opened: {exc}"
+        _state = _ProcessState(
+            role="served",
+            policy="startup_failed",
+            policy_source="startup",
+            off_reason="it could not be opened",
+            startup_error=describe_error(exc),
+        )
         log.warning("serving without an event log: %s", exc)
         return None
     if sink.path is None:
         _quiet = None
-        _policy = "startup_failed"
-        _policy_source = "startup"
-        _startup_error = sink._last_error
-        _off_reason = "it could not be opened"
+        _state = _ProcessState(
+            role="served",
+            policy="startup_failed",
+            policy_source="startup",
+            off_reason="it could not be opened",
+            startup_error=sink._last_error,
+        )
         return None
     _sink = sink
-    _policy = "enabled"
-    _policy_source = "default"
-    _off_reason = None
-    _startup_error = None
+    _state = _ProcessState(role="served", policy="enabled", policy_source="default")
     mark("lifecycle", "server.start", served=served, version=version)
     sink.watch()
     return sink
@@ -1288,18 +1301,14 @@ def watch_loop(loop: asyncio.AbstractEventLoop) -> None:
 def close_log() -> None:
     """Close this process's log, if it has one."""
 
-    global _sink, _quiet, _off_reason, _process_role, _policy, _policy_source, _startup_error
+    global _sink, _quiet, _state
     _quiet = None
-    _off_reason = None
-    _process_role = "one_shot"
-    _policy = "enabled"
-    _policy_source = "default"
-    _startup_error = None
+    _state = _ProcessState()
     sink = _sink
+    _sink = None
     if sink is None:
         return
     sink.close()
-    _sink = None
 
 
 def close_from_signal_handler() -> None:

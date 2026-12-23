@@ -26,9 +26,9 @@ changes nothing.
                created, and is apart from the configuration; an override the
                app's servers do not get, or free space below
                the reserve a first clone leaves free, is a warning
-``event_log``  Whether a server writes its event log, where, and what it leaves    warning
-               out; an environment that turns it off, or a state directory that
-               cannot hold it, is a warning
+``event_log``  This environment's event-log policy, saved storage, and what a    warning
+               server leaves out; an environment that turns it off, or a state
+               directory that cannot hold it, is a warning
 =============  ==================================================================  =========
 
 A ``problem`` makes the doctor exit 1, and the report's ``problems`` lists it, the
@@ -907,10 +907,13 @@ def event_log_check() -> Check:
         ("source", source),
         ("policy", f"{health.policy} ({health.policy_source})"),
     ]
-    if not event_log.enabled_by_environment():
+    if health.policy == "disabled":
         if directory.is_dir():
-            segments = sum(1 for _ in directory.glob("events-*.jsonl"))
-            details.append(("segments", str(segments)))
+            try:
+                segments = len(event_log.list_files(directory))
+                details.append(("segments", str(segments)))
+            except OSError:
+                pass
         details.append(
             (
                 "scope",
@@ -935,8 +938,11 @@ def event_log_check() -> Check:
         )
     )
     if directory.is_dir():
-        segments = sum(1 for _ in directory.glob("events-*.jsonl"))
-        details.append(("segments", str(segments)))
+        try:
+            segments = len(event_log.list_files(directory))
+            details.append(("segments", str(segments)))
+        except OSError:
+            pass
         details.append(
             (
                 "scope",
@@ -953,6 +959,12 @@ def event_log_check() -> Check:
         )
     blocked = _not_creatable(directory)
     if blocked is not None:
+        details.append(
+            (
+                "scope",
+                "this process's environment and saved storage; does not observe a running server",
+            )
+        )
         summary = f"the event log's directory does not exist, and metab cannot create it: {blocked}"
         return Check(
             "event_log",

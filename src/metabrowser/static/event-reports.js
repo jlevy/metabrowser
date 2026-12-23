@@ -896,6 +896,9 @@
       } else if (health.writer === "paused") {
         logState = "paused";
         reason = health.last_error ?? health.reason;
+      } else if (health.writer === "not_started") {
+        logState = "unavailable";
+        reason = health.reason;
       } else {
         logState = "present";
       }
@@ -966,27 +969,30 @@
       return [
         {
           heading: "The event log could not be read",
-          items: [
-            "The status routes did not answer, so this server’s event logging health is unknown.",
-          ],
+          items: ["The event log did not answer, so its health is unknown."],
         },
       ];
     }
+    const storageNote =
+      details.storage === "present"
+        ? ["Saved log files are shown below."]
+        : details.storage === "absent"
+          ? ["No saved event log files exist in this state directory."]
+          : ["Saved event log storage could not be checked."];
     const health = details.health;
     if (health !== null) {
       if (health.role === "one_shot") {
         const items = [
-          "This answer comes from a one-shot command, not a live server listener.",
-          ...(health.policy === "disabled" && details.reason ? [`Why: ${details.reason}`] : []),
-          ...(details.storage === "present"
-            ? ["Saved log files are shown below."]
-            : ["No saved event log files exist in this state directory."]),
+          "This answer comes from a one-shot command rather than a running server.",
+          ...(health.policy === "disabled"
+            ? ["METABROWSER_EVENT_LOG turns event logging off in this environment."]
+            : []),
+          ...storageNote,
         ];
         parts.push({ heading: "No live event-log writer in this command", items });
       } else if (health.policy === "disabled") {
         const items = [
           "Structured event recording is disabled on this server.",
-          ...(details.reason ? [`Why: ${details.reason}`] : []),
           ...(health.policy_source === "environment"
             ? [
                 "Unset METABROWSER_EVENT_LOG, or set it to 1, and restart the server to record events.",
@@ -996,41 +1002,54 @@
             ? [
                 "Saved log files exist on disk, but they do not cover new operations while disabled.",
               ]
-            : []),
+            : details.storage === "unknown"
+              ? ["Saved event log storage could not be checked."]
+              : []),
         ];
         parts.push({ heading: "Event logging is disabled on this server", items });
       } else if (health.policy === "suppressed") {
         const items = [
-          "Structured event recording is suppressed to avoid observing the log directory itself.",
-          ...(details.reason ? [`Why: ${details.reason}`] : []),
+          "Structured event recording is suppressed so browsing the log directory does not change it.",
           ...(details.storage === "present"
             ? ["Saved log files remain readable below, but new operations are not recorded here."]
-            : []),
+            : details.storage === "unknown"
+              ? ["Saved event log storage could not be checked."]
+              : []),
         ];
         parts.push({ heading: "Event logging is suppressed on this server", items });
-      } else if (health.policy === "startup_failed" || health.writer === "unavailable") {
+      } else if (
+        health.policy === "startup_failed" ||
+        health.writer === "unavailable" ||
+        health.writer === "not_started"
+      ) {
         const items = [
-          "This server’s structured event log could not be started; serving continues without it.",
-          ...(details.reason ? [`Why: ${details.reason}`] : []),
+          "This server’s structured event log could not be started. Serving continues without it.",
           ...(details.storage === "present"
             ? [
                 "Saved log files remain readable below, but they do not cover this server’s activity.",
               ]
-            : []),
+            : details.storage === "unknown"
+              ? ["Saved event log storage could not be checked."]
+              : []),
         ];
         parts.push({ heading: "Event logging is unavailable on this server", items });
       } else if (health.writer === "paused") {
         const items = [
-          "Event recording is temporarily paused after a write failure; serving continues and writing retries automatically.",
-          ...(health.last_error ? [`Last error: ${health.last_error}`] : []),
+          "Event recording is paused after a write failure. Serving continues and writing retries automatically.",
           ...(health.retry_in_s !== null
-            ? [`Next retry in: ${duration(health.retry_in_s * 1000)}`]
+            ? [
+                health.retry_in_s <= 0
+                  ? "Retry is due on the next event."
+                  : `Next retry in ${duration(health.retry_in_s * 1000)}.`,
+              ]
             : []),
           ...(details.storage === "present"
             ? [
                 "Saved log files remain readable below, but records from the paused interval are missing.",
               ]
-            : []),
+            : details.storage === "unknown"
+              ? ["Saved event log storage could not be checked."]
+              : []),
         ];
         parts.push({ heading: "Event recording is paused on this server", items });
       }
@@ -1273,7 +1292,10 @@
     const details = async (panel, query, options) => {
       // What this page has queued is sent first, so its own late waits are in what is read.
       await reporter.flush();
-      return showDetails(panel, query, {
+      if (options?.signal?.aborted) {
+        return;
+      }
+      return showDetails(panel, settings.log ? query : { ...query, client: null }, {
         ...options,
         slowMs,
       });

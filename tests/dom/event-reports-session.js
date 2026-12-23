@@ -979,7 +979,7 @@ async function details(api) {
   await painting;
   out.panel = {
     "kept opener’s pending node while reading": keptPending,
-    asked,
+    asked: [...asked],
     painted: panel.outline().map((text) => text.replace(/ · \d{1,2}:\d\d:\d\d.*$/, " · <time>")),
   };
   // A server the macOS app started: its window has no terminal, so Details names the menu.

@@ -880,13 +880,14 @@ event_log: warning: METABROWSER_EVENT_LOG disables structured event logging in t
 ## Test: a state directory that cannot be created is a warning
 
 ```console
-$ METABROWSER_STATE_DIR=/nonexistent/metabrowser-doctor-golden/state METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A5 '^event_log:' doctor.txt
+$ METABROWSER_STATE_DIR=/nonexistent/metabrowser-doctor-golden/state METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A6 '^event_log:' doctor.txt
 exit: 0
 event_log: warning: the event log's directory does not exist, and metab cannot create it: / is not writable by this user
   directory: /nonexistent/metabrowser-doctor-golden/state/events
   source: METABROWSER_STATE_DIR
   policy: enabled (default)
   not recorded: a server whose folder is the events directory or inside it suppresses event logging so browsing the log does not change it; an ancestor folder suppresses only requests for the log's own files
+  scope: this process's environment and saved storage; does not observe a running server
   fix: Create the state directory with mode 700 yourself, or set METABROWSER_STATE_DIR to a private directory you own.
 ? 0
 ```

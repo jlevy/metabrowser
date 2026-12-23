@@ -220,15 +220,20 @@ def read_log(query: Query, *, state: Path, directory: Path) -> tuple[int, dict[s
 
     from metabrowser import home
 
+    health = event_log.health()
     writing = event_log.current_file()
-    writing_name = writing.name if writing is not None and writing.parent == directory else None
+    writing_name = (
+        health.segment
+        if health.writer == "recording" and writing is not None and writing.parent == directory
+        else None
+    )
     files = event_log.list_files(directory)
     answer: dict[str, Any] = {
         "schema_version": event_log.SCHEMA_VERSION,
         "directory": str(directory),
         "state": "present" if directory.is_dir() else "absent",
         "writing": writing_name,
-        "health": event_log.health().to_dict(),
+        "health": health.to_dict(),
         "bounds": {
             "max_file_bytes": event_log.MAX_FILE_BYTES,
             "max_total_bytes": event_log.MAX_TOTAL_BYTES,
