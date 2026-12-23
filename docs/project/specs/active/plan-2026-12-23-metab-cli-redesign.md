@@ -12,9 +12,9 @@ The `metab` command-line interface has accumulated substantial accidental comple
 Although the underlying capabilities are strong—serving local folders and Git mirrors,
 in-process ASGI inspection, inventory walks, File Diff Format computation, desktop app
 handoff, repository cache maintenance, recent-target tracking, settings, plugins,
-diagnostics, and bundled manuals—the CLI exposes them as **19 mutually exclusive mode
-flags and 48 parameters stuffed into a single flat command**. Its `--help` output alone
-spans 358 lines (~33.7 KB) across 12 boxed panels.
+diagnostics, and bundled manuals—the CLI exposes them as **20 modes (default serve plus
+19 mutually exclusive mode flags) and 67 parameters stuffed into a single flat
+command**. Its `--help` output alone spans 358 lines (~33.7 KB) across 12 boxed panels.
 
 This document first conducts a full forensic assessment of the current CLI’s
 inconsistencies, overlapping concepts, and accumulated cruft, compares it against the
@@ -69,18 +69,20 @@ Metabrowser originally shipped subcommands (`serve`, `walk`, `plugins`, `remote`
 was later flattened into a single command (`metab [OPTIONS] [ROOT]`) so bare `metab .`
 would work like macOS `open .`, with every other operation selected by a flag.
 
-That single decision broke down as Metabrowser grew from 4 operations to **19 modes**
-(plus `--event-log`, `--version`, and 30+ mode-specific options).
+That single decision broke down as Metabrowser grew from 4 operations to **20 modes**
+(default serve plus 19 mode flags, alongside `--event-log`, `--version`, and 40+
+mode-specific options).
 Because each new capability was added incrementally by different sessions onto the same
 `_metab()` function in `src/metabrowser/cli/main.py`:
 
-- `_metab()` now has **48 parameters** in a **1,546-line** module.
+- `_metab()` now has **67 parameters** (`ctx`, `root`, and 65 `typer.Option` parameters)
+  in a **1,546-line** module.
 - `metab --help` renders **358 lines / 33,710 bytes** across **12 Rich-boxed panels**—8
   to 10 terminal screens of narrow-column prose that cannot be scanned.
 - Because Click/Typer can no longer scope options per command, `cli/main.py` maintains a
   **hand-rolled secondary CLI parser** on top of Click:
   - `_resolve_mode()` manually checks 19 mutually exclusive mode flags.
-  - `_MODE_OPTIONS` (110 lines) hand-maps 20 modes to allowed Click parameter names.
+  - `_MODE_OPTIONS` (103 lines) hand-maps 20 modes to allowed Click parameter names.
   - `_MODE_LABELS` and `_OPTION_LABELS` duplicate option names solely for error
     messages.
   - `_MODE_FORMATS` hand-checks `--format` domains per mode.
@@ -291,13 +293,13 @@ A repository-wide audit shows the exact blast radius of changing the CLI surface
 
 | Surface | Count / Scope | Key Files |
 | --- | --- | --- |
-| macOS app contract | 13 commands across 9 Swift files | `apps/macos/metab-contract.toml`, `apps/macos/Sources/ShellCore/` |
+| macOS app contract | 15 commands (12 `app_runs = true`, 3 `app_runs = false`) across 10 Swift files | `apps/macos/metab-contract.toml`, `apps/macos/Sources/ShellCore/` |
 | Parity & distribution gates | 2 checker scripts | `devtools/check_parity.py`, `devtools/check_distribution.py` |
 | Remote SSH & detached serve | 2 internal callers of `metab` | `src/metabrowser/cli/remote.py`, `src/metabrowser/cli/present.py` |
 | Browser UI CLI hint | 1 inline command string | `src/metabrowser/static/app.js` (line 2166) |
 | Agent skill | 1 skill file | `skills/metabrowser/SKILL.md` |
 | Human-authored docs & manuals | ~111 docs referencing flags (19 bundled manuals) | `docs/reference-cli.md`, `docs/agent-*.md`, `docs/guide-*.md`, `docs/project/architecture/arch-cli.md` |
-| Automated tests & goldens | ~276 test files, 255 golden transcripts | `tests/test_cli*.py`, `tests/golden/cli-*.tryscript.md`, `tests/golden/*.txt` |
+| Automated tests & goldens | ~618 test files (`tests/test_*.py`), 255 golden transcripts | `tests/test_cli*.py`, `tests/golden/cli-*.tryscript.md`, `tests/golden/*.txt` |
 
 Because `AGENTS.md` states that the server, shell, built-in plugins, and macOS app
 develop together—and forbids speculative compatibility layers—the CLI redesign should
@@ -363,24 +365,35 @@ Every user and agent need belongs to exactly one of four families:
 
 #### Concept 3: One Global Output & Diagnostics Contract
 
-- **Global options** live at the root (and are accepted on subcommands via shared
-  context):
+- **Global options** are accepted both before and after subcommands (attached to the
+  root group and every leaf command via shared option factories merged into
+  `CommandContext`):
   - `--json` — machine-readable JSON on stdout (supported uniformly by every structured
-    command; errors also serialize cleanly as `{"error": ...}` on stderr in JSON mode,
-    matching `tbd`).
+    command). Commands that intentionally return structured JSON payloads to **stdout**
+    on non-zero exit (`open --dry-run --json` on exit `3–5`, `plugins list --json` on
+    exit `1`, `doctor --json` on exit `1`, and `api --json` on HTTP 4xx/5xx) write no
+    second JSON object to stderr, preserving `apps/macos/metab-contract.toml`’s
+    `json-framing` contract (at most one `{ ... }` object across the combined pipe).
+    Operational `CLIError` failures print plain `Error: <message>` on stderr (preserving
+    `GitHubFailure.swift`’s `^Error: .+ \([a-z_]+\)` parser), while
+    `plugins show <name> --json` preserves its documented
+    `{"error": ..., "discovery_errors": [...]}` error object when a plugin is missing.
   - `--color <auto|always|never>` — default `auto`; precedence: `--color` > `NO_COLOR` >
     `FORCE_COLOR` > destination-stream `isatty()`. Never emits ANSI in `--json` mode or
     redirected streams.
-  - `--cache-dir <path>` and `--config-dir <path>` — storage overrides (with `open`
-    explicitly refusing `--config-dir` to preserve the `present_browser: false` sandbox
-    boundary).
+  - `--cache-dir <path>` and `--config-dir <path>` — storage overrides.
+    Both root-level and subcommand-level `--config-dir` are refused by `open` and
+    `logs open` (to preserve the `present_browser: false` sandbox boundary), and
+    `docs`/`help` refuse `--cache-dir` and `--config-dir` as `--help-topic` does today.
   - `--log-level <level>` — `debug | info | warning | error | critical`.
-  - `--version`, `--help` (`-h`).
+  - `--version` (root option), `--help` (`-h`).
 - **`--format` is narrow and never fights `--json`:** Only commands that genuinely
   produce non-JSON structured formats expose `--format` (`walk`: `text|json|yaml`;
-  `api`: `json|yaml`). Passing `--json` is always valid and equivalent to
-  `--format json` (and on `api`, strips the human `api:`/`status:` header lines so
-  stdout is pure JSON).
+  `api`: `json|yaml`). On `api`, `--format` defaults to `None` (no Click `"text"`
+  sentinel): bare `metab api <route>` prints the readable `api: <route>` /
+  `status: <code>` transcript followed by formatted JSON (preserving parity goldens);
+  `--json` or `--format json` emits the bare JSON body alone on stdout; `--format yaml`
+  emits bare YAML; passing `--json` together with `--format yaml` is a usage error.
 - **Consistent exit codes** (aligned with `error-handling-rules` and
   `python-cli-patterns`):
   - `0` — success
@@ -403,9 +416,17 @@ declarative registry so `metab config` manages them identically:
 | `present_browser` | `bool` (`true\|false`) | `true` | Whether `metab open` may start a browser server |
 
 Reading `open_in` and `present_browser` on `metab open --dry-run` keeps its lightweight
-YAML reader (`open_in.py`) so fast startup is preserved; writing through
-`metab config set` and `reset` uses the existing locked atomic writer in
-`user_settings.py`.
+YAML reader (`open_in.py`) so fast startup is preserved; `metab config show` and
+`metab config get` also read through `config_file.configured_value` (staying inside the
+lazy-import budget, without importing `softschema` or `metabrowser.cache`). Writing
+through `metab config set` and `reset` widens `cache/layout.py:serialize_config_setting`
+to accept `int | str | bool | None` and uses the existing locked atomic writer in
+`user_settings.py`. `metab config get <key>` prints the bare scalar value (`auto`,
+`true`, `50000`) in text mode for shell scripting, and `metab config show` reports
+strictly `config.yml` vs.
+`default` (not transient env overrides).
+In `--json` mode, each setting entry includes `"type": "integer" | "choice" | "boolean"`
+plus type-specific bounds (`minimum`/`maximum` for integers, `choices` for choices).
 
 * * *
 
@@ -466,7 +487,7 @@ Run `metab help <command>` for command options, or `metab docs` for full manuals
 Guide: https://github.com/jlevy/metabrowser/blob/main/docs/reference-cli.md
 ```
 
-Compare this **~52-line** root help against today’s **358-line** boxed sprawl: every
+Compare this **~50-line** root help against today’s **358-line** boxed sprawl: every
 capability is immediately visible, logically grouped, and self-explanatory.
 
 * * *
@@ -475,7 +496,7 @@ capability is immediately visible, logically grouped, and self-explanatory.
 
 | Current flat CLI | Proposed subcommand CLI | Key improvements |
 | --- | --- | --- |
-| `metab` (no args) | `metab` (no args) | Prints concise grouped help (~52 lines vs 358) |
+| `metab` (no args) | `metab` (no args) | Prints concise grouped help (~50 lines vs 358) |
 | `metab ROOT` | `metab serve <target>` | Explicit verb and explicit target (e.g. `metab serve .`); no folder-name collision |
 | `metab ROOT --present` | `metab open <target>` | Intuitive verb; natural `metab open` sandbox allow-rule prefix; `--json` works |
 | `metab ROOT --present --dry-run --format json` | `metab open <target> --dry-run --json` | Unified `--json` |
@@ -560,12 +581,27 @@ metab diff main..feature -C ./repo --json
 ```
 
 For `metab show <selection>`:
-- If `--root`/`-C` is omitted and `selection` is a Git/GitHub URL, `show` uses that URL
-  as the root and inspects the selection the URL names (defaulting to `/view/` for a
-  bare repo URL, `/pull/<n>` for a PR URL, `/view/<path>` for a blob URL,
-  `/commit/<sha>` for a commit URL).
+- If `--root`/`-C` is omitted and `selection` is a Git/GitHub URL (including bare-host
+  URLs such as `github.com/owner/repo/pull/123` promoted via `root_in_full`, or
+  `file://` clone URLs), `show` uses that URL as the root and inspects the selection the
+  URL names (defaulting to `/view/` for a bare repo URL, `/pull/<n>` for a PR URL,
+  `/view/<path>` for a blob URL, `/commit/<sha>` for a commit URL).
+- Passing a Git/GitHub URL as `<selection>` together with an explicit `-C`/`--root` is a
+  usage error (exit `2`) rather than silently ignoring one.
 - Pass `.` (`metab show .` or `metab show . -C ./notes`) to inspect the root folder
   selection (`/view/`).
+
+For `metab remote <host> [path]` and `metab fetch <url>`:
+- `remote` accepts either `metab remote <host> <path>` or `metab remote <host>:<path>`
+  (with bracket-aware splitting for IPv6 literals such as `[::1]:/srv/data`). Missing
+  `<path>` when `<host>` has no `:` separator, or passing both `<host>:<path>` and a
+  second `PATH` argument, is a usage error (exit `2`). Because `remote.py` invokes
+  `metab serve <path>` on the remote host, both local and remote hosts must run the
+  redesigned CLI minor release.
+- `fetch <url> --json` emits one JSON object on stdout (`acquired`, `slug`, `store`,
+  `revision`, `borrows`, and optional `selection` with `kind`, `pin`, `path`,
+  `pull_request`), while clone progress and cache-hit lines remain on stderr so stdout
+  stays parseable JSON.
 
 #### 3. Eliminating Option-Ignoring Bugs by Construction (`mb-j6zd`, `mb-iktn`, `mb-4brq`)
 
@@ -580,24 +616,31 @@ defaults directly to their owning constants (`DEFAULT_BROWSER_PORT`,
 - `diff`: exposes `--patch <path>`, `--check`, `--json` (no `--format yaml`, fixing
   `mb-iktn`; runtime failures raise `CLIError` → exit `1`, usage errors → exit `2`).
 - `serve` / `open` / `api` / `show` / `check`: share typed option helper factories in
-  `cli/lib/options.py` for target (`--ref`, `--checkout`, `--event-log`), trust
+  `cli/core/options.py` for target (`--ref`, `--checkout`, `--event-log`), trust
   (`--untrusted`, `--no-active-content`, `--allow-edits`), and plugins
   (`--plugins-dir`).
 
 #### 4. Event Log as a First-Class Resource (`metab logs`)
 
 Adding `metab logs`:
-- `metab logs path` — prints the event log directory path (or `{"directory": ...}` with
-  `--json`). Zero server startup.
-- `metab logs list [--limit N]` — lists log segments newest-first (with `--json`,
-  returns `{"directory": ..., "files": [...]}` matching the fields the macOS app
-  reads!). Zero server startup—replacing the app’s workaround of booting an ASGI server
-  on its Application Support folder.
+- `metab logs path` — resolves `event_log.log_directory()` without requiring the
+  directory to exist yet and prints the directory path (or
+  `{"directory": ..., "exists": <bool>}` with `--json`). Exits `0` even on a fresh
+  install (failing only if `log_directory()` raises `ValueError` for invalid state-dir
+  config). Zero server startup.
+- `metab logs list [--limit N]` — resolves `event_log.log_directory()` without requiring
+  `events/` to exist yet (`--limit` requires an integer `>= 1`, newest-first
+  truncation). When `events/` does not exist yet, exits `0` with
+  `{"directory": "<path>", "state": "absent", "exists": false, "files": []}` (matching
+  `/api/event-log?limit=1` so `EventLogLocation.swift` maps a fresh install to `.empty`
+  rather than regressing to `.unavailable`). Zero server startup—replacing the app’s
+  workaround of booting an ASGI server on its Application Support folder.
 - `metab logs open` — opens the event log directory / newest segment via `open`
-  semantics.
-- `metab logs serve` — serves the event log directory at its newest segment.
-- Keeping `--event-log` on `serve`, `api`, `show`, `walk`, and `check` preserves compact
-  debugging commands like `metab api /api/plugin/event-log/errors --event-log`.
+  semantics (requires an existing event-log directory; refuses `--config-dir`).
+- `metab logs serve` — serves the event log directory at its newest segment (requires an
+  existing event-log directory).
+- Keeping `--event-log` on `open`, `serve`, `api`, `show`, `walk`, and `check` preserves
+  compact debugging commands like `metab api /api/plugin/event-log/errors --event-log`.
 
 #### 5. Future Extensibility Check
 
@@ -625,12 +668,12 @@ Mirroring `python-cli-patterns` and `tbd/packages/tbd/src/cli/`, split the 1,546
 ```text
 src/metabrowser/cli/
 ├── entrypoint.py          # Thin Ctrl-C-safe console entry point (unchanged role)
-├── app.py                 # Root Click/Typer group, global options, command registration
-├── lib/
+├── app.py                 # Root Click/Typer group, global options, PipeTrackingStream, command registration
+├── core/                  # Shared CLI core (named `core/`, not `lib/`, because root `.gitignore` ignores `lib/`)
 │   ├── context.py         # Typed CommandContext (json, color, cache/config dirs, log_level)
 │   ├── help.py            # Custom grouped, unboxed, 88-col colored help formatter (tbd style)
 │   ├── options.py         # Reusable option decorators (target, trust, plugins, storage)
-│   ├── output.py          # OutputManager (stdout/stderr split, JSON errors, color, bidi-safe)
+│   ├── output.py          # OutputManager (stdout/stderr split, color, bidi/C1 sanitization)
 │   └── target.py          # Unified Target classification (_classified_root, _root_in_full)
 ├── commands/              # Thin command definitions; each lazily imports its runtime module
 │   ├── open_cmd.py        # `metab open` -> lazy imports cli/present.py
@@ -660,35 +703,42 @@ src/metabrowser/cli/
    and `metab docs` never import `uvicorn`, `starlette`, `server.py`, `plugin_loader`,
    or `git`.
 2. **No Rich box clutter, zero new dependencies:** Subclassing Click’s `Group` /
-   `Command` formatter in `cli/lib/help.py` gives exact `tbd`-style grouped, unboxed
+   `Command` formatter in `cli/core/help.py` gives exact `tbd`-style grouped, unboxed
    help with ANSI colors gated by `should_colorize(color_opt)`—without relying on
    Typer’s heavy Rich boxes and without adding any package to `pyproject.toml`.
-3. **One `OutputManager` boundary:** Fixes `mb-1cpe` (terminal sanitization for control
+3. **One `OutputManager` & broken-pipe boundary:** `cli/app.py` retains `cli/main.py`’s
+   `PipeTrackingStream` and `silence_broken_pipe` wrapping around `sys.stdout` /
+   `sys.stderr` so downstream pipe closes (`| head`) never turn exit `0` into Python’s
+   flush error `120`. `OutputManager` fixes `mb-1cpe` (terminal sanitization for control
    and bidi chars), enforces stdout-data / stderr-diagnostics separation, honors
-   `--color` / `NO_COLOR` / `FORCE_COLOR`, and emits consistent `{"error": ...}` JSON on
-   stderr when `--json` is active.
+   `--color` / `NO_COLOR` / `FORCE_COLOR`, and preserves `apps/macos`’s `json-framing`
+   and `error-state` contracts.
 
 ### macOS App Contract Updates (`apps/macos/metab-contract.toml`)
 
-All 13 commands in `apps/macos/metab-contract.toml` update cleanly in the same
-PR/release:
+All 15 `[[command]]` entries (12 `app_runs = true`, 3 `app_runs = false`) across 10
+Swift files in `apps/macos/metab-contract.toml` update cleanly in the same PR/release,
+alongside `devtools/check_app_contract.py` (`probe_commands` / `accepts`, which will
+probe subcommands using `--help` rather than appending root-only `--version`) and
+`apps/macos/Sources/ShellCore/Setup/MetabVersion.swift` (`MetabRequirement`):
 
 | Contract ID | Old `argv` | New `argv` |
 | --- | --- | --- |
-| `version-probe` | `["--exit-on-eof", "--present", "--recent", "--version"]` | `["--version"]` (minimum minor release enforces the new CLI contract; optional subcommand help probe if needed) |
+| `version-probe` | `["--exit-on-eof", "--present", "--recent", "--version"]` | `["serve", "--exit-on-eof", "--help"]` (distinguishes post-redesign builds from pre-redesign `.devN` builds of the same minor version; `RuntimeDiscovery` then runs `version`) |
 | `version` | `["--version"]` | `["--version"]` |
+| `unknown-option` (`app_runs = false`) | `["--no-such-option-for-the-app-contract", "--version"]` | `["serve", "--no-such-option-for-the-app-contract"]` (exits `2`, naming the option) |
 | `serve` | `["{root}", "--no-open", "--exit-on-eof", "--host", "127.0.0.1", "--port", "{port}"]` | `["serve", "{root}", "--no-open", "--exit-on-eof", "--host", "127.0.0.1", "--port", "{port}"]` |
-| `serve-path` | `["{root}", ..., "--path", "{path}"]` | `["serve", "{root}", ..., "--path", "{path}"]` |
+| `serve-path` (`app_runs = false`) | `["{root}", ..., "--path", "{path}"]` | `["serve", "{root}", ..., "--path", "{path}"]` |
 | `present-dry-run` | `["{link}", "--present", "--dry-run", "--format", "json"]` | `["open", "{link}", "--dry-run", "--json"]` |
 | `recent-list` | `["--recent", "--json"]` | `["recent", "list", "--json"]` |
 | `recent-add` | `["{target}", "--recent-add"]` | `["recent", "add", "{target}"]` |
 | `recent-forget` | `["{root}", "--recent-forget"]` | `["recent", "forget", "{root}"]` |
 | `recent-clear` | `["--recent-clear"]` | `["recent", "clear"]` |
 | `cache-sources` | `["{folder}", "--api", "/api/cache/sources?limit={limit}{after}", "--format", "json"]` | `["api", "/api/cache/sources?limit={limit}{after}", "--root", "{folder}", "--json"]` |
-| `event-log` | `["{folder}", "--api", "/api/event-log?limit=1", "--format", "json"]` | `["logs", "list", "--limit", "1", "--json"]` (no ASGI server startup!) |
+| `event-log` | `["{folder}", "--api", "/api/event-log?limit=1", "--format", "json"]` | `["logs", "list", "--limit", "1", "--json"]` (no ASGI server startup; exits `0` with `files: []` when absent!) |
 | `plugins` | `["--plugins", "--json"]` | `["plugins", "list", "--json"]` |
 | `doctor` | `["--doctor", "--json"]` | `["doctor", "--json"]` |
-| `acquire` (shown) | `["{url}", "--no-serve"]` | `["fetch", "{url}"]` |
+| `acquire` (`app_runs = false`, shown) | `["{url}", "--no-serve"]` | `["fetch", "{url}"]` |
 
 * * *
 
@@ -699,10 +749,10 @@ temporary dual-CLI shims.
 
 ### Phase 1: Core Subcommand CLI, Unified Output/Config, and Lazy Architecture
 
-- [ ] Build `src/metabrowser/cli/lib/` (`context.py`, `output.py`, `help.py`,
+- [ ] Build `src/metabrowser/cli/core/` (`context.py`, `output.py`, `help.py`,
   `options.py`, `target.py`) with `tbd`-style grouped unboxed help, `--color` /
-  `NO_COLOR` / `FORCE_COLOR` policy, terminal sanitization, and uniform JSON error
-  output.
+  `NO_COLOR` / `FORCE_COLOR` policy, terminal sanitization, and `PipeTrackingStream`
+  broken-pipe handling.
 - [ ] Extend `src/metabrowser/user_settings.py` so `open_in` and `present_browser` join
   `inventory_max_files` in the declarative settings registry (keeping `open_in.py`’s
   fast read path for `metab open --dry-run`).
@@ -724,10 +774,11 @@ temporary dual-CLI shims.
 
 ### Phase 2: Lockstep Contract, Parity, Goldens, Skill, and Documentation Migration
 
-- [ ] Update `apps/macos/metab-contract.toml`, the 9 Swift callers in
-  `apps/macos/Sources/ShellCore/`, `apps/macos/Tests/ShellCoreTests/`,
-  `apps/macos/Resources/Info.plist` (`MetabrowserMinimumMetab`), and
-  `tests/golden/app-contract.txt` in lockstep.
+- [ ] Update `apps/macos/metab-contract.toml`, the 10 Swift callers in
+  `apps/macos/Sources/ShellCore/` (including `Setup/MetabVersion.swift`),
+  `apps/macos/Tests/ShellCoreTests/`, `apps/macos/Resources/Info.plist`
+  (`MetabrowserMinimumMetab`), `devtools/check_app_contract.py` (`probe_commands` /
+  `accepts`), and `tests/golden/app-contract.txt` in lockstep.
 - [ ] Update `devtools/check_parity.py`, `devtools/check_distribution.py`, and
   `src/metabrowser/static/app.js` (the inventory-cap hint).
 - [ ] Update `tests/test_cli*.py` and regenerate/verify all CLI golden transcripts under
@@ -737,7 +788,8 @@ temporary dual-CLI shims.
   `README.md`, and add changelog fragments in `changelog.d/` and
   `apps/macos/changelog.d/`.
 - [ ] Close superseded CLI-cruft beads (`mb-1t99`, `mb-j6zd`, `mb-iktn`, `mb-4brq`,
-  `mb-1cpe`) and run the full `make verify` + macOS Swift test gates.
+  `mb-1cpe`, and `mb-6n8j`, superseded by Settled Decision #1) and run the full
+  `make verify` + macOS Swift test gates.
 
 * * *
 
@@ -771,9 +823,9 @@ temporary dual-CLI shims.
 
 1. Create implementation beads linked to this spec
    (`--spec plan-2026-12-23-metab-cli-redesign.md`).
-2. Land Phase 1 + Phase 2 together on the release branch targeting the next minor
-   release (per [Choosing a Version](../../../dev-publishing.md#choosing-a-version),
-   since the macOS app contract changes).
+2. Land Phase 1 + Phase 2 onto `main` targeting the next minor release (per
+   [Choosing a Version](../../../dev-publishing.md#choosing-a-version), since the macOS
+   app contract changes).
 3. Publish the CLI minor release first, then qualify and release the matching macOS app
    build whose `MetabrowserMinimumMetab` requires that CLI minor version.
 4. Refresh the agent skill from the release tag so zero-install `uvx` and local `metab`
