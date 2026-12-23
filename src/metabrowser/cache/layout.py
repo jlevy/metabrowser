@@ -350,7 +350,7 @@ def serialize_config(config: ApplicationConfig) -> bytes:
 
 
 def serialize_config_setting(
-    home: Path, config: ApplicationConfig, name: str, value: int | None
+    home: Path, config: ApplicationConfig, name: str, value: int | str | bool | None
 ) -> bytes:
     """Serialize one intentional setting edit, retaining the user's other YAML and comments.
 

@@ -1,0 +1,94 @@
+"""`metab open`: open a folder, file, or GitHub URL in the macOS app or a browser."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import typer
+
+from metabrowser.cli.core.help import MetabCommand
+from metabrowser.cli.core.options import attach_global_options, prepare_command_context
+from metabrowser.cli.core.target import (
+    is_plain_local_root,
+    names_existing_path,
+    resolve_target_or_event_log,
+    root_in_full,
+)
+from metabrowser.open_in import OPEN_IN_CHOICES, OPEN_IN_ENV
+
+
+def _validate_open_in(value: str | None) -> str | None:
+    if value is not None and value not in OPEN_IN_CHOICES:
+        raise typer.BadParameter(
+            f"{value!r} is not one of {', '.join(OPEN_IN_CHOICES)}", param_hint="--open-in"
+        )
+    return value
+
+
+def _open_action(
+    ctx: typer.Context,
+    target: str | None = typer.Argument(
+        None,
+        metavar="TARGET",
+        help="Folder, file, or GitHub URL to open (e.g. `.`, `./report.md`, or a PR URL).",
+        show_default=False,
+    ),
+    path: str = typer.Option(
+        "",
+        "--path",
+        metavar="<relpath>",
+        help="Relative file or folder path inside TARGET to select on open.",
+        show_default=False,
+    ),
+    open_in: str | None = typer.Option(
+        None,
+        "--open-in",
+        metavar="<where>",
+        callback=_validate_open_in,
+        help=f"Destination: auto, app, or browser (env: {OPEN_IN_ENV}; config: open_in).",
+        show_default=False,
+    ),
+    app_bundle_id: str | None = typer.Option(
+        None,
+        "--app-bundle-id",
+        metavar="<id>",
+        help="macOS bundle identifier to hand TARGET to (env: METABROWSER_APP_BUNDLE_ID).",
+        show_default=False,
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Resolve TARGET and report where it would open without sending or starting anything.",
+    ),
+    event_log: bool = typer.Option(
+        False,
+        "--event-log",
+        help="Open Metabrowser's own event log directory instead of a path.",
+    ),
+) -> None:
+    """Open a folder, file, or GitHub URL in the app or a browser."""
+    context = prepare_command_context(ctx, allow_config_dir=False)
+    if open_in == "browser" and app_bundle_id is not None:
+        ctx.fail("--app-bundle-id is not valid with --open-in browser, which looks for no app")
+    resolved_target, _log_dir = resolve_target_or_event_log(
+        ctx, target, event_log=event_log, command_name="open"
+    )
+    expanded = root_in_full(resolved_target)
+    from metabrowser.cli.present import run_present
+
+    run_present(
+        expanded,
+        local=is_plain_local_root(expanded) or names_existing_path(expanded),
+        path=path,
+        dry_run=dry_run,
+        as_json=context.as_json,
+        app_bundle_id=app_bundle_id,
+        open_in=open_in,
+    )
+
+
+def build_open_command() -> Any:
+    app = typer.Typer(rich_markup_mode=None, add_completion=False)
+    app.command(name="open", cls=MetabCommand)(_open_action)
+    cmd = typer.main.get_command(app)
+    return attach_global_options(cmd)
