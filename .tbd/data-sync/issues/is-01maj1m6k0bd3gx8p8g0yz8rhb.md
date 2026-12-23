@@ -5,8 +5,12 @@ title: "CI overhaul Phase 2: unified Python ci_gate, setup-env composite action,
 kind: task
 status: in_progress
 priority: 1
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1165
+    at: 2026-12-23T22:31:44.421Z
 delegate: antigravity-4554c475@spud10.local
 labels: []
 dependencies:
@@ -18,6 +22,6 @@ parent_id: is-01m7wysgm9rg3fdch55nst1wrn
 hold: null
 hold_until: null
 created_at: 2026-12-23T18:11:43.839Z
-updated_at: 2026-12-23T22:15:26.548Z
+updated_at: 2026-12-23T22:31:44.422Z
 started_at: 2026-12-23T22:15:26.547Z
 ---
