@@ -844,3 +844,207 @@ status: 400
 Error: /api/git/pulse?window=invalid returned HTTP 400
 ? 1
 ```
+
+## Test: per-commit `--numstat` bars (`/api/git/pulse/commits`)
+
+```console
+$ metab plainroot --api '/api/git/pulse/commits?sync=1&now=1735689600'
+api: /api/git/pulse/commits?sync=1&now=1735689600
+status: 200
+{
+  "is_repo": false,
+  "reason": "not_a_repo"
+}
+? 0
+```
+
+```console
+$ metab unbornroot --api '/api/git/pulse/commits?window=30d&sync=1&now=1735689600'
+api: /api/git/pulse/commits?window=30d&sync=1&now=1735689600
+status: 200
+{
+  "is_repo": true,
+  "generation": "2e78d5cf99d61b81",
+  "scope": "default",
+  "window": "30d",
+  "default_branch": "main",
+  "served_ref": "main",
+  "shallow": false,
+  "shallow_since": null,
+  "progress": {
+    "state": "ready",
+    "commits_scanned": 0,
+    "truncated": false,
+    "covers_since": null,
+    "reason": null
+  },
+  "available": true,
+  "reason": null,
+  "total_commits": 0,
+  "cap": 200,
+  "commits": []
+}
+? 0
+```
+
+```console
+$ metab gitroot --api '/api/git/pulse/commits?window=30d&sync=1&now=1735689600'
+api: /api/git/pulse/commits?window=30d&sync=1&now=1735689600
+status: 200
+{
+  "is_repo": true,
+  "generation": "0348ba2311d89228",
+  "scope": "default",
+  "window": "30d",
+  "default_branch": "main",
+  "served_ref": "main",
+  "shallow": false,
+  "shallow_since": null,
+  "progress": {
+    "state": "ready",
+    "commits_scanned": 3,
+    "truncated": false,
+    "covers_since": null,
+    "reason": null
+  },
+  "available": true,
+  "reason": null,
+  "total_commits": 2,
+  "cap": 200,
+  "commits": [
+    {
+      "oid": "c4cfaf7603b2b57666eff57f0e6a7e621b006107",
+      "short_oid": "c4cfaf7",
+      "authored_at": 1733832000,
+      "committed_at": 1733832000,
+      "subject": "add app",
+      "author_name": "Bob",
+      "contributor_id": "git:5ff860bf1190",
+      "is_bot": false,
+      "additions": 3,
+      "deletions": 0,
+      "files_changed": 1,
+      "is_merge": false,
+      "parent_count": 1,
+      "merge_parent_oid": null,
+      "pr_number": null
+    },
+    {
+      "oid": "894761a479fd7eae57b417d29f7c1cd472b350fb",
+      "short_oid": "894761a",
+      "authored_at": 1735376400,
+      "committed_at": 1735376400,
+      "subject": "bump deps",
+      "author_name": "dependabot[bot]",
+      "contributor_id": "git:bd5a8d6c673b",
+      "is_bot": true,
+      "additions": 1,
+      "deletions": 0,
+      "files_changed": 1,
+      "is_merge": false,
+      "parent_count": 1,
+      "merge_parent_oid": null,
+      "pr_number": null
+    }
+  ]
+}
+? 0
+```
+
+```console
+$ metab gitroot --api '/api/git/pulse/commits?scope=all&sync=1&now=1735689600'
+api: /api/git/pulse/commits?scope=all&sync=1&now=1735689600
+status: 200
+{
+  "is_repo": true,
+  "generation": "74845b3611fe5c68",
+  "scope": "all",
+  "window": "all",
+  "default_branch": "main",
+  "served_ref": "main",
+  "shallow": false,
+  "shallow_since": null,
+  "progress": {
+    "state": "ready",
+    "commits_scanned": 4,
+    "truncated": false,
+    "covers_since": null,
+    "reason": null
+  },
+  "available": true,
+  "reason": null,
+  "total_commits": 4,
+  "cap": 200,
+  "commits": [
+    {
+      "oid": "ee77372894787655567416ab23ec3da440015787",
+      "short_oid": "ee77372",
+      "authored_at": 1731664800,
+      "committed_at": 1731664800,
+      "subject": "initial commit",
+      "author_name": "Alice",
+      "contributor_id": "git:ff8d9819fc0e",
+      "is_bot": false,
+      "additions": 1,
+      "deletions": 0,
+      "files_changed": 1,
+      "is_merge": false,
+      "parent_count": 0,
+      "merge_parent_oid": null,
+      "pr_number": null
+    },
+    {
+      "oid": "c4cfaf7603b2b57666eff57f0e6a7e621b006107",
+      "short_oid": "c4cfaf7",
+      "authored_at": 1733832000,
+      "committed_at": 1733832000,
+      "subject": "add app",
+      "author_name": "Bob",
+      "contributor_id": "git:5ff860bf1190",
+      "is_bot": false,
+      "additions": 3,
+      "deletions": 0,
+      "files_changed": 1,
+      "is_merge": false,
+      "parent_count": 1,
+      "merge_parent_oid": null,
+      "pr_number": null
+    },
+    {
+      "oid": "73a03aaa60cb5266a2edff18e2932d456302bbc7",
+      "short_oid": "73a03aa",
+      "authored_at": 1734706800,
+      "committed_at": 1734706800,
+      "subject": "feature work",
+      "author_name": "Alice",
+      "contributor_id": "git:ff8d9819fc0e",
+      "is_bot": false,
+      "additions": 1,
+      "deletions": 0,
+      "files_changed": 1,
+      "is_merge": false,
+      "parent_count": 1,
+      "merge_parent_oid": null,
+      "pr_number": null
+    },
+    {
+      "oid": "894761a479fd7eae57b417d29f7c1cd472b350fb",
+      "short_oid": "894761a",
+      "authored_at": 1735376400,
+      "committed_at": 1735376400,
+      "subject": "bump deps",
+      "author_name": "dependabot[bot]",
+      "contributor_id": "git:bd5a8d6c673b",
+      "is_bot": true,
+      "additions": 1,
+      "deletions": 0,
+      "files_changed": 1,
+      "is_merge": false,
+      "parent_count": 1,
+      "merge_parent_oid": null,
+      "pr_number": null
+    }
+  ]
+}
+? 0
+```

@@ -44,6 +44,7 @@ from typing import Any, Final, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from metabrowser import event_log
+from metabrowser.commit_ids import short_commit
 from metabrowser.git.history import current_history_scope
 from metabrowser.git.log import PUBLIC_REF_NAMESPACES
 from metabrowser.git.process import (
@@ -96,6 +97,7 @@ from metabrowser.settings import (
     GIT_SUBPROCESS_TIMEOUT_S,
     OVERVIEW_TOP_CONTRIBUTORS,
     PULSE_CHURN_MAX_COMMITS,
+    PULSE_COMMIT_BARS_MAX_COMMITS,
     PULSE_CONTRIBUTORS_DEFAULT_LIMIT,
     PULSE_MAX_COMMITS,
     PULSE_MAX_CONCURRENT_READS,
@@ -133,6 +135,13 @@ _PULSE_LOG_FIELD_COUNT: Final = 8
 # Bounded per-contributor recent-commit log format (subject last).
 _RECENT_COMMIT_FORMAT: Final = _FIELD_SEP.join(("%H", "%P", "%at", "%ct", "%an", "%ae", "%s"))
 _RECENT_COMMIT_FIELD_COUNT: Final = 7
+# Bounded per-commit numstat bar log format (prefixed by \x1e so header tokens never collide
+# with numstat lines; subject last so literal \x1f inside subjects stays intact).
+_COMMIT_BAR_FORMAT: Final = f"{_AREA_RECORD_SEP}{_RECENT_COMMIT_FORMAT}"
+PULSE_COMMIT_BAR_SUBJECT_MAX_CHARS: Final[int] = 240
+_SUBJECT_PR_SUFFIX_RE: Final = re.compile(r" \(#([1-9][0-9]{0,9})\)\Z")
+_MERGE_PR_SUBJECT_RE: Final = re.compile(r"\AMerge pull request #([1-9][0-9]{0,9})(?:\s|$)")
+_MAX_COMMIT_BARS_ENTRIES: Final[int] = 32
 _COAUTHOR_RE: Final = re.compile(r"^(?P<name>.*?)\s*<(?P<email>[^<>]*)>$")
 _CONTRIBUTOR_CURSOR_RE: Final = re.compile(r"\Av1:([0-9a-f]{16}):([1-9][0-9]{0,8})\Z")
 MAX_CONTRIBUTOR_DETAIL_IDS: Final[int] = 16
@@ -459,6 +468,88 @@ class GitPulseResponse(_PulseModel):
                     raise ValueError(
                         f"non-ready pulse response must not fabricate totals.{field_name}"
                     )
+        return self
+
+
+class PulseCommitBarsReason(StrEnum):
+    """Why per-commit ``--numstat`` bars were not returned for a pulse window."""
+
+    over_cap = "over_cap"
+    shallow = "shallow"
+    indexing = "indexing"
+    too_costly = "too_costly"
+    objects_unavailable = "objects_unavailable"
+    git_failed = "git_failed"
+
+
+class PulseCommitBar(_PulseModel):
+    """One bounded per-commit bar for ``GET /api/git/pulse/commits`` (zero raw emails)."""
+
+    oid: CommitSha
+    short_oid: str = Field(min_length=7, max_length=12)
+    authored_at: int = Field(ge=0)
+    committed_at: int = Field(ge=0)
+    subject: str = Field(max_length=PULSE_COMMIT_BAR_SUBJECT_MAX_CHARS)
+    author_name: str = Field(min_length=1)
+    contributor_id: ContributorId
+    is_bot: bool = False
+    additions: int = Field(ge=0)
+    deletions: int = Field(ge=0)
+    files_changed: int = Field(ge=0)
+    is_merge: bool = False
+    parent_count: int = Field(ge=0)
+    merge_parent_oid: CommitSha | None = None
+    pr_number: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def _validate_merge_fields(self) -> PulseCommitBar:
+        if self.is_merge != (self.parent_count > 1):
+            raise ValueError("is_merge must equal parent_count > 1")
+        if self.is_merge and self.merge_parent_oid is None:
+            raise ValueError("merge commit bar requires merge_parent_oid")
+        if not self.is_merge and self.merge_parent_oid is not None:
+            raise ValueError("non-merge commit bar must keep merge_parent_oid null")
+        return self
+
+
+class GitPulseCommitsResponse(_PulseModel):
+    """Response envelope for ``GET /api/git/pulse/commits`` when ``is_repo`` is true."""
+
+    is_repo: Literal[True] = True
+    generation: str = Field(min_length=1)
+    scope: PulseScope
+    window: PulseWindow
+    default_branch: str | None = None
+    served_ref: str | None = None
+    shallow: bool = False
+    shallow_since: UtcTimestamp | None = None
+    progress: PulseProgress
+    available: bool
+    reason: PulseCommitBarsReason | None = None
+    total_commits: int | None = Field(default=None, ge=0)
+    cap: int = Field(ge=1)
+    commits: tuple[PulseCommitBar, ...] = ()
+
+    @model_validator(mode="after")
+    def _validate_commit_bars_honesty(self) -> GitPulseCommitsResponse:
+        if self.available:
+            if self.progress.state is not PulseProgressState.ready:
+                raise ValueError("available commit bars require ready progress")
+            if self.reason is not None:
+                raise ValueError("available commit bars must keep reason null")
+            if self.total_commits != len(self.commits):
+                raise ValueError("available commit bars total_commits must equal len(commits)")
+            if len(self.commits) > self.cap:
+                raise ValueError("available commit bars cannot exceed cap")
+        else:
+            if self.reason is None:
+                raise ValueError("unavailable commit bars require a reason")
+            if self.commits:
+                raise ValueError("unavailable commit bars must emit an empty commits tuple")
+            if self.reason is PulseCommitBarsReason.over_cap and (
+                self.total_commits is None or self.total_commits <= self.cap
+            ):
+                raise ValueError("over_cap commit bars require total_commits > cap")
         return self
 
 
@@ -3363,6 +3454,441 @@ async def _read_contributor_areas(
         return (), 0, False, "git_failed"
 
 
+def _extract_subject_pr_number(subject: str, *, is_merge: bool) -> int | None:
+    """Extract an unambiguous PR number from a squash-merge `` (#N)`` or GitHub merge subject."""
+    stripped = subject.rstrip()
+    suffix = _SUBJECT_PR_SUFFIX_RE.search(stripped)
+    if suffix is not None:
+        return int(suffix.group(1))
+    if is_merge:
+        merge_match = _MERGE_PR_SUBJECT_RE.match(stripped)
+        if merge_match is not None:
+            return int(merge_match.group(1))
+    return None
+
+
+def _parse_commit_bar_header(
+    token: bytes,
+) -> tuple[str, list[str], int, int, str, str, str] | None:
+    if not token.startswith(b"\x1e"):
+        return None
+    parts = (
+        token[1:]
+        .decode("utf-8", errors="replace")
+        .split(_FIELD_SEP, _RECENT_COMMIT_FIELD_COUNT - 1)
+    )
+    if len(parts) != _RECENT_COMMIT_FIELD_COUNT:
+        return None
+    oid, parents_raw, authored_raw, committed_raw, author_name, author_email, subject = parts
+    if not is_full_revision(oid):
+        return None
+    parents = [p for p in parents_raw.split(" ") if is_full_revision(p)]
+    authored_at = _parse_git_timestamp(authored_raw)
+    committed_at = _parse_git_timestamp(committed_raw)
+    return oid, parents, authored_at, committed_at, author_name, author_email, subject
+
+
+class _CommitBarStreamParser:
+    """Incremental parser for ``git log -z --no-renames --numstat`` commit-bar streams."""
+
+    __slots__ = (
+        "_bars",
+        "_cur_add",
+        "_cur_author_name",
+        "_cur_authored_at",
+        "_cur_committed_at",
+        "_cur_contributor_id",
+        "_cur_del",
+        "_cur_files",
+        "_cur_included",
+        "_cur_is_bot",
+        "_cur_is_merge",
+        "_cur_merge_parent_oid",
+        "_cur_oid",
+        "_cur_parent_count",
+        "_cur_pr_number",
+        "_cur_subject",
+        "_cutoff",
+        "_expecting_first_stat",
+        "_hit_over_cap",
+        "_hit_shallow",
+        "_max_commits",
+        "_now",
+        "_shallow_boundary",
+    )
+
+    def __init__(
+        self,
+        *,
+        cutoff: int | None,
+        now: int,
+        max_commits: int,
+        shallow_boundary: frozenset[str],
+    ) -> None:
+        self._cutoff = cutoff
+        self._now = now
+        self._max_commits = max_commits
+        self._shallow_boundary = shallow_boundary
+        self._bars: list[PulseCommitBar] = []
+        self._hit_shallow = False
+        self._hit_over_cap = False
+        self._cur_included = False
+        self._expecting_first_stat = False
+        self._cur_oid = ""
+        self._cur_authored_at = 0
+        self._cur_committed_at = 0
+        self._cur_subject = ""
+        self._cur_author_name = "Unknown"
+        self._cur_contributor_id = ""
+        self._cur_is_bot = False
+        self._cur_is_merge = False
+        self._cur_parent_count = 0
+        self._cur_merge_parent_oid: str | None = None
+        self._cur_pr_number: int | None = None
+        self._cur_add = 0
+        self._cur_del = 0
+        self._cur_files = 0
+
+    def _flush_commit(self) -> None:
+        if not self._cur_included:
+            return
+        self._cur_included = False
+        self._bars.append(
+            PulseCommitBar(
+                oid=self._cur_oid,
+                short_oid=short_commit(self._cur_oid),
+                authored_at=self._cur_authored_at,
+                committed_at=self._cur_committed_at,
+                subject=self._cur_subject,
+                author_name=self._cur_author_name,
+                contributor_id=self._cur_contributor_id,
+                is_bot=self._cur_is_bot,
+                additions=self._cur_add,
+                deletions=self._cur_del,
+                files_changed=self._cur_files,
+                is_merge=self._cur_is_merge,
+                parent_count=self._cur_parent_count,
+                merge_parent_oid=self._cur_merge_parent_oid,
+                pr_number=self._cur_pr_number,
+            )
+        )
+
+    def feed(self, token: bytes) -> bool:
+        """Consume one non-empty NUL-delimited token; return ``True`` to stop streaming."""
+        header = _parse_commit_bar_header(token)
+        if header is not None:
+            self._flush_commit()
+            oid, parents, authored_at, committed_at, author_name, author_email, raw_subject = header
+            if self._cutoff is not None and (authored_at < self._cutoff or authored_at > self._now):
+                self._cur_included = False
+                self._expecting_first_stat = False
+                return False
+            if self._shallow_boundary and oid in self._shallow_boundary:
+                self._hit_shallow = True
+                self._cur_included = False
+                return True
+            if len(self._bars) >= self._max_commits:
+                self._hit_over_cap = True
+                self._cur_included = False
+                return True
+            parent_count = len(parents)
+            is_merge = parent_count > 1
+            cleaned_subject = raw_subject.strip("\r\n")
+            pr_number = _extract_subject_pr_number(cleaned_subject, is_merge=is_merge)
+            bounded_subject = cleaned_subject[:PULSE_COMMIT_BAR_SUBJECT_MAX_CHARS]
+            self._cur_oid = oid
+            self._cur_authored_at = authored_at
+            self._cur_committed_at = committed_at
+            self._cur_subject = bounded_subject
+            self._cur_author_name = author_name.strip() or "Unknown"
+            self._cur_contributor_id = contributor_id_for(author_name, author_email)
+            self._cur_is_bot = is_bot_author(author_name, author_email)
+            self._cur_is_merge = is_merge
+            self._cur_parent_count = parent_count
+            self._cur_merge_parent_oid = parents[1] if is_merge else None
+            self._cur_pr_number = pr_number
+            self._cur_add = 0
+            self._cur_del = 0
+            self._cur_files = 0
+            self._cur_included = True
+            self._expecting_first_stat = True
+            return False
+
+        if not self._cur_included:
+            self._expecting_first_stat = False
+            return False
+
+        if self._expecting_first_stat:
+            self._expecting_first_stat = False
+            if token.startswith(b"\n"):
+                token = token[1:]
+        parts = token.split(b"\t", 2)
+        if len(parts) == 3 and parts[2]:
+            add_b, del_b, _path_b = parts
+            self._cur_files += 1
+            if add_b.isdigit():
+                self._cur_add += int(add_b)
+            if del_b.isdigit():
+                self._cur_del += int(del_b)
+        return False
+
+    def finish(self) -> tuple[tuple[PulseCommitBar, ...], PulseCommitBarsReason | None]:
+        if self._hit_shallow:
+            return (), PulseCommitBarsReason.shallow
+        if self._hit_over_cap:
+            return (), PulseCommitBarsReason.over_cap
+        self._flush_commit()
+        self._bars.sort(key=lambda b: (b.authored_at, b.committed_at, b.oid))
+        return tuple(self._bars), None
+
+
+async def _read_window_commit_bars(
+    location: GitLocation,
+    *,
+    stdin_revisions: Sequence[str],
+    cutoff: int | None,
+    now: int,
+    expected_count: int,
+    total_repo_commits: int,
+    max_commits: int,
+    max_header_scan: int,
+    shallow_boundary: frozenset[str],
+) -> tuple[tuple[PulseCommitBar, ...], PulseCommitBarsReason | None]:
+    """Compute bounded per-commit ``--numstat`` bars strictly through ``spawn_git_at``.
+
+    Small repositories (``total_repo_commits <= max_commits``) run one streaming
+    ``git log -z --no-renames --numstat`` pass. Larger repositories with a bounded
+    window run a fast header-only OID collect (stopping early once all *expected_count*
+    commits in ``[cutoff, now]`` are gathered) followed by one
+    ``git log -z --no-walk=unsorted --no-renames --numstat`` pass over only those
+    ``<= max_commits`` OIDs so out-of-window commits never pay tree diffs.
+    """
+    if not stdin_revisions or expected_count <= 0:
+        return (), None
+
+    timeout_s = location.read_policy.timeout_s
+    max_bytes = location.read_policy.max_bytes
+    stdin_payload = ("\n".join(stdin_revisions) + "\n").encode("ascii")
+
+    try:
+        if cutoff is None or total_repo_commits <= max_commits:
+            parser = _CommitBarStreamParser(
+                cutoff=cutoff,
+                now=now,
+                max_commits=max_commits,
+                shallow_boundary=shallow_boundary,
+            )
+            args = [
+                *_mailmap_args(location),
+                "log",
+                *GIT_NO_DRIVER_ARGS,
+                "-z",
+                "--no-renames",
+                "--numstat",
+                f"--format={_COMMIT_BAR_FORMAT}",
+                "--stdin",
+            ]
+            await _stream_git_nul_tokens(
+                args,
+                location,
+                stdin_payload=stdin_payload,
+                timeout_s=timeout_s,
+                max_bytes=max_bytes,
+                on_token=parser.feed,
+            )
+            return parser.finish()
+
+        # Two-step large-history fast path: collect the exact <= max_commits window OIDs
+        # with zero tree diffs, stopping early as soon as all expected_count commits land.
+        matched_oids: list[str] = []
+        hit_shallow = False
+        hit_over_cap = False
+
+        def on_header_token(token: bytes) -> bool:
+            nonlocal hit_shallow, hit_over_cap
+            fields = token.decode("utf-8", errors="replace").split(_FIELD_SEP, 1)
+            if len(fields) != 2:
+                return False
+            oid, authored_raw = fields
+            if not is_full_revision(oid):
+                return False
+            authored_at = _parse_git_timestamp(authored_raw)
+            if authored_at < cutoff or authored_at > now:
+                return False
+            if shallow_boundary and oid in shallow_boundary:
+                hit_shallow = True
+                return True
+            if len(matched_oids) >= max_commits:
+                hit_over_cap = True
+                return True
+            matched_oids.append(oid)
+            return len(matched_oids) >= expected_count
+
+        header_args = [
+            *_mailmap_args(location),
+            "log",
+            *GIT_NO_DRIVER_ARGS,
+            "-z",
+            f"-n{max_header_scan}",
+            f"--format=%H{_FIELD_SEP}%at",
+            "--stdin",
+        ]
+        await _stream_git_nul_tokens(
+            header_args,
+            location,
+            stdin_payload=stdin_payload,
+            timeout_s=timeout_s,
+            max_bytes=None,
+            on_token=on_header_token,
+        )
+        if hit_shallow:
+            return (), PulseCommitBarsReason.shallow
+        if hit_over_cap:
+            return (), PulseCommitBarsReason.over_cap
+        if not matched_oids:
+            return (), None
+
+        parser = _CommitBarStreamParser(
+            cutoff=cutoff,
+            now=now,
+            max_commits=max_commits,
+            shallow_boundary=shallow_boundary,
+        )
+        numstat_args = [
+            *_mailmap_args(location),
+            "log",
+            *GIT_NO_DRIVER_ARGS,
+            "-z",
+            "--no-walk=unsorted",
+            "--no-renames",
+            "--numstat",
+            f"--format={_COMMIT_BAR_FORMAT}",
+            "--stdin",
+        ]
+        oid_payload = ("\n".join(matched_oids) + "\n").encode("ascii")
+        await _stream_git_nul_tokens(
+            numstat_args,
+            location,
+            stdin_payload=oid_payload,
+            timeout_s=timeout_s,
+            max_bytes=max_bytes,
+            on_token=parser.feed,
+        )
+        return parser.finish()
+    except (GitTimeoutError, GitOutputTooLargeError):
+        return (), PulseCommitBarsReason.too_costly
+    except GitCommandError as exc:
+        summary = exc.stderr_summary.lower()
+        if any(marker in summary for marker in _MISSING_OBJECT_MARKERS):
+            return (), PulseCommitBarsReason.objects_unavailable
+        log.warning("pulse commit bars log failed: %s", failure_detail(exc))
+        return (), PulseCommitBarsReason.git_failed
+    except GitError as exc:
+        log.warning("pulse commit bars log error: %s", failure_detail(exc))
+        return (), PulseCommitBarsReason.git_failed
+
+
+def _provisional_commit_bars_response(
+    *,
+    state: PulseProgressState,
+    scope: PulseScope,
+    window: PulseWindow,
+    served_ref: str | None,
+    head_oid: str | None,
+    commits_scanned: int,
+    cap: int,
+    reason: str | None = None,
+) -> GitPulseCommitsResponse:
+    """Honest provisional envelope for ``GET /api/git/pulse/commits`` while indexing or failed."""
+    bar_reason = (
+        PulseCommitBarsReason.git_failed
+        if state is PulseProgressState.failed
+        else PulseCommitBarsReason.indexing
+    )
+    generation = _compute_generation(
+        state.value,
+        scope.value,
+        head_oid or "",
+        commits_scanned,
+        reason or "",
+    )
+    return GitPulseCommitsResponse(
+        is_repo=True,
+        generation=generation,
+        scope=scope,
+        window=window,
+        default_branch=served_ref,
+        served_ref=served_ref,
+        shallow=False,
+        shallow_since=None,
+        progress=PulseProgress(
+            state=state,
+            commits_scanned=commits_scanned,
+            truncated=False,
+            covers_since=None,
+            reason=reason,
+        ),
+        available=False,
+        reason=bar_reason,
+        total_commits=None,
+        cap=cap,
+        commits=(),
+    )
+
+
+async def build_unborn_pulse_commits(
+    location: GitLocation,
+    *,
+    scope: PulseScope,
+    window: PulseWindow,
+    served_ref: str | None,
+    state: str | None = None,
+    cap: int = PULSE_COMMIT_BARS_MAX_COMMITS,
+) -> GitPulseCommitsResponse:
+    """Ready empty commit-bars envelope for a repository whose HEAD is unborn."""
+    refs = await _read_refs_snapshot(location, served_ref=served_ref)
+    commits_all: int | None = 0
+    if refs.branches_count > 0 or refs.tags_count > 0:
+        try:
+            all_scope = await current_history_scope(location, wants_all=True, state=state)
+        except GitError:
+            commits_all = None
+        else:
+            commits_all = await _rev_list_count(location, all_scope.arguments)
+    gen_parts: list[object] = [
+        "unborn",
+        scope.value,
+        refs.default_branch or "",
+        refs.branches_count,
+        refs.tags_count,
+    ]
+    if commits_all:
+        gen_parts.append(commits_all)
+    generation = _compute_generation(*gen_parts)
+    return GitPulseCommitsResponse(
+        is_repo=True,
+        generation=generation,
+        scope=scope,
+        window=window,
+        default_branch=refs.default_branch,
+        served_ref=served_ref,
+        shallow=False,
+        shallow_since=None,
+        progress=PulseProgress(
+            state=PulseProgressState.ready,
+            commits_scanned=0,
+            truncated=False,
+            covers_since=None,
+            reason=None,
+        ),
+        available=True,
+        reason=None,
+        total_commits=0,
+        cap=cap,
+        commits=(),
+    )
+
+
 def _provisional_response(
     *,
     state: PulseProgressState,
@@ -3501,6 +4027,7 @@ async def build_unborn_pulse(
 
 type _SlotKey = tuple[str, PulseScope]
 type _ChurnKey = tuple[str, str, str]
+type _CommitBarsKey = tuple[str, str, str, str, int | None, int]
 
 
 def _cancel_task(task: asyncio.Task[Any]) -> None:
@@ -3564,6 +4091,7 @@ class PulseIndexService:
         max_commits: int = PULSE_MAX_COMMITS,
         prefix_commits: int = PULSE_PREFIX_COMMITS,
         churn_max_commits: int = PULSE_CHURN_MAX_COMMITS,
+        commit_bars_max_commits: int = PULSE_COMMIT_BARS_MAX_COMMITS,
         areas_max_commits: int = CONTRIBUTOR_AREAS_MAX_COMMITS,
         max_reads: int = PULSE_MAX_CONCURRENT_READS,
         retry_after_s: float = PULSE_RETRY_AFTER_S,
@@ -3573,6 +4101,7 @@ class PulseIndexService:
         self._max_commits = max_commits
         self._prefix_commits = prefix_commits
         self._churn_max_commits = churn_max_commits
+        self._commit_bars_max_commits = commit_bars_max_commits
         self._areas_max_commits = areas_max_commits
         self._max_reads = max_reads
         self._retry_after_s = retry_after_s
@@ -3589,6 +4118,9 @@ class PulseIndexService:
         # (failed_monotonic, state_token, reason)
         self._failures: OrderedDict[_SlotKey, tuple[float, str | None, str]] = OrderedDict()
         self._churn_cache: OrderedDict[_ChurnKey, PulseChurn] = OrderedDict()
+        self._commit_bars_cache: OrderedDict[_CommitBarsKey, tuple[PulseCommitBar, ...]] = (
+            OrderedDict()
+        )
 
     def ready_generation(self, identity: str, scope: PulseScope, state: str | None) -> str | None:
         """Return the generation of an untruncated ready index for ``(identity, scope, state)``."""
@@ -3669,6 +4201,7 @@ class PulseIndexService:
         self._ephemeral_ready.clear()
         self._failures.clear()
         self._churn_cache.clear()
+        self._commit_bars_cache.clear()
         self._gate = None
         for task in tasks:
             _cancel_task(task)
@@ -3688,6 +4221,7 @@ class PulseIndexService:
         self._ephemeral_ready.clear()
         self._failures.clear()
         self._churn_cache.clear()
+        self._commit_bars_cache.clear()
         self._gate = None
 
     async def get_index(
@@ -3877,6 +4411,190 @@ class PulseIndexService:
             include_churn=include_churn,
             now=now,
             served_ref=served_ref,
+        )
+
+    async def get_pulse_commits(
+        self,
+        *,
+        location: GitLocation,
+        context: RepoContext,
+        scope: PulseScope,
+        window: PulseWindow,
+        sync: bool,
+        now: int,
+        state: str | None,
+        served_ref: str | None,
+    ) -> GitPulseCommitsResponse:
+        """Return bounded per-commit ``--numstat`` bars or an honest degradation reason."""
+        cap = self._commit_bars_max_commits
+        lookup = await self.get_index(
+            location=location,
+            context=context,
+            scope=scope,
+            sync=sync,
+            state=state,
+            served_ref=served_ref,
+        )
+        if lookup.index is None:
+            return _provisional_commit_bars_response(
+                state=lookup.state,
+                scope=scope,
+                window=window,
+                served_ref=served_ref,
+                head_oid=lookup.head_oid,
+                commits_scanned=lookup.commits_scanned,
+                cap=cap,
+                reason=lookup.reason,
+            )
+
+        index = lookup.index
+        total_scanned = len(index.commit_timestamps)
+        progress = PulseProgress(
+            state=PulseProgressState.ready,
+            commits_scanned=total_scanned,
+            truncated=index.truncated,
+            covers_since=(
+                None if index.covers_since is None else format_utc_timestamp(index.covers_since)
+            ),
+            reason=None,
+        )
+        shallow_since_iso = (
+            None if index.shallow_since is None else format_utc_timestamp(index.shallow_since)
+        )
+
+        cutoff: int | None
+        if window is PulseWindow.all:
+            cutoff = None
+            scoped_total = (
+                index.commits_default if scope is PulseScope.default else index.commits_all
+            )
+            window_commits = scoped_total if scoped_total is not None else total_scanned
+        else:
+            duration_s = _BOUNDED_WINDOWS[window.value][0]
+            cutoff = max(0, now - duration_s)
+            window_commits = sum(1 for ts in index.commit_timestamps if cutoff <= ts <= now)
+
+        def _make_response(
+            *,
+            available: bool,
+            reason: PulseCommitBarsReason | None,
+            total_commits: int | None,
+            commits: tuple[PulseCommitBar, ...],
+        ) -> GitPulseCommitsResponse:
+            return GitPulseCommitsResponse(
+                is_repo=True,
+                generation=index.generation,
+                scope=index.scope,
+                window=window,
+                default_branch=index.refs.default_branch,
+                served_ref=served_ref,
+                shallow=index.shallow,
+                shallow_since=shallow_since_iso,
+                progress=progress,
+                available=available,
+                reason=reason,
+                total_commits=total_commits,
+                cap=cap,
+                commits=commits,
+            )
+
+        shallow_truncated = index.shallow and (
+            window is PulseWindow.all
+            or index.shallow_boundary is None
+            or index.shallow_since is None
+            or cutoff is None
+            or cutoff <= index.shallow_since
+        )
+        if shallow_truncated:
+            return _make_response(
+                available=False,
+                reason=PulseCommitBarsReason.shallow,
+                total_commits=window_commits,
+                commits=(),
+            )
+
+        index_truncated_window = index.truncated and (
+            window is PulseWindow.all
+            or index.covers_since is None
+            or cutoff is None
+            or cutoff < index.covers_since
+        )
+        if index_truncated_window or window_commits > cap:
+            reported_total = max(window_commits, cap + 1)
+            return _make_response(
+                available=False,
+                reason=PulseCommitBarsReason.over_cap,
+                total_commits=reported_total,
+                commits=(),
+            )
+
+        if window_commits == 0:
+            return _make_response(
+                available=True,
+                reason=None,
+                total_commits=0,
+                commits=(),
+            )
+
+        cache_key: _CommitBarsKey = (
+            location.identity,
+            scope.value,
+            index.generation,
+            window.value,
+            cutoff,
+            now if cutoff is not None else 0,
+        )
+        cached = self._commit_bars_cache.get(cache_key) if index.graph_clean else None
+        if cached is not None:
+            self._commit_bars_cache.move_to_end(cache_key)
+            return _make_response(
+                available=True,
+                reason=None,
+                total_commits=len(cached),
+                commits=cached,
+            )
+
+        if scope is PulseScope.default:
+            stdin_revisions: Sequence[str] = (index.head_oid,) if index.head_oid is not None else ()
+        else:
+            all_scope = await current_history_scope(location, wants_all=True, state=state)
+            stdin_revisions = all_scope.arguments
+
+        bars, refusal = await _read_window_commit_bars(
+            location,
+            stdin_revisions=stdin_revisions,
+            cutoff=cutoff,
+            now=now,
+            expected_count=window_commits,
+            total_repo_commits=total_scanned,
+            max_commits=cap,
+            max_header_scan=self._max_commits,
+            shallow_boundary=index.shallow_boundary or frozenset(),
+        )
+        if refusal is not None:
+            reported = (
+                max(window_commits, cap + 1)
+                if refusal is PulseCommitBarsReason.over_cap
+                else window_commits
+            )
+            return _make_response(
+                available=False,
+                reason=refusal,
+                total_commits=reported,
+                commits=(),
+            )
+
+        if index.graph_clean:
+            self._commit_bars_cache[cache_key] = bars
+            self._commit_bars_cache.move_to_end(cache_key)
+            while len(self._commit_bars_cache) > _MAX_COMMIT_BARS_ENTRIES:
+                self._commit_bars_cache.popitem(last=False)
+
+        return _make_response(
+            available=True,
+            reason=None,
+            total_commits=len(bars),
+            commits=bars,
         )
 
     async def get_contributors(
@@ -4924,6 +5642,7 @@ __all__ = [
     "MAX_CONTRIBUTOR_DETAIL_IDS",
     "MAX_CONTRIBUTOR_QUERY_LEN",
     "PULSE_ACTIVE_BRANCHES_LIMIT",
+    "PULSE_COMMIT_BAR_SUBJECT_MAX_CHARS",
     "PULSE_INDEX_SCHEMA_VERSION",
     "PULSE_SERVICE",
     "ContributorArea",
@@ -4936,6 +5655,7 @@ __all__ = [
     "GitContributorRow",
     "GitContributorsResponse",
     "GitContributorsTotals",
+    "GitPulseCommitsResponse",
     "GitPulseResponse",
     "InvalidContributorsCursorError",
     "PulseBranchSummary",
@@ -4945,6 +5665,8 @@ __all__ = [
     "PulseChurn",
     "PulseChurnReason",
     "PulseChurnState",
+    "PulseCommitBar",
+    "PulseCommitBarsReason",
     "PulseCommitSummary",
     "PulseContributorSummary",
     "PulseIndex",
@@ -4958,6 +5680,7 @@ __all__ = [
     "StaleContributorsCursorError",
     "build_unborn_contributors",
     "build_unborn_pulse",
+    "build_unborn_pulse_commits",
     "cancel_pulse_location",
     "clear_pulse_cache",
     "contributor_id_for",

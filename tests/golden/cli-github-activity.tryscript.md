@@ -92,7 +92,14 @@ status: 200
     "bounded": true,
     "covers_since": null
   },
-  "branch_pulls": {}
+  "branch_pulls": {},
+  "commit_groups": {
+    "available": false,
+    "pulls": [],
+    "stacks": [],
+    "stacks_available": false,
+    "truncated": false
+  }
 }
 ? 0
 ```
@@ -164,7 +171,14 @@ status: 200
     "bounded": true,
     "covers_since": null
   },
-  "branch_pulls": {}
+  "branch_pulls": {},
+  "commit_groups": {
+    "available": false,
+    "pulls": [],
+    "stacks": [],
+    "stacks_available": false,
+    "truncated": false
+  }
 }
 ? 0
 ```
@@ -201,7 +215,7 @@ status: 202
     "window": "30d",
     "fetched_at": null,
     "fresh_for_s": 0.0,
-    "revision": "68abe4c55d34d78cc2a39c9f4af709e74b076043739d01b3dfdbcac3f3061347",
+    "revision": "d3ae4e8c60c6d4989711627db60f8cd62a963f2c36703df6b2f0bca7043e603c",
     "refreshing": true,
     "last_refresh": null,
     "covers_since": {
@@ -276,7 +290,14 @@ status: 202
       "bounded": true,
       "covers_since": null
     },
-    "branch_pulls": {}
+    "branch_pulls": {},
+    "commit_groups": {
+      "available": true,
+      "pulls": [],
+      "stacks": [],
+      "stacks_available": false,
+      "truncated": false
+    }
   },
   "status_route": "/api/plugin/github/activity"
 }
@@ -291,7 +312,7 @@ status: 200
   "window": "30d",
   "fetched_at": "[TIMESTAMP]",
   "fresh_for_s": [FRESH_FOR],
-  "revision": "684c5c7a3ebb1cb7253cf79b38cccc49121c3c7659c2b603d40168001854ab47",
+  "revision": "c2d6f1964b51109cdd2cf06301fe7ea99f06ee850449ff5675858d4fb62c1f13",
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -371,7 +392,14 @@ status: 200
     "bounded": true,
     "covers_since": "2026-09-16T12:00:00Z"
   },
-  "branch_pulls": {}
+  "branch_pulls": {},
+  "commit_groups": {
+    "available": true,
+    "pulls": [],
+    "stacks": [],
+    "stacks_available": false,
+    "truncated": false
+  }
 }
 ? 0
 ```
@@ -391,7 +419,7 @@ status: 200
   "window": "30d",
   "fetched_at": "[TIMESTAMP]",
   "fresh_for_s": [FRESH_FOR],
-  "revision": "9b6b76912ff178b11d98513a6e71b094b79889cca10fc5f002d07e35649fd939",
+  "revision": "28aee8298be8d58657a2b153eb144158de4260ba768177048fce300658a329c5",
   "refreshing": false,
   "last_refresh": {
     "outcome": "succeeded",
@@ -623,6 +651,38 @@ status: 200
         "state": "open"
       }
     ]
+  },
+  "commit_groups": {
+    "available": true,
+    "pulls": [
+      {
+        "number": 42,
+        "title": "Add activity dashboard",
+        "state": "open",
+        "href": "/pull/42",
+        "merged_at": null,
+        "head_oid": "0000000000000000000000000000000000000000",
+        "merge_commit_oid": null,
+        "base_ref": "main",
+        "head_ref": "feat/activity",
+        "stack_number": null
+      },
+      {
+        "number": 41,
+        "title": "Add search index",
+        "state": "merged",
+        "href": "/pull/41",
+        "merged_at": "2026-09-16T12:00:00Z",
+        "head_oid": "0000000000000000000000000000000000000000",
+        "merge_commit_oid": "b34ca8dfb4eb2b615331dd9e4fac88775be67e5c",
+        "base_ref": "main",
+        "head_ref": "feat/search",
+        "stack_number": null
+      }
+    ],
+    "stacks": [],
+    "stacks_available": false,
+    "truncated": false
   }
 }
 ? 0
@@ -645,7 +705,7 @@ status: 200
     "window": "30d",
     "fetched_at": "[TIMESTAMP]",
     "fresh_for_s": [FRESH_FOR],
-    "revision": "684c5c7a3ebb1cb7253cf79b38cccc49121c3c7659c2b603d40168001854ab47",
+    "revision": "c2d6f1964b51109cdd2cf06301fe7ea99f06ee850449ff5675858d4fb62c1f13",
     "refreshing": false,
     "last_refresh": {
       "outcome": "succeeded",
@@ -725,7 +785,14 @@ status: 200
       "bounded": true,
       "covers_since": "2026-09-16T12:00:00Z"
     },
-    "branch_pulls": {}
+    "branch_pulls": {},
+    "commit_groups": {
+      "available": true,
+      "pulls": [],
+      "stacks": [],
+      "stacks_available": false,
+      "truncated": false
+    }
   },
   "status_route": "/api/plugin/github/activity"
 }
@@ -1220,7 +1287,14 @@ status: 200
     "bounded": true,
     "covers_since": null
   },
-  "branch_pulls": {}
+  "branch_pulls": {},
+  "commit_groups": {
+    "available": false,
+    "pulls": [],
+    "stacks": [],
+    "stacks_available": false,
+    "truncated": false
+  }
 }
 ? 0
 ```

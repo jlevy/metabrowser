@@ -589,6 +589,14 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/git/pulse/commits",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/git/refs",
       "methods": [
         "GET",
@@ -1355,7 +1363,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 120
+  "count": 121
 }
 ? 0
 ```

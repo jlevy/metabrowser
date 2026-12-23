@@ -1610,6 +1610,7 @@ async def activity_refresh_handler(request: Request) -> Response:
         since_s=since_s,
         include_open_health=True,
         include_contributors=False,
+        include_stacks=True,
     )
     wanted = refresh_wanted_from_snapshot(
         view.repository, found, retry=ask.retry, speculative=ask.speculative
@@ -1628,6 +1629,7 @@ async def activity_refresh_handler(request: Request) -> Response:
             since_s=since_s,
             include_open_health=True,
             include_contributors=False,
+            include_stacks=True,
         )
     envelope = build_activity_envelope(after, found, window=window, now_s=now_s)
     return JSONResponse(

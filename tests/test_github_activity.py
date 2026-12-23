@@ -26,6 +26,7 @@ from metabrowser.builtin_plugins.github import (
     gh_lists,
     pull_catalog,
     pull_list,
+    pull_stacks,
 )
 from metabrowser.builtin_plugins.github.activity import (
     ACTIVITY_ROUTE,
@@ -2295,3 +2296,240 @@ def test_contributor_aliases_propagate_through_updates_precedence_and_etag(
         assert v2_rows[c_alice]["actor"]["contributor_id"] == "gh:alice-global"
         assert secret_repo_email not in r_v2.text
         assert secret_global_email not in r_v2.text
+
+
+# ── Offline PR & PR-Stack Commit Grouping Overlay (commit_groups) ────────────
+
+
+def test_activity_commit_groups_pairs_pulls_merge_oids_and_repo_stacks_offline(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert CATALOG_SCHEMA == 8
+    _ = fixed_clock
+    reader = f"gh:{READER}"
+    head_41 = "a" * 40
+    head_42 = "b" * 40
+    head_43 = "c" * 40
+    merge_41 = "d" * 40
+    merge_43 = "e" * 40
+
+    pull_41 = head_item(41, "feat/search", "Add search index", state="closed", merged=True)
+    pull_41["head"]["sha"] = head_41
+    pull_41["base"] = {"ref": "main"}
+    pull_41["created_at"] = "2026-09-14T10:00:00Z"
+    pull_41["updated_at"] = "2026-09-16T12:00:00Z"
+    pull_41["closed_at"] = "2026-09-16T12:00:00Z"
+    pull_41["merged_at"] = "2026-09-16T12:00:00Z"
+
+    pull_42 = head_item(42, "feat/activity", "Add activity dashboard", state="open")
+    pull_42["head"]["sha"] = head_42
+    pull_42["base"] = {"ref": "feat/search"}
+    pull_42["created_at"] = "2026-09-15T10:00:00Z"
+    pull_42["updated_at"] = "2026-09-16T16:30:00Z"
+
+    pull_43 = head_item(
+        43,
+        "feat/queue",
+        "Queue merge without PullRequestEvent",
+        state="closed",
+        merged=True,
+    )
+    pull_43["head"]["sha"] = head_43
+    pull_43["base"] = {"ref": "main"}
+    pull_43["created_at"] = "2026-09-15T12:00:00Z"
+    pull_43["updated_at"] = "2026-09-16T14:00:00Z"
+    pull_43["closed_at"] = "2026-09-16T14:00:00Z"
+    pull_43["merged_at"] = "2026-09-16T14:00:00Z"
+
+    seed_catalog(repository, [pull_41, pull_42, pull_43], reader=READER)
+
+    # Seed activity with PullRequestEvent merge OID for #41 AND activity pr_merge for #43.
+    act_payload = activity.RepoActivityPayload(
+        fetched_at=STAMP,
+        activity_checked_at=STAMP,
+        events_checked_at=STAMP,
+        activity_covers_since="2026-09-16T14:00:20Z",
+        events_covers_since="2026-09-16T12:00:00Z",
+        events_poll_interval_s=60,
+        activity_items=(
+            ActivityItem(
+                id=901,
+                activity_type="pr_merge",
+                ref="refs/heads/main",
+                before=None,
+                after=merge_43,
+                timestamp="2026-09-16T14:00:20Z",
+                actor=None,
+            ),
+        ),
+        event_items=(
+            EventItem(
+                id="ev-41",
+                event_type="PullRequestEvent",
+                action="merged",
+                number=41,
+                title="Add search index",
+                merge_commit_sha=merge_41,
+                is_pull_request=True,
+                timestamp="2026-09-16T12:00:00Z",
+                actor=None,
+            ),
+        ),
+    )
+    assert publish_repo_activity(
+        repository,
+        reader=reader,
+        payload=act_payload,
+        revision=compute_activity_revision(act_payload.activity_items, act_payload.event_items),
+        activity_etag='W/"act-cg"',
+        events_etag='W/"ev-cg"',
+        stamp=PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader),
+    )
+
+    view = ActivityView(repository, None, refreshing=False, catalog_refreshing=False)
+    env_no_stacks = activity_envelope(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    cg0 = env_no_stacks["commit_groups"]
+    assert cg0["available"] is True
+    assert cg0["stacks_available"] is False
+    assert cg0["stacks"] == []
+    assert cg0["truncated"] is False
+    by_num0 = {p["number"]: p for p in cg0["pulls"]}
+    assert set(by_num0) == {41, 42, 43}
+    assert by_num0[41]["merge_commit_oid"] == merge_41
+    assert by_num0[41]["head_oid"] == head_41
+    assert by_num0[41]["state"] == "merged"
+    assert by_num0[41]["href"] == "/pull/41"
+    assert by_num0[41]["stack_number"] is None
+    assert by_num0[42]["state"] == "open"
+    assert by_num0[42]["merge_commit_oid"] is None
+    # Unambiguous 1-to-1 pr_merge activity pairing resolves #43's merge OID offline!
+    assert by_num0[43]["merge_commit_oid"] == merge_43
+
+    # Publish cached repo_stacks in ProviderBlobStore with one matching stack (#7 -> [41, 42])
+    # and one unrelated stack (#9 -> [999]) that must NOT bloat the window's stacks list.
+    snap = pull_stacks.StackSnapshot(
+        source=repository.source,
+        reader=reader,
+        fetched_at=STAMP,
+        complete=True,
+        pages=(
+            pull_stacks.StackPage(
+                etag='W/"stacks-1"',
+                has_next=False,
+                stacks=(
+                    pull_stacks.NativeStack(number=7, base_ref="main", open=True, pulls=(41, 42)),
+                    pull_stacks.NativeStack(number=9, base_ref="main", open=False, pulls=(999,)),
+                ),
+            ),
+        ),
+    )
+    assert pull_stacks.publish_stacks(
+        repository,
+        None,
+        snap,
+        PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader),
+    )
+
+    # Verify strictly offline (no gh calls) and ETag/revision update when repo_stacks arrives.
+    monkeypatch.setattr(
+        gh,
+        "gh_api",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("GET must not call gh")),
+    )
+    env_with_stacks = activity_envelope(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    assert env_with_stacks["revision"] != env_no_stacks["revision"]
+    assert envelope_etag(env_with_stacks) != envelope_etag(env_no_stacks)
+
+    cg1 = env_with_stacks["commit_groups"]
+    assert cg1["available"] is True
+    assert cg1["stacks_available"] is True
+    assert cg1["stacks"] == [
+        {
+            "number": 7,
+            "title": "Stack #7",
+            "href": "/stack/7",
+            "base_ref": "main",
+            "open": True,
+            "pull_numbers": [41, 42],
+        }
+    ]
+    by_num1 = {p["number"]: p for p in cg1["pulls"]}
+    assert by_num1[41]["stack_number"] == 7
+    assert by_num1[42]["stack_number"] == 7
+    assert by_num1[43]["stack_number"] is None
+
+
+def test_activity_commit_groups_enforces_reader_isolation_on_repo_stacks(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    _ = fixed_clock
+    reader_b = f"gh:{ANOTHER_READER}"
+    pull_41 = head_item(41, "feat/a", "Reader A PR", state="open")
+    pull_41["head"]["sha"] = "a" * 40
+    pull_41["created_at"] = "2026-09-15T10:00:00Z"
+    pull_41["updated_at"] = "2026-09-16T12:00:00Z"
+    seed_catalog(repository, [pull_41], reader=READER)
+
+    # Stacks cached by ANOTHER_READER must NEVER leak into READER's commit_groups!
+    other_snap = pull_stacks.StackSnapshot(
+        source=repository.source,
+        reader=reader_b,
+        fetched_at=STAMP,
+        complete=True,
+        pages=(
+            pull_stacks.StackPage(
+                etag='W/"stacks-other"',
+                has_next=False,
+                stacks=(
+                    pull_stacks.NativeStack(number=7, base_ref="main", open=True, pulls=(41,)),
+                ),
+            ),
+        ),
+    )
+    assert pull_stacks.publish_stacks(
+        repository,
+        None,
+        other_snap,
+        PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader_b),
+    )
+
+    view = ActivityView(repository, None, refreshing=False, catalog_refreshing=False)
+    env = activity_envelope(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    cg = env["commit_groups"]
+    assert cg["available"] is True
+    assert cg["stacks_available"] is False
+    assert cg["stacks"] == []
+    assert cg["pulls"][0]["stack_number"] is None
+
+
+def test_activity_commit_groups_not_github_and_absent_states(
+    repository: ListedRepository,
+) -> None:
+    env_not_gh = activity_envelope(
+        ActivityView(None, None, refreshing=False, catalog_refreshing=False),
+        window=UpdatesWindow.d30,
+        now_s=NOW_S,
+    )
+    assert env_not_gh["commit_groups"] == {
+        "available": False,
+        "pulls": [],
+        "stacks": [],
+        "stacks_available": False,
+        "truncated": False,
+    }
+
+    env_absent = activity_envelope(
+        ActivityView(repository, None, refreshing=False, catalog_refreshing=False),
+        window=UpdatesWindow.d30,
+        now_s=NOW_S,
+    )
+    assert env_absent["commit_groups"] == {
+        "available": False,
+        "pulls": [],
+        "stacks": [],
+        "stacks_available": False,
+        "truncated": False,
+    }

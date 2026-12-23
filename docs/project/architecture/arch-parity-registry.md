@@ -50,6 +50,7 @@ registered, any other status, and a golden that never runs the route.
 | `/api/git/refs` | covered | `api` | `cli-api-git.tryscript.md` |
 | `/api/git/summary` | covered | `api` | `cli-api-git.tryscript.md` |
 | `/api/git/pulse` | covered | `api` | `cli-api-git-pulse.tryscript.md` |
+| `/api/git/pulse/commits` | covered | `api` | `cli-api-git-pulse.tryscript.md` |
 | `/api/git/contributors` | covered | `api` | `cli-api-git-contributors.tryscript.md` |
 | `/api/git/contributor` | covered | `api` | `cli-api-git-contributors.tryscript.md` |
 | `/api/git/log` | covered | `api` | `cli-api-git.tryscript.md` |
@@ -276,6 +277,7 @@ interaction session and fails when a named function did not execute.
 | `source.checkout-commits-follow-revision` | data | `/api/git/log` | `owned-route` | `metab api '/api/git/log?limit=2' -C checkout --ref feature` | `cli-api-source-checkout.txt` |
 | `source.checkout-selector` | interaction | `static/source-ref-selector.js#createSelector`, `static/source-ref-selector.js#describe`, `static/source-ref-selector.js#shownLabel`, `static/source-ref-selector.js#openKind`, `static/source-pin-guard.js#shownPin`, `static/source-pin-guard.js#servesAnother`, `static/source-pin-guard.js#createSwitchHold` | `/api/source/refs`, `/api/source/pin` | `node tests/dom/source-ref-selector-checkout-session.js` | `cli-ui-source-ref-selector.tryscript.md` |
 | `git.pulse` | data | `/api/git/pulse` | `owned-route` | `metab api '/api/git/pulse?sync=1&now=1735689600' -C gitroot` | `cli-api-git-pulse.tryscript.md` |
+| `git.pulse-commits` | data | `/api/git/pulse/commits` | `owned-route` | `metab api '/api/git/pulse/commits?window=30d&sync=1&now=1735689600' -C gitroot` | `cli-api-git-pulse.tryscript.md` |
 | `git.contributors` | data | `/api/git/contributors` | `owned-route` | `metab api '/api/git/contributors?sync=1&now=1735689600' -C gitroot` | `cli-api-git-contributors.tryscript.md` |
 | `git.contributor` | data | `/api/git/contributor` | `owned-route` | `metab api '/api/git/contributor?id=git:ff8d9819fc0e&scope=all&sync=1' -C gitroot` | `cli-api-git-contributors.tryscript.md` |
 | `updates.list` | data | `/api/updates` | `owned-route` | `metab api '/api/updates?window=30d&scope=default&sync=1&now=1735689600' -C gitroot` | `cli-api-updates.tryscript.md` |
