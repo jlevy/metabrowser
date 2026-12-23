@@ -242,10 +242,16 @@ def test_a_gh_that_never_answers_ends_timeout_with_where_it_stalled(
     gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ.get('PATH', '')}")
 
+    # First execution of a newly written script in tmp_path on macOS incurs a
+    # post-spawn kernel/security scan (~343-375 ms idle vs ~5.5-6.0 ms on reuse,
+    # measured 2026-12-23) inside `_finish`'s `timeout_s`, so 0.5 s races under
+    # parallel test load on Darwin.
+    timeout_s = 2.0 if sys.platform == "darwin" else 0.5
+
     async def scenario() -> None:
         async def refresh() -> None:
-            with pytest.raises(gh_module.GhError, match="did not answer within 0.5 s"):
-                await gh_module.gh_active_account(timeout_s=0.5)
+            with pytest.raises(gh_module.GhError, match=f"did not answer within {timeout_s:g} s"):
+                await gh_module.gh_active_account(timeout_s=timeout_s)
 
         await event_log.job(refresh(), "pulls.refresh")
 
@@ -265,7 +271,7 @@ def test_a_gh_that_never_answers_ends_timeout_with_where_it_stalled(
     ]
     assert gh_end["attrs"]["stalled"] == "before any answer"
     assert gh_end["attrs"]["stderr_tail"] == "connecting to api.github.com"
-    assert gh_end["attrs"]["timeout_s"] == 0.5
+    assert gh_end["attrs"]["timeout_s"] == timeout_s
 
 
 def test_git_processes_are_spans_with_their_command_and_failure(
