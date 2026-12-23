@@ -50,6 +50,7 @@ from urllib.parse import quote, urlencode
 
 import yaml
 
+from devtools import shard_weights
 from devtools.suite_report import REPO_ROOT, table
 
 WORKFLOW: Final = REPO_ROOT / ".github" / "workflows" / "ci.yml"
@@ -583,6 +584,61 @@ def render(
     return "\n".join(lines), job_table
 
 
+def weights_diagnostics(root: Path = REPO_ROOT, rows: Sequence[JobRow] = ()) -> list[str]:
+    """Report unweighted files/goldens in ``shard_weights.json`` and sibling shard skew."""
+
+    lines: list[str] = []
+    try:
+        weighed_files = set(shard_weights.load(shard_weights.FILES))
+        weighed_goldens = set(shard_weights.load(shard_weights.GOLDENS))
+    except shard_weights.WeightsError as exc:
+        return [f"Shard weights diagnostic unavailable: {exc}"]
+
+    repo_files = {
+        path.relative_to(root).as_posix()
+        for path in sorted((root / "tests").glob("test_*.py"))
+        if path.is_file()
+    }
+    repo_goldens = {
+        path.relative_to(root).as_posix()
+        for path in sorted((root / "tests" / "golden").glob("*.tryscript.md"))
+        if path.is_file()
+    }
+    unweighted_files = sorted(repo_files - weighed_files)
+    unweighted_goldens = sorted(repo_goldens - weighed_goldens)
+    lines.append(
+        f"Shard weights: {len(unweighted_files)} unweighted test file(s), "
+        f"{len(unweighted_goldens)} unweighted golden(s)."
+    )
+    if unweighted_files:
+        preview = ", ".join(unweighted_files[:10])
+        more = f" (+{len(unweighted_files) - 10} more)" if len(unweighted_files) > 10 else ""
+        lines.append(f"  unweighted files: {preview}{more}")
+    if unweighted_goldens:
+        preview = ", ".join(unweighted_goldens[:10])
+        more = f" (+{len(unweighted_goldens) - 10} more)" if len(unweighted_goldens) > 10 else ""
+        lines.append(f"  unweighted goldens: {preview}{more}")
+
+    shard_groups: defaultdict[str, list[tuple[str, float]]] = defaultdict(list)
+    shard_re = re.compile(r"^(?P<group>.+),\s*\d+/\d+\)$")
+    for row in rows:
+        if (match := shard_re.match(row.name)) is not None:
+            shard_groups[match.group("group") + ")"].append((row.name, row.p90))
+    skewed: list[tuple[str, float, float, float]] = []
+    for group, members in sorted(shard_groups.items()):
+        if len(members) < 2:
+            continue
+        p90s = [val for _, val in members]
+        lo, hi = min(p90s), max(p90s)
+        ratio = hi / lo if lo > 0 else float("inf")
+        skewed.append((group, lo, hi, ratio))
+    if skewed:
+        lines.append("Shard p90 spread (min..max min, max/min ratio):")
+        for group, lo, hi, ratio in skewed:
+            lines.append(f"  {group}: {_fmt(lo)}..{_fmt(hi)} min ({ratio:.2f}x)")
+    return lines
+
+
 def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--runs", type=int, default=DEFAULT_RUNS, help="newest runs to read")
@@ -593,6 +649,11 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument("--from", dest="source", type=Path, help="read saved data, not gh")
     parser.add_argument("--steps", action="store_true", help="also list each job's steps")
     parser.add_argument("--containing", help="only runs whose head contains this commit")
+    parser.add_argument(
+        "--weights-report",
+        action="store_true",
+        help="report unweighted test modules/goldens and sibling shard p90 spread",
+    )
     parser.add_argument(
         "--check",
         action="store_true",
@@ -627,6 +688,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         print(f"ci-report: warning: {warning}", file=sys.stderr)
     report, rows = render(assemble(raw_runs, raw_jobs), known, steps=args.steps)
     print(report)
+    if args.weights_report:
+        print("")
+        print("\n".join(weights_diagnostics(REPO_ROOT, rows)))
     if not args.check:
         return 0
     near = [row for row in rows if row.near_limit]

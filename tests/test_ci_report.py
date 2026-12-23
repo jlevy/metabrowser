@@ -387,3 +387,13 @@ def test_fetch_fails_closed_when_every_attempt_returns_502(
     monkeypatch.setattr(ci_report, "gh_api", fake_gh_api)
     assert ci_report.main(["--runs", "1", "--workflow", str(workflow)]) == 1
     assert "HTTP 502" in capsys.readouterr().err
+
+
+def test_weights_diagnostics_reports_unweighted_files_and_shard_skew() -> None:
+    rows = [
+        ci_report.JobRow("unit (3.13, 1/2)", 4, 2.0, 2.0, 2.2, 10),
+        ci_report.JobRow("unit (3.13, 2/2)", 4, 3.0, 4.0, 4.1, 10),
+    ]
+    report = "\n".join(ci_report.weights_diagnostics(ci_report.REPO_ROOT, rows))
+    assert "Shard weights:" in report
+    assert "unit (3.13): 2.0..4.0 min (2.00x)" in report

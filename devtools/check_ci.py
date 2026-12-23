@@ -133,11 +133,13 @@ FORBIDDEN_TRIGGERS: Final = ("pull_request_target", "workflow_run")
 
 WORKFLOW_PERMISSIONS: Final = {"contents": "read"}
 READ_RUNS: Final = {"contents": "read", "actions": "read"}
+WRITE_ISSUES: Final = {"contents": "read", "issues": "write"}
 JOB_PERMISSIONS: Final = {
     "ci.yml": {},
-    "nightly.yml": {"time-limits": READ_RUNS},
+    "nightly.yml": {"time-limits": READ_RUNS, "alert": WRITE_ISSUES},
 }
 WRITE_GRANTS: Final = {
+    ("nightly.yml", "alert"): frozenset({"issues"}),
     ("publish.yml", "build-and-publish"): frozenset({"id-token"}),
     ("macos-release.yml", "draft"): frozenset({"contents", "id-token", "attestations"}),
 }
@@ -536,15 +538,19 @@ def check_ci(workflow: Json, expected: list[str]) -> list[str]:
     return errors
 
 
-def check_nightly(nightly: Json, ci: Json) -> list[str]:
-    """What ``nightly.yml`` gets wrong: its rules, and the values it shares with ``ci.yml``."""
+def check_nightly(nightly: Json, ci: Json, expected: list[str] | None = None) -> list[str]:
+    """What ``nightly.yml`` gets wrong: its rules, deep matrix coverage, and shared limits."""
 
     errors = _check_owned("nightly.yml", nightly)
     chrome_python = pr_chrome_python(ci)
     found = jobs(nightly)
-    for name, job in sorted(found.items()):
+    for name in ("serial", CHROME_JOB):
+        job = found.get(name)
+        if job is None:
+            errors.append(f"nightly.yml has no {name} job")
+            continue
         uses = _uv_python(job)
-        if {"test-serial", CHROME_TARGET} & _targets_of(runs(job)) and uses != chrome_python:
+        if uses != chrome_python:
             errors.append(
                 f"nightly.yml job {name} must install PR_CHROME_PYTHON, {chrome_python!r}, "
                 f"not {uses!r}"
@@ -553,6 +559,36 @@ def check_nightly(nightly: Json, ci: Json) -> list[str]:
     wanted = jobs(ci).get(CHROME_JOB, {}).get("timeout-minutes")
     if limit != wanted:
         errors.append(f"nightly.yml job chrome's timeout-minutes {limit} must be ci.yml's {wanted}")
+
+    # Deep compatibility coverage moved from main push to Nightly (D1).
+    chrome_matrix = found.get("chrome-matrix")
+    if chrome_matrix is None:
+        errors.append("nightly.yml has no chrome-matrix job")
+    else:
+        covered = {str(v) for v in _list(matrix(chrome_matrix).get("python-version"))}
+        if isinstance(chrome_python, str):
+            covered.add(chrome_python)
+        if expected is not None and (missing := sorted(set(expected) - covered)):
+            errors.append(
+                f"nightly.yml chrome + chrome-matrix must cover all interpreters {expected}; "
+                f"missing {missing}"
+            )
+        if CHROME_TARGET not in _targets_of(runs(chrome_matrix)):
+            errors.append("nightly.yml job chrome-matrix runs no `make test-chrome`")
+
+    for job_name, target in (
+        ("admitted-git", "test-admitted-git"),
+        ("macos-tier", "test-macos"),
+        ("live-github", "test-live-github"),
+    ):
+        job = found.get(job_name)
+        if job is None:
+            errors.append(f"nightly.yml has no {job_name} job")
+        elif target not in _targets_of(runs(job)):
+            errors.append(f"nightly.yml job {job_name} runs no `make {target}`")
+
+    if "alert" not in found:
+        errors.append("nightly.yml has no alert job")
     return errors
 
 
@@ -667,10 +703,11 @@ def verify(root: Path = ROOT) -> list[str]:
             errors += check_composite_action(action_path.parent.name, load(action_path))
     for path in sorted((root / WORKFLOWS).glob("*.y*ml")):
         errors += check_workflow(path.name, load(path))
+    expected = interpreters(root)
     ci = load(root / CI)
-    errors += check_ci(ci, interpreters(root))
+    errors += check_ci(ci, expected)
     if (root / NIGHTLY).is_file():
-        errors += check_nightly(load(root / NIGHTLY), ci)
+        errors += check_nightly(load(root / NIGHTLY), ci, expected)
     return errors
 
 
