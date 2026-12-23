@@ -1,3 +1,10 @@
+const emitWarning = process.emitWarning;
+process.emitWarning = (warning, ...rest) => {
+  if (String(warning).includes("is not specified and it doesn't parse as CommonJS")) {
+    return;
+  }
+  emitWarning.call(process, warning, ...rest);
+};
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -96,15 +103,195 @@ globalThis.window = {
     );
     assert(!notice.text.includes("Install"));
   }
+  const [repoPulse, contributors] = await Promise.all(
+    ["repo-pulse-panel.js", "contributors-model.js"].map(
+      (name) =>
+        import(pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/folder", name)).href),
+    ),
+  );
+  // Cross-surface error-contract matrix: 11 canonical outcomes × 5 UI surfaces.
+  const MATRIX_OUTCOMES = [
+    "gh_missing",
+    "gh_too_old",
+    "not_logged_in",
+    "newer_cache",
+    "unknown_cache",
+    "cache_unwritable",
+    "account_changed",
+    "network_error",
+    "github_unavailable",
+    "rate_limited",
+    "not_found_or_private",
+  ];
+  const RAW_SECRET = "SECRET_RAW_SERVER_DETAIL";
+  const mb = globalThis.window.metabrowser;
+  const stampAt = "2026-09-17T12:01:01Z";
+  for (const outcome of MATRIX_OUTCOMES) {
+    const policy = mb.REFRESH_OUTCOME_POLICIES[outcome];
+    assert(policy !== undefined, `missing policy for ${outcome}`);
+    assert.equal(mb.shouldPauseRefreshWatch(outcome), policy.autoPause, `autoPause for ${outcome}`);
+    const last = {
+      outcome,
+      message: RAW_SECRET,
+      reset_at: outcome === "rate_limited" ? "2026-09-17T13:00:00Z" : null,
+      at: stampAt,
+    };
+    const expectedHelp =
+      policy.action === "install_gh"
+        ? "install"
+        : policy.action === "update_gh"
+          ? "update"
+          : undefined;
+    assert.equal(mb.setupHelp(outcome), expectedHelp, `setupHelp for ${outcome}`);
+    const listEnv = {
+      state: "current",
+      reason: null,
+      source: "https://github.com/octo/demo",
+      list: "all",
+      fetched_at: "2026-09-17T12:00:00Z",
+      reader: "gh:octo",
+      fresh_for_s: 60,
+      refreshing: false,
+      last_refresh: last,
+      fetched: 1,
+      complete: true,
+      truncated: false,
+      total: 1,
+      repository_total: 1,
+      filter_totals: { all: 1, open: 1, closed: 0 },
+      catalog_fetched: 1,
+      generation: "g1",
+      count_at: "2026-09-17T12:00:00Z",
+      limit: 100,
+      next_after: null,
+      rows: [],
+    };
+    const panelModel = catalog.describePulls(listEnv, {
+      filter: "all",
+      rows: [],
+      rowsVersion: 1,
+      nowMs: Date.parse("2026-09-17T12:01:30Z"),
+      formatTime: (iso) => iso,
+      formatCount: String,
+      more: false,
+      error: null,
+    });
+    assert(panelModel.operation !== null, `pulls-panel missing operation for ${outcome}`);
+    assert.equal(
+      panelModel.operation.details?.at,
+      stampAt,
+      `pulls-panel details.at for ${outcome}`,
+    );
+    assert(
+      !panelModel.operation.text.includes(RAW_SECRET),
+      `pulls-panel leaked raw msg: ${outcome}`,
+    );
+
+    const fileFailure = tree.fileListFailure(
+      { ...files["failed network_error"], last_refresh: last },
+      (at) => at,
+      String,
+    );
+    assert(fileFailure !== null, `pull-files-tree missing failure for ${outcome}`);
+    assert.equal(fileFailure.help, expectedHelp ?? null, `pull-files-tree help for ${outcome}`);
+    assert(!fileFailure.text.includes(RAW_SECRET), `pull-files-tree leaked raw msg: ${outcome}`);
+
+    const detail = page.describePull(
+      { ...pages.current.body, last_refresh: last },
+      { number: 7, tab: "", nowMs: Date.parse("2026-09-17T12:00:30Z") },
+    );
+    assert(detail.pull !== null, `pull-page must retain cached PR for ${outcome}`);
+    assert.equal(detail.failureHelp, expectedHelp, `pull-page help for ${outcome}`);
+    assert(!String(detail.failure).includes(RAW_SECRET), `pull-page leaked raw msg: ${outcome}`);
+
+    const metaSnap = {
+      state: "absent",
+      reason: outcome,
+      refreshing: false,
+      last_refresh: last,
+    };
+    const pulseDesc = repoPulse.describeRepoPulse(
+      { is_repo: true, default_branch: "main", counts: { branches: 1, tags: 0 }, commits: [] },
+      metaSnap,
+      null,
+      { isGithub: true, formatInteger: String },
+    );
+    assert.equal(
+      pulseDesc.metadataStatus.showNotice,
+      policy.noticeVisible,
+      `repo-pulse showNotice for ${outcome}`,
+    );
+    if (policy.noticeVisible) {
+      assert.equal(
+        pulseDesc.metadataStatus.severity,
+        policy.severity,
+        `repo-pulse severity for ${outcome}`,
+      );
+      assert(
+        !String(pulseDesc.metadataStatus.noticeText).includes(RAW_SECRET),
+        `repo-pulse leaked raw msg: ${outcome}`,
+      );
+      assert.equal(
+        pulseDesc.metadataStatus.actionLabel,
+        policy.action === "retry" ? "Retry" : null,
+        `repo-pulse actionLabel for ${outcome}`,
+      );
+    }
+
+    const contribDesc = contributors.describeContributorsView(
+      {
+        state: "ready",
+        scope: "default",
+        window: "all",
+        default_branch: "main",
+        rows: [],
+        totals: {
+          contributors_total: 0,
+          contributors_matching: 0,
+          commits_default: 0,
+          commits_all: 0,
+        },
+        complete: true,
+        next_after: null,
+      },
+      metaSnap,
+      {},
+      { isGithub: true },
+    );
+    assert.equal(
+      contribDesc.githubNotice.show,
+      policy.noticeVisible,
+      `contributors showNotice for ${outcome}`,
+    );
+    if (policy.noticeVisible) {
+      assert.equal(
+        contribDesc.githubNotice.severity,
+        policy.severity,
+        `contributors severity for ${outcome}`,
+      );
+      assert(
+        !String(contribDesc.githubNotice.message).includes(RAW_SECRET),
+        `contributors leaked raw msg: ${outcome}`,
+      );
+      assert.equal(
+        contribDesc.githubNotice.actionLabel,
+        policy.action === "retry" ? "Retry" : null,
+        `contributors actionLabel for ${outcome}`,
+      );
+    }
+  }
   console.log(
     JSON.stringify({
       setupStates: 3,
       views: 3,
+      surfaces: 5,
+      matrixOutcomes: MATRIX_OUTCOMES.length,
       nullMessageFallbacks: true,
       backendTextWithheld: true,
       cachedRecordPreserved: true,
       authUsesNormalizedGuidance: true,
       otherFailureKindsPreserved: true,
+      policyParityHeld: true,
     }),
   );
 })().catch((error) => {

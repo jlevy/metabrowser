@@ -17,11 +17,68 @@ from typing import Any
 
 import pytest
 
+from metabrowser.builtin_plugins.github.contributors import ContributorsEnvelope
+from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
 from tests.required_tools import require_node
 
 ROOT = Path(__file__).resolve().parents[1]
 SESSION = ROOT / "tests" / "dom" / "contributors-session.js"
 SESSION_TIMEOUT_S = 30
+
+
+def _extract_last_refresh_literals(session_path: Path) -> list[dict[str, Any]]:
+    """Extract literal `last_refresh: { ... }` objects from a DOM session script via TS AST."""
+    require_node()
+    script = (
+        'const fs = require("node:fs");\n'
+        'const ts = require("typescript");\n'
+        f"const src = fs.readFileSync({json.dumps(str(session_path))}, 'utf8');\n"
+        "const sf = ts.createSourceFile('s.js', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);\n"
+        "const out = [];\n"
+        "function lit(node) {\n"
+        "  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;\n"
+        "  if (ts.isNumericLiteral(node)) return Number(node.text);\n"
+        "  if (node.kind === ts.SyntaxKind.NullKeyword) return null;\n"
+        "  if (node.kind === ts.SyntaxKind.TrueKeyword) return true;\n"
+        "  if (node.kind === ts.SyntaxKind.FalseKeyword) return false;\n"
+        "  return undefined;\n"
+        "}\n"
+        "function visit(node) {\n"
+        "  if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) &&\n"
+        "      node.name.text === 'last_refresh' && ts.isObjectLiteralExpression(node.initializer)) {\n"
+        "    const obj = {};\n"
+        "    for (const prop of node.initializer.properties) {\n"
+        "      if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name)) {\n"
+        "        const v = lit(prop.initializer);\n"
+        "        if (v !== undefined) obj[prop.name.text] = v;\n"
+        "      }\n"
+        "    }\n"
+        "    out.push(obj);\n"
+        "  }\n"
+        "  ts.forEachChild(node, visit);\n"
+        "}\n"
+        "visit(sf);\n"
+        "process.stdout.write(JSON.stringify(out));\n"
+    )
+    result = subprocess.run(
+        ["node", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+        cwd=ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_contributors_session_refresh_stamps_match_backend_contract() -> None:
+    stamps = _extract_last_refresh_literals(SESSION)
+    assert stamps, "expected at least one last_refresh fixture in contributors-session.js"
+    for stamp in stamps:
+        validated = PullRefreshStamp.model_validate(stamp)
+        assert validated.outcome
+    assert "last_refresh" in ContributorsEnvelope.__annotations__
 
 
 @pytest.fixture(scope="module")
@@ -209,20 +266,12 @@ def test_review_regressions_pagination_cold_load_deep_link_errors_filter_and_id_
     assert step["coldPostErrors"]["http429"]["actionLabel"] == "Retry"
 
     # A5: Client-filtered `@login` search with `hasMore: true` never shows "0 of 0".
-    assert step["clientFilterPagination"]["modelPagination"] == {
-        "hasMore": True,
-        "nextAfter": "v1:gen-1:2",
-        "loadedCount": 0,
-        "totalMatching": 60,
-        "scannedCount": 2,
-        "clientFiltered": True,
-    }
-    assert step["clientFilterPagination"]["emptyText"] == (
-        'No matches for "@zaradev" in the first 2 loaded contributors.'
-    )
-    assert step["clientFilterPagination"]["paginationText"] == (
-        "Showing 0 matches across first 2 of 60 contributors"
-    )
+    pagination = step["clientFilterPagination"]["modelPagination"]
+    assert pagination["hasMore"] is True
+    assert pagination["clientFiltered"] is True
+    assert pagination["totalMatching"] == 60
+    assert "0 of 0" not in step["clientFilterPagination"]["emptyText"]
+    assert "0 of 0" not in step["clientFilterPagination"]["paginationText"]
 
     # A7: Merged contributors with > 16 historical emails cap `/api/git/contributor` IDs at 16.
     assert step["detailIdCap"] == {

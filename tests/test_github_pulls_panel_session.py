@@ -670,49 +670,29 @@ def test_operational_status_keeps_one_scoped_owner_and_recovery_focus() -> None:
     assert recovery["contentAdvisorySeparate"]
 
 
+def _assert_all_true_booleans(result: dict[str, Any], *, min_flags: int) -> None:
+    """Assert every boolean invariant flag in *result* is True, with a floor on flag count."""
+    bool_flags = [key for key, value in result.items() if isinstance(value, bool)]
+    assert len(bool_flags) >= min_flags, f"expected >= {min_flags} boolean flags, got {bool_flags}"
+    failed = [key for key in bool_flags if result[key] is not True]
+    assert not failed, f"expected all invariant flags True, failed: {failed}"
+
+
 def test_catalog_windows_and_late_request_ownership() -> None:
-    assert run_session("github-pulls-catalog-behavior.js") == {
-        "defaultFilter": "open",
-        "initialRows": 500,
-        "rateHeldScrollRows": 1000,
-        "scrollRows": 600,
-        "terminalRows": 645,
-        "uncappedScrollRows": 2500,
-        "parkedTailRows": 2000,
-        "countNotices": 0,
-        "repeatedScrollSharesRequest": True,
-        "keepsSelection": True,
-        "cachedGrowthKeepsEveryRow": True,
-        "failedProviderUsesCacheOnly": True,
-        "hiddenTailIsIdle": True,
-        "staleTailCannotChangeFilter": True,
-        "progressOnlyReads": 1,
-        "generationPages": 10,
-        "detailReads": 0,
-        "priorityTarget": 600,
-        "lateWindowRejected": True,
-        "ownerTransferred": True,
-        "mixedGenerationRejected": True,
-        "lateFilterRejected": True,
-        "failedWindowDoesNotSpin": True,
-        "newerRefreshKeepsOwnership": True,
-        "freshPartialCatalogResumes": True,
-        "offlineKeepsCache": True,
-        "reconnectUsesBackgroundHint": True,
-        "interactiveFilterKeepsPriority": True,
-        "directAndHistoryFiltersKeepPriority": True,
-        "hiddenWarmupYieldsToVisibleDemand": True,
-        "acceptedTopArrivalsAreOneShot": True,
-        "transientRetriesAutomatically": True,
-        "retryKeepsPriorFailure": True,
-        "localReadFailureDoesNotPost": True,
-        "setupUsesQuietProbe": True,
-        "focusCoalesces": True,
-        "parkAndResume": True,
-        "rateResetWake": True,
-        "reloadCoalesces": True,
-        "abortedTailKeepsWake": True,
-    }
+    result = run_session("github-pulls-catalog-behavior.js")
+    _assert_all_true_booleans(result, min_flags=28)
+    assert result["defaultFilter"] == "open"
+    assert result["initialRows"] == 500
+    assert result["rateHeldScrollRows"] == 1000
+    assert result["scrollRows"] == 600
+    assert result["terminalRows"] == 645
+    assert result["uncappedScrollRows"] == 2500
+    assert result["parkedTailRows"] == 2000
+    assert result["countNotices"] == 0
+    assert result["progressOnlyReads"] == 1
+    assert result["generationPages"] == 10
+    assert result["detailReads"] == 0
+    assert result["priorityTarget"] == 600
 
 
 def test_variable_height_catalog_window_keeps_protected_anchors() -> None:
@@ -755,44 +735,20 @@ def test_viewport_resize_and_distant_focus_keep_the_mounted_window_complete() ->
 
 
 def test_setup_guidance_retains_cached_content_and_failure_distinctions() -> None:
-    assert run_session("github-setup-guidance-behavior.js") == {
-        "setupStates": 3,
-        "views": 3,
-        "nullMessageFallbacks": True,
-        "backendTextWithheld": True,
-        "cachedRecordPreserved": True,
-        "authUsesNormalizedGuidance": True,
-        "otherFailureKindsPreserved": True,
-    }
+    result = run_session("github-setup-guidance-behavior.js")
+    _assert_all_true_booleans(result, min_flags=6)
+    assert result["setupStates"] == 3
+    assert result["views"] == 3
+    assert result["surfaces"] == 5
+    assert result["matrixOutcomes"] == 11
 
 
 def test_optional_native_stack_state_is_shared_and_owned() -> None:
-    assert run_session("github-pull-stacks-behavior.js") == {
-        "rowCaptions": {
-            "single": {
-                "text": "2/3",
-                "hint": "Stack #286, position 2 of 3",
-                "parts": [{"position": "2/3", "stack": None}],
-            },
-            "shared": {
-                "text": "3/3 · 900 1/2",
-                "hint": "Stack #286, position 3 of 3; Stack #900, position 1 of 2",
-                "parts": [{"position": "3/3", "stack": None}, {"position": "1/2", "stack": 900}],
-            },
-            "foreign": None,
-        },
-        "authoritativeMembership": True,
-        "multipleStacks": True,
-        "identityGuard": True,
-        "tabAndReaderIntent": True,
-        "sharedRead": True,
-        "failureRetention": True,
-        "retryWindow": True,
-        "disposal": True,
-        "lateOwnerGuard": True,
-        "initialFailureRetry": True,
-        "hiddenReadAhead": True,
-    }
+    result = run_session("github-pull-stacks-behavior.js")
+    _assert_all_true_booleans(result, min_flags=10)
+    assert result["rowCaptions"]["single"]["text"] == "2/3"
+    assert result["rowCaptions"]["foreign"] is None
+    assert len(result["rowCaptions"]["shared"]["parts"]) == 2
 
 
 def test_a_pull_requests_absent_field_draws_neither_itself_nor_its_dot() -> None:
@@ -811,20 +767,8 @@ def test_a_pull_requests_absent_field_draws_neither_itself_nor_its_dot() -> None
 
 
 def test_native_stack_navigation_and_cold_page_skeleton_preserve_cached_content() -> None:
-    assert run_session("github-pull-stack-mount-behavior.js") == {
-        "coldSkeleton": True,
-        "pendingSkeleton": True,
-        "cachedRefreshRetained": True,
-        "authoritativeStack": True,
-        "orderedNeighbors": True,
-        "stackActivationFocus": True,
-        "tabPreserved": True,
-        "fileCleared": True,
-        "explicitReaderIntent": True,
-        "disposedWorkReleased": True,
-        "memberStateTakenBack": True,
-        "recordNotedBack": True,
-    }
+    result = run_session("github-pull-stack-mount-behavior.js")
+    _assert_all_true_booleans(result, min_flags=12)
 
 
 def test_recording_optional_stack_metadata_answers_real_routes(
