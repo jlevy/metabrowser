@@ -1531,8 +1531,8 @@ async def activity_handler(request: Request) -> Response:
     Reads strictly from ``catalog.sqlite3`` (and in-process unwritten outcomes) in one
     read-only snapshot with zero filesystem side effects and never invokes ``gh``. Accepts
     optional ``window`` (``24h|7d|30d|90d|1y|all``), ``now`` (UTC epoch seconds), and
-    ``branches`` (comma-separated, up to 20 branch names); any unknown or malformed
-    parameter returns ``400 invalid_request``.
+    repeatable ``branch`` (up to ``REPO_ACTIVITY_BRANCHES_MAX`` literal branch names, no
+    comma splitting); any unknown or malformed parameter returns ``400 invalid_request``.
     """
 
     from metabrowser.builtin_plugins.github.activity import (

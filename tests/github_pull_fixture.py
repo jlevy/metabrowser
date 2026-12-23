@@ -1737,7 +1737,6 @@ def make_released_catalog(repository: ListedRepository, **updates: object) -> No
     path = repository.home / relative
     with contextlib.closing(sqlite3.connect(path)) as db, db:
         db.execute("PRAGMA journal_mode=DELETE")
-        db.execute("DROP TABLE IF EXISTS repo_activity")
         db.execute("DROP TABLE IF EXISTS commit_attributions")
         db.execute("DROP TABLE IF EXISTS contributor_profiles")
         db.execute("DROP TABLE IF EXISTS repo_metadata")
@@ -1769,7 +1768,6 @@ def make_v3_catalog(repository: ListedRepository) -> None:
     with contextlib.closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
         with db:
-            db.execute("DROP TABLE IF EXISTS repo_activity")
             db.execute("DROP TABLE IF EXISTS commit_attributions")
             db.execute("DROP TABLE IF EXISTS contributor_profiles")
             db.execute("DROP TABLE IF EXISTS repo_metadata")
@@ -1794,7 +1792,6 @@ def make_v4_catalog(repository: ListedRepository) -> None:
     with contextlib.closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
         with db:
-            db.execute("DROP TABLE IF EXISTS repo_activity")
             db.execute("DROP TABLE IF EXISTS commit_attributions")
             db.execute("DROP TABLE IF EXISTS contributor_profiles")
             db.execute("DROP TABLE IF EXISTS repo_metadata")
@@ -1819,7 +1816,6 @@ def make_v5_catalog(repository: ListedRepository) -> None:
     with contextlib.closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
         with db:
-            db.execute("DROP TABLE IF EXISTS repo_activity")
             db.execute("DROP TABLE IF EXISTS commit_attributions")
             db.execute("DROP TABLE IF EXISTS contributor_profiles")
             db.execute("DROP TABLE IF EXISTS repo_metadata")
@@ -1841,7 +1837,6 @@ def make_v6_catalog(repository: ListedRepository) -> None:
     with contextlib.closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
         with db:
-            db.execute("DROP TABLE IF EXISTS repo_activity")
             db.execute("DROP TABLE IF EXISTS commit_attributions")
             db.execute("DROP TABLE IF EXISTS contributor_profiles")
             db.execute("DROP TABLE IF EXISTS repo_metadata")
@@ -1862,28 +1857,9 @@ def make_v7_catalog(repository: ListedRepository) -> None:
     with contextlib.closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
         with db:
-            db.execute("DROP TABLE IF EXISTS repo_activity")
             db.execute("DROP TABLE IF EXISTS commit_attributions")
             db.execute("DROP TABLE IF EXISTS contributor_profiles")
             db.execute("PRAGMA user_version=7")
-
-
-def make_v8_catalog(repository: ListedRepository) -> None:
-    """Downgrade a catalog to the schema-8 WAL format (before v9 ``repo_activity``)."""
-    import sqlite3
-
-    from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
-    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
-
-    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
-    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
-    clear_warm_overlay()
-    path = repository.home / relative
-    with contextlib.closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
-        with db:
-            db.execute("DROP TABLE IF EXISTS repo_activity")
-            db.execute("PRAGMA user_version=8")
 
 
 def seed_catalog(

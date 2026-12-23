@@ -1,21 +1,21 @@
 """Cached GitHub repository activity, bounded events, velocity KPIs, release Markdown,
-and ``/api/updates`` provider sources (``CATALOG_SCHEMA = 9``).
+and ``/api/updates`` provider sources stored in ``repo_ops``.
 
 ``POST /api/plugin/github/activity-refresh`` fetches page 1 of
 ``repos/{owner}/{repo}/activity?per_page=100`` and ``repos/{owner}/{repo}/events?per_page=100``
 through :mod:`.gh` with conditional ``If-None-Match`` ETags (``304 Not Modified`` spends
 zero rate-limit points and leaves the content-derived ``revision`` unchanged), rolling-merges
-normalized rows into ``repo_activity`` inside the unified per-source WAL database
-(``sources/<slug>/pulls/catalog.sqlite3``), decoupled from ``checkpoint.revision`` and
-isolated per ``reader`` (``gh:<login>``).
+normalized rows into ``repo_ops`` (under ``key = "repo_activity:<reader>"``) inside the
+unified per-source WAL database (``sources/<slug>/pulls/catalog.sqlite3``), decoupled from
+``checkpoint.revision`` and isolated per ``reader`` (``gh:<login>``).
 
 ``GET /api/plugin/github/activity`` reads strictly from disk and in-process memory in one
 read-only SQLite snapshot with zero filesystem side effects and never calls ``gh``: it
-combines window-filtered ``repo_activity`` rows, ``pulls`` velocity KPIs (indexed via
+combines window-filtered ``repo_ops`` activity rows, ``pulls`` velocity KPIs (indexed via
 ``pulls_updated_number`` plus ``pull_status`` readiness), ``repo_metadata`` releases and
 exact open issue counts, bounded issue velocity from ``/events``, and optional linked
 pull-request chips for up to :data:`~metabrowser.settings.REPO_ACTIVITY_BRANCHES_MAX`
-branches via :mod:`.ref_pulls`.
+repeated ``branch`` query parameters via :mod:`.ref_pulls`.
 
 ``GET /api/plugin/github/release-markdown`` renders cached release notes (inline excerpt or
 Tier 2 :class:`~metabrowser.cache.provider_blobs.ProviderBlobStore` blob) offline as inert
@@ -35,6 +35,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import urllib.parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -60,7 +61,9 @@ from metabrowser.builtin_plugins.github.contributors import (
     ContributorProfile,
     git_id_from_email_hash,
 )
+from metabrowser.builtin_plugins.github.gh import GhResponse
 from metabrowser.builtin_plugins.github.gh_lists import (
+    PageTooLargeError,
     PullDataError,
     active_account,
     get_response,
@@ -77,6 +80,7 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     catalog_refusal,
     catalog_write_tx,
     select_repo_op,
+    upsert_repo_op,
 )
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository, PullListRow
 from metabrowser.builtin_plugins.github.pull_list_route import catalog_job_key, served_repository
@@ -156,14 +160,23 @@ ACTIVITY_ROUTE: Final = "/api/plugin/github/activity"
 REPO_ACTIVITY_FRESH_FOR_S: Final[float] = REPO_ACTIVITY_TTL_S
 REPO_ACTIVITY_MAX_EVENTS: Final[int] = REPO_ACTIVITY_EVENTS_MAX_ITEMS
 ACTIVITY_PULLS_SCAN_CAP: Final[int] = REPO_ACTIVITY_PULLS_LIMIT
-# Hard cap on serialized ``repo_activity.payload_json`` matching ``REPO_METADATA_MAX_PAYLOAD_BYTES``
-# with 32 KiB headroom below ``pull_catalog._CATALOG_VALUE_MAX_BYTES`` (160 KiB).
+# Hard cap on serialized ``RepoActivityPayload`` inside ``repo_ops`` (``repo_activity:<reader>``),
+# matching ``REPO_METADATA_MAX_PAYLOAD_BYTES`` with 32 KiB headroom below
+# ``pull_catalog._CATALOG_VALUE_MAX_BYTES`` (160 KiB) for outer record metadata.
 REPO_ACTIVITY_MAX_PAYLOAD_BYTES: Final[int] = 128 * 1024
-# Covers ``repo_activity`` + ``pulls`` (2,000 rows, ~8k-20k opcodes) + ``pull_status`` +
+# Hard cap on one serialized ``repo_ops.body`` row (8 KiB headroom below 160 KiB SQLite value cap).
+_REPO_ACTIVITY_ROW_MAX_BYTES: Final[int] = 152 * 1024
+# Covers ``repo_ops`` + ``pulls`` (2,000 rows, ~8k-20k opcodes) + ``pull_status`` +
 # ``repo_metadata`` + ``commit_attributions`` + ``contributor_profiles`` in one RO snapshot
 # with >10x headroom.
 ACTIVITY_READ_OPCODES: Final[int] = 500_000
 REPO_ACTIVITY_SCHEMA_VERSION: Final[int] = 1
+
+_REPO_ACTIVITY_OP_PREFIX: Final = "repo_activity:"
+# Exact exclusive upper bound for B-tree range scan over ``repo_ops(key)`` (':' is 0x3A, ';' is 0x3B).
+_REPO_ACTIVITY_OP_UPPER: Final = "repo_activity;"
+_ETAG_RE: Final = re.compile(pull_list.ETAG_PATTERN)
+_ACTIVITY_PAGE_SIZES: Final[tuple[int, ...]] = (100, 50, 25, 10, 1)
 
 _OPEN_STATUS_SCAN_CAP: Final[int] = 500
 _MAX_PROFILE_PAYLOAD_BYTES: Final[int] = 16 * 1024
@@ -176,7 +189,8 @@ _MAX_POLL_INTERVAL_S: Final[int] = 3_600
 _LIST_REFRESH_ALL_KEY: Final = "list_refresh:all"
 
 _SAFE_RELEASE_ID_RE: Final = re.compile(r"\A[A-Za-z0-9_-]{1,64}\Z")
-_QUERY_KEYS: Final = frozenset({"window", "now", "branches"})
+_QUERY_KEYS: Final = frozenset({"window", "now", "branch"})
+_SINGLE_QUERY_KEYS: Final = frozenset({"window", "now"})
 _RELEASE_MD_QUERY_KEYS: Final = frozenset({"id"})
 _REFRESH_BODY_KEYS: Final = frozenset({"retry", "speculative"})
 _ZERO_SHA_40: Final = "0" * 40
@@ -276,7 +290,7 @@ class EventItem(_Model):
 
 
 class RepoActivityPayload(_Model):
-    """Serialized JSON payload persisted in ``repo_activity.payload_json``."""
+    """Serialized JSON payload persisted inside ``repo_ops`` under ``repo_activity:<reader>``."""
 
     schema_version: Literal[1] = REPO_ACTIVITY_SCHEMA_VERSION
     fetched_at: UtcTimestamp
@@ -293,7 +307,7 @@ class RepoActivityPayload(_Model):
 
 @dataclass(frozen=True, slots=True)
 class RepoActivityRecord:
-    """One persisted row from ``repo_activity``, decoded and validated."""
+    """One persisted ``repo_activity:<reader>`` row from ``repo_ops``, decoded and validated."""
 
     reader: str
     source: str
@@ -303,6 +317,8 @@ class RepoActivityRecord:
     payload: RepoActivityPayload | None
     last_refresh: PullRefreshStamp
     observed_at: str
+    seq: int = 0
+    rowid: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -400,15 +416,20 @@ def activity_job_key(source: str) -> str:
 
 
 def parse_activity_query(params: Any) -> ActivityQuery:
-    """Validate ``GET /api/plugin/github/activity`` query parameters strictly."""
+    """Validate ``GET /api/plugin/github/activity`` query parameters strictly.
+
+    Accepts optional single-valued ``window`` and ``now``, plus repeatable ``branch`` query
+    parameters (each carrying one literal branch name with no comma splitting so valid Git
+    branch names containing commas such as ``release/1,2`` pass through intact).
+    """
     keys = set(params.keys())
     unknown = sorted(keys - _QUERY_KEYS)
     if unknown:
         raise ActivityRequestError(
-            f'unknown query parameter "{unknown[0]}"; only "window", "now", and "branches" are accepted'
+            f'unknown query parameter "{unknown[0]}"; only "window", "now", and "branch" are accepted'
         )
     if hasattr(params, "getlist"):
-        for name in _QUERY_KEYS:
+        for name in _SINGLE_QUERY_KEYS:
             if len(params.getlist(name)) > 1:
                 raise ActivityRequestError(f'"{name}" may be named only once')
 
@@ -438,27 +459,40 @@ def parse_activity_query(params: Any) -> ActivityQuery:
             raise ActivityRequestError('"now" is outside the supported UTC timestamp range')
         now_s = parsed_now
 
-    raw_branches = params.get("branches")
+    raw_branches: list[object] = []
+    if hasattr(params, "getlist"):
+        raw_branches = list(params.getlist("branch"))
+    elif "branch" in params:
+        raw_branch_value = params["branch"]
+        if isinstance(raw_branch_value, str):
+            raw_branches = [raw_branch_value]
+        elif isinstance(raw_branch_value, Sequence) and not isinstance(
+            raw_branch_value, (bytes, bytearray)
+        ):
+            raw_branches = list(raw_branch_value)
+        else:
+            raise ActivityRequestError('"branch" must name one or more branch strings')
+
+    if len(raw_branches) > REPO_ACTIVITY_BRANCHES_MAX:
+        raise ActivityRequestError(
+            f'"branch" accepts at most {REPO_ACTIVITY_BRANCHES_MAX} branch names'
+        )
+
     branches: list[str] = []
-    if raw_branches is not None and raw_branches != "":
-        if not isinstance(raw_branches, str):
-            raise ActivityRequestError('"branches" must be a comma-separated list of branch names')
-        seen: set[str] = set()
-        for segment in raw_branches.split(","):
-            name = segment.strip()
-            if (
-                not name
-                or len(name) > _MAX_BRANCH_LEN
-                or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)
-            ):
-                raise ActivityRequestError('"branches" contains an invalid branch name')
-            if name not in seen:
-                seen.add(name)
-                branches.append(name)
-                if len(branches) > REPO_ACTIVITY_BRANCHES_MAX:
-                    raise ActivityRequestError(
-                        f'"branches" accepts at most {REPO_ACTIVITY_BRANCHES_MAX} branch names'
-                    )
+    seen: set[str] = set()
+    for raw_name in raw_branches:
+        if not isinstance(raw_name, str):
+            raise ActivityRequestError('"branch" contains an invalid branch name')
+        if (
+            not raw_name
+            or raw_name != raw_name.strip()
+            or len(raw_name) > _MAX_BRANCH_LEN
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_name)
+        ):
+            raise ActivityRequestError('"branch" contains an invalid branch name')
+        if raw_name not in seen:
+            seen.add(raw_name)
+            branches.append(raw_name)
 
     return ActivityQuery(window=window, now_s=now_s, branches=tuple(branches))
 
@@ -845,41 +879,79 @@ def _is_strictly_newer_timestamp(existing_at: str, incoming_at: str) -> bool:
         return existing_at > incoming_at
 
 
-def _decode_row(row: tuple[object, ...] | None, *, source: str) -> RepoActivityRecord | None:
-    if row is None or len(row) != 8:
-        return None
-    (
-        reader,
-        row_source,
-        revision,
-        activity_etag,
-        events_etag,
-        payload_json,
-        stamp_json,
-        observed_at,
-    ) = row
+def _activity_op_key(reader: str) -> str:
+    """``repo_ops`` key for one reader's activity row (bare ``""`` for pre-account failures)."""
+    return f"{_REPO_ACTIVITY_OP_PREFIX}{reader}"
+
+
+def _valid_etag(value: object) -> str | None:
+    """Return *value* when it matches ``gh_api``'s ETag grammar, else ``None``."""
     if (
-        not isinstance(reader, str)
+        isinstance(value, str)
+        and "\n" not in value
+        and "\r" not in value
+        and _ETAG_RE.fullmatch(value) is not None
+    ):
+        return value
+    return None
+
+
+def _row_order_key(row: RepoActivityRecord) -> tuple[str, str, int, int, int]:
+    """Deterministic freshness order with monotonic ``seq``, SQLite ``rowid``, and authenticated tie-break."""
+    return (
+        row.observed_at,
+        row.last_refresh.at,
+        row.seq,
+        row.rowid,
+        1 if row.reader else 0,
+    )
+
+
+def _decode_op_row(
+    key: object, body: object, rowid: object, *, source: str
+) -> RepoActivityRecord | None:
+    if (
+        not isinstance(key, str)
+        or not key.startswith(_REPO_ACTIVITY_OP_PREFIX)
+        or not isinstance(body, str)
+        or type(rowid) is not int
+        or len(body.encode("utf-8")) > _REPO_ACTIVITY_ROW_MAX_BYTES
+    ):
+        return None
+    key_reader = key.removeprefix(_REPO_ACTIVITY_OP_PREFIX)
+    try:
+        raw = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    reader = raw.get("reader")
+    row_source = raw.get("source")
+    revision = raw.get("revision")
+    observed_at = raw.get("observed_at")
+    if (
+        raw.get("schema_version") != REPO_ACTIVITY_SCHEMA_VERSION
+        or not isinstance(reader, str)
+        or reader != key_reader
         or not isinstance(row_source, str)
         or row_source != source
         or not isinstance(revision, str)
-        or (activity_etag is not None and not isinstance(activity_etag, str))
-        or (events_etag is not None and not isinstance(events_etag, str))
-        or not isinstance(payload_json, str)
-        or not isinstance(stamp_json, str)
         or not isinstance(observed_at, str)
     ):
         return None
     try:
-        stamp = PullRefreshStamp.model_validate_json(stamp_json)
+        stamp = PullRefreshStamp.model_validate(raw.get("last_refresh"))
     except (ValueError, ValidationError):
         return None
+    raw_seq = raw.get("seq", 0)
+    seq = raw_seq if (type(raw_seq) is int and raw_seq >= 0) else 0
+    activity_etag = _valid_etag(raw.get("activity_etag"))
+    events_etag = _valid_etag(raw.get("events_etag"))
     payload: RepoActivityPayload | None = None
-    if payload_json:
-        if len(payload_json.encode("utf-8")) > REPO_ACTIVITY_MAX_PAYLOAD_BYTES:
-            return None
+    raw_payload = raw.get("payload")
+    if raw_payload is not None:
         try:
-            payload = RepoActivityPayload.model_validate_json(payload_json)
+            payload = RepoActivityPayload.model_validate(raw_payload)
         except (ValueError, ValidationError):
             payload = None
     return RepoActivityRecord(
@@ -891,19 +963,19 @@ def _decode_row(row: tuple[object, ...] | None, *, source: str) -> RepoActivityR
         payload=payload,
         last_refresh=stamp,
         observed_at=observed_at,
+        seq=seq,
+        rowid=rowid,
     )
 
 
 def _select_all_rows(db: sqlite3.Connection, *, source: str) -> list[RepoActivityRecord]:
     rows = db.execute(
-        "SELECT reader, source, revision, activity_etag, events_etag, "
-        "payload_json, stamp_json, observed_at "
-        "FROM repo_activity WHERE source = ?",
-        (source,),
+        "SELECT key, body, rowid FROM repo_ops WHERE key >= ? AND key < ?",
+        (_REPO_ACTIVITY_OP_PREFIX, _REPO_ACTIVITY_OP_UPPER),
     ).fetchall()
     parsed: list[RepoActivityRecord] = []
-    for raw in rows:
-        decoded = _decode_row(raw, source=source)
+    for key, body, rowid in rows:
+        decoded = _decode_op_row(key, body, rowid, source=source)
         if decoded is not None:
             parsed.append(decoded)
     return parsed
@@ -1107,7 +1179,7 @@ def _read_snapshot_in_tx(
     forced_reader: str | None = None,
 ) -> ActivitySnapshot:
     now_dt = pull_list.utc_now()
-    all_rows = _select_all_rows(db, source=source) if version >= 9 else []
+    all_rows = _select_all_rows(db, source=source) if version >= 5 else []
     row_by_reader = {row.reader: row for row in all_rows}
     catalog_stamp = _read_list_refresh_in_tx(db) if version >= 5 else None
     catalog_hold = (
@@ -1117,9 +1189,7 @@ def _read_snapshot_in_tx(
     )
 
     active_hold = _active_durable_hold(all_rows, now=now_dt)
-    latest_row = (
-        max(all_rows, key=lambda r: (r.observed_at, r.last_refresh.at)) if all_rows else None
-    )
+    latest_row = max(all_rows, key=_row_order_key) if all_rows else None
     durable_stamp = (
         active_hold
         if active_hold is not None
@@ -1137,7 +1207,7 @@ def _read_snapshot_in_tx(
     else:
         payload_rows = [row for row in all_rows if row.reader and row.payload is not None]
         if payload_rows:
-            activity_row = max(payload_rows, key=lambda r: (r.observed_at, r.last_refresh.at))
+            activity_row = max(payload_rows, key=_row_order_key)
             active_reader = activity_row.reader
         elif checkpoint is not None and checkpoint.source == source:
             active_reader = checkpoint.reader
@@ -1334,19 +1404,19 @@ def read_repo_activity(
     *,
     reader: str | None = None,
 ) -> RepoActivityRecord | None:
-    """Read one ``repo_activity`` row strictly read-only with zero filesystem side effects."""
+    """Read one ``repo_activity:<reader>`` row strictly read-only with zero filesystem side effects."""
 
     def query(
         db: sqlite3.Connection, version: int, _state: CatalogState | None
     ) -> RepoActivityRecord | None:
-        if version < 9:
+        if version < 5:
             return None
         rows = _select_all_rows(db, source=source)
         if reader is not None:
             return next((r for r in rows if r.reader == reader), None)
         if not rows:
             return None
-        return max(rows, key=lambda r: (r.observed_at, r.last_refresh.at))
+        return max(rows, key=_row_order_key)
 
     return catalog_read_snapshot(home, slug, query, default=None)
 
@@ -1389,7 +1459,7 @@ def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
     def query(
         db: sqlite3.Connection, version: int, _state: CatalogState | None
     ) -> PullRefreshStamp | None:
-        rows = _select_all_rows(db, source=repository.source) if version >= 9 else []
+        rows = _select_all_rows(db, source=repository.source) if version >= 5 else []
         catalog_stamp = _read_list_refresh_in_tx(db) if version >= 5 else None
         return _active_rate_hold(
             rows,
@@ -1444,17 +1514,19 @@ def publish_repo_activity(
     events_etag: str | None,
     stamp: PullRefreshStamp,
 ) -> bool:
-    """Commit ``repo_activity`` atomically under WAL ``BEGIN IMMEDIATE`` with cross-key
-    rate-hold safety, monotonic ``observed_at``, and last-known-good preservation."""
+    """Commit ``repo_activity:<reader>`` in ``repo_ops`` atomically under WAL ``BEGIN IMMEDIATE``
+    with cross-key rate-hold safety, monotonic ``observed_at`` and ``seq``, and last-known-good
+    preservation."""
     source_matches(repository)
-    payload_json = ""
+    payload_dict: dict[str, Any] | None = None
     if payload is not None:
         if not reader:
             raise ValueError("a successful repository activity payload requires a reader")
-        payload_json = payload.model_dump_json()
-        if len(payload_json.encode("utf-8")) > REPO_ACTIVITY_MAX_PAYLOAD_BYTES:
+        if len(payload.model_dump_json().encode("utf-8")) > REPO_ACTIVITY_MAX_PAYLOAD_BYTES:
             raise ValueError("repository activity exceeds its cache bound")
-    stamp_json = stamp.model_dump_json()
+        payload_dict = payload.model_dump(mode="json")
+    clean_activity_etag = _valid_etag(activity_etag)
+    clean_events_etag = _valid_etag(events_etag)
     target_reader = reader if reader is not None else ""
     home, slug = repository.home, repository.slug
 
@@ -1462,11 +1534,12 @@ def publish_repo_activity(
         source_matches(repository)
         all_rows = _select_all_rows(db, source=repository.source)
         existing_target = next((row for row in all_rows if row.reader == target_reader), None)
+        next_seq = max((row.seq for row in all_rows), default=0) + 1
         now_utc = pull_list.utc_now()
         active_rate_hold = stamp.outcome == "rate_limited" and pull_list.rate_limit_holds(
             stamp, now=now_utc
         )
-        # Check ALL repo_activity rows (bare "" AND reader-scoped keys) + _UNWRITTEN so no
+        # Check ALL repo_activity:* rows (bare "" AND reader-scoped keys) + _UNWRITTEN so no
         # writer can ever shadow an active rate-limit hold.
         existing_any_hold = _active_rate_hold(
             all_rows, home=home, source=repository.source, now=now_utc
@@ -1490,22 +1563,22 @@ def publish_repo_activity(
         ):
             return False
 
-        if payload is not None:
+        if payload_dict is not None:
             final_revision = revision
-            final_activity_etag = activity_etag
-            final_events_etag = events_etag
-            final_payload_json = payload_json
+            final_activity_etag = clean_activity_etag
+            final_events_etag = clean_events_etag
+            final_payload_dict: dict[str, Any] | None = payload_dict
         elif existing_target is not None and existing_target.payload is not None:
-            # Preserve last-known-good payload, revision, and ETags on failure.
+            # Preserve last-known-good payload, revision, and validated ETags on failure.
             final_revision = existing_target.revision
-            final_activity_etag = existing_target.activity_etag
-            final_events_etag = existing_target.events_etag
-            final_payload_json = existing_target.payload.model_dump_json()
+            final_activity_etag = _valid_etag(existing_target.activity_etag)
+            final_events_etag = _valid_etag(existing_target.events_etag)
+            final_payload_dict = existing_target.payload.model_dump(mode="json")
         else:
             final_revision = ""
             final_activity_etag = None
             final_events_etag = None
-            final_payload_json = ""
+            final_payload_dict = None
 
         observed_at = stamp.at
         if active_rate_hold:
@@ -1517,22 +1590,29 @@ def publish_repo_activity(
         ):
             observed_at = existing_target.observed_at
 
-        db.execute(
-            "INSERT OR REPLACE INTO repo_activity("
-            "reader, source, revision, activity_etag, events_etag, "
-            "payload_json, stamp_json, observed_at"
-            ") VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                target_reader,
-                repository.source,
-                final_revision,
-                final_activity_etag,
-                final_events_etag,
-                final_payload_json,
-                stamp_json,
-                observed_at,
-            ),
+        encoded_body = json.dumps(
+            {
+                "schema_version": REPO_ACTIVITY_SCHEMA_VERSION,
+                "reader": target_reader,
+                "source": repository.source,
+                "revision": final_revision,
+                "activity_etag": final_activity_etag,
+                "events_etag": final_events_etag,
+                "payload": final_payload_dict,
+                "last_refresh": stamp.model_dump(mode="json"),
+                "observed_at": observed_at,
+                "seq": next_seq,
+            },
+            separators=(",", ":"),
         )
+        if len(encoded_body.encode("utf-8")) > _REPO_ACTIVITY_ROW_MAX_BYTES:
+            raise ValueError("repository activity exceeds its cache bound")
+
+        upsert_repo_op(db, _activity_op_key(target_reader), encoded_body, updated_at=observed_at)
+        if target_reader and final_payload_dict is not None:
+            # Prune non-rate-limiting bare "" failure rows once an authenticated payload commits
+            # (active holds were already checked above).
+            db.execute("DELETE FROM repo_ops WHERE key = ?", (_activity_op_key(""),))
         return True
 
     committed = catalog_write_tx(home, slug, apply, source_label=repository.source)
@@ -1543,6 +1623,39 @@ def publish_repo_activity(
 
 async def _check_hold(repository: ListedRepository) -> None:
     await check_hold(partial(_rate_hold, repository))
+
+
+async def _fetch_bounded_rest_page(
+    repository: ListedRepository,
+    endpoint: str,
+    *,
+    etag: str | None,
+    subject: str,
+) -> tuple[GhResponse, bool]:
+    """Fetch page 1 of a REST list endpoint, stepping down ``per_page`` on :class:`PageTooLargeError`.
+
+    Sends ``If-None-Match`` only on the full ``per_page=100`` attempt; if even ``per_page=1``
+    exceeds ``GH_API_MAX_BYTES``, raises :class:`PullDataError` (``record_too_large``) so the
+    caller records a backoff stamp and preserves the last-known-good snapshot.
+    """
+    for per_page in _ACTIVITY_PAGE_SIZES:
+        await _check_hold(repository)
+        full_page = per_page == _ACTIVITY_PAGE_SIZES[0]
+        try:
+            resp = await get_response(
+                f"repos/{repository.owner}/{repository.repo}/{endpoint}?per_page={per_page}",
+                etag=etag if full_page else None,
+                now=pull_list.utc_now(),
+            )
+        except PageTooLargeError as exc:
+            if per_page == _ACTIVITY_PAGE_SIZES[-1]:
+                raise PullDataError(
+                    "record_too_large",
+                    f"GitHub's {subject} response is larger than Metabrowser can read",
+                ) from exc
+            continue
+        return resp, full_page
+    raise AssertionError("unreachable")
 
 
 async def refresh_repo_activity(
@@ -1581,24 +1694,28 @@ async def refresh_repo_activity(
             )
             prior_payload = prior.payload if prior is not None else None
             prior_act_etag = (
-                prior.activity_etag if (prior is not None and prior_payload is not None) else None
+                _valid_etag(prior.activity_etag)
+                if (prior is not None and prior_payload is not None)
+                else None
             )
             prior_ev_etag = (
-                prior.events_etag if (prior is not None and prior_payload is not None) else None
+                _valid_etag(prior.events_etag)
+                if (prior is not None and prior_payload is not None)
+                else None
             )
 
-            await _check_hold(repository)
-            act_resp = await get_response(
-                f"repos/{repository.owner}/{repository.repo}/activity?per_page=100",
+            act_resp, act_full_page = await _fetch_bounded_rest_page(
+                repository,
+                "activity",
                 etag=prior_act_etag,
-                now=pull_list.utc_now(),
+                subject="repository activity",
             )
             act_checked_at = utc_stamp(pull_list.utc_now())
             if act_resp.status == 304:
-                if prior_act_etag is None:
+                if not act_full_page or prior_act_etag is None:
                     raise unconditional_304()
                 merged_activity = prior_payload.activity_items if prior_payload is not None else ()
-                new_act_etag = prior_act_etag
+                new_act_etag: str | None = prior_act_etag
             else:
                 act_raw = response_json(act_resp)
                 if not isinstance(act_raw, list):
@@ -1610,13 +1727,13 @@ async def refresh_repo_activity(
                     prior_payload.activity_items if prior_payload is not None else (),
                     incoming_activity,
                 )
-                new_act_etag = act_resp.etag
+                new_act_etag = _valid_etag(act_resp.etag) if act_full_page else None
 
-            await _check_hold(repository)
-            ev_resp = await get_response(
-                f"repos/{repository.owner}/{repository.repo}/events?per_page=100",
+            ev_resp, ev_full_page = await _fetch_bounded_rest_page(
+                repository,
+                "events",
                 etag=prior_ev_etag,
-                now=pull_list.utc_now(),
+                subject="repository events",
             )
             ev_checked_at = utc_stamp(pull_list.utc_now())
             poll_interval = _parse_poll_interval(
@@ -1624,10 +1741,10 @@ async def refresh_repo_activity(
                 prior_payload.events_poll_interval_s if prior_payload is not None else None,
             )
             if ev_resp.status == 304:
-                if prior_ev_etag is None:
+                if not ev_full_page or prior_ev_etag is None:
                     raise unconditional_304()
                 merged_events = prior_payload.event_items if prior_payload is not None else ()
-                new_ev_etag = prior_ev_etag
+                new_ev_etag: str | None = prior_ev_etag
             else:
                 ev_raw = response_json(ev_resp)
                 if not isinstance(ev_raw, list):
@@ -1639,7 +1756,7 @@ async def refresh_repo_activity(
                     prior_payload.event_items if prior_payload is not None else (),
                     incoming_events,
                 )
-                new_ev_etag = ev_resp.etag
+                new_ev_etag = _valid_etag(ev_resp.etag) if ev_full_page else None
 
             # Verify no account switch occurred during the REST reads (0-cost conditional /user).
             if await active_account() != login:
@@ -1729,8 +1846,10 @@ def _project_release_wire(release: ReleaseSummary) -> dict[str, Any]:
     dumped = release.model_dump(mode="json")
     clean_url = safe_http_url(dumped.get("url"))
     clean_href = safe_http_url(dumped.get("href")) or "/view/"
+    clean_actor = _sanitize_actor(release.actor)
     dumped["url"] = clean_url
     dumped["href"] = clean_href
+    dumped["actor"] = clean_actor.model_dump(mode="json") if clean_actor is not None else None
     dumped["has_notes"] = bool(release.notes_excerpt or release.notes_blob_key)
     dumped["notes_spilled"] = bool(release.notes_blob_key)
     return dumped
@@ -1883,6 +2002,11 @@ def build_activity_envelope(
         if (snapshot.pulls_available and snapshot.checkpoint is not None)
         else 0
     )
+    pulls_partial = (
+        snapshot.pulls_available
+        and snapshot.checkpoint is not None
+        and not snapshot.checkpoint.done["all"]
+    )
     pull_velocity: dict[str, Any] = {
         "available": snapshot.pulls_available,
         "opened": pr_opened,
@@ -1891,7 +2015,7 @@ def build_activity_envelope(
         "open_total": open_total,
         "open_ready": snapshot.open_ready if snapshot.pulls_available else 0,
         "open_failing": snapshot.open_failing if snapshot.pulls_available else 0,
-        "limited": snapshot.pulls_limited,
+        "limited": snapshot.pulls_limited or pulls_partial,
     }
     issue_velocity: dict[str, Any] = {
         "open_total": snapshot.open_issues,
@@ -1903,9 +2027,13 @@ def build_activity_envelope(
 
     branch_pulls: dict[str, list[dict[str, Any]]] = {}
     if branches:
-        rp = ref_pulls_of(repository, refreshing=view.catalog_refreshing)
-        for name in branches:
-            branch_pulls[name] = [dict(entry) for entry in rp.pulls(name)]
+        if snapshot.pulls_available:
+            rp = ref_pulls_of(repository, refreshing=view.catalog_refreshing)
+            for name in branches:
+                branch_pulls[name] = [dict(entry) for entry in rp.pulls(name)]
+        else:
+            for name in branches:
+                branch_pulls[name] = []
 
     covers_since: dict[str, str | None] = {
         "activity": payload.activity_covers_since if payload is not None else None,
@@ -1917,7 +2045,6 @@ def build_activity_envelope(
         or snapshot.pulls_available
         or bool(releases_wire)
         or snapshot.open_issues is not None
-        or any(branch_pulls.values())
     )
     if not has_any_data:
         reason = (
@@ -2106,7 +2233,8 @@ async def render_release_markdown(
         )
 
     release, revision, text, truncated = loaded
-    link_base = safe_http_url(release.url) or f"{repository.source}/releases/tag/{release.tag_name}"
+    encoded_tag = urllib.parse.quote(release.tag_name, safe="/")
+    link_base = safe_http_url(release.url) or f"{repository.source}/releases/tag/{encoded_tag}"
     if text.strip():
         try:
             html = await render_inert_markdown(
@@ -2351,17 +2479,20 @@ class PullRequestsUpdateSource:
                         )
                     )
 
+        catalog_incomplete = not snap.checkpoint.done["all"]
         covers_since: str | None = None
-        if snap.pulls_limited and snap.pull_rows:
-            covers_since = min(row.updated_at for row in snap.pull_rows)
-        elif not snap.checkpoint.done["all"] and snap.pull_rows:
-            covers_since = min(row.created_at for row in snap.pull_rows)
+        if snap.pulls_limited or catalog_incomplete:
+            if snap.pull_rows:
+                covers_since = min(row.updated_at for row in snap.pull_rows)
+            elif catalog_incomplete:
+                covers_since = snap.checkpoint.watermark
 
         token = _short_token(
             "prs",
             {
                 "done_all": bool(snap.checkpoint.done["all"]),
                 "limited": snap.pulls_limited,
+                "watermark": snap.checkpoint.watermark,
                 "rows": [
                     [
                         row.number,
@@ -2390,7 +2521,7 @@ class PullRequestsUpdateSource:
                 covers_since=covers_since,
             ),
             changes=tuple(changes),
-            truncated=snap.pulls_limited,
+            truncated=snap.pulls_limited or catalog_incomplete,
             token=token,
             actor_map=snap.actor_map,
             actor_aliases=snap.actor_aliases,
@@ -2869,6 +3000,13 @@ class GithubActivityUpdateSource:
                 stamp.outcome if (stamp is not None and stamp.outcome != "succeeded") else "stale"
             )
 
+        actor_token = _short_token(
+            "actors",
+            {
+                "map": {k: v.model_dump(mode="json") for k, v in snap.actor_map.items()},
+                "aliases": {k: sorted(v) for k, v in snap.actor_aliases.items()},
+            },
+        )
         activity_rev = snap.activity_row.revision if snap.activity_row is not None else ""
         token = _short_token(
             "gh-activity",
@@ -2876,6 +3014,7 @@ class GithubActivityUpdateSource:
                 "state": state,
                 "activity_rev": activity_rev,
                 "metadata_rev": snap.metadata_revision,
+                "actors": actor_token,
             },
         )
         return UpdateSourceResult(
@@ -2888,6 +3027,8 @@ class GithubActivityUpdateSource:
             changes=tuple(changes),
             truncated=False,
             token=token,
+            actor_map=snap.actor_map,
+            actor_aliases=snap.actor_aliases,
             supersedes_kinds=supersedes,
         )
 

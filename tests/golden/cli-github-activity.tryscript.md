@@ -39,7 +39,7 @@ before: >-
 `/events` rows, indexed `pulls` velocity KPIs, `repo_metadata` releases, and optional
 linked pull-request chips for named branches strictly from disk with no network or `gh`
 calls. `POST /api/plugin/github/activity-refresh` performs conditional-ETag REST fetches
-and persists rows in `catalog.sqlite3` (`repo_activity`, schema v9).
+and persists rows in `catalog.sqlite3` (`repo_ops`).
 `GET /api/plugin/github/release-markdown` renders cached release notes offline as inert
 HTML. When serving a GitHub repository, `/api/updates` and `/api/updates/item` lazily
 load `pull-requests` and `github-activity` provider sources for squash-merge pairing,
@@ -376,11 +376,11 @@ status: 200
 ? 0
 ```
 
-## Test: offline GET with window, now, and branches returns activity, KPIs, releases, and branch pull chips
+## Test: offline GET with window, now, and repeated branch params returns activity, KPIs, releases, and branch pull chips
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api '/api/plugin/github/activity?window=30d&now=1789689600&branches=main,feat/activity'
-api: /api/plugin/github/activity?window=30d&now=1789689600&branches=main,feat/activity
+$ metab --cache-dir home --config-dir config checkout --api '/api/plugin/github/activity?window=30d&now=1789689600&branch=main&branch=feat/activity'
+api: /api/plugin/github/activity?window=30d&now=1789689600&branch=main&branch=feat/activity
 status: 200
 {
   "state": "current",
@@ -1078,7 +1078,7 @@ status: 200
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "e658366761afd611",
+  "generation": "be92027887439b38",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
@@ -1130,7 +1130,7 @@ api: /api/updates/item?type=event&id=pull-request/41/merged@2026-09-16T12:00:00Z
 status: 200
 {
   "is_repo": true,
-  "generation": "e658366761afd611",
+  "generation": "20c21334290a548f",
   "item": {
     "type": "event",
     "id": "pull-request/41/merged@2026-09-16T12:00:00Z",

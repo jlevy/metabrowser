@@ -756,11 +756,12 @@ UPDATES_COMMENT_GAP_S: Final[int] = 1_800
 REPO_ACTIVITY_TTL_S: Final[float] = 180.0
 
 # Rolling cap for normalized ``/repos/{o}/{r}/activity`` rows retained per reader in
-# ``repo_activity.payload_json`` (~35 KB JSON, well inside the 128 KiB payload cap).
+# ``repo_ops`` (``repo_activity:<reader>``; ~35 KB JSON, well inside the 128 KiB payload cap).
 REPO_ACTIVITY_MAX_ITEMS: Final[int] = 150
 
 # Rolling cap for normalized high-signal ``/repos/{o}/{r}/events`` rows retained per
-# reader in ``repo_activity.payload_json`` (~40 KB JSON, well inside the 128 KiB cap).
+# reader in ``repo_ops`` (``repo_activity:<reader>``; ~40 KB JSON, well inside the 128 KiB
+# payload cap).
 REPO_ACTIVITY_EVENTS_MAX_ITEMS: Final[int] = 150
 
 # Bounded SQLite scan limit over ``pulls`` via ``pulls_updated_number`` for pull-request
@@ -771,10 +772,11 @@ REPO_ACTIVITY_EVENTS_MAX_ITEMS: Final[int] = 150
 # size and 25x inside ``ACTIVITY_READ_OPCODES`` (500,000).
 REPO_ACTIVITY_PULLS_LIMIT: Final[int] = 2_000
 
-# Maximum branch names accepted by ``GET /api/plugin/github/activity?branches=...`` to
-# attach linked pull-request chips via ``ref_pulls.ref_pulls_of`` (~0.3 ms warm LRU hit,
-# < 1 KB JSON vs ~250–300 KB for ``/api/source/refs?kind=branch``). Matches the 20
-# active branches returned by ``GET /api/git/pulse``.
+# Maximum repeated ``branch`` query parameters accepted by
+# ``GET /api/plugin/github/activity?branch=...`` to attach linked pull-request chips via
+# ``ref_pulls.ref_pulls_of`` (~0.3 ms warm LRU hit, < 1 KB JSON vs ~250–300 KB for
+# ``/api/source/refs?kind=branch``). Matches the 20 active branches returned by
+# ``GET /api/git/pulse``.
 REPO_ACTIVITY_BRANCHES_MAX: Final[int] = 20
 
 
