@@ -32,6 +32,8 @@ import {
 } from "./activity-model.js";
 
 const FIRST_PAINT_WAIT_MS = 100;
+let activityInstanceSequence = 0;
+let releaseNotesIdSequence = 0;
 
 /** @type {WeakMap<Document, Promise<void>>} */
 const loadedSheets = new WeakMap();
@@ -80,6 +82,24 @@ function escapeHtml(value) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
+}
+
+/**
+ * Format an exact local-time tooltip string for an age label when `mb.formatTimestamp` is present.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {number | null | undefined} epochSeconds
+ * @returns {string | undefined}
+ */
+function exactTimestampTip(mb, epochSeconds) {
+  if (typeof epochSeconds !== "number" || !Number.isFinite(epochSeconds)) {
+    return undefined;
+  }
+  if (typeof mb.formatTimestamp !== "function") {
+    return undefined;
+  }
+  const formatted = mb.formatTimestamp(epochSeconds);
+  return formatted || undefined;
 }
 
 /**
@@ -269,7 +289,12 @@ function ensureFeedObjectViews(mb) {
       if (desc.updatedEpoch !== lastAgeEpoch) {
         lastAgeEpoch = desc.updatedEpoch;
         if (desc.updatedEpoch !== null) {
-          ageSlot.replaceChildren(mb.ageLabel(desc.updatedEpoch, { style: "relative" }));
+          ageSlot.replaceChildren(
+            mb.ageLabel(desc.updatedEpoch, {
+              style: "relative",
+              tip: exactTimestampTip(mb, desc.updatedEpoch),
+            }),
+          );
         } else {
           ageSlot.replaceChildren();
         }
@@ -550,47 +575,65 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   summaryBand.append(kpiGrid, velocityWrap, chartsGrid);
 
   // Band 2: Collapsible Releases & Active Branches
+  const instanceId = `folder-activity-${++activityInstanceSequence}`;
   const highlightsBand = doc.createElement("div");
   highlightsBand.className = "folder-activity-band folder-activity-highlights";
 
   const releasesSection = doc.createElement("section");
   releasesSection.className = "folder-activity-section folder-activity-releases";
-  releasesSection.id = "activity-releases";
-  releasesSection.setAttribute("aria-label", "Recent releases");
+  releasesSection.setAttribute("data-section", "activity-releases");
+  const releasesToggleId = `${instanceId}-releases-toggle`;
+  const releasesBodyId = `${instanceId}-releases-body`;
+  releasesSection.setAttribute("aria-labelledby", releasesToggleId);
+  const releasesHeading = doc.createElement("h2");
+  releasesHeading.className = "section-heading folder-activity-section-heading";
   const releasesToggle = doc.createElement("button");
   releasesToggle.type = "button";
+  releasesToggle.id = releasesToggleId;
   releasesToggle.className =
     "section-disclosure-trigger disclosure-toggle folder-activity-section-toggle";
   releasesToggle.setAttribute("aria-expanded", "true");
+  releasesToggle.setAttribute("aria-controls", releasesBodyId);
   releasesToggle.addEventListener("click", () => {
     releasesExpanded = !releasesExpanded;
     repaint();
   });
+  releasesHeading.append(releasesToggle);
   const releasesBody = doc.createElement("div");
+  releasesBody.id = releasesBodyId;
   releasesBody.className = "folder-activity-section-body";
   const releasesList = doc.createElement("ul");
   releasesList.className = "folder-activity-releases-list";
   releasesBody.append(releasesList);
-  releasesSection.append(releasesToggle, releasesBody);
+  releasesSection.append(releasesHeading, releasesBody);
 
   const branchesSection = doc.createElement("section");
   branchesSection.className = "folder-activity-section folder-activity-branches";
-  branchesSection.setAttribute("aria-label", "Active branches");
+  branchesSection.setAttribute("data-section", "activity-branches");
+  const branchesToggleId = `${instanceId}-branches-toggle`;
+  const branchesBodyId = `${instanceId}-branches-body`;
+  branchesSection.setAttribute("aria-labelledby", branchesToggleId);
+  const branchesHeading = doc.createElement("h2");
+  branchesHeading.className = "section-heading folder-activity-section-heading";
   const branchesToggle = doc.createElement("button");
   branchesToggle.type = "button";
+  branchesToggle.id = branchesToggleId;
   branchesToggle.className =
     "section-disclosure-trigger disclosure-toggle folder-activity-section-toggle";
   branchesToggle.setAttribute("aria-expanded", "true");
+  branchesToggle.setAttribute("aria-controls", branchesBodyId);
   branchesToggle.addEventListener("click", () => {
     branchesExpanded = !branchesExpanded;
     repaint();
   });
+  branchesHeading.append(branchesToggle);
   const branchesBody = doc.createElement("div");
+  branchesBody.id = branchesBodyId;
   branchesBody.className = "folder-activity-section-body";
   const branchesList = doc.createElement("ul");
   branchesList.className = "folder-activity-branches-list";
   branchesBody.append(branchesList);
-  branchesSection.append(branchesToggle, branchesBody);
+  branchesSection.append(branchesHeading, branchesBody);
 
   highlightsBand.append(releasesSection, branchesSection);
 
@@ -602,7 +645,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   const feedHead = doc.createElement("div");
   feedHead.className = "folder-activity-feed-head";
   const feedHeading = doc.createElement("h2");
-  feedHeading.className = "folder-activity-subheading";
+  feedHeading.className = "section-heading folder-activity-feed-heading";
   const coverageBar = doc.createElement("div");
   coverageBar.className = "folder-activity-coverage";
   coverageBar.hidden = true;
@@ -874,7 +917,13 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
           }
           const ep = parseUtcEpochSeconds(item.updated_at);
           if (ep !== null) {
-            rowEl.append(mb.ageLabel(ep, { style: "relative" }));
+            rowEl.append(
+              mb.ageLabel(ep, {
+                style: "relative",
+                className: "folder-activity-child-age",
+                tip: exactTimestampTip(mb, ep),
+              }),
+            );
           }
           li.append(rowEl);
           list.append(li);
@@ -1445,6 +1494,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     const age = mb.ageLabel(freshness.updatedEpoch, {
       style: "relative",
       className: "folder-activity-freshness-age",
+      tip: exactTimestampTip(mb, freshness.updatedEpoch),
     });
     freshnessEl.replaceChildren(doc.createTextNode("Updated "), age);
     freshnessEl.hidden = false;
@@ -1462,7 +1512,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     if (desc.actorFilter && desc.actorLabel) {
       const btn = doc.createElement("button");
       btn.type = "button";
-      btn.className = "chip active folder-activity-filter-chip folder-activity-actor-chip";
+      btn.className = "chip folder-activity-filter-chip folder-activity-actor-chip";
+      btn.setAttribute("data-active", "true");
       btn.setAttribute("aria-label", `Clear contributor filter ${desc.actorLabel}`);
       btn.textContent = `Contributor: ${desc.actorLabel} ×`;
       btn.addEventListener("click", () => {
@@ -1473,7 +1524,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     if (desc.activeBucket) {
       const btn = doc.createElement("button");
       btn.type = "button";
-      btn.className = "chip active folder-activity-filter-chip folder-activity-bucket-chip";
+      btn.className = "chip folder-activity-filter-chip folder-activity-bucket-chip";
+      btn.setAttribute("data-active", "true");
       btn.setAttribute("aria-label", `Clear time bucket ${desc.activeBucket.label}`);
       btn.textContent = `${desc.activeBucket.label} ×`;
       btn.addEventListener("click", () => {
@@ -1904,8 +1956,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     cadenceCard.className = "folder-activity-chart-card folder-activity-cadence-card";
     const cadenceHead = doc.createElement("div");
     cadenceHead.className = "folder-activity-chart-head";
-    const cadenceTitle = doc.createElement("h3");
-    cadenceTitle.className = "folder-activity-subheading";
+    const cadenceTitle = doc.createElement("h2");
+    cadenceTitle.className = "section-heading folder-activity-chart-heading";
     cadenceTitle.innerHTML = headingTallyHtml(
       "Commit Cadence",
       summary.cadence.totalCommits > 0 ? mb.formatInteger(summary.cadence.totalCommits) : null,
@@ -1981,8 +2033,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     weekdayCard.className = "folder-activity-chart-card folder-activity-weekday-card";
     const weekdayHead = doc.createElement("div");
     weekdayHead.className = "folder-activity-chart-head";
-    const weekdayTitle = doc.createElement("h3");
-    weekdayTitle.className = "folder-activity-subheading";
+    const weekdayTitle = doc.createElement("h2");
+    weekdayTitle.className = "section-heading folder-activity-chart-heading";
     weekdayTitle.textContent = "By Weekday";
     weekdayHead.append(weekdayTitle);
     weekdayCard.append(weekdayHead);
@@ -2100,6 +2152,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         row.append(lead, actorWrap, actions);
 
         const notesHost = doc.createElement("div");
+        notesHost.id = `${instanceId}-release-notes-${++releaseNotesIdSequence}`;
         notesHost.className = "folder-activity-release-notes";
         notesHost.hidden = true;
 
@@ -2172,10 +2225,6 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
             badge.textContent = "Pre-release";
             leadNodes.push(badge);
           }
-
-          if (rel.publishedEpoch !== null) {
-            leadNodes.push(mb.ageLabel(rel.publishedEpoch, { style: "relative" }));
-          }
           lead.replaceChildren(...leadNodes);
 
           /** @type {Node[]} */
@@ -2186,6 +2235,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
             notesBtn.className =
               "section-disclosure-trigger disclosure-toggle folder-activity-release-notes-toggle";
             notesBtn.setAttribute("aria-expanded", isNotesOpen ? "true" : "false");
+            notesBtn.setAttribute("aria-controls", cached.notesHost.id);
             notesBtn.textContent = "Release notes";
             notesBtn.addEventListener("click", () => {
               if (expandedReleaseIds.has(rel.id)) {
@@ -2237,6 +2287,15 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
             extLink.setAttribute("rel", "noopener noreferrer");
             extLink.textContent = "GitHub";
             actionNodes.push(extLink);
+          }
+          if (rel.publishedEpoch !== null) {
+            actionNodes.push(
+              mb.ageLabel(rel.publishedEpoch, {
+                style: "relative",
+                className: "folder-activity-release-age",
+                tip: exactTimestampTip(mb, rel.publishedEpoch),
+              }),
+            );
           }
           actions.replaceChildren(...actionNodes);
         }
@@ -2401,10 +2460,6 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       });
       lead.append(shaLink);
 
-      if (br.updatedEpoch !== null) {
-        lead.append(mb.ageLabel(br.updatedEpoch, { style: "relative" }));
-      }
-
       const end = doc.createElement("div");
       end.className = "folder-activity-branch-end";
 
@@ -2436,6 +2491,16 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
           void pinToRef(pinRef);
         });
         end.append(pinBtn);
+      }
+
+      if (br.updatedEpoch !== null) {
+        end.append(
+          mb.ageLabel(br.updatedEpoch, {
+            style: "relative",
+            className: "folder-activity-branch-age",
+            tip: exactTimestampTip(mb, br.updatedEpoch),
+          }),
+        );
       }
 
       li.append(lead, end);

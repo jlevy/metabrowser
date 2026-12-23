@@ -27,7 +27,7 @@
   align-items: center;
   gap: 8px 12px;
   padding-block-end: 12px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--viz-border-subtle);
   min-width: 0;
 }
 
@@ -89,17 +89,6 @@
   min-width: 0;
 }
 
-.folder-activity-subheading {
-  margin: 0;
-  display: inline-flex;
-  align-items: center;
-  font-size: var(--label-font-size);
-  font-weight: var(--label-font-weight);
-  letter-spacing: var(--label-letter-spacing);
-  text-transform: var(--label-text-transform);
-  color: var(--label-color);
-}
-
 /* ── Band 1: Pulse Summary ───────────────────────────────────────────── */
 
 .folder-activity-kpi-grid {
@@ -109,6 +98,8 @@
   min-width: 0;
 }
 
+/* Calm hairline KPI tally boxes sit directly on `--bg` rather than shaded card boxes
+   so numbers stay scannable without visual noise (`docs/design-system.md`, "Section Headings"). */
 .folder-activity-kpi {
   box-sizing: border-box;
   display: flex;
@@ -116,9 +107,9 @@
   align-items: flex-start;
   gap: 4px;
   padding: 10px 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--viz-border-subtle);
   border-radius: var(--radius-chrome);
-  background: var(--viz-surface-raised);
+  background: var(--bg);
   color: var(--text);
   text-decoration: none;
   text-align: start;
@@ -168,15 +159,13 @@ button.folder-activity-kpi:focus-visible {
   min-width: 0;
 }
 
-/* Proportional horizontal velocity bars (zero Chart.js) */
+/* Proportional horizontal velocity bars (zero Chart.js), separated from KPIs by a calm hairline. */
 .folder-activity-velocity-bars {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-chrome);
-  background: var(--viz-surface-raised);
+  padding-block: 10px 2px;
+  border-top: 1px solid var(--viz-border-subtle);
   min-width: 0;
 }
 
@@ -224,8 +213,9 @@ button.folder-activity-kpi:focus-visible {
   border-radius: var(--radius-chrome);
 }
 
+/* Merged pull requests and completed issues share the host merged purple token (hue 296). */
 .folder-activity-velocity-seg-merged {
-  background: var(--chart-series-thinking);
+  background: var(--chart-series-merge);
 }
 
 .folder-activity-velocity-seg-opened {
@@ -256,14 +246,11 @@ button.folder-activity-kpi:focus-visible {
   }
 }
 
+/* Charts sit directly on `--bg` under borderless `.section-heading` titles with one aligned rule. */
 .folder-activity-chart-card {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-chrome);
-  background: var(--viz-surface-raised);
   min-width: 0;
 }
 
@@ -273,6 +260,17 @@ button.folder-activity-kpi:focus-visible {
   align-items: baseline;
   justify-content: space-between;
   gap: 6px 12px;
+  padding-block-end: var(--section-heading-divider-gap);
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.folder-activity-chart-heading {
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+  display: inline-flex;
+  align-items: center;
   min-width: 0;
 }
 
@@ -309,15 +307,16 @@ button.folder-activity-kpi:focus-visible {
   outline-offset: var(--focus-ring-offset);
 }
 
+/* Vertical bars encode commit volume in height, so hover lifts only the hovered mark's
+   color via `--viz-data-mark-hover-filter` on `--viz-hover-grow-*` and never scales Y
+   (`docs/design-system.md`, "Timelines Name Their Unit and Increments"). */
 .folder-activity-bar {
   display: block;
   width: 100%;
   height: var(--bar-height, 0%);
   border-radius: var(--radius-chrome);
   background: var(--chart-series-info);
-  transition:
-    transform var(--viz-hover-duration) var(--viz-hover-ease),
-    filter var(--viz-hover-duration) var(--viz-hover-ease);
+  transition: filter var(--viz-hover-grow-duration) var(--viz-hover-grow-ease);
 }
 
 .folder-activity-bar-zero {
@@ -327,8 +326,6 @@ button.folder-activity-kpi:focus-visible {
 
 .folder-activity-cadence-slot:hover > .folder-activity-bar-active,
 .folder-activity-weekday-col:hover .folder-activity-bar-active {
-  transform: scaleY(1.08);
-  transform-origin: bottom;
   filter: var(--viz-data-mark-hover-filter);
 }
 
@@ -343,10 +340,6 @@ button.folder-activity-kpi:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .folder-activity-bar {
     transition: none;
-  }
-  .folder-activity-cadence-slot:hover > .folder-activity-bar-active,
-  .folder-activity-weekday-col:hover .folder-activity-bar-active {
-    transform: none;
   }
 }
 
@@ -412,25 +405,22 @@ button.folder-activity-kpi:focus-visible {
   }
 }
 
+/* Collapsible sections sit directly on `--bg` under standard `.section-heading` headings
+   with transparent `.section-disclosure-trigger` buttons (`docs/design-system.md`, "Section Headings"). */
 .folder-activity-section {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-chrome);
-  background: var(--viz-surface-raised);
   min-width: 0;
+}
+
+.folder-activity-section-heading {
+  margin: 0;
 }
 
 .folder-activity-section-toggle {
   width: 100%;
   justify-content: flex-start;
-  font-size: var(--label-font-size);
-  font-weight: var(--label-font-weight);
-  letter-spacing: var(--label-letter-spacing);
-  text-transform: var(--label-text-transform);
-  color: var(--label-color);
 }
 
 .folder-activity-section-body {
@@ -452,7 +442,7 @@ button.folder-activity-kpi:focus-visible {
 
 .folder-activity-release-item,
 .folder-activity-branch-item {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--viz-border-subtle);
   padding-block: 8px;
   min-width: 0;
 }
@@ -522,7 +512,7 @@ button.folder-activity-kpi:focus-visible {
 .folder-activity-release-notes {
   margin-block-start: 8px;
   padding: 10px 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--viz-border-subtle);
   border-radius: var(--radius-chrome);
   background: var(--bg);
   min-width: 0;
@@ -556,7 +546,14 @@ button.folder-activity-kpi:focus-visible {
   min-width: 0;
 }
 
-.folder-activity-branch-sha,
+/* Commit SHA links keep `.git-commit-sha`'s muted gray ink at rest and on hover; only the
+   underline signals interactivity (docs/design-system.md, "Short Commit IDs"). */
+.folder-activity-branch-sha {
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
 .folder-activity-action-link {
   color: var(--link);
   text-decoration: none;
@@ -583,6 +580,15 @@ button.folder-activity-kpi:focus-visible {
   margin-inline-start: auto;
 }
 
+/* Ages end each release, branch, and clumped child row, right-aligned ("Ages End the Row"). */
+.folder-activity-release-age,
+.folder-activity-branch-age,
+.folder-activity-child-age {
+  flex: none;
+  white-space: nowrap;
+  text-align: end;
+}
+
 .folder-activity-pr-chip {
   text-decoration: none;
   color: var(--text);
@@ -593,7 +599,7 @@ button.folder-activity-kpi:focus-visible {
 }
 
 .folder-activity-pr-chip-merged {
-  color: var(--chart-series-thinking);
+  color: var(--status-merged-text);
 }
 
 .folder-activity-pr-chip-closed {
@@ -617,7 +623,8 @@ button.folder-activity-kpi:focus-visible {
   height: 100%;
 }
 
-/* Semantic tones mapped strictly to OKLCH status tokens */
+/* Semantic tones mapped strictly to host OKLCH status and badge tokens so every badge keeps
+   AA contrast on its own pill fill in both light and dark themes. */
 .folder-activity-tone-success {
   color: var(--status-success-text);
 }
@@ -632,6 +639,10 @@ button.folder-activity-kpi:focus-visible {
 
 .folder-activity-tone-info {
   color: var(--status-info-text);
+}
+
+.folder-activity-tone-merged {
+  color: var(--status-merged-text);
 }
 
 .folder-activity-badge-neutral {
@@ -659,20 +670,22 @@ button.folder-activity-kpi:focus-visible {
   color: var(--badge-adapter-text);
 }
 
-/* ── Band 3: Unified News Feed (`mb.objects.mountList`) ──────────────── */
-
-.folder-activity-feed {
-  padding-block-start: 4px;
-  border-top: 1px solid var(--border);
+.folder-activity-badge-merged {
+  background: var(--badge-merged-bg);
+  color: var(--badge-merged-text);
 }
+
+/* ── Band 3: Unified News Feed (`mb.objects.mountList`) ──────────────── */
 
 .folder-activity-feed-head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px 12px;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
+}
+
+.folder-activity-feed-heading {
+  margin: 0;
 }
 
 .folder-activity-coverage {

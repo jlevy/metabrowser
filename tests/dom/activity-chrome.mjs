@@ -111,6 +111,11 @@ const MEASURE_ACTIVITY = `(() => {
   const toolbarHasRefresh = [...view.querySelectorAll(".folder-activity-toolbar button")].some(
     (b) => (b.textContent?.trim().toLowerCase() ?? "") === "refresh",
   );
+  const releasesToggle = view.querySelector(
+    ".folder-activity-releases .folder-activity-section-toggle",
+  );
+  const releasesToggleStyle = releasesToggle ? getComputedStyle(releasesToggle) : null;
+  const releasesSec = view.querySelector(".folder-activity-releases");
   const noticeCount = view.querySelectorAll(".notice").length;
   return {
     theme: document.documentElement.getAttribute("data-theme") || "light",
@@ -133,6 +138,11 @@ const MEASURE_ACTIVITY = `(() => {
     actorChip,
     toolbarHasRefresh,
     noticeCount,
+    releasesDataSection: releasesSec?.getAttribute("data-section") ?? null,
+    releasesStaticIdCount: document.querySelectorAll("#activity-releases").length,
+    releasesToggleControls: releasesToggle?.getAttribute("aria-controls") ?? null,
+    releasesToggleBg: releasesToggleStyle?.backgroundColor ?? null,
+    releasesToggleBorderWidth: releasesToggleStyle?.borderTopWidth ?? null,
     colors: {
       bg: getComputedStyle(document.body).backgroundColor,
       text: getComputedStyle(document.body).color,
@@ -168,6 +178,13 @@ async function resize(width, height) {
 }
 
 async function press(key) {
+  assert.ok(
+    await d.waitFor(
+      `document.documentElement?.dataset.shellToolsReady === "true"`,
+      budgets.interact * 1000,
+    ),
+    `shell-tools keyboard shortcuts were not ready before pressing ${JSON.stringify(key)}`,
+  );
   await d.evaluate(
     `if (document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) { document.activeElement.blur(); }`,
   );
@@ -265,7 +282,7 @@ try {
 
   const overviewCheck = await d.evaluate(`(() => {
     const shown = ${COMMITTED_VIEW};
-    const subheadings = [...shown.view.querySelectorAll(".repo-pulse-subheading")];
+    const subheadings = [...shown.view.querySelectorAll(".repo-pulse-col-heading")];
     const tabs = [...shown.pane.querySelectorAll(":scope > .tab-bar > .tab-btn")].map((b) => b.dataset.tab);
     return {
       tabs,
@@ -306,6 +323,27 @@ try {
 
   const light = await d.evaluate(MEASURE_ACTIVITY);
   assert.equal(light.toolbarHasRefresh, false, "Activity toolbar must not render a Refresh button");
+  assert.equal(
+    light.releasesDataSection,
+    "activity-releases",
+    "Releases section must use data-section='activity-releases'",
+  );
+  assert.equal(
+    light.releasesStaticIdCount,
+    0,
+    "Activity must not emit duplicate #activity-releases id",
+  );
+  assert.ok(light.releasesToggleControls, "Releases section toggle must declare aria-controls");
+  assert.equal(
+    light.releasesToggleBg,
+    "rgba(0, 0, 0, 0)",
+    "Activity section-disclosure-trigger must strip native OS button background",
+  );
+  assert.equal(
+    light.releasesToggleBorderWidth,
+    "0px",
+    "Activity section-disclosure-trigger must strip native OS button border",
+  );
   assert.equal(
     light.noticeCount,
     0,

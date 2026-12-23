@@ -1349,6 +1349,10 @@ async function main() {
       ageLabelHtml: mb.ageLabelHtml,
       countPartsHtml: sandbox.MetabrowserFormatters.countPartsHtml,
     });
+    assert.ok(
+      standingHtml.includes('data-standing-action="releases"'),
+      "expected synchronous view-header standing HTML to mark latest-release click delegation",
+    );
     const navOpens = [];
     const standingEl = doc.createElement("div");
     const standingStore = storeApi.createObjectStore({
@@ -1812,8 +1816,41 @@ async function main() {
     const toolbarHasRefreshBtn = viewContainer
       .querySelectorAll(".folder-activity-toolbar button")
       .some((b) => b.textContent.trim().toLowerCase() === "refresh");
-    const releasesScrolled =
-      (viewContainer.querySelector(".folder-activity-releases")?.scrollIntoViewCalls ?? 0) > 0;
+    const relSec = viewContainer.querySelector(".folder-activity-releases");
+    assert.equal(
+      relSec?.getAttribute("data-section"),
+      "activity-releases",
+      "expected data-section='activity-releases' instead of duplicate static DOM id",
+    );
+    assert.equal(relSec?.id || "", "", "releases section must not use static duplicate id");
+    const relToggle = viewContainer.querySelector(
+      ".folder-activity-releases .folder-activity-section-toggle",
+    );
+    const relBody = viewContainer.querySelector(
+      ".folder-activity-releases .folder-activity-section-body",
+    );
+    assert.ok(
+      relToggle?.getAttribute("aria-controls") &&
+        relToggle.getAttribute("aria-controls") === relBody?.id,
+      "releases disclosure trigger must wire aria-controls to its body id",
+    );
+    const brToggle = viewContainer.querySelector(
+      ".folder-activity-branches .folder-activity-section-toggle",
+    );
+    const brBody = viewContainer.querySelector(
+      ".folder-activity-branches .folder-activity-section-body",
+    );
+    assert.ok(
+      brToggle?.getAttribute("aria-controls") &&
+        brToggle.getAttribute("aria-controls") === brBody?.id,
+      "branches disclosure trigger must wire aria-controls to its body id",
+    );
+    assert.equal(
+      activityModel.describeActivityKind("merged").tone,
+      "merged",
+      "merged PR events must use the merged purple tone, never green/blue",
+    );
+    const releasesScrolled = (relSec?.scrollIntoViewCalls ?? 0) > 0;
     const weekdayBarsCount = viewContainer.querySelectorAll(".folder-activity-weekday-col").length;
     const initialSectionHeadings = viewContainer
       .querySelectorAll(".mb-object-section-heading")
@@ -1868,10 +1905,20 @@ async function main() {
     await new Promise((r) => setTimeout(r, 20));
     await turn();
     const narrowedRowCount = viewContainer.querySelectorAll(".mb-object-item").length;
-    const bucketChipText =
-      viewContainer.querySelector(".folder-activity-bucket-chip")?.textContent.trim() ?? null;
+    const bucketChipEl = viewContainer.querySelector(".folder-activity-bucket-chip");
+    assert.equal(
+      bucketChipEl?.getAttribute("data-active"),
+      "true",
+      "active bucket chip must use data-active='true'",
+    );
+    assert.equal(
+      bucketChipEl?.classList.contains("active"),
+      false,
+      "active bucket chip must not use unstyled .chip.active",
+    );
+    const bucketChipText = bucketChipEl?.textContent.trim() ?? null;
     // Clear the bucket chip.
-    viewContainer.querySelector(".folder-activity-bucket-chip")?.click();
+    bucketChipEl?.click();
     await new Promise((r) => setTimeout(r, 20));
     await turn();
 
@@ -1998,8 +2045,13 @@ async function main() {
       tagFallbackTag:
         localContainer.querySelector(".folder-activity-tag-chip")?.textContent.trim() ?? null,
       tagFallbackHasAgeLabel: localContainer
-        .querySelectorAll(".folder-activity-release-lead span")
-        .some((el) => /\bage-\w+/.test(el.className) && Boolean(el.textContent.trim())),
+        .querySelectorAll(".folder-activity-release-actions span.folder-activity-release-age")
+        .some(
+          (el) =>
+            /\bage-\w+/.test(el.className) &&
+            Boolean(el.textContent.trim()) &&
+            Boolean(el.getAttribute("data-tip-text")),
+        ),
       tagFallbackCommitHref:
         localContainer
           .querySelector(".folder-activity-release-actions a.folder-activity-action-link")
@@ -2211,7 +2263,7 @@ async function main() {
     await turn();
 
     const fullActivityEl = overviewEl.querySelector(".repo-pulse-full-activity");
-    const subheadings = overviewEl.querySelectorAll(".repo-pulse-subheading");
+    const subheadings = overviewEl.querySelectorAll(".repo-pulse-col-heading");
     const recentHeadingHasTally = (subheadings[1]?.innerHTML ?? "").includes("heading-tally");
     const recentTitles = overviewEl
       .querySelectorAll(".repo-pulse-activity-title")

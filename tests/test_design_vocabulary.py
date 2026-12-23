@@ -820,18 +820,15 @@ def test_themed_colors_keep_their_hue() -> None:
 def test_colors_are_declared_in_oklch() -> None:
     """One notation, so lightness, chroma, and hue are comparable across
     every token — which is what let the drift above be found at all."""
-    sheets = [
-        STATIC / "styles.css",
-        *(REPO_ROOT / "src/metabrowser/builtin_plugins").glob("*/styles.css"),
-    ]
-    for sheet in sheets:
+    for sheet in _stylesheets():
         text = sheet.read_text(encoding="utf-8")
         if sheet.parent.name == "github":
             text = _without_label_formula(text)
         for notation in (r"hsla?\(", r"rgba?\(", r"#[0-9a-fA-F]{3,8}\b"):
             found = re.findall(notation, text)
             assert not found, (
-                f"{sheet.name} declares colors as {found[0]!r}; every color is written in oklch"
+                f"{_sheet_name(sheet)} declares colors as {found[0]!r}; "
+                "every color is written in oklch"
             )
 
 
@@ -1702,6 +1699,10 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ("table/styles.css", ".table-stored-mark"): "a badge",
     ("table/styles.css", ".table-ref"): "a reference chip",
     ("table/styles.css", ".table-menu-note"): "a menu's line",
+    (
+        "folder/contributors.css",
+        ".folder-contributors-search",
+    ): "a toolbar search field aligned to the filter controls beside it",
 }
 # Who may set the micro size, a step under the controls': a mark, never running text.
 _MICRO_SIZE_ROLES: dict[tuple[str, str], str] = {
@@ -4774,6 +4775,7 @@ _STATUS_TEXT_TOKENS = (
     "--status-error-text",
     "--status-info-text",
     "--status-success-soft-text",
+    "--status-merged-text",
 )
 _BADGE_TONES = (
     "completed",
@@ -4782,6 +4784,7 @@ _BADGE_TONES = (
     "pending",
     "adapter",
     "compressed",
+    "merged",
 )
 _STATUS_FILL_TOKENS = (
     "--status-success",
@@ -4790,6 +4793,7 @@ _STATUS_FILL_TOKENS = (
     "--status-error",
     "--status-error-strong",
     "--status-info",
+    "--status-merged",
 )
 _AA_TEXT = 4.5
 # WCAG 2.2's 1.4.11 Non-text Contrast: a mark that says something, a glyph, against its ground.
@@ -4902,7 +4906,7 @@ def test_status_text_inks_keep_their_fills_hue() -> None:
     """A text ink is its fill's color seen as text, so the two share a hue family."""
 
     light = _theme_tokens()["light"]
-    for name in ("success", "warning", "error"):
+    for name in ("success", "warning", "error", "merged"):
         ink = _oklch_channels(_resolved(light, f"--status-{name}-text"))
         fill = _oklch_channels(_resolved(light, f"--status-{name}"))
         assert _hue_gap(ink[2], fill[2]) <= 15, name
@@ -5231,4 +5235,248 @@ def test_svg_icon_rules_use_size_tokens_not_px_literals() -> None:
                 value = declarations.get(prop, "")
                 if _PX_LITERAL.search(value):
                     problems.append(f"{name} {selector}: {prop}: {value}")
+    assert not problems, "\n".join(problems)
+
+
+# ── Folder view design-system gates ────────────────────────────────
+
+
+def _strip_js_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"^\s*//.*$", "", text, flags=re.M)
+
+
+def test_section_disclosure_button_resets_ua_chrome() -> None:
+    """Every `<button class="section-disclosure-trigger">` strips native OS button chrome.
+
+    Collapsible headings and inline disclosures sit directly on `--bg` and inherit their
+    heading typography via `:where(button.section-disclosure-trigger)` so single-class
+    modifiers still win while raw system button fills and borders can never leak through.
+    """
+
+    rules = dict(_rules_of(STATIC / "styles.css"))
+    reset = rules.get(":where(button.section-disclosure-trigger)")
+    assert reset is not None, ":where(button.section-disclosure-trigger) UA reset is missing"
+    expected = {
+        "appearance": "none",
+        "background": "transparent",
+        "border": "0",
+        "padding": "0",
+        "font": "inherit",
+        "color": "inherit",
+        "text-align": "left",
+        "cursor": "pointer",
+    }
+    for prop, value in expected.items():
+        assert reset.get(prop) == value, (
+            f":where(button.section-disclosure-trigger) must set {prop}: {value}"
+        )
+
+
+def test_merged_status_tokens_match_github_merged_hue_and_contrast() -> None:
+    """Merged state lives in the host stylesheet at hue 296 so folder views never import
+    or assume the lazy GitHub plugin stylesheet."""
+
+    host = _theme_tokens()
+    github_rules = _rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css")
+    github_light = next(body for selector, body in github_rules if selector == ":root")
+    github_dark = next(body for selector, body in github_rules if selector == '[data-theme="dark"]')
+    for theme, plugin_block in (("light", github_light), ("dark", github_dark)):
+        expected_hue = _oklch_channels(plugin_block["--github-pull-merged"])[2]
+        for token in ("--status-merged", "--status-merged-bg", "--status-merged-text"):
+            actual_hue = _oklch_channels(_resolved(host[theme], token))[2]
+            assert actual_hue == expected_hue, (
+                f"{token} ({theme}) hue {actual_hue} drifted from --github-pull-merged ({expected_hue})"
+            )
+    assert host["light"]["--chart-series-merge"] == "var(--status-merged)"
+    assert host["light"]["--badge-merged-bg"] == "var(--status-merged-bg)"
+    assert host["light"]["--badge-merged-text"] == "var(--status-merged-text)"
+
+
+def test_folder_plugin_views_never_use_native_select() -> None:
+    """Folder views use `mb.filterControls.menuGroupHtml` instead of raw native `<select>`."""
+
+    folder_dir = REPO_ROOT / BUILTIN_PLUGINS / "folder"
+    native_select = re.compile(
+        r"""createElement\(\s*["']select["']\s*\)|\bh\(\s*["']select["']\s*,|<select\b""",
+        re.IGNORECASE,
+    )
+    offenders: list[str] = []
+    for path in sorted(folder_dir.glob("*.js")):
+        stripped = _strip_js_comments(path.read_text(encoding="utf-8"))
+        for match in native_select.finditer(stripped):
+            offenders.append(f"folder/{path.name}: {match.group(0)}")
+    assert not offenders, (
+        "Use mb.filterControls.menuGroupHtml instead of native <select> in folder views:\n  "
+        + "\n  ".join(offenders)
+    )
+
+
+def test_folder_chart_bars_never_scale_value_axis_on_hover() -> None:
+    """Vertical bars encode their value in height, so hover lifts ink and never applies `scaleY`.
+
+    The one documented exception is `file_type_summary.css`, whose horizontal distribution bars
+    encode value in *width* and thicken along Y via `scaleY(var(--viz-hover-grow))`
+    (docs/design-system.md, "Hover Styles the Thing Under the Pointer").
+    """
+
+    folder_dir = REPO_ROOT / BUILTIN_PLUGINS / "folder"
+    scale_y = re.compile(r"\bscaleY\s*\(", re.IGNORECASE)
+    offenders: list[str] = []
+    for sheet in sorted(folder_dir.glob("*.css")):
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            transform = declarations.get("transform", "")
+            if not scale_y.search(transform):
+                continue
+            if (
+                name == "folder/file_type_summary.css"
+                and transform == "scaleY(var(--viz-hover-grow))"
+            ):
+                continue
+            offenders.append(f"{name} {selector}: transform: {transform}")
+    assert not offenders, (
+        "Vertical chart bars must hover via var(--viz-data-mark-hover-filter), never scaleY():\n  "
+        + "\n  ".join(offenders)
+    )
+    # Standardize bar transitions and hover lift on the shared viz tokens.
+    for filename, bar_sel, hover_sel in (
+        (
+            "pulse.css",
+            ".repo-pulse-spark-bar",
+            ".repo-pulse-spark-slot:hover > .repo-pulse-spark-bar-active",
+        ),
+        (
+            "activity.css",
+            ".folder-activity-bar",
+            ".folder-activity-cadence-slot:hover > .folder-activity-bar-active",
+        ),
+        (
+            "contributors.css",
+            ".folder-contributors-bar",
+            ".folder-contributors-bucket-slot:hover > .folder-contributors-bar-active",
+        ),
+    ):
+        first_rules: dict[str, dict[str, str]] = {}
+        for selector, declarations in _rules_of(folder_dir / filename):
+            first_rules.setdefault(selector, declarations)
+        transition = first_rules[bar_sel].get("transition", "")
+        assert (
+            "var(--viz-hover-grow-duration)" in transition
+            and "var(--viz-hover-grow-ease)" in transition
+        ), f"folder/{filename} {bar_sel} must transition on --viz-hover-grow-*"
+        assert first_rules[hover_sel].get("filter") == "var(--viz-data-mark-hover-filter)", (
+            f"folder/{filename} {hover_sel} must lift via var(--viz-data-mark-hover-filter)"
+        )
+
+
+def test_folder_views_keep_borderless_section_headings_and_calm_grounds() -> None:
+    """Pulse, Activity, and Contributors sit directly on `--bg` with `.section-heading`,
+    semantic `--badge-*` fills, `data-active`, `aria-controls`, and unique section IDs."""
+
+    folder_dir = REPO_ROOT / BUILTIN_PLUGINS / "folder"
+    pulse_sheets = ("pulse.css", "activity.css", "contributors.css")
+    raised_offenders: list[str] = []
+    subheading_offenders: list[str] = []
+    white_badge_offenders: list[str] = []
+    for filename in pulse_sheets:
+        sheet = folder_dir / filename
+        for selector, declarations in _rules_of(sheet):
+            if declarations.get("background") == "var(--viz-surface-raised)":
+                raised_offenders.append(f"folder/{filename} {selector}")
+            if "-subheading" in selector:
+                subheading_offenders.append(f"folder/{filename} {selector}")
+            if "badge" in selector and declarations.get("background") == "var(--viz-surface)":
+                white_badge_offenders.append(f"folder/{filename} {selector}")
+    for selector, declarations in _rules_of(STATIC / "styles.css"):
+        if (
+            "view-header-standing-badge" in selector
+            and declarations.get("background") == "var(--viz-surface)"
+        ):
+            white_badge_offenders.append(f"styles.css {selector}")
+    assert not raised_offenders, (
+        "Avoid boxed --viz-surface-raised section/heading cards on Pulse/Activity/Contributors:\n  "
+        + "\n  ".join(raised_offenders)
+    )
+    assert not subheading_offenders, (
+        "Use .section-heading instead of bespoke *-subheading classes:\n  "
+        + "\n  ".join(subheading_offenders)
+    )
+    assert not white_badge_offenders, (
+        "Use semantic --badge-*-bg/--badge-*-text tokens instead of white --viz-surface on badges:\n  "
+        + "\n  ".join(white_badge_offenders)
+    )
+
+    # Check JS sources in folder/ for unstyled `.chip.active`, duplicate static ID, and aria-controls.
+    for path in sorted(folder_dir.glob("*.js")):
+        text = _strip_js_comments(path.read_text(encoding="utf-8"))
+        assert "chip active" not in text, (
+            f'folder/{path.name} uses unstyled `.chip.active`; set data-active="true" instead'
+        )
+        assert not re.search(
+            r'\.id\s*=\s*["\']activity-releases["\']|id=["\']activity-releases["\']', text
+        ), f'folder/{path.name} sets duplicate static id="activity-releases"; use data-section'
+        # Every `<button>` carrying `section-disclosure-trigger` in folder/ wires `aria-controls`.
+        # `distribution-view.js` creates row disclosures inside `ensureRow` and sets
+        # `rowHandle.disclosure.setAttribute("aria-controls", ...)` in the update pass below
+        # in the same function, so allow its wider function window while holding every trigger.
+        for match in re.finditer(r"section-disclosure-trigger", text):
+            window_after = 3200 if path.name == "distribution-view.js" else 700
+            window = text[max(0, match.start() - 200) : match.end() + window_after]
+            assert "aria-controls" in window, (
+                f"folder/{path.name} builds a section-disclosure-trigger without aria-controls"
+            )
+
+
+_ANY_VAR = re.compile(r"var\(\s*(--[\w-]+)")
+
+
+def _defined_custom_properties_in(paths: list[Path]) -> set[str]:
+    defined: set[str] = set()
+    for path in paths:
+        text = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
+        if path.suffix == ".js":
+            text = re.sub(r"^\s*//.*$", "", text, flags=re.M)
+            defined.update(_SET_PROPERTY.findall(text))
+        defined.update(_PROPERTY_DECLARATION.findall(text))
+    return defined
+
+
+def test_plugin_stylesheets_never_read_another_plugins_custom_properties() -> None:
+    """A plugin stylesheet may read only host tokens, its own plugin's tokens, or external hooks.
+
+    Plugins load lazily and independently, so `builtin_plugins/folder/*.css` reading a token
+    defined only in `builtin_plugins/github/styles.css` silently fails whenever the other
+    plugin's stylesheet is not loaded.
+    """
+
+    host_sources = [
+        *STATIC.glob("*.css"),
+        *STATIC.glob("*.js"),
+        REPO_ROOT / "src/metabrowser/server.py",
+    ]
+    host_defined = _defined_custom_properties_in(host_sources) | set(_EXTERNAL_PROPERTIES)
+    plugins_root = REPO_ROOT / BUILTIN_PLUGINS
+    plugin_dirs = sorted(p for p in plugins_root.iterdir() if p.is_dir())
+    per_plugin_defined = {
+        pdir.name: _defined_custom_properties_in([*pdir.glob("*.css"), *pdir.glob("*.js")])
+        for pdir in plugin_dirs
+    }
+    problems: list[str] = []
+    for pdir in plugin_dirs:
+        own_allowed = host_defined | per_plugin_defined[pdir.name]
+        other_plugins_only = (
+            set().union(*(defs for name, defs in per_plugin_defined.items() if name != pdir.name))
+            - own_allowed
+        )
+        for sheet in sorted(pdir.glob("*.css")):
+            stripped = re.sub(r"/\*.*?\*/", "", sheet.read_text(encoding="utf-8"), flags=re.S)
+            for name in sorted(set(_VAR_WITHOUT_FALLBACK.findall(stripped))):
+                if name not in own_allowed:
+                    problems.append(f"{_sheet_name(sheet)} reads undefined {name}")
+            for name in sorted(set(_ANY_VAR.findall(stripped))):
+                if name in other_plugins_only:
+                    problems.append(
+                        f"{_sheet_name(sheet)} reads cross-plugin token {name} from another plugin"
+                    )
     assert not problems, "\n".join(problems)

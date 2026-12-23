@@ -1301,6 +1301,12 @@
   --status-info: oklch(62.8% 0.167 259.5);
   --status-info-bg: oklch(93.46% 0.0305 255.11);
   --status-info-text: oklch(50% 0.163 265.7);
+  /* Merged state (merged pull requests, merge commits): defined in the host stylesheet
+     at GitHub's merged purple hue (296) so folder/core views and stacked commit timelines
+     (`--chart-series-merge`) never depend on the lazy GitHub plugin stylesheet. */
+  --status-merged: oklch(56.3% 0.207 296);
+  --status-merged-bg: oklch(93.8% 0.032 296);
+  --status-merged-text: oklch(48% 0.205 296);
   /* Text inks. The fills above are for dots, bars, tints, and borders; they do not read as
      text on --bg in both themes, so every status color set as `color:` on text takes one
      of these, themed and held to 4.5:1 on --bg by tests/test_design_vocabulary.py. */
@@ -1327,6 +1333,8 @@
   --badge-adapter-text: oklch(44% 0.146 267.3);
   --badge-compressed-bg: oklch(93.9% 0 89.9);
   --badge-compressed-text: oklch(46.5% 0 89.9);
+  --badge-merged-bg: var(--status-merged-bg);
+  --badge-merged-text: var(--status-merged-text);
   /* Live badge text sits on --file-age-fill-live over --bg; same hue (72) darkened
      to 5.46:1 contrast in light mode (vs 2.16:1 for --file-age-live itself). */
   --badge-live-text: oklch(48% 0.13 72);
@@ -1462,6 +1470,7 @@
   --chart-series-success: oklch(72% 0.192 149.5); /* green */
   --chart-series-result: oklch(69% 0.148 162.4); /* emerald */
   --chart-series-thinking: oklch(70.52% 0.1615 293.33); /* violet */
+  --chart-series-merge: var(--status-merged); /* merged purple, hue 296 */
   --chart-series-init: var(--viz-text-muted); /* neutral grey */
   --chart-series-system: var(--viz-text-dim); /* neutral grey-dim */
 
@@ -1728,6 +1737,9 @@
   --status-success-soft-text: oklch(84% 0.13 147.4);
   --status-info-bg: oklch(32% 0.07 255.11);
   --status-info-text: oklch(78% 0.13 265.7);
+  --status-merged: oklch(68.8% 0.178 296);
+  --status-merged-bg: oklch(31% 0.075 296);
+  --status-merged-text: oklch(76% 0.155 296);
   --status-success-text: oklch(72% 0.16 149.18);
   --status-warning-text: oklch(78% 0.15 50);
   --status-error-text: oklch(72% 0.18 27.2);
@@ -2087,6 +2099,25 @@ body {
   align-items: center;
   display: inline-flex;
   gap: var(--section-disclosure-chevron-gap);
+}
+/* Strip native <button> UA chrome (gray OS fill, outset border, system button font) so
+   collapsible section headings and inline disclosures never paint a raw system button box.
+   Zero specificity via `:where()` lets single-class modifiers (such as
+   `.file-type-summary-details-toggle` and `.folder-activity-release-notes-toggle`) override
+   individual properties cleanly without raising specificity (docs/design-system.md,
+   "Section Headings"). */
+:where(button.section-disclosure-trigger) {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .section-disclosure-trigger::after,
@@ -4468,12 +4499,12 @@ a.tab-btn {
   align-items: center;
   gap: 4px;
 }
-/* A trigger holding a value carries the accent, so a set filter is
-   visible without reading the label. This is the same "one of these is
-   chosen" signal the selected single-select segment uses; at trigger
-   level it means "this dimension is constrained", which is the thing
-   worth seeing across the bar at a glance. */
-.chip-menu-trigger[data-active="true"] {
+/* A trigger holding a value, or an active dismissible filter chip, carries the accent so a
+   set filter is visible without reading the label. This is the same "one of these is
+   chosen" signal the selected single-select segment uses; at chip level it means "this
+   dimension is constrained", which is the thing worth seeing across the bar at a glance. */
+.chip-menu-trigger[data-active="true"],
+.chip[data-active="true"] {
   background: var(--highlight-bg);
   border-color: var(--link);
   color: var(--link);
@@ -5380,6 +5411,8 @@ a.tab-btn {
   align-items: center;
   gap: 6px;
 }
+/* Semantic badge fills keep standing badges distinct from `--bg` in both light and dark
+   themes (`--viz-surface` is pure white in light mode, erasing the pill box). */
 .view-header-standing-badge-muted {
   background: var(--badge-pending-bg);
   color: var(--badge-pending-text);

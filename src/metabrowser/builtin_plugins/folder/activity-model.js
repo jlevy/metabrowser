@@ -108,7 +108,7 @@ function refreshOutcomeSdk() {
  * @typedef {"24h" | "7d" | "30d" | "90d" | "1y" | "all"} ActivityWindow
  * @typedef {"default" | "all"} ActivityScope
  * @typedef {"all" | "commits" | "pulls" | "refs" | "releases" | "issues"} ActivityKindGroupId
- * @typedef {"neutral" | "success" | "warning" | "danger" | "info"} ActivityTone
+ * @typedef {"neutral" | "success" | "warning" | "danger" | "info" | "merged"} ActivityTone
  *
  * @typedef {Readonly<{
  *   start: string,
@@ -605,7 +605,7 @@ export function describeActivityKind(kind) {
     case "opened":
       return Object.freeze({ icon: "pull", badge: "PR opened", tone: "info" });
     case "merged":
-      return Object.freeze({ icon: "pull", badge: "Merged", tone: "success" });
+      return Object.freeze({ icon: "pull", badge: "Merged", tone: "merged" });
     case "closed":
       return Object.freeze({ icon: "pull", badge: "PR closed", tone: "danger" });
     case "approved":

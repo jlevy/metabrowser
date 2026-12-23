@@ -8605,6 +8605,7 @@
       const link = doc.createElement("a");
       link.className = "view-header-standing-link";
       link.setAttribute("href", "/view/#activity-releases");
+      link.setAttribute("data-standing-action", "releases");
       link.textContent = desc.latestRelease.tagName;
       link.addEventListener("click", (event) => {
         const mouse = /** @type {MouseEvent} */ (event);
@@ -8628,7 +8629,11 @@
       });
       relWrap.append(link);
       if (desc.latestRelease.publishedEpoch !== null) {
-        const ageSpan = ageLabel(desc.latestRelease.publishedEpoch, { style: "relative" });
+        const tip =
+          typeof mb.formatTimestamp === "function"
+            ? mb.formatTimestamp(desc.latestRelease.publishedEpoch) || undefined
+            : undefined;
+        const ageSpan = ageLabel(desc.latestRelease.publishedEpoch, { style: "relative", tip });
         if (ageSpan.textContent) {
           relWrap.append(doc.createTextNode(" "), ageSpan);
         }
