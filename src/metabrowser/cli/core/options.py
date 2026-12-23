@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Final
+from typing import Annotated, Any, Final
 
 import typer
-from typer.core import TyperOption
 
 from metabrowser.cli.common import validate_log_level
 from metabrowser.cli.core.context import (
@@ -65,69 +64,80 @@ def _log_level_callback(ctx: typer.Context, _param: Any, value: str | None) -> s
     return validated
 
 
-def attach_global_options(command: Any) -> Any:
-    """Attach the shared global options to a leaf command so they work before or after it."""
-    params = list(command.params)
-    existing_names = {param.name for param in params}
-    global_params: list[Any] = []
-    if "as_json" not in existing_names:
-        global_params.append(
-            TyperOption(
-                param_decls=["--json", "as_json"],
-                is_flag=True,
-                default=False,
+def _build_global_option_params() -> tuple[Any, ...]:
+    """Construct the shared global option parameters via Typer's public API.
+
+    Using ``typer.Typer`` + ``typer.Option`` instead of instantiating ``TyperOption``
+    directly keeps parameter construction portable across Typer releases (including
+    releases that vendor Click or add required internal constructor arguments).
+    """
+
+    def _template(
+        as_json: Annotated[
+            bool,
+            typer.Option(
+                "--json",
                 expose_value=False,
                 callback=_merge_bool("as_json"),
                 help="Output structured JSON to stdout.",
-            )
-        )
-    if "color" not in existing_names:
-        global_params.append(
-            TyperOption(
-                param_decls=["--color"],
+            ),
+        ] = False,
+        color: Annotated[
+            str | None,
+            typer.Option(
+                "--color",
                 metavar="<when>",
-                default=None,
                 is_eager=True,
                 expose_value=False,
                 callback=_color_callback,
                 help=f"Colorize output: auto, always, never (default: {DEFAULT_COLOR}).",
-            )
-        )
-    if "cache_dir" not in existing_names:
-        global_params.append(
-            TyperOption(
-                param_decls=["--cache-dir"],
-                type=Path,
+            ),
+        ] = None,
+        cache_dir: Annotated[
+            Path | None,
+            typer.Option(
+                "--cache-dir",
                 metavar="<path>",
-                default=None,
                 expose_value=False,
                 callback=_path_callback("cache_dir"),
                 help="Override repository cache directory (METABROWSER_CACHE_DIR).",
-            )
-        )
-    if "config_dir" not in existing_names:
-        global_params.append(
-            TyperOption(
-                param_decls=["--config-dir"],
-                type=Path,
+            ),
+        ] = None,
+        config_dir: Annotated[
+            Path | None,
+            typer.Option(
+                "--config-dir",
                 metavar="<path>",
-                default=None,
                 expose_value=False,
                 callback=_path_callback("config_dir"),
                 help="Override configuration directory (METABROWSER_CONFIG_DIR).",
-            )
-        )
-    if "log_level" not in existing_names:
-        global_params.append(
-            TyperOption(
-                param_decls=["--log-level"],
+            ),
+        ] = None,
+        log_level: Annotated[
+            str,
+            typer.Option(
+                "--log-level",
                 metavar="<level>",
-                default="",
                 expose_value=False,
                 callback=_log_level_callback,
                 help="Log verbosity: debug, info, warning, error, critical.",
-            )
-        )
+            ),
+        ] = "",
+    ) -> None:
+        del as_json, color, cache_dir, config_dir, log_level
+
+    mini = typer.Typer(rich_markup_mode=None, add_completion=False)
+    mini.command()(_template)
+    return tuple(typer.main.get_command(mini).params)
+
+
+def attach_global_options(command: Any) -> Any:
+    """Attach the shared global options to a leaf command so they work before or after it."""
+    params = list(command.params)
+    existing_names = {param.name for param in params}
+    global_params = [
+        param for param in _build_global_option_params() if param.name not in existing_names
+    ]
     command.params = [*params, *global_params]
     return command
 

@@ -160,6 +160,6 @@ def resolve_target_or_event_log(
     if target is None:
         ctx.fail(
             f"Missing argument 'TARGET'. Pass a directory, file, or URL "
-            f"(e.g. `metab {command_name} .`), or pass --event-log."
+            f"(e.g. `metab {command_name} .`), or use `metab logs`."
         )
     return target, None

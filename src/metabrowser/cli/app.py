@@ -9,10 +9,10 @@ lightweight invocations (`--version`, `--help`, `open --dry-run`, `recent list`,
 from __future__ import annotations
 
 import sys
-from typing import Any, Final, TextIO, cast
+from pathlib import Path
+from typing import Annotated, Any, Final, TextIO, cast
 
 import typer
-from typer.core import TyperOption
 
 from metabrowser import __version__
 from metabrowser.build_version import display_version_line
@@ -72,6 +72,33 @@ def _version_callback(ctx: typer.Context, _param: Any, value: bool) -> None:
         raise typer.Exit()
 
 
+def _build_version_option_param() -> Any:
+    def _template(
+        show_version: Annotated[
+            bool,
+            typer.Option(
+                "--version",
+                is_eager=True,
+                expose_value=False,
+                callback=_version_callback,
+                help="Show version and exit.",
+            ),
+        ] = False,
+    ) -> None:
+        del show_version
+
+    mini = typer.Typer(rich_markup_mode=None, add_completion=False)
+    mini.command()(_template)
+    return typer.main.get_command(mini).params[0]
+
+
+def _default_prog_name() -> str:
+    argv0 = Path(sys.argv[0]).name if sys.argv else ""
+    if argv0 == "metabrowser":
+        return "metabrowser"
+    return "metab"
+
+
 def create_cli() -> MetabGroup:
     """Build and return the root `metab` Click/Typer command group."""
     root = MetabGroup(
@@ -87,16 +114,7 @@ def create_cli() -> MetabGroup:
         params=[],
     )
     attach_global_options(root)
-    root.params.append(
-        TyperOption(
-            param_decls=["--version", "show_version"],
-            is_flag=True,
-            is_eager=True,
-            expose_value=False,
-            callback=_version_callback,
-            help="Show version and exit.",
-        )
-    )
+    root.params.append(_build_version_option_param())
 
     commands: tuple[tuple[str, Any], ...] = (
         ("open", build_open_command()),
@@ -125,8 +143,9 @@ def create_cli() -> MetabGroup:
 _cli = create_cli()
 
 
-def run_cli(argv: list[str], *, prog_name: str = "metab") -> None:
+def run_cli(argv: list[str], *, prog_name: str | None = None) -> None:
     """Execute the `metab` CLI with explicit *argv*, broken-pipe handling, and error formatting."""
+    resolved_prog_name = _default_prog_name() if prog_name is None else prog_name
     original_stdout = sys.stdout
     original_stderr = sys.stderr
     stdout = PipeTrackingStream(original_stdout)
@@ -151,7 +170,7 @@ def run_cli(argv: list[str], *, prog_name: str = "metab") -> None:
         try:
             _cli.main(
                 args=argv,
-                prog_name=prog_name,
+                prog_name=resolved_prog_name,
                 standalone_mode=True,
                 obj=initial_ctx,
                 color=click_color,
@@ -180,3 +199,7 @@ def run_cli(argv: list[str], *, prog_name: str = "metab") -> None:
 def main() -> None:
     """Console-script entry point for the redesigned `metab` subcommand CLI."""
     run_cli(sys.argv[1:])
+
+
+if __name__ == "__main__":
+    main()
