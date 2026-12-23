@@ -47,10 +47,12 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same pull request or branch supersedes a running build.
+# A newer push to a pull request supersedes its running build. A push to main is a group
+# of its own (run_id), so every commit on main keeps its verdict and none is cancelled or
+# displaced in the pending queue.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: macos-app-yml-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_EXCLUDE_NEWER: "14 days"
@@ -81,8 +83,11 @@ jobs:
     # Named images rather than macos-latest, and an Xcode selected below rather than the
     # image's default, so that an image update cannot change the OS or the compiler
     # silently. The image is arm64, the one architecture the app builds by default.
+    # 13 completed green runs (47747700071 to 51331365070, 2026-12-07 to 2026-12-23) took
+    # 7.3 to 9.6 min (median 8.3, p90 9.3). 20 min gives ~2x p90 headroom for cold Swift
+    # cache misses while bounding hangs well below GitHub's 360-minute default.
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       # The live tests run the real server: the metab this checkout locks.
       METABROWSER_SHELL_TEST_METAB: ${{ github.workspace }}/.venv/bin/metab

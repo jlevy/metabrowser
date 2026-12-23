@@ -224,10 +224,18 @@ def test_an_unknown_status_is_reported(
     assert any("/api/tree" in problem and "is not one of" in problem for problem in problems)
 
 
-@needs_node
-def test_the_real_table_passes(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(check_parity, "_MODEL_MODES", _REAL_MODEL_MODES)
-    assert check_parity.check() == []
+def test_lint_check_runs_real_parity_check() -> None:
+    """The real parity table runs in ``make lint-check`` (``devtools.lint``), not per-Python unit shards.
+
+    Re-running ``check_parity.check()`` inside pytest added ~22.5 s to every Python unit
+    leg on top of the ``lint`` job that already executes it. Pin that ``devtools.lint``
+    invokes ``devtools.check_parity`` in ``--repo-checks`` mode so it cannot be dropped.
+    """
+
+    from devtools import lint as devtools_lint
+
+    commands = devtools_lint._check_commands(repo_checks=True, changelog_base="HEAD")
+    assert any(cmd[-2:] == ["-m", "devtools.check_parity"] for cmd in commands)
 
 
 def test_a_functional_row_whose_cli_session_is_missing_is_reported(
