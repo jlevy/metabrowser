@@ -3805,10 +3805,39 @@
 
   /** @type {WeakMap<HTMLElement, Map<string, HTMLElement>>} */
   const operationalOwners = new WeakMap();
+  let operationalDetailsSeq = 0;
+
+  /**
+   * Build the non-optional event-log query for a failure that ended at *at*.
+   *
+   * @param {string | null} at
+   * @returns {MetabrowserEventDetailsQuery}
+   */
+  function failureDetailsQuery(at) {
+    return buildFailureDetailsQuery(at, mb.eventReports ?? null);
+  }
+
+  /**
+   * @param {string | null} at
+   * @param {Pick<MetabrowserEventReports, "page" | "failureWindowS"> | null} reports
+   * @returns {MetabrowserEventDetailsQuery}
+   */
+  function buildFailureDetailsQuery(at, reports) {
+    const parsed = typeof at === "string" ? Date.parse(at) : Number.NaN;
+    const windowMs = (reports?.failureWindowS ?? 3600) * 1000;
+    /** @param {number} ms */
+    const utcSecond = (ms) => `${new Date(ms).toISOString().slice(0, 19)}Z`;
+    return {
+      client: reports?.page ?? null,
+      since: Number.isFinite(parsed) ? utcSecond(parsed - windowMs) : null,
+      until: Number.isFinite(parsed) ? utcSecond(parsed + 60_000) : null,
+    };
+  }
 
   /**
    * A scoped operational status, separate from notices about the content. A detached
-   * host stages the same component before a lazy view joins the shell.
+   * host stages the same component before a lazy view joins the shell. Owns the shared
+   * expandable Details panel so every operational status gives access to event-log context.
    * @type {MetabrowserPublicSdk["mountOperationalStatus"]}
    */
   function mountOperationalStatus(host, options) {
@@ -3832,11 +3861,26 @@
     const link = document.createElement("a");
     link.target = "_blank";
     link.rel = "noopener noreferrer";
+    const detailsId = `operational-status-details-${++operationalDetailsSeq}`;
+    const detailsToggle = document.createElement("button");
+    detailsToggle.type = "button";
+    detailsToggle.className = "btn operational-status-details-toggle";
+    detailsToggle.textContent = "Details";
+    detailsToggle.setAttribute("aria-expanded", "false");
+    detailsToggle.setAttribute("aria-controls", detailsId);
+    detailsToggle.dataset.details = "operational-status";
+    detailsToggle.hidden = true;
+    const detailsPanel = document.createElement("div");
+    detailsPanel.className = "event-log-details operational-status-details";
+    detailsPanel.id = detailsId;
+    detailsPanel.hidden = true;
     const pending = createLoadingProgress("updating", "");
-    element.append(message, retry, link, pending);
+    element.append(message, retry, link, detailsToggle, detailsPanel, pending);
     let disposed = false;
     /** @type {MetabrowserOperationalStatus | null} */
     let current = null;
+    /** @type {AbortController | null} */
+    let detailsReading = null;
     if (host !== null) {
       const owners = operationalOwners.get(host) ?? new Map();
       owners.get(options.scope)?.remove();
@@ -3844,8 +3888,67 @@
       operationalOwners.set(host, owners);
       host.append(element);
     }
+    function closeDetails() {
+      if (detailsReading !== null) {
+        detailsReading.abort();
+        detailsReading = null;
+      }
+      detailsToggle.setAttribute("aria-expanded", "false");
+      detailsPanel.hidden = true;
+      detailsPanel.replaceChildren();
+    }
+    function openDetails() {
+      const target = current?.details;
+      if (disposed || target == null) {
+        return;
+      }
+      const reading = new AbortController();
+      detailsReading = reading;
+      detailsToggle.setAttribute("aria-expanded", "true");
+      detailsPanel.hidden = false;
+      detailsPanel.replaceChildren(createLoadingProgress("missing", "Reading the event log"));
+      const ready =
+        typeof mb.ensureAsset === "function"
+          ? Promise.resolve(mb.ensureAsset("event-reports"))
+          : Promise.resolve();
+      ready
+        .then(() => {
+          if (reading.signal.aborted || disposed) {
+            return;
+          }
+          const reports = mb.eventReports;
+          if (reports === undefined) {
+            const note = document.createElement("p");
+            note.className = "event-log-details-note";
+            note.textContent = "The event log is not available here.";
+            detailsPanel.replaceChildren(note);
+            return;
+          }
+          return reports.showDetails(detailsPanel, failureDetailsQuery(target.at), {
+            signal: reading.signal,
+          });
+        })
+        .catch(() => {
+          if (!reading.signal.aborted && !disposed) {
+            const note = document.createElement("p");
+            note.className = "event-log-details-note";
+            note.textContent = "The event log could not be read.";
+            detailsPanel.replaceChildren(note);
+          }
+        });
+    }
+    detailsToggle.addEventListener("click", () => {
+      if (disposed || current?.details == null) {
+        return;
+      }
+      const opening = detailsReading === null;
+      closeDetails();
+      if (opening) {
+        openDetails();
+      }
+    });
     retry.addEventListener("click", () => {
-      if (!disposed && current?.action?.disabled === false && !current.action.href) {
+      if (!disposed && current?.action?.kind === "activate" && current.action.disabled === false) {
         options.activate();
       }
     });
@@ -3891,22 +3994,35 @@
       if (text.textContent !== copy) {
         text.textContent = copy;
       }
-      const action = model?.action;
-      retry.hidden = action == null || !!action.href;
-      link.hidden = action?.href === undefined;
-      if (retry.textContent !== (action?.label ?? "")) {
-        retry.textContent = action?.label ?? "";
+      const action = model?.action ?? null;
+      const isActivate = action?.kind === "activate";
+      const isLink = action?.kind === "link";
+      retry.hidden = !isActivate;
+      link.hidden = !isLink;
+      const retryLabel = isActivate ? action.label : "";
+      if (retry.textContent !== retryLabel) {
+        retry.textContent = retryLabel;
       }
-      retry.setAttribute("aria-disabled", String(action?.disabled !== false));
-      if (link.textContent !== (action?.label ?? "")) {
-        link.textContent = action?.label ?? "";
+      retry.setAttribute("aria-disabled", String(!(isActivate && !action.disabled)));
+      const linkLabel = isLink ? action.label : "";
+      if (link.textContent !== linkLabel) {
+        link.textContent = linkLabel;
       }
-      if (action?.href) {
+      if (isLink) {
         link.href = action.href;
       } else {
         link.removeAttribute("href");
       }
-      if ((focused === retry && retry.hidden) || (focused === link && link.hidden)) {
+      const showDetails = !working && model !== null && model.details !== null;
+      detailsToggle.hidden = !showDetails;
+      if (!showDetails) {
+        closeDetails();
+      }
+      if (
+        (focused === retry && retry.hidden) ||
+        (focused === link && link.hidden) ||
+        (focused === detailsToggle && detailsToggle.hidden)
+      ) {
         options.restoreFocus();
       }
     }
@@ -3915,6 +4031,7 @@
       element,
       update,
       dispose() {
+        closeDetails();
         update(null);
         disposed = true;
         if (host !== null) {
@@ -7925,6 +8042,7 @@
     refreshFailureText,
     setupHelp,
     shouldPauseRefreshWatch,
+    failureDetailsQuery,
     anchoredScrollTop,
     createLoadingProgress,
     createMountClaim,

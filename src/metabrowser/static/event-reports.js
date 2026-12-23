@@ -691,12 +691,12 @@
 
   /**
    * @param {string} route
-   * @param {Record<string, string | number | undefined>} params
+   * @param {Record<string, string | number | null | undefined>} params
    */
   function withQuery(route, params) {
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(params)) {
-      if (value !== undefined && value !== "") {
+      if (value !== undefined && value !== null && value !== "") {
         search.set(key, String(value));
       }
     }
@@ -826,6 +826,7 @@
     const absent = failed.state === "absent" && logged.state === "absent";
     return {
       log: absent ? "absent" : failures === null && pageLog === null ? "unreadable" : "present",
+      reason: null,
       running,
       causes,
       failures: number(failed.failures) ?? 0,
@@ -951,6 +952,7 @@
    */
   const OFF = Object.freeze({
     log: "off",
+    reason: null,
     running: [],
     causes: [],
     failures: 0,
@@ -1016,7 +1018,7 @@
     }
     const details = describeDetails(failures, pageLog, {
       slowMs: options.slowMs ?? window.METABROWSER_SETTINGS?.EVENT_REPORTS?.slow_ms ?? 2000,
-      page: query.client,
+      page: query.client ?? undefined,
     });
     const sections = detailSections(detailLines(details));
     /** @param {string} href @param {string} label */

@@ -305,7 +305,7 @@ export const LISTING_FILES = "Listing changed files…";
  * @param {FilesEnvelope} envelope
  * @param {(iso: string) => string} formatTime
  * @param {(count: number) => string} formatCount
- * @returns {{text: string, retry: boolean, help?: "install" | "update"} | null}
+ * @returns {{text: string, retry: boolean, help: "install" | "update" | null} | null}
  */
 export function fileListFailure(envelope, formatTime, formatCount) {
   const last = describeFileList(envelope, formatCount).failure;
@@ -316,15 +316,16 @@ export function fileListFailure(envelope, formatTime, formatCount) {
     return {
       text: rateLimitText(last.reset_at === null ? null : formatTime(last.reset_at)),
       retry: false,
+      help: null,
     };
   }
   // The job's own message stays in the envelope's `last_refresh` for agents; the tree says
   // the outcome's fixed sentence.
-  const help = setupHelp(last.outcome);
+  const help = setupHelp(last.outcome) ?? null;
   return {
     text: refreshFailureText(last.outcome, FILE_FAILURES, LISTING_FAILED),
     retry: true,
-    ...(help === undefined ? {} : { help }),
+    help,
   };
 }
 
@@ -353,7 +354,7 @@ export function fileListFailure(envelope, formatTime, formatCount) {
  *   listVersion: number,
  *   label: string,
  *   line: string | null,
- *   notice: {severity: "warning" | "error" | null, text: string, action: "retry" | null, help?: "install" | "update"} | null,
+ *   notice: {severity: "warning" | "error" | null, text: string, action: "retry" | null, help: "install" | "update" | null} | null,
  *   loading: boolean,
  *   refreshing: boolean,
  *   live: string,
@@ -400,7 +401,7 @@ export function describeFileTree(envelope, held) {
   if (envelope === null) {
     model.loading = held.error === null;
     if (held.error !== null) {
-      model.notice = { severity: "error", text: held.error, action: "retry" };
+      model.notice = { severity: "error", text: held.error, action: "retry", help: null };
     }
     model.live = model.notice?.text ?? LISTING_FILES;
     return model;
@@ -416,13 +417,14 @@ export function describeFileTree(envelope, held) {
         severity: "warning",
         text: failure.text,
         action: failure.retry ? "retry" : null,
-        ...(failure.help === undefined ? {} : { help: failure.help }),
+        help: failure.help,
       };
     } else if (said.reason === "not_github") {
       model.notice = {
         severity: null,
         text: "This server serves no GitHub repository.",
         action: null,
+        help: null,
       };
     } else if (
       held.asking ||
@@ -436,6 +438,7 @@ export function describeFileTree(envelope, held) {
         severity: "warning",
         text: "The list of changed files is unavailable.",
         action: "retry",
+        help: null,
       };
     }
     model.live = model.notice?.text ?? LISTING_FILES;
@@ -448,6 +451,7 @@ export function describeFileTree(envelope, held) {
         severity: "warning",
         text: "The list stopped part-way.",
         action: "retry",
+        help: null,
       };
     } else if (envelope.fetched === 0) {
       model.line = "No changed files.";
@@ -464,13 +468,14 @@ export function describeFileTree(envelope, held) {
         severity: "warning",
         text: failure.text,
         action: failure.retry ? "retry" : null,
-        ...(failure.help === undefined ? {} : { help: failure.help }),
+        help: failure.help,
       };
     } else if (said.truncated && model.notice === null) {
       model.notice = {
         severity: "warning",
         text: "Some files could not be read and are left out.",
         action: null,
+        help: null,
       };
     }
     // The count, whether or not anything changed: a refresh that changes nothing says nothing.
@@ -478,7 +483,7 @@ export function describeFileTree(envelope, held) {
   }
   if (held.error !== null) {
     model.loading = false;
-    model.notice = { severity: "error", text: held.error, action: "retry" };
+    model.notice = { severity: "error", text: held.error, action: "retry", help: null };
     model.live = held.error;
   } else if (held.asking || envelope.refreshing) {
     if (held.rows.length > 0) {

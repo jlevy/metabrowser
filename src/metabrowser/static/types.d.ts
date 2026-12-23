@@ -1907,13 +1907,22 @@ type MetabrowserDirectoryTotals = Readonly<{
   unignoredBytes: number;
 }>;
 
-/** One scoped operation's reader-facing state and available recovery action. */
+/** One action offered beside an operational status message. */
+type OperationalAction =
+  | Readonly<{ kind: "activate"; label: string; disabled: boolean }>
+  | Readonly<{ kind: "link"; label: string; href: string }>;
+
+/** Event-log query anchor for an operational status's built-in Details panel. */
+type OperationalDetails = Readonly<{ at: string | null }>;
+
+/** One scoped operation's reader-facing state, available recovery action, and Details anchor. */
 type OperationalStatus = Readonly<{
   state: "working" | "degraded" | "failed" | "paused";
   text: string;
   busy: boolean;
-  retrying?: boolean;
-  action: Readonly<{ label: string; disabled: boolean; href?: string }> | null;
+  retrying: boolean;
+  action: OperationalAction | null;
+  details: OperationalDetails | null;
 }>;
 
 type MetabrowserDirectoryTotalsStore = Readonly<{
@@ -2413,6 +2422,7 @@ type MetabrowserSdk = {
   ): string;
   setupHelp(outcome: string): "install" | "update" | undefined;
   shouldPauseRefreshWatch(outcome: string): boolean;
+  failureDetailsQuery(at: string | null): MetabrowserEventDetailsQuery;
   partialNoticeHtml(
     progress: { loaded: string; total: string } | { readout: string },
     position: "top" | "bottom",
@@ -3951,17 +3961,17 @@ declare global {
   /** Which records the Details panel reads: a page's, and the failures in a window. */
   type MetabrowserEventDetailsQuery = {
     /** A page's ID, or one request's. */
-    client?: string;
+    client: string | null;
     /** UTC times to the second, as /api/event-log/failures takes them. */
-    since?: string;
-    until?: string;
+    since: string | null;
+    until: string | null;
   };
 
   type MetabrowserEventDetails = {
     /** `off`: this server writes no log, so whatever an older one wrote is not shown. */
     log: "present" | "absent" | "unreadable" | "off";
     /** With `off`, why this server writes no log, in its own words. */
-    reason?: string | null;
+    reason: string | null;
     running: Array<{ kind: string; name: string; age_ms: number; mine: boolean }>;
     causes: Array<{
       cause: string;

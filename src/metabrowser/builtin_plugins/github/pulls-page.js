@@ -837,6 +837,14 @@ export function mountPullsPage(container, _ctx, mb) {
   root.className = "github-pulls-page";
   const headerHost = doc.createElement("div");
   headerHost.className = "github-pulls-page-header";
+  const statusHost = doc.createElement("div");
+  statusHost.className = "github-pulls-page-status";
+  statusHost.hidden = true;
+  const advisoryEl = doc.createElement("p");
+  advisoryEl.className = "notice github-pulls-advisory";
+  advisoryEl.setAttribute("data-severity", "warning");
+  advisoryEl.setAttribute("role", "status");
+  advisoryEl.hidden = true;
   const bodyHost = doc.createElement("div");
   bodyHost.className = "github-pulls-page-body";
   const listHost = doc.createElement("div");
@@ -844,7 +852,7 @@ export function mountPullsPage(container, _ctx, mb) {
   const footHost = doc.createElement("div");
   footHost.className = "github-pulls-page-foot";
   bodyHost.append(listHost, footHost);
-  root.append(headerHost, bodyHost);
+  root.append(headerHost, statusHost, advisoryEl, bodyHost);
   container.removeAttribute("data-preview-empty");
   container.replaceChildren(root);
 
@@ -1055,6 +1063,18 @@ export function mountPullsPage(container, _ctx, mb) {
   let unsubListFacets = null;
   /** @type {MetabrowserCollectionSource | null} */
   let collectionSource = null;
+  const operationalStatus =
+    typeof mb.mountOperationalStatus === "function"
+      ? mb.mountOperationalStatus(statusHost, {
+          scope: "pulls.page",
+          activate: () => {
+            void currentController()?.refresh();
+          },
+          restoreFocus() {
+            root.focus?.({ preventScroll: true });
+          },
+        })
+      : null;
 
   // One persistent Load More button node so live `syncChrome()` updates never drop focus (A5).
   const loadMoreBtn = doc.createElement("button");
@@ -1144,6 +1164,9 @@ export function mountPullsPage(container, _ctx, mb) {
       return;
     }
     const model = ctrl.model();
+    operationalStatus?.update(model.operation);
+    advisoryEl.textContent = model.advisory ?? "";
+    advisoryEl.hidden = model.advisory === null;
     const repo = repositoryName(ctrl.source() ?? model.github);
     if (repo !== null) {
       viewState.repoName = repo;
@@ -1414,6 +1437,7 @@ export function mountPullsPage(container, _ctx, mb) {
       detachSurface?.();
       pageRowLines?.dispose();
       pageRowReadiness?.dispose();
+      operationalStatus?.dispose();
       listHandle?.dispose();
       collectionSource?.release?.();
       headerFrame?.dispose();

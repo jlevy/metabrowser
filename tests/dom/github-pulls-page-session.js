@@ -1856,6 +1856,69 @@ async function main() {
     });
   }
 
+  // Operational status (Details + Retry) mounts on `/pulls` from a real `newer_cache` envelope.
+  {
+    const assert = require("node:assert/strict");
+    const doc = createDom();
+    const container = doc.createElement("div");
+    const prevDoc = globalThis.document;
+    const prevFetch = globalThis.fetch;
+    globalThis.document = doc;
+    const recordedPanel = JSON.parse(
+      fs.readFileSync(
+        path.join(repoRoot, "tests/fixtures/github-pulls-panel-responses.json"),
+        "utf8",
+      ),
+    );
+    const newerCacheBody = { ...recordedPanel["failed newer_cache"].body, list: "open" };
+    const payload = JSON.stringify(newerCacheBody);
+    const mockFetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      text: async () => payload,
+      json: async () => JSON.parse(payload),
+    });
+    globalThis.fetch = mockFetch;
+    const statusMb = {
+      ...sandbox.metabrowser,
+      perf: { measureAsync: (_name, fn) => fn() },
+      mountViewHeaderFrame: async () => ({
+        slots: { line: doc.createElement("div"), tabs: null, end: doc.createElement("div") },
+        update() {},
+        dispose() {},
+      }),
+      objects: {
+        ...sandbox.metabrowser.objects,
+        mountList: async () => ({
+          element: doc.createElement("div"),
+          sync() {},
+          dispose() {},
+        }),
+      },
+    };
+    let handle = null;
+    try {
+      handle = pageMod.mountPullsPage(container, {}, statusMb);
+      await settle(20);
+      const statusHost = collectByClass(container, "github-pulls-page-status")[0];
+      const advisory = collectByClass(container, "github-pulls-advisory")[0];
+      const detailsBtn = collectByClass(container, "operational-status-details-toggle")[0];
+      const statusText = collectByClass(container, "mb-refreshing-muted")[0];
+      assert(statusHost && !statusHost.hidden, "/pulls shows operational status host on failure");
+      assert(detailsBtn && !detailsBtn.hidden, "/pulls shows Details toggle on failure");
+      assert.equal(
+        statusText?.textContent,
+        "Saved GitHub data was written by a newer version of Metabrowser.",
+      );
+      assert(advisory?.hidden, "/pulls hides advisory when none is present");
+    } finally {
+      handle?.dispose();
+      globalThis.fetch = prevFetch;
+      globalThis.document = prevDoc;
+    }
+  }
+
   Date.now = RealDateNow;
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }

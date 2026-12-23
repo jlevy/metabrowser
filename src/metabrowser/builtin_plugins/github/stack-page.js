@@ -66,6 +66,7 @@
 // tests/dom/github-stack-page-session.js runs the pure parts and the controller here from
 // the command line.
 
+import { refreshFailureText } from "./copy.js";
 import { CHANGES_DRAWING, citedPullComparison, DOCS_DRAWING, DOCS_GROUP } from "./diff-drawing.js";
 import { GUIDE_DOCUMENT_HOLD_MS, guideAsks, guideReads } from "./guide-reads.js";
 import { browserRequests, createOperationalRequests } from "./operational-requests.js";
@@ -571,7 +572,10 @@ const ABSENT = Object.freeze({
  * @param {string | null} reason
  */
 export function absentText(reason) {
-  return (reason !== null && ABSENT[reason]) || "This stack cannot be shown.";
+  if (reason === null) {
+    return "This stack cannot be shown.";
+  }
+  return refreshFailureText(reason, ABSENT, "This stack cannot be shown.");
 }
 
 /**
@@ -2476,7 +2480,7 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   /** Each notice keeps its node while it exists.
-   * @typedef {{row: HTMLElement, message: HTMLElement, copy: HTMLElement, key: string, notice: StackNotice}} NoticeRow
+   * @typedef {{row: HTMLElement, message: HTMLElement, copy: HTMLElement, key: string, notice: StackNotice, detailsReading: AbortController | null, detailsPanel: HTMLElement | null}} NoticeRow
    * @type {Map<string, NoticeRow>}
    */
   const headerNotices = new Map();
@@ -2509,6 +2513,64 @@ export function mountStackPage(container, ctx, mb) {
     }
   }
 
+  let stackDetailsSeq = 0;
+
+  /** @param {NoticeRow} held */
+  function closeNoticeDetails(held) {
+    if (held.detailsReading !== null) {
+      held.detailsReading.abort();
+      held.detailsReading = null;
+    }
+    if (held.detailsPanel !== null) {
+      held.detailsPanel.remove();
+      held.detailsPanel = null;
+    }
+    held.row.querySelector?.(".github-pull-details-toggle")?.setAttribute("aria-expanded", "false");
+  }
+
+  /** @param {NoticeRow} held @param {HTMLElement} button */
+  function openNoticeDetails(held, button) {
+    const reading = new AbortController();
+    const panelId = `stack-notice-details-${++stackDetailsSeq}`;
+    const panel = h("div", { class: "event-log-details", id: panelId }, [
+      mb.createLoadingProgress("missing", "Reading the event log"),
+    ]);
+    held.detailsReading = reading;
+    held.detailsPanel = panel;
+    button.setAttribute("aria-expanded", "true");
+    button.setAttribute("aria-controls", panelId);
+    held.row.append(panel);
+    const ready =
+      typeof mb.ensureAsset === "function"
+        ? Promise.resolve(mb.ensureAsset("event-reports"))
+        : Promise.resolve();
+    ready
+      .then(() => {
+        if (reading.signal.aborted) {
+          return;
+        }
+        const reports = mb.eventReports;
+        if (reports === undefined) {
+          panel.replaceChildren(
+            h("p", { class: "event-log-details-note" }, ["The event log is not available here."]),
+          );
+          return;
+        }
+        const query =
+          typeof mb.failureDetailsQuery === "function"
+            ? mb.failureDetailsQuery(null)
+            : { client: reports.page, since: null, until: null };
+        return reports.showDetails(panel, query, { signal: reading.signal });
+      })
+      .catch(() => {
+        if (!reading.signal.aborted) {
+          panel.replaceChildren(
+            h("p", { class: "event-log-details-note" }, ["The event log could not be read."]),
+          );
+        }
+      });
+  }
+
   /** Box each condition with its own remedy. Keep the separate progress shape in place
    * while it is active. The live region announces changed notices once.
    * @param {HTMLElement} parent
@@ -2518,14 +2580,18 @@ export function mountStackPage(container, ctx, mb) {
    */
   function paintNotices(parent, notices, kept, progress) {
     const kinds = new Set(notices.map((notice) => notice.kind));
-    for (const kind of kept.keys()) {
+    for (const [kind, held] of [...kept.entries()]) {
       if (!kinds.has(/** @type {StackNotice["kind"]} */ (kind))) {
+        closeNoticeDetails(held);
         kept.delete(kind);
       }
     }
     for (const notice of notices) {
       let held = kept.get(notice.kind);
       if (held === undefined || held.notice.severity !== notice.severity) {
+        if (held !== undefined) {
+          closeNoticeDetails(held);
+        }
         const copy = h("span");
         const message = h("div", {
           class: "notice github-pull-notice",
@@ -2533,7 +2599,15 @@ export function mountStackPage(container, ctx, mb) {
         });
         message.append(copy);
         const row = h("div", { class: "notice-row github-pull-stack-notice-row" }, [message]);
-        held = { row, message, copy, key: "", notice };
+        held = {
+          row,
+          message,
+          copy,
+          key: "",
+          notice,
+          detailsReading: null,
+          detailsPanel: null,
+        };
         kept.set(notice.kind, held);
       }
       const key = JSON.stringify(notice);
@@ -2554,15 +2628,43 @@ export function mountStackPage(container, ctx, mb) {
                   : part,
               );
         held.copy.replaceChildren(...words);
-        place(held.row, [
-          held.message,
-          ...(notice.action === "retry"
+        const actionNodes =
+          notice.action === "retry"
             ? [retry]
             : notice.action === "take"
               ? [take]
               : notice.action === "earlier"
                 ? [earlier]
-                : []),
+                : [];
+        const showDetails = notice.kind === "failed" || notice.kind === "read";
+        /** @type {HTMLElement[]} */
+        const detailsNodes = [];
+        if (showDetails) {
+          const target = held;
+          const toggle = h(
+            "button",
+            {
+              type: "button",
+              class: "github-pull-text-action github-pull-details-toggle",
+              "aria-expanded": "false",
+              "data-details": `stack-${notice.kind}`,
+            },
+            ["Details"],
+          );
+          toggle.addEventListener("click", () => {
+            const opening = target.detailsReading === null;
+            closeNoticeDetails(target);
+            if (opening) {
+              openNoticeDetails(target, toggle);
+            }
+          });
+          detailsNodes.push(toggle);
+        }
+        place(held.row, [
+          held.message,
+          ...actionNodes,
+          ...detailsNodes,
+          ...(held.detailsPanel !== null ? [held.detailsPanel] : []),
         ]);
       }
     }
@@ -3787,6 +3889,12 @@ export function mountStackPage(container, ctx, mb) {
 
   function stop() {
     listening.abort();
+    for (const held of headerNotices.values()) {
+      closeNoticeDetails(held);
+    }
+    for (const held of bodyNotices.values()) {
+      closeNoticeDetails(held);
+    }
     earlierProbeToken += 1;
     scrollPlace?.dispose();
     cancelGuideAhead?.();

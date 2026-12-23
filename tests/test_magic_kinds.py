@@ -31,7 +31,7 @@ SQLITE_HEX = b"SQLite format 3\x00".hex()
 def _manifest(match: dict[str, Any]) -> PluginManifest:
     return PluginManifest.model_validate(
         {
-            "plugin": {"name": "probe", "version": "0.0.1", "sdk_version": "0.8"},
+            "plugin": {"name": "probe", "version": "0.0.1", "sdk_version": "0.9"},
             "kind": [{"id": "probe", "match": match}],
         }
     )

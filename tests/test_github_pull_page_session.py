@@ -1169,7 +1169,7 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
 def _event_log_details_steps() -> list[str]:
     wait = 'githubPull:diffSummary {"number":7} timed from its start'
     late = 'the late line "The summary of changes has not arrived after 10 s. Details"'
-    asked = 'Details asked for {"client":"k3v9q2zx"}, abortable true'
+    asked = 'Details asked for {"client":"k3v9q2zx","since":null,"until":null}, abortable true'
     return [
         f"mounted, the comparison not yet read: the pending placeholder; {wait} running",
         f"still waiting at the late threshold: {late}; {wait} running",

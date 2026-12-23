@@ -511,11 +511,12 @@ export function mountFileTree(host) {
           "div",
           {
             class: "notice github-pull-files-notice",
+            role: next.notice.severity === "error" ? "alert" : "status",
             ...(next.notice.severity === null ? {} : { "data-severity": next.notice.severity }),
           },
           [h("span", {}, [next.notice.text])],
         );
-        if (next.notice.help !== undefined) {
+        if (next.notice.help != null) {
           box.append(
             host.decorateExternalLink(
               h(

@@ -81,6 +81,7 @@ function liveUpdateSdk() {
     refreshFailureText: sandbox.metabrowser.refreshFailureText,
     setupHelp: sandbox.metabrowser.setupHelp,
     shouldPauseRefreshWatch: sandbox.metabrowser.shouldPauseRefreshWatch,
+    failureDetailsQuery: sandbox.metabrowser.failureDetailsQuery,
   };
 }
 
