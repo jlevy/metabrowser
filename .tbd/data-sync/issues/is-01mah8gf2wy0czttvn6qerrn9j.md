@@ -5,12 +5,14 @@ title: Consolidate Overview Repository Pulse widgets with Activity and Contribut
 kind: feature
 status: open
 priority: 1
-version: 1
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
 labels: []
-dependencies: []
-parent_id: is-01m9twcn4jcva1ffc97arqxgw6
+dependencies:
+  - type: blocks
+    target: is-01mah8ggtjfnjwm7xhtakrx6ng
+parent_id: is-01mah9d3t8r92ayak3g76vmp4z
 created_at: 2026-12-23T10:52:47.065Z
-updated_at: 2026-12-23T10:52:47.065Z
+updated_at: 2026-12-23T11:09:40.045Z
 ---
-Unify Overview Repository Pulse with the cleaner Activity and Contributors widgets instead of maintaining a separate stripped-down Overview version: reuse the KPI tally cards (commits, contributors, PRs, issues, branches, releases, churn) and timeline/digest visuals in condensed/reshaped form inside Overview Repository Pulse without losing functionality, and make the exact timeframe of Overview bars unambiguous.
+Enforce the core Overview visual system law: every section on Overview (O) is a briefer, collapsible selection of items from its peer detail tabs (Activity Y, Contributors C, Commits H, Pulls P, Issues I, Treemap M / Files F) using the exact same shared visual components and tokens so key info sits concisely above the fold with README immediately below. Extract shared on-demand folder widget modules (pulse-kpi-strip.js, pulse-timeline-chart.js, pulse-digest-rows.js) and refactor repo-pulse-panel.js to reuse Activity's clean KPI tally boxes, timeframe/unit-labeled timeline, and normalized Top Contributors & Recent Activity rows (~250-290px total, preserving wide-band 15rem rail and RP-1).

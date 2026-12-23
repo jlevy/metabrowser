@@ -5,12 +5,20 @@ title: Design system audit for Pulse/Activity/Contributors headings and sort dro
 kind: bug
 status: open
 priority: 1
-version: 1
+version: 6
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
 labels: []
-dependencies: []
-parent_id: is-01m9twcn4jcva1ffc97arqxgw6
+dependencies:
+  - type: blocks
+    target: is-01mah8gfyg4282nk65eg84t82e
+  - type: blocks
+    target: is-01mah8q14ng7tvj4ytnstgyg43
+  - type: blocks
+    target: is-01mah8q0173zdqan1zhskmyph8
+  - type: blocks
+    target: is-01mah8gf2wy0czttvn6qerrn9j
+parent_id: is-01mah9d3t8r92ayak3g76vmp4z
 created_at: 2026-12-23T10:52:45.065Z
-updated_at: 2026-12-23T10:52:45.065Z
+updated_at: 2026-12-23T11:09:39.439Z
 ---
-Fix design-system violations across Activity, Contributors, and Repository Pulse views: (1) remove gray box shading and needless borders around headings like 'Recent tags' and 'Active branches' in activity.css (.folder-activity-section / .folder-activity-section-toggle) so collapsible section headings use clean borderless small-caps .section-heading with chevron toggle matching overview.css and docs/design-system.md; audit all headings across Pulse/Activity/Contributors systematically; (2) replace the raw native <select class='field folder-contributors-sort'> ('Commits' dropdown in contributors-view.js:261) with the standard design-system FilterControls chip menu (select: 'one'), eliminating the mismatched OS chevron and control sizing.
+Design-system foundation fixes across Overview Pulse, Activity, Contributors, and View Header: (1) add <button> UA chrome reset to button.section-disclosure-trigger in static/styles.css:2075 (eliminates raw gray OS boxes on activity-view.js:556,575,2169 and contributors-view.js:1338); (2) replace boxed --viz-surface-raised heading/section cards and bespoke subheadings (activity.css, contributors.css, pulse.css) with borderless small-caps <h2 class='section-heading'> + hairline divisions on --bg; (3) replace raw native <select class='field folder-contributors-sort'> (contributors-view.js:261) with mb.filterControls.menuGroupHtml (select: 'one') and align search field to --ui-small-font-size/--chip-height; (4) remove forbidden scaleY(1.08) vertical bar hover across pulse.css/activity.css/contributors.css and use var(--viz-data-mark-hover-filter) + --viz-hover-grow-duration/--viz-hover-grow-ease; (5) fix .file-header-badge white light-mode background (--badge-*-bg/--text), merged PR blue->purple (--github-pull-merged + pullStateIcon), .git-commit-sha ink (--muted), unstyled .chip.active (use aria-pressed/data-active), mid-row ages->right-aligned with exact-timestamp tip, missing aria-controls, duplicate id='activity-releases'->data-section, and view-header.js:791 latest-release click handler; (6) extend tests/test_design_vocabulary.py to gate all builtin_plugins/folder/*.{js,css} by construction.

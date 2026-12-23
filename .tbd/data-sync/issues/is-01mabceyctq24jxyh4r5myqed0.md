@@ -5,11 +5,11 @@ title: "Check task identity in contributors _on_done before releasing _ACTIVE_LO
 kind: bug
 status: open
 priority: 3
-version: 1
+version: 2
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
 labels: []
 dependencies: []
-parent_id: is-01m9twcn4jcva1ffc97arqxgw6
+parent_id: is-01mah9d3t8r92ayak3g76vmp4z
 created_at: 2026-12-21T04:06:24.921Z
-updated_at: 2026-12-21T04:06:24.921Z
+updated_at: 2026-12-23T11:09:22.706Z
 ---

@@ -5,12 +5,12 @@ title: Rich per-commit stacked bars (add/del/merge) with PR and PR-stack hierarc
 kind: feature
 status: open
 priority: 2
-version: 1
+version: 2
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
 labels: []
 dependencies: []
-parent_id: is-01m9twcn4jcva1ffc97arqxgw6
+parent_id: is-01mah9d3t8r92ayak3g76vmp4z
 created_at: 2026-12-23T10:52:48.848Z
-updated_at: 2026-12-23T10:52:48.848Z
+updated_at: 2026-12-23T11:09:19.283Z
 ---
-Upgrade commit activity timelines from flat blue bars to high-information stacked visualizations: (1) measure per-commit churn / numstat cost across small, medium (jlevy/metabrowser), and large repos per AGENTS.md 'Measure before bounding'; (2) render each commit as a stacked segment with green/red line addition/removal proportions so volume and add/delete trends are visible at a glance; (3) style merge commits distinctly using the design-system purple token; (4) where GitHub PRs and PR stacks are present in catalog.sqlite3, group commits hierarchically into PRs and PR stacks (commits -> PRs -> PR stacks) with clean hover/drill-down.
+Upgrade pulse-timeline-chart.js commit timelines from flat blue bars to high-information stacked visualizations: (1) measurement gate first benchmarking git log --no-renames --numstat across small, medium (jlevy/metabrowser), and 50k-commit fixtures to set PULSE_COMMIT_BARS_MAX_COMMITS in settings.py; (2) add merge_commit_sha to PullListRow (pull_catalog.py/pull_list.py at 0 extra API calls) and reuse cached ProviderBlobStore repo_stacks (pull_stacks.py); (3) add bounded single-flight per-commit churn route and render stacked per-commit segments showing green additions (--status-success), red deletions (--status-error), and distinct design-system purple merge bars (--chart-series-merge promoted in styles.css matching --github-pull-merged hue 296) with outlier-safe scaling; (4) draw quiet hierarchical PR (#N) and PR-stack (Stack #S) grouping brackets where cached; (5) degrade cleanly to bucketed totals over cap/shallow/1y/all/timeout.
