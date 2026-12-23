@@ -39,7 +39,7 @@ import logging
 import re
 import sqlite3
 import weakref
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -362,21 +362,68 @@ def _active_aliases(
         return EMPTY_CONTRIBUTOR_ALIASES
 
 
+def _matching_commit_attribution_email_hashes(
+    repository: ListedRepository,
+    email_hashes: Sequence[str],
+) -> frozenset[str]:
+    """Return the subset of *email_hashes* present in *repository*'s ``commit_attributions``."""
+    unique = tuple(sorted({h for h in email_hashes if h}))
+    if not unique:
+        return frozenset()
+
+    def query(db: sqlite3.Connection, version: int, _state: object) -> frozenset[str]:
+        if version < 8:
+            return frozenset()
+        placeholders = ",".join("?" for _ in unique)
+        rows = db.execute(
+            "SELECT DISTINCT email_hash FROM commit_attributions "
+            f"WHERE source = ? AND email_hash IN ({placeholders})",
+            (repository.source, *unique),
+        ).fetchall()
+        return frozenset(str(row[0]) for row in rows if isinstance(row[0], str) and row[0])
+
+    return catalog_read_snapshot(
+        repository.home,
+        repository.slug,
+        query,
+        default=frozenset(),
+    )
+
+
 def _effective_batch_logins(
     repository: ListedRepository,
     ask: ContributorsRefreshRequest,
     *,
     aliases: ResolvedContributorAliases | None = None,
+    matched_email_hashes: Collection[str] | None = None,
 ) -> tuple[str, ...]:
-    """Merge configured aliased logins into batch refreshes (never altering targeted clicks)."""
+    """Merge scoped alias logins into batch refreshes (never altering targeted clicks).
+
+    Includes every repo-scoped alias for *repository* plus only those global aliases
+    whose ``email_hash`` matches a commit attribution observed in *repository*, so
+    unrelated global aliases never trigger GitHub profile fetches on other repositories.
+    """
     if ask.is_targeted_login:
         return ask.logins
     effective_aliases = _active_aliases(repository, aliases=aliases)
     if not effective_aliases.by_email_hash:
         return ask.logins
+    repo_hashes = effective_aliases.repo_email_hashes
+    global_only_hashes = tuple(h for h in effective_aliases.by_email_hash if h not in repo_hashes)
+    if global_only_hashes:
+        observed_hashes = _matching_commit_attribution_email_hashes(repository, global_only_hashes)
+        if matched_email_hashes:
+            observed_hashes = observed_hashes | frozenset(matched_email_hashes)
+    else:
+        observed_hashes = frozenset()
+    scoped_logins = [
+        candidate
+        for email_hash, candidate in effective_aliases.by_email_hash.items()
+        if email_hash in repo_hashes or email_hash in observed_hashes
+    ]
     combined: list[str] = list(ask.logins)
     seen: set[str] = {candidate.casefold() for candidate in combined}
-    for candidate in sorted(effective_aliases.by_email_hash.values(), key=str.casefold):
+    for candidate in sorted(scoped_logins, key=str.casefold):
         cf = candidate.casefold()
         if cf not in seen and _STRICT_LOGIN_RE.fullmatch(candidate):
             seen.add(cf)
@@ -1606,8 +1653,36 @@ async def refresh_contributors(
                 attributions.extend(parsed_attrs)
                 profiles_by_cf.update(inline_profiles)
 
+            extra_due_logins: list[str] = list(due_logins)
+            newly_matched_hashes = {item.email_hash for item in attributions if item.email_hash}
+            if newly_matched_hashes and not ask.is_targeted_login:
+                post_oid_logins = await asyncio.to_thread(
+                    _effective_batch_logins,
+                    repository,
+                    ask,
+                    matched_email_hashes=newly_matched_hashes,
+                )
+                seen_due = {candidate.casefold() for candidate in extra_due_logins}
+                added_candidates = tuple(
+                    candidate
+                    for candidate in post_oid_logins
+                    if candidate.casefold() not in seen_due
+                )
+                if added_candidates:
+                    _unused_oids, newly_due = await asyncio.to_thread(
+                        filter_due_targets,
+                        repository,
+                        sample_oids=(),
+                        logins=added_candidates,
+                        retry=ask.retry,
+                        reader=reader,
+                    )
+                    extra_due_logins.extend(newly_due)
+
             remaining_logins = tuple(
-                candidate for candidate in due_logins if candidate.casefold() not in profiles_by_cf
+                candidate
+                for candidate in extra_due_logins
+                if candidate.casefold() not in profiles_by_cf
             )[:CONTRIBUTOR_PROFILE_BATCH_SIZE]
             if remaining_logins:
                 await _check_hold(repository)

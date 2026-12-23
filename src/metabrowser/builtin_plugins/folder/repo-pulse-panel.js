@@ -7,6 +7,7 @@
 
 import {
   createStaticRefChip,
+  deduplicateContributorTotals,
   exactTimestampTip,
   headingTallyHtml,
   normalizeActorWithLookup,
@@ -980,26 +981,31 @@ export function describeRepoPulse(
       contributorsTotal - mergedTop.mergedDuplicates,
     );
   } else {
-    const slicedContributors = rawContributors.slice(0, OVERVIEW_TOP_CONTRIBUTORS);
-    let maxContribCommits = 0;
-    for (const raw of slicedContributors) {
-      if (raw && typeof raw === "object") {
-        const c = Math.max(
-          0,
-          Math.trunc(Number(/** @type {Record<string, unknown>} */ (raw).commits) || 0),
-        );
-        if (c > maxContribCommits) {
-          maxContribCommits = c;
-        }
-      }
-    }
-    for (const raw of slicedContributors) {
+    /**
+     * @type {Map<string, {
+     *   id: string,
+     *   name: string,
+     *   login: string | null,
+     *   avatarUrl: string | null,
+     *   isBot: boolean,
+     *   commits: number,
+     *   shareSum: number,
+     *   hasShare: boolean,
+     *   lastActiveAt: string | null,
+     *   lastActiveEpoch: number | null,
+     *   href: string,
+     * }>}
+     */
+    const grouped = new Map();
+    let validRawCount = 0;
+    for (let i = 0; i < rawContributors.length; i += 1) {
+      const raw = rawContributors[i];
       if (!raw || typeof raw !== "object") {
         continue;
       }
+      validRawCount += 1;
       const rec = /** @type {Record<string, unknown>} */ (raw);
-      const rawId =
-        typeof rec.id === "string" && rec.id ? rec.id : `contrib-${contributorRows.length}`;
+      const rawId = typeof rec.id === "string" && rec.id ? rec.id : `contrib-${i}`;
       const sampleOid =
         typeof rec.sample_commit_oid === "string" && rec.sample_commit_oid.trim()
           ? rec.sample_commit_oid.trim()
@@ -1009,43 +1015,122 @@ export function describeRepoPulse(
         commitOid: sampleOid,
       });
       const id = normalized.id ?? rawId;
+      const key = normalized.login ? `gh:${normalized.login.toLowerCase()}` : id.toLowerCase();
       const name =
         normalized.name ??
         (typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : "Contributor");
       const login = normalized.login;
       const avatarUrl = normalized.avatarUrl;
+      const isBot = rec.is_bot === true || normalized.isBot;
       const commits = Math.max(0, Math.trunc(Number(rec.commits) || 0));
-      const share = typeof rec.share === "number" && Number.isFinite(rec.share) ? rec.share : 0;
-      const sharePct = Math.round(share * 100);
-      const barPct =
-        commits === 0 || maxContribCommits === 0
-          ? 0
-          : Math.max(6, Math.round((commits / maxContribCommits) * 100));
+      const hasShare = typeof rec.share === "number" && Number.isFinite(rec.share);
+      const share = hasShare ? /** @type {number} */ (rec.share) : 0;
       const lastActiveAt =
         typeof rec.last_commit_at === "string"
           ? rec.last_commit_at
           : typeof rec.updated_at === "string"
             ? rec.updated_at
             : null;
+      const lastActiveEpoch = parseUtcEpochSeconds(lastActiveAt);
       const href = normalized.login
         ? `/view/#contributor=${encodeURIComponent(id)}`
         : (safeRelativeHref(rec.href) ?? `/view/#contributor=${encodeURIComponent(id)}`);
-      contributorRows.push(
-        Object.freeze({
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.commits += commits;
+        existing.isBot = existing.isBot || isBot;
+        if (hasShare) {
+          existing.shareSum += share;
+          existing.hasShare = true;
+        }
+        if (!existing.avatarUrl && avatarUrl) {
+          existing.avatarUrl = avatarUrl;
+        }
+        if (!existing.login && login) {
+          existing.login = login;
+          existing.id = id;
+          existing.href = href;
+        }
+        if (
+          lastActiveEpoch !== null &&
+          (existing.lastActiveEpoch === null || lastActiveEpoch > existing.lastActiveEpoch)
+        ) {
+          existing.lastActiveAt = lastActiveAt;
+          existing.lastActiveEpoch = lastActiveEpoch;
+        }
+      } else {
+        grouped.set(key, {
           id,
           name,
           login,
           avatarUrl,
-          isBot: rec.is_bot === true || normalized.isBot,
+          isBot,
           commits,
+          shareSum: share,
+          hasShare,
+          lastActiveAt,
+          lastActiveEpoch,
+          href,
+        });
+      }
+    }
+    const mergedAll = [...grouped.values()];
+    mergedAll.sort((a, b) => {
+      if (b.commits !== a.commits) {
+        return b.commits - a.commits;
+      }
+      const ea = a.lastActiveEpoch ?? -1;
+      const eb = b.lastActiveEpoch ?? -1;
+      if (eb !== ea) {
+        return eb - ea;
+      }
+      return a.id.localeCompare(b.id);
+    });
+    const topMerged = mergedAll.slice(0, OVERVIEW_TOP_CONTRIBUTORS);
+    const totalScopeCommits = commitsDefault > 0 ? commitsDefault : commitsAll;
+    let maxContribCommits = 0;
+    for (const row of topMerged) {
+      if (row.commits > maxContribCommits) {
+        maxContribCommits = row.commits;
+      }
+    }
+    for (const row of topMerged) {
+      const shareRatio = row.hasShare
+        ? row.shareSum
+        : totalScopeCommits > 0
+          ? row.commits / totalScopeCommits
+          : 0;
+      const sharePct = Math.min(100, Math.round(shareRatio * 100));
+      const barPct =
+        row.commits === 0 || maxContribCommits === 0
+          ? 0
+          : Math.max(6, Math.round((row.commits / maxContribCommits) * 100));
+      contributorRows.push(
+        Object.freeze({
+          id: row.id,
+          name: row.name,
+          login: row.login,
+          avatarUrl: row.avatarUrl,
+          isBot: row.isBot,
+          commits: row.commits,
           sharePct,
           barPct,
-          lastActiveAt,
-          lastActiveEpoch: parseUtcEpochSeconds(lastActiveAt),
-          href,
+          lastActiveAt: row.lastActiveAt,
+          lastActiveEpoch: row.lastActiveEpoch,
+          href: row.href,
         }),
       );
     }
+    const mergedDuplicates = Math.max(0, validRawCount - mergedAll.length);
+    const dedupedTotals = deduplicateContributorTotals(
+      { active: contributorsTotal, total: contributorsTotal },
+      rawContributors,
+      options.githubContributorsSnapshot,
+    );
+    adjustedContributorsTotal = Math.max(
+      contributorRows.length,
+      Math.min(dedupedTotals.total, Math.max(0, contributorsTotal - mergedDuplicates)),
+    );
   }
 
   // Recent Activity digest (up to OVERVIEW_RECENT_ITEMS): prefer the shared `/api/updates`

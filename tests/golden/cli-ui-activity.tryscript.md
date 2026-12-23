@@ -548,6 +548,25 @@ $ node tests/dom/activity-session.js
         "name": "Alice Octocat",
         "login": "OctoAlice",
         "avatarUrl": "https://avatars.githubusercontent.com/u/1?s=40"
+      },
+      "clumpedDisclosureLiveIdentity": {
+        "before": {
+          "name": "alice-laptop",
+          "login": null,
+          "avatar": null
+        },
+        "after": {
+          "name": "Alice Octocat",
+          "login": "@OctoAlice",
+          "avatar": "https://avatars.githubusercontent.com/u/1?s=40"
+        },
+        "listeners": {
+          "beforeExpand": 1,
+          "whileOpen": 2,
+          "afterClose": 1,
+          "afterReopen": 2,
+          "afterDispose": 0
+        }
       }
     }
   ]

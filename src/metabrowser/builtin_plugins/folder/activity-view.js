@@ -981,6 +981,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
 
   /** @type {MetabrowserObjectListHandle | null} */
   let feedListHandle = null;
+  /** @type {Set<() => void>} */
+  const activeChildDisposers = new Set();
 
   const scrollRoot =
     (typeof container.closest === "function" ? container.closest("#preview-pane") : null) ??
@@ -995,8 +997,44 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
    */
   function renderClumpedChildren(host, object) {
     const controller = new AbortController();
+    let closed = false;
+    /** @type {readonly unknown[] | null} */
+    let loadedSummaries = null;
+    /** @type {() => void} */
+    let unsubContributors = () => {};
     const loading = mb.createLoadingProgress("missing", "Loading activity details");
     host.replaceChildren(loading);
+
+    const rowObj = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (object));
+    const paintMembers = () => {
+      if (closed || disposed || !loadedSummaries) {
+        return;
+      }
+      const list = buildActivityMemberList(mb, doc, loadedSummaries, {
+        githubContributorsSnapshot: readGithubContributorsSnap(),
+      });
+      /** @type {Node[]} */
+      const nodes = [list];
+      if (rowObj.members_truncated === true) {
+        const note = doc.createElement("p");
+        note.className = "folder-activity-child-note";
+        note.textContent = "Additional items in this group are omitted.";
+        nodes.push(note);
+      }
+      host.replaceChildren(...nodes);
+    };
+
+    const cleanup = () => {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      activeChildDisposers.delete(cleanup);
+      controller.abort();
+      unsubContributors();
+      unsubContributors = () => {};
+    };
+    activeChildDisposers.add(cleanup);
 
     const params = new URLSearchParams({
       type: "update",
@@ -1023,7 +1061,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         return response.json();
       })
       .then((payload) => {
-        if (controller.signal.aborted || disposed) {
+        if (closed || controller.signal.aborted || disposed) {
           return;
         }
         const rec =
@@ -1038,22 +1076,17 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
           host.replaceChildren(empty);
           return;
         }
-        const list = buildActivityMemberList(mb, doc, summaries, {
-          githubContributorsSnapshot: readGithubContributorsSnap(),
-        });
-        /** @type {Node[]} */
-        const nodes = [list];
-        const rowObj = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (object));
-        if (rowObj.members_truncated === true) {
-          const note = doc.createElement("p");
-          note.className = "folder-activity-child-note";
-          note.textContent = "Additional items in this group are omitted.";
-          nodes.push(note);
+        loadedSummaries = summaries;
+        paintMembers();
+        if (githubContributorsHandle) {
+          unsubContributors();
+          unsubContributors = githubContributorsHandle.subscribe(() => {
+            paintMembers();
+          });
         }
-        host.replaceChildren(...nodes);
       })
       .catch(() => {
-        if (controller.signal.aborted || disposed) {
+        if (closed || controller.signal.aborted || disposed) {
           return;
         }
         const errEl = doc.createElement("p");
@@ -1062,9 +1095,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         host.replaceChildren(errEl);
       });
 
-    return () => {
-      controller.abort();
-    };
+    return cleanup;
   }
 
   /** @param {MetabrowserObjectRecord} object */
@@ -3265,6 +3296,10 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       window.removeEventListener("metabrowser:pin-changed", onPinChanged);
     }
     loadingMore = false;
+    for (const cleanupChild of [...activeChildDisposers]) {
+      cleanupChild();
+    }
+    activeChildDisposers.clear();
     feedListHandle?.dispose();
     feedListHandle = null;
     feedCollectionListeners.clear();

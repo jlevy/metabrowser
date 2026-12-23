@@ -399,3 +399,18 @@ def test_activity_identity_normalization_and_deduplicated_kpi_contributors(
         "login": "OctoAlice",
         "avatarUrl": "https://avatars.githubusercontent.com/u/1?s=40",
     }
+    assert step["clumpedDisclosureLiveIdentity"] == {
+        "before": {"name": "alice-laptop", "login": None, "avatar": None},
+        "after": {
+            "name": "Alice Octocat",
+            "login": "@OctoAlice",
+            "avatar": "https://avatars.githubusercontent.com/u/1?s=40",
+        },
+        "listeners": {
+            "beforeExpand": 1,
+            "whileOpen": 2,
+            "afterClose": 1,
+            "afterReopen": 2,
+            "afterDispose": 0,
+        },
+    }

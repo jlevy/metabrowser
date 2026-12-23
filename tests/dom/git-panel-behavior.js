@@ -6942,6 +6942,208 @@ async function run() {
         internals.resolveCommitAuthor(aliceCommit).name,
         "alice-laptop",
       );
+
+      // 5. Cold empty GET (`state: "absent"`, empty maps) must NOT permanently latch `loaded = true`:
+      //    a subsequent call revalidates with `If-None-Match`, handles `304`, and repaints rows +
+      //    mounted commit detail byline automatically once hydration returns canonical identities.
+      const coldHeadersSeen = [];
+      let coldStep = 0;
+      sandbox.fetch = async (url, init = {}) => {
+        const u = String(url);
+        const method = init.method ?? "GET";
+        if (u === "/api/plugin/github/contributors" && method === "GET") {
+          coldStep += 1;
+          coldHeadersSeen.push(init.headers?.["If-None-Match"] ?? null);
+          if (coldStep === 1) {
+            return {
+              ok: true,
+              status: 200,
+              headers: new Headers({ etag: '"cold-empty-1"' }),
+              json: async () => ({
+                state: "absent",
+                attributions_by_git_id: {},
+                attributions_by_oid: {},
+                profiles: {},
+              }),
+            };
+          }
+          if (coldStep === 2) {
+            return {
+              ok: false,
+              status: 304,
+              headers: new Headers({ etag: '"cold-empty-1"' }),
+              json: async () => {
+                throw new Error("304 must not read JSON body");
+              },
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ etag: '"hydrated-2"' }),
+            json: async () => ({
+              state: "current",
+              attributions_by_git_id: { "git:aaaaaaaaaaaa": "OctoAlice" },
+              attributions_by_oid: {},
+              profiles: {
+                OctoAlice: {
+                  login: "OctoAlice",
+                  name: "Alice Octocat",
+                  avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+                },
+              },
+            }),
+          };
+        }
+        return origFetch(url, init);
+      };
+
+      const coldState = internals.emptyState();
+      coldState.headRevision = SHA_UNLINKED;
+      internals.setStateForTests(coldState);
+      internals.appendPage([unlinkedCommit, aliceCommit], null, {
+        is_repo: true,
+        page: 0,
+        scope_fingerprint: "gh-cold-fp",
+        graph_checkpoint: {
+          version: 1,
+          prior_swimlanes: [],
+          color_index: 0,
+          head_revision: SHA_UNLINKED,
+          scope_fingerprint: "gh-cold-fp",
+        },
+      });
+      internals.renderPanel();
+      responses.set(`/api/git/commit/${SHA_ALICE}`, aliceDetail);
+      await internals.selectCommit(SHA_ALICE);
+      assertContains(
+        "contributor identity: cold empty GET leaves local Git author name before hydration",
+        document
+          .getElementById("tab-git")
+          ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`)?.innerHTML ?? "",
+        "alice-laptop",
+      );
+      // Second call (304) still revalidates with cached ETag and does not latch empty.
+      await internals.loadContributorIdentities();
+      // Third call picks up hydrated identities and repaints BOTH list row and mounted byline.
+      await internals.loadContributorIdentities();
+      // Fourth call is latched now that hydrated identities loaded (no extra GET without force).
+      await internals.loadContributorIdentities();
+      assertEqual(
+        "contributor identity: cold empty GET revalidates with If-None-Match until hydrated",
+        coldHeadersSeen,
+        [null, '"cold-empty-1"', '"cold-empty-1"'],
+      );
+      assertContains(
+        "contributor identity: list row repaints after cold-to-hydrated transition",
+        document
+          .getElementById("tab-git")
+          ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`)?.innerHTML ?? "",
+        "Alice Octocat",
+      );
+      const coldByline = document
+        .getElementById("preview-pane")
+        ?.querySelector(".git-commit-byline");
+      assertEqual(
+        "contributor identity: mounted detail byline repaints after cold-to-hydrated transition",
+        coldByline?.querySelector(".git-commit-author")?.textContent ?? null,
+        "Alice Octocat",
+      );
+      assertEqual(
+        "contributor identity: mounted detail byline paints @login after cold-to-hydrated transition",
+        coldByline?.querySelector(".git-commit-author-login")?.textContent ?? null,
+        "@OctoAlice",
+      );
+      internals.teardown();
+
+      // 6. Live `sdk().objects.projection({ name: "github-contributors" })` subscription repaints
+      //    commits automatically on projection updates and cleans up on `teardown()`.
+      const origObjects = sandbox.metabrowser.objects;
+      const projListeners = new Set();
+      let projValue = {
+        state: "absent",
+        attributions_by_git_id: {},
+        attributions_by_oid: {},
+        profiles: {},
+      };
+      let projAcquires = 0;
+      let projReleases = 0;
+      sandbox.metabrowser.objects = {
+        projection(ref) {
+          if (ref?.name !== "github-contributors") {
+            throw new Error(`unexpected projection ${ref?.name}`);
+          }
+          projAcquires += 1;
+          return {
+            ref,
+            get: () => projValue,
+            freshness: () => "current",
+            error: () => null,
+            refresh: async () => projValue,
+            subscribe(fn) {
+              projListeners.add(fn);
+              return () => {
+                projListeners.delete(fn);
+              };
+            },
+            release() {
+              projReleases += 1;
+            },
+          };
+        },
+      };
+      try {
+        const projState = internals.emptyState();
+        projState.headRevision = SHA_UNLINKED;
+        internals.setStateForTests(projState);
+        internals.appendPage([unlinkedCommit, aliceCommit], null, {
+          is_repo: true,
+          page: 0,
+          scope_fingerprint: "gh-proj-fp",
+          graph_checkpoint: {
+            version: 1,
+            prior_swimlanes: [],
+            color_index: 0,
+            head_revision: SHA_UNLINKED,
+            scope_fingerprint: "gh-proj-fp",
+          },
+        });
+        internals.renderPanel();
+        await internals.loadContributorIdentities();
+        assertEqual("contributor identity: projection acquired once", projAcquires, 1);
+        assertEqual("contributor identity: projection subscriber attached", projListeners.size, 1);
+        projValue = {
+          state: "current",
+          attributions_by_git_id: { "git:aaaaaaaaaaaa": "OctoAlice" },
+          attributions_by_oid: {},
+          profiles: {
+            OctoAlice: {
+              login: "OctoAlice",
+              name: "Alice Octocat",
+              avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+            },
+          },
+        };
+        for (const fn of [...projListeners]) {
+          fn();
+        }
+        assertContains(
+          "contributor identity: projection update repaints Commits row automatically",
+          document
+            .getElementById("tab-git")
+            ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`)?.innerHTML ?? "",
+          "Alice Octocat",
+        );
+        internals.teardown();
+        assertEqual(
+          "contributor identity: teardown unsubscribes projection",
+          projListeners.size,
+          0,
+        );
+        assertEqual("contributor identity: teardown releases projection handle", projReleases, 1);
+      } finally {
+        sandbox.metabrowser.objects = origObjects;
+      }
     } finally {
       sandbox.fetch = origFetch;
       sandbox.METABROWSER_REPOSITORY_CONTEXT = origRepoCtx;

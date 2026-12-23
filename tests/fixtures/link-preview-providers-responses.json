@@ -121,7 +121,8 @@
         ],
         "author": {
           "name": "Ada Author",
-          "email": "ada@example.invalid"
+          "email": "ada@example.invalid",
+          "contributor_id": "git:0c52fde079e9"
         },
         "authored_at": 1795176000.0,
         "committed_at": 1795176000.0,
@@ -258,7 +259,8 @@
         "parent_ids": [],
         "author": {
           "name": "Ada Author",
-          "email": "ada@example.invalid"
+          "email": "ada@example.invalid",
+          "contributor_id": "git:0c52fde079e9"
         },
         "authored_at": 1795176000.0,
         "committed_at": 1795176000.0,

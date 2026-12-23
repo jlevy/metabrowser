@@ -1070,13 +1070,15 @@ export function renderDigestLinkRow(mb, doc, item) {
     link.append(...item.trailNodes);
   }
   if (item.updatedEpoch !== null) {
-    link.append(
-      mb.ageLabel(item.updatedEpoch, {
-        style: "relative",
-        className: item.ageClassName,
-        tip: exactTimestampTip(mb, item.updatedEpoch),
-      }),
-    );
+    const ageEl = mb.ageLabel(item.updatedEpoch, {
+      style: "relative",
+      className: "pulse-digest-row-age",
+      tip: exactTimestampTip(mb, item.updatedEpoch),
+    });
+    if (item.ageClassName && item.ageClassName !== "pulse-digest-row-age") {
+      ageEl.classList.add(item.ageClassName);
+    }
+    link.append(ageEl);
   }
   li.append(link);
   return li;

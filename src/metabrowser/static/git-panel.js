@@ -170,13 +170,16 @@
   let summaryMounts = 0;
 
   /**
-   * Strictly offline cached GitHub contributor attribution lookup populated lazily via one
-   * read-only `GET /api/plugin/github/contributors` on GitHub repositories. Never triggers a
-   * `POST` refresh and never reads or exposes raw author email addresses; when unattributed or
-   * non-GitHub, every commit author falls back cleanly to its local Git author name.
+   * Strictly offline cached GitHub contributor attribution lookup populated lazily via the
+   * shared `sdk().objects.projection({ name: "github-contributors" })` handle when available,
+   * or read-only `GET /api/plugin/github/contributors` with cached `ETag` / `If-None-Match`
+   * revalidation otherwise. Never permanently latches `loaded = true` on a cold empty or failed
+   * read, so commit rows and the mounted commit detail byline pick up canonical GitHub
+   * identities automatically once hydrated without spamming redundant fetches.
    *
    * @typedef {{
    *   loaded: boolean,
+   *   etag: string | null,
    *   inFlight: Promise<void> | null,
    *   sig: string,
    *   byGitId: Map<string, string>,
@@ -188,6 +191,7 @@
   function emptyContributorIdentities() {
     return {
       loaded: false,
+      etag: null,
       inFlight: null,
       sig: "",
       byGitId: new Map(),
@@ -198,6 +202,10 @@
   /** @type {ContributorIdentityStore} */
   let contributorIdentities = emptyContributorIdentities();
   let contributorIdentitiesGeneration = 0;
+  /** @type {MetabrowserProjectionHandle | null} */
+  let contributorProjectionHandle = null;
+  /** @type {() => void} */
+  let unsubContributorProjection = () => {};
   // Commits the server answered `commit_not_found` for: the repository does not have
   // them, which is not a failed request. Bounded like the detail cache.
   /** @type {Set<string>} */
@@ -377,6 +385,10 @@
 
   function resetContributorIdentities() {
     contributorIdentitiesGeneration += 1;
+    unsubContributorProjection();
+    unsubContributorProjection = () => {};
+    contributorProjectionHandle?.release();
+    contributorProjectionHandle = null;
     contributorIdentities = emptyContributorIdentities();
   }
 
@@ -456,10 +468,58 @@
   }
 
   /**
-   * Read cached GitHub contributor attributions and profiles strictly offline via one
-   * read-only `GET /api/plugin/github/contributors` call (never calling `POST`). Repaints
-   * visible Commits rows and patches the mounted commit detail byline in place when mappings
-   * change, without touching the mounted diff.
+   * Whether a `GET /api/plugin/github/contributors` payload carries hydrated attribution or
+   * profile data rather than a cold empty, absent, or in-progress response.
+   *
+   * @param {unknown} payload
+   * @returns {boolean}
+   */
+  function isHydratedContributorPayload(payload) {
+    if (!payload || typeof payload !== "object") {
+      return false;
+    }
+    const env = /** @type {Record<string, unknown>} */ (payload);
+    if (env.state === "absent" || env.refreshing === true) {
+      return false;
+    }
+    const hasGitIds =
+      Boolean(env.attributions_by_git_id) &&
+      typeof env.attributions_by_git_id === "object" &&
+      Object.keys(/** @type {Record<string, unknown>} */ (env.attributions_by_git_id)).length > 0;
+    const hasOids =
+      Boolean(env.attributions_by_oid) &&
+      typeof env.attributions_by_oid === "object" &&
+      Object.keys(/** @type {Record<string, unknown>} */ (env.attributions_by_oid)).length > 0;
+    const hasProfiles =
+      Boolean(env.profiles) &&
+      typeof env.profiles === "object" &&
+      Object.keys(/** @type {Record<string, unknown>} */ (env.profiles)).length > 0;
+    return hasGitIds || hasOids || hasProfiles;
+  }
+
+  /**
+   * Apply a GitHub contributor envelope and repaint mounted Commits surfaces when changed.
+   *
+   * @param {unknown} payload
+   */
+  function applyContributorIdentitiesPayload(payload) {
+    const changed = ingestContributorIdentities(payload);
+    if (changed) {
+      if (mountedSummary?.byline && mountedSummary.byline.isConnected !== false) {
+        applyCommitByline(mountedSummary.byline, mountedSummary.commit);
+      }
+      if (state.rowCount > 0 && !paintHeld) {
+        renderVirtualRows(true);
+      }
+    }
+  }
+
+  /**
+   * Read cached GitHub contributor attributions and profiles strictly offline: subscribes to
+   * the shared `"github-contributors"` projection when the SDK object store is available, or
+   * uses conditional `GET /api/plugin/github/contributors` (`ETag` / `If-None-Match`) without
+   * latching empty cold answers. Repaints visible Commits rows and patches the mounted commit
+   * detail byline in place when mappings change, without touching the mounted diff.
    *
    * @param {boolean} [force]
    * @returns {Promise<void>}
@@ -468,6 +528,29 @@
     if (!isGithubRepository()) {
       return Promise.resolve();
     }
+    const objectsApi = sdk()?.objects;
+    if (typeof objectsApi?.projection === "function") {
+      if (!contributorProjectionHandle) {
+        try {
+          const handle = objectsApi.projection({ name: "github-contributors" });
+          const generation = contributorIdentitiesGeneration;
+          contributorProjectionHandle = handle;
+          unsubContributorProjection = handle.subscribe(() => {
+            if (generation !== contributorIdentitiesGeneration) {
+              return;
+            }
+            applyContributorIdentitiesPayload(handle.get());
+          });
+        } catch {
+          contributorProjectionHandle = null;
+          unsubContributorProjection = () => {};
+        }
+      }
+      if (contributorProjectionHandle) {
+        applyContributorIdentitiesPayload(contributorProjectionHandle.get());
+        return Promise.resolve();
+      }
+    }
     if (!force && contributorIdentities.loaded) {
       return Promise.resolve();
     }
@@ -475,36 +558,43 @@
       return contributorIdentities.inFlight;
     }
     const generation = contributorIdentitiesGeneration;
+    /** @type {Record<string, string>} */
+    const headers = { Accept: "application/json" };
+    if (contributorIdentities.etag) {
+      headers["If-None-Match"] = contributorIdentities.etag;
+    }
     /** @type {Promise<void> | null} */
     let request = null;
     request = (async () => {
       try {
         const response = await apiFetch("/api/plugin/github/contributors", undefined, {
           method: "GET",
-          headers: { Accept: "application/json" },
+          headers,
           cache: "no-store",
         });
-        if (!response.ok || generation !== contributorIdentitiesGeneration) {
+        if (generation !== contributorIdentitiesGeneration) {
           return;
+        }
+        if (response.status === 304) {
+          return;
+        }
+        if (!response.ok) {
+          return;
+        }
+        const nextEtag = response.headers?.get?.("etag");
+        if (typeof nextEtag === "string" && nextEtag.trim()) {
+          contributorIdentities.etag = nextEtag.trim();
         }
         const payload = await response.json();
         if (generation !== contributorIdentitiesGeneration) {
           return;
         }
-        const changed = ingestContributorIdentities(payload);
-        if (changed) {
-          if (mountedSummary?.byline && mountedSummary.byline.isConnected !== false) {
-            applyCommitByline(mountedSummary.byline, mountedSummary.commit);
-          }
-          if (state.rowCount > 0 && !paintHeld) {
-            renderVirtualRows(true);
-          }
-        }
+        applyContributorIdentitiesPayload(payload);
+        contributorIdentities.loaded = isHydratedContributorPayload(payload);
       } catch {
         // Strictly offline best-effort enrichment: stay on local Git author names on any error.
       } finally {
         if (generation === contributorIdentitiesGeneration) {
-          contributorIdentities.loaded = true;
           if (contributorIdentities.inFlight === request) {
             contributorIdentities.inFlight = null;
           }
@@ -4353,7 +4443,7 @@
     }
     // A summary whose refs a read could not confirm tries again each time the panel shows.
     void revalidateMountedSummary();
-    void loadContributorIdentities();
+    void loadContributorIdentities(Boolean(contributorIdentities.etag));
 
     if (state.failed) {
       if (state.failedPage !== null) {

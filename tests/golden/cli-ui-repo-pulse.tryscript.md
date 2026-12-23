@@ -567,6 +567,29 @@ $ node tests/dom/repo-pulse-session.js
         "mergedWindowDuplicates": 1,
         "mergedTotalDuplicates": 1
       },
+      "fallbackTopContributors": {
+        "total": 3,
+        "rows": [
+          {
+            "id": "gh:OctoAlice",
+            "name": "Alice Octocat",
+            "login": "OctoAlice",
+            "commits": 12,
+            "sharePct": 60,
+            "barPct": 100,
+            "lastActiveAt": "2026-12-20T12:00:00Z"
+          },
+          {
+            "id": "git:cccccccccccc",
+            "name": "Bob Local",
+            "login": null,
+            "commits": 8,
+            "sharePct": 40,
+            "barPct": 67,
+            "lastActiveAt": "2026-12-17T08:00:00Z"
+          }
+        ]
+      },
       "hasCompactStripClass": true,
       "standaloneHasClasses": true,
       "kpiCards": [

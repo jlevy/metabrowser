@@ -255,11 +255,68 @@ def test_validation_errors_never_leak_raw_email_addresses() -> None:
                 "format": CONFIG_FORMAT,
                 "written_by": "0.19.0",
                 "upgrades": [],
-                "contributor_aliases": {"repos": {"octo/demo": {secret_email: "@invalid-login"}}},
+                "contributor_aliases": {
+                    "repos": {"private-org/secret-repo": {secret_email: "@invalid-login"}}
+                },
             }
         )
     assert secret_email not in str(repo_contract_exc.value)
-    assert "config.contributor_aliases.repos.octo/demo.<email>" in str(repo_contract_exc.value)
+    assert "private-org/secret-repo" not in str(repo_contract_exc.value)
+    assert "config.contributor_aliases.repos.<repo>.<email>" in str(repo_contract_exc.value)
+
+    # Unknown keys directly under contributor_aliases (e.g. mistyped email or repo slug)
+    # and invalid repo keys under repos must also be masked cleanly.
+    with pytest.raises(ValueError) as unknown_key_exc:
+        parse_application_config(
+            {
+                "format": CONFIG_FORMAT,
+                "written_by": "0.19.0",
+                "upgrades": [],
+                "contributor_aliases": {secret_email: "octocat"},
+            }
+        )
+    assert secret_email not in str(unknown_key_exc.value)
+    assert "config.contributor_aliases.<key>" in str(unknown_key_exc.value)
+
+    with pytest.raises(ValueError) as bad_repo_key_exc:
+        parse_application_config(
+            {
+                "format": CONFIG_FORMAT,
+                "written_by": "0.19.0",
+                "upgrades": [],
+                "contributor_aliases": {
+                    "repos": {"private-org/secret-repo": "not-a-mapping"},
+                },
+            }
+        )
+    assert "private-org/secret-repo" not in str(bad_repo_key_exc.value)
+    assert "config.contributor_aliases.repos.<repo>" in str(bad_repo_key_exc.value)
+
+    with pytest.raises(ValueError) as traversal_repo_exc:
+        parse_application_config(
+            {
+                "format": CONFIG_FORMAT,
+                "written_by": "0.19.0",
+                "upgrades": [],
+                "contributor_aliases": {
+                    "repos": {"private-org/..": {secret_email: "octocat"}},
+                },
+            }
+        )
+    assert secret_email not in str(traversal_repo_exc.value)
+    assert "private-org" not in str(traversal_repo_exc.value)
+
+    # Fast reader also never leaks repo slugs or emails.
+    with pytest.raises(ValueError) as fast_repo_exc:
+        parse_contributor_aliases(
+            {"repos": {"private-org/secret-repo": {secret_email: "@invalid"}}}
+        )
+    assert secret_email not in str(fast_repo_exc.value)
+    assert "private-org/secret-repo" not in str(fast_repo_exc.value)
+
+    # `populate_by_name` is disabled: `global_aliases` is rejected while `global` is accepted.
+    with pytest.raises(ValueError):
+        ContributorAliases.model_validate({"global_aliases": {"alice@example.com": "octocat"}})
 
 
 def test_contributor_aliases_entry_count_bound_enforced_by_both_readers() -> None:
@@ -396,3 +453,82 @@ def test_configured_contributor_aliases_enforces_size_bound_and_private_permissi
         with pytest.raises(ConfigStorageError):
             configured_contributor_aliases("octo/demo", directory=shared)
         assert (path.stat().st_mode & 0o777) == 0o644
+
+
+def test_configured_contributor_aliases_sanitizes_yaml_parse_and_duplicate_key_errors(
+    tmp_path: Path,
+) -> None:
+    secret_email = "duplicate-secret@private-corp.example"
+    secret_repo = "private-org/secret-repo"
+
+    # Exact duplicate YAML key under contributor_aliases.global hits portable YAML fallback:
+    # raw email MUST NOT leak into ConfigSettingError or ConfigurationError.
+    dup_global = tmp_path / "dup_global"
+    _write_private_config(
+        dup_global,
+        "config:\n"
+        "  format: f01\n"
+        "  written_by: 0.19.0\n"
+        "  upgrades: []\n"
+        "  contributor_aliases:\n"
+        "    global:\n"
+        f"      {secret_email}: first-login\n"
+        f"      {secret_email}: second-login\n",
+    )
+    with pytest.raises(ConfigSettingError) as dup_exc:
+        configured_contributor_aliases("octo/demo", directory=dup_global)
+    assert secret_email not in str(dup_exc.value)
+    assert "not portable YAML" in str(dup_exc.value)
+
+    # Exact duplicate YAML key under contributor_aliases.repos also never leaks repo or email.
+    dup_repo = tmp_path / "dup_repo"
+    _write_private_config(
+        dup_repo,
+        "config:\n"
+        "  format: f01\n"
+        "  written_by: 0.19.0\n"
+        "  upgrades: []\n"
+        "  contributor_aliases:\n"
+        "    repos:\n"
+        f"      {secret_repo}:\n"
+        f"        {secret_email}: first-login\n"
+        f"        {secret_email}: second-login\n",
+    )
+    with pytest.raises(ConfigSettingError) as dup_repo_exc:
+        configured_contributor_aliases(secret_repo, directory=dup_repo)
+    assert secret_email not in str(dup_repo_exc.value)
+    assert secret_repo not in str(dup_repo_exc.value)
+
+    # Malformed YAML mentioning a secret email and repo under contributor_aliases never leaks.
+    malformed = tmp_path / "malformed"
+    _write_private_config(
+        malformed,
+        "config:\n"
+        "  format: f01\n"
+        "  written_by: 0.19.0\n"
+        "  upgrades: []\n"
+        "  contributor_aliases:\n"
+        f"    {secret_email}: [unterminated\n",
+    )
+    with pytest.raises(ConfigSettingError) as bad_yaml_exc:
+        configured_contributor_aliases("octo/demo", directory=malformed)
+    assert secret_email not in str(bad_yaml_exc.value)
+
+    # Unknown key directly under contributor_aliases in on-disk config never leaks on read_config.
+    unknown_key_dir = tmp_path / "unknown_key"
+    _write_private_config(
+        unknown_key_dir,
+        "config:\n"
+        "  format: f01\n"
+        "  written_by: 0.19.0\n"
+        "  upgrades: []\n"
+        "  contributor_aliases:\n"
+        f"    {secret_email}: octocat\n",
+    )
+    with pytest.raises(ConfigSettingError) as fast_unknown_exc:
+        configured_contributor_aliases("octo/demo", directory=unknown_key_dir)
+    assert secret_email not in str(fast_unknown_exc.value)
+    with pytest.raises(ConfigurationError) as full_unknown_exc:
+        read_config(unknown_key_dir)
+    assert secret_email not in str(full_unknown_exc.value)
+    assert "config.contributor_aliases.<key>" in str(full_unknown_exc.value)

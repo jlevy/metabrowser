@@ -2513,6 +2513,78 @@ async function main() {
       ghLookupSnap,
     );
 
+    // Fallback path in `describeRepoPulse` (before `contributors-model.js` resolves, i.e. without
+    // `mergeOverviewTopContributors`): duplicate canonical `gh:<login>` rows must merge commits,
+    // keep the latest activity timestamp, avoid duplicate rows, and deduplicate total count.
+    const fallbackPulseDesc = pulseMod.describeRepoPulse(
+      {
+        is_repo: true,
+        scope: "default",
+        window: "all",
+        default_branch: "main",
+        progress: { state: "ready", commits_scanned: 20, truncated: false },
+        totals: {
+          commits_default: 20,
+          commits_all: 20,
+          branches: 2,
+          tags: 1,
+          contributors_total: 5,
+        },
+        cadence: { unit: "week", buckets: [] },
+        top_contributors: [
+          {
+            id: "git:aaaaaaaaaaaa",
+            actor: { name: "Alice Work" },
+            commits: 6,
+            share: 0.3,
+            last_commit_at: "2026-12-18T10:00:00Z",
+          },
+          {
+            id: "git:bbbbbbbbbbbb",
+            actor: { name: "Alice Home" },
+            commits: 4,
+            share: 0.2,
+            last_commit_at: "2026-12-20T12:00:00Z",
+          },
+          {
+            id: "gh:octoalice",
+            actor: { name: "Alice Direct", login: "OctoAlice" },
+            commits: 2,
+            share: 0.1,
+            last_commit_at: "2026-12-19T08:00:00Z",
+          },
+          {
+            id: "git:cccccccccccc",
+            actor: { name: "Bob Local" },
+            commits: 8,
+            share: 0.4,
+            last_commit_at: "2026-12-17T08:00:00Z",
+          },
+        ],
+      },
+      null,
+      null,
+      { isGithub: true, githubContributorsSnapshot: ghLookupSnap },
+    );
+    const fallbackTopContributors = {
+      total: fallbackPulseDesc.topContributors.total,
+      rows: fallbackPulseDesc.topContributors.rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        login: r.login,
+        commits: r.commits,
+        sharePct: r.sharePct,
+        barPct: r.barPct,
+        lastActiveAt: r.lastActiveAt,
+      })),
+    };
+    assert.equal(fallbackTopContributors.total, 3);
+    assert.equal(fallbackTopContributors.rows.length, 2);
+    assert.equal(fallbackTopContributors.rows[0].id, "gh:OctoAlice");
+    assert.equal(fallbackTopContributors.rows[0].commits, 12);
+    assert.equal(fallbackTopContributors.rows[0].sharePct, 60);
+    assert.equal(fallbackTopContributors.rows[0].lastActiveAt, "2026-12-20T12:00:00Z");
+
     // Mount Overview with GitHub metadata + contributors + pulse and click every KPI card.
     const kpiDoc = createMiniDocument("git");
 
@@ -2677,6 +2749,7 @@ async function main() {
       step: "shared pulse-kpi-strip and pulse-digest-rows: Overview KPI navigation and alias identity normalization",
       aliasNormalized,
       deduped,
+      fallbackTopContributors,
       hasCompactStripClass: Boolean(kpiStripEl?.classList.contains("pulse-kpi-strip--compact")),
       standaloneHasClasses:
         standaloneStrip.classList.contains("pulse-kpi-strip") &&

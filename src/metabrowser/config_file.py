@@ -404,7 +404,13 @@ def configuration_values(document: object) -> dict[str, Any]:
 
 
 def configured_value(
-    setting: str, fix: str, otherwise: str, directory: Path | None, *, portable: bool = False
+    setting: str,
+    fix: str,
+    otherwise: str,
+    directory: Path | None,
+    *,
+    portable: bool = False,
+    redact_parse_error: bool = False,
 ) -> tuple[Path, object]:
     """``config.yml``'s path and the value of *setting* in its ``config`` mapping.
 
@@ -524,8 +530,15 @@ def configured_value(
             from softschema.validate import parse_yaml_text
 
             document = parse_yaml_text(text)
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+        if redact_parse_error:
+            raise ConfigSettingError(
+                f"{display_segment(os.fsencode(path))} is not portable YAML; {fix}"
+            ) from exc
+        raise ConfigSettingError(f"{display_segment(os.fsencode(path))}: {exc}; {fix}") from exc
+    try:
         typed_values = configuration_values(document)
-    except (ValueError, RecursionError) as exc:
+    except ValueError as exc:
         raise ConfigSettingError(f"{display_segment(os.fsencode(path))}: {exc}; {fix}") from exc
     if typed_values.get("format") != CONFIG_FORMAT:
         raise ConfigSettingError(
@@ -555,6 +568,7 @@ class ResolvedContributorAliases:
     by_email_hash: Mapping[str, str]
     by_git_id: Mapping[str, str]
     digest: str
+    repo_email_hashes: frozenset[str] = frozenset()
 
 
 EMPTY_CONTRIBUTOR_ALIASES: Final = ResolvedContributorAliases(
@@ -576,11 +590,11 @@ def hash_contributor_email(email: object) -> str:
     return hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
 
 
-def git_id_for_email_hash(email_hash: str) -> str | None:
+def git_id_for_email_hash(email_digest: str) -> str | None:
     """Derive ``git:<12-hex>`` from a 64-hex SHA-256 email digest."""
-    if not _SHA256_HEX_RE.fullmatch(email_hash):
+    if not _SHA256_HEX_RE.fullmatch(email_digest):
         return None
-    return f"git:{email_hash[:12]}"
+    return f"git:{email_digest[:12]}"
 
 
 def _validate_alias_mapping(raw: object, *, label: str) -> tuple[dict[str, str], int]:
@@ -669,7 +683,7 @@ def parse_contributor_aliases(raw: object) -> HashedContributorAliases:
                     "contributor_aliases.repos contains duplicate case-insensitive repository keys"
                 )
             repo_map, count = _validate_alias_mapping(
-                raw_entries, label=f"contributor_aliases.repos[{normalized_repo}]"
+                raw_entries, label="contributor_aliases.repos.<repo>"
             )
             total_entries += count
             if total_entries > CONTRIBUTOR_ALIASES_MAX_ENTRIES:
@@ -730,10 +744,12 @@ def resolve_contributor_aliases(
         ensure_ascii=False,
     ).encode("utf-8")
     digest = hashlib.sha256(canonical).hexdigest()
+    repo_hashes = frozenset(repo_overrides.keys()) if repo_overrides else frozenset()
     return ResolvedContributorAliases(
         by_email_hash=MappingProxyType(sorted_hash),
         by_git_id=MappingProxyType(sorted_git_id),
         digest=digest,
+        repo_email_hashes=repo_hashes,
     )
 
 
@@ -753,6 +769,7 @@ def configured_contributor_aliases(
         "Check your configuration directory.",
         directory,
         portable=True,
+        redact_parse_error=True,
     )
     if raw is None:
         return EMPTY_CONTRIBUTOR_ALIASES

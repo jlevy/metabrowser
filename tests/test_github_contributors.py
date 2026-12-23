@@ -2138,7 +2138,8 @@ def test_contributor_aliases_precedence_etag_invalidation_batch_refresh_and_priv
         assert r_new["attributions_by_oid"] == {OID_ALICE: "repo-override"}
         assert r_new["attributions_by_git_id"] == {git_override: "repo-override"}
 
-        # 3. POST batch contributors-refresh fetches GitHub profiles for aliased logins too!
+        # 3. POST batch contributors-refresh fetches GitHub profiles for repo-scoped aliases and
+        #    ONLY global aliases whose email_hash matched this repository's commit_attributions!
         refresh = client.post(
             "/api/plugin/github/contributors-refresh",
             json={},
@@ -2149,7 +2150,7 @@ def test_contributor_aliases_precedence_etag_invalidation_batch_refresh_and_priv
         settled = _wait_for_settle(client)
         assert "repo-override" in settled["profiles"]
         assert "unlinked-rescued" in settled["profiles"]
-        assert "offline-user" in settled["profiles"]
+        assert "offline-user" not in settled["profiles"]
         assert settled["profiles"]["repo-override"]["name"] == "Repo Override"
 
         # Verify SQLite holds zero raw personal emails.
@@ -2190,3 +2191,80 @@ def test_contributor_aliases_precedence_etag_invalidation_batch_refresh_and_priv
         assert r_degraded.status_code == 200
         degraded_body = r_degraded.json()
         assert degraded_body["attributions_by_oid"][OID_ALICE] == "old-verified"
+
+
+def test_effective_batch_logins_scopes_global_aliases_to_repo_commit_attributions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Batch refresh fetches repo-scoped aliases + ONLY global aliases seen in this repo."""
+    home = tmp_path / "home"
+    cfg_dir = tmp_path / "config"
+    monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(cfg_dir))
+    build_empty_home(home)
+    _stage_and_publish_source(home, SOURCE, opened=False)
+    repo = ListedRepository(home, SOURCE.slug, "octo", "demo")
+
+    email_repo_only = "repo-scoped@example.com"
+    email_global_matched = "global-matched@example.com"
+    email_global_unrelated = "global-unrelated@other-project.example"
+    email_shadowed = "shadowed@example.com"
+
+    _write_config_aliases(
+        cfg_dir,
+        "  contributor_aliases:\n"
+        "    global:\n"
+        f"      {email_global_matched}: matched-global-login\n"
+        f"      {email_global_unrelated}: unrelated-global-login\n"
+        f"      {email_shadowed}: shadowed-global-login\n"
+        "    repos:\n"
+        "      octo/demo:\n"
+        f"        {email_repo_only}: repo-only-login\n"
+        f"        {email_shadowed}: repo-winning-login\n"
+        "      other/project:\n"
+        f"        {email_global_unrelated}: other-repo-login\n",
+    )
+
+    ask = ContributorsRefreshRequest(sample_oids=(OID_ALICE,), logins=("explicit-login",))
+    assert ask.is_targeted_login is False
+
+    # Before any commit_attributions exist in octo/demo, ONLY explicit + repo-scoped aliases apply.
+    cold_logins = contributors._effective_batch_logins(repo, ask)  # pyright: ignore[reportPrivateUsage]
+    assert cold_logins == ("explicit-login", "repo-only-login", "repo-winning-login")
+    assert "matched-global-login" not in cold_logins
+    assert "unrelated-global-login" not in cold_logins
+    assert "shadowed-global-login" not in cold_logins
+
+    # Seed a commit_attributions row for email_global_matched (status="unlinked") in octo/demo.
+    publish_contributors(
+        repo,
+        reader=f"gh:{READER}",
+        attributions=[
+            CommitAttributionWrite(
+                oid=OID_UNLINKED,
+                login=None,
+                email_hash=hash_email(email_global_matched),
+                status="unlinked",
+                resolved_at=STAMP,
+            ),
+        ],
+        profiles=[],
+        stamp=PullRefreshStamp(outcome="succeeded", at=STAMP, reader=f"gh:{READER}"),
+    )
+
+    scoped_logins = contributors._effective_batch_logins(repo, ask)  # pyright: ignore[reportPrivateUsage]
+    assert scoped_logins == (
+        "explicit-login",
+        "matched-global-login",
+        "repo-only-login",
+        "repo-winning-login",
+    )
+    assert "unrelated-global-login" not in scoped_logins
+    assert "shadowed-global-login" not in scoped_logins
+
+    # Targeted single-profile clicks never get expanded with alias logins.
+    targeted_ask = ContributorsRefreshRequest(sample_oids=(), logins=("clicked-login",))
+    assert targeted_ask.is_targeted_login is True
+    assert (
+        contributors._effective_batch_logins(repo, targeted_ask)  # pyright: ignore[reportPrivateUsage]
+        == ("clicked-login",)
+    )

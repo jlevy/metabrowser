@@ -199,7 +199,6 @@ class ContributorAliases(_MachineRecord):
         extra="forbid",
         frozen=True,
         strict=True,
-        populate_by_name=True,
         serialize_by_alias=True,
     )
 
