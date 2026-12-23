@@ -118,6 +118,9 @@ def pytest_collection_modifyitems(items):
 """
 
 
+# Full pytest collection across all ~620 modules takes 24 to 37 s on CI (longer on 3.14t);
+# raise the test budget above the 50 s inner bound so the subprocess bound fires first.
+@pytest.mark.timeout(120)
 def test_real_repository_tiers_omit_no_collected_module(tmp_path: Path) -> None:
     """Every module that pytest collects into a tier is included by ``files_for_tier``."""
 
