@@ -2640,7 +2640,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
           const countSpan = doc.createElement("span");
           countSpan.className = "folder-activity-releases-count";
           const word = visibleItems.length === 1 ? "release" : "releases";
-          countSpan.textContent = `Showing the latest ${mb.formatInteger(visibleItems.length)} cached ${word}`;
+          countSpan.textContent = `Showing the latest ${mb.formatInteger(visibleItems.length)} ${word}`;
           footerNodes.push(countSpan);
         } else if (releases.totalCount !== null && releases.totalCount > visibleItems.length) {
           const countSpan = doc.createElement("span");

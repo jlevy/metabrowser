@@ -3301,7 +3301,7 @@ async function main() {
       );
       assert.equal(
         capContainer.querySelector(".folder-activity-releases-count")?.textContent.trim(),
-        "Showing the latest 7 cached releases",
+        "Showing the latest 7 releases",
         "A5 must render calm muted cap caption at cache cap",
       );
       assert.equal(capRefreshPostCount, 0, "A5 must never POST releases-refresh at cache cap");
