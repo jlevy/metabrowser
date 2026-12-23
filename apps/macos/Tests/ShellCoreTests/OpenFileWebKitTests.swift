@@ -307,7 +307,7 @@ private final class LinkWatcher: NSObject, WKNavigationDelegate {
         #expect(!FileManager.default.isWritableFile(atPath: copy.path))
     }
 
-    /// A server that answers with an error leaves nothing behind, and says what it answered.
+    /// A server that answers with an error leaves nothing behind, and reports a plain reader message.
     @Test func anErrorAnswerLeavesNothing() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -319,7 +319,8 @@ private final class LinkWatcher: NSObject, WKNavigationDelegate {
             return
         }
         #expect(failure.name == "a b.pdf")
-        #expect(failure.reason.hasSuffix("(404)"), "\(failure.reason)")
+        #expect(failure.reason == "the folder’s server did not provide it", "\(failure.reason)")
+        #expect(!failure.message.contains("404"), "\(failure.message)")
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
     }
 

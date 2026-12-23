@@ -297,7 +297,8 @@ final class WebPane: NSViewController, NSMenuItemValidation {
     }
 
     private func showFailure(_ error: any Error) {
-        location.stringValue = "The page did not load: \(error.localizedDescription)"
+        AppLog.app.error("web pane load failed: \(error.localizedDescription, privacy: .public)")
+        location.stringValue = "Could not load this page."
     }
 
     // MARK: - Actions, from the header or the main menu

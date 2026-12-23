@@ -20,7 +20,7 @@ public nonisolated struct DownloadFailure: Equatable, Sendable {
         let name = destination.map { "“\($0.lastPathComponent)”" } ?? "the file"
         let kept = keptExisting ? " The existing \(name) was not changed." : ""
         let because = reason.hasSuffix(".") ? String(reason.dropLast()) : reason
-        return "Could not download \(name): \(because).\(kept)"
+        return "Could not download \(name) because \(because).\(kept)"
     }
 }
 
@@ -67,11 +67,12 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
             do {
                 replacement = try StagedDownload.prepare(for: destination)
             } catch {
+                WebLog.app.error("could not stage download for \(destination.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 self.reportFailure(
                     download,
                     DownloadFailure(
                         destination: destination, keptExisting: true,
-                        reason: "no place to download it beside the existing file (\(error.localizedDescription))"))
+                        reason: "a replacement could not be prepared beside the existing file"))
                 return completionHandler(nil)
             }
             self.pending[ObjectIdentifier(download)] = Pending(destination: destination, replacement: replacement)
@@ -86,11 +87,12 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         do {
             try replacement.commit()
         } catch {
+            WebLog.app.error("could not commit download for \(finished.destination.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
             reportFailure(
                 download,
                 DownloadFailure(
                     destination: finished.destination, keptExisting: true,
-                    reason: "it could not replace the existing file (\(error.localizedDescription))"))
+                    reason: "it could not replace the existing file"))
         }
     }
 
@@ -100,11 +102,12 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         failed?.replacement?.discard()
         let error = error as NSError
         guard !(error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled) else { return }
+        WebLog.app.error("download failed for \(failed?.destination.lastPathComponent ?? "file", privacy: .public): \(error.localizedDescription, privacy: .public)")
         reportFailure(
             download,
             DownloadFailure(
                 destination: failed?.destination, keptExisting: failed?.replacement != nil,
-                reason: error.localizedDescription))
+                reason: "the transfer did not finish"))
     }
 
     /// Stops `download` and removes what it staged. `WKDownload.cancel` itself calls no

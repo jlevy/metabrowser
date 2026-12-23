@@ -6,7 +6,7 @@
 // expression from a division and a template's text from its expressions, and prints one
 // JSON array of records:
 //
-//   {file, line, kind, text, expressions, context, functions, callee, caught}
+//   {file, line, kind, text, expressions, context, functions, callee, caught, exception}
 //
 // kind is "string" or "template". text is the literal's own characters; a template's
 // expressions are joined into it as `${…}`, and their source is in expressions. context
@@ -25,11 +25,15 @@
 // `element` in `element("ul")`.
 //
 // It also prints a record of kind "access" for each read of `.message` or `.stack` off a
-// value, and of kind "stringified" for each `String(x)`, with the source as its text;
-// caught is true when x is a catch clause's binding or a `.catch()` callback's parameter,
-// so the check can tell an exception's own text from a server's answer. It prints a record
-// of kind "caught-value" for each such binding written into text as it is: a template's
-// expression, an operand of `+`, or the value assigned to a property, as
+// value (including object destructuring off an exception value), and of kind "stringified"
+// for each `String(x)`, with the source as its text; caught is true when x is a catch
+// clause's binding or a `.catch()`/`.then(_, fn)` callback's parameter, and exception is
+// true when deterministic AST + JSDoc flow knows x holds an exception (caught bindings,
+// `new *Error(...)`, `x instanceof *Error`, JSDoc `@param`/`@type` naming `Error`,
+// `DOMException`, or `*Error`, propagated through local aliases, destructuring, and
+// same-file helper calls, and cleared by explicit non-Error `@type` casts). It prints a
+// record of kind "caught-value" for each caught/exception binding written into text as it
+// is: a template's expression, an operand of `+`, or the value assigned to a property, as
 // `note.textContent = error` writes it. And it prints a record of kind "call" for each call
 // of a function named `shortCommit`, which names a commit by its ID.
 import { readFileSync } from "node:fs";
@@ -54,6 +58,516 @@ const BUILT_IN_ERRORS = new Set([
   "ReferenceError",
   "DOMException",
 ]);
+
+/** @param {string} name */
+function isErrorTypeName(name) {
+  return name === "Error" || name === "DOMException" || name.endsWith("Error");
+}
+
+/**
+ * Whether a TypeScript/JSDoc type node names Error, DOMException, or `*Error`.
+ * @param {import("typescript").TypeNode | undefined} typeNode
+ * @returns {boolean}
+ */
+function typeNodeIsError(typeNode) {
+  if (!typeNode) {
+    return false;
+  }
+  if (ts.isParenthesizedTypeNode(typeNode)) {
+    return typeNodeIsError(typeNode.type);
+  }
+  if (ts.isUnionTypeNode(typeNode) || ts.isIntersectionTypeNode(typeNode)) {
+    return typeNode.types.some(typeNodeIsError);
+  }
+  if (ts.isTypeReferenceNode(typeNode)) {
+    const name = typeNode.typeName;
+    if (ts.isIdentifier(name)) {
+      return isErrorTypeName(name.text);
+    }
+    if (ts.isQualifiedName(name)) {
+      return isErrorTypeName(name.right.text);
+    }
+  }
+  return false;
+}
+
+/**
+ * Return the explicit JSDoc `@type` node attached to *node* (e.g. a cast on a
+ * parenthesized expression or a variable declaration/statement), or `undefined`.
+ * @param {import("typescript").Node} node
+ * @returns {import("typescript").TypeNode | undefined}
+ */
+function jsDocTypeOf(node) {
+  const own = ts.getJSDocType(node);
+  if (own) {
+    return own;
+  }
+  if (
+    ts.isVariableDeclaration(node) &&
+    node.parent &&
+    ts.isVariableDeclarationList(node.parent) &&
+    node.parent.declarations.length === 1 &&
+    node.parent.parent &&
+    ts.isVariableStatement(node.parent.parent)
+  ) {
+    return ts.getJSDocType(node.parent.parent);
+  }
+  return undefined;
+}
+
+/**
+ * Return the JSDoc `@param` type node matching *paramName* on *fn*, or `undefined`.
+ * @param {import("typescript").FunctionLikeDeclarationBase} fn
+ * @param {string} paramName
+ * @returns {import("typescript").TypeNode | undefined}
+ */
+function jsDocParamType(fn, paramName) {
+  for (const tag of ts.getJSDocTags(fn)) {
+    if (
+      ts.isJSDocParameterTag(tag) &&
+      ts.isIdentifier(tag.name) &&
+      tag.name.text === paramName &&
+      tag.typeExpression
+    ) {
+      return tag.typeExpression.type;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Bind every identifier inside *name* (plain identifier or destructuring pattern) to
+ * its AST binding node inside *env*.
+ * @param {import("typescript").BindingName} name
+ * @param {import("typescript").Node} decl
+ * @param {Map<string, import("typescript").Node>} env
+ */
+function bindPattern(name, decl, env) {
+  if (ts.isIdentifier(name)) {
+    env.set(name.text, decl);
+    return;
+  }
+  if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) {
+    for (const element of name.elements) {
+      if (ts.isBindingElement(element)) {
+        bindPattern(element.name, element, env);
+      }
+    }
+  }
+}
+
+/**
+ * Whether *expr* is `targetDecl instanceof *Error` (or a conjunction containing one).
+ * @param {import("typescript").Expression} expr
+ * @param {import("typescript").Node} targetDecl
+ * @param {Map<import("typescript").Identifier, import("typescript").Node>} declOf
+ * @returns {boolean}
+ */
+function conditionChecksInstanceOfError(expr, targetDecl, declOf) {
+  let node = expr;
+  while (
+    ts.isParenthesizedExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isTypeAssertionExpression(node)
+  ) {
+    node = node.expression;
+  }
+  if (ts.isBinaryExpression(node)) {
+    if (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+      return (
+        conditionChecksInstanceOfError(node.left, targetDecl, declOf) ||
+        conditionChecksInstanceOfError(node.right, targetDecl, declOf)
+      );
+    }
+    if (node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) {
+      let left = node.left;
+      while (ts.isParenthesizedExpression(left)) {
+        left = left.expression;
+      }
+      if (!ts.isIdentifier(left) || declOf.get(left) !== targetDecl) {
+        return false;
+      }
+      let right = node.right;
+      while (ts.isParenthesizedExpression(right)) {
+        right = right.expression;
+      }
+      if (ts.isIdentifier(right)) {
+        return isErrorTypeName(right.text);
+      }
+      if (ts.isPropertyAccessExpression(right)) {
+        return isErrorTypeName(right.name.text);
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether *targetDecl* is refined to an error type at *node* by an enclosing
+ * `if (x instanceof *Error)`, ternary, or `&&` guard.
+ * @param {import("typescript").Node} node
+ * @param {import("typescript").Node | undefined} targetDecl
+ * @param {Map<import("typescript").Identifier, import("typescript").Node>} declOf
+ * @returns {boolean}
+ */
+function isRefinedInstanceOfError(node, targetDecl, declOf) {
+  if (!targetDecl) {
+    return false;
+  }
+  for (let at = node; at.parent; at = at.parent) {
+    const parent = at.parent;
+    if (ts.isIfStatement(parent) && parent.thenStatement === at) {
+      if (conditionChecksInstanceOfError(parent.expression, targetDecl, declOf)) {
+        return true;
+      }
+    } else if (ts.isConditionalExpression(parent) && parent.whenTrue === at) {
+      if (conditionChecksInstanceOfError(parent.condition, targetDecl, declOf)) {
+        return true;
+      }
+    } else if (
+      ts.isBinaryExpression(parent) &&
+      parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+      parent.right === at
+    ) {
+      if (conditionChecksInstanceOfError(parent.left, targetDecl, declOf)) {
+        return true;
+      }
+    } else if (ts.isFunctionLike(parent)) {
+      break;
+    }
+  }
+  return false;
+}
+
+/**
+ * Build deterministic AST + JSDoc exception flow information for *tree*.
+ * @param {import("typescript").SourceFile} tree
+ */
+function analyzeExceptions(tree) {
+  /** @type {Map<import("typescript").Identifier, import("typescript").Node>} */
+  const declOf = new Map();
+  /** @type {Set<import("typescript").Node>} */
+  const caughtDecls = new Set();
+  /** @type {Set<import("typescript").Node>} */
+  const exceptionDecls = new Set();
+  /** @type {Map<string, import("typescript").FunctionLikeDeclarationBase[]>} */
+  const functionsByName = new Map();
+  /** @type {{decl: import("typescript").Node, init: import("typescript").Expression, overrideType: import("typescript").TypeNode | undefined}[]} */
+  const varInits = [];
+  /** @type {{targetDecl: import("typescript").Node, rhs: import("typescript").Expression}[]} */
+  const assignments = [];
+  /** @type {{calleeName: string, args: readonly import("typescript").Expression[]}[]} */
+  const helperCalls = [];
+  /** @type {{node: import("typescript").VariableDeclaration, init: import("typescript").Expression}[]} */
+  const objectDestructurings = [];
+
+  /** @param {string} name @param {import("typescript").FunctionLikeDeclarationBase} fn */
+  function registerFunction(name, fn) {
+    if (!name) {
+      return;
+    }
+    let list = functionsByName.get(name);
+    if (!list) {
+      list = [];
+      functionsByName.set(name, list);
+    }
+    list.push(fn);
+  }
+
+  /** @param {import("typescript").FunctionLikeDeclarationBase} fn */
+  function isCatchCallback(fn) {
+    const call = fn.parent;
+    if (call && ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression)) {
+      const method = call.expression.name.text;
+      return method === "catch" || (method === "then" && call.arguments[1] === fn);
+    }
+    return false;
+  }
+
+  /**
+   * Collect declarations belonging directly to a lexical block/sourcefile (plus
+   * hoisted function declarations).
+   * @param {readonly import("typescript").Statement[]} statements
+   * @param {Map<string, import("typescript").Node>} env
+   */
+  function predeclareStatements(statements, env) {
+    for (const stmt of statements) {
+      if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations) {
+          bindPattern(decl.name, decl, env);
+        }
+      } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
+        registerFunction(stmt.name.text, stmt);
+      }
+    }
+  }
+
+  /**
+   * @param {import("typescript").Node} node
+   * @param {Map<string, import("typescript").Node>} env
+   */
+  function walkScope(node, env) {
+    if (ts.isSourceFile(node)) {
+      const inner = new Map(env);
+      predeclareStatements(node.statements, inner);
+      ts.forEachChild(node, (child) => walkScope(child, inner));
+      return;
+    }
+    if (ts.isBlock(node)) {
+      const inner = new Map(env);
+      predeclareStatements(node.statements, inner);
+      ts.forEachChild(node, (child) => walkScope(child, inner));
+      return;
+    }
+    if (ts.isCaseBlock(node)) {
+      const inner = new Map(env);
+      for (const clause of node.clauses) {
+        predeclareStatements(clause.statements, inner);
+      }
+      ts.forEachChild(node, (child) => walkScope(child, inner));
+      return;
+    }
+    if (ts.isCatchClause(node)) {
+      const inner = new Map(env);
+      if (node.variableDeclaration) {
+        bindPattern(node.variableDeclaration.name, node.variableDeclaration, inner);
+        if (ts.isIdentifier(node.variableDeclaration.name)) {
+          caughtDecls.add(node.variableDeclaration);
+          exceptionDecls.add(node.variableDeclaration);
+        }
+      }
+      walkScope(node.block, inner);
+      return;
+    }
+    if (ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node)) {
+      const inner = new Map(env);
+      if (node.initializer && ts.isVariableDeclarationList(node.initializer)) {
+        for (const decl of node.initializer.declarations) {
+          bindPattern(decl.name, decl, inner);
+        }
+      }
+      ts.forEachChild(node, (child) => walkScope(child, inner));
+      return;
+    }
+    if (ts.isFunctionLike(node)) {
+      const name = functionName(node);
+      if (name && !ts.isFunctionDeclaration(node)) {
+        registerFunction(name, node);
+      }
+      const inner = new Map(env);
+      const isCaughtFn = isCatchCallback(node);
+      for (const param of node.parameters) {
+        bindPattern(param.name, param, inner);
+        if (ts.isIdentifier(param.name)) {
+          if (isCaughtFn) {
+            caughtDecls.add(param);
+            exceptionDecls.add(param);
+          }
+          const paramType = jsDocParamType(node, param.name.text);
+          if (typeNodeIsError(paramType)) {
+            exceptionDecls.add(param);
+          }
+        }
+      }
+      if (node.body) {
+        walkScope(node.body, inner);
+      }
+      return;
+    }
+    if (ts.isVariableDeclaration(node)) {
+      const declaredType = jsDocTypeOf(node);
+      if (node.initializer) {
+        walkScope(node.initializer, env);
+        if (ts.isIdentifier(node.name)) {
+          varInits.push({
+            decl: node,
+            init: node.initializer,
+            overrideType: declaredType,
+          });
+        } else if (ts.isObjectBindingPattern(node.name)) {
+          objectDestructurings.push({ node, init: node.initializer });
+        }
+      }
+      if (ts.isIdentifier(node.name) && typeNodeIsError(declaredType)) {
+        exceptionDecls.add(node);
+      }
+      return;
+    }
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(node.left)
+    ) {
+      const targetDecl = env.get(node.left.text);
+      if (targetDecl) {
+        declOf.set(node.left, targetDecl);
+        assignments.push({ targetDecl, rhs: node.right });
+      }
+      walkScope(node.right, env);
+      return;
+    }
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const calleeName = ts.isIdentifier(callee)
+        ? callee.text
+        : ts.isPropertyAccessExpression(callee)
+          ? callee.name.text
+          : "";
+      if (calleeName && node.arguments.length > 0 && ts.isIdentifier(callee)) {
+        helperCalls.push({ calleeName, args: node.arguments });
+      }
+      ts.forEachChild(node, (child) => walkScope(child, env));
+      return;
+    }
+    if (ts.isIdentifier(node)) {
+      const parent = node.parent;
+      const isPropertyName =
+        parent &&
+        ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+          (ts.isPropertyAssignment(parent) && parent.name === node) ||
+          (ts.isMethodDeclaration(parent) && parent.name === node) ||
+          (ts.isPropertyDeclaration(parent) && parent.name === node) ||
+          (ts.isBindingElement(parent) && parent.propertyName === node));
+      if (!isPropertyName) {
+        const decl = env.get(node.text);
+        if (decl) {
+          declOf.set(node, decl);
+        }
+      }
+      return;
+    }
+    ts.forEachChild(node, (child) => walkScope(child, env));
+  }
+
+  walkScope(tree, new Map());
+
+  /**
+   * Whether *expr* holds an exception value according to the current `exceptionDecls`
+   * set, `new *Error(...)`, `instanceof *Error` guards, and JSDoc `@type` casts.
+   * @param {import("typescript").Expression} expr
+   * @returns {boolean}
+   */
+  function exprIsException(expr) {
+    /** @type {import("typescript").Expression} */
+    let node = expr;
+    while (true) {
+      if (ts.isParenthesizedExpression(node)) {
+        const castType = jsDocTypeOf(node);
+        if (castType) {
+          return typeNodeIsError(castType);
+        }
+        node = node.expression;
+        continue;
+      }
+      if (
+        ts.isNonNullExpression(node) ||
+        ts.isAsExpression(node) ||
+        ts.isTypeAssertionExpression(node)
+      ) {
+        node = node.expression;
+        continue;
+      }
+      break;
+    }
+    if (
+      ts.isNewExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      isErrorTypeName(node.expression.text)
+    ) {
+      return true;
+    }
+    if (ts.isIdentifier(node)) {
+      const decl = declOf.get(node);
+      if (decl && exceptionDecls.has(decl)) {
+        return true;
+      }
+      return isRefinedInstanceOfError(node, decl, declOf);
+    }
+    if (ts.isConditionalExpression(node)) {
+      return exprIsException(node.whenTrue) || exprIsException(node.whenFalse);
+    }
+    if (ts.isBinaryExpression(node)) {
+      const kind = node.operatorToken.kind;
+      if (kind === ts.SyntaxKind.BarBarToken || kind === ts.SyntaxKind.QuestionQuestionToken) {
+        return exprIsException(node.left) || exprIsException(node.right);
+      }
+      if (kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+        return exprIsException(node.right);
+      }
+    }
+    return false;
+  }
+
+  // Fixed-point propagation for aliases, assignments, and same-file helper calls.
+  const MAX_ITERATIONS = 16;
+  for (let iteration = 0; iteration < MAX_ITERATIONS; iteration++) {
+    let changed = false;
+    for (const { decl, init, overrideType } of varInits) {
+      if (exceptionDecls.has(decl)) {
+        continue;
+      }
+      if (overrideType) {
+        if (typeNodeIsError(overrideType)) {
+          exceptionDecls.add(decl);
+          changed = true;
+        }
+        continue;
+      }
+      if (exprIsException(init)) {
+        exceptionDecls.add(decl);
+        changed = true;
+      }
+    }
+    for (const { targetDecl, rhs } of assignments) {
+      if (!exceptionDecls.has(targetDecl) && exprIsException(rhs)) {
+        exceptionDecls.add(targetDecl);
+        changed = true;
+      }
+    }
+    for (const { calleeName, args } of helperCalls) {
+      const targets = functionsByName.get(calleeName);
+      if (!targets) {
+        continue;
+      }
+      for (const fn of targets) {
+        for (let i = 0; i < fn.parameters.length && i < args.length; i++) {
+          const param = fn.parameters[i];
+          if (param.dotDotDotToken || !ts.isIdentifier(param.name)) {
+            continue;
+          }
+          if (!exceptionDecls.has(param) && exprIsException(args[i])) {
+            exceptionDecls.add(param);
+            changed = true;
+          }
+        }
+      }
+    }
+    if (!changed) {
+      break;
+    }
+  }
+
+  return {
+    declOf,
+    caughtDecls,
+    exceptionDecls,
+    objectDestructurings: new Set(objectDestructurings.map((entry) => entry.node)),
+    exprIsException,
+    /** @param {import("typescript").Expression} expr */
+    exprIsCaught(expr) {
+      let node = expr;
+      while (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) {
+        node = node.expression;
+      }
+      if (!ts.isIdentifier(node)) {
+        return false;
+      }
+      const decl = declOf.get(node);
+      return Boolean(decl && caughtDecls.has(decl));
+    },
+  };
+}
 
 // The names a script reaches the global object by, so `global.console.warn(...)` is the
 // console as `console.warn(...)` is.
@@ -190,39 +704,6 @@ function functionsAround(node) {
   return names;
 }
 
-/**
- * Whether *name*, read at *node*, is bound to something thrown: a catch clause's
- * variable, or a parameter of a function passed to `.catch()` or as `.then()`'s second.
- * @param {import("typescript").Node} node
- * @param {string} name
- */
-function isCaught(node, name) {
-  for (let at = node.parent; at; at = at.parent) {
-    if (ts.isCatchClause(at)) {
-      const declared = at.variableDeclaration?.name;
-      if (declared && ts.isIdentifier(declared) && declared.text === name) {
-        return true;
-      }
-    }
-    if (ts.isFunctionLike(at)) {
-      const parameters = /** @type {any} */ (at).parameters ?? [];
-      const bound = parameters.some(
-        (/** @type {any} */ parameter) =>
-          ts.isIdentifier(parameter.name) && parameter.name.text === name,
-      );
-      if (bound) {
-        const call = at.parent;
-        if (call && ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression)) {
-          const method = call.expression.name.text;
-          return method === "catch" || (method === "then" && call.arguments[1] === at);
-        }
-        return false;
-      }
-    }
-  }
-  return false;
-}
-
 /** @param {import("typescript").Node} node */
 function calleeOf(node) {
   const parent = node.parent;
@@ -335,6 +816,7 @@ function collect(file, records) {
     ts.isFunctionLike(node) ||
     ts.isForStatement(node) ||
     ts.isCatchClause(node);
+  const exceptions = analyzeExceptions(tree);
   const lineOf = (/** @type {import("typescript").Node} */ node) =>
     tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
 
@@ -375,6 +857,7 @@ function collect(file, records) {
         functions: functionsAround(node),
         callee: "",
         caught: false,
+        exception: false,
       });
     } else if (
       ts.isElementAccessExpression(node) &&
@@ -392,6 +875,7 @@ function collect(file, records) {
         functions: functionsAround(node),
         callee: "",
         caught: false,
+        exception: false,
       });
     } else if (
       ts.isVariableDeclaration(node) &&
@@ -412,6 +896,31 @@ function collect(file, records) {
             functions: functionsAround(element),
             callee: "",
             caught: false,
+            exception: false,
+          });
+        }
+      }
+    } else if (
+      ts.isVariableDeclaration(node) &&
+      ts.isObjectBindingPattern(node.name) &&
+      node.initializer &&
+      exceptions.exprIsException(node.initializer)
+    ) {
+      const caught = exceptions.exprIsCaught(node.initializer);
+      for (const element of node.name.elements) {
+        const key = element.propertyName ?? element.name;
+        if (ts.isIdentifier(key) && (key.text === "message" || key.text === "stack")) {
+          records.push({
+            file,
+            line: lineOf(element),
+            kind: "access",
+            text: node.getText(tree),
+            expressions: [],
+            context: contextOf(element),
+            functions: functionsAround(element),
+            callee: "",
+            caught,
+            exception: true,
           });
         }
       }
@@ -427,6 +936,7 @@ function collect(file, records) {
         functions: functionsAround(node),
         callee: calleeOf(node),
         caught: false,
+        exception: false,
       });
     } else if (ts.isTemplateExpression(node)) {
       const expressions = node.templateSpans.map((span) => span.expression.getText(tree));
@@ -442,8 +952,14 @@ function collect(file, records) {
         functions: functionsAround(node),
         callee: calleeOf(node),
         caught: false,
+        exception: false,
       });
-    } else if (ts.isIdentifier(node) && isWrittenAsText(node) && isCaught(node, node.text)) {
+    } else if (
+      ts.isIdentifier(node) &&
+      isWrittenAsText(node) &&
+      (exceptions.exprIsCaught(node) || exceptions.exprIsException(node))
+    ) {
+      const caught = exceptions.exprIsCaught(node);
       records.push({
         file,
         line: lineOf(node),
@@ -453,12 +969,15 @@ function collect(file, records) {
         context: contextOf(node),
         functions: functionsAround(node),
         callee: "",
-        caught: true,
+        caught,
+        exception: true,
       });
     } else if (
       ts.isPropertyAccessExpression(node) &&
       (node.name.text === "message" || node.name.text === "stack")
     ) {
+      const caught = exceptions.exprIsCaught(node.expression);
+      const exception = caught || exceptions.exprIsException(node.expression);
       records.push({
         file,
         line: lineOf(node),
@@ -468,7 +987,8 @@ function collect(file, records) {
         context: contextOf(node),
         functions: functionsAround(node),
         callee: "",
-        caught: ts.isIdentifier(node.expression) && isCaught(node, node.expression.text),
+        caught,
+        exception,
       });
     } else if (ts.isCallExpression(node)) {
       const callee = node.expression;
@@ -479,6 +999,8 @@ function collect(file, records) {
           : "";
       const [argument] = node.arguments;
       if (name === "String" && argument && ts.isIdentifier(argument)) {
+        const caught = exceptions.exprIsCaught(argument);
+        const exception = caught || exceptions.exprIsException(argument);
         records.push({
           file,
           line: lineOf(node),
@@ -488,7 +1010,8 @@ function collect(file, records) {
           context: contextOf(node),
           functions: functionsAround(node),
           callee: "",
-          caught: isCaught(node, argument.text),
+          caught,
+          exception,
         });
       } else if (name === "shortCommit") {
         records.push({
@@ -501,6 +1024,7 @@ function collect(file, records) {
           functions: functionsAround(node),
           callee: name,
           caught: false,
+          exception: false,
         });
       }
     }
