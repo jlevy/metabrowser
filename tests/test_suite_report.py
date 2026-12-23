@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -233,21 +235,24 @@ def test_a_real_session_lists_its_files_as_the_report_reads_them(tmp_path: Path)
     assert len(run.summaries) == 1 and " passed, " in run.summaries[0]
 
 
-def _head() -> str:
+def _head_refs() -> tuple[str, str]:
     require_git()
-    return short_commit(
-        subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    )
+    full = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return full, short_commit(full)
+
+
+def _head() -> str:
+    return _head_refs()[1]
 
 
 def test_the_working_tree_and_a_commit_are_read_and_named() -> None:
-    head = _head()
+    full_head, head = _head_refs()
 
     tree = suite_report.read_tree(suite_report.WORKING_TREE)
     commit = suite_report.read_tree("HEAD")
@@ -258,7 +263,71 @@ def test_the_working_tree_and_a_commit_are_read_and_named() -> None:
     assert all(path.startswith("tests/") for path in tree | commit)
     assert suite_report.describe(suite_report.WORKING_TREE) == f"working tree on {head}"
     assert suite_report.describe("HEAD") == f"HEAD ({head})"
-    assert suite_report.describe(head) == head
+    assert suite_report.describe(full_head) == head
+
+
+def test_describe_and_read_tree_disambiguate_commit_prefix_against_blob(tmp_path: Path) -> None:
+    """A short commit prefix colliding with a non-commit blob still resolves as a commit."""
+
+    require_git()
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "test_sample.py").write_text("def test_ok():\n    assert True\n")
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.invalid",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.invalid",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, env=env, check=True)
+    subprocess.run(["git", "add", "tests/test_sample.py"], cwd=repo, env=env, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "initial"], cwd=repo, env=env, check=True)
+    commit_oid = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    prefix = commit_oid[:4]
+
+    # Mine a tiny blob whose SHA-1 shares the commit's 4-hex prefix (minimum Git abbreviation).
+    blob_data: bytes | None = None
+    for i in range(1_000_000):
+        candidate = f"collision-{i}\n".encode()
+        digest = hashlib.sha1(f"blob {len(candidate)}\0".encode() + candidate).hexdigest()
+        if digest.startswith(prefix):
+            blob_data = candidate
+            break
+    assert blob_data is not None
+    subprocess.run(
+        ["git", "hash-object", "-w", "--stdin"],
+        cwd=repo,
+        env=env,
+        input=blob_data,
+        capture_output=True,
+        check=True,
+    )
+
+    # Bare `git rev-parse <prefix>` is ambiguous between the commit and the blob...
+    bare = subprocess.run(
+        ["git", "rev-parse", prefix],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bare.returncode != 0
+
+    # ...while describe() and read_tree() resolve the commit unambiguously via ^{commit}.
+    assert suite_report.describe(prefix, root=repo) == short_commit(commit_oid)
+    tree = suite_report.read_tree(prefix, root=repo)
+    assert "tests/test_sample.py" in tree
 
 
 def test_the_make_target_runs_the_report_on_commits_and_a_log(tmp_path: Path) -> None:

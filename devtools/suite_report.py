@@ -138,7 +138,7 @@ def read_tree(ref: str, root: Path = REPO_ROOT) -> dict[str, bytes]:
             if (root / path).is_file() and not (root / path).is_symlink()
         }
     archive = subprocess.run(
-        ["git", "archive", "--format=tar", ref, "--", "tests"],
+        ["git", "archive", "--format=tar", f"{ref}^{{commit}}", "--", "tests"],
         cwd=root,
         capture_output=True,
         check=True,
@@ -439,9 +439,10 @@ def describe(ref: str, root: Path = REPO_ROOT) -> str:
     (docs/design-system.md, "Short Commit IDs").
     """
 
+    target = "HEAD^{commit}" if ref == WORKING_TREE else f"{ref}^{{commit}}"
     commit = short_commit(
         subprocess.run(
-            ["git", "rev-parse", "HEAD" if ref == WORKING_TREE else ref],
+            ["git", "rev-parse", "--verify", target],
             cwd=root,
             capture_output=True,
             text=True,
