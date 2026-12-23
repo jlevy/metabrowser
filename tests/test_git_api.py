@@ -60,7 +60,9 @@ from metabrowser.git.routes import (
 )
 from metabrowser.git.wire import (
     GitFileChange,
+    contributor_id_for,
     is_full_revision,
+    is_local_contributor_id,
     validate_git_commit,
     validate_git_commit_detail,
     validate_git_log_page,
@@ -1192,3 +1194,59 @@ def test_validator_requires_exhaustive_file_status_counts() -> None:
     }
     with pytest.raises(AssertionError, match="status counts"):
         validate_git_commit_detail(detail)
+
+
+def test_history_and_commit_detail_emit_opaque_contributor_id(repo: Path) -> None:
+    expected = contributor_id_for("Fixture Author", "author@example.invalid")
+    assert is_local_contributor_id(expected)
+    assert "author@example.invalid" not in expected
+
+    page_resp = asyncio.run(
+        api_git_log(_FakeRequest(query_params={"limit": "10"}))  # pyright: ignore[reportArgumentType]
+    )
+    page_body = _json(page_resp)
+    validate_git_log_page(page_body)
+    assert page_body["commits"]
+    for commit in page_body["commits"]:
+        cid = commit["author"]["contributor_id"]
+        assert cid == expected
+        assert "author@example.invalid" not in cid
+
+    # Replaying the exact same session page preserves author.contributor_id.
+    replay_resp = asyncio.run(
+        api_git_log(
+            _FakeRequest(query_params={"limit": "10", "cursor": page_body["page_cursor"]})  # pyright: ignore[reportArgumentType]
+        )
+    )
+    replay_body = _json(replay_resp)
+    validate_git_log_page(replay_body)
+    assert [c["author"]["contributor_id"] for c in replay_body["commits"]] == [
+        c["author"]["contributor_id"] for c in page_body["commits"]
+    ]
+
+    # Single commit detail emits the exact same opaque contributor_id.
+    head_oid = page_body["commits"][0]["id"]
+    detail_resp = asyncio.run(
+        api_git_commit(_FakeRequest(path_params={"revision": head_oid}))  # pyright: ignore[reportArgumentType]
+    )
+    detail_body = _json(detail_resp)
+    validate_git_commit_detail(detail_body)
+    assert detail_body["commit"]["author"]["contributor_id"] == expected
+
+
+def test_validator_rejects_malformed_contributor_id() -> None:
+    commit = {
+        "id": "0" * 40,
+        "short_id": "0000000",
+        "parent_ids": [],
+        "author": {
+            "name": "Alice",
+            "email": "alice@example.com",
+            "contributor_id": "alice@example.com",
+        },
+        "authored_at": 0.0,
+        "committed_at": 0.0,
+        "subject": "s",
+    }
+    with pytest.raises(AssertionError, match="local contributor id"):
+        validate_git_commit(commit)

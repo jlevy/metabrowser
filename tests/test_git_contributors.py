@@ -473,6 +473,7 @@ def test_contributors_windows_sorts_search_bots_and_pulse_axis_parity(tmp_path: 
                 pulse = GitPulseResponse.model_validate(p_resp.json())
                 contrib = GitContributorsResponse.model_validate(c_resp.json())
                 assert contrib.axis.unit == pulse.cadence.unit
+                assert contrib.axis.bucket_step == pulse.cadence.bucket_step
                 assert contrib.axis.bucket_count == len(pulse.cadence.buckets)
                 assert contrib.timeline == pulse.cadence.buckets
                 assert contrib.totals.commits_window == pulse.totals.commits_window

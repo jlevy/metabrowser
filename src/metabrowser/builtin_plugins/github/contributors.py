@@ -35,6 +35,7 @@ import contextlib
 import functools
 import hashlib
 import json
+import logging
 import re
 import sqlite3
 import weakref
@@ -98,6 +99,13 @@ from metabrowser.builtin_plugins.github.repository_snapshot import (
     remaining_freshness as snapshot_freshness,
 )
 from metabrowser.cache.locks import run_lock_section
+from metabrowser.config_file import (
+    EMPTY_CONTRIBUTOR_ALIASES,
+    ConfigSettingError,
+    ConfigStorageError,
+    ResolvedContributorAliases,
+    configured_contributor_aliases,
+)
 from metabrowser.git.wire import is_full_revision
 from metabrowser.http_caching import build_scoped_etag
 from metabrowser.mirror_refresh import (
@@ -111,6 +119,8 @@ from metabrowser.objects.common import (
     format_utc_timestamp,
 )
 from metabrowser.settings import CONTRIBUTOR_PROFILE_BATCH_SIZE, CONTRIBUTOR_PROFILES_TTL_S
+
+log = logging.getLogger(__name__)
 
 CONTRIBUTORS_ROUTE: Final = "/api/plugin/github/contributors"
 # 20 SHA-256 commit OIDs + 20 logins + flags reach ~2.5 KiB JSON, exceeding the default
@@ -255,6 +265,7 @@ class ContributorsSnapshot:
     pulls_by_login: dict[str, dict[str, int | None]]
     pulls_limited: bool
     recent_pulls: list[dict[str, Any]]
+    alias_digest: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,6 +342,46 @@ def git_id_from_email_hash(email_hash: str) -> str | None:
         return None
     digest = email_hash
     return f"git:{digest[:12]}"
+
+
+def _active_aliases(
+    repository: ListedRepository | None,
+    *,
+    aliases: ResolvedContributorAliases | None = None,
+) -> ResolvedContributorAliases:
+    """Read hashed ``contributor_aliases`` for *repository* without leaking raw emails."""
+    if aliases is not None:
+        return aliases
+    if repository is None:
+        return EMPTY_CONTRIBUTOR_ALIASES
+    repo_slug = f"{repository.owner}/{repository.repo}"
+    try:
+        return configured_contributor_aliases(repo=repo_slug)
+    except (ConfigStorageError, ConfigSettingError) as exc:
+        log.warning("ignoring unreadable contributor_aliases config: %s", type(exc).__name__)
+        return EMPTY_CONTRIBUTOR_ALIASES
+
+
+def _effective_batch_logins(
+    repository: ListedRepository,
+    ask: ContributorsRefreshRequest,
+    *,
+    aliases: ResolvedContributorAliases | None = None,
+) -> tuple[str, ...]:
+    """Merge configured aliased logins into batch refreshes (never altering targeted clicks)."""
+    if ask.is_targeted_login:
+        return ask.logins
+    effective_aliases = _active_aliases(repository, aliases=aliases)
+    if not effective_aliases.by_email_hash:
+        return ask.logins
+    combined: list[str] = list(ask.logins)
+    seen: set[str] = {candidate.casefold() for candidate in combined}
+    for candidate in sorted(effective_aliases.by_email_hash.values(), key=str.casefold):
+        cf = candidate.casefold()
+        if cf not in seen and _STRICT_LOGIN_RE.fullmatch(candidate):
+            seen.add(cf)
+            combined.append(candidate)
+    return tuple(combined)
 
 
 # ── Query & body validation ───────────────────────────────────────────────────
@@ -773,6 +824,7 @@ def _read_snapshot_in_tx(
     login: str | None,
     recent_limit: int,
     forced_reader: str | None = None,
+    aliases: ResolvedContributorAliases = EMPTY_CONTRIBUTOR_ALIASES,
 ) -> ContributorsSnapshot:
     ops = _select_refresh_ops(db, source=source) if version >= 5 else []
     latest_op = _latest_op(ops)
@@ -819,37 +871,9 @@ def _read_snapshot_in_tx(
     attributions_by_git_id: dict[str, str] = {}
     profiles: dict[str, tuple[ContributorProfile, str]] = {}
     canonical_case: dict[str, str] = {}
+    target_cf = login.casefold() if login is not None else None
 
     if version >= 8 and active_reader is not None:
-        if login is not None:
-            attr_rows = db.execute(
-                "SELECT oid, login, email_hash, status, resolved_at "
-                "FROM commit_attributions "
-                "WHERE reader = ? AND login = ? COLLATE NOCASE AND source = ? "
-                "ORDER BY resolved_at DESC, oid ASC",
-                (active_reader, login, source),
-            ).fetchall()
-        else:
-            attr_rows = db.execute(
-                "SELECT oid, login, email_hash, status, resolved_at "
-                "FROM commit_attributions "
-                "WHERE reader = ? AND source = ? "
-                "ORDER BY resolved_at DESC, oid ASC",
-                (active_reader, source),
-            ).fetchall()
-        for oid, attr_login, email_hash, status, _resolved_at in attr_rows:
-            if not isinstance(oid, str) or not isinstance(status, str):
-                continue
-            if status == "resolved" and isinstance(attr_login, str) and attr_login:
-                attributions_by_oid[oid] = attr_login
-                canonical_case.setdefault(attr_login.casefold(), attr_login)
-                if isinstance(email_hash, str):
-                    git_id = git_id_from_email_hash(email_hash)
-                    if git_id is not None and git_id not in attributions_by_git_id:
-                        attributions_by_git_id[git_id] = attr_login
-            elif status == "unlinked" and login is None:
-                attributions_by_oid[oid] = None
-
         if login is not None:
             profile_rows = db.execute(
                 "SELECT login, payload_json, fetched_at "
@@ -879,6 +903,78 @@ def _read_snapshot_in_tx(
                 continue
             profiles[profile.login] = (profile, fetched_at)
             canonical_case[profile.login.casefold()] = profile.login
+
+        if login is not None:
+            alias_hashes = sorted(
+                h
+                for h, alias_login in aliases.by_email_hash.items()
+                if alias_login.casefold() == target_cf
+            )
+            attr_rows = db.execute(
+                "SELECT oid, login, email_hash, status, resolved_at "
+                "FROM commit_attributions "
+                "WHERE reader = ? AND login = ? COLLATE NOCASE AND source = ? "
+                "ORDER BY resolved_at DESC, oid ASC",
+                (active_reader, login, source),
+            ).fetchall()
+            if alias_hashes:
+                placeholders = ",".join("?" for _ in alias_hashes)
+                alias_attr_rows = db.execute(
+                    "SELECT oid, login, email_hash, status, resolved_at "
+                    "FROM commit_attributions "
+                    f"WHERE reader = ? AND source = ? AND email_hash IN ({placeholders}) "
+                    "ORDER BY resolved_at DESC, oid ASC",
+                    (active_reader, source, *alias_hashes),
+                ).fetchall()
+                seen_oids = {row[0] for row in attr_rows}
+                for extra_row in alias_attr_rows:
+                    if extra_row[0] not in seen_oids:
+                        seen_oids.add(extra_row[0])
+                        attr_rows.append(extra_row)
+        else:
+            attr_rows = db.execute(
+                "SELECT oid, login, email_hash, status, resolved_at "
+                "FROM commit_attributions "
+                "WHERE reader = ? AND source = ? "
+                "ORDER BY resolved_at DESC, oid ASC",
+                (active_reader, source),
+            ).fetchall()
+        for oid, attr_login, email_hash, status, _resolved_at in attr_rows:
+            if not isinstance(oid, str) or not isinstance(status, str):
+                continue
+            override_login = (
+                aliases.by_email_hash.get(email_hash) if isinstance(email_hash, str) else None
+            )
+            if override_login is not None:
+                if target_cf is not None and override_login.casefold() != target_cf:
+                    continue
+                canonical_login = canonical_case.get(override_login.casefold(), override_login)
+                attributions_by_oid[oid] = canonical_login
+                canonical_case.setdefault(canonical_login.casefold(), canonical_login)
+                if isinstance(email_hash, str):
+                    git_id = git_id_from_email_hash(email_hash)
+                    if git_id is not None:
+                        attributions_by_git_id[git_id] = canonical_login
+            elif status == "resolved" and isinstance(attr_login, str) and attr_login:
+                if target_cf is not None and attr_login.casefold() != target_cf:
+                    continue
+                canonical_login = canonical_case.get(attr_login.casefold(), attr_login)
+                attributions_by_oid[oid] = canonical_login
+                canonical_case.setdefault(canonical_login.casefold(), canonical_login)
+                if isinstance(email_hash, str):
+                    git_id = git_id_from_email_hash(email_hash)
+                    if git_id is not None and git_id not in attributions_by_git_id:
+                        attributions_by_git_id[git_id] = canonical_login
+            elif status == "unlinked" and login is None:
+                attributions_by_oid[oid] = None
+
+    # Precedence: repo alias > global alias > verified commit_attributions > local Git.
+    for git_id, alias_login in aliases.by_git_id.items():
+        if target_cf is not None and alias_login.casefold() != target_cf:
+            continue
+        canonical_login = canonical_case.get(alias_login.casefold(), alias_login)
+        attributions_by_git_id[git_id] = canonical_login
+        canonical_case.setdefault(canonical_login.casefold(), canonical_login)
 
     pulls_by_login: dict[str, dict[str, int | None]] = {}
     pulls_limited = False
@@ -1042,20 +1138,32 @@ def _read_snapshot_in_tx(
         pulls_by_login=dict(sorted(pulls_by_login.items())),
         pulls_limited=pulls_limited,
         recent_pulls=recent_pulls,
+        alias_digest=aliases.digest,
     )
 
 
-def _empty_snapshot() -> ContributorsSnapshot:
+def _empty_snapshot(
+    aliases: ResolvedContributorAliases = EMPTY_CONTRIBUTOR_ALIASES,
+    *,
+    login: str | None = None,
+) -> ContributorsSnapshot:
+    target_cf = login.casefold() if login is not None else None
+    attributions_by_git_id = {
+        git_id: alias_login
+        for git_id, alias_login in sorted(aliases.by_git_id.items())
+        if target_cf is None or alias_login.casefold() == target_cf
+    }
     return ContributorsSnapshot(
         active_reader=None,
         durable_reader=None,
         durable_stamp=None,
         attributions_by_oid={},
-        attributions_by_git_id={},
+        attributions_by_git_id=attributions_by_git_id,
         profiles={},
         pulls_by_login={},
         pulls_limited=False,
         recent_pulls=[],
+        alias_digest=aliases.digest,
     )
 
 
@@ -1065,10 +1173,12 @@ def read_contributors_snapshot(
     login: str | None = None,
     recent_limit: int = _RECENT_PULLS_DEFAULT_LIMIT,
     reader: str | None = None,
+    aliases: ResolvedContributorAliases | None = None,
 ) -> ContributorsSnapshot:
     """Read contributors data strictly read-only with zero filesystem side effects."""
     if repository is None:
         return _empty_snapshot()
+    effective_aliases = _active_aliases(repository, aliases=aliases)
     return catalog_read_snapshot(
         repository.home,
         repository.slug,
@@ -1081,8 +1191,9 @@ def read_contributors_snapshot(
             login=login,
             recent_limit=recent_limit,
             forced_reader=reader,
+            aliases=effective_aliases,
         ),
-        default=_empty_snapshot(),
+        default=_empty_snapshot(effective_aliases, login=login),
         read_opcodes=_CONTRIBUTOR_READ_OPCODES,
     )
 
@@ -1228,7 +1339,8 @@ def filter_due_targets(
 
 def refresh_wanted(repository: ListedRepository, ask: ContributorsRefreshRequest) -> bool:
     """Whether *ask* needs to contact GitHub now. Blocking, never calls ``gh``."""
-    if not ask.sample_oids and not ask.logins:
+    effective_logins = _effective_batch_logins(repository, ask)
+    if not ask.sample_oids and not effective_logins:
         return False
     if _rate_hold(repository) is not None:
         return False
@@ -1247,7 +1359,7 @@ def refresh_wanted(repository: ListedRepository, ask: ContributorsRefreshRequest
     due_oids, due_logins = filter_due_targets(
         repository,
         sample_oids=ask.sample_oids,
-        logins=ask.logins,
+        logins=effective_logins,
         retry=ask.retry,
         now=now,
     )
@@ -1434,7 +1546,8 @@ async def refresh_contributors(
         retry=retry,
         speculative=speculative,
     )
-    if not ask.sample_oids and not ask.logins:
+    effective_logins = await asyncio.to_thread(_effective_batch_logins, repository, ask)
+    if not ask.sample_oids and not effective_logins:
         return
     if not retry and not await asyncio.to_thread(refresh_wanted, repository, ask):
         return
@@ -1459,7 +1572,7 @@ async def refresh_contributors(
                 filter_due_targets,
                 repository,
                 sample_oids=ask.sample_oids,
-                logins=ask.logins,
+                logins=effective_logins,
                 retry=ask.retry,
                 reader=reader,
             )
@@ -1495,7 +1608,7 @@ async def refresh_contributors(
 
             remaining_logins = tuple(
                 candidate for candidate in due_logins if candidate.casefold() not in profiles_by_cf
-            )
+            )[:CONTRIBUTOR_PROFILE_BATCH_SIZE]
             if remaining_logins:
                 await _check_hold(repository)
                 user_vars: dict[str, str | int | bool | None] = {
@@ -1568,13 +1681,14 @@ def compute_contributors_revision(
     pulls_by_login: Mapping[str, Mapping[str, Any]],
     pulls_limited: bool,
     recent_pulls: Sequence[Mapping[str, Any]],
+    alias_digest: str = "",
 ) -> str:
     """Deterministic SHA-256 hex digest excluding ``fetched_at`` and ``stale``."""
     stable_profiles = {
         login: {k: v for k, v in profile.items() if k not in {"fetched_at", "stale"}}
         for login, profile in sorted(profiles.items())
     }
-    canonical = {
+    canonical: dict[str, Any] = {
         "attributions_by_oid": dict(sorted(attributions_by_oid.items())),
         "attributions_by_git_id": dict(sorted(attributions_by_git_id.items())),
         "profiles": stable_profiles,
@@ -1582,6 +1696,8 @@ def compute_contributors_revision(
         "pulls_limited": pulls_limited,
         "recent_pulls": list(recent_pulls),
     }
+    if alias_digest:
+        canonical["alias_digest"] = alias_digest
     encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -1687,7 +1803,12 @@ def build_contributors_envelope(
         profiles_wire[login_key] = dumped
 
     has_contributor_rows = bool(snapshot.attributions_by_oid or profiles_wire)
-    has_data = bool(has_contributor_rows or snapshot.pulls_by_login or snapshot.recent_pulls)
+    has_data = bool(
+        has_contributor_rows
+        or snapshot.attributions_by_git_id
+        or snapshot.pulls_by_login
+        or snapshot.recent_pulls
+    )
     if not has_data:
         reason = (
             stamp.outcome if stamp is not None and stamp.outcome != "succeeded" else "not_cached"
@@ -1719,6 +1840,7 @@ def build_contributors_envelope(
         pulls_by_login=snapshot.pulls_by_login,
         pulls_limited=snapshot.pulls_limited,
         recent_pulls=snapshot.recent_pulls,
+        alias_digest=snapshot.alias_digest,
     )
     return ContributorsEnvelope(
         state=freshness,
@@ -1763,7 +1885,7 @@ def start_refresh(
     """Start or join the single-flight contributor refresh job in the coordinator."""
     repository, coordinator = view.repository, view.coordinator
     assert repository is not None and coordinator is not None
-    if not ask.sample_oids and not ask.logins:
+    if not ask.sample_oids and not ask.logins and not wanted:
         return "not_due"
     is_targeted = ask.is_targeted_login
     key = (

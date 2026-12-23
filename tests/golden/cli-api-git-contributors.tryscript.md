@@ -96,6 +96,7 @@ status: 200
     "start": null,
     "end": null,
     "unit": "week",
+    "bucket_step": 1,
     "bucket_count": 0
   },
   "timeline": []
@@ -235,6 +236,7 @@ status: 200
     "start": "2024-11-11T00:00:00Z",
     "end": "2024-12-30T00:00:00Z",
     "unit": "week",
+    "bucket_step": 1,
     "bucket_count": 7
   },
   "timeline": [
@@ -417,6 +419,7 @@ status: 200
     "start": "2024-11-11T00:00:00Z",
     "end": "2024-12-30T00:00:00Z",
     "unit": "week",
+    "bucket_step": 1,
     "bucket_count": 7
   },
   "timeline": [
@@ -614,6 +617,7 @@ status: 200
     "start": "2024-12-02T00:00:00Z",
     "end": "2025-01-01T00:00:00Z",
     "unit": "day",
+    "bucket_step": 1,
     "bucket_count": 30
   },
   "timeline": [

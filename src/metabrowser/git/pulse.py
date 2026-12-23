@@ -67,7 +67,18 @@ from metabrowser.git.process import (
 from metabrowser.git.ref_state import ref_state
 from metabrowser.git.repo import RepoContext
 from metabrowser.git.shallow import read_boundary
-from metabrowser.git.wire import is_full_revision
+from metabrowser.git.wire import (
+    contributor_id_for as contributor_id_for,
+)
+from metabrowser.git.wire import (
+    contributor_key as _contributor_key,
+)
+from metabrowser.git.wire import (
+    is_full_revision,
+)
+from metabrowser.git.wire import (
+    is_local_contributor_id as is_local_contributor_id,
+)
 from metabrowser.objects.common import (
     Actor,
     CommitSha,
@@ -124,7 +135,6 @@ _RECENT_COMMIT_FORMAT: Final = _FIELD_SEP.join(("%H", "%P", "%at", "%ct", "%an",
 _RECENT_COMMIT_FIELD_COUNT: Final = 7
 _COAUTHOR_RE: Final = re.compile(r"^(?P<name>.*?)\s*<(?P<email>[^<>]*)>$")
 _CONTRIBUTOR_CURSOR_RE: Final = re.compile(r"\Av1:([0-9a-f]{16}):([1-9][0-9]{0,8})\Z")
-_LOCAL_CONTRIBUTOR_ID_RE: Final = re.compile(r"\Agit:[0-9a-f]{12}\Z")
 MAX_CONTRIBUTOR_DETAIL_IDS: Final[int] = 16
 MAX_CONTRIBUTOR_QUERY_LEN: Final[int] = 200
 _ACTIVE_30D_SECONDS: Final[int] = 30 * 86400
@@ -236,11 +246,6 @@ class StaleContributorsCursorError(ValueError):
     """Raised when an ``after`` cursor names a superseded contributor generation."""
 
 
-def is_local_contributor_id(value: str) -> bool:
-    """Return True iff *value* is a canonical local-Git contributor ID ``git:<12-hex>``."""
-    return bool(_LOCAL_CONTRIBUTOR_ID_RE.match(value))
-
-
 def parse_contributors_cursor(raw: str) -> tuple[str, int]:
     """Decode ``v1:<16-hex-generation>:<positive-offset>``, or raise on malformed input."""
     match = _CONTRIBUTOR_CURSOR_RE.match(raw)
@@ -348,6 +353,7 @@ class PulseCadence(_PulseModel):
     """Commit cadence histogram over the requested window."""
 
     unit: PulseCadenceUnit
+    bucket_step: int = Field(default=1, ge=1)
     buckets: tuple[PulseCadenceBucket, ...] = ()
 
 
@@ -462,6 +468,7 @@ class ContributorAxis(_PulseModel):
     start: UtcTimestamp | None = None
     end: UtcTimestamp | None = None
     unit: PulseCadenceUnit
+    bucket_step: int = Field(default=1, ge=1)
     bucket_count: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
@@ -1085,24 +1092,6 @@ def _parse_git_timestamp(raw: str) -> int:
     return value
 
 
-def _contributor_key(author_name: str, author_email: str) -> str:
-    """Normalized identity key: lowercased email, falling back to lowercased name."""
-    email = author_email.strip().lower()
-    if email:
-        return email
-    name = author_name.strip().lower()
-    if name:
-        return name
-    return "unknown"
-
-
-def contributor_id_for(author_name: str, author_email: str) -> str:
-    """Deterministic local-Git contributor ID ``git:<12-hex>``."""
-    key = _contributor_key(author_name, author_email)
-    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
-    return f"git:{digest}"
-
-
 def is_bot_author(author_name: str, author_email: str) -> bool:
     """Classify automated bot authors conservatively (never matching human surnames)."""
     lower_name = author_name.strip().lower()
@@ -1178,6 +1167,7 @@ class _WindowGrid:
     """Shared bucket grid used verbatim by ``project_pulse`` and ``project_contributors``."""
 
     unit: PulseCadenceUnit
+    bucket_step: int
     buckets: tuple[tuple[int, int], ...]
     cutoff: int | None
     step_s: int | None
@@ -1196,15 +1186,19 @@ def _build_window_grid(
         if total_scanned == 0 or index.first_commit_at is None or index.last_commit_at is None:
             return _WindowGrid(
                 unit=PulseCadenceUnit.week,
+                bucket_step=1,
                 buckets=(),
                 cutoff=None,
                 step_s=None,
                 starts=(),
             )
-        unit, grid = _build_all_cadence_grid(index.first_commit_at, index.last_commit_at)
+        unit, bucket_step, grid = _build_all_cadence_grid(
+            index.first_commit_at, index.last_commit_at
+        )
         buckets = tuple(grid)
         return _WindowGrid(
             unit=unit,
+            bucket_step=bucket_step,
             buckets=buckets,
             cutoff=None,
             step_s=None,
@@ -1215,7 +1209,9 @@ def _build_window_grid(
     cutoff = max(0, now - duration_s)
     unit = PulseCadenceUnit(unit_name)
     if total_scanned == 0:
-        return _WindowGrid(unit=unit, buckets=(), cutoff=cutoff, step_s=step_s, starts=())
+        return _WindowGrid(
+            unit=unit, bucket_step=1, buckets=(), cutoff=cutoff, step_s=step_s, starts=()
+        )
     if now >= duration_s:
         buckets = tuple(
             (cutoff + b * step_s, cutoff + (b + 1) * step_s) for b in range(bucket_count)
@@ -1227,6 +1223,7 @@ def _build_window_grid(
         buckets = tuple((b * step_s, min(now, (b + 1) * step_s)) for b in range(effective_count))
     return _WindowGrid(
         unit=unit,
+        bucket_step=1,
         buckets=buckets,
         cutoff=cutoff,
         step_s=step_s,
@@ -1280,7 +1277,7 @@ def _add_months(year: int, month: int, delta: int) -> tuple[int, int]:
 
 def _build_all_cadence_grid(
     first_ts: int, last_ts: int
-) -> tuple[PulseCadenceUnit, list[tuple[int, int]]]:
+) -> tuple[PulseCadenceUnit, int, list[tuple[int, int]]]:
     """Build compact adaptive ``week`` or ``month`` UTC boundaries covering ``[first_ts, last_ts]``."""
     week_start = _utc_monday_floor(first_ts)
     week_end = _utc_monday_floor(last_ts) + 7 * 86400
@@ -1289,6 +1286,7 @@ def _build_all_cadence_grid(
         step = 7 * 86400
         return (
             PulseCadenceUnit.week,
+            1,
             [
                 (
                     max(0, week_start + i * step),
@@ -1311,7 +1309,7 @@ def _build_all_cadence_grid(
             (_month_start_epoch(cur_year, cur_month), _month_start_epoch(nxt_year, nxt_month))
         )
         cur_year, cur_month = nxt_year, nxt_month
-    return PulseCadenceUnit.month, buckets
+    return PulseCadenceUnit.month, months_per_bucket, buckets
 
 
 def _parse_shortstat(raw: bytes) -> tuple[int, int, int]:
@@ -2303,6 +2301,7 @@ def project_pulse(
 
         cadence = PulseCadence(
             unit=grid.unit,
+            bucket_step=grid.bucket_step,
             buckets=tuple(
                 PulseCadenceBucket(
                     start=format_utc_timestamp(start_s),
@@ -2375,6 +2374,7 @@ def project_pulse(
 
         cadence = PulseCadence(
             unit=grid.unit,
+            bucket_step=grid.bucket_step,
             buckets=tuple(
                 PulseCadenceBucket(
                     start=format_utc_timestamp(start_s),
@@ -2713,6 +2713,7 @@ def project_contributors(
         start=None if n_buckets == 0 else format_utc_timestamp(grid.buckets[0][0]),
         end=None if n_buckets == 0 else format_utc_timestamp(grid.buckets[-1][1]),
         unit=grid.unit,
+        bucket_step=grid.bucket_step,
         bucket_count=n_buckets,
     )
 

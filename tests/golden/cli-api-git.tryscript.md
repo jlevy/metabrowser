@@ -123,7 +123,8 @@ status: 200
       ],
       "author": {
         "name": "Test",
-        "email": "test@example.com"
+        "email": "test@example.com",
+        "contributor_id": "git:973dfe463ec8"
       },
       "authored_at": 1577836800.0,
       "committed_at": 1577836800.0,
@@ -151,7 +152,8 @@ status: 200
       "parent_ids": [],
       "author": {
         "name": "Test",
-        "email": "test@example.com"
+        "email": "test@example.com",
+        "contributor_id": "git:973dfe463ec8"
       },
       "authored_at": 1577836800.0,
       "committed_at": 1577836800.0,
@@ -196,7 +198,8 @@ status: 200
     ],
     "author": {
       "name": "Test",
-      "email": "test@example.com"
+      "email": "test@example.com",
+      "contributor_id": "git:973dfe463ec8"
     },
     "authored_at": 1577836800.0,
     "committed_at": 1577836800.0,

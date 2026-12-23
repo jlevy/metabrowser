@@ -1985,3 +1985,208 @@ def test_parse_helpers_edge_cases() -> None:
         parse_user_profiles(
             {}, requested_logins=("octocat",), expected_login=READER, fetched_at=STAMP
         )
+
+
+def _write_config_aliases(cfg_dir: Path, body: str) -> Path:
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        cfg_dir.chmod(0o700)
+    path = cfg_dir / "config.yml"
+    path.write_text(
+        "softschema:\n"
+        "  contract: metabrowser.config:ApplicationConfig/v1\n"
+        "  envelope: config\n"
+        "  status: permissive\n"
+        "config:\n"
+        "  format: f01\n"
+        "  written_by: 0.19.0\n"
+        "  upgrades: []\n" + body,
+        encoding="utf-8",
+    )
+    if os.name == "posix":
+        path.chmod(0o600)
+    return path
+
+
+def test_contributor_aliases_precedence_etag_invalidation_batch_refresh_and_privacy(
+    pull_origin: Origin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    cfg_dir = tmp_path / "config"
+    checkout = clone_checkout(pull_origin, tmp_path / "checkout")
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
+
+    email_override = "verified-author@private-corp.example"
+    email_unlinked = "legacy-unlinked@private-corp.example"
+    email_config_only = "offline-only@private-corp.example"
+    email_verified_only = "plain-verified@example.com"
+
+    git_override = contributor_id_for("Override", email_override)
+    git_unlinked = contributor_id_for("Legacy", email_unlinked)
+    git_config_only = contributor_id_for("Offline", email_config_only)
+    git_verified_only = contributor_id_for("Verified", email_verified_only)
+
+    # 1. Even with zero SQLite cache on disk, config aliases still surface on GET as stale.
+    _write_config_aliases(
+        cfg_dir,
+        "  contributor_aliases:\n"
+        "    global:\n"
+        f"      {email_override}: global-override\n"
+        f"      {email_unlinked}: unlinked-rescued\n"
+        f"      {email_config_only}: offline-user\n"
+        "    repos:\n"
+        "      Octo/Demo:\n"
+        f"        {email_override}: repo-override\n",
+    )
+
+    users = {
+        "repo-override": contributor_user_node("repo-override", name="Repo Override"),
+        "unlinked-rescued": contributor_user_node("unlinked-rescued", name="Unlinked Rescued"),
+        "offline-user": contributor_user_node("offline-user", name="Offline User"),
+        "verified-user": contributor_user_node("verified-user", name="Verified User"),
+        "old-verified": contributor_user_node("old-verified", name="Old Verified"),
+    }
+    _gh(
+        tmp_path,
+        monkeypatch,
+        contributor_profiles_entries(pull_origin, users=users),
+    )
+
+    with _serving(checkout) as client:
+        cold = client.get(CONTRIBUTORS_ROUTE)
+        assert cold.status_code == 200
+        cold_body = cold.json()
+        assert cold_body["state"] == "stale"
+        assert cold_body["attributions_by_git_id"] == {
+            git_override: "repo-override",
+            git_unlinked: "unlinked-rescued",
+            git_config_only: "offline-user",
+        }
+        assert cold_body["revision"] is not None
+        cold_etag = cold.headers["etag"]
+        assert (
+            client.get(CONTRIBUTORS_ROUTE, headers={"if-none-match": cold_etag}).status_code == 304
+        )
+
+        # Zero raw personal emails anywhere in HTTP wire JSON or headers!
+        for raw_email in (email_override, email_unlinked, email_config_only):
+            assert raw_email not in cold.text
+            assert raw_email not in cold_etag
+
+        # 2. Seed SQLite commit_attributions:
+        #    - OID_ALICE has verified login "old-verified" for email_override -> repo alias MUST win!
+        #    - OID_UNLINKED is status="unlinked" for email_unlinked -> global alias MUST rescue it!
+        #    - OID_ALICE_2 has verified login "verified-user" -> stays "verified-user"!
+        build_empty_home(home)
+        _stage_and_publish_source(home, SOURCE, opened=False)
+        repo = ListedRepository(home, SOURCE.slug, "octo", "demo")
+        publish_contributors(
+            repo,
+            reader=f"gh:{READER}",
+            attributions=[
+                CommitAttributionWrite(
+                    oid=OID_ALICE,
+                    login="old-verified",
+                    email_hash=hash_email(email_override),
+                    status="resolved",
+                    resolved_at=STAMP,
+                ),
+                CommitAttributionWrite(
+                    oid=OID_UNLINKED,
+                    login=None,
+                    email_hash=hash_email(email_unlinked),
+                    status="unlinked",
+                    resolved_at=STAMP,
+                ),
+                CommitAttributionWrite(
+                    oid=OID_ALICE_2,
+                    login="verified-user",
+                    email_hash=hash_email(email_verified_only),
+                    status="resolved",
+                    resolved_at=STAMP,
+                ),
+            ],
+            profiles=[],
+            stamp=PullRefreshStamp(outcome="succeeded", at=STAMP, reader=f"gh:{READER}"),
+        )
+
+        # Unscoped GET applies exact precedence: repo > global > verified > local Git.
+        r1 = client.get(CONTRIBUTORS_ROUTE)
+        assert r1.status_code == 200
+        body1 = r1.json()
+        assert body1["attributions_by_oid"] == {
+            OID_ALICE: "repo-override",
+            OID_UNLINKED: "unlinked-rescued",
+            OID_ALICE_2: "verified-user",
+        }
+        assert body1["attributions_by_git_id"] == {
+            git_override: "repo-override",
+            git_unlinked: "unlinked-rescued",
+            git_config_only: "offline-user",
+            git_verified_only: "verified-user",
+        }
+
+        # Targeted ?login= queries respect alias overrides too:
+        # old-verified must NOT claim OID_ALICE; repo-override MUST claim OID_ALICE!
+        r_old = client.get(f"{CONTRIBUTORS_ROUTE}?login=old-verified").json()
+        assert OID_ALICE not in r_old["attributions_by_oid"]
+        assert git_override not in r_old["attributions_by_git_id"]
+
+        r_new = client.get(f"{CONTRIBUTORS_ROUTE}?login=repo-override").json()
+        assert r_new["attributions_by_oid"] == {OID_ALICE: "repo-override"}
+        assert r_new["attributions_by_git_id"] == {git_override: "repo-override"}
+
+        # 3. POST batch contributors-refresh fetches GitHub profiles for aliased logins too!
+        refresh = client.post(
+            "/api/plugin/github/contributors-refresh",
+            json={},
+            headers={"origin": "http://testserver"},
+        )
+        assert refresh.status_code == 202
+        assert refresh.json()["refresh"] == "started"
+        settled = _wait_for_settle(client)
+        assert "repo-override" in settled["profiles"]
+        assert "unlinked-rescued" in settled["profiles"]
+        assert "offline-user" in settled["profiles"]
+        assert settled["profiles"]["repo-override"]["name"] == "Repo Override"
+
+        # Verify SQLite holds zero raw personal emails.
+        db_bytes = _catalog_path(repo).read_bytes()
+        for raw_email in (email_override, email_unlinked, email_config_only):
+            assert raw_email.encode("utf-8") not in db_bytes
+
+        # 4. Changing config.yml immediately invalidates ETag (304 -> 200) and updates revision!
+        etag_before = client.get(CONTRIBUTORS_ROUTE).headers["etag"]
+        assert (
+            client.get(CONTRIBUTORS_ROUTE, headers={"if-none-match": etag_before}).status_code
+            == 304
+        )
+
+        _write_config_aliases(
+            cfg_dir,
+            "  contributor_aliases:\n"
+            "    global:\n"
+            f"      {email_override}: global-override\n"
+            f"      {email_unlinked}: unlinked-rescued\n",
+        )
+        r_after = client.get(CONTRIBUTORS_ROUTE, headers={"if-none-match": etag_before})
+        assert r_after.status_code == 200
+        assert r_after.headers["etag"] != etag_before
+        body_after = r_after.json()
+        assert body_after["revision"] != settled["revision"]
+        # With repo override removed, global alias now wins for email_override!
+        assert body_after["attributions_by_oid"][OID_ALICE] == "global-override"
+        assert body_after["attributions_by_git_id"][git_override] == "global-override"
+        assert git_config_only not in body_after["attributions_by_git_id"]
+
+        # 5. Broken config.yml degrades gracefully on GET rather than returning 500.
+        _write_config_aliases(
+            cfg_dir,
+            "  contributor_aliases:\n    global:\n      not-an-email: '@broken'\n",
+        )
+        r_degraded = client.get(CONTRIBUTORS_ROUTE)
+        assert r_degraded.status_code == 200
+        degraded_body = r_degraded.json()
+        assert degraded_body["attributions_by_oid"][OID_ALICE] == "old-verified"

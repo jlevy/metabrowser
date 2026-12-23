@@ -33,6 +33,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import logging
 import re
 import sqlite3
 import urllib.parse
@@ -117,6 +118,13 @@ from metabrowser.builtin_plugins.github.repository_snapshot import (
 )
 from metabrowser.cache.locks import run_lock_section
 from metabrowser.commit_ids import short_commit
+from metabrowser.config_file import (
+    EMPTY_CONTRIBUTOR_ALIASES,
+    ConfigSettingError,
+    ConfigStorageError,
+    ResolvedContributorAliases,
+    configured_contributor_aliases,
+)
 from metabrowser.diff.markdown_projection_worker import InertRenderRefused
 from metabrowser.git.wire import is_full_revision
 from metabrowser.http_caching import build_scoped_etag
@@ -152,6 +160,8 @@ from metabrowser.updates.registry import (
     UpdateSourceRequest,
     UpdateSourceResult,
 )
+
+log = logging.getLogger(__name__)
 
 ACTIVITY_ROUTE: Final = "/api/plugin/github/activity"
 REPO_ACTIVITY_FRESH_FOR_S: Final[float] = REPO_ACTIVITY_TTL_S
@@ -360,6 +370,7 @@ class ActivitySnapshot:
     actor_map: dict[str, Actor]
     actor_aliases: dict[str, frozenset[str]]
     profiles_by_cf: dict[str, ContributorProfile]
+    alias_digest: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1083,8 +1094,50 @@ def _read_repo_metadata_in_tx(
     )
 
 
+def _active_aliases(
+    repository: ListedRepository | None,
+    *,
+    aliases: ResolvedContributorAliases | None = None,
+) -> ResolvedContributorAliases:
+    if aliases is not None:
+        return aliases
+    if repository is None:
+        return EMPTY_CONTRIBUTOR_ALIASES
+    repo_slug = f"{repository.owner}/{repository.repo}"
+    try:
+        return configured_contributor_aliases(repo=repo_slug)
+    except (ConfigStorageError, ConfigSettingError) as exc:
+        log.warning("ignoring unreadable contributor_aliases config: %s", type(exc).__name__)
+        return EMPTY_CONTRIBUTOR_ALIASES
+
+
+def _project_actor_maps(
+    effective_by_git_id: Mapping[str, str],
+    profiles_by_cf: Mapping[str, ContributorProfile],
+) -> tuple[dict[str, Actor], dict[str, frozenset[str]]]:
+    actor_map: dict[str, Actor] = {}
+    aliases_mut: dict[str, set[str]] = {}
+    for git_id, raw_login in sorted(effective_by_git_id.items()):
+        profile = profiles_by_cf.get(raw_login.casefold())
+        canonical_login = profile.login if profile is not None else raw_login
+        actor_map[git_id] = Actor(
+            name=(profile.name or canonical_login) if profile is not None else canonical_login,
+            login=canonical_login,
+            avatar_url=avatar_url(profile.avatar_url) if profile is not None else None,
+            is_bot=(profile.is_bot if profile is not None else canonical_login.endswith("[bot]")),
+            contributor_id=f"gh:{canonical_login}",
+        )
+        aliases_mut.setdefault(f"gh:{canonical_login}", set()).add(git_id)
+    actor_aliases = {key: frozenset(values) for key, values in sorted(aliases_mut.items())}
+    return actor_map, actor_aliases
+
+
 def _read_contributors_in_tx(
-    db: sqlite3.Connection, *, reader: str, source: str
+    db: sqlite3.Connection,
+    *,
+    reader: str,
+    source: str,
+    aliases: ResolvedContributorAliases = EMPTY_CONTRIBUTOR_ALIASES,
 ) -> tuple[dict[str, Actor], dict[str, frozenset[str]], dict[str, ContributorProfile]]:
     profiles_by_cf: dict[str, ContributorProfile] = {}
     for (payload_json,) in db.execute(
@@ -1103,8 +1156,7 @@ def _read_contributors_in_tx(
             continue
         profiles_by_cf[profile.login.casefold()] = profile
 
-    actor_map: dict[str, Actor] = {}
-    aliases_mut: dict[str, set[str]] = {}
+    effective_by_git_id: dict[str, str] = {}
     for attr_login, email_hash in db.execute(
         "SELECT login, email_hash FROM commit_attributions "
         "WHERE reader = ? AND source = ? AND status = 'resolved' "
@@ -1117,22 +1169,14 @@ def _read_contributors_in_tx(
         git_id = git_id_from_email_hash(email_hash)
         if git_id is None:
             continue
-        profile = profiles_by_cf.get(attr_login.casefold())
-        canonical_login = profile.login if profile is not None else attr_login
-        if git_id not in actor_map:
-            actor_map[git_id] = Actor(
-                name=(profile.name or canonical_login) if profile is not None else canonical_login,
-                login=canonical_login,
-                avatar_url=avatar_url(profile.avatar_url) if profile is not None else None,
-                is_bot=(
-                    profile.is_bot if profile is not None else canonical_login.endswith("[bot]")
-                ),
-                contributor_id=f"gh:{canonical_login}",
-            )
-        aliases_mut.setdefault(f"gh:{canonical_login}", set()).add(git_id)
+        effective_by_git_id.setdefault(git_id, attr_login)
 
-    actor_aliases = {key: frozenset(values) for key, values in sorted(aliases_mut.items())}
-    return dict(sorted(actor_map.items())), actor_aliases, profiles_by_cf
+    # Precedence: repo alias > global alias > verified commit_attributions > local Git.
+    for git_id, alias_login in aliases.by_git_id.items():
+        effective_by_git_id[git_id] = alias_login
+
+    actor_map, actor_aliases = _project_actor_maps(effective_by_git_id, profiles_by_cf)
+    return actor_map, actor_aliases, profiles_by_cf
 
 
 def _window_since_s(window: UpdatesWindow, now_s: int) -> int | None:
@@ -1142,7 +1186,12 @@ def _window_since_s(window: UpdatesWindow, now_s: int) -> int | None:
     return max(0, now_s - duration)
 
 
-def _empty_snapshot() -> ActivitySnapshot:
+def _empty_snapshot(
+    aliases: ResolvedContributorAliases = EMPTY_CONTRIBUTOR_ALIASES,
+) -> ActivitySnapshot:
+    actor_map, actor_aliases = (
+        _project_actor_maps(aliases.by_git_id, {}) if aliases.by_git_id else ({}, {})
+    )
     return ActivitySnapshot(
         active_reader=None,
         activity_row=None,
@@ -1160,9 +1209,10 @@ def _empty_snapshot() -> ActivitySnapshot:
         releases_total=None,
         open_issues=None,
         metadata_revision="",
-        actor_map={},
-        actor_aliases={},
+        actor_map=actor_map,
+        actor_aliases=actor_aliases,
         profiles_by_cf={},
+        alias_digest=aliases.digest,
     )
 
 
@@ -1177,6 +1227,7 @@ def _read_snapshot_in_tx(
     include_open_health: bool,
     include_contributors: bool,
     forced_reader: str | None = None,
+    aliases: ResolvedContributorAliases = EMPTY_CONTRIBUTOR_ALIASES,
 ) -> ActivitySnapshot:
     now_dt = pull_list.utc_now()
     all_rows = _select_all_rows(db, source=source) if version >= 5 else []
@@ -1240,10 +1291,13 @@ def _read_snapshot_in_tx(
     actor_map: dict[str, Actor] = {}
     actor_aliases: dict[str, frozenset[str]] = {}
     profiles_by_cf: dict[str, ContributorProfile] = {}
-    if include_contributors and version >= 8 and active_reader is not None:
-        actor_map, actor_aliases, profiles_by_cf = _read_contributors_in_tx(
-            db, reader=active_reader, source=source
-        )
+    if include_contributors:
+        if version >= 8 and active_reader is not None:
+            actor_map, actor_aliases, profiles_by_cf = _read_contributors_in_tx(
+                db, reader=active_reader, source=source, aliases=aliases
+            )
+        elif aliases.by_git_id:
+            actor_map, actor_aliases = _project_actor_maps(aliases.by_git_id, {})
 
     pulls_available = False
     pulls_degraded = False
@@ -1364,6 +1418,7 @@ def _read_snapshot_in_tx(
         actor_map=actor_map,
         actor_aliases=actor_aliases,
         profiles_by_cf=profiles_by_cf,
+        alias_digest=aliases.digest if include_contributors else "",
     )
 
 
@@ -1374,10 +1429,16 @@ def read_activity_snapshot(
     include_open_health: bool = True,
     include_contributors: bool = False,
     reader: str | None = None,
+    aliases: ResolvedContributorAliases | None = None,
 ) -> ActivitySnapshot:
     """Read activity, pulls velocity, metadata releases, and optional contributor maps in ONE RO snapshot."""
     if repository is None:
         return _empty_snapshot()
+    effective_aliases = (
+        _active_aliases(repository, aliases=aliases)
+        if include_contributors
+        else EMPTY_CONTRIBUTOR_ALIASES
+    )
     return catalog_read_snapshot(
         repository.home,
         repository.slug,
@@ -1391,8 +1452,9 @@ def read_activity_snapshot(
             include_open_health=include_open_health,
             include_contributors=include_contributors,
             forced_reader=reader,
+            aliases=effective_aliases,
         ),
-        default=_empty_snapshot(),
+        default=_empty_snapshot(effective_aliases),
         read_opcodes=ACTIVITY_READ_OPCODES,
     )
 
@@ -2316,6 +2378,16 @@ def _short_token(prefix: str, payload: object) -> str:
     return f"{prefix}:{hashlib.sha256(encoded).hexdigest()[:16]}"
 
 
+def _actor_token(snap: ActivitySnapshot) -> str:
+    payload: dict[str, Any] = {
+        "map": {k: v.model_dump(mode="json") for k, v in snap.actor_map.items()},
+        "aliases": {k: sorted(v) for k, v in snap.actor_aliases.items()},
+    }
+    if snap.alias_digest:
+        payload["alias_digest"] = snap.alias_digest
+    return _short_token("actors", payload)
+
+
 class PullRequestsUpdateSource:
     """``pull-requests`` source for ``GET /api/updates`` backed by cached WAL ``pulls`` + contributor maps."""
 
@@ -2332,13 +2404,7 @@ class PullRequestsUpdateSource:
 
     async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
         snap = await self._shared.read(query)
-        actor_token = _short_token(
-            "actors",
-            {
-                "map": {k: v.model_dump(mode="json") for k, v in snap.actor_map.items()},
-                "aliases": {k: sorted(v) for k, v in snap.actor_aliases.items()},
-            },
-        )
+        actor_token = _actor_token(snap)
         if snap.pulls_degraded:
             return UpdateSourceResult(
                 coverage=SourceCoverage(id=self.id, state="failed", reason="query_interrupted"),
@@ -2969,13 +3035,7 @@ class GithubActivityUpdateSource:
                 stamp.outcome if (stamp is not None and stamp.outcome != "succeeded") else "stale"
             )
 
-        actor_token = _short_token(
-            "actors",
-            {
-                "map": {k: v.model_dump(mode="json") for k, v in snap.actor_map.items()},
-                "aliases": {k: sorted(v) for k, v in snap.actor_aliases.items()},
-            },
-        )
+        actor_token = _actor_token(snap)
         activity_rev = snap.activity_row.revision if snap.activity_row is not None else ""
         token = _short_token(
             "gh-activity",
