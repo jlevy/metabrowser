@@ -111,10 +111,12 @@ cache: ok: the cache directory is private and writable
   directory: [SANDBOX]/cache
   source: METABROWSER_CACHE_DIR
   free space: [FREE]
-event_log: ok: no event log is written yet; the first server creates its directory
+event_log: ok: this environment allows event logging; no saved event-log directory exists yet
   directory: /tmp/metabrowser-doctor-golden-never-created/state/events
   source: METABROWSER_STATE_DIR
-  not recorded: a server whose folder is the events directory or inside it writes no log, so that browsing the log does not change it; every other server writes one
+  policy: enabled (default)
+  not recorded: a server whose folder is the events directory or inside it suppresses event logging so browsing the log does not change it; an ancestor folder suppresses only requests for the log's own files
+  scope: this process's environment and saved storage; does not observe a running server
 ? 0
 ```
 
@@ -339,7 +341,7 @@ $ metab --doctor --json
       "id": "event_log",
       "title": "Event log",
       "state": "ok",
-      "summary": "no event log is written yet; the first server creates its directory",
+      "summary": "this environment allows event logging; no saved event-log directory exists yet",
       "details": [
         {
           "name": "directory",
@@ -350,8 +352,16 @@ $ metab --doctor --json
           "value": "METABROWSER_STATE_DIR"
         },
         {
+          "name": "policy",
+          "value": "enabled (default)"
+        },
+        {
           "name": "not recorded",
-          "value": "a server whose folder is the events directory or inside it writes no log, so that browsing the log does not change it; every other server writes one"
+          "value": "a server whose folder is the events directory or inside it suppresses event logging so browsing the log does not change it; an ancestor folder suppresses only requests for the log's own files"
+        },
+        {
+          "name": "scope",
+          "value": "this process's environment and saved storage; does not observe a running server"
         }
       ],
       "remedy": null
@@ -419,10 +429,12 @@ cache: problem: the cache directory does not exist, and metab cannot create it: 
   source: METABROWSER_CACHE_DIR
   free space: [FREE]
   fix: Create it with mode 700 yourself, or set METABROWSER_CACHE_DIR to a private directory you own.
-event_log: ok: no event log is written yet; the first server creates its directory
+event_log: ok: this environment allows event logging; no saved event-log directory exists yet
   directory: /tmp/metabrowser-doctor-golden-never-created/state/events
   source: METABROWSER_STATE_DIR
-  not recorded: a server whose folder is the events directory or inside it writes no log, so that browsing the log does not change it; every other server writes one
+  policy: enabled (default)
+  not recorded: a server whose folder is the events directory or inside it suppresses event logging so browsing the log does not change it; an ancestor folder suppresses only requests for the log's own files
+  scope: this process's environment and saved storage; does not observe a running server
 ? 1
 ```
 
@@ -577,10 +589,12 @@ cache: ok: the cache directory is private and writable
   directory: [SANDBOX]/cache
   source: METABROWSER_CACHE_DIR
   free space: [FREE]
-event_log: ok: no event log is written yet; the first server creates its directory
+event_log: ok: this environment allows event logging; no saved event-log directory exists yet
   directory: /tmp/metabrowser-doctor-golden-never-created/state/events
   source: METABROWSER_STATE_DIR
-  not recorded: a server whose folder is the events directory or inside it writes no log, so that browsing the log does not change it; every other server writes one
+  policy: enabled (default)
+  not recorded: a server whose folder is the events directory or inside it suppresses event logging so browsing the log does not change it; an ancestor folder suppresses only requests for the log's own files
+  scope: this process's environment and saved storage; does not observe a running server
 ? 1
 ```
 
@@ -815,7 +829,7 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab --doct
       "id": "event_log",
       "title": "Event log",
       "state": "ok",
-      "summary": "no event log is written yet; the first server creates its directory",
+      "summary": "this environment allows event logging; no saved event-log directory exists yet",
       "details": [
         {
           "name": "directory",
@@ -826,8 +840,16 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab --doct
           "value": "METABROWSER_STATE_DIR"
         },
         {
+          "name": "policy",
+          "value": "enabled (default)"
+        },
+        {
           "name": "not recorded",
-          "value": "a server whose folder is the events directory or inside it writes no log, so that browsing the log does not change it; every other server writes one"
+          "value": "a server whose folder is the events directory or inside it suppresses event logging so browsing the log does not change it; an ancestor folder suppresses only requests for the log's own files"
+        },
+        {
+          "name": "scope",
+          "value": "this process's environment and saved storage; does not observe a running server"
         }
       ],
       "remedy": null
@@ -844,24 +866,27 @@ the setting that turned it off and the step that undoes it.
 It is a warning, not a problem: a folder is served without a log.
 
 ```console
-$ METABROWSER_EVENT_LOG=0 METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A3 '^event_log:' doctor.txt
+$ METABROWSER_EVENT_LOG=0 METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A5 '^event_log:' doctor.txt
 exit: 0
-event_log: warning: METABROWSER_EVENT_LOG turns the event log off, so no latency or failure is recorded
+event_log: warning: METABROWSER_EVENT_LOG disables structured event logging in this environment; Doctor does not observe running servers
   directory: /tmp/metabrowser-doctor-golden-never-created/state/events
   source: METABROWSER_STATE_DIR
-  fix: Unset METABROWSER_EVENT_LOG, or set it to 1.
+  policy: disabled (environment)
+  scope: this process's environment and saved storage; does not observe a running server
+  fix: Unset METABROWSER_EVENT_LOG, or set it to 1, then restart the server.
 ? 0
 ```
 
 ## Test: a state directory that cannot be created is a warning
 
 ```console
-$ METABROWSER_STATE_DIR=/nonexistent/metabrowser-doctor-golden/state METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A4 '^event_log:' doctor.txt
+$ METABROWSER_STATE_DIR=/nonexistent/metabrowser-doctor-golden/state METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A5 '^event_log:' doctor.txt
 exit: 0
 event_log: warning: the event log's directory does not exist, and metab cannot create it: / is not writable by this user
   directory: /nonexistent/metabrowser-doctor-golden/state/events
   source: METABROWSER_STATE_DIR
-  not recorded: a server whose folder is the events directory or inside it writes no log, so that browsing the log does not change it; every other server writes one
+  policy: enabled (default)
+  not recorded: a server whose folder is the events directory or inside it suppresses event logging so browsing the log does not change it; an ancestor folder suppresses only requests for the log's own files
   fix: Create the state directory with mode 700 yourself, or set METABROWSER_STATE_DIR to a private directory you own.
 ? 0
 ```
@@ -869,13 +894,15 @@ event_log: warning: the event log's directory does not exist, and metab cannot c
 ## Test: the events directory a server has written counts its segments
 
 ```console
-$ mkdir -m 700 state state/events && touch state/events/events-20260101T000000Z-p1-000.jsonl && METABROWSER_STATE_DIR=$PWD/state METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A4 '^event_log:' doctor.txt
+$ mkdir -m 700 state state/events && touch state/events/events-20260101T000000Z-p1-000.jsonl && METABROWSER_STATE_DIR=$PWD/state METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A6 '^event_log:' doctor.txt
 exit: 0
-event_log: ok: a server writes an event log here
+event_log: ok: this environment allows event logging and saved storage exists here; Doctor does not check whether a live server is recording
   directory: [SANDBOX]/state/events
   source: METABROWSER_STATE_DIR
-  not recorded: a server whose folder is the events directory or inside it writes no log, so that browsing the log does not change it; every other server writes one
+  policy: enabled (default)
+  not recorded: a server whose folder is the events directory or inside it suppresses event logging so browsing the log does not change it; an ancestor folder suppresses only requests for the log's own files
   segments: 1
+  scope: this process's environment and saved storage; does not observe a running server
 ? 0
 ```
 

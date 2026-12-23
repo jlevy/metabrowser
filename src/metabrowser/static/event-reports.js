@@ -730,11 +730,57 @@
   const number = (value) => (typeof value === "number" && Number.isFinite(value) ? value : null);
 
   /**
+   * @param {unknown} value
+   * @returns {MetabrowserEventLogHealth | null}
+   */
+  function readHealth(value) {
+    const raw = record(value);
+    if (Object.keys(raw).length === 0) {
+      return null;
+    }
+    const role = raw.role === "served" || raw.role === "one_shot" ? raw.role : null;
+    const policy =
+      raw.policy === "enabled" ||
+      raw.policy === "disabled" ||
+      raw.policy === "suppressed" ||
+      raw.policy === "startup_failed"
+        ? raw.policy
+        : null;
+    const policySource =
+      raw.policy_source === "default" ||
+      raw.policy_source === "environment" ||
+      raw.policy_source === "served_directory" ||
+      raw.policy_source === "startup"
+        ? raw.policy_source
+        : null;
+    const writer =
+      raw.writer === "recording" ||
+      raw.writer === "paused" ||
+      raw.writer === "unavailable" ||
+      raw.writer === "not_started"
+        ? raw.writer
+        : null;
+    if (role === null || policy === null || policySource === null || writer === null) {
+      return null;
+    }
+    return {
+      role,
+      policy,
+      policy_source: policySource,
+      writer,
+      segment: typeof raw.segment === "string" ? raw.segment : null,
+      reason: typeof raw.reason === "string" ? raw.reason : null,
+      last_error: typeof raw.last_error === "string" ? raw.last_error : null,
+      retry_in_s: number(raw.retry_in_s),
+    };
+  }
+
+  /**
    * What the Details panel says, from the answers of `/api/event-log/failures` and
-   * `/api/event-log?client=<page>`: what the server is still running, the failures by
-   * cause with their addresses and latest calls, the last probe of GitHub, and the
-   * page's own slow, failed, or unfinished records. Either answer may be null, when its
-   * request failed.
+   * `/api/event-log?client=<page>`: this server's writer health (separate from saved
+   * files), what the server is still running, the failures by cause with their addresses
+   * and latest calls, the last probe of GitHub, and the page's own slow, failed, or
+   * unfinished records. Either answer may be null, when its request failed.
    *
    * @param {unknown} failures
    * @param {unknown} pageLog
@@ -823,10 +869,44 @@
           ts: words(event.ts),
         };
       });
-    const absent = failed.state === "absent" && logged.state === "absent";
+    const health = readHealth(logged.health) ?? readHealth(failed.health);
+    /** @type {MetabrowserEventDetails["storage"]} */
+    const storage =
+      failed.state === "absent" && logged.state === "absent"
+        ? "absent"
+        : logged.state === "present" || failed.state === "present"
+          ? "present"
+          : "unknown";
+    /** @type {MetabrowserEventDetails["log"]} */
+    let logState;
+    /** @type {string | null} */
+    let reason = null;
+    if (failures === null && pageLog === null) {
+      logState = "unreadable";
+    } else if (health !== null) {
+      if (health.role === "one_shot") {
+        logState = storage === "absent" ? "absent" : "present";
+        reason = health.reason;
+      } else if (health.policy === "disabled" || health.policy === "suppressed") {
+        logState = "off";
+        reason = health.reason;
+      } else if (health.policy === "startup_failed" || health.writer === "unavailable") {
+        logState = "unavailable";
+        reason = health.reason ?? health.last_error;
+      } else if (health.writer === "paused") {
+        logState = "paused";
+        reason = health.last_error ?? health.reason;
+      } else {
+        logState = "present";
+      }
+    } else {
+      logState = storage === "absent" ? "absent" : "present";
+    }
     return {
-      log: absent ? "absent" : failures === null && pageLog === null ? "unreadable" : "present",
-      reason: null,
+      log: logState,
+      reason,
+      health,
+      storage,
       running,
       causes,
       failures: number(failed.failures) ?? 0,
@@ -882,22 +962,95 @@
   function detailLines(details) {
     /** @type {Array<{heading: string, items: string[]}>} */
     const parts = [];
-    if (details.log === "off") {
+    if (details.log === "unreadable") {
       return [
         {
-          heading: "The event log is off on this server",
+          heading: "The event log could not be read",
           items: [
-            "Nothing this server does is recorded, so there is nothing to show here.",
-            ...(details.reason ? [`Why: ${details.reason}`] : []),
+            "The status routes did not answer, so this server’s event logging health is unknown.",
           ],
         },
       ];
     }
-    if (details.log === "absent") {
-      return [{ heading: "The event log is off on this server", items: [] }];
-    }
-    if (details.log === "unreadable") {
-      return [{ heading: "The event log could not be read", items: [] }];
+    const health = details.health;
+    if (health !== null) {
+      if (health.role === "one_shot") {
+        const items = [
+          "This answer comes from a one-shot command, not a live server listener.",
+          ...(health.policy === "disabled" && details.reason ? [`Why: ${details.reason}`] : []),
+          ...(details.storage === "present"
+            ? ["Saved log files are shown below."]
+            : ["No saved event log files exist in this state directory."]),
+        ];
+        parts.push({ heading: "No live event-log writer in this command", items });
+      } else if (health.policy === "disabled") {
+        const items = [
+          "Structured event recording is disabled on this server.",
+          ...(details.reason ? [`Why: ${details.reason}`] : []),
+          ...(health.policy_source === "environment"
+            ? [
+                "Unset METABROWSER_EVENT_LOG, or set it to 1, and restart the server to record events.",
+              ]
+            : []),
+          ...(details.storage === "present"
+            ? [
+                "Saved log files exist on disk, but they do not cover new operations while disabled.",
+              ]
+            : []),
+        ];
+        parts.push({ heading: "Event logging is disabled on this server", items });
+      } else if (health.policy === "suppressed") {
+        const items = [
+          "Structured event recording is suppressed to avoid observing the log directory itself.",
+          ...(details.reason ? [`Why: ${details.reason}`] : []),
+          ...(details.storage === "present"
+            ? ["Saved log files remain readable below, but new operations are not recorded here."]
+            : []),
+        ];
+        parts.push({ heading: "Event logging is suppressed on this server", items });
+      } else if (health.policy === "startup_failed" || health.writer === "unavailable") {
+        const items = [
+          "This server’s structured event log could not be started; serving continues without it.",
+          ...(details.reason ? [`Why: ${details.reason}`] : []),
+          ...(details.storage === "present"
+            ? [
+                "Saved log files remain readable below, but they do not cover this server’s activity.",
+              ]
+            : []),
+        ];
+        parts.push({ heading: "Event logging is unavailable on this server", items });
+      } else if (health.writer === "paused") {
+        const items = [
+          "Event recording is temporarily paused after a write failure; serving continues and writing retries automatically.",
+          ...(health.last_error ? [`Last error: ${health.last_error}`] : []),
+          ...(health.retry_in_s !== null
+            ? [`Next retry in: ${duration(health.retry_in_s * 1000)}`]
+            : []),
+          ...(details.storage === "present"
+            ? [
+                "Saved log files remain readable below, but records from the paused interval are missing.",
+              ]
+            : []),
+        ];
+        parts.push({ heading: "Event recording is paused on this server", items });
+      }
+    } else if (details.log === "off") {
+      return [
+        {
+          heading: "Event logging is disabled on this server",
+          items: [
+            "Structured event recording is turned off on this server.",
+            ...(details.reason ? [`Why: ${details.reason}`] : []),
+          ],
+        },
+      ];
+    } else if (details.log === "absent") {
+      return [
+        {
+          heading: "No saved event log files found",
+          items: ["This server’s writer health was not reported by the status route."],
+        },
+      ];
     }
     if (details.running.length > 0) {
       parts.push({
@@ -940,26 +1093,14 @@
       });
     }
     if (parts.length === 0) {
-      parts.push({ heading: "Nothing slow or failed is on record for this", items: [] });
+      if (details.storage === "absent") {
+        parts.push({ heading: "No saved event log files found", items: [] });
+      } else {
+        parts.push({ heading: "Nothing slow or failed is on record for this", items: [] });
+      }
     }
     return parts;
   }
-
-  /**
-   * What the panel says on a server that writes no log.
-   *
-   * @type {MetabrowserEventDetails}
-   */
-  const OFF = Object.freeze({
-    log: "off",
-    reason: null,
-    running: [],
-    causes: [],
-    failures: 0,
-    since: "",
-    probe: null,
-    mine: [],
-  });
 
   /** @param {Array<{heading: string, items: string[]}>} parts */
   function detailSections(parts) {
@@ -981,23 +1122,16 @@
 
   /**
    * Fill *panel* with the Details for *query*, including links to the records as JSON.
+   * Always fetches current `/api/event-log` health so Details never freezes on bootstrap
+   * settings (for example after a transient write pause or when initially disabled).
    * The opener owns pending progress across both asset and log reads. Resolves when
    * painted; an aborted *signal* leaves the panel as it is.
    *
    * @param {HTMLElement} panel
    * @param {MetabrowserEventDetailsQuery} query
-   * @param {{fetch?: typeof fetch, signal?: AbortSignal, slowMs?: number, log?: boolean, offReason?: string | null, openCommand?: string, openMenu?: string | null}} [options]
-   *   `log` false: this server writes no log, so the panel says so, with *offReason* (the
-   *   server's own words for why) and reads nothing, since what a log directory still holds
-   *   is from an earlier server and not about this.
+   * @param {{fetch?: typeof fetch, signal?: AbortSignal, slowMs?: number, openCommand?: string, openMenu?: string | null}} [options]
    */
   async function showDetails(panel, query, options = {}) {
-    if (options.log === false) {
-      panel.replaceChildren(
-        ...detailSections(detailLines({ ...OFF, reason: options.offReason ?? null })),
-      );
-      return;
-    }
     const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     const routes = detailRoutes(query);
     /** @param {string} route */
@@ -1142,8 +1276,6 @@
       return showDetails(panel, query, {
         ...options,
         slowMs,
-        log: settings.log,
-        offReason: settings.off_reason ?? null,
       });
     };
     mb.eventReports = Object.freeze({

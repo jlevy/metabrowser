@@ -3834,12 +3834,26 @@ declare global {
     >;
   }>;
 
+  /** Effective policy and live writer health snapshot (event_log.HealthSnapshot). */
+  type MetabrowserEventLogHealth = {
+    role: "served" | "one_shot";
+    policy: "enabled" | "disabled" | "suppressed" | "startup_failed";
+    policy_source: "default" | "environment" | "served_directory" | "startup";
+    writer: "recording" | "paused" | "unavailable" | "not_started";
+    segment: string | null;
+    reason: string | null;
+    last_error: string | null;
+    retry_in_s: number | null;
+  };
+
   /** What static/event-reports.js reads: event_log_reports.browser_settings. */
   type MetabrowserEventReportSettings = {
-    /** Whether the server writes an event log; without one nothing is tagged or sent. */
+    /** Whether the server has an event-log writer (even if temporarily paused). */
     log: boolean;
-    /** When `log` is false, the server's own words for why, which Details shows. */
-    off_reason?: string | null;
+    /** When `log` is false on a served process, the server's own words for why. */
+    off_reason: string | null;
+    /** Effective policy and live writer health snapshot at page bootstrap. */
+    health: MetabrowserEventLogHealth;
     route: string;
     header: string;
     slow_ms: number;
@@ -3968,10 +3982,14 @@ declare global {
   };
 
   type MetabrowserEventDetails = {
-    /** `off`: this server writes no log, so whatever an older one wrote is not shown. */
-    log: "present" | "absent" | "unreadable" | "off";
-    /** With `off`, why this server writes no log, in its own words. */
+    /** Summary of the log view; `health` carries separate policy and writer state. */
+    log: "present" | "absent" | "unreadable" | "off" | "paused" | "unavailable";
+    /** Why this server's structured event log is off, paused, or unavailable, when known. */
     reason: string | null;
+    /** Current policy and live writer health, or null when the status route was unreadable. */
+    health: MetabrowserEventLogHealth | null;
+    /** Saved event-log storage state reported by the routes, independent of writer health. */
+    storage: "present" | "absent" | "unknown";
     running: Array<{ kind: string; name: string; age_ms: number; mine: boolean }>;
     causes: Array<{
       cause: string;

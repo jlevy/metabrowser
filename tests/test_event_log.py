@@ -10,6 +10,7 @@ never ends, and a ``gh`` that never answers, each leave a record within seconds.
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
 import os
@@ -755,12 +756,138 @@ def test_a_log_turned_off_by_the_environment_says_so(tmp_path: Path) -> None:
     environ = {"METABROWSER_STATE_DIR": str(tmp_path / "state"), "METABROWSER_EVENT_LOG": "0"}
     assert event_log.open_log(served="/x", version="0", environ=environ) is None
     assert event_log.off_reason() == "METABROWSER_EVENT_LOG turns it off"
+    disabled = event_log.health()
+    assert disabled.role == "served"
+    assert disabled.policy == "disabled"
+    assert disabled.policy_source == "environment"
+    assert disabled.writer == "not_started"
+    assert disabled.segment is None
+    assert disabled.reason == "METABROWSER_EVENT_LOG turns it off"
     environ["METABROWSER_EVENT_LOG"] = "1"
     try:
-        assert event_log.open_log(served="/x", version="0", environ=environ) is not None
+        opened = event_log.open_log(served="/x", version="0", environ=environ)
+        assert opened is not None and opened.path is not None
         assert event_log.off_reason() is None
+        recording = event_log.health()
+        assert recording.role == "served"
+        assert recording.policy == "enabled"
+        assert recording.policy_source == "default"
+        assert recording.writer == "recording"
+        assert recording.segment == opened.path.name
+        assert recording.reason is None
+        assert recording.last_error is None
+        assert recording.retry_in_s is None
     finally:
         event_log.close_log()
+
+
+def test_health_separates_one_shot_suppression_startup_failure_and_pause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # One-shot without open_log: respects environment without creating storage.
+    state = tmp_path / "state"
+    monkeypatch.setenv("METABROWSER_STATE_DIR", str(state))
+    monkeypatch.setenv("METABROWSER_EVENT_LOG", "1")
+    one_shot = event_log.health()
+    assert one_shot == event_log.HealthSnapshot(
+        role="one_shot",
+        policy="enabled",
+        policy_source="default",
+        writer="not_started",
+    )
+    assert not state.exists(), "health() must not probe or create storage"
+
+    monkeypatch.setenv("METABROWSER_EVENT_LOG", "0")
+    one_shot_off = event_log.health()
+    assert one_shot_off.role == "one_shot"
+    assert one_shot_off.policy == "disabled"
+    assert one_shot_off.policy_source == "environment"
+    assert one_shot_off.writer == "not_started"
+
+    # Self-observation suppression.
+    served = state / "events"
+    environ = {"METABROWSER_STATE_DIR": str(state), "METABROWSER_EVENT_LOG": "1"}
+    try:
+        assert (
+            event_log.open_log(
+                served=str(served), version="0", served_directory=served, environ=environ
+            )
+            is None
+        )
+        suppressed = event_log.health()
+        assert suppressed.role == "served"
+        assert suppressed.policy == "suppressed"
+        assert suppressed.policy_source == "served_directory"
+        assert suppressed.writer == "not_started"
+        assert suppressed.segment is None
+        assert suppressed.reason is not None and "event log's own" in suppressed.reason
+    finally:
+        event_log.close_log()
+
+    # Startup failure.
+    def fail_storage(_path: Path) -> None:
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(home, "ensure_storage_root", fail_storage)
+    try:
+        assert event_log.open_log(served="/x", version="0", environ=environ) is None
+        failed = event_log.health()
+        assert failed.role == "served"
+        assert failed.policy == "startup_failed"
+        assert failed.policy_source == "startup"
+        assert failed.writer == "unavailable"
+        assert failed.segment is None
+        assert failed.last_error == "OSError: permission denied"
+    finally:
+        event_log.close_log()
+
+
+def test_health_tracks_write_pause_and_recovery(
+    sink: event_log.EventLog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    initial = event_log.health()
+    assert sink.path is not None
+    assert initial.writer == "recording"
+    assert initial.segment == sink.path.name
+    assert initial.last_error is None
+    assert initial.retry_in_s is None
+
+    # Inject write failure -> paused with error and retry backoff.
+    def fail_write(_fd: int, _data: bytes) -> int:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(os, "write", fail_write)
+    event_log.mark("lifecycle", "test.fail")
+    paused = event_log.health()
+    assert paused.role == "served"
+    assert paused.policy == "enabled"
+    assert paused.writer == "paused"
+    assert paused.segment is None
+    assert paused.last_error is not None and "No space left on device" in paused.last_error
+    assert paused.retry_in_s is not None and paused.retry_in_s >= 0.0
+
+    # Recovery after backoff clears last_error and retry_in_s.
+    monkeypatch.undo()
+    sink._retry_at = 0.0
+    event_log.mark("lifecycle", "test.recover")
+    recovered = event_log.health()
+    assert sink.path is not None
+    assert recovered.writer == "recording"
+    assert recovered.segment == sink.path.name
+    assert recovered.last_error is None
+    assert recovered.retry_in_s is None
+
+
+def test_health_tracks_short_write_pause(
+    sink: event_log.EventLog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(os, "write", lambda _fd, _data: 1)
+    event_log.mark("lifecycle", "test.short")
+    paused = event_log.health()
+    assert paused.writer == "paused"
+    assert paused.segment is None
+    assert paused.last_error is not None and paused.last_error.startswith("short write: 1 of ")
+    assert paused.retry_in_s is not None
 
 
 def test_a_stop_from_the_signal_handler_abandons_what_was_running(

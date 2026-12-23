@@ -47,6 +47,16 @@ status: 200
   "directory": "[CWD]/state/events",
   "state": "present",
   "writing": null,
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "bounds": {
     "max_file_bytes": 2097152,
     "max_total_bytes": 33554432,
@@ -135,6 +145,16 @@ status: 200
   "directory": "[CWD]/state/events",
   "state": "present",
   "writing": null,
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "bounds": {
     "max_file_bytes": 2097152,
     "max_total_bytes": 33554432,
@@ -244,6 +264,16 @@ status: 200
   "directory": "[CWD]/state/events",
   "state": "present",
   "writing": null,
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "bounds": {
     "max_file_bytes": 2097152,
     "max_total_bytes": 33554432,
@@ -367,6 +397,16 @@ status: 200
   "directory": "[CWD]/state/events",
   "state": "present",
   "writing": null,
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "bounds": {
     "max_file_bytes": 2097152,
     "max_total_bytes": 33554432,
@@ -483,6 +523,16 @@ status: 200
   "directory": "[CWD]/state/events",
   "state": "present",
   "writing": null,
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "bounds": {
     "max_file_bytes": 2097152,
     "max_total_bytes": 33554432,
@@ -561,6 +611,16 @@ status: 200
   "directory": "[CWD]/missing/events",
   "state": "absent",
   "writing": null,
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "bounds": {
     "max_file_bytes": 2097152,
     "max_total_bytes": 33554432,

@@ -874,3 +874,30 @@ def test_a_handoff_problem_does_not_claim_that_a_local_folder_cannot_be_served(
     folder.mkdir()
     served = run_metab([str(folder), "--api", "/api/tree"])
     assert served.exit_code == 0, served.stderr
+
+
+def test_event_log_check_reports_policy_and_saved_storage_without_claiming_live_recording(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    state = tmp_path / "state"
+    events = state / "events"
+    events.mkdir(parents=True, mode=0o700)
+    (events / "events-20260101T000000Z-p1-000.jsonl").write_text("", encoding="utf-8")
+    _storage(monkeypatch, tmp_path / "home", METABROWSER_STATE_DIR=str(state))
+    monkeypatch.setenv("METABROWSER_EVENT_LOG", "1")
+    check = doctor.event_log_check()
+    details = dict(check.details)
+    assert check.state == "ok"
+    assert "does not check whether a live server is recording" in check.summary
+    assert details["policy"] == "enabled (default)"
+    assert details["segments"] == "1"
+    assert "does not observe a running server" in details["scope"]
+
+    monkeypatch.setenv("METABROWSER_EVENT_LOG", "0")
+    disabled = doctor.event_log_check()
+    disabled_details = dict(disabled.details)
+    assert disabled.state == "warning"
+    assert disabled_details["policy"] == "disabled (environment)"
+    assert disabled_details["segments"] == "1"
+    assert "does not observe running servers" in disabled.summary
+    assert disabled.remedy is not None and "restart" in disabled.remedy.text
